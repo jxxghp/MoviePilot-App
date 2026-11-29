@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,6 +142,7 @@ fun MediaServerLibraryScreen(
         activeLibraryType.equals("music", ignoreCase = true)
     val columns = if (isMusicLib) AdaptiveDeviceLayout.squareGridColumns() else AdaptiveDeviceLayout.posterGridColumns()
 
+    /** 刷新时替换整页条目，重新读取当前服务器用户的观看状态。 */
     suspend fun reload(showSpinner: Boolean = true) {
         if (showSpinner) isLoading = true
         val itemType = if (activeLibraryType.lowercase() in listOf("合集", "boxsets", "boxset", "collections")) "BoxSet" else null
@@ -161,6 +164,12 @@ fun MediaServerLibraryScreen(
         hasMore = page.hasMore
         isLoading = false
         isRefreshing = false
+    }
+
+    LaunchedEffect(repository) {
+        kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
+            reload(showSpinner = false)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -587,7 +596,24 @@ fun MediaServerLibraryScreen(
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
-                                if (entry.played) {
+                                if ((entry.unplayedEpisodeCount ?: 0) > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.accent)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            "${entry.unplayedEpisodeCount}", color = colors.primaryButtonFg,
+                                            fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "还有 ${entry.unplayedEpisodeCount} 集未看"
+                                            },
+                                        )
+                                    }
+                                } else if (entry.showsWatchedBadge) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -598,17 +624,6 @@ fun MediaServerLibraryScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(Icons.Rounded.Check, contentDescription = "已观看", tint = Color.White, modifier = Modifier.size(12.dp))
-                                    }
-                                } else if ((entry.unplayedCount ?: 0) > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text("${entry.unplayedCount}", color = colors.primaryButtonFg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Box(

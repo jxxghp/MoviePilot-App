@@ -35,7 +35,8 @@ def main():
              "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
-        supported = tests + ["testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker"]
+        supported = tests + ["testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
+                             "testNativeLibraryWatchBadgesRefresh"]
         if set(args.only_test) - set(supported):
             raise ValueError("只能选择已声明的 smoke 用例")
         tests = list(dict.fromkeys(args.only_test))

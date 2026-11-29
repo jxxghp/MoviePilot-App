@@ -65,6 +65,8 @@ export {
   MpLoginResult,
   MpUsageReportingConfig,
   MpMediaItem,
+  mediaServerUnplayedEpisodeCount,
+  mediaServerShowsWatchedBadge,
   MpMediaSearchSource,
   MpCastMember,
   MpSeasonInfo,

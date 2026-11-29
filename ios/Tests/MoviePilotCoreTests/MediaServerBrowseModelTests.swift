@@ -3,7 +3,35 @@ import Testing
 
 @testable import MoviePilotCore
 
+/// 验证媒体库浏览与详情的解码、观看状态和轨道选择契约。
 struct MediaServerBrowseModelTests {
+  /// 浏览解码后沿用最新入库规则，整剧与单季独立，未知和非法计数不能推算为看完。
+  @Test func browseWatchStateUsesItemScopeAndRefreshSnapshot() throws {
+    for (kind, raw, count, watched) in [
+      ("Series", #""played":true,"unplayed_count":8"#, 8 as Int?, false),
+      ("Season", #""played":false,"unplayed_count":3"#, 3, false),
+      ("Season", #""played":true,"unplayed_count":0"#, 0, true),
+      ("Series", #""played":null,"unplayed_count":null"#, nil, false),
+      ("Series", #""child_count":99"#, nil, false),
+      ("Series", #""unplayed_count":0"#, 0, false),
+      ("Series", #""played":"false","unplayed_count":-1"#, nil, false),
+      ("Series", #""unplayed_count":1.5"#, nil, false),
+      ("Movie", #""played":true,"unplayed_count":8"#, nil, true),
+    ] {
+      let json = #"{"item_id":"same","title":"测试","item_type":"\#(kind)",\#(raw)}"#
+      let item = try JSONDecoder().decode(MediaServerBrowseItemDTO.self, from: Data(json.utf8))
+      #expect(item.watchState.unplayedEpisodeCount == count)
+      #expect(item.watchState.showsWatchedBadge == watched)
+    }
+    for count in [8, 7] {
+      let json =
+        #"{"items":[{"item_id":"same","title":"测试","item_type":"Series","unplayed_count":\#(count)}]}"#
+      let page = try JSONDecoder().decode(MediaServerBrowsePageDTO.self, from: Data(json.utf8))
+      #expect(page.items.first?.watchState.accessibilityLabel == "还有 \(count) 集未看")
+    }
+  }
+
+  /// 详情中的轨道默认选择保持中文偏好与可切换语义。
   @Test func decodesDetailAndBuildsDefaultChineseTrackSelection() throws {
     let json = """
       {
@@ -76,6 +104,7 @@ struct MediaServerBrowseModelTests {
     #expect(disabledSub.subtitleExternalID == nil)
   }
 
+  /// 单集编号、续播比例和时长不受观看角标扩展影响。
   @Test func browseItemComputesEpisodeCodeAndProgress() {
     let item = MediaServerBrowseItemDTO(
       itemId: "ep-2",
@@ -93,6 +122,7 @@ struct MediaServerBrowseModelTests {
     #expect(item.formattedDuration == "1 小时")
   }
 
+  /// 合集保留自身编号与子条目数量，不将数量解释为未看集数。
   @Test func decodesBoxSetCollectionItem() throws {
     let json = """
       {
@@ -129,6 +159,7 @@ struct MediaServerBrowseModelTests {
     #expect(boxDetail.resolvedExternalIdentity == nil)
   }
 
+  /// 扩展轨道参数可独立解码并生成人类可读摘要。
   @Test func decodesExtendedStreamMetadataAndFormatsMediaInfo() throws {
     let json = """
       {

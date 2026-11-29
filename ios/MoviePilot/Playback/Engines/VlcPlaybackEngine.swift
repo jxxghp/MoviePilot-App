@@ -147,6 +147,7 @@ final class VlcPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     attachedContainer = nil
   }
 
+  /// 把续播位置作为媒体输入选项，在解码第一帧前定位。
   func load(source: EngineMediaSource, options: EngineLoadOptions) throws {
     guard !isStopping, let player else {
       throw MediaPlaybackError.unavailable
@@ -201,6 +202,13 @@ final class VlcPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
       media.addOption(":freetype-rel-fontsize=\(relSize)")
     }
 
+    if pendingStartPositionMs > 0 {
+      let seconds = String(
+        format: "%.3f", locale: Locale(identifier: "en_US_POSIX"),
+        Double(pendingStartPositionMs) / 1000)
+      media.addOption(":start-time=\(seconds)")
+      hasAppliedStartSeek = true
+    }
     player.media = media
     onStateChanged?(.opening)
   }

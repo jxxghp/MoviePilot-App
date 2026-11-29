@@ -308,6 +308,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       guard canDiscover else { return }
       Task { await loadDiscovery(forceRefresh: true) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
+      guard canDiscover else { return }
+      Task { await loadDiscovery(forceRefresh: true) }
+    }
     .onChange(of: snapshot.user.permissions) { _ in
       if !canDiscover {
         discovery = NativeDiscoverContent(
@@ -1303,7 +1307,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               itemID: itemID,
               server: item.server,
               title: item.media.title,
-              artworkURL: artworkURL
+              artworkURL: artworkURL,
+              resumeAutomatically: true
             )
           }
         },

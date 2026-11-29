@@ -7,6 +7,8 @@ import UIKit
 extension Notification.Name {
   /// 播放器成功向后端发送 `stopped` 终态后广播，用于触发详情页和继续观看栏静默刷新。
   static let moviePilotPlaybackDidStop = Notification.Name("MoviePilot.PlaybackDidStop")
+  /// 手动已播放状态获服务端确认后通知所有媒体页面刷新。
+  static let moviePilotWatchStateDidChange = Notification.Name("MoviePilot.WatchStateDidChange")
 }
 
 /// 主线程托管的短时后台任务租约，确保播放器关闭后终态 `stopped` 请求能发出且满足 Swift 6 严格并发校验。
@@ -89,7 +91,8 @@ final class PlaybackProgressReporter {
     audioStreamIndex: Int? = nil,
     subtitleStreamIndex: Int? = nil
   ) {
-    guard !server.isEmpty, !itemId.isEmpty, !itemId.hasPrefix("file."), !itemId.hasPrefix("file:") else {
+    guard !server.isEmpty, !itemId.isEmpty, !itemId.hasPrefix("file."), !itemId.hasPrefix("file:")
+    else {
       return
     }
     let storageKey = client.progressStorageKey
@@ -97,7 +100,8 @@ final class PlaybackProgressReporter {
     let dev = deviceName
     let ver = appVersion
     let isStop = decision.state == "stopped"
-    let backgroundLease = isStop ? PlaybackBackgroundTaskLease(name: "MoviePilot.PlaybackStop") : nil
+    let backgroundLease =
+      isStop ? PlaybackBackgroundTaskLease(name: "MoviePilot.PlaybackStop") : nil
 
     let previous = serialTailTask
     let task = Task { [weak self] in
@@ -313,7 +317,9 @@ enum MediaServerAccountBindingClient {
     guard let http = response as? HTTPURLResponse else {
       throw MediaServerAccountBindingError.message("无法连接服务器")
     }
-    if http.statusCode == 401 || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data)) {
+    if http.statusCode == 401
+      || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data))
+    {
       session.handleExternalUnauthorized()
       throw MediaServerAccountBindingError.unauthorized
     }
@@ -322,7 +328,8 @@ enum MediaServerAccountBindingClient {
         parseErrorMessage(from: data, fallback: "加载媒体服务器账号绑定失败"))
     }
     let decoder = JSONDecoder()
-    if let envelope = try? decoder.decode(Envelope<[MediaServerAccountBindingDTO]>.self, from: data),
+    if let envelope = try? decoder.decode(
+      Envelope<[MediaServerAccountBindingDTO]>.self, from: data),
       envelope.success
     {
       return envelope.data ?? []
@@ -346,7 +353,8 @@ enum MediaServerAccountBindingClient {
     if let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
       payload["token"] = token
     } else {
-      if let username = username?.trimmingCharacters(in: .whitespacesAndNewlines), !username.isEmpty {
+      if let username = username?.trimmingCharacters(in: .whitespacesAndNewlines), !username.isEmpty
+      {
         payload["username"] = username
       }
       if let password, !password.isEmpty {
@@ -363,7 +371,9 @@ enum MediaServerAccountBindingClient {
     guard let http = response as? HTTPURLResponse else {
       throw MediaServerAccountBindingError.message("无法连接服务器")
     }
-    if http.statusCode == 401 || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data)) {
+    if http.statusCode == 401
+      || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data))
+    {
       session.handleExternalUnauthorized()
       throw MediaServerAccountBindingError.unauthorized
     }
@@ -380,7 +390,8 @@ enum MediaServerAccountBindingClient {
 
   static func unbind(session: NativeSession, server: String) async throws {
     let auth = try session.playbackAuthorization()
-    let url = try buildURL(address: auth.address, segments: ["mediaserver", "account-bindings", server])
+    let url = try buildURL(
+      address: auth.address, segments: ["mediaserver", "account-bindings", server])
     var request = URLRequest(url: url)
     request.httpMethod = "DELETE"
     request.setValue("Bearer \(auth.accessToken)", forHTTPHeaderField: "Authorization")
@@ -389,7 +400,9 @@ enum MediaServerAccountBindingClient {
     guard let http = response as? HTTPURLResponse else {
       throw MediaServerAccountBindingError.message("无法连接服务器")
     }
-    if http.statusCode == 401 || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data)) {
+    if http.statusCode == 401
+      || (http.statusCode == 403 && APIClient.isTokenInvalidForbiddenBody(data))
+    {
       session.handleExternalUnauthorized()
       throw MediaServerAccountBindingError.unauthorized
     }

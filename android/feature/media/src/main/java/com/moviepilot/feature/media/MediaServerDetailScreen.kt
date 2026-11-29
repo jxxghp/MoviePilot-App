@@ -245,6 +245,7 @@ fun MediaServerDetailScreen(
     var showTopMoreMenu by remember { mutableStateOf(false) }
     var feedback by remember(screenKey) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(screenKey) { mutableStateOf(false) }
+    var updatingPlayedItemId by remember(screenKey) { mutableStateOf<String?>(null) }
 
     // 权威乐观订阅状态（跨异步加载保活，支持退订与查看订阅文件详情）
     var libraryStatus by remember(screenKey) { mutableStateOf(MediaLibraryStatusDto(inLibrary = true, server = server, itemId = itemId)) }
@@ -454,11 +455,23 @@ fun MediaServerDetailScreen(
     }
 
     LaunchedEffect(repository, screenKey) {
-        repository.playbackProgressReporter.playbackStoppedEvents.collect { (stoppedServer, _) ->
+        kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect { (stoppedServer, _) ->
             val currentSrv = detail?.server?.ifBlank { server } ?: server
             if (stoppedServer.isBlank() || currentSrv.isBlank() || stoppedServer == currentSrv) {
                 loadAll(clearOverrides = false)
             }
+        }
+    }
+
+    /** 显式修改单集状态，刷新由已确认的仓库事件驱动。 */
+    fun updatePlayed(targetId: String, played: Boolean) {
+        if (updatingPlayedItemId != null) return
+        updatingPlayedItemId = targetId
+        scope.launch {
+            val result = repository.setMediaServerPlayed(detail?.server?.ifBlank { server } ?: server, targetId, played)
+            feedbackIsError = result.isFailure
+            feedback = result.exceptionOrNull()?.message ?: if (played) "已标记为已播放" else "已取消已播放"
+            updatingPlayedItemId = null
         }
     }
 
@@ -1536,21 +1549,27 @@ fun MediaServerDetailScreen(
                                                         if (ep.played) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .align(Alignment.TopEnd)
+                                                                    .align(Alignment.BottomEnd)
                                                                     .padding(8.dp)
-                                                                    .size(22.dp)
+                                                                    .size(30.dp)
                                                                     .clip(CircleShape)
                                                                     .background(Color(0xFF1F9D55)),
                                                                 contentAlignment = Alignment.Center,
                                                             ) {
-                                                                Icon(Icons.Rounded.Check, contentDescription = "已观看", tint = Color.White, modifier = Modifier.size(13.dp))
+                                                                Icon(Icons.Rounded.Check, contentDescription = "已播放", tint = Color.White, modifier = Modifier.size(17.dp))
+                                                            }
+                                                        }
+                                                        if (!ep.played) {
+                                                            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
+                                                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp))
                                                             }
                                                         }
                                                         // 时长胶囊
                                                         formatDurationMinutes(ep.durationMs)?.let { epDur ->
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .align(Alignment.BottomEnd)
+                                                                    .align(Alignment.BottomStart)
                                                                     .padding(start = 8.dp, end = 8.dp, bottom = if (ep.playedPercentage > 0.0) 11.dp else 8.dp)
                                                                     .clip(RoundedCornerShape(6.dp))
                                                                     .background(Color.Black.copy(alpha = 0.66f))
@@ -1586,6 +1605,11 @@ fun MediaServerDetailScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
+                                                    TextButton(onClick = { updatePlayed(ep.itemId, !ep.played) }, enabled = updatingPlayedItemId == null,
+                                                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                                                        Text(if (updatingPlayedItemId == ep.itemId) "正在保存…" else if (ep.played) "已播放 · 取消" else if (ep.playedKnown) "未播放 · 标记已播放" else "状态未知 · 标记已播放",
+                                                            color = if (ep.played) Color(0xFF1F9D55) else colors.textMuted, fontSize = 11.sp)
+                                                    }
                                                     if (ep.overview.isNotBlank()) {
                                                         Text(
                                                             text = ep.overview,
@@ -1899,6 +1923,12 @@ fun MediaServerDetailScreen(
             }
             DropdownMenu(expanded = showTopMoreMenu, onDismissRequest = { showTopMoreMenu = false }) {
                 if (d != null) {
+                    if (d.itemType.equals("Episode", ignoreCase = true)) {
+                        DropdownMenuItem(text = { Text(if (d.played) "取消已播放" else "标记为已播放") }, enabled = updatingPlayedItemId == null, onClick = {
+                            showTopMoreMenu = false
+                            updatePlayed(d.itemId, !d.played)
+                        })
+                    }
                     DropdownMenuItem(
                         text = { Text("外部播放器播放") },
                         onClick = {

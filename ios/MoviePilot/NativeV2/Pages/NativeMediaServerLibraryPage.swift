@@ -161,6 +161,12 @@ struct NativeMediaServerLibraryPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-mediaserver-library-scroll")
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
+      Task { await reloadItems() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
+      Task { await reloadItems() }
+    }
     .navigationTitle(activeLibraryName)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
@@ -537,7 +543,7 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 单张媒体库浏览卡片（与探索页海报卡片风格保持一致，叠加评分、已看徽章与观看进度条）。
+  /// 单张媒体库浏览卡片，优先展示当前用户的未看数字或明确已看状态。
   private func browseCard(_ item: MediaServerBrowseItemDTO) -> some View {
     let aspectRatio: CGFloat =
       isMusicLibrary || item.kind == .musicAlbum || item.kind == .audio ? 1.0 : (2.0 / 3.0)
@@ -582,7 +588,15 @@ struct NativeMediaServerLibraryPage: View {
           }
         }
         .overlay(alignment: .topTrailing) {
-          if item.played == true {
+          if let count = item.watchState.unplayedEpisodeCount, count > 0 {
+            Text(String(count))
+              .font(.caption2.weight(.bold).monospacedDigit())
+              .foregroundStyle(.white)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2.5)
+              .background(appearance.accentColor, in: Capsule())
+              .padding(6)
+          } else if item.watchState.showsWatchedBadge {
             Image(systemName: "checkmark.circle.fill")
               .font(.system(size: 16, weight: .semibold))
               .foregroundStyle(.white, NativeTheme.success)
@@ -617,6 +631,8 @@ struct NativeMediaServerLibraryPage: View {
 
       Spacer(minLength: 0)
     }
+    .accessibilityElement(children: .combine)
+    .accessibilityValue(item.watchState.accessibilityLabel ?? "")
   }
 
   private func cardSubtitle(_ item: MediaServerBrowseItemDTO) -> String? {

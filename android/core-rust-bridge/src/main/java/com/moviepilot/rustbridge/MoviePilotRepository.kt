@@ -6,6 +6,8 @@ import android.content.Intent
 import com.moviepilot.rustcore.PermissionsFfi
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +84,9 @@ class MoviePilotRepository(context: Context) {
     val transport = NativeHttpTransport(allowSelfSignedTls = { secretStore.allowSelfSignedTls })
     val cloudflareOAuth = CloudflareAccessOAuthManager(secretStore, transport)
     val playbackProgressReporter = PlaybackProgressReporter(appContext)
+    private val _watchStateChanges = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
+    /** 手动标记获服务器确认后通知媒体页面重新读取状态。 */
+    val watchStateChanges = _watchStateChanges.asSharedFlow()
     val playbackRouteResolver = PlaybackRouteResolver(appContext)
     val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
@@ -4523,6 +4528,7 @@ class MoviePilotRepository(context: Context) {
         return MediaServerBrowsePageDto(items = items, totalCount = total, hasMore = hasMore)
     }
 
+    /** 浏览、季和分集列表共用解析；观看数据仅取当前返回条目，不用库存推算。 */
     private fun parseMediaServerBrowseItem(el: JsonElement, defaultServer: String = ""): MediaServerBrowseItemDto? {
         val obj = el.asObj() ?: return null
         val itemId = obj.str("item_id") ?: obj.str("id") ?: return null
@@ -4554,14 +4560,38 @@ class MoviePilotRepository(context: Context) {
             seasonNumber = obj.int("season_number"),
             episodeNumber = obj.int("episode_number"),
             childCount = obj.int("child_count"),
-            played = obj.bool("is_played") ?: obj.bool("played") ?: false,
+            played = obj.strictBoolean("is_played") ?: obj.strictBoolean("played") ?: false,
+            playedKnown = obj.strictBoolean("is_played") != null || obj.strictBoolean("played") != null,
             playedPercentage = obj.dbl("played_percentage") ?: obj.dbl("percent") ?: 0.0,
             resumePositionMs = obj.lng("resume_position_ms") ?: 0L,
             userRating = obj.dbl("rating") ?: obj.dbl("vote_average") ?: obj.dbl("community_rating") ?: 0.0,
-            unplayedCount = obj.int("unplayed_count"),
+            unplayedCount = obj["unplayed_count"].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 },
             tmdbId = obj.int("tmdbid") ?: obj.int("tmdb_id") ?: obj.str("tmdb_id")?.toIntOrNull(),
             mediaId = obj.str("media_id"),
         )
+    }
+
+    /** 观看状态只接受 JSON 布尔值，字符串不能伪装为明确状态或成功回执。 */
+    private fun JsonObject.strictBoolean(key: String): Boolean? = this[key].asPrim()?.takeUnless { it.isString }?.booleanOrNull
+
+    /** 使用当前绑定账号标记或取消已播放，严格核验回执，失败时不广播刷新。 */
+    suspend fun setMediaServerPlayed(server: String, itemId: String, played: Boolean): Result<Unit> {
+        val auth = _session.value as? SessionState.Authenticated
+            ?: return Result.failure(IllegalStateException("未登录"))
+        val payload = buildJsonObject {
+            put("server", server)
+            put("item_id", itemId)
+            put("played", played)
+        }
+        val response = authedRequest(listOf("mediaserver", "played"), method = "POST",
+            body = payload.toString(), expectedSession = auth).getOrElse { return Result.failure(it) }
+        if (_session.value != auth) return Result.failure(IllegalStateException("请求所属会话已切换"))
+        val receipt = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        if (response.status !in 200..299 || receipt?.strictBoolean("success") != true || receipt.strictBoolean("data") != played) {
+            return Result.failure(IllegalStateException(parseApiErrorDetail(response.body) ?: "服务器未确认修改已播放状态"))
+        }
+        _watchStateChanges.tryEmit(server to itemId)
+        return Result.success(Unit)
     }
 
     /**
@@ -4705,7 +4735,8 @@ class MoviePilotRepository(context: Context) {
             seasonCount = obj.int("season_count"),
             episodeCount = obj.int("episode_count"),
             childCount = obj.int("child_count"),
-            played = obj.bool("played") ?: false,
+            played = obj.strictBoolean("played") ?: false,
+            playedKnown = obj.strictBoolean("played") != null,
             playedPercentage = obj.dbl("played_percentage") ?: 0.0,
             resumePositionMs = obj.lng("resume_position_ms") ?: 0L,
             mediaSources = mediaSources,

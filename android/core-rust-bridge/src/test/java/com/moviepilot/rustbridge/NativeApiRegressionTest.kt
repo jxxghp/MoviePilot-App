@@ -611,6 +611,85 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 浏览海报保留整剧和单季的真实计数，矛盾标记数字优先；刷新不借用其他服务器或用户的数据。 */
+    @Test fun browseWatchCountsRemainScopedAndRefreshable() = runBlocking {
+        ApiFixture().use { api ->
+            var remaining = 8
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/mediaserver/browse")) {
+                    val other = exchange.requestURI.rawQuery.orEmpty().contains("server=Other")
+                    val count = if (other) 3 else if (api.account == 9) 2 else remaining
+                    exchange.reply(200, """{"data":{"items":[
+                        {"item_id":"series","title":"Series","item_type":"Series","played":true,"unplayed_count":$count,"child_count":99},
+                        {"item_id":"season","title":"Season","item_type":"Season","played":false,"unplayed_count":3},
+                        {"item_id":"done","title":"Done","item_type":"Season","played":true,"unplayed_count":0},
+                        {"item_id":"unknown","title":"Unknown","item_type":"Series","child_count":20},
+                        {"item_id":"zero","title":"Zero","item_type":"Series","unplayed_count":0},
+                        {"item_id":"invalid","title":"Invalid","item_type":"Series","unplayed_count":-1},
+                        {"item_id":"movie","title":"Movie","item_type":"Movie","played":true,"unplayed_count":8},
+                        {"item_id":"text-count","title":"Invalid count","item_type":"Series","unplayed_count":"8"},
+                        {"item_id":"text-played","title":"Invalid played","item_type":"Series","played":"true"}
+                    ],"total_count":9,"has_more":false}}""")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val first = repo.fetchMediaServerBrowse("Home", libraryId = "tv").items
+            assertEquals(9, first.size)
+            assertEquals(8, first[0].unplayedEpisodeCount)
+            assertFalse(first[0].showsWatchedBadge)
+            assertEquals(3, first[1].unplayedEpisodeCount)
+            assertTrue(first[2].showsWatchedBadge)
+            for (item in first.slice(3..5)) {
+                assertFalse(item.showsWatchedBadge)
+            }
+            assertNull(first[3].unplayedEpisodeCount)
+            assertNull(first[5].unplayedCount)
+            assertNull(first[6].unplayedEpisodeCount)
+            assertTrue(first[6].showsWatchedBadge)
+            assertNull(first[7].unplayedCount)
+            assertFalse(first[8].playedKnown)
+            assertFalse(first[8].showsWatchedBadge)
+            remaining = 7
+            assertEquals(7, repo.fetchMediaServerBrowse("Home").items.first().unplayedEpisodeCount)
+            assertEquals(3, repo.fetchMediaServerBrowse("Other").items.first().unplayedEpisodeCount)
+            api.login(repo, "a", account = 9)
+            assertEquals(2, repo.fetchMediaServerBrowse("Home").items.first().unplayedEpisodeCount)
+            api.route = { it.reply(503, "{}") }
+            assertTrue(repo.fetchMediaServerBrowse("Home").items.isEmpty())
+        }
+    }
+
+    /** 取消已播放的 data=false 必须视为确认成功，错误回执和权限错误不能假成功。 */
+    @Test fun explicitPlayedStateRequiresMatchingReceipt() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "watched")
+            var played = true
+            var body = ""
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/mediaserver/played"))
+                body = exchange.requestBody.reader().readText()
+                exchange.reply(200, """{"success":true,"data":$played}""")
+            }
+            assertTrue(repo.setMediaServerPlayed("Home", "ep-1", true).isSuccess)
+            assertTrue(body.contains("\"played\":true"))
+            played = false
+            assertTrue(repo.setMediaServerPlayed("Home", "ep-1", false).isSuccess)
+            assertTrue(body.contains("\"played\":false"))
+            assertTrue(body.contains("\"item_id\":\"ep-1\""))
+            api.route = { it.reply(200, """{"success":false,"data":false}""") }
+            assertTrue(repo.setMediaServerPlayed("Home", "ep-1", false).isFailure)
+            api.route = { it.reply(200, """{"success":true,"data":true}""") }
+            assertTrue(repo.setMediaServerPlayed("Home", "ep-1", false).isFailure)
+            for (receipt in listOf("""{"success":true,"data":"false"}""", """{"success":"true","data":false}""")) {
+                api.route = { it.reply(200, receipt) }
+                assertTrue(repo.setMediaServerPlayed("Home", "ep-1", false).isFailure)
+            }
+            api.route = { it.reply(403, """{"detail":"请先绑定有效的媒体服务器账号"}""") }
+            assertTrue(repo.setMediaServerPlayed("Home", "ep-1", true).isFailure)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

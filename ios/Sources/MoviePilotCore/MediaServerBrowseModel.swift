@@ -503,12 +503,19 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
   public let episodeNumber: Int?
   public let childCount: Int?
   public let played: Bool?
+  /// 当前查询用户在本剧或本季内已有且未看的集数，缺失时保持未知。
+  public let unplayedCount: Int?
   public let playedPercentage: Double?
   public let resumePositionMs: Int?
   public let useCookies: Bool?
 
   public var id: String { "\(server ?? "srv"):\(itemId)" }
   public var kind: MediaServerItemKind { MediaServerItemKind(rawItemType: itemType) }
+
+  /// 媒体库浏览与最新入库复用同一观看状态规则，正数计数优先于勾选。
+  public var watchState: MediaServerWatchState {
+    MediaServerWatchState(itemType: itemType, played: played, unplayedCount: unplayedCount)
+  }
 
   /// 年份展示文本（自动回退 premiereDate 前四位）。
   public var yearText: String? {
@@ -573,11 +580,13 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     case seasonNumber = "season_number"
     case episodeNumber = "episode_number"
     case childCount = "child_count"
+    case unplayedCount = "unplayed_count"
     case playedPercentage = "played_percentage"
     case resumePositionMs = "resume_position_ms"
     case useCookies = "use_cookies"
   }
 
+  /// 构造当前条目的浏览快照，不从子条目总数或进度推断观看状态。
   public init(
     itemId: String,
     server: String? = nil,
@@ -603,6 +612,7 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     episodeNumber: Int? = nil,
     childCount: Int? = nil,
     played: Bool? = nil,
+    unplayedCount: Int? = nil,
     playedPercentage: Double? = nil,
     resumePositionMs: Int? = nil,
     useCookies: Bool? = nil
@@ -631,11 +641,13 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     self.episodeNumber = episodeNumber
     self.childCount = childCount
     self.played = played
+    self.unplayedCount = unplayedCount.flatMap { $0 >= 0 ? $0 : nil }
     self.playedPercentage = playedPercentage
     self.resumePositionMs = resumePositionMs
     self.useCookies = useCookies
   }
 
+  /// 解码当前条目的观看数据；旧后端未返回计数或给出非法值时保持未知。
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     itemId = try container.decode(MediaServerFlexibleScalar.self, forKey: .itemId).value
@@ -663,7 +675,9 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     seasonNumber = try container.decodeIfPresent(Int.self, forKey: .seasonNumber)
     episodeNumber = try container.decodeIfPresent(Int.self, forKey: .episodeNumber)
     childCount = try container.decodeIfPresent(Int.self, forKey: .childCount)
-    played = try container.decodeIfPresent(Bool.self, forKey: .played)
+    played = try? container.decodeIfPresent(Bool.self, forKey: .played)
+    let count = try? container.decodeIfPresent(Int.self, forKey: .unplayedCount)
+    unplayedCount = count.flatMap { $0 >= 0 ? $0 : nil }
     playedPercentage = try container.decodeIfPresent(Double.self, forKey: .playedPercentage)
     resumePositionMs = try container.decodeIfPresent(Int.self, forKey: .resumePositionMs)
     useCookies = try container.decodeIfPresent(Bool.self, forKey: .useCookies)

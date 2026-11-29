@@ -31,6 +31,7 @@ struct NativeMediaServerDetailPage: View {
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var isLaunchingPlayback = false
+  @State private var updatingPlayedItemID: String?
   @State private var isSubscribing = false
   @State private var isSubscribed = false
   @State private var subscribedSeasons: Set<Int> = []
@@ -286,6 +287,10 @@ struct NativeMediaServerDetailPage: View {
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
       Task { await loadAll() }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
+      guard updatingPlayedItemID == nil else { return }
+      Task { await loadAll() }
+    }
     .sheet(item: $activeFilesTarget) { target in
       NativeSubscribeFilesSheet(session: session, target: target)
         .nativeAdaptiveSheetSizing()
@@ -536,6 +541,10 @@ struct NativeMediaServerDetailPage: View {
           Label("已看", systemImage: "checkmark.circle.fill")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(NativeTheme.success)
+        } else if detail.kind == .episode {
+          Text(detail.played == false ? "未播放" : "播放状态未知")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
         } else if let pct = detail.playedPercentage, pct > 1 {
           Text("已观看 \(Int(pct.rounded()))%")
             .font(.caption2.weight(.semibold))
@@ -796,6 +805,16 @@ struct NativeMediaServerDetailPage: View {
     externalURL: URL?
   ) -> some View {
     Menu {
+      if detail.kind == .episode {
+        Button {
+          Task { await setPlayed(itemID: detail.itemId, played: detail.played != true) }
+        } label: {
+          Label(
+            detail.played == true ? "取消已播放" : "标记为已播放",
+            systemImage: detail.played == true ? "arrow.uturn.backward" : "checkmark.circle")
+        }
+        .disabled(updatingPlayedItemID != nil)
+      }
       if let ext = external {
         NavigationLink {
           NativeMediaDetailPage(
@@ -1131,6 +1150,7 @@ struct NativeMediaServerDetailPage: View {
     }
   }
 
+  /// 季级海报只展示本季的未看集数，与媒体库和最新入库共用观看状态规则。
   private func seasonCard(_ season: MediaServerBrowseItemDTO, fallbackPoster: String?) -> some View
   {
     VStack(alignment: .leading, spacing: 6) {
@@ -1143,7 +1163,15 @@ struct NativeMediaServerDetailPage: View {
       .frame(width: 112, height: 168)
       .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(alignment: .topTrailing) {
-        if season.played == true {
+        if let count = season.watchState.unplayedEpisodeCount, count > 0 {
+          Text(String(count))
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(appearance.accentColor, in: Capsule())
+            .padding(6)
+        } else if season.watchState.showsWatchedBadge {
           Image(systemName: "checkmark.circle.fill")
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(.white, NativeTheme.success)
@@ -1167,6 +1195,8 @@ struct NativeMediaServerDetailPage: View {
       }
     }
     .frame(width: 112, alignment: .leading)
+    .accessibilityElement(children: .combine)
+    .accessibilityValue(season.watchState.accessibilityLabel ?? "")
   }
 
   // MARK: - Episodes Section (Series & Season 16:9 Horizontal Strip / Music Album Vertical Tracks)
@@ -1275,102 +1305,110 @@ struct NativeMediaServerDetailPage: View {
     let codeLabel = ep.episodeCode ?? String(format: "E%02d", ep.episodeNumber ?? (index + 1))
 
     return ZStack(alignment: .topLeading) {
-      NavigationLink {
-        NativeMediaServerDetailPage(
-          session: session,
-          server: ep.server ?? resolvedServer,
-          itemID: ep.itemId,
-          fallbackTitle: ep.title,
-          fallbackItemType: ep.itemType,
-          fallbackPoster: artworkRef
-        )
-      } label: {
-        VStack(alignment: .leading, spacing: 7) {
-          ZStack(alignment: .bottom) {
-            NativeMediaArtwork(
-              session: session,
-              reference: artworkRef,
-              role: .backdrop,
-              maximumWidth: 520
-            )
-            .frame(width: cardWidth, height: thumbHeight)
-            .clipped()
+      VStack(alignment: .leading, spacing: 7) {
+        NavigationLink {
+          NativeMediaServerDetailPage(
+            session: session,
+            server: ep.server ?? resolvedServer,
+            itemID: ep.itemId,
+            fallbackTitle: ep.title,
+            fallbackItemType: ep.itemType,
+            fallbackPoster: artworkRef
+          )
+        } label: {
+          VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .bottom) {
+              NativeMediaArtwork(
+                session: session,
+                reference: artworkRef,
+                role: .backdrop,
+                maximumWidth: 520
+              )
+              .frame(width: cardWidth, height: thumbHeight)
+              .clipped()
 
-            LinearGradient(
-              colors: [.clear, .black.opacity(0.62)],
-              startPoint: .center,
-              endPoint: .bottom
-            )
-            .frame(height: thumbHeight * 0.52)
+              LinearGradient(
+                colors: [.clear, .black.opacity(0.62)],
+                startPoint: .center,
+                endPoint: .bottom
+              )
+              .frame(height: thumbHeight * 0.52)
 
-            if let progress = ep.progressFraction, progress > 0.01, ep.played != true {
-              GeometryReader { bar in
-                ZStack(alignment: .leading) {
-                  Rectangle().fill(.black.opacity(0.45))
-                  Rectangle()
-                    .fill(appearance.accentColor)
-                    .frame(width: max(6, bar.size.width * progress))
+              if let progress = ep.progressFraction, progress > 0.01, ep.played != true {
+                GeometryReader { bar in
+                  ZStack(alignment: .leading) {
+                    Rectangle().fill(.black.opacity(0.45))
+                    Rectangle()
+                      .fill(appearance.accentColor)
+                      .frame(width: max(6, bar.size.width * progress))
+                  }
                 }
+                .frame(height: 3)
               }
-              .frame(height: 3)
             }
-          }
-          .frame(width: cardWidth, height: thumbHeight)
-          .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-          .overlay(alignment: .topLeading) {
-            Text(codeLabel)
-              .font(.caption2.weight(.bold).monospacedDigit())
-              .foregroundStyle(.white)
-              .padding(.horizontal, 7)
-              .padding(.vertical, 3)
-              .background(.black.opacity(0.62), in: Capsule())
-              .padding(8)
-          }
-          .overlay(alignment: .topTrailing) {
-            if ep.played == true {
-              Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white, NativeTheme.success)
+            .frame(width: cardWidth, height: thumbHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(alignment: .topLeading) {
+              Text(codeLabel)
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(.black.opacity(0.62), in: Capsule())
                 .padding(8)
             }
-          }
-          .overlay(alignment: .bottomLeading) {
-            if let dur = ep.formattedDuration {
-              Text(dur)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(.leading, 8)
-                .padding(.bottom, 8)
+            .overlay(alignment: .bottomLeading) {
+              if let dur = ep.formattedDuration {
+                Text(dur)
+                  .font(.caption2.weight(.medium))
+                  .foregroundStyle(.white.opacity(0.92))
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2.5)
+                  .background(.black.opacity(0.55), in: Capsule())
+                  .padding(.leading, 8)
+                  .padding(.bottom, 8)
+              }
+            }
+            .overlay {
+              RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
+            }
+
+            Text(ep.title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+
+            if let overview = ep.overview?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !overview.isEmpty
+            {
+              Text(overview)
+                .font(.caption)
+                .foregroundStyle(.primary.opacity(0.64))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
             }
           }
-          .overlay {
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-              .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
-          }
-
-          Text(ep.title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-
-          if let overview = ep.overview?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !overview.isEmpty
-          {
-            Text(overview)
-              .font(.caption)
-              .foregroundStyle(.primary.opacity(0.64))
-              .lineLimit(2)
-              .multilineTextAlignment(.leading)
-          }
+          .frame(width: cardWidth, alignment: .leading)
+          .contentShape(Rectangle())
         }
-        .frame(width: cardWidth, alignment: .leading)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-mediaserver-episode-row-\(ep.itemId)")
+        Menu {
+          Button(ep.played == true ? "取消已播放" : "标记为已播放") {
+            Task { await setPlayed(itemID: ep.itemId, played: ep.played != true) }
+          }
+          .disabled(updatingPlayedItemID != nil)
+        } label: {
+          Label(
+            ep.played == true ? "已播放" : ep.played == false ? "未播放" : "播放状态未知",
+            systemImage: ep.played == true ? "checkmark.circle.fill" : "circle"
+          )
+          .font(.caption2)
+          .foregroundStyle(ep.played == true ? NativeTheme.success : .secondary)
+        }
+        .accessibilityIdentifier("native-mediaserver-episode-watch-state-\(ep.itemId)")
       }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("native-mediaserver-episode-row-\(ep.itemId)")
 
       Button {
         Task { await playEpisodeAt(index: index) }
@@ -1381,10 +1419,10 @@ struct NativeMediaServerDetailPage: View {
             .overlay {
               Circle().strokeBorder(.white.opacity(0.32), lineWidth: 0.7)
             }
-          Image(systemName: "play.fill")
+          Image(systemName: ep.played == true ? "checkmark" : "play.fill")
             .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(.white)
-            .offset(x: 1)
+            .foregroundStyle(ep.played == true ? NativeTheme.success : .white)
+            .offset(x: ep.played == true ? 0 : 1)
         }
         .frame(width: 34, height: 34)
         .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
@@ -1392,8 +1430,18 @@ struct NativeMediaServerDetailPage: View {
       .buttonStyle(.plain)
       .disabled(isLaunchingPlayback)
       .offset(x: cardWidth - 42, y: thumbHeight - 42)
-      .accessibilityLabel("播放 \(ep.title)")
+      .accessibilityLabel("\(ep.played == true ? "已播放，再次播放" : "播放") \(ep.title)")
       .accessibilityIdentifier("native-mediaserver-episode-play-\(ep.itemId)")
+    }
+    .contextMenu {
+      Button {
+        Task { await setPlayed(itemID: ep.itemId, played: ep.played != true) }
+      } label: {
+        Label(
+          ep.played == true ? "取消已播放" : "标记为已播放",
+          systemImage: ep.played == true ? "arrow.uturn.backward" : "checkmark.circle")
+      }
+      .disabled(updatingPlayedItemID != nil)
     }
   }
 
@@ -2554,6 +2602,28 @@ struct NativeMediaServerDetailPage: View {
       }
     }
     return (subscribedFlag, seasonSet)
+  }
+
+  /// 服务器确认标记后重新读取当前分集和父级计数，失败时保留原展示。
+  private func setPlayed(itemID targetID: String, played: Bool) async {
+    guard updatingPlayedItemID == nil, let server = resolvedServer, !server.isEmpty else { return }
+    updatingPlayedItemID = targetID
+    defer { updatingPlayedItemID = nil }
+    do {
+      let body = try JSONSerialization.data(withJSONObject: [
+        "server": server, "item_id": targetID, "played": played,
+      ])
+      let endpoint = try APIEndpoint(path: ["mediaserver", "played"], method: .post, body: body)
+      let confirmed = try await session.request(
+        endpoint, as: Bool.self, requiring: .init(category: .discovery)
+      ).value
+      guard confirmed == played else { throw URLError(.badServerResponse) }
+      await loadAll()
+      feedbackMessage = (played ? "已标记为已播放" : "已取消已播放", false)
+      NotificationCenter.default.post(name: .moviePilotWatchStateDidChange, object: nil)
+    } catch {
+      feedbackMessage = ("修改失败，请检查媒体服务器账号绑定和权限后重试。", true)
+    }
   }
 
   // MARK: - Data Loading

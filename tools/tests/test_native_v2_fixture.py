@@ -56,6 +56,15 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertTrue(rows[1]["played"])
             self.assertNotIn("unplayed_count", rows[2])
             self.assertNotIn("played", rows[2])
+            status, browse = self.request("/a/api/v1/mediaserver/browse?server=Emby&library_id=lib-tv", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            cards = browse["data"]["items"]
+            self.assertEqual(cards[0]["unplayed_count"], expected)
+            self.assertTrue(cards[0]["played"])
+            self.assertEqual(cards[1]["unplayed_count"], 3)
+            self.assertTrue(cards[2]["played"])
+            self.assertNotIn("unplayed_count", cards[3])
+            self.assertNotIn("played", cards[3])
         self.assertEqual(self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-b")[0], 401)
 
     def test_agent_and_dashboard_use_current_routes(self):

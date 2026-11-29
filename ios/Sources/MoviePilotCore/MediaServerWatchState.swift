@@ -1,4 +1,4 @@
-/// 最新入库海报的观看状态；仅使用媒体服务器返回的当前用户、当前条目数据。
+/// 最新入库与媒体库海报的观看状态；仅使用媒体服务器返回的当前用户、当前条目数据。
 public struct MediaServerWatchState: Hashable, Sendable {
   public let itemType: String?
   public let played: Bool?

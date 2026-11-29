@@ -1916,6 +1916,35 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 从发现页进入媒体库，验证整剧、单季、已看完与未知角标，并通过下拉刷新采用新计数。
+  func testNativeLibraryWatchBadgesRefresh() async throws {
+    let app = try await signInToNativeBusiness(mode: "watch-state")
+    defer { app.terminate() }
+    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"].firstMatch
+    reveal(library, app: app)
+    XCTAssertTrue(library.waitForExistence(timeout: 12))
+    tap(library, app: app)
+    let pending = app.descendants(matching: .any)["native-mediaserver-item-series-100"].firstMatch
+    XCTAssertTrue(pending.waitForExistence(timeout: 12))
+    XCTAssertEqual(pending.value as? String, "还有 8 集未看")
+    let season = app.descendants(matching: .any)["native-mediaserver-item-season-pending"].firstMatch
+    XCTAssertEqual(season.value as? String, "还有 3 集未看")
+    let done = app.descendants(matching: .any)["native-mediaserver-item-done"].firstMatch
+    XCTAssertEqual(done.value as? String, "已看完")
+    let unknown = app.descendants(matching: .any)["native-mediaserver-item-unknown"].firstMatch
+    XCTAssertEqual(unknown.value as? String ?? "", "")
+    capture("native-library-watch-badges")
+    let before = try await stats()["a"]?["GET api/v1/mediaserver/browse"] ?? 0
+    try await configure("a", mode: "watch-state-refreshed")
+    app.scrollViews.firstMatch.swipeDown()
+    let updated = NSPredicate(format: "value == %@", "还有 7 集未看")
+    await fulfillment(of: [expectation(for: updated, evaluatedWith: pending)], timeout: 12)
+    let after = try await stats()
+    XCTAssertGreaterThan(after["a"]?["GET api/v1/mediaserver/browse"] ?? 0, before)
+    XCTAssertEqual(after["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 从真实插件页读取 GIF/APNG/WebP 像素变化，离开并返回后保持播放且不重复请求。
   func testNativeAnimatedImagesKeepPlayingAfterReturn() async throws {
     let app = try await signInToNativeBusiness(mode: "animated-images")

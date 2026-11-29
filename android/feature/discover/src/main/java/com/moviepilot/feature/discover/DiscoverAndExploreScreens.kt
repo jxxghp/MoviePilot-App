@@ -437,7 +437,7 @@ fun DiscoverScreen(
     }
 
     LaunchedEffect(repository) {
-        repository.playbackProgressReporter.playbackStoppedEvents.collect {
+        kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             val refreshed = repository.fetchContinueWatching()
             continueItems = refreshed
             syncDiscoverCache()

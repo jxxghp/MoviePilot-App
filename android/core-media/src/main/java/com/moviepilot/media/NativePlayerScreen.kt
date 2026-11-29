@@ -580,7 +580,8 @@ fun buildConfiguredExoPlayer(
         .setHandleAudioBecomingNoisy(true)
         .build()
         .apply {
-            setMediaItem(itemBuilder.build())
+            // 将初始位置与媒体一起提交，prepare 前就确定解码起点。
+            setMediaItem(itemBuilder.build(), effectiveStartMs)
             playbackParameters = PlaybackParameters(initialSpeed)
             if (!request.isAudio) {
                 when (prefs.defaultQuality) {
@@ -597,9 +598,6 @@ fun buildConfiguredExoPlayer(
                             .build()
                     }
                 }
-            }
-            if (effectiveStartMs > 0L) {
-                seekTo(effectiveStartMs)
             }
             prepare()
             playWhenReady = true
@@ -4194,32 +4192,39 @@ private fun VideoTopBarOverlay(
     }
 }
 
-/** 中央固定三键，不在快进按钮上混用上一集或下一集语义。 */
+/** 分集队列中央显示上下集，独立视频保留前后十秒。 */
 @Composable
 private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, compactVideoHeight: Boolean, modifier: Modifier = Modifier) {
     val ui = controller.ui
+    val episodic = controller.request.queue.size > 1
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-        VideoTransportButton(Icons.Rounded.Replay10, "后退 10 秒", false) {
-            controller.activeSeekTo((controller.activeCurrentPositionMs() - 10_000L).coerceAtLeast(0L)); ui.bumpInteraction()
+        VideoTransportButton(if (episodic) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
+            if (episodic) "上一集" else "后退 10 秒", false, !episodic || controller.hasPrevVideoEpisode) {
+            if (episodic) controller.switchVideoEpisode(controller.request.queueIndex - 1)
+            else controller.activeSeekTo((controller.activeCurrentPositionMs() - 10_000L).coerceAtLeast(0L))
+            ui.bumpInteraction()
         }
         VideoTransportButton(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             if (controller.isPlaying) "暂停" else "播放", true) {
             if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
             ui.bumpInteraction()
         }
-        VideoTransportButton(Icons.Rounded.Forward10, "前进 10 秒", false) {
-            controller.activeSeekTo((controller.activeCurrentPositionMs() + 10_000L).coerceAtMost(controller.session.durationMs)); ui.bumpInteraction()
+        VideoTransportButton(if (episodic) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
+            if (episodic) "下一集" else "前进 10 秒", false, !episodic || controller.hasNextVideoEpisode) {
+            if (episodic) controller.switchVideoEpisode(controller.request.queueIndex + 1)
+            else controller.activeSeekTo((controller.activeCurrentPositionMs() + 10_000L).coerceAtMost(controller.session.durationMs))
+            ui.bumpInteraction()
         }
     }
 }
 
 /** 中央三键统一使用轻边线和半透明圆底。 */
 @Composable
-private fun VideoTransportButton(icon: ImageVector, label: String, primary: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = Color.Black.copy(alpha = 0.28f),
+private fun VideoTransportButton(icon: ImageVector, label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = Color.Black.copy(alpha = 0.28f),
         border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.10f)), modifier = Modifier.size(if (primary) 68.dp else 54.dp)) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(if (primary) 26.dp else 22.dp))
+            Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = if (enabled) 1f else 0.42f), modifier = Modifier.size(if (primary) 26.dp else 22.dp))
         }
     }
 }

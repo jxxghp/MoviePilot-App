@@ -1475,6 +1475,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var lyricButtons: [UIButton] = []
   private var activeLyricIndex: Int?
   private var savedProgress: Int?
+  /// 从继续观看入口进入时直接恢复有效续播点。
+  private let resumeAutomatically: Bool
+  /// 当前条目首次加载及起播失败换路由时共同使用的断点。
+  private var initialPlaybackPositionMs = 0
   private var resumeDecisionPending = false
   private var interruption = PlaybackInterruptionState()
   private var resumePromptShown = false
@@ -1525,6 +1529,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0,
     initialTrackSelection: MediaPlaybackTrackSelection? = nil,
+    resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
     onMinimize: @escaping (MediaPlaybackViewController) -> Void,
@@ -1547,6 +1552,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.queue = queue
     self.queueIndex = queue.indices.contains(queueIndex) ? queueIndex : 0
     self.pendingTrackSelection = initialTrackSelection
+    self.resumeAutomatically = resumeAutomatically
     self.onMinimize = onMinimize
     self.onExpand = onExpand
     self.onClosePlayback = onClosePlayback
@@ -2478,18 +2484,34 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 视频控制布局：中央固定三键，底部以时间轴和纯图标工具栏自适应横竖屏。
   private func configureVideoControlsLayout() {
     configureVideoTransportButton(
-      skipBackButton, symbol: "gobackward.10", accessibility: L10n.text("后退 10 秒"), diameter: 54,
+      skipBackButton, symbol: queue.count > 1 ? "backward.end.fill" : "gobackward.10",
+      accessibility: L10n.text(queue.count > 1 ? "上一集" : "后退 10 秒"), diameter: 54,
       pointSize: 22)
     configureVideoTransportButton(
       playButton, symbol: "pause.fill", accessibility: L10n.text("暂停"), diameter: 68, pointSize: 26)
     configureVideoTransportButton(
-      skipForwardButton, symbol: "goforward.10", accessibility: L10n.text("前进 10 秒"), diameter: 54,
+      skipForwardButton, symbol: queue.count > 1 ? "forward.end.fill" : "goforward.10",
+      accessibility: L10n.text(queue.count > 1 ? "下一集" : "前进 10 秒"), diameter: 54,
       pointSize: 22)
     skipBackButton.addAction(
-      UIAction { [weak self] _ in self?.skip(seconds: -10, showHud: true) }, for: .touchUpInside)
+      UIAction { [weak self] _ in
+        guard let self else { return }
+        if self.queue.count > 1 {
+          self.switchTrack(at: self.queueIndex - 1)
+        } else {
+          self.skip(seconds: -10, showHud: true)
+        }
+      }, for: .touchUpInside)
     playButton.addAction(UIAction { [weak self] _ in self?.togglePlayback() }, for: .touchUpInside)
     skipForwardButton.addAction(
-      UIAction { [weak self] _ in self?.skip(seconds: 10, showHud: true) }, for: .touchUpInside)
+      UIAction { [weak self] _ in
+        guard let self else { return }
+        if self.queue.count > 1 {
+          self.switchTrack(at: self.queueIndex + 1)
+        } else {
+          self.skip(seconds: 10, showHud: true)
+        }
+      }, for: .touchUpInside)
 
     transport.axis = .horizontal
     transport.alignment = .center
@@ -3193,6 +3215,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     didAutoFallbackEngine = false
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
+    prepareResumePosition(automatically: resumeAutomatically)
+    lastObservedPositionMs = initialPlaybackPositionMs
     do {
       let source: EngineMediaSource
       if let target = manifest.resolvedTarget {
@@ -3213,7 +3237,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       try activateEngine(
         kind: plan.primary,
         source: source,
-        startPositionMs: 0,
+        startPositionMs: initialPlaybackPositionMs,
         autoPlay: false
       )
       updateRouteBadge()
@@ -3221,11 +3245,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       showError(error.localizedDescription)
       return false
     }
-    let localSaved = UserDefaults.standard.integer(forKey: progressKey)
-    let serverSaved = manifest.resumePositionMs ?? 0
-    let bestSaved = max(localSaved, serverSaved)
-    savedProgress = bestSaved > 30_000 ? bestSaved : nil
     return true
+  }
+
+  /// 在创建内核之前确定断点，自动续播不再等待播放后的定时刷新触发 seek。
+  private func prepareResumePosition(automatically: Bool) {
+    let saved = PlaybackResumePolicy.position(
+      localMs: UserDefaults.standard.integer(forKey: progressKey),
+      serverMs: manifest.resumePositionMs, durationMs: manifest.durationMs)
+    initialPlaybackPositionMs = automatically ? (saved ?? 0) : 0
+    savedProgress = automatically ? nil : saved
+    resumePromptShown = automatically
+    resumeDecisionPending = false
   }
 
   /// 创建并挂载目标播放内核，将旧内核异步移交后台释放队列避免主线程阻塞。
@@ -3811,7 +3842,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             try self.activateEngine(
               kind: self.activeEngineKind,
               source: fallbackSource,
-              startPositionMs: 0,
+              startPositionMs: self.initialPlaybackPositionMs,
               autoPlay: true
             )
             return
@@ -3854,7 +3885,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       try activateEngine(
         kind: activeEngineKind,
         source: fallbackSource,
-        startPositionMs: 0,
+        startPositionMs: initialPlaybackPositionMs,
         autoPlay: true
       )
       return true
@@ -4607,7 +4638,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateTimeLabels(current: current, duration: duration)
   }
 
-  /// 在已有续播点时由用户选择继续观看或从头播放。
+  /// 从继续观看入口直接恢复续播点，其他入口保留继续或从头播放选择。
   private func offerResumeIfNeeded(duration: Int) {
     guard !resumePromptShown, duration > 0, let saved = savedProgress else { return }
     guard saved < duration * 95 / 100 else {
@@ -4908,6 +4939,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     } else {
       prevEpisodeButton.isEnabled = false
       nextEpisodeButton.isEnabled = false
+      if queue.count > 1 {
+        skipBackButton.isEnabled = false
+        skipForwardButton.isEnabled = false
+      }
     }
     MPRemoteCommandCenter.shared().previousTrackCommand.isEnabled = false
     MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = false
@@ -4984,6 +5019,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.replaceLyrics(with: [])
           self.loadLyrics()
           self.loadEmbeddedAudioMetadata()
+          self.initialPlaybackPositionMs = 0
           self.savedProgress = nil
           self.resumePromptShown = true
         } else {
@@ -5006,14 +5042,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.appliedDefaultRate = false
           self.activeExternalSubtitleID = nil
           self.upNextDismissedForCurrentItem = false
-          let localSaved = UserDefaults.standard.integer(forKey: self.progressKey)
-          let serverSaved = nextManifest.resumePositionMs ?? 0
-          let bestSaved = max(localSaved, serverSaved)
-          self.savedProgress = bestSaved > 30_000 ? bestSaved : nil
-          self.resumePromptShown = false
+          self.prepareResumePosition(automatically: self.resumeAutomatically)
         }
 
-        self.lastObservedPositionMs = 0
+        self.lastObservedPositionMs = self.initialPlaybackPositionMs
         self.lastObservedDurationMs = 0
         self.hasPlayedCurrentItem = false
         self.syncState = PlaybackSyncState(
@@ -5026,7 +5058,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         try self.activateEngine(
           kind: nextPlan.primary,
           source: nextSource,
-          startPositionMs: 0,
+          startPositionMs: self.initialPlaybackPositionMs,
           autoPlay: true
         )
         self.trackSwitchTask = nil
@@ -5097,6 +5129,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     } else {
       let hasPrev = queueIndex > 0
       let hasNext = queue.indices.contains(queueIndex + 1)
+      if queue.count > 1 {
+        skipBackButton.isEnabled = hasPrev && trackSwitchTask == nil
+        skipBackButton.alpha = skipBackButton.isEnabled ? 1.0 : 0.42
+        skipForwardButton.isEnabled = hasNext && trackSwitchTask == nil
+        skipForwardButton.alpha = skipForwardButton.isEnabled ? 1.0 : 0.42
+      }
       prevEpisodeButton.isEnabled = hasPrev
       prevEpisodeButton.alpha = hasPrev ? 1.0 : 0.42
       nextEpisodeButton.isEnabled = hasNext

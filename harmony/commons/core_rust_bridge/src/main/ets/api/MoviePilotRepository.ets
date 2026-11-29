@@ -54,6 +54,19 @@ export interface MpMediaItem {
   tvdbId?: string;
 }
 
+/** 只在整剧或单季展示其自身的非负未看集数，不从库存或进度推算。 */
+export function mediaServerUnplayedEpisodeCount(item: MpMediaItem): number | undefined {
+  const kind = (item.serverItemType ?? '').toLowerCase();
+  const count = item.unplayedCount;
+  if (kind !== 'series' && kind !== 'season') { return undefined; }
+  return count !== undefined && Number.isInteger(count) && count >= 0 ? count : undefined;
+}
+
+/** 最新入库与媒体库共用观看语义：正数计数优先，明确看完后才显示勾选。 */
+export function mediaServerShowsWatchedBadge(item: MpMediaItem): boolean {
+  return item.played === true && (mediaServerUnplayedEpisodeCount(item) ?? 0) === 0;
+}
+
 export interface MpCastMember {
   id: string;
   name: string;
@@ -722,6 +735,12 @@ export interface MpMediaServerAccountBinding {
   updatedAt: number;
 }
 
+/** 手动已播放状态写入的确认结果。 */
+export interface MpMediaServerPlayedResult {
+  success: boolean;
+  message: string;
+}
+
 /** 媒体服务器账号绑定或解绑请求结果。 */
 export interface MpMediaServerAccountBindResult {
   success: boolean;
@@ -1043,6 +1062,7 @@ export interface MpMediaServerEpisode {
   episodeNumber: number;
   childCount: number;
   played: boolean;
+  playedKnown?: boolean;
   playedPercentage: number;
   resumePositionMs: number;
 }
@@ -1094,6 +1114,7 @@ export interface MpMediaServerDetail {
   seasonCount: number;
   episodeCount: number;
   played: boolean;
+  playedKnown?: boolean;
   playedPercentage: number;
   resumePositionMs: number;
   mediaSources: MpMediaServerSource[];
@@ -5625,9 +5646,30 @@ export class MoviePilotRepository {
       episodeNumber: Math.round(numVal(r, 'episode_number', 0)),
       childCount: Math.round(numVal(r, 'child_count', 0)),
       played: boolVal(r, 'played', false),
+      playedKnown: typeof r['played'] === 'boolean',
       playedPercentage: numVal(r, 'played_percentage', 0),
       resumePositionMs: Math.round(numVal(r, 'resume_position_ms', 0))
     };
+  }
+
+  /** 仅在服务端明确确认目标状态后返回成功，取消时 data=false 也是有效回执。 */
+  async setMediaServerPlayed(server: string, itemId: string, played: boolean): Promise<MpMediaServerPlayedResult> {
+    const origin = this.baseUrl;
+    const token = this.token;
+    try {
+      const payload: Record<string, Object> = { 'server': server, 'item_id': itemId, 'played': played };
+      const resp = await this.postJson(['mediaserver', 'played'], JSON.stringify(payload));
+      if (origin !== this.baseUrl || token !== this.token) {
+        return { success: false, message: '请求所属会话已切换' };
+      }
+      const receipt = asRec(parseJsonSafe(resp.body));
+      if (resp.status < 200 || resp.status >= 300 || !receipt || receipt['success'] !== true || receipt['data'] !== played) {
+        return { success: false, message: this.extractErrorDetail(resp.body, '服务器未确认修改已播放状态') };
+      }
+      return { success: true, message: played ? '已标记为已播放' : '已取消已播放' };
+    } catch {
+      return { success: false, message: '修改失败，请检查网络与媒体账号权限' };
+    }
   }
 
   /**
@@ -5820,6 +5862,7 @@ export class MoviePilotRepository {
       seasonCount: Math.round(numVal(r, 'season_count', 0)),
       episodeCount: Math.round(numVal(r, 'episode_count', 0)),
       played: boolVal(r, 'played', false),
+      playedKnown: typeof r['played'] === 'boolean',
       playedPercentage: numVal(r, 'played_percentage', 0),
       resumePositionMs: Math.round(numVal(r, 'resume_position_ms', 0)),
       mediaSources: mediaSources,

@@ -2,6 +2,8 @@ import { promptAction } from '@kit.ArkUI';
 import {
   MoviePilotRepository,
   MpMediaItem,
+  mediaServerUnplayedEpisodeCount,
+  mediaServerShowsWatchedBadge,
   MpMediaRatingBadge,
   MpMediaSearchSource,
   MpCastMember,
@@ -159,14 +161,12 @@ struct PosterCard {
 
   /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
   private unplayedEpisodeCount(): number | undefined {
-    const kind = (this.item.serverItemType ?? '').toLowerCase();
-    if (kind !== 'series' && kind !== 'season') { return undefined; }
-    return this.item.unplayedCount;
+    return mediaServerUnplayedEpisodeCount(this.item);
   }
 
   /** 有未看数字时优先显示数字，明确看完后才显示勾选。 */
   private showsWatchedBadge(): boolean {
-    return this.item.played === true && (this.unplayedEpisodeCount() ?? 0) === 0;
+    return mediaServerShowsWatchedBadge(this.item);
   }
 
   @Builder
@@ -231,7 +231,8 @@ struct PosterCard {
           .borderRadius(13)
           .backgroundColor('#99000000')
           .position({ right: 6, bottom: 6 })
-        } else if (this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
+        }
+        if (this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
           Text(String(this.unplayedEpisodeCount()))
             .fontSize(11)
             .fontWeight(FontWeight.Bold)
@@ -1304,6 +1305,8 @@ export struct HarmonyMediaServerLibraryPage {
   @State private activeGenre: string = '';
   @State private items: MpMediaItem[] = [];
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
+  @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackRevisionChanged') playbackSyncRevision: number = 0;
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenPerson: (person: MpCastMember) => void = () => {};
@@ -1317,10 +1320,12 @@ export struct HarmonyMediaServerLibraryPage {
 
   private readonly genreOptions: string[] = ['', '动作', '科幻', '剧情', '喜剧', '犯罪', '悬疑', '动画'];
 
+  /** 进入媒体库时重新查询当前服务器用户的数据。 */
   aboutToAppear(): void {
     this.initLibraries();
   }
 
+  /** 读取可见媒体库并恢复当前选择，不复用其他库的观看数据。 */
   private async initLibraries(): Promise<void> {
     this.loading = true;
     try {
@@ -1336,10 +1341,12 @@ export struct HarmonyMediaServerLibraryPage {
     }
   }
 
+  /** 重新加载当前条目快照，未看计数随服务端刷新而替换。 */
   private async loadActiveLibrary(): Promise<void> {
     if (this.libraries.length === 0) {
       this.items = [];
       this.loading = false;
+      this.refreshing = false;
       return;
     }
     const lib = this.libraries[Math.min(this.activeIdx, this.libraries.length - 1)];
@@ -1357,17 +1364,26 @@ export struct HarmonyMediaServerLibraryPage {
       this.items = [];
     }
     this.loading = false;
+    this.refreshing = false;
   }
 
+  /** 播放状态写回后重新查询库内海报，使计数随当前用户的观看变化更新。 */
+  private onPlaybackRevisionChanged(): void {
+    if (this.playbackSyncRevision > 0) { this.loadActiveLibrary(); }
+  }
+
+  /** 返回当前媒体库，用于限定查询服务器和库标识。 */
   private activeLib(): MpMediaServerLibrary | null {
     if (this.libraries.length === 0) { return null; }
     return this.libraries[Math.min(this.activeIdx, this.libraries.length - 1)];
   }
 
+  /** 按当前窗口宽度计算海报网格列数。 */
   private posterColsCount(): number {
     return HarmonyAdaptiveLayout.posterGridColumns(this.windowWidthVp);
   }
 
+  /** 使用统一布局规则生成网格模板。 */
   private gridColumnsTemplate(): string {
     return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
   }
@@ -1402,160 +1418,167 @@ export struct HarmonyMediaServerLibraryPage {
         }
       }
 
-      Grid() {
-        // 全跨度表头 GridItem：搜索框 + 排序/类型胶囊 + 条目计数随列表自然上滚，解放矮横屏海报可视区
-        GridItem() {
-          Column({ space: 8 }) {
-            CinematicPanel({ panelPadding: 6, cornerRadius: 18 }) {
-              Row({ space: 8 }) {
-                SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                  .fontSize(17)
-                  .fontColor([mpSecondaryText(this.isDark)])
-                  .margin({ left: 8 })
-                TextInput({ placeholder: `搜索「${this.activeLib()?.name ?? '媒体库'}」…`, text: this.keyword })
+      Refresh({ refreshing: $$this.refreshing }) {
+        Grid() {
+          // 全跨度表头 GridItem：搜索框 + 排序/类型胶囊 + 条目计数随列表自然上滚，解放矮横屏海报可视区
+          GridItem() {
+            Column({ space: 8 }) {
+              CinematicPanel({ panelPadding: 6, cornerRadius: 18 }) {
+                Row({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                    .fontSize(17)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                    .margin({ left: 8 })
+                  TextInput({ placeholder: `搜索「${this.activeLib()?.name ?? '媒体库'}」…`, text: this.keyword })
+                    .layoutWeight(1)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .placeholderColor(mpSecondaryText(this.isDark))
+                    .backgroundColor(Color.Transparent)
+                    .onChange((v: string) => { this.keyword = v; })
+                    .onSubmit(() => this.loadActiveLibrary())
+                }
+                .width('100%')
+              }
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.sortOptions, (opt: string[]) => {
+                    NativeAdaptivePill({
+                      title: opt[1],
+                      selected: this.activeSort === opt[0],
+                      onTap: () => {
+                        this.activeSort = opt[0];
+                        this.loadActiveLibrary();
+                      }
+                    })
+                  }, (opt: string[]) => opt[0])
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.genreOptions, (g: string) => {
+                    NativeAdaptivePill({
+                      title: g.length === 0 ? '全部类型' : g,
+                      selected: this.activeGenre === g,
+                      onTap: () => {
+                        this.activeGenre = g;
+                        this.loadActiveLibrary();
+                      }
+                    })
+                  }, (g: string) => `g_${g}`)
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+
+              Row({ space: 6 }) {
+                HarmonyEntityLogo({
+                  kind: 'mediaserver',
+                  value: this.activeLib()?.serverType || this.activeLib()?.serverName || this.initialServerName || 'emby',
+                  logoSize: 16,
+                  cornerRadius: 4
+                })
+                if (this.loading) {
+                  Column() {
+                    HarmonySkeletonHost({ loadingLabel: '正在统计媒体库条目数' }) {
+                      HarmonySkeletonBlock({ blockWidth: 108, blockHeight: 13, cornerRadius: 4, tone: 'subtle' })
+                    }
+                  }
                   .layoutWeight(1)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .placeholderColor(mpSecondaryText(this.isDark))
-                  .backgroundColor(Color.Transparent)
-                  .onChange((v: string) => { this.keyword = v; })
-                  .onSubmit(() => this.loadActiveLibrary())
+                  .alignItems(HorizontalAlign.Start)
+                } else {
+                  Text(`共 ${(this.keyword.trim().length > 0 || this.activeGenre.length > 0) ? this.items.length : (this.activeLib()?.itemCount ?? this.items.length)} 项${this.activeLib()?.serverName ? ' · ' + this.activeLib()!.serverName : ''}`)
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .layoutWeight(1)
+                }
               }
               .width('100%')
             }
-
-            Scroll() {
-              Row({ space: 8 }) {
-                ForEach(this.sortOptions, (opt: string[]) => {
-                  NativeAdaptivePill({
-                    title: opt[1],
-                    selected: this.activeSort === opt[0],
-                    onTap: () => {
-                      this.activeSort = opt[0];
-                      this.loadActiveLibrary();
-                    }
-                  })
-                }, (opt: string[]) => opt[0])
-              }
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
             .width('100%')
-
-            Scroll() {
-              Row({ space: 8 }) {
-                ForEach(this.genreOptions, (g: string) => {
-                  NativeAdaptivePill({
-                    title: g.length === 0 ? '全部类型' : g,
-                    selected: this.activeGenre === g,
-                    onTap: () => {
-                      this.activeGenre = g;
-                      this.loadActiveLibrary();
-                    }
-                  })
-                }, (g: string) => `g_${g}`)
-              }
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .width('100%')
-
-            Row({ space: 6 }) {
-              HarmonyEntityLogo({
-                kind: 'mediaserver',
-                value: this.activeLib()?.serverType || this.activeLib()?.serverName || this.initialServerName || 'emby',
-                logoSize: 16,
-                cornerRadius: 4
-              })
-              if (this.loading) {
-                Column() {
-                  HarmonySkeletonHost({ loadingLabel: '正在统计媒体库条目数' }) {
-                    HarmonySkeletonBlock({ blockWidth: 108, blockHeight: 13, cornerRadius: 4, tone: 'subtle' })
-                  }
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-              } else {
-                Text(`共 ${(this.keyword.trim().length > 0 || this.activeGenre.length > 0) ? this.items.length : (this.activeLib()?.itemCount ?? this.items.length)} 项${this.activeLib()?.serverName ? ' · ' + this.activeLib()!.serverName : ''}`)
-                  .fontSize(12)
-                  .fontColor(mpSecondaryText(this.isDark))
-                  .layoutWeight(1)
-              }
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding({ bottom: 2 })
-        }
-        .columnStart(0)
-        .columnEnd(this.posterColsCount() - 1)
-
-        if (this.loading) {
-          GridItem() {
-            HarmonyPosterGridSkeleton({
-              horizontalPadding: 0,
-              bottomPadding: 12
-            })
+            .padding({ bottom: 2 })
           }
           .columnStart(0)
           .columnEnd(this.posterColsCount() - 1)
-        } else if (this.items.length === 0) {
-          GridItem() {
-            Column({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.film')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-              Text('暂无符合条件的媒体条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
-            }
-            .width('100%')
-            .padding({ top: 36, bottom: 36 })
-            .alignItems(HorizontalAlign.Center)
-          }
-          .columnStart(0)
-          .columnEnd(this.posterColsCount() - 1)
-        } else {
-          ForEach(this.items, (it: MpMediaItem) => {
+
+          if (this.loading) {
             GridItem() {
-              PosterCard({
-                item: it,
-                fillWidth: true,
-                showPlayBadge: true,
-                onTap: () => {
-                  const srv = it.serverName || this.activeLib()?.serverName || this.initialServerName;
-                  const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
-                  const targetItem: MpMediaItem = {
-                    id: it.id,
-                    mediaId: it.mediaId,
-                    tmdbId: it.tmdbId,
-                    doubanId: it.doubanId,
-                    title: it.title,
-                    enTitle: it.enTitle,
-                    year: it.year,
-                    type: it.type,
-                    overview: it.overview,
-                    vote: it.vote,
-                    posterUrl: it.posterUrl,
-                    backdropUrl: it.backdropUrl,
-                    logoUrl: it.logoUrl,
-                    source: 'mediaserver',
-                    inLibrary: true,
-                    subtitle: it.subtitle,
-                    percent: it.percent,
-                    serverName: srv,
-                    playUrl: it.playUrl,
-                    serverItemId: sid,
-                    imdbId: it.imdbId,
-                    tvdbId: it.tvdbId
-                  };
-                  this.onOpenMedia(targetItem);
-                }
+              HarmonyPosterGridSkeleton({
+                horizontalPadding: 0,
+                bottomPadding: 12
               })
             }
-          }, (it: MpMediaItem) => it.id)
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          } else if (this.items.length === 0) {
+            GridItem() {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.film')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无符合条件的媒体条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+              }
+              .width('100%')
+              .padding({ top: 36, bottom: 36 })
+              .alignItems(HorizontalAlign.Center)
+            }
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          } else {
+            ForEach(this.items, (it: MpMediaItem) => {
+              GridItem() {
+                PosterCard({
+                  item: it,
+                  fillWidth: true,
+                  showPlayBadge: true,
+                  showWatchState: true,
+                  onTap: () => {
+                    const srv = it.serverName || this.activeLib()?.serverName || this.initialServerName;
+                    const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+                    const targetItem: MpMediaItem = {
+                      id: it.id,
+                      mediaId: it.mediaId,
+                      tmdbId: it.tmdbId,
+                      doubanId: it.doubanId,
+                      title: it.title,
+                      enTitle: it.enTitle,
+                      year: it.year,
+                      type: it.type,
+                      overview: it.overview,
+                      vote: it.vote,
+                      posterUrl: it.posterUrl,
+                      backdropUrl: it.backdropUrl,
+                      logoUrl: it.logoUrl,
+                      source: 'mediaserver',
+                      inLibrary: true,
+                      serverItemType: it.serverItemType,
+                      played: it.played,
+                      unplayedCount: it.unplayedCount,
+                      subtitle: it.subtitle,
+                      percent: it.percent,
+                      serverName: srv,
+                      playUrl: it.playUrl,
+                      serverItemId: sid,
+                      imdbId: it.imdbId,
+                      tvdbId: it.tvdbId
+                    };
+                    this.onOpenMedia(targetItem);
+                  }
+                })
+              }
+            }, (it: MpMediaItem) => it.id)
+          }
         }
+        .columnsTemplate(this.gridColumnsTemplate())
+        .columnsGap(10)
+        .rowsGap(14)
+        .padding({ left: 16, right: 16, bottom: 40 })
+        .scrollBar(BarState.Off)
       }
-      .columnsTemplate(this.gridColumnsTemplate())
-      .columnsGap(10)
-      .rowsGap(14)
-      .padding({ left: 16, right: 16, bottom: 40 })
-      .scrollBar(BarState.Off)
+      .onRefreshing(() => { this.loadActiveLibrary(); })
       .layoutWeight(1)
     }
     .width('100%')

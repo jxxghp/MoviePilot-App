@@ -32,7 +32,7 @@ if ! command -v hvigorw >/dev/null 2>&1; then
 fi
 
 python3 "$ROOT/tools/sync-all.py" --check
-node --test "$ROOT/tools/harmony/test-passkey.mjs"
+node --test "$ROOT"/tools/harmony/test-*.mjs
 bash "$ROOT/tools/rust/build-harmony.sh"
 
 # 若 CI CLI 工具链的 SDK 平台微版本号（如 26.0.0）与本地工程声明（26.0.1）不同，构建期临时对齐并在退出时无损恢复

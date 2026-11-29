@@ -39,6 +39,8 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
   private var desiredRate: Float = 1.0
   private var pendingStartPositionMs: Int = 0
   private var hasAppliedStartSeek = false
+  private var isApplyingStartSeek = false
+  private var playRequested = false
   private var cachedAudioTracks: [EngineTrack] = []
   private var cachedSubtitleTracks: [EngineTrack] = []
 
@@ -82,7 +84,9 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
   }
 
   var isSeekable: Bool {
-    guard let item = currentItem, item.status == .readyToPlay else { return false }
+    guard hasAppliedStartSeek, let item = currentItem, item.status == .readyToPlay else {
+      return false
+    }
     return !item.seekableTimeRanges.isEmpty || durationMs > 0
   }
 
@@ -131,12 +135,17 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     hostView.removeFromSuperview()
   }
 
+  /// 先装载媒体与初始断点；完成定位前保持暂停并隐藏预加载的片头帧。
   func load(source: EngineMediaSource, options: EngineLoadOptions) throws {
+    player.pause()
+    playRequested = false
+    isApplyingStartSeek = false
     clearCurrentItemObservers()
     cachedAudioTracks = []
     cachedSubtitleTracks = []
     pendingStartPositionMs = max(0, options.startPositionMs)
     hasAppliedStartSeek = pendingStartPositionMs <= 0
+    hostView.playerLayer.isHidden = !hasAppliedStartSeek
     desiredRate = max(0.5, min(capabilities.maxRate, options.rate))
     player.allowsExternalPlayback = !options.isAudio
     hostView.playerLayer.videoGravity = options.aspectFill ? .resizeAspectFill : .resizeAspect
@@ -187,10 +196,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
         guard let self, self.currentItem === observed else { return }
         switch status {
         case .readyToPlay:
-          if !self.hasAppliedStartSeek && self.pendingStartPositionMs > 0 {
-            self.hasAppliedStartSeek = true
-            self.seek(toMs: self.pendingStartPositionMs)
-          }
+          self.applyInitialSeekIfNeeded(for: observed)
           await self.reloadTracks(for: observed)
           if self.player.rate > 0.01 {
             self.player.rate = self.desiredRate
@@ -230,12 +236,45 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     player.replaceCurrentItem(with: item)
   }
 
+  /// 保存播放意图，带断点的媒体必须等待初始 seek 完成后才输出音视频。
   func play() {
+    playRequested = true
+    guard hasAppliedStartSeek else {
+      if let item = currentItem, item.status == .readyToPlay {
+        applyInitialSeekIfNeeded(for: item)
+      }
+      return
+    }
     player.playImmediately(atRate: desiredRate)
   }
 
+  /// 暂停同时撤回待起播意图，防止定位完成的迟到回调恢复播放。
   func pause() {
+    playRequested = false
     player.pause()
+  }
+
+  /// 只在当前媒体就绪后定位，成功回执后才显示视频并兑现播放意图。
+  private func applyInitialSeekIfNeeded(for item: AVPlayerItem) {
+    guard currentItem === item, !hasAppliedStartSeek, !isApplyingStartSeek else { return }
+    isApplyingStartSeek = true
+    let target = CMTime(value: CMTimeValue(pendingStartPositionMs), timescale: 1000)
+    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) {
+      [weak self, weak item] finished in
+      Task { @MainActor [weak self, weak item] in
+        guard let self, let item, self.currentItem === item else { return }
+        self.isApplyingStartSeek = false
+        guard finished else {
+          self.onStateChanged?(.error(.unknown))
+          return
+        }
+        self.hasAppliedStartSeek = true
+        self.hostView.playerLayer.isHidden = false
+        if self.playRequested {
+          self.player.playImmediately(atRate: self.desiredRate)
+        }
+      }
+    }
   }
 
   func seek(toMs: Int) {
@@ -302,7 +341,9 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     return false
   }
 
+  /// 撤回起播意图并解绑当前媒体，使旧定位完成回调失效。
   func stopAndReleaseAsync(on queue: DispatchQueue, completion: (@Sendable () -> Void)?) {
+    playRequested = false
     clearCurrentItemObservers()
     timeControlObserver = nil
     player.pause()

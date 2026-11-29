@@ -119,7 +119,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     artworkURL: URL? = nil,
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0,
-    trackSelection: MediaPlaybackTrackSelection? = nil
+    trackSelection: MediaPlaybackTrackSelection? = nil,
+    resumeAutomatically: Bool = false
   ) async -> String? {
     do {
       let auth = try session.playbackAuthorization()
@@ -130,7 +131,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       return present(
         manifest: manifest, client: client, instanceID: session.instance.id,
         itemID: itemID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
-        queue: queue, queueIndex: queueIndex, initialTrackSelection: trackSelection)
+        queue: queue, queueIndex: queueIndex, initialTrackSelection: trackSelection,
+        resumeAutomatically: resumeAutomatically)
     } catch MediaPlaybackError.unauthorized {
       session.handleExternalUnauthorized()
       return "登录已过期，请重新登录。"
@@ -514,6 +516,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem],
     queueIndex: Int,
     initialTrackSelection: MediaPlaybackTrackSelection? = nil,
+    resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil
   ) -> String? {
@@ -532,6 +535,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       queue: queue,
       queueIndex: queueIndex,
       initialTrackSelection: initialTrackSelection,
+      resumeAutomatically: resumeAutomatically,
       deleteContentFileOnClose: deleteContentFileOnClose,
       securityScopeLease: securityScopeLease,
       onMinimize: { [weak self] vc in

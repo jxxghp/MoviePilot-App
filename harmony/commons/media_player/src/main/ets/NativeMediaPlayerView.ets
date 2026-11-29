@@ -1017,6 +1017,29 @@ export struct NativeMediaPlayerView {
         return;
       }
       this.videoPlayer = player;
+      let awaitingInitialSeek: boolean = false;
+      let preparedPlaybackStarted: boolean = false;
+
+      /** 初始定位完成后才兑现播放意图，避免准备阶段输出片头。 */
+      const startPreparedPlayback = (): void => {
+        if (gen !== this.videoLoadGeneration || awaitingInitialSeek || preparedPlaybackStarted || this.videoLoadFailed || !this.isPlaying) {
+          return;
+        }
+        preparedPlaybackStarted = true;
+        player.play().catch(() => {});
+        this.isPlaying = true;
+        this.pipController.updatePlayState(true);
+        this.startVideoProgressTimer();
+        this.resetControlsAutoHideTimer();
+      };
+
+      player.on('seekDone', (position: number) => {
+        if (gen !== this.videoLoadGeneration || !awaitingInitialSeek) { return; }
+        awaitingInitialSeek = false;
+        this.positionMs = Math.max(0, position);
+        this.isBuffering = false;
+        startPreparedPlayback();
+      });
 
       player.on('videoSizeChange', (w: number, h: number) => {
         if (gen !== this.videoLoadGeneration) { return; }
@@ -1072,7 +1095,7 @@ export struct NativeMediaPlayerView {
       });
 
       player.on('timeUpdate', (time: number) => {
-        if (gen !== this.videoLoadGeneration) { return; }
+        if (gen !== this.videoLoadGeneration || awaitingInitialSeek) { return; }
         if (!this.isDraggingSlider && this.panMode !== 'scrub') {
           this.positionMs = Math.max(0, time);
           if (this.durationMs > 0) {
@@ -1139,7 +1162,13 @@ export struct NativeMediaPlayerView {
           // 检查热切进度或本地 + 服务端断点续播
           const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
           const resumeMs = isHotSwitch ? carriedStartMs : Math.max(localResume, req.resumePositionMs ?? 0);
-          if ((isHotSwitch && resumeMs > 0) || (resumeMs > 30000 && (this.durationMs <= 0 || resumeMs < this.durationMs * 0.95))) {
+          // 首次 seek 是异步操作，必须收到 seekDone 才能开始播放。
+          const needsInitialSeek = (isHotSwitch && resumeMs > 0) ||
+            (resumeMs > 30000 && (this.durationMs <= 0 || resumeMs < this.durationMs * 0.95));
+          this.attachPipIfSupported();
+          if (needsInitialSeek) {
+            awaitingInitialSeek = true;
+            this.isBuffering = true;
             try {
               player.seek(resumeMs);
               this.positionMs = resumeMs;
@@ -1150,18 +1179,15 @@ export struct NativeMediaPlayerView {
                 this.showResumeBanner(resumeMs);
               }
             } catch {
-              // ignore
+              awaitingInitialSeek = false;
+              this.videoLoadFailed = true;
+              this.isBuffering = false;
+              this.isPlaying = false;
+              this.showTransientHud('xmark', '无法恢复播放位置，请重试');
             }
+            return;
           }
-
-          // 挂载画中画控制器
-          this.attachPipIfSupported();
-
-          player.play().catch(() => {});
-          this.isPlaying = true;
-          this.pipController.updatePlayState(true);
-          this.startVideoProgressTimer();
-          this.resetControlsAutoHideTimer();
+          startPreparedPlayback();
         } else if (state === 'playing') {
           this.isBuffering = false;
           this.isPlaying = true;
@@ -1199,7 +1225,8 @@ export struct NativeMediaPlayerView {
       const isLargeBuffer = PlaybackPreferencesStore.getBufferProfile() === 'large';
       const strategy: media.PlaybackStrategy = {
         preferredBufferDuration: isLargeBuffer ? 60 : 20,
-        showFirstFrameOnPrepare: true
+        // 断点尚未定位完成时不展示准备阶段的片头帧。
+        showFirstFrameOnPrepare: false
       };
       if (req.preferredAudioLang && req.preferredAudioLang.length > 0) {
         strategy.preferredAudioLanguage = req.preferredAudioLang;
@@ -1544,6 +1571,7 @@ export struct NativeMediaPlayerView {
     }
   }
 
+  // 切换到下一集，队列末尾不重复起播。
   private playNextVideoEpisode(): void {
     if (this.videoQueueIdx + 1 >= this.videoQueue.length) {
       return;
@@ -1551,9 +1579,9 @@ export struct NativeMediaPlayerView {
     this.playVideoEpisodeAtIndex(this.videoQueueIdx + 1).catch(() => {});
   }
 
+  // 上一集按钮始终切换分集，不根据当前进度改成重播本集。
   private playPreviousVideoEpisode(): void {
-    if (this.positionMs > 5000 || this.videoQueueIdx <= 0) {
-      this.seekVideoMs(0);
+    if (this.videoQueueIdx <= 0) {
       return;
     }
     this.playVideoEpisodeAtIndex(this.videoQueueIdx - 1).catch(() => {});
@@ -3840,10 +3868,10 @@ export struct NativeMediaPlayerView {
         }
 
         if (this.controlsVisible && !this.isLocked) {
-            // 中央播控：快退 10s · 缓冲/播放暂停 · 快进 10s
+            // 分集队列使用上下集，独立视频保留前后十秒。
             Row({ space: 28 }) {
               Stack() {
-                SymbolGlyph($r('sys.symbol.gobackward_10'))
+                SymbolGlyph($r(this.videoQueue.length > 1 ? 'sys.symbol.backward_end_fill' : 'sys.symbol.gobackward_10'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -3852,8 +3880,13 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .accessibilityText('快退 10 秒')
-              .onClick(() => this.seekVideoRelativeMs(-10000))
+              .enabled(this.videoQueue.length <= 1 || this.videoQueueIdx > 0)
+              .opacity(this.videoQueue.length > 1 && this.videoQueueIdx <= 0 ? 0.42 : 1)
+              .accessibilityText(this.videoQueue.length > 1 ? '上一集' : '快退 10 秒')
+              .onClick(() => {
+                if (this.videoQueue.length > 1) { this.playPreviousVideoEpisode(); }
+                else { this.seekVideoRelativeMs(-10000); }
+              })
 
               Stack() {
                 if (this.isBuffering) {
@@ -3876,7 +3909,7 @@ export struct NativeMediaPlayerView {
               .onClick(() => this.handleTogglePlay())
 
               Stack() {
-                SymbolGlyph($r('sys.symbol.goforward_10'))
+                SymbolGlyph($r(this.videoQueue.length > 1 ? 'sys.symbol.forward_end_fill' : 'sys.symbol.goforward_10'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -3885,8 +3918,13 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .accessibilityText('快进 10 秒')
-              .onClick(() => this.seekVideoRelativeMs(10000))
+              .enabled(this.videoQueue.length <= 1 || this.videoQueueIdx + 1 < this.videoQueue.length)
+              .opacity(this.videoQueue.length > 1 && this.videoQueueIdx + 1 >= this.videoQueue.length ? 0.42 : 1)
+              .accessibilityText(this.videoQueue.length > 1 ? '下一集' : '快进 10 秒')
+              .onClick(() => {
+                if (this.videoQueue.length > 1) { this.playNextVideoEpisode(); }
+                else { this.seekVideoRelativeMs(10000); }
+              })
             }
             .alignItems(VerticalAlign.Center)
 

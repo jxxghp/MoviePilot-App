@@ -2731,6 +2731,18 @@ export async function get(moduleName) {
                 "sort_options": ["date_created", "title", "premiere_date", "rating", "date_played"],
             }
         if endpoint == "api/v1/mediaserver/browse":
+            if mode in {"watch-state", "watch-state-refreshed"}:
+                count = 8 if mode == "watch-state" else 7
+                items = [
+                    {"item_id": "series-100", "server": server, "item_type": "Series", "title": "待看剧集",
+                     "played": True, "unplayed_count": count, "child_count": 99},
+                    {"item_id": "season-pending", "server": server, "item_type": "Season", "title": "待看的季",
+                     "played": False, "unplayed_count": 3},
+                    {"item_id": "done", "server": server, "item_type": "Season", "title": "已看完的季",
+                     "played": True, "unplayed_count": 0},
+                    {"item_id": "unknown", "server": server, "item_type": "Series", "title": "未知观看状态"},
+                ]
+                return {"items": items, "total_count": len(items), "has_more": False}
             items = [
                 {
                     "item_id": "series-100", "server": server, "server_type": "emby",

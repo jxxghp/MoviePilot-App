@@ -463,6 +463,18 @@ struct APIClientTests {
     #expect(!String(describing: APIError.businessFailure).contains("synthetic-private-message"))
   }
 
+  /// 手动取消已播放返回 false 数据仍须作为成功结果，不能误当业务失败。
+  @Test func unmarkPlayedAcceptsConfirmedFalseData() async throws {
+    APIURLProtocol.state.prepare(body: Data(#"{"success":true,"message":"","data":false}"#.utf8))
+    let body = try JSONSerialization.data(withJSONObject: [
+      "server": "Home", "item_id": "ep-1", "played": false,
+    ])
+    let endpoint = try APIEndpoint(path: ["mediaserver", "played"], method: .post, body: body)
+    let result = try await Self.client().request(endpoint, as: Bool.self)
+    #expect(result.value == false)
+    #expect(APIURLProtocol.state.requests().count == 1)
+  }
+
   /// 插件自有 success/data 不被误拆包或升级为宿主错误，标准契约仍要求显式 envelope。
   @Test func keepsPluginPayloadSeparateFromHostEnvelope() async throws {
     APIURLProtocol.state.prepare(

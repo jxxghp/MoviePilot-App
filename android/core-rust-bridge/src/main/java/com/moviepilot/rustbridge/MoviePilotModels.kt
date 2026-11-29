@@ -794,13 +794,23 @@ data class MediaServerBrowseItemDto(
     val episodeNumber: Int? = null,
     val childCount: Int? = null,
     val played: Boolean = false,
+    /** 服务端明确给出布尔观看状态，缺失时不推断未播放。 */
+    val playedKnown: Boolean = false,
     val playedPercentage: Double = 0.0,
     val resumePositionMs: Long = 0L,
     val userRating: Double = 0.0,
     val unplayedCount: Int? = null,
     val tmdbId: Int? = null,
     val mediaId: String? = null,
-)
+) {
+    /** 仅整剧和单季使用自身的非负未看集数，不从 childCount 或进度推算。 */
+    val unplayedEpisodeCount: Int?
+        get() = unplayedCount?.takeIf { it >= 0 && type.lowercase() in setOf("series", "season") }
+
+    /** 与最新入库一致：正数未看计数优先，明确看完时才显示勾选。 */
+    val showsWatchedBadge: Boolean
+        get() = played && (unplayedEpisodeCount ?: 0) == 0
+}
 
 /** 媒体服务器筛选候选项（对应 `GET /api/v1/mediaserver/filters`）。 */
 @Serializable
@@ -1399,6 +1409,8 @@ data class MediaServerItemDetailDto(
     val episodeCount: Int? = null,
     val childCount: Int? = null,
     val played: Boolean = false,
+    /** 服务端明确给出布尔观看状态，缺失时不推断未播放。 */
+    val playedKnown: Boolean = false,
     val playedPercentage: Double = 0.0,
     val resumePositionMs: Long = 0L,
     val mediaSources: List<MediaServerSourceDto> = emptyList(),
