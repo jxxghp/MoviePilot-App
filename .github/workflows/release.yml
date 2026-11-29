@@ -138,7 +138,7 @@ jobs:
   build-android:
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/shared/core-rust/target
     steps:
