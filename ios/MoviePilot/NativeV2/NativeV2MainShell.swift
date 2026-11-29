@@ -3234,13 +3234,13 @@ struct NativeMediaArtwork: View {
   var useCookies: Bool = false
   var onImageResolved: ((UIImage) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
-  @State private var image: UIImage?
+  @State private var image: NativeImageAsset?
   @State private var loadedKey: String?
 
   /// 首帧同步读取内存缓存，命中时直接呈现海报，避免返回页面或切换标签时闪烁占位图。
   var body: some View {
     let key = cacheKey
-    let resolvedImage: UIImage? =
+    let resolvedImage: NativeImageAsset? =
       if loadedKey == key, let image {
         image
       } else {
@@ -3249,7 +3249,7 @@ struct NativeMediaArtwork: View {
     return GeometryReader { bounds in
       Group {
         if let resolvedImage {
-          Image(uiImage: resolvedImage).resizable().scaledToFill()
+          NativeImageView(asset: resolvedImage)
         } else {
           placeholder
         }
@@ -3291,7 +3291,7 @@ struct NativeMediaArtwork: View {
     if let cached = NativeMediaArtworkCache.shared.memoryImage(for: key) {
       image = cached
       loadedKey = key
-      onImageResolved?(cached)
+      onImageResolved?(cached.firstFrame)
       return
     }
     if loadedKey != key {
@@ -3305,7 +3305,7 @@ struct NativeMediaArtwork: View {
       guard !Task.isCancelled else { return }
       image = diskImage
       loadedKey = key
-      onImageResolved?(diskImage)
+      onImageResolved?(diskImage.firstFrame)
       return
     }
     let settings = await NativeGlobalImageSettingsStore.shared.ensureLoaded(using: session)
@@ -3321,7 +3321,7 @@ struct NativeMediaArtwork: View {
     guard !Task.isCancelled, let decoded else { return }
     image = decoded
     loadedKey = key
-    onImageResolved?(decoded)
+    onImageResolved?(decoded.firstFrame)
   }
 
   /// 缓存键覆盖服务器实例、用户 ID、尺寸与规范化 URL，跨冷启动复用本地磁盘缓存，登出时按作用域清理。
@@ -3356,12 +3356,13 @@ struct NativeMediaArtwork: View {
 final class NativeMediaArtworkCache {
   static let shared = NativeMediaArtworkCache()
 
-  private let images = NSCache<NSString, UIImage>()
-  private var inFlight: [String: Task<UIImage?, Never>] = [:]
+  private let images = NSCache<NSString, NativeImageAsset>()
+  private var inFlight: [String: Task<NativeImageAsset?, Never>] = [:]
   private var writesSincePrune = 0
   nonisolated private static let maxDiskBytes: Int64 = 250 * 1024 * 1024
   nonisolated private static let targetDiskBytes: Int64 = 180 * 1024 * 1024
 
+  /// 将首帧和压缩动画数据纳入统一的内存上限。
   private init() {
     images.totalCostLimit = 128 * 1024 * 1024
     images.countLimit = 600
@@ -3373,19 +3374,19 @@ final class NativeMediaArtworkCache {
   }
 
   /// 同步读取 L1 内存缓存。
-  func memoryImage(for key: String) -> UIImage? {
+  func memoryImage(for key: String) -> NativeImageAsset? {
     images.object(forKey: key as NSString)
   }
 
   /// 写入 L1 内存缓存。
-  func storeMemory(_ image: UIImage, for key: String) {
-    let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
+  func storeMemory(_ image: NativeImageAsset, for key: String) {
+    let cost = image.cost
     images.setObject(image, forKey: key as NSString, cost: max(cost, 4096))
   }
 
   /// 后台线程读取 L2 磁盘缓存并解码缩略图，命中后同步回填 L1 内存缓存。
-  func diskImage(for key: String, scopeDir: String, limit: Int) async -> UIImage? {
-    let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+  func diskImage(for key: String, scopeDir: String, limit: Int) async -> NativeImageAsset? {
+    let decoded: NativeImageAsset? = await Task.detached(priority: .userInitiated) {
       guard let fileURL = Self.diskFileURL(for: key, scopeDir: scopeDir),
         let data = try? Data(contentsOf: fileURL), !data.isEmpty
       else { return nil }
@@ -3406,16 +3407,16 @@ final class NativeMediaArtworkCache {
     scopeDir: String,
     limit: Int,
     fetcher: @escaping @Sendable () async throws -> Data
-  ) async -> UIImage? {
+  ) async -> NativeImageAsset? {
     if let cached = memoryImage(for: key) { return cached }
     if let existing = inFlight[key] {
       return await existing.value
     }
-    let task = Task<UIImage?, Never> {
+    let task = Task<NativeImageAsset?, Never> {
       do {
         let data = try await fetcher()
-        guard !data.isEmpty else { return nil }
-        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+        guard !Task.isCancelled, !data.isEmpty else { return nil }
+        let decoded: NativeImageAsset? = await Task.detached(priority: .userInitiated) {
           if let fileURL = Self.diskFileURL(for: key, scopeDir: scopeDir) {
             let dir = fileURL.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -3423,6 +3424,7 @@ final class NativeMediaArtworkCache {
           }
           return Self.decodeThumbnail(data, limit: limit)
         }.value
+        guard !Task.isCancelled else { return nil }
         if let decoded {
           self.storeMemory(decoded, for: key)
           self.schedulePruneIfNeeded(scopeDir: scopeDir)
@@ -3484,12 +3486,14 @@ final class NativeMediaArtworkCache {
     }
   }
 
+  /// 按实例与用户隔离持久化图片目录。
   nonisolated private static func cacheDirectory(scopeDir: String) -> URL? {
     FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
       .appendingPathComponent("MoviePilotImageCache", isDirectory: true)
       .appendingPathComponent(scopeDir, isDirectory: true)
   }
 
+  /// 对包含 URL 的缓存键散列后落盘。
   nonisolated private static func diskFileURL(for key: String, scopeDir: String) -> URL? {
     guard let dir = cacheDirectory(scopeDir: scopeDir) else { return nil }
     let digest = SHA256.hash(data: Data(key.utf8))
@@ -3497,27 +3501,12 @@ final class NativeMediaArtworkCache {
     return dir.appendingPathComponent("\(hex).img")
   }
 
-  nonisolated static func decodeThumbnail(_ data: Data, limit: Int) -> UIImage? {
-    let rawImage: UIImage?
-    if limit > 0,
-      let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let cgImage = CGImageSourceCreateThumbnailAtIndex(
-        source, 0,
-        [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceCreateThumbnailWithTransform: true,
-          kCGImageSourceThumbnailMaxPixelSize: limit,
-        ] as CFDictionary)
-    {
-      rawImage = UIImage(cgImage: cgImage)
-    } else {
-      rawImage = UIImage(data: data)
-    }
-    guard let rawImage else { return nil }
-    // 在后台线程提前完成位图解压，避免 ProMotion 高刷滚动首帧在主线程同步解码 JPEG/PNG
-    return rawImage.preparingForDisplay() ?? rawImage
+  /// 保留动画字节及首帧，后续帧由可见组件按需解码。
+  nonisolated static func decodeThumbnail(_ data: Data, limit: Int) -> NativeImageAsset? {
+    NativeImageAsset(data: data, limit: limit)
   }
 
+  /// 根据最后访问时间回收旧缓存，保留近期图片。
   nonisolated private static func pruneDiskCache(scopeDir: String) {
     guard let dir = cacheDirectory(scopeDir: scopeDir),
       let urls = try? FileManager.default.contentsOfDirectory(

@@ -1,50 +1,83 @@
 import { image } from '@kit.ImageKit';
+import { util } from '@kit.ArkTS';
 import { MoviePilotRepository } from '../api/MoviePilotRepository';
 
+/** 按组件尺寸选择统一解码桶，限制单帧像素内存。 */
 function resolveBucketMaxPx(maxSidePx: number): number {
   if (maxSidePx <= 240) { return 256; }
   if (maxSidePx <= 680) { return 640; }
   return 1280;
 }
 
-/**
- * 鸿蒙原生带同源 Cookie 鉴权与自动降采样（防 OOM）的远程图片缓存加载器：
- * - 委托 `NativeRcpTransport.fetchBinary` 执行同源凭据守卫；
- * - 解码时根据目标渲染尺寸自动传入 `desiredSize` 按比例降采样，杜绝超大图撑爆显存；
- * - LRU 淘汰与退出登录清空缓存时主动调用 `PixelMap.release()` 释放底层像素缓冲。
- */
+/** 缓存持有首帧及压缩动画源；引用计数防止 LRU 淘汰时释放仍在显示的 PixelMap。 */
+class MpImageResource {
+  readonly firstFrame: image.PixelMap;
+  readonly animationSource: string;
+  readonly width: number;
+  readonly height: number;
+  readonly cost: number;
+  private references: number = 1;
+
+  /** 新资源的初始引用归缓存所有，组件显示时额外持有。 */
+  constructor(firstFrame: image.PixelMap, animationSource: string, width: number, height: number) {
+    this.firstFrame = firstFrame;
+    this.animationSource = animationSource;
+    this.width = width;
+    this.height = height;
+    this.cost = width * height * 4 + animationSource.length * 2;
+  }
+
+  /** 获取显示引用；已经释放的资源不可复活。 */
+  retain(): boolean {
+    if (this.references <= 0) { return false; }
+    this.references += 1;
+    return true;
+  }
+
+  /** 缓存与全部组件均不再使用时释放原生像素缓冲。 */
+  release(): void {
+    this.references -= 1;
+    if (this.references === 0) {
+      try { this.firstFrame.release(); } catch { /* 已失效的原生资源无需重试。 */ }
+    }
+  }
+}
+
+/** 同源鉴权图片加载器：保留压缩动画、首帧降采样、请求合并与有界 LRU 缓存。 */
 export class MpImageLoader {
   private static readonly MAX_ENTRIES: number = 240;
+  private static readonly MAX_BYTES: number = 64 * 1024 * 1024;
+  private static readonly MAX_RESPONSE_BYTES: number = 8 * 1024 * 1024;
   private static readonly MAX_CONCURRENT_LOADS: number = 10;
   private static activeLoads: number = 0;
+  private static generation: number = 0;
+  private static cacheBytes: number = 0;
   private static waitQueue: Array<() => void> = [];
-  private static cache: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();
-  private static inflight: Map<string, Promise<image.PixelMap | null>> = new Map<string, Promise<image.PixelMap | null>>();
+  private static cache: Map<string, MpImageResource> = new Map<string, MpImageResource>();
+  private static inflight: Map<string, Promise<MpImageResource | null>> = new Map<string, Promise<MpImageResource | null>>();
 
+  /** 限制同时进行的网络请求与首帧解码。 */
   private static async acquireSlot(): Promise<void> {
     if (MpImageLoader.activeLoads < MpImageLoader.MAX_CONCURRENT_LOADS) {
       MpImageLoader.activeLoads += 1;
       return;
     }
-    await new Promise<void>((resolve: () => void) => {
-      MpImageLoader.waitQueue.push(resolve);
-    });
+    await new Promise<void>((resolve: () => void) => { MpImageLoader.waitQueue.push(resolve); });
   }
 
+  /** 将并发槽移交等待者，避免列表图片同时展开。 */
   private static releaseSlot(): void {
     const next = MpImageLoader.waitQueue.shift();
-    if (next) {
-      next();
-    } else {
-      MpImageLoader.activeLoads = Math.max(0, MpImageLoader.activeLoads - 1);
-    }
+    if (next) { next(); } else { MpImageLoader.activeLoads = Math.max(0, MpImageLoader.activeLoads - 1); }
   }
 
+  /** 缓存键按实例与尺寸隔离，会话切换再通过 generation 作废旧请求。 */
   private static makeKey(url: string, maxSidePx: number): string {
-    return `${url.trim()}@${resolveBucketMaxPx(maxSidePx)}`;
+    return `${MoviePilotRepository.shared().baseUrl}|${url.trim()}@${resolveBucketMaxPx(maxSidePx)}`;
   }
 
-  static getCached(url: string, maxSidePx: number = 640): image.PixelMap | null {
+  /** 命中后移动到 LRU 队尾，组件取得资源后需单独 retain。 */
+  static getCached(url: string, maxSidePx: number = 640): MpImageResource | null {
     const key = MpImageLoader.makeKey(url, maxSidePx);
     const hit = MpImageLoader.cache.get(key);
     if (hit) {
@@ -55,126 +88,96 @@ export class MpImageLoader {
     return null;
   }
 
-  /** 清空全部缓存并释放所有底层 `PixelMap` 内存。 */
+  /** 清空缓存引用并作废旧会话的在途响应，正在显示的首帧由组件生命周期释放。 */
   static clearCache(): void {
-    MpImageLoader.cache.forEach((pm: image.PixelMap) => {
-      try {
-        pm.release();
-      } catch {
-        // ignore release error
-      }
-    });
+    MpImageLoader.generation += 1;
+    MpImageLoader.cache.forEach((resource: MpImageResource) => { resource.release(); });
     MpImageLoader.cache.clear();
+    MpImageLoader.cacheBytes = 0;
+    MpImageLoader.inflight.clear();
   }
 
-  static async load(url: string, maxSidePx: number = 640): Promise<image.PixelMap | null> {
+  /** 合并同一个图片尺寸桶的请求，缓存命中和页面返回均不再访问网络。 */
+  static async load(url: string, maxSidePx: number = 640): Promise<MpImageResource | null> {
     const clean = url.trim();
-    if (!clean || clean.startsWith('data:image/')) {
-      return null;
-    }
+    if (!clean) { return null; }
     const bucketPx = resolveBucketMaxPx(maxSidePx);
     const cacheKey = MpImageLoader.makeKey(clean, bucketPx);
     const cached = MpImageLoader.getCached(clean, bucketPx);
-    if (cached) {
-      return cached;
-    }
+    if (cached) { return cached; }
     const pending = MpImageLoader.inflight.get(cacheKey);
-    if (pending) {
-      return pending;
-    }
-    const task = MpImageLoader.fetchAndDecode(clean, cacheKey, bucketPx);
+    if (pending) { return pending; }
+    const task = MpImageLoader.fetchAndDecode(clean, cacheKey, bucketPx, MpImageLoader.generation);
     MpImageLoader.inflight.set(cacheKey, task);
     try {
       return await task;
     } finally {
-      MpImageLoader.inflight.delete(cacheKey);
+      if (MpImageLoader.inflight.get(cacheKey) === task) { MpImageLoader.inflight.delete(cacheKey); }
     }
   }
 
-  private static async fetchAndDecode(url: string, cacheKey: string, maxSidePx: number): Promise<image.PixelMap | null> {
+  /** 仅解码首帧，压缩动画交由系统 Image 逐帧播放；不支持的动画保持首帧。 */
+  private static async fetchAndDecode(url: string, cacheKey: string, maxSidePx: number,
+    generation: number): Promise<MpImageResource | null> {
     await MpImageLoader.acquireSlot();
+    let source: image.ImageSource | null = null;
     try {
-      const repo = MoviePilotRepository.shared();
-      await repo.ensureImageContextReady();
-      const effectiveUrl = repo.upgradeImageUrlForCurrentConfig(url);
-      let bytes = await repo.transport.fetchBinary(effectiveUrl, repo.token);
-      if ((!bytes || bytes.byteLength === 0) && !repo.transport.isSameOriginUrl(effectiveUrl)) {
-        const fallbackUrl = repo.buildBackendProxyFallbackUrl(effectiveUrl);
-        if (fallbackUrl.length > 0) {
-          bytes = await repo.transport.fetchBinary(fallbackUrl, repo.token);
+      if (generation !== MpImageLoader.generation) { return null; }
+      let bytes: ArrayBuffer | null = null;
+      if (url.startsWith('data:image/')) {
+        const comma = url.indexOf(',');
+        if (comma < 0 || !url.substring(0, comma).includes(';base64') ||
+          url.length > MpImageLoader.MAX_RESPONSE_BYTES * 4 / 3 + 128) { return null; }
+        bytes = new util.Base64Helper().decodeSync(url.substring(comma + 1)).buffer as ArrayBuffer;
+      } else {
+        const repo = MoviePilotRepository.shared();
+        await repo.ensureImageContextReady();
+        if (generation !== MpImageLoader.generation) { return null; }
+        const effectiveUrl = repo.upgradeImageUrlForCurrentConfig(url);
+        bytes = await repo.transport.fetchBinary(effectiveUrl, repo.token);
+        if ((!bytes || bytes.byteLength === 0) && !repo.transport.isSameOriginUrl(effectiveUrl)) {
+          const fallbackUrl = repo.buildBackendProxyFallbackUrl(effectiveUrl);
+          if (fallbackUrl.length > 0) { bytes = await repo.transport.fetchBinary(fallbackUrl, repo.token); }
         }
       }
-      if (!bytes || bytes.byteLength === 0) {
-        return null;
-      }
-      const source = image.createImageSource(bytes);
-      if (!source) {
-        return null;
-      }
-      let decodeOpts: image.DecodingOptions = {};
+      if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MpImageLoader.MAX_RESPONSE_BYTES ||
+        generation !== MpImageLoader.generation) { return null; }
+      source = image.createImageSource(bytes);
+      const info = await source.getImageInfo();
+      const scale = Math.min(1, maxSidePx / Math.max(info.size.width, info.size.height, 1));
+      const width = Math.max(1, Math.round(info.size.width * scale));
+      const height = Math.max(1, Math.round(info.size.height * scale));
+      let animationSource = '';
       try {
-        const info = await source.getImageInfo();
-        if (info && info.size && info.size.width > 0 && info.size.height > 0) {
-          const srcW = info.size.width;
-          const srcH = info.size.height;
-          const maxDim = Math.max(srcW, srcH);
-          if (maxDim > maxSidePx) {
-            const scale = maxSidePx / maxDim;
-            decodeOpts = {
-              desiredSize: {
-                width: Math.max(1, Math.round(srcW * scale)),
-                height: Math.max(1, Math.round(srcH * scale))
-              }
-            };
-          } else {
-            decodeOpts = {
-              desiredSize: { width: srcW, height: srcH }
-            };
-          }
-        } else {
-          decodeOpts = {
-            desiredSize: { width: maxSidePx, height: maxSidePx }
-          };
+        const count = await source.getFrameCount();
+        if (count > 1 && count <= 500 &&
+          ['image/gif', 'image/png', 'image/webp'].includes(info.mimeType)) {
+          animationSource = `data:${info.mimeType};base64,${new util.Base64Helper().encodeToStringSync(new Uint8Array(bytes))}`;
         }
-      } catch {
-        decodeOpts = {
-          desiredSize: { width: maxSidePx, height: maxSidePx }
-        };
+      } catch { /* 旧系统无动画元数据时保留首帧。 */ }
+      const pm = await source.createPixelMap({ desiredSize: { width: width, height: height } });
+      const resource = new MpImageResource(pm, animationSource, width, height);
+      if (generation !== MpImageLoader.generation) { resource.release(); return null; }
+      while (MpImageLoader.cache.size > 0 && (MpImageLoader.cache.size >= MpImageLoader.MAX_ENTRIES ||
+        MpImageLoader.cacheBytes + resource.cost > MpImageLoader.MAX_BYTES)) {
+        const oldestKey = MpImageLoader.cache.keys().next().value as string;
+        const evicted = MpImageLoader.cache.get(oldestKey);
+        MpImageLoader.cache.delete(oldestKey);
+        if (evicted) { MpImageLoader.cacheBytes -= evicted.cost; evicted.release(); }
       }
-
-      const pm = await source.createPixelMap(decodeOpts);
-      try {
-        source.release();
-      } catch {
-        // ignore release error
-      }
-      if (pm) {
-        if (MpImageLoader.cache.size >= MpImageLoader.MAX_ENTRIES) {
-          const oldestKey = MpImageLoader.cache.keys().next().value as string | undefined;
-          if (oldestKey) {
-            const evicted = MpImageLoader.cache.get(oldestKey);
-            MpImageLoader.cache.delete(oldestKey);
-            if (evicted) {
-              try { evicted.release(); } catch { /* ignore */ }
-            }
-          }
-        }
-        MpImageLoader.cache.set(cacheKey, pm);
-      }
-      return pm;
+      MpImageLoader.cache.set(cacheKey, resource);
+      MpImageLoader.cacheBytes += resource.cost;
+      return resource;
     } catch {
       return null;
     } finally {
+      if (source) { try { source.release(); } catch { /* 解码失败也释放帧源。 */ } }
       MpImageLoader.releaseSlot();
     }
   }
 }
 
-/**
- * 鸿蒙统一远程图片组件：
- * - `data:image/` 直接零开销渲染；
- * - 自动按组件尺寸估算解码分辨率桶，支持透明 PNG ClearLogo（`placeholderColor: Color.Transparent`）。
- */
+/** 统一远程/内联图片：立即显示首帧，可见后让系统逐帧播放，离屏后释放播放器。 */
 @Component
 export struct MpRemoteImage {
   @Prop @Watch('onSrcChanged') src: string = '';
@@ -184,75 +187,81 @@ export struct MpRemoteImage {
   @Prop imgRadius: number = 0;
   @Prop fit: ImageFit = ImageFit.Cover;
   @Prop placeholderColor: ResourceColor = '#1C2230';
+  @BuilderParam placeholder: () => void = this.defaultPlaceholder;
   @State private pixelMap: image.PixelMap | null = null;
-  private activeSrc: string = '';
+  @State private animationSource: string = '';
+  @State private visible: boolean = false;
+  @State private animationFailed: boolean = false;
+  private resource: MpImageResource | null = null;
+  private loadGeneration: number = 0;
 
-  aboutToAppear(): void {
-    this.syncLoad();
-  }
+  /** 默认占位沿用容器背景，插件图标可注入现有品牌回退。 */
+  @Builder
+  private defaultPlaceholder() { Column() }
 
-  onSrcChanged(): void {
-    this.syncLoad();
-  }
+  /** 组件进入页面后加载缓存首帧。 */
+  aboutToAppear(): void { this.syncLoad(); }
 
+  /** 组件退出后释放显示引用，使 LRU 淘汰能及时回收原生内存。 */
+  aboutToDisappear(): void { this.loadGeneration += 1; this.setResource(null); }
+
+  /** 列表复用时作废旧图片响应。 */
+  onSrcChanged(): void { this.syncLoad(); }
+
+  /** 根据头像、卡片与海报尺寸选择解码桶。 */
   private desiredMaxPx(): number {
-    const wNum = typeof this.imgWidth === 'number' ? this.imgWidth : 0;
-    const hNum = typeof this.imgHeight === 'number' ? this.imgHeight : 0;
-    const maxVp = Math.max(wNum, hNum);
-    if (maxVp > 0 && maxVp <= 96) {
-      return 240;
-    }
-    if (maxVp > 0 && maxVp <= 260) {
-      return 640;
-    }
-    return 1280;
+    const maxVp = Math.max(typeof this.imgWidth === 'number' ? this.imgWidth : 0,
+      typeof this.imgHeight === 'number' ? this.imgHeight : 0);
+    return maxVp > 0 && maxVp <= 96 ? 240 : (maxVp > 0 && maxVp <= 260 ? 640 : 1280);
   }
 
+  /** 先获取新资源引用再释放旧资源，避免同一张图重绑定时提前回收。 */
+  private setResource(resource: MpImageResource | null): void {
+    const next = resource && resource.retain() ? resource : null;
+    if (this.resource) { this.resource.release(); }
+    this.resource = next;
+    this.pixelMap = next ? next.firstFrame : null;
+    this.animationSource = next ? next.animationSource : '';
+    this.animationFailed = false;
+  }
+
+  /** 内存命中同步显示，异步完成后校验组件代次，避免离开页面或切图后串图。 */
   private syncLoad(): void {
+    const generation = ++this.loadGeneration;
     const target = (this.src ?? '').trim();
-    this.activeSrc = target;
-    if (!target || target.startsWith('data:image/')) {
-      this.pixelMap = null;
-      return;
-    }
+    this.setResource(null);
+    if (!target) { return; }
     const maxPx = this.desiredMaxPx();
     const hit = MpImageLoader.getCached(target, maxPx);
-    if (hit) {
-      this.pixelMap = hit;
-      return;
-    }
-    this.pixelMap = null;
-    MpImageLoader.load(target, maxPx).then((pm: image.PixelMap | null) => {
-      if (this.activeSrc === target && pm) {
-        this.pixelMap = pm;
-      }
+    if (hit) { this.setResource(hit); return; }
+    MpImageLoader.load(target, maxPx).then((resource: MpImageResource | null) => {
+      if (this.loadGeneration === generation) { this.setResource(resource); }
     }).catch(() => {});
   }
 
+  /** 使用本地压缩源播放，绝不把带鉴权的网络 URL 交给系统 Image 重发请求。 */
   build() {
-    if (this.src.startsWith('data:image/')) {
-      Image(this.src)
-        .width(this.imgWidth)
-        .height(this.imgAspectRatio > 0 ? undefined : this.imgHeight)
-        .aspectRatio(this.imgAspectRatio > 0 ? this.imgAspectRatio : undefined)
-        .borderRadius(this.imgRadius)
-        .objectFit(this.fit)
-        .backgroundColor(this.fit === ImageFit.Contain ? Color.Transparent : this.placeholderColor)
-    } else if (this.pixelMap) {
-      Image(this.pixelMap)
-        .width(this.imgWidth)
-        .height(this.imgAspectRatio > 0 ? undefined : this.imgHeight)
-        .aspectRatio(this.imgAspectRatio > 0 ? this.imgAspectRatio : undefined)
-        .borderRadius(this.imgRadius)
-        .objectFit(this.fit)
-        .backgroundColor(this.fit === ImageFit.Contain ? Color.Transparent : this.placeholderColor)
-    } else {
-      Column()
-        .width(this.imgWidth)
-        .height(this.imgAspectRatio > 0 ? undefined : this.imgHeight)
-        .aspectRatio(this.imgAspectRatio > 0 ? this.imgAspectRatio : undefined)
-        .borderRadius(this.imgRadius)
-        .backgroundColor(this.placeholderColor)
+    Stack() {
+      if (this.pixelMap) {
+        Image(this.visible && !this.animationFailed && this.animationSource.length > 0 ?
+          this.animationSource : this.pixelMap)
+          .alt(this.pixelMap)
+          .sourceSize({ width: this.resource ? this.resource.width : 640,
+            height: this.resource ? this.resource.height : 640 })
+          .width('100%')
+          .height('100%')
+          .objectFit(this.fit)
+          .onError(() => { this.animationFailed = true; })
+      } else {
+        this.placeholder()
+      }
     }
+    .width(this.imgWidth)
+    .height(this.imgAspectRatio > 0 ? undefined : this.imgHeight)
+    .aspectRatio(this.imgAspectRatio > 0 ? this.imgAspectRatio : undefined)
+    .borderRadius(this.imgRadius)
+    .clip(true)
+    .backgroundColor(this.fit === ImageFit.Contain ? Color.Transparent : this.placeholderColor)
+    .onVisibleAreaChange([0.0], (visible: boolean, ratio: number) => { this.visible = visible && ratio > 0; })
   }
 }

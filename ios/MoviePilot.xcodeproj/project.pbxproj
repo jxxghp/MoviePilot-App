@@ -41,6 +41,7 @@
 		570ED0CADD7D194D0F7AE95E /* PlaybackProgressReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0741479EF6479213B9E981B /* PlaybackProgressReporter.swift */; };
 		583FB6CD9EF8B2E2AC490998 /* PluginRemoteRuntimeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3FF0D1740E03C0842FF3D7E /* PluginRemoteRuntimeModels.swift */; };
 		5927F511B04B6D1BA62E7ACD /* NativeWorkflowCanvasPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C1F71B18FE29C82A939B7C /* NativeWorkflowCanvasPage.swift */; };
+		5B9056CCEFFB28FB154F87D5 /* NativeAnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 282A1D15F145BF0B4861BFB2 /* NativeAnimatedImage.swift */; };
 		5D3E6E5DA1BB440CBDF5E6FA /* NativeSubscribeEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7566D9064F4C7139A064B5BD /* NativeSubscribeEditorSheet.swift */; };
 		6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */; };
 		60C934B3A627113848AA3617 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 074E2F176D7B19065BD0557F /* ThirdPartyNotices.txt */; };
@@ -165,6 +166,7 @@
 		1CC709A18D7FAEDC0527EDD8 /* NativeAgentFloatingMascot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAgentFloatingMascot.swift; sourceTree = "<group>"; };
 		26F7EF16B0F3F0449AC21549 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		274895617146E30E9DDE5876 /* AccountAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountAppearance.swift; sourceTree = "<group>"; };
+		282A1D15F145BF0B4861BFB2 /* NativeAnimatedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAnimatedImage.swift; sourceTree = "<group>"; };
 		2A663A5F20E9060A67A02499 /* APNs.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = APNs.entitlements; sourceTree = "<group>"; };
 		2E6175439779975CFCB2785F /* NativeCommunityMedal3D.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCommunityMedal3D.swift; sourceTree = "<group>"; };
 		2E76B95589CF91ADA4DD7FA6 /* NativeWorkflowsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWorkflowsPage.swift; sourceTree = "<group>"; };
@@ -423,6 +425,7 @@
 				1CC709A18D7FAEDC0527EDD8 /* NativeAgentFloatingMascot.swift */,
 				ABDB7D26B25547D2A4BA97CD /* NativeAgentPetManager.swift */,
 				4C16ED956F46719320197A4C /* NativeAgentPetOverlayHost.swift */,
+				282A1D15F145BF0B4861BFB2 /* NativeAnimatedImage.swift */,
 				56A041E4198BE71B63A2B109 /* NativeAppModel.swift */,
 				DDC39012EDE608FCCD82D37B /* NativeDeviceLayout.swift */,
 				06C61A153F85D5CD1A2B2698 /* NativeDynamicActionCenter.swift */,
@@ -698,6 +701,7 @@
 				0F10DAF3C3E45285527B6679 /* NativeAgentFloatingMascot.swift in Sources */,
 				169682793A6AB8E0FB58A3E7 /* NativeAgentPetManager.swift in Sources */,
 				7AABB93D21AB8486474D8357 /* NativeAgentPetOverlayHost.swift in Sources */,
+				5B9056CCEFFB28FB154F87D5 /* NativeAnimatedImage.swift in Sources */,
 				9DF0F4028DD3BB274401298C /* NativeAppModel.swift in Sources */,
 				41EAC1FFF43BBB88B9E028CD /* NativeAppearanceSettingsPage.swift in Sources */,
 				04729F76AADB6E784C8E9C39 /* NativeAppearanceStore.swift in Sources */,

@@ -209,6 +209,22 @@ class NativeHandler(BaseHTTPRequestHandler):
 
     def reply_image(self, reference):
         """生成合成海报渐变，区分不同结果与横幅，不访问外部网络。"""
+        if "/animated/" in reference:
+            name = reference.rsplit("/", 1)[-1]
+            if name not in {"two-frames.gif", "two-frames.png", "two-frames.webp", "static.png"}:
+                self.reply(404, {"success": False})
+                return
+            data = (Path(__file__).resolve().parents[2] / "shared/fixtures/animated-images" / name).read_bytes()
+            mime = {"gif": "image/gif", "png": "image/png", "webp": "image/webp"}[name.rsplit(".", 1)[-1]]
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         width, height = (320, 180) if reference.endswith("/backdrop.png") else (128, 192)
         salt = sum(reference.encode())
         rows = bytearray()
@@ -258,7 +274,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "ready", "new", "otp", "expired", "unavailable", "slow",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
-                    "logs-empty", "logs-failed", "pet-cookie-refresh-once",
+                    "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -2267,6 +2283,14 @@ export async function get(moduleName) {
             self.reply(403, {"success": False})
             return
         plugin_id = endpoint.rsplit("/", 1)[-1]
+        if mode == "animated-images" and plugin_id == "DemoPlugin":
+            page = [
+                {"component": "VImg", "props": {"src": f"https://images.example.test/animated/{filename}", "alt": label}}
+                for filename, label in [("two-frames.gif", "GIF"), ("two-frames.png", "APNG"),
+                                        ("two-frames.webp", "WebP"), ("static.png", "PNG")]
+            ]
+            self.reply(200, {"success": True, "message": "", "data": {"page": page}})
+            return
         if plugin_id == "VueCompatDemo":
             self.reply(200, {"success": True, "message": "", "data": {"render_mode": "vue", "page": []}})
             return
@@ -2545,6 +2569,11 @@ export async function get(moduleName) {
             with self.server.lock:
                 profile["counts"]["image-auth-rejected"] += 1
             self.reply(401, {"success": False})
+        elif re.fullmatch(r"https://images\.example\.test/animated/(?:two-frames\.(?:gif|png|webp)|static\.png)", reference):
+            with self.server.lock:
+                profile["counts"]["image-served"] += 1
+                profile["counts"][f"image:{reference.rsplit('/', 1)[-1]}"] += 1
+            self.reply_image(reference)
         elif not re.fullmatch(
             r"https://images\.example\.test/(?:1[0-9]{2}|3[0-9]{2}|5[0-9]{2})/(?:poster|backdrop)\.png",
             reference,

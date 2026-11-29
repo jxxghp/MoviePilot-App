@@ -163,6 +163,25 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertIsNone(dashboard["data"]["episode_count"])
         self.assertEqual(dashboard["data"]["episode_count_month"], 4)
 
+    def test_animated_images_preserve_bytes_and_resource_authentication(self):
+        """三端共用动画经真实 HTTP 返回原始字节，仍拒绝用主令牌替代资源 Cookie。"""
+        self.request("/__native/config", b'{"profile":"a","mode":"animated-images"}')
+        status, page = self.request("/a/api/v1/plugin/page/DemoPlugin", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(page["data"]["page"]), 4)
+        cookie = "MoviePilot=" + MODULE.NativeHandler.resource_token("a")
+        for name, mime in [("two-frames.gif", "image/gif"), ("two-frames.png", "image/png"),
+                           ("two-frames.webp", "image/webp"), ("static.png", "image/png")]:
+            path = self.base + "/a/api/v1/system/img/0?imgurl=https://images.example.test/animated/" + name
+            with urlopen(Request(path, headers={"Cookie": cookie}), timeout=2) as response:
+                expected = (Path(__file__).resolve().parents[2] / "shared/fixtures/animated-images" / name).read_bytes()
+                self.assertEqual(response.headers.get_content_type(), mime)
+                self.assertEqual(response.read(), expected)
+            with self.assertRaises(HTTPError) as rejected:
+                urlopen(Request(path, headers={"Authorization": "Bearer synthetic-native-a"}), timeout=2)
+            self.assertEqual(rejected.exception.code, 401)
+            rejected.exception.close()
+
     def test_log_snapshot_is_finite_newest_first_and_resource_authenticated(self):
         """有限日志文本必须使用资源 Cookie，并保持后端倒序与管理员边界。"""
         path = self.base + "/a/api/v1/system/logging?length=-1&logfile=plugins/demoplugin.log"

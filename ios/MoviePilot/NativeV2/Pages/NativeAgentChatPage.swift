@@ -2007,28 +2007,36 @@ private struct NativeAgentMarkdownView: View {
 
 // MARK: - 附件图片加载组件与全屏预览 / 分享
 
+/// 消息附件缩略图按实例与用户缓存原始帧源，点击后交给原生预览播放。
 @MainActor
 private struct NativeAgentAttachmentImageTile: View {
   let session: NativeSession
   let attachment: NativeAgentAttachmentItem
-  let onTapImage: (UIImage) -> Void
+  let onTapImage: (NativeImageAsset) -> Void
 
-  private static let memoryCache = NSCache<NSString, UIImage>()
+  private static let memoryCache: NSCache<NSString, NativeImageAsset> = {
+    let cache = NSCache<NSString, NativeImageAsset>()
+    cache.totalCostLimit = 24 * 1024 * 1024
+    return cache
+  }()
+
+  /// 共享 URL 在不同实例或用户下可能对应不同附件。
+  private var cacheKey: String {
+    "\(session.scope.instanceID)|\(session.scope.userID)|\(attachment.url)"
+  }
   private let tileSize = CGSize(width: 200, height: 140)
 
-  @State private var image: UIImage?
+  @State private var image: NativeImageAsset?
   @State private var loading = false
 
   var body: some View {
-    let resolvedImage = image ?? Self.memoryCache.object(forKey: attachment.url as NSString)
+    let resolvedImage = image ?? Self.memoryCache.object(forKey: cacheKey as NSString)
     Group {
       if let resolvedImage {
         Button {
           onTapImage(resolvedImage)
         } label: {
-          Image(uiImage: resolvedImage)
-            .resizable()
-            .scaledToFill()
+          NativeImageView(asset: resolvedImage)
             .frame(width: tileSize.width, height: tileSize.height)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -2056,8 +2064,9 @@ private struct NativeAgentAttachmentImageTile: View {
     .task(id: attachment.url) { await load() }
   }
 
+  /// 按实例和用户隔离附件缓存，离开或切换附件后忽略迟到响应。
   private func load() async {
-    if let cached = Self.memoryCache.object(forKey: attachment.url as NSString) {
+    if let cached = Self.memoryCache.object(forKey: cacheKey as NSString) {
       image = cached
       return
     }
@@ -2068,22 +2077,25 @@ private struct NativeAgentAttachmentImageTile: View {
       let ep = try? APIEndpoint(
         path: ["message", "agent", "file", fileID],
         responseContract: .payload,
-        maximumResponseBytes: 12 * 1024 * 1024),
+        maximumResponseBytes: APIImage.maximumBytes),
       let data = try? await session.requestResourcePayload(ep).value,
-      let img = UIImage(data: data)
+      !Task.isCancelled,
+      let img = NativeImageAsset(data: data, limit: 1200)
     {
-      Self.memoryCache.setObject(img, forKey: attachment.url as NSString)
+      Self.memoryCache.setObject(img, forKey: cacheKey as NSString, cost: img.cost)
       image = img
     }
   }
 }
 
+/// 原生预览保留完整图片帧源，避免从列表进入时退回静态快照。
 private struct NativeAgentImagePreviewItem: Identifiable {
   let id = UUID()
   let title: String
-  let image: UIImage
+  let image: NativeImageAsset
 }
 
+/// 全屏附件预览复用图片播放器，并以首帧执行系统保存操作。
 @MainActor
 private struct NativeAgentImagePreviewSheet: View {
   let item: NativeAgentImagePreviewItem
@@ -2094,9 +2106,7 @@ private struct NativeAgentImagePreviewSheet: View {
     NavigationStack {
       ZStack {
         Color.black.ignoresSafeArea()
-        Image(uiImage: item.image)
-          .resizable()
-          .scaledToFit()
+        NativeImageView(asset: item.image, contentMode: .fit)
           .padding()
       }
       .navigationTitle(item.title)
@@ -2108,7 +2118,7 @@ private struct NativeAgentImagePreviewSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button(saved ? "已保存" : "保存相册") {
-            UIImageWriteToSavedPhotosAlbum(item.image, nil, nil, nil)
+            UIImageWriteToSavedPhotosAlbum(item.image.firstFrame, nil, nil, nil)
             saved = true
           }
           .tint(.primary)

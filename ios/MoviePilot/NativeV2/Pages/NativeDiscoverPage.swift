@@ -1828,7 +1828,7 @@ struct NativeDiscoverLogoBanner: View {
   var textAlignment: TextAlignment = .center
   var fallbackColor: Color? = nil
   @ObservedObject private var mediaLanguageStore = NativeMediaLanguageStore.shared
-  @State private var logoImage: UIImage?
+  @State private var logoImage: NativeImageAsset?
 
   var body: some View {
     let preferredLanguage = mediaLanguageStore.preferredMediaLanguage(for: session)
@@ -1840,7 +1840,7 @@ struct NativeDiscoverLogoBanner: View {
     let verdictKey =
       "\(key)|\(NativeMediaLogoLanguagePolicy.baseLanguageCode(preferredLanguage) ?? preferredLanguage)"
     let cachedVerdict = Self.languageVerdictCache.withLock { $0[verdictKey] }
-    let resolved: UIImage? = {
+    let resolved: NativeImageAsset? = {
       switch decision {
       case .confirmedMismatch:
         return nil
@@ -1854,9 +1854,7 @@ struct NativeDiscoverLogoBanner: View {
 
     return Group {
       if let resolved {
-        Image(uiImage: resolved)
-          .resizable()
-          .scaledToFit()
+        NativeImageView(asset: resolved, contentMode: .fit)
           .frame(maxWidth: maxWidth, maxHeight: maxHeight)
           .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
           .accessibilityLabel(fallbackTitle)
@@ -1891,7 +1889,7 @@ struct NativeDiscoverLogoBanner: View {
         return
       }
 
-      let candidate: UIImage?
+      let candidate: NativeImageAsset?
       if let cached = NativeMediaArtworkCache.shared.memoryImage(for: key) {
         candidate = cached
       } else {
@@ -1933,7 +1931,7 @@ struct NativeDiscoverLogoBanner: View {
         return
       }
 
-      guard let cgImage = candidate.cgImage else { return }
+      guard let cgImage = candidate.firstFrame.cgImage else { return }
       let origLang = originalLanguage
       let accepted = await Task.detached(priority: .userInitiated) {
         Self.verifyLogoMatchesMediaLanguage(

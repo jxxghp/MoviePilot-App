@@ -66,6 +66,31 @@ struct APIClientTests {
     #expect(APIURLProtocol.state.requests().count == 1)
   }
 
+  /// 真实动画字节经过同源代理与 Cookie 验证后仍保留完整帧序列。
+  @Test func preservesAnimatedImageResponses() async throws {
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let cookie = try Self.resourceCookie()
+    for (suffix, mime) in [("gif", "image/gif"), ("png", "image/png"), ("webp", "image/webp")] {
+      let data = try Data(
+        contentsOf: root.appendingPathComponent(
+          "shared/fixtures/animated-images/two-frames.\(suffix)"))
+      APIURLProtocol.state.prepare(
+        body: data, headers: ["Content-Type": mime],
+        refreshCookie: "\(cookie); Path=/; HttpOnly; Secure; SameSite=Lax")
+      let url = try #require(URL(string: "https://images.example/animated.\(suffix)"))
+      let response = try await Self.client().requestImage(url)
+      #expect(response.data == data && response.mimeType == mime)
+      let frames = try #require(APIImageFrames(data: response.data, maximumPixelSize: 64))
+      #expect(frames.frameCount == 2)
+      let requests = APIURLProtocol.state.requests().map(\.request)
+      #expect(requests.count == 2)
+      #expect(requests.last?.value(forHTTPHeaderField: "Cookie") == cookie)
+      #expect(requests.last?.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+  }
+
   /// 首次取图使用固定读取取得资源 Cookie；图片代理请求仅使用该 Cookie。
   @Test func requestsAuthenticatedSameOriginImageProxy() async throws {
     let cookie = try Self.resourceCookie()

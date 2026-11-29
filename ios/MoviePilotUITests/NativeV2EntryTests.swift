@@ -1808,6 +1808,67 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 从真实插件页读取 GIF/APNG/WebP 像素变化，离开并返回后保持播放且不重复请求。
+  func testNativeAnimatedImagesKeepPlayingAfterReturn() async throws {
+    let app = try await signInToNativeBusiness(mode: "animated-images")
+    defer { app.terminate() }
+    openOverflowItem("native-overflow-plugin-market", app: app)
+    let plugin = app.descendants(matching: .any)["native-installed-card-DemoPlugin"].firstMatch
+    XCTAssertTrue(plugin.waitForExistence(timeout: 12))
+    tap(plugin, app: app)
+    for label in ["GIF", "APNG", "WebP"] {
+      let tile = app.descendants(matching: .any)["native-plugin-image-\(label)"].firstMatch
+      reveal(tile, app: app)
+      XCTAssertTrue(tile.waitForExistence(timeout: 10))
+      try await assertAnimatedPixels(tile)
+    }
+    let png = app.descendants(matching: .any)["native-plugin-image-PNG"].firstMatch
+    reveal(png, app: app)
+    XCTAssertTrue(png.waitForExistence(timeout: 10))
+    XCTAssertEqual(try imageColor(png.screenshot().image), "red")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(plugin.waitForExistence(timeout: 10))
+    tap(plugin, app: app)
+    let gif = app.descendants(matching: .any)["native-plugin-image-GIF"].firstMatch
+    reveal(gif, app: app)
+    try await assertAnimatedPixels(gif)
+    let counts = try await stats()
+    for name in ["two-frames.gif", "two-frames.png", "two-frames.webp", "static.png"] {
+      XCTAssertEqual(counts["a"]?["image:\(name)"], 1)
+    }
+    XCTAssertNil(counts["a"]?["image-auth-rejected"])
+  }
+
+  /// 比较显示像素而非播放器内部状态，确保图片确实呈现了两帧。
+  private func assertAnimatedPixels(_ tile: XCUIElement) async throws {
+    var colors = Set<String>()
+    for _ in 0..<16 {
+      colors.insert(try imageColor(tile.screenshot().image))
+      if colors.contains("red") && colors.contains("blue") { return }
+      try await Task.sleep(for: .milliseconds(83))
+    }
+    XCTFail("动图没有显示两种帧颜色：\(colors)")
+  }
+
+  /// 在独立 RGBA 上下文采样图片中心，避免截图编码或屏幕缩放影响比较。
+  private func imageColor(_ image: UIImage) throws -> String {
+    let cgImage = try XCTUnwrap(image.cgImage)
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let color = try pixel.withUnsafeMutableBytes { bytes -> String in
+      let context = try XCTUnwrap(
+        CGContext(
+          data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+          space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      let channels = bytes.bindMemory(to: UInt8.self)
+      if channels[0] > 140 && channels[2] < 100 { return "red" }
+      if channels[2] > 140 && channels[0] < 100 { return "blue" }
+      return "other"
+    }
+    return color
+  }
+
   /// 验证告警子组件中的百分比、属性别名和重叠进度条在原生数据页完整呈现。
   func testNativePluginNestedProgressBars() async throws {
     let app = try await signInToNativeBusiness()

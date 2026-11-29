@@ -1,6 +1,5 @@
 import { bundleManager } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { image } from '@kit.ImageKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -19,7 +18,6 @@ import {
   MpDanmakuConfig,
   MpDanmakuConfigTestResult,
   MpDanmakuCacheClearResult,
-  MpImageLoader,
   MpRemoteImage,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
@@ -103,59 +101,13 @@ const NOTIFICATION_TYPES: string[][] = [
  */
 @Component
 struct HarmonyPluginCardIcon {
-  @Prop @Watch('onIconUrlChanged') iconUrl: string = '';
+  @Prop iconUrl: string = '';
   @Prop pluginName: string = '';
-  @State private pixelMap: image.PixelMap | null = null;
-  private activeUrl: string = '';
 
-  aboutToAppear(): void {
-    this.syncIcon();
-  }
-
-  onIconUrlChanged(): void {
-    this.syncIcon();
-  }
-
-  private syncIcon(): void {
-    const target = (this.iconUrl ?? '').trim();
-    this.activeUrl = target;
-    if (!target || target.startsWith('data:image/')) {
-      this.pixelMap = null;
-      return;
-    }
-    const cached = MpImageLoader.getCached(target, 240);
-    if (cached) {
-      this.pixelMap = cached;
-      return;
-    }
-    this.pixelMap = null;
-    MpImageLoader.load(target, 240).then((pm: image.PixelMap | null) => {
-      if (this.activeUrl === target && pm) {
-        this.pixelMap = pm;
-      }
-    }).catch(() => {});
-  }
-
+  /** 与全局图片组件共用动画、可见性和缓存生命周期，失败时保留品牌图标。 */
   build() {
-    if (this.iconUrl.startsWith('data:image/')) {
-      Image(this.iconUrl)
-        .width(44)
-        .height(44)
-        .borderRadius(12)
-        .objectFit(ImageFit.Cover)
-    } else if (this.pixelMap) {
-      Image(this.pixelMap)
-        .width(44)
-        .height(44)
-        .borderRadius(12)
-        .objectFit(ImageFit.Cover)
-    } else {
-      HarmonyEntityLogo({
-        kind: 'plugin',
-        value: this.pluginName,
-        logoSize: 44,
-        cornerRadius: 12
-      })
+    MpRemoteImage({ src: this.iconUrl, imgWidth: 44, imgHeight: 44, imgRadius: 12 }) {
+      HarmonyEntityLogo({ kind: 'plugin', value: this.pluginName, logoSize: 44, cornerRadius: 12 })
     }
   }
 }

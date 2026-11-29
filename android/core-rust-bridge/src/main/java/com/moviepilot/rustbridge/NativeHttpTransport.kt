@@ -249,6 +249,11 @@ class NativeHttpTransport(
                     skipProxyOnNotFound = false,
                 )
             }
+            .addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                val body = response.body ?: return@addInterceptor response
+                response.newBuilder().body(ImageResponseBody(body)).build()
+            }
             // 网络拦截器每一跳执行；应用拦截器只执行首跳，无法隔离重定向凭据。
             .addNetworkInterceptor { chain ->
                 val original = chain.request()

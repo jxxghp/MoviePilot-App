@@ -73,7 +73,7 @@ def main():
                 time.sleep(0.1)
         else:
             raise RuntimeError("专用 API 夹具就绪超时")
-        tests = ["testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
+        tests = ["testNativeAnimatedImagesKeepPlayingAfterReturn", "testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
                  "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
                  "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
         if args.only_test:
@@ -91,6 +91,7 @@ def main():
         environment = dict(
             os.environ,
             TEST_RUNNER_MOVIEPILOT_NATIVE_V2_E2E="1",
+            TEST_RUNNER_MOVIEPILOT_NATIVE_V2_BASE=f"http://127.0.0.1:{args.port}/",
             MOVIEPILOT_NATIVE_V2_BASE=f"http://127.0.0.1:{args.port}/",
         )
         if os.environ.get("CI"):

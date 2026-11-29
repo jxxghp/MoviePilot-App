@@ -792,6 +792,10 @@ struct NativePluginJSONRenderer: View {
       NativeMediaArtwork(session: session, reference: src, role: .poster, maximumWidth: 480)
         .frame(maxWidth: 280, minHeight: 120, maxHeight: 200)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityHidden(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(node.stringProp("alt") ?? "图片")
+        .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
     }
   }
 

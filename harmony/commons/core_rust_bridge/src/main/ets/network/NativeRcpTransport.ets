@@ -262,6 +262,7 @@ export class NativeRcpTransport {
     return this.fetchBinaryInternal(url, token, true);
   }
 
+  /** 图片响应限制为 8MB，Cookie 刷新重试仍保持原来的同源边界。 */
   private async fetchBinaryInternal(url: string, token: string, allowCookieRefresh: boolean): Promise<ArrayBuffer | null> {
     const client = http.createHttp();
     const header: Record<string, string> = {};
@@ -282,6 +283,7 @@ export class NativeRcpTransport {
       method: http.RequestMethod.GET,
       header: header,
       expectDataType: http.HttpDataType.ARRAY_BUFFER,
+      maxLimit: 8 * 1024 * 1024,
       connectTimeout: 12000,
       readTimeout: 25000,
       usingCache: !sameOrigin
@@ -298,7 +300,8 @@ export class NativeRcpTransport {
         } else if (!isResourceCookieImg) {
           this.notifyAuthIfExpired(url, token, 401, '');
         }
-      } else if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer && resp.result.byteLength > 0) {
+      } else if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer &&
+        resp.result.byteLength > 0 && resp.result.byteLength <= 8 * 1024 * 1024) {
         return resp.result as ArrayBuffer;
       }
     } catch {

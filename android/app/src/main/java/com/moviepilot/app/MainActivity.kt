@@ -21,6 +21,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.decode.DataSource
 import coil.decode.ImageSource
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.fetch.FetchResult
 import coil.fetch.Fetcher
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private var pendingDeepLinkOrigin by mutableStateOf<String?>(null)
     private var pendingExternalMedia by mutableStateOf<MediaPlaybackRequest?>(null)
 
+    /** 初始化共享图片管线、原生主题与业务导航。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -75,6 +77,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 .components {
+                    // API 29+ 使用平台逐帧解码 GIF / 动态 WebP，复用现有鉴权与缓存。
+                    add(ImageDecoderDecoder.Factory())
                     add(
                         Fetcher.Factory<android.net.Uri> { data, options, _ ->
                             val raw = data.toString()
@@ -143,16 +147,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 前台恢复插件胶囊。 */
     override fun onStart() {
         super.onStart()
         AndroidPluginCapsuleManager.onHostAppForegrounded(applicationContext)
     }
 
+    /** 恢复系统通行密钥回调。 */
     override fun onResume() {
         super.onResume()
         com.moviepilot.rustbridge.PasskeyAuthManager.notifyActivityResumed()
     }
 
+    /** 后台暂停宿主插件交互。 */
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
@@ -160,16 +167,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 处理已存在 Activity 收到的新入口。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
     }
 
+    /** 将离开应用的动作交给播放器画中画桥。 */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         PlaybackPipBridge.notifyUserLeaveHint()
     }
 
+    /** 分发通知、深链和用户授权的本地媒体。 */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         // 支持验收测试通过显式 Extra 切换外观深浅色（不引入任何硬编码业务数据）
@@ -237,12 +247,15 @@ private class Base64DataUriFetcher(
     private val dataUri: String,
     private val options: Options,
 ) : Fetcher {
+    /** 保留内联图片字节与 MIME，由同一个 Coil 解码器处理静态和动画。 */
     override suspend fun fetch(): FetchResult {
         val commaIdx = dataUri.indexOf(',')
         val header = if (commaIdx > 0) dataUri.substring(5, commaIdx) else "image/png"
         val mime = header.substringBefore(';').ifBlank { "image/png" }
         val payload = if (commaIdx > 0) dataUri.substring(commaIdx + 1) else ""
+        require(payload.length <= 8 * 1024 * 1024 * 4 / 3 + 4) { "Image response exceeds limit" }
         val bytes = Base64.decode(payload, Base64.DEFAULT)
+        require(bytes.size <= 8 * 1024 * 1024) { "Image response exceeds limit" }
         return SourceResult(
             source = ImageSource(Buffer().write(bytes), options.context),
             mimeType = mime,
