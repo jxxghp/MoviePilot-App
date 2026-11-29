@@ -11,6 +11,7 @@ struct PluginRemoteDescriptor: Decodable, Equatable, Sendable {
   let version: String?
   let bundleHash: String?
 
+  /// 对齐后端联邦入口响应中的 snake_case 字段。
   enum CodingKeys: String, CodingKey {
     case id
     case url
@@ -32,6 +33,7 @@ struct PluginRemoteDescriptor: Decodable, Equatable, Sendable {
   }
 }
 
+/// 联邦壳与原生页面共用的状态及品牌语义色。
 struct PluginVisualSemanticTokens: Codable, Equatable, Sendable {
   let success: String
   let warning: String
@@ -66,6 +68,7 @@ struct PluginVisualTokensSnapshot: Codable, Equatable, Sendable {
   let borderWidthPx: Double
   let semantic: PluginVisualSemanticTokens
 
+  /// 按当前外观解析主题、背景材质及几何令牌，供挂载和实时主题更新共同使用。
   @MainActor
   static func make(
     from appearance: NativeAppearanceStore,
@@ -96,6 +99,9 @@ struct PluginVisualTokensSnapshot: Codable, Equatable, Sendable {
     }
     let textSecondaryHex = isDark ? "#B7B1CC" : "#5B566E"
     let highContrast = UIAccessibility.isDarkerSystemColorsEnabled
+    // 浮层沿用当前原生背景色板并保留透色，避免固定暗紫底与自定义/预设背景脱节。
+    let backdropRGB = rgbComponents(from: backdropColor)
+    let elevatedOpacity = highContrast ? "0.96" : (isDark ? "0.72" : "0.90")
 
     return PluginVisualTokensSnapshot(
       mode: isDark ? "dark" : "light",
@@ -110,9 +116,8 @@ struct PluginVisualTokensSnapshot: Codable, Equatable, Sendable {
       surfaceGlassRgba: isDark
         ? (highContrast ? "rgba(24,26,38,0.82)" : "rgba(255,255,255,0.09)")
         : (highContrast ? "rgba(255,255,255,0.90)" : "rgba(255,255,255,0.68)"),
-      surfaceElevatedRgba: isDark
-        ? (highContrast ? "rgba(32,35,50,0.90)" : "rgba(30,28,44,0.84)")
-        : (highContrast ? "rgba(255,255,255,0.96)" : "rgba(255,255,255,0.88)"),
+      surfaceElevatedRgba:
+        "rgba(\(backdropRGB.r),\(backdropRGB.g),\(backdropRGB.b),\(elevatedOpacity))",
       surfaceBorderRgba: isDark
         ? (highContrast ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.16)")
         : (highContrast ? "rgba(28,26,36,0.20)" : "rgba(28,26,36,0.10)"),
@@ -136,6 +141,7 @@ struct PluginVisualTokensSnapshot: Codable, Equatable, Sendable {
     )
   }
 
+  /// 将原生颜色转换为受限的 sRGB 整数，避免 CSS 令牌中出现越界分量。
   private static func rgbComponents(from color: Color) -> (r: Int, g: Int, b: Int) {
     let ui = UIColor(color)
     var r: CGFloat = 0.62
@@ -157,6 +163,7 @@ struct PluginToastPayload: Equatable, Sendable {
   let level: String
   let message: String
 
+  /// 为一次通知分配稳定标识，便于原生展示和自动消失任务关联。
   init(id: UUID = UUID(), level: String, message: String) {
     self.id = id
     self.level = level

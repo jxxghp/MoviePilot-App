@@ -800,6 +800,11 @@ final class NativeV2EntryTests: XCTestCase {
     openOverflowItem("native-overflow-plugin-market", app: app)
     XCTAssertTrue(app.scrollViews["native-plugin-market-scroll"].waitForExistence(timeout: 15))
 
+    if ProcessInfo.processInfo.environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "dropdowns" {
+      try await verifyLiveVuePluginDropdowns(app)
+      return
+    }
+
     let signInCard = app.descendants(matching: .any)[
       "native-installed-card-AutoSignIn"
     ].firstMatch
@@ -873,6 +878,63 @@ final class NativeV2EntryTests: XCTestCase {
       webView.swipeDown(velocity: .fast)
     }
     XCTAssertTrue(app.scrollViews["native-plugin-market-scroll"].waitForExistence(timeout: 12))
+  }
+
+  /// 在真实订阅助手中展开多选及单选菜单并取图，不选择选项或保存服务端配置。
+  private func verifyLiveVuePluginDropdowns(_ app: XCUIApplication) async throws {
+    continueAfterFailure = false
+    let plugin = app.descendants(matching: .any)[
+      "native-installed-card-SubscribeAssistantEnhanced"
+    ].firstMatch
+    reveal(plugin, app: app)
+    XCTAssertTrue(plugin.waitForExistence(timeout: 12))
+    tap(plugin, app: app)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-vue-local-runtime-ready"].waitForExistence(
+        timeout: 30))
+    // iOS 将图标分组入口映射为 Other，而不是浏览器中的 button。
+    let groups = app.otherElements["选择配置分组"].firstMatch
+    XCTAssertTrue(groups.waitForExistence(timeout: 10))
+    tap(groups, app: app)
+    let completion = app.staticTexts["订阅补全"].firstMatch
+    XCTAssertTrue(completion.waitForExistence(timeout: 8))
+    tap(completion, app: app)
+
+    try tapLivePluginDropdown("暂停订阅补搜场景", app: app)
+    // iOS 未向 XCTest 暴露 Teleport 选项；等待动画结束后通过实际画面验收菜单内容和材质。
+    try await Task.sleep(nanoseconds: 800_000_000)
+    capture("native-v2-live-plugin-dropdown-multiselect")
+
+    tap(app.staticTexts["2. 暂停订阅补搜"], app: app)
+    try tapLivePluginDropdown("补搜间隔（小时）", app: app)
+    try await Task.sleep(nanoseconds: 800_000_000)
+    capture("native-v2-live-plugin-dropdown-select")
+
+    tap(app.staticTexts["2. 暂停订阅补搜"], app: app)
+    // 关闭入口属于 WebView 页头，不使用后台原生列表的滚动视口判断其可见性。
+    let close = app.webViews.firstMatch.buttons["关闭"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    XCTAssertTrue(close.isHittable)
+    close.tap()
+    XCTAssertTrue(app.scrollViews["native-plugin-market-scroll"].waitForExistence(timeout: 10))
+  }
+
+  /// WKWebView 将只读选择框暴露为带 value 的 Other；按同一行标签与实际命中区域关联控件。
+  private func tapLivePluginDropdown(_ title: String, app: XCUIApplication) throws {
+    let label = app.staticTexts[title].firstMatch
+    XCTAssertTrue(label.waitForExistence(timeout: 8))
+    reveal(label, app: app)
+    let labelFrame = label.frame
+    let candidates = app.otherElements.matching(NSPredicate(format: "value != nil AND value != ''"))
+      .allElementsBoundByIndex
+    let control = try XCTUnwrap(
+      candidates.first { element in
+        let frame = element.frame
+        return frame.minX >= labelFrame.maxX - 4
+          && abs(frame.midY - labelFrame.midY) < 12
+          && frame.height <= 44 && element.isHittable
+      })
+    tap(control, app: app)
   }
 
   /// 从隔离的一次性输入通道接收真实凭据，只保存在当前 UI 测试进程的内存。

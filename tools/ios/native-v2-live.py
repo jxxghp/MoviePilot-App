@@ -250,7 +250,7 @@ def main():
             ["xcrun", "xcresulttool", "export", "attachments", "--path", str(raw), "--output-path", str(exported)],
             env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
         )
-        if args.target == "media":
+        if args.target in ("media", "plugins"):
             for row in json.loads((exported / "manifest.json").read_text()):
                 for attachment in row.get("attachments", []):
                     name = attachment.get("suggestedHumanReadableName", "")

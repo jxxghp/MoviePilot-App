@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "protocol": "moviepilot.pluginHost",
   "protocolMajor": 2,
-  "shellVersion": "75700390411a3fec",
-  "bundleHash": "75700390411a3fec",
+  "shellVersion": "dd6d4b928ee04c20",
+  "bundleHash": "dd6d4b928ee04c20",
   "entry": "plugin-shell.html",
   "files": {
     "assets/_virtual_mf-localSharedImportMap___mfe_internal__MoviePilot__mf_owner__1-DTn7a3ns.js": {
@@ -50,16 +50,16 @@
       "sha256": "52c30d2662469f48db2b5a55bc6e5cf035a1f931090e7f478381d6a09f7392e4",
       "size": 467903
     },
-    "assets/style-DH8QWVGR.css": {
-      "sha256": "53c4d6b2b8a8efec151a4fe135ff145134e4448317d851f3db86d748c3c0da7c",
-      "size": 518582
+    "assets/style-DeQXwV7_.css": {
+      "sha256": "6fb28af014a88b5085f66e712f3e0e8793f7a6d034df72f13d146b38f4437842",
+      "size": 518994
     },
     "assets/vite-preload-helper-BzLqMsWX.js": {
       "sha256": "e3f0027760fcc6e706cd50eb1bfafc936842290235ef74f626442754dc78daaa",
       "size": 1113
     },
     "plugin-shell.html": {
-      "sha256": "ede33108065db14cb89ae0e2fb92abe90a220a8a3eea215acd46efd047b4adae",
+      "sha256": "1cc441cc3490fac74dc0f8c667c8e0bad256e62782c300ffb2a4732726ba79fe",
       "size": 1843
     },
     "remoteEntry.js": {
