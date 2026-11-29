@@ -4361,6 +4361,38 @@ final class NativeV2EntryTests: XCTestCase {
     }
   }
 
+  /// 联邦插件没有自带关闭按钮时，系统横杠仍允许下拉退出并再次打开。
+  func testNativeVuePluginSheetDismissesWithoutCloseButton() async throws {
+    let app = try await signInToNativeBusiness(mode: "vue-no-close")
+    defer { app.terminate() }
+    openOverflowItem("native-overflow-plugin-market", app: app)
+    let card = app.descendants(matching: .any)["native-installed-card-VueCompatDemo"].firstMatch
+    reveal(card, app: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    tap(card, app: app)
+    let webView = app.webViews.firstMatch
+    XCTAssertTrue(webView.waitForExistence(timeout: 15))
+    XCTAssertTrue(webView.staticTexts["合成联邦插件运行正常"].waitForExistence(timeout: 20))
+    XCTAssertFalse(app.buttons["native-vue-plugin-sheet-close"].exists)
+    XCTAssertFalse(webView.buttons["关闭插件"].exists)
+    capture("vue-plugin-system-grabber")
+    let window = app.windows.firstMatch
+    // 横杠位于弹窗顶部内侧，不能从弹窗外的状态栏区域发起手势。
+    let sheetTop = window.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: webView.frame.midX, dy: webView.frame.minY + 8))
+    let sheetBottom = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+    sheetTop.press(
+      forDuration: 0.1, thenDragTo: sheetBottom, withVelocity: .slow, thenHoldForDuration: 0.2)
+    await fulfillment(
+      of: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: webView)],
+      timeout: 10)
+    XCTAssertTrue(card.waitForExistence(timeout: 8))
+    tap(card, app: app)
+    XCTAssertTrue(webView.staticTexts["合成联邦插件运行正常"].waitForExistence(timeout: 15))
+    let counts = try await stats()
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// Route A 端到端真机视觉与桥接验收：
   /// 1. 在完全无前端 HTML / 3000 端口的纯 API 夹具上，打开 Vue 联邦插件 `VueCompatDemo`；
   /// 2. 校验 `mp-plugin://shell/` 本地预热运行时加载合成 ESM `remoteEntry.js`、Native Bridge 鉴权 API 代理与零令牌安全；

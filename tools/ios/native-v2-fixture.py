@@ -275,7 +275,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
-                    "watch-state", "watch-state-refreshed",
+                    "watch-state", "watch-state-refreshed", "vue-no-close",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -2122,6 +2122,7 @@ function createDemoComponent(Vue, mode) {
                             variant: 'tonal',
                             color: 'secondary',
                             'aria-label': '关闭插件',
+                            style: { display: __NATIVE_SHOW_CLOSE__ ? '' : 'none' },
                             onClick: () => emit('close'),
                           },
                           () => '关闭插件'
@@ -2242,7 +2243,7 @@ export async function get(moduleName) {
   return () => ({ __esModule: true, default: comp });
 }
 """
-        data = js_body.encode("utf-8")
+        data = js_body.replace("__NATIVE_SHOW_CLOSE__", "false" if mode == "vue-no-close" else "true").encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))

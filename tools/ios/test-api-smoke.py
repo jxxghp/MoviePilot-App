@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import urlopen
@@ -29,6 +30,32 @@ def main():
     root = Path(__file__).resolve().parents[2]
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    tests = ["testNativeVuePluginSheetDismissesWithoutCloseButton", "testNativeLatestWatchBadgesRefresh", "testNativeAnimatedImagesKeepPlayingAfterReturn", "testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
+             "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
+             "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
+    if args.only_test:
+        if set(args.only_test) - set(tests):
+            raise ValueError("只能选择已声明的 smoke 用例")
+        tests = list(dict.fromkeys(args.only_test))
+    animated = "testNativeAnimatedImagesKeepPlayingAfterReturn"
+    if animated in tests and len(tests) > 1:
+        # 持续动图会让部分 XCTest 版本在重启 App 后仍等待动画结束；独立设备隔离其自动化状态。
+        groups = {"standard": [test for test in tests if test != animated], "animated": [animated]}
+        summaries = {}
+        for index, (name, selected) in enumerate(groups.items()):
+            command = [sys.executable, str(Path(__file__).resolve()), "--derived-data", str(args.derived_data),
+                       "--output-dir", str(output / name), "--port", str(args.port + index)]
+            if args.runtime_version:
+                command += ["--runtime-version", args.runtime_version]
+            for test in selected:
+                command += ["--only-test", test]
+            run(*command)
+            summaries[name] = json.loads((output / name / "summary.json").read_text())
+        combined = {key: sum(summary.get(key, 0) for summary in summaries.values())
+                    for key in ("totalTestCount", "passedTests", "failedTests", "skippedTests")}
+        combined["groups"] = summaries
+        (output / "summary.json").write_text(json.dumps(combined, indent=2))
+        return
     parent = Path(os.environ.get("MOVIEPILOT_SIMULATOR_CACHE_DIR", "")) if os.environ.get("MOVIEPILOT_SIMULATOR_CACHE_DIR") else (
         Path(os.environ["RUNNER_TEMP"]) if os.environ.get("CI") else Path.home() / "Library/Caches/MoviePilotSimulator"
     )
@@ -73,13 +100,6 @@ def main():
                 time.sleep(0.1)
         else:
             raise RuntimeError("专用 API 夹具就绪超时")
-        tests = ["testNativeLatestWatchBadgesRefresh", "testNativeAnimatedImagesKeepPlayingAfterReturn", "testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
-                 "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
-                 "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
-        if args.only_test:
-            if set(args.only_test) - set(tests):
-                raise ValueError("只能选择已声明的 smoke 用例")
-            tests = list(dict.fromkeys(args.only_test))
         result = scratch / "smoke.xcresult"
         command = ["xcodebuild", "test-without-building", "-xctestrun", str(runs[0]),
                    "-destination", f"platform=iOS Simulator,id={simulator}", "-parallel-testing-enabled", "NO",

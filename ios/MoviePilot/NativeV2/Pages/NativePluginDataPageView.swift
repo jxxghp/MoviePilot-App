@@ -1285,7 +1285,7 @@ final class NativeVueSheetBridge: ObservableObject {
 
 /// V1 风格原生 Modal Sheet 容器：专用于 `render_mode == "vue"` 的插件数据页 / 配置弹窗，
 /// 以及原生无法完整呈现的 JSON 插件兼容视图。
-/// 模块联邦插件自带顶部栏与退出按钮，默认不再重复渲染宿主导航栏与关闭按钮；
+/// 模块联邦插件保留自己的顶部栏，并统一显示系统下拉横杠，保证缺少关闭按钮时仍能退出；
 /// 传统 JSON 插件切换兼容网页样式或回退旧版网页壳时，继续由宿主展示导航栏与关闭按钮。
 @MainActor
 struct NativeVuePluginSheet: View {
@@ -1295,13 +1295,14 @@ struct NativeVuePluginSheet: View {
   let surface: NativeVuePluginWebContainer.Surface
   /// 插件是否带详情页：配置入口需先经由详情弹窗的设置按钮切换。
   let pluginHasPage: Bool
-  /// 是否为自带退出按钮的模块联邦组件插件（传统插件兼容网页视图传 `false`）。
+  /// 是否为模块联邦组件插件（传统插件兼容网页视图传 `false`）。
   let isFederationPlugin: Bool
 
   @Environment(\.dismiss) private var dismiss
   @StateObject private var bridge: NativeVueSheetBridge
   @State private var usesLegacyFallback = false
 
+  /// 创建受控插件弹窗，并以系统下拉手势提供统一退出入口。
   init(
     session: NativeSession,
     pluginID: String,
@@ -1319,6 +1320,7 @@ struct NativeVuePluginSheet: View {
     _bridge = StateObject(wrappedValue: NativeVueSheetBridge(defaultTitle: pluginName))
   }
 
+  /// 联邦组件使用自己的导航栏，旧版兼容网页继续使用宿主导航栏。
   private var hidesAppNavigationBar: Bool {
     isFederationPlugin && !usesLegacyFallback
   }
@@ -1402,7 +1404,7 @@ struct NativeVuePluginSheet: View {
       }
     }
     .presentationDetents([.large])
-    .presentationDragIndicator(hidesAppNavigationBar ? .hidden : .visible)
+    .presentationDragIndicator(.visible)
     .onChange(of: bridge.shouldDismiss) { closed in
       if closed { dismiss() }
     }
