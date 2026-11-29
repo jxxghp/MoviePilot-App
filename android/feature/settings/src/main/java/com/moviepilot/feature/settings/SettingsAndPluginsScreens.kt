@@ -192,6 +192,7 @@ fun SettingsHubScreen(
     onSwitchServer: (() -> Unit)? = null,
     onOpenChannelAuth: () -> Unit = {},
     onSendTestNotification: (() -> Boolean)? = null,
+    onAutomaticAppUpdateChecksChanged: (Boolean) -> Unit = {},
     permissions: PermissionsFfi? = null,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -571,6 +572,10 @@ fun SettingsHubScreen(
                                 Text("客户端版本", color = colors.textSecondary, fontSize = 14.sp)
                                 NativeAdaptiveBadge("v$appVersion", tint = colors.accent)
                             }
+                            AppUpdateSettingsPanel(
+                                updateRepository = remember(context) { AppUpdateRepository(context) },
+                                onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
+                            )
                             if (onSwitchServer != null) {
                                 HorizontalDivider(color = colors.divider)
                                 SettingsRow(
