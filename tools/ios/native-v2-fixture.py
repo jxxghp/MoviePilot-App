@@ -275,6 +275,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
+                    "watch-state", "watch-state-refreshed",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -2661,7 +2662,7 @@ export async function get(moduleName) {
     @staticmethod
     def mediaserver_fixture(endpoint, query, mode):
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
-        if mode != "mediaserver":
+        if mode not in {"mediaserver", "watch-state", "watch-state-refreshed"}:
             if endpoint == "api/v1/mediaserver/browse":
                 return {"items": [], "total_count": 0, "start_index": 0, "limit": 30, "has_more": False}
             if endpoint == "api/v1/mediaserver/filters":
@@ -2696,6 +2697,19 @@ export async function get(moduleName) {
                 }
             ]
         if endpoint == "api/v1/mediaserver/latest":
+            if mode in {"watch-state", "watch-state-refreshed"}:
+                count = 8 if mode == "watch-state" else 7
+                return [
+                    {"id": "series-100", "item_id": "series-100", "server": server,
+                     "type": "电视剧", "item_type": "Series", "title": "待看剧集",
+                     "played": False, "unplayed_count": count,
+                     "image": "https://images.example.test/301/poster.png"},
+                    {"id": "done", "item_id": "done", "server": server,
+                     "type": "电视剧", "item_type": "Season", "title": "已看完的季",
+                     "played": True, "unplayed_count": 0},
+                    {"id": "unknown", "item_id": "unknown", "server": server,
+                     "type": "电视剧", "item_type": "Series", "title": "未知观看状态"},
+                ]
             return [
                 {
                     "id": "series-100", "item_id": "series-100", "server": "Emby", "type": "Series",

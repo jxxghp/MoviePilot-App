@@ -25,6 +25,7 @@ export interface MpUsageReportingConfig {
   serverHost: string;
 }
 
+/** 媒体卡片保留服务端身份和可空的真实观看数据，库存不代表已看完。 */
 export interface MpMediaItem {
   id: string;
   mediaId: string;
@@ -41,6 +42,9 @@ export interface MpMediaItem {
   logoUrl: string;
   source: string;
   inLibrary: boolean;
+  serverItemType?: string;
+  played?: boolean;
+  unplayedCount?: number;
   subtitle: string;
   percent: number;
   serverName: string;
@@ -2050,6 +2054,7 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 统一解析卡片展示字段；缺失的用户状态保持 undefined，不从播放百分比推算。 */
   private parseMediaItem(raw: Object, fallbackSource: string = 'themoviedb'): MpMediaItem | null {
     const r = asRec(raw);
     if (!r) { return null; }
@@ -2155,6 +2160,11 @@ export class MoviePilotRepository {
       logoUrl: this.resolveImageUrl(rawLogo, useCookies),
       source: resolvedSource,
       inLibrary: boolVal(r, 'in_library', false) || isMediaServerSrc,
+      serverItemType: strVal(r, 'item_type') || strVal(r, 'type'),
+      played: typeof r['played'] === 'boolean' ? r['played'] as boolean : undefined,
+      unplayedCount: typeof r['unplayed_count'] === 'number' &&
+        Number.isInteger(r['unplayed_count'] as number) && (r['unplayed_count'] as number) >= 0 ?
+        r['unplayed_count'] as number : undefined,
       subtitle: subText,
       percent: Math.round(rawPercent),
       serverName: strVal(r, 'server'),

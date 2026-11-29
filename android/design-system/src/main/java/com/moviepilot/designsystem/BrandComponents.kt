@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -72,6 +73,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -881,6 +884,8 @@ fun NativePosterCard(
     posterUrl: String?,
     voteAverage: Double = 0.0,
     inLibrary: Boolean = false,
+    unplayedCount: Int? = null,
+    watched: Boolean = false,
     bottomBadgeText: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -975,7 +980,22 @@ fun NativePosterCard(
                     )
                 }
             }
-            if (inLibrary) {
+            if (unplayedCount != null && unplayedCount > 0) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
+                        .clip(CircleShape).background(Color(0xFF2CC856))
+                        .border(1.4.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = unplayedCount.toString(), color = Color.White,
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { contentDescription = "还有 $unplayedCount 集未看" },
+                    )
+                }
+            } else if (watched || inLibrary) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -988,7 +1008,7 @@ fun NativePosterCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "已入库",
+                        contentDescription = if (watched) "已看完" else "已入库",
                         tint = Color.White,
                         modifier = Modifier.size(13.dp),
                     )

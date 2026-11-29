@@ -2914,13 +2914,16 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
     return NativeDiscoverMedia(
-      id: "latest|\(identifier)",
+      id: "latest|\(resolvedServer)|\(identifier)",
       title: title,
       year: item.year?.value ?? item.subtitle,
       posterReference: item.image,
       mediaServerItemID: rawItemID,
       mediaServerName: resolvedServer,
-      mediaServerItemType: item.type
+      mediaServerItemType: item.itemType ?? item.type,
+      watchState: MediaServerWatchState(
+        itemType: item.itemType ?? item.type, played: item.played, unplayedCount: item.unplayedCount
+      )
     )
   }
 
@@ -3901,11 +3904,16 @@ private struct NativeMediaServerPlayItem: Decodable, Sendable {
   let year: NativeMediaServerScalar?
   let image: String?
   let percent: Double?
+  let itemType: String?
+  let played: Bool?
+  let unplayedCount: Int?
 
   /// 映射 MediaServerPlayItem 的稳定字段。
   private enum CodingKeys: String, CodingKey {
-    case id, server, type, title, subtitle, year, image, percent
+    case id, server, type, title, subtitle, year, image, percent, played
     case itemID = "item_id"
+    case itemType = "item_type"
+    case unplayedCount = "unplayed_count"
   }
 }
 

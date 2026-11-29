@@ -44,6 +44,20 @@ class NativeFixtureTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
+    def test_latest_watch_state_distinguishes_counts_and_unknown(self):
+        """观看状态夹具允许真实 HTTP 刷新，不把未知值补成零或勾选。"""
+        for mode, expected in [("watch-state", 8), ("watch-state-refreshed", 7)]:
+            with self.server.lock:
+                self.server.profiles["a"]["mode"] = mode
+            status, response = self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            rows = response["data"]
+            self.assertEqual(rows[0]["unplayed_count"], expected)
+            self.assertTrue(rows[1]["played"])
+            self.assertNotIn("unplayed_count", rows[2])
+            self.assertNotIn("played", rows[2])
+        self.assertEqual(self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-b")[0], 401)
+
     def test_agent_and_dashboard_use_current_routes(self):
         """当前 Agent 命名空间和首页遥测均有显式夹具，旧接口不能悄悄继续成功。"""
         for endpoint in ("message/agent/commands", "message/agent/sessions", "dashboard/cpu",

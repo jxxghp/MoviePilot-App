@@ -66,9 +66,11 @@ struct DiscoverMediaShelf {
   @Prop title: string = '';
   @Prop items: MpMediaItem[] = [];
   @Prop exploreKey: string = '';
+  @Prop showWatchState: boolean = false;
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenExplore: (src: string) => void = () => {};
 
+  /** 海报架按模块传递角标语义，最新入库不复用已入库勾选。 */
   build() {
     if (this.items.length > 0) {
       Column({ space: 12 }) {
@@ -95,6 +97,7 @@ struct DiscoverMediaShelf {
               PosterCard({
                 item: it,
                 cardWidth: 116,
+                showWatchState: this.showWatchState,
                 onTap: () => this.onOpenMedia(it)
               })
             }, (it: MpMediaItem) => `${this.title}_${it.id}`)
@@ -139,7 +142,7 @@ function formatCommaInt(n: number): string {
   return out;
 }
 
-/** 通用 2:3 影视海报卡片（右上角评分或绿色已入库标记）。 */
+/** 通用 2:3 海报，最新入库的观看角标与普通推荐的库存标记相互独立。 */
 @Component
 struct PosterCard {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
@@ -151,7 +154,20 @@ struct PosterCard {
   @Prop cardWidth: number = 116;
   @Prop fillWidth: boolean = false;
   @Prop showPlayBadge: boolean = false;
+  @Prop showWatchState: boolean = false;
   onTap: () => void = () => {};
+
+  /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
+  private unplayedEpisodeCount(): number | undefined {
+    const kind = (this.item.serverItemType ?? '').toLowerCase();
+    if (kind !== 'series' && kind !== 'season') { return undefined; }
+    return this.item.unplayedCount;
+  }
+
+  /** 有未看数字时优先显示数字，明确看完后才显示勾选。 */
+  private showsWatchedBadge(): boolean {
+    return this.item.played === true && (this.unplayedEpisodeCount() ?? 0) === 0;
+  }
 
   @Builder
   private posterContextMenuBuilder() {
@@ -168,6 +184,7 @@ struct PosterCard {
     }
   }
 
+  /** 保留海报布局，只替换最新入库右上角的状态来源。 */
   build() {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopEnd }) {
@@ -214,7 +231,19 @@ struct PosterCard {
           .borderRadius(13)
           .backgroundColor('#99000000')
           .position({ right: 6, bottom: 6 })
-        } else if (this.item.inLibrary) {
+        } else if (this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
+          Text(String(this.unplayedEpisodeCount()))
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .constraintSize({ minWidth: 22, minHeight: 22 })
+            .padding({ left: 5, right: 5 })
+            .borderRadius(11)
+            .backgroundColor('#E034C759')
+            .border({ width: 1.2, color: Color.White, radius: 11 })
+            .margin(6)
+            .accessibilityText(`还有 ${this.unplayedEpisodeCount()} 集未看`)
+        } else if (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary) {
           Stack() {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(11).fontColor([Color.White])
           }
@@ -224,7 +253,8 @@ struct PosterCard {
           .backgroundColor('#E034C759')
           .border({ width: 1.2, color: Color.White, radius: 11 })
           .margin(6)
-        } else if (this.item.vote > 0) {
+          .accessibilityText(this.showWatchState ? '已看完' : '已入库')
+        } else if (!this.showWatchState && this.item.vote > 0) {
           Text(this.item.vote.toFixed(1))
             .fontSize(10.5)
             .fontWeight(FontWeight.Bold)
@@ -1046,6 +1076,7 @@ export struct HarmonyDiscoverPage {
       DiscoverMediaShelf({
         title: '最新入库',
         items: this.recentItems,
+        showWatchState: true,
         exploreKey: '',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
         onOpenExplore: (src: string) => this.onOpenExplore(src)

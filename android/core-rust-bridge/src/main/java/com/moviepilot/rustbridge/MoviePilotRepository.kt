@@ -1781,6 +1781,9 @@ class MoviePilotRepository(context: Context) {
                     serverType = serverType,
                     source = serverName,
                     inLibrary = true,
+                    serverItemType = obj.str("item_type") ?: obj.str("type"),
+                    played = obj.bool("played"),
+                    unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
                     rawJson = obj.toString(),
                 )
             }

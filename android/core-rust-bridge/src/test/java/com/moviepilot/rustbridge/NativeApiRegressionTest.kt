@@ -573,6 +573,44 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 真实 Repository 保留不同服务器/用户的未看集数，刷新时不从库存或进度推算。 */
+    @Test fun latestWatchCountsRemainScopedAndRefreshable() = runBlocking {
+        ApiFixture().use { api ->
+            var remaining = 8
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.contains("/system/setting/") -> exchange.reply(200,
+                        """{"success":true,"data":{"value":[{"name":"Home","type":"emby","enabled":true},{"name":"Other","type":"plex","enabled":true}]}}""")
+                    exchange.requestURI.path.endsWith("/mediaserver/latest") -> {
+                        val other = exchange.requestURI.rawQuery.orEmpty().contains("server=Other")
+                        val count = if (other) 3 else if (api.account == 9) 2 else remaining
+                        exchange.reply(200, """[
+                            {"id":"same-id","title":"Series","type":"电视剧","item_type":"Series","played":false,"unplayed_count":$count},
+                            {"id":"done","title":"Done","type":"电视剧","item_type":"Season","played":true,"unplayed_count":0},
+                            {"id":"unknown","title":"Unknown","type":"电视剧","item_type":"Series"},
+                            {"id":"empty","title":"Empty","type":"电视剧","item_type":"Series","unplayed_count":0}
+                        ]""")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val first = repo.fetchMediaServerLatest()
+            assertEquals(8, first.size)
+            assertEquals(8, first.first { it.serverName == "Home" && it.serverItemId == "same-id" }.unplayedEpisodeCount)
+            assertEquals(3, first.first { it.serverName == "Other" && it.serverItemId == "same-id" }.unplayedEpisodeCount)
+            assertTrue(first.first { it.serverItemId == "done" }.showsWatchedBadge)
+            assertNull(first.first { it.serverItemId == "unknown" }.unplayedEpisodeCount)
+            assertFalse(first.first { it.serverItemId == "empty" }.showsWatchedBadge)
+            remaining = 7
+            assertEquals(7, repo.fetchMediaServerLatest().first().unplayedEpisodeCount)
+            api.login(repo, "a", account = 9)
+            assertEquals(2, repo.fetchMediaServerLatest().first().unplayedEpisodeCount)
+            assertNull(MediaCardItem(serverItemType = "Movie", unplayedCount = 8).unplayedEpisodeCount)
+            assertFalse(MediaCardItem(inLibrary = true).showsWatchedBadge)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

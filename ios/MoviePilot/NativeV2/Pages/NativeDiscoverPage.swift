@@ -115,6 +115,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
   let mediaServerItemID: String?
   let mediaServerName: String?
   let mediaServerItemType: String?
+  let watchState: MediaServerWatchState?
 
   /// 后端尚无海报时 posterReference 可为空，卡片显示克制的原生缺图态。
   init(
@@ -123,7 +124,8 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
     identity: NativeMediaIdentity? = nil,
     mediaServerItemID: String? = nil,
     mediaServerName: String? = nil,
-    mediaServerItemType: String? = nil
+    mediaServerItemType: String? = nil,
+    watchState: MediaServerWatchState? = nil
   ) {
     self.id = id
     self.title = title
@@ -135,6 +137,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
     self.mediaServerItemID = mediaServerItemID
     self.mediaServerName = mediaServerName
     self.mediaServerItemType = mediaServerItemType
+    self.watchState = watchState
   }
 }
 
@@ -1095,6 +1098,7 @@ struct NativeDiscoverPage: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("native-discover-poster-\(item.id)")
+            .accessibilityValue(item.watchState?.accessibilityLabel ?? "")
             .onAppear {
               if rail.hasMore && !loadingRailIDs.contains(rail.id)
                 && index >= max(rail.items.count - 3, 0)
@@ -1180,6 +1184,7 @@ struct NativeDiscoverPage: View {
           type: item.identity?.type,
           enabled: showExistsBadge
         )
+        .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
       Text(item.title)
         .font(.subheadline.weight(.medium))
         .foregroundStyle(.primary.opacity(0.95))
@@ -1216,6 +1221,7 @@ struct NativeDiscoverPage: View {
           type: item.identity?.type,
           enabled: showExistsBadge
         )
+        .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
       Text(item.title)
         .font(.footnote.weight(.medium))
         .foregroundStyle(.primary.opacity(0.95))
@@ -1231,6 +1237,29 @@ struct NativeDiscoverPage: View {
     .multilineTextAlignment(.center)
     .frame(width: posterWidth, alignment: .center)
     .contentShape(Rectangle())
+  }
+
+  /// 最新入库独立展示未看集数或明确看完状态，普通推荐仍使用原有库存角标。
+  @ViewBuilder
+  private func latestWatchBadge(_ item: NativeDiscoverMedia) -> some View {
+    if let state = item.watchState,
+      state.accessibilityLabel != nil
+    {
+      Group {
+        if let count = state.unplayedEpisodeCount, count > 0 {
+          Text(String(count)).font(.system(size: 11, weight: .bold)).monospacedDigit()
+        } else {
+          Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+        }
+      }
+      .foregroundStyle(.white)
+      .padding(.horizontal, 5)
+      .frame(minWidth: 21, minHeight: 21)
+      .background(Color(red: 0.17, green: 0.78, blue: 0.34), in: Capsule())
+      .overlay { Capsule().strokeBorder(.white.opacity(0.92), lineWidth: 1.4) }
+      .padding(6)
+      .accessibilityHidden(true)
+    }
   }
 
   /// 优先展示简洁年份，缺少年份时才回退展示评分等简短摘要。

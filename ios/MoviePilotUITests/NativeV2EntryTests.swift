@@ -1808,6 +1808,42 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 最新入库真实未看集数、已看完与未知各自显示，刷新后采用新的用户状态。
+  func testNativeLatestWatchBadgesRefresh() async throws {
+    let app = try await signInToNativeBusiness(mode: "watch-state")
+    defer { app.terminate() }
+    let pending = app.descendants(matching: .any)["native-discover-poster-latest|Emby|series-100"]
+      .firstMatch
+    reveal(pending, app: app)
+    XCTAssertTrue(pending.waitForExistence(timeout: 12))
+    XCTAssertEqual(pending.value as? String, "还有 8 集未看")
+    let done = app.descendants(matching: .any)["native-discover-poster-latest|Emby|done"].firstMatch
+    XCTAssertTrue(done.exists)
+    XCTAssertEqual(done.value as? String, "已看完")
+    let unknown = app.descendants(matching: .any)["native-discover-poster-latest|Emby|unknown"]
+      .firstMatch
+    XCTAssertTrue(unknown.exists)
+    XCTAssertEqual(unknown.value as? String ?? "", "")
+    capture("native-latest-watch-badges")
+    let before = try await stats()["a"]?["GET api/v1/mediaserver/latest"] ?? 0
+    try await configure("a", mode: "watch-state-refreshed")
+    // 通过现有模块保存流程强制刷新同一发现页，验证已有卡片的状态替换与实际网络请求。
+    let manage = app.buttons["native-discover-manage-modules"]
+    reveal(manage, app: app)
+    tap(manage, app: app)
+    XCTAssertTrue(app.buttons["native-modules-save"].waitForExistence(timeout: 8))
+    toggle("native-module-toggle-doubanShowing", to: true, app: app)
+    tap(app.buttons["native-modules-save"], app: app)
+    XCTAssertTrue(app.buttons["native-discover-more-豆瓣热映"].waitForExistence(timeout: 12))
+    reveal(pending, app: app)
+    let updated = NSPredicate(format: "value == %@", "还有 7 集未看")
+    await fulfillment(of: [expectation(for: updated, evaluatedWith: pending)], timeout: 12)
+    let after = try await stats()
+    XCTAssertGreaterThan(after["a"]?["GET api/v1/mediaserver/latest"] ?? 0, before)
+    XCTAssertEqual(after["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 从真实插件页读取 GIF/APNG/WebP 像素变化，离开并返回后保持播放且不重复请求。
   func testNativeAnimatedImagesKeepPlayingAfterReturn() async throws {
     let app = try await signInToNativeBusiness(mode: "animated-images")

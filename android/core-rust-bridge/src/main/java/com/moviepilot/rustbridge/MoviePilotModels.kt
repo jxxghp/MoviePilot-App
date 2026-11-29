@@ -49,6 +49,9 @@ data class MediaCardItem(
     val contentRating: String? = null,
     val releaseDate: String? = null,
     val inLibrary: Boolean = false,
+    val serverItemType: String? = null,
+    val played: Boolean? = null,
+    val unplayedCount: Int? = null,
     val progressPercent: Int? = null,
     val subtitle: String? = null,
     val popularityCount: Int = 0,
@@ -60,6 +63,16 @@ data class MediaCardItem(
     val resolvedId: String
         get() = serverItemId?.takeIf { it.isNotBlank() }?.let { "${serverName.orEmpty()}:$it" }
             ?: mediaId ?: tmdbId?.toString() ?: doubanId ?: bangumiId?.toString() ?: title
+
+    /** 仅剧集或季使用已有未看集数；缺失、非法值和电影均不显示数字。 */
+    val unplayedEpisodeCount: Int?
+        get() = unplayedCount?.takeIf {
+            it >= 0 && serverItemType?.lowercase() in setOf("series", "season")
+        }
+
+    /** 数字优先于勾选，不从 inLibrary 或播放百分比推断看完。 */
+    val showsWatchedBadge: Boolean
+        get() = played == true && (unplayedEpisodeCount ?: 0) == 0
 }
 
 /** 媒体服务器继续观看条目。 */

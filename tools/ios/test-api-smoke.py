@@ -73,7 +73,7 @@ def main():
                 time.sleep(0.1)
         else:
             raise RuntimeError("专用 API 夹具就绪超时")
-        tests = ["testNativeAnimatedImagesKeepPlayingAfterReturn", "testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
+        tests = ["testNativeLatestWatchBadgesRefresh", "testNativeAnimatedImagesKeepPlayingAfterReturn", "testBuiltinAgentPetDocksAndRestoresAfterDialogs", "testAgentPetRestoresAfterPickerDismissal", "testNativePluginNestedProgressBars", "testNativeAgentChatStreamAndSessionHistory", "testNativeBusinessHidesUnpermittedEntries",
                  "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
                  "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
         if args.only_test:

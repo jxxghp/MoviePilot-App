@@ -1159,7 +1159,8 @@ fun DiscoverScreen(
                                                     year = item.year,
                                                     posterUrl = item.posterPath,
                                                     voteAverage = 0.0,
-                                                    inLibrary = true,
+                                                    unplayedCount = item.unplayedEpisodeCount,
+                                                    watched = item.showsWatchedBadge,
                                                     onClick = { onOpenMedia(item) },
                                                     modifier = Modifier.width(posterWidth),
                                                 )
