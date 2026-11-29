@@ -1196,6 +1196,7 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(mediaLibraries, key = { "${it.server}_${it.id}" }) { lib ->
+                                                var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
                                                 // 纯净封面呈现（不叠标题遮罩避免挡住封面自带文字），左上角展示服务器品牌图标，右上角展示入库数量
                                                 Box(
                                                     modifier = Modifier
@@ -1207,14 +1208,8 @@ fun DiscoverScreen(
                                                         .clickable { onOpenMediaLibrary(lib) },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
-                                                    if (!lib.imageUrl.isNullOrBlank()) {
-                                                        AsyncImage(
-                                                            model = lib.imageUrl,
-                                                            contentDescription = lib.name,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                        )
-                                                    } else {
+                                                    // 加载中或失败时沿用无封面的品牌图标与库名，成功后再隐藏占位。
+                                                    if (!coverLoaded) {
                                                         Column(
                                                             horizontalAlignment = Alignment.CenterHorizontally,
                                                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1234,6 +1229,17 @@ fun DiscoverScreen(
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
                                                         }
+                                                    }
+                                                    if (!lib.imageUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = lib.imageUrl,
+                                                            contentDescription = lib.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            onLoading = { coverLoaded = false },
+                                                            onSuccess = { coverLoaded = true },
+                                                            onError = { coverLoaded = false },
+                                                        )
                                                     }
                                                     if (lib.server.isNotBlank()) {
                                                         Box(

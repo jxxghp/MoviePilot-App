@@ -13,7 +13,7 @@ internal class ImageResponseBody(private val delegate: ResponseBody) : ResponseB
         object : ForwardingSource(delegate.source()) {
             private var received = 0L
 
-            /** 分块响应即使没有 Content-Length，也必须在超过 8MB 时结束读取。 */
+            /** 分块响应即使没有 Content-Length，也必须在超过预算时结束读取。 */
             override fun read(sink: Buffer, byteCount: Long): Long {
                 val count = super.read(sink, minOf(byteCount, MAX_BYTES - received + 1))
                 if (count > 0) received += count
@@ -38,7 +38,8 @@ internal class ImageResponseBody(private val delegate: ResponseBody) : ResponseB
     /** 关闭尚未初始化读取器的响应时，也释放原连接。 */
     override fun close() = delegate.close()
 
+    /** 压缩源预算兼容约 10–13MiB 的媒体库动图，仍避免无界读取。 */
     companion object {
-        const val MAX_BYTES = 8L * 1024 * 1024
+        const val MAX_BYTES = 16L * 1024 * 1024
     }
 }
