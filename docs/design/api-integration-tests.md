@@ -23,17 +23,25 @@
 
 先使用 `tools/rust/build-android.sh` 构建与当前源码一致的宿主 Rust 库和 Android 产物，再运行 `:core-rust-bridge:testDebugUnitTest`。测试使用桌面 JNA 和本机随机端口的 MockWebServer，覆盖真实 Repository 登录、过期响应、图片传输、离线队列及接口解析。`MOVIEPILOT_RUST_HOST_LIB_DIR` 指向宿主动态库目录；`tools/android/build-android.sh` 会自动设置并执行桥接测试、App 单测、完整 Lint 和 APK 校验。
 
-iOS 先执行 `tools/ios/test-core.sh`，再通过 `xcodebuild build-for-testing` 生成签名的模拟器 App（`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES`）。运行：
+iOS 日常 CI 执行 `tools/ios/test-core.sh`，并编译模拟器 App 与 WidgetKit 扩展。完整界面回归默认关闭；需要时在 GitHub Actions → Multiplatform CI → Run workflow 中勾选 `run_ios_ui_tests`，或通过 CLI 开启：
+
+```bash
+gh workflow run ci.yml --ref v2 -f run_ios_ui_tests=true
+```
+
+`workflow_call` 复用工作流也接受 `run_ios_ui_tests: true`，未传入时保持关闭。开启后自动使用 `build-for-testing` 编译测试包，并在构建后执行完整 smoke；失败证据通过 Actions artifact 保留。
+
+本地运行界面回归时，先通过 `xcodebuild build-for-testing` 生成签名的模拟器 App（`CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES`），再运行：
 
 ```bash
 python3 tools/ios/test-api-smoke.py \
-  --derived-data /Volumes/DISK/TmpBuild/<任务>/ios-derived \
-  --output-dir /Volumes/DISK/TmpBuild/<任务>/ios-smoke
+  --derived-data ~/Library/Caches/MoviePilotSimulator/<任务>/DerivedData \
+  --output-dir ~/Library/Caches/MoviePilotSimulator/<任务>/results
 ```
 
-所有本机 xcodebuild 命令复用 `-clonedSourcePackagesDirPath /Volumes/DISK/Xcode/SourcePackages`。smoke 脚本复用 Products，在专用模拟器上运行 Agent、权限、OTP/不记住登录、保留用户字段、插件日志与系统诊断六项交互测试；日志覆盖正常加载、空快照、手动刷新与失败后重试。不访问真实后端、账号或媒体库。为使 XCTest 可稳定等待空闲，测试启动参数关闭动态背景。脚本只清理自己创建的服务、设备和缓存，保留汇总 JSON，并在失败时导出结果包。
+所有本机 xcodebuild 命令复用 `-clonedSourcePackagesDirPath /Volumes/DISK/Xcode/SourcePackages`。smoke 脚本复用 Products，在专用模拟器上运行 Agent、桌面宠物、权限、OTP/不记住登录、保留用户字段、插件弹窗与日志、系统诊断、动图及最新入库角标等交互测试；日志覆盖正常加载、空快照、手动刷新与失败后重试。不访问真实后端、账号或媒体库。为使 XCTest 可稳定等待空闲，测试启动参数关闭动态背景。脚本只清理自己创建的服务、设备和缓存，保留汇总 JSON，并在失败时导出结果包。
 
 关闭动态背景或开启系统减弱动态效果时，渐变直接静态渲染，不保留动画时钟，避免无效帧调度与 XCTest 空闲等待超时。
-本机排查失败时可重复传入 `--only-test <方法名>` 仅重跑对应 smoke；CI 缺省仍执行全部六项并校验实际执行数量。
+本机排查失败时可重复传入 `--only-test <方法名>` 仅重跑对应 smoke；脚本未指定该参数时执行全部用例，并校验实际执行数量。CI 仅在显式打开界面回归开关时调用该脚本。
 
-`tools/ios/native-v2-fixture.py` 必须保持真实接口命名空间、日期必填及完整用户更新语义；未知路径仍返回 404 并计数。工具单测负责验证夹具不会替客户端兜底。Multiplatform CI 在 iOS 构建后实际执行上述 smoke，失败证据通过 Actions artifact 保留。
+`tools/ios/native-v2-fixture.py` 必须保持真实接口命名空间、日期必填及完整用户更新语义；未知路径仍返回 404 并计数。工具单测负责验证夹具不会替客户端兜底，属于默认执行的检查。

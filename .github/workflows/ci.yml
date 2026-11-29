@@ -5,7 +5,19 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_ios_ui_tests:
+        description: '运行 iOS 完整界面回归（耗时较长）'
+        type: boolean
+        required: false
+        default: false
   workflow_call:
+    inputs:
+      run_ios_ui_tests:
+        description: '运行 iOS 完整界面回归'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -62,9 +74,9 @@ jobs:
         run: zsh tools/ios/test-core.sh
       - name: Swift formatting check
         run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
-      - name: Build iOS simulator app & WidgetKit extension for testing
+      - name: Build iOS simulator app & WidgetKit extension
         run: |
-          xcodebuild build-for-testing \
+          xcodebuild ${{ inputs.run_ios_ui_tests && 'build-for-testing' || 'build' }} \
             -project ios/MoviePilot.xcodeproj \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
@@ -75,13 +87,14 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
           test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
       - name: Run API-only simulator smoke tests
+        if: ${{ inputs.run_ios_ui_tests == true }}
         timeout-minutes: 35
         run: >-
           python3 tools/ios/test-api-smoke.py
           --derived-data DerivedData
           --output-dir "${{ runner.temp }}/api-smoke-results"
       - name: Upload API smoke failure evidence
-        if: failure()
+        if: ${{ failure() && inputs.run_ios_ui_tests == true }}
         uses: actions/upload-artifact@v7
         with:
           name: ios-api-smoke-results

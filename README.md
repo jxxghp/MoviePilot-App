@@ -96,6 +96,7 @@ hdc shell aa start -a EntryAbility -b com.moviepilot.app
 ## GitHub Actions CI 与三端联合发布
 
 - **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：代码提交或 PR 时自动并行校验 SSOT 零漂移、Rust Clippy/单测、iOS 核心测试与模拟器编译、Android 单测与 APK 校验、以及 HarmonyOS NEXT HAP 构建校验，不会自动创建或覆盖 Release。
+- **iOS 界面回归开关**：默认关闭。需要完整交互测试时，在 Actions → Multiplatform CI → Run workflow 中勾选 `run_ios_ui_tests`；关闭时仍执行 iOS 核心测试以及 App、小组件编译检查。复用该工作流时也可传入同名布尔参数。
 - **三端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：仅在推送 `vMAJOR.MINOR.PATCH` 标签或手动触发 `workflow_dispatch` 时运行，自动并行产出并合并校验以下四份产物与统一 `SHA256SUMS`：
   - `MoviePilot-{version}-ios-unsigned.ipa`
   - `MoviePilot-{version}-android-arm64-v8a.apk`
