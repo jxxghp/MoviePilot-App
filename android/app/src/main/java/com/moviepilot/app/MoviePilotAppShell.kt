@@ -672,6 +672,7 @@ fun MoviePilotRootShell(
                     subtitles = manifest.subtitles.map {
                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                     },
+                    chapters = manifest.chapters,
                     danmakuEnabled = manifest.danmakuEnabled,
                     seriesName = manifest.seriesName,
                     seasonNumber = manifest.seasonNumber,
@@ -1176,6 +1177,7 @@ fun MoviePilotRootShell(
                                             SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                                         },
                                         isSessionBound = true,
+                                        chapters = manifest.chapters,
                                         danmakuEnabled = manifest.danmakuEnabled,
                                         seriesName = manifest.seriesName,
                                         seasonNumber = manifest.seasonNumber,

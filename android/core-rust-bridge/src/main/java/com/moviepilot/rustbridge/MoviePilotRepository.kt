@@ -5060,6 +5060,11 @@ class MoviePilotRepository(context: Context) {
             proxyFallbackUrl = resolvedRoutes.proxyFallbackUrl,
             originUrl = auth.serverUrl,
             subtitles = subs,
+            chapters = obj["chapters"].asArr().orEmpty().mapNotNull { entry ->
+                val chapter = entry.asObj() ?: return@mapNotNull null
+                val start = chapter.lng("start_ms")?.takeIf { it >= 0L } ?: return@mapNotNull null
+                PlaybackChapterDto(startMs = start, title = chapter.str("title").orEmpty())
+            }.distinctBy { it.startMs }.sortedBy { it.startMs },
             lyricsUrl = lyricsUrl,
             durationMs = obj.lng("duration_ms") ?: ((obj.dbl("duration") ?: 0.0) * 1000.0).toLong(),
             resumePositionMs = obj.lng("position_ms") ?: obj.lng("resume_position_ms") ?: 0L,

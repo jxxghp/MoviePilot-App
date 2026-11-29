@@ -672,6 +672,7 @@ fun MediaDetailScreen(
                                             playSessionId = manifest.playSessionId,
                                             progressSyncMode = manifest.progressSyncMode,
                                             resumePositionMs = manifest.resumePositionMs,
+                                            chapters = manifest.chapters,
                                             subtitles = manifest.subtitles.map {
                                                 SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                                             },
@@ -1757,6 +1758,7 @@ fun MediaSeasonDetailScreen(
                         playSessionId = manifest.playSessionId,
                         progressSyncMode = manifest.progressSyncMode,
                         resumePositionMs = manifest.resumePositionMs,
+                        chapters = manifest.chapters,
                         subtitles = manifest.subtitles.map {
                             SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                         },

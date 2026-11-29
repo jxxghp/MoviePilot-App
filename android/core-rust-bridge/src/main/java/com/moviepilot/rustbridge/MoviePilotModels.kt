@@ -861,6 +861,13 @@ data class PlaybackRoutePlanDto(
     @SerialName("route_label_zh") val routeLabelZh: String = "",
 )
 
+/** 以毫秒为单位的章节起点，标题缺省时由界面补充序号。 */
+@Serializable
+data class PlaybackChapterDto(
+    @SerialName("start_ms") val startMs: Long = 0L,
+    val title: String = "",
+)
+
 /** 媒体服务器/音乐播放流清单（对应 `GET /api/v1/mediaserver/stream-info` 与 `/stream-info/music`）。 */
 @Serializable
 data class MediaPlaybackManifestDto(
@@ -877,6 +884,7 @@ data class MediaPlaybackManifestDto(
     val proxyFallbackUrl: String? = null,
     val originUrl: String = "",
     val subtitles: List<MediaStreamSubtitleDto> = emptyList(),
+    val chapters: List<PlaybackChapterDto> = emptyList(),
     val lyricsUrl: String? = null,
     val durationMs: Long = 0L,
     val resumePositionMs: Long = 0L,

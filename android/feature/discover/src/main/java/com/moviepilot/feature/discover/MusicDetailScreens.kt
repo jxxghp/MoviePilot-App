@@ -869,6 +869,7 @@ fun QuickSeriesEpisodePickerSheet(
                     playSessionId = manifest.playSessionId,
                     progressSyncMode = manifest.progressSyncMode,
                     resumePositionMs = manifest.resumePositionMs.takeIf { it > 0L } ?: ep.resumePositionMs,
+                    chapters = manifest.chapters,
                     subtitles = manifest.subtitles.map {
                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                     },

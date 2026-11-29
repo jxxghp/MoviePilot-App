@@ -104,6 +104,7 @@ export {
   MpStorageConfig,
   MpFilterRuleGroup,
   MpExternalSubtitle,
+  MpPlaybackChapter,
   MpVideoStreamInfo,
   MpDanmakuCacheStats,
   MpDanmakuConfig,

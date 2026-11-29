@@ -800,6 +800,7 @@ fun DiscoverScreen(
                                                                             playSessionId = manifest.playSessionId,
                                                                             progressSyncMode = manifest.progressSyncMode,
                                                                             resumePositionMs = manifest.resumePositionMs,
+                                                                            chapters = manifest.chapters,
                                                                             subtitles = manifest.subtitles.map {
                                                                                 SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                                                                             },
@@ -2840,6 +2841,7 @@ fun GlobalSearchScreen(
                                                     playSessionId = manifest.playSessionId,
                                                     progressSyncMode = manifest.progressSyncMode,
                                                     resumePositionMs = manifest.resumePositionMs,
+                                                    chapters = manifest.chapters,
                                                     subtitles = manifest.subtitles.map {
                                                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                                                     },

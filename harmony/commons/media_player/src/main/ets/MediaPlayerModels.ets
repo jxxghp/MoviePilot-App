@@ -1,5 +1,5 @@
 import { media } from '@kit.MediaKit';
-import { MpExternalSubtitle, MpVideoStreamInfo, PlaybackRouteCandidate } from '@moviepilot/core_rust_bridge';
+import { MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate } from '@moviepilot/core_rust_bridge';
 
 /** 字幕轨道选项（同时覆盖内封轨道与服务端 `/stream-subtitle` 外挂轨道）。 */
 export interface HarmonySubtitleOption {
@@ -71,6 +71,7 @@ export interface HarmonyPlaybackRequest {
   progressSyncMode?: string;
   resumePositionMs?: number;
   subtitles?: HarmonySubtitleOption[];
+  chapters?: MpPlaybackChapter[];
   preferredAudioLang?: string;
   preferredAudioIndex?: number;
   preferredSubLang?: string;
@@ -276,6 +277,7 @@ export function buildPlaybackRequestFromStreamInfo(
     progressSyncMode: stream.progressSyncMode,
     resumePositionMs: resumeMs,
     subtitles: mapExternalSubtitlesToOptions(stream.subtitles),
+    chapters: stream.chapters ?? [],
     preferredAudioLang: extras?.preferredAudioLang,
     preferredAudioIndex: extras?.preferredAudioIndex,
     preferredSubLang: extras?.preferredSubLang,

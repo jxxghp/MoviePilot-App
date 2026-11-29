@@ -2990,6 +2990,11 @@ export async function get(moduleName) {
                     "duration_ms": 40000,
                     "resume_position_ms": 0,
                     "subtitles": [],
+                    "chapters": ([
+                        {"start_ms": 0, "title": "片头", "image_url": None},
+                        {"start_ms": 10000, "title": "正片", "image_url": None},
+                        {"start_ms": 25000, "title": "片尾", "image_url": None},
+                    ] if item_id == "ep-101" else []),
                 },
             },
             headers={

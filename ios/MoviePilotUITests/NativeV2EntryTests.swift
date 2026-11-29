@@ -2429,6 +2429,70 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(strmToggle.value as? String, "1")
   }
 
+  /// 验证章节高亮、铺满与方向互不干扰、小窗入口和真实展开的更多菜单。
+  func testNativeVideoChapterSeekKeepsCurrentMarker() async throws {
+    let app = try await signInToNativeBusiness("a", mode: "mediaserver")
+    defer { app.terminate() }
+    tap(tabButton("发现", app: app), app: app)
+    let resume = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'native-discover-continue-'")
+    )
+    .firstMatch
+    reveal(resume, app: app)
+    XCTAssertTrue(resume.waitForExistence(timeout: 10))
+    tap(resume, app: app)
+    let pause = app.buttons["暂停"].firstMatch
+    XCTAssertTrue(pause.waitForExistence(timeout: 10))
+    pause.tap()
+    let chapter = app.buttons["playback-chapter-10000"].firstMatch
+    XCTAssertTrue(chapter.waitForExistence(timeout: 8))
+    chapter.tap()
+    let selected = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in chapter.isSelected }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+    XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
+    XCTAssertTrue(app.buttons["播放"].firstMatch.exists)
+    let aspect = app.buttons["video-playback-aspect"].firstMatch
+    let orientation = app.buttons["video-playback-orientation"].firstMatch
+    let pip = app.buttons["video-playback-pip"].firstMatch
+    let more = app.buttons["video-playback-more"].firstMatch
+    XCTAssertTrue(aspect.isHittable)
+    XCTAssertTrue(orientation.isHittable)
+    XCTAssertTrue(pip.exists)
+    XCTAssertEqual(aspect.value as? String, "适应")
+    aspect.tap()
+    XCTAssertEqual(aspect.value as? String, "铺满裁剪")
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.height, app.windows.firstMatch.frame.width)
+    XCTAssertTrue(app.buttons["播放"].firstMatch.exists)
+    XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
+    aspect.tap()
+    XCTAssertEqual(aspect.value as? String, "适应")
+    capture("player-refined-portrait-chapters")
+    more.tap()
+    XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
+    XCTAssertFalse(app.buttons["画面适应"].firstMatch.exists)
+    capture("player-more-portrait")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
+    orientation.tap()
+    let landscape = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
+    XCTAssertEqual(aspect.value as? String, "适应")
+    capture("player-refined-landscape-chapters")
+    aspect.tap()
+    XCTAssertEqual(aspect.value as? String, "铺满裁剪")
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    capture("player-landscape-fill")
+    aspect.tap()
+    more.tap()
+    XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
+    capture("player-more-landscape")
+  }
+
   /// 端到端验收多内核播放设置持久化、真实视频起播与三内核（AVPlayer / MPV / VLCKit）热切换。
   func testNativePlaybackEngineSettingsAndMultiEngineSwitch() async throws {
     try await configure("a", mode: "mediaserver", reset: true)
@@ -2539,6 +2603,46 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(initialEngineValue, "native")
     capture("multi-engine-03-player-initial")
 
+    // 章节点击、竖屏分行与固定方向切换都复用同一播放会话。
+    let pause = app.buttons["暂停"].firstMatch
+    if pause.isHittable { pause.tap() }
+    let chapter = app.buttons["playback-chapter-10000"].firstMatch
+    XCTAssertTrue(chapter.waitForExistence(timeout: 8))
+    chapter.tap()
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    XCTAssertTrue(
+      NSPredicate(format: "label == %@", "00:10").evaluate(with: elapsed)
+        || XCTWaiter.wait(
+          for: [
+            XCTNSPredicateExpectation(
+              predicate: NSPredicate(format: "label == %@", "00:10"), object: elapsed)
+          ], timeout: 5) == .completed
+    )
+    let lock = app.buttons["video-playback-lock"].firstMatch
+    let slider = app.sliders["playback-progress"].firstMatch
+    XCTAssertGreaterThan(lock.frame.midY, slider.frame.midY + 20)
+    capture("player-portrait-chapters")
+    let orientation = app.buttons["video-playback-orientation"].firstMatch
+    orientation.tap()
+    let landscape = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
+    XCTAssertLessThan(abs(lock.frame.midY - slider.frame.midY), 20)
+    capture("player-landscape-chapters")
+    lock.tap()
+    XCTAssertEqual(lock.value as? String, "已锁定")
+    lock.tap()
+    XCTAssertEqual(lock.value as? String, "未锁定")
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    orientation.tap()
+    let portrait = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
+
     // 3. 依次在播放器右上角弹出菜单内校验播放方式展示，并一键热切换至 MPV 全能 -> VLCKit 兼容 -> AVPlayer 原生
     let switchSequence: [(title: String, expectedValue: String, shot: String)] =
       [
@@ -2568,7 +2672,7 @@ final class NativeV2EntryTests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "播放方式")
           ).firstMatch.exists)
       }
-      XCTAssertTrue(
+      XCTAssertFalse(
         app.buttons.matching(
           NSPredicate(format: "label BEGINSWITH %@", "使用外部播放器打开")
         ).firstMatch.exists)
@@ -2591,16 +2695,31 @@ final class NativeV2EntryTests: XCTestCase {
       }
       capture(step.shot)
       if step.expectedValue == "enhanced" {
-        // 旋转至横屏并收起控制层，验证 MPV 全能内核竖屏转横屏后画面完整居中铺满而非裁切在左下角。
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
-        try await Task.sleep(nanoseconds: 1_600_000_000)
-        let landscapeWin = app.windows.firstMatch
-        if app.buttons["video-playback-more"].firstMatch.isHittable {
-          landscapeWin.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-          try await Task.sleep(nanoseconds: 500_000_000)
-        }
+        // 固定方向覆盖传感器后，改用真实按钮验收 MPV 横屏居中与无控制层画面。
+        let rotation = app.buttons["video-playback-orientation"].firstMatch
+        rotation.tap()
+        XCTAssertEqual(
+          XCTWaiter.wait(
+            for: [
+              XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                  app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
+                }, object: nil)
+            ], timeout: 8), .completed)
+        let canvas = app.windows.firstMatch.coordinate(
+          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        canvas.tap()
         capture("multi-engine-04b-engine-mpv-landscape")
+        canvas.tap()
+        rotation.tap()
+        XCTAssertEqual(
+          XCTWaiter.wait(
+            for: [
+              XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in
+                  app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+                }, object: nil)
+            ], timeout: 8), .completed)
       }
     }
 

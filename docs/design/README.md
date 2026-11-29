@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [Vue 联邦插件本地运行时](vue-plugin-local-runtime-design.md) | 本地联邦壳、预热池、虚拟同源、原生桥接和视觉融合方案 |
+| [原生视频播放控制](player-controls.md) | 三端统一布局、手动横竖屏与章节进度条 |
 | [多内核播放](multi-engine-playback-design.md) | 原生与增强播放内核、切换和失败回退设计 |
 | [媒体服务器直连播放](media-server-direct-play-design.md) | 直连优先、代理回退与安全边界 |
 | [播放进度与实时会话同步](playback-progress-sync-design.md) | 播放会话、进度上报、账号绑定与离线补偿 |

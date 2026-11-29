@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--only-test", action="append", help="只重跑指定用例；缺省执行全部 smoke")
+    parser.add_argument("--export-attachments", action="store_true", help="导出截图附件用于视觉验收")
     parser.add_argument("--port", type=int, default=5330, help="专用 API 夹具端口，默认 5330")
     parser.add_argument("--runtime-version", help="可选 iOS 模拟器版本，例如 26.1；默认选择最新版本")
     args = parser.parse_args()
@@ -34,7 +35,8 @@ def main():
              "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
-        if set(args.only_test) - set(tests):
+        supported = tests + ["testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker"]
+        if set(args.only_test) - set(supported):
             raise ValueError("只能选择已声明的 smoke 用例")
         tests = list(dict.fromkeys(args.only_test))
     animated = "testNativeAnimatedImagesKeepPlayingAfterReturn"
@@ -47,6 +49,8 @@ def main():
                        "--output-dir", str(output / name), "--port", str(args.port + index)]
             if args.runtime_version:
                 command += ["--runtime-version", args.runtime_version]
+            if args.export_attachments:
+                command.append("--export-attachments")
             for test in selected:
                 command += ["--only-test", test]
             run(*command)
@@ -126,6 +130,8 @@ def main():
             shutil.copytree(result, output / f"failed-{os.getpid()}.xcresult")
             if not completed.returncode:
                 raise RuntimeError("API 回归未完整执行全部测试")
+        if args.export_attachments:
+            run("xcrun", "xcresulttool", "export", "attachments", "--path", str(result), "--output-path", str(output / "attachments"))
         if completed.returncode:
             raise SystemExit(completed.returncode)
     finally:

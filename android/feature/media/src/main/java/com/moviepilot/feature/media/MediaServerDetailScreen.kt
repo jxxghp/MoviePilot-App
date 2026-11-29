@@ -596,6 +596,7 @@ fun MediaServerDetailScreen(
     val subscribedEmeraldBg = Color(0xFF1F9D55)
     val subscribedEmeraldBorder = if (colors.isDark) Color(0xFF34C759) else Color(0xFF1F9D55)
 
+    /** 拉取当前版本的授权清单，将章节、轨道和播放队列一起交给播放器。 */
     fun startStreamPlayback(
         targetItemId: String,
         titleFallback: String,
@@ -655,6 +656,7 @@ fun MediaServerDetailScreen(
                         playSessionId = manifest.playSessionId,
                         progressSyncMode = manifest.progressSyncMode,
                         resumePositionMs = manifest.resumePositionMs,
+                        chapters = manifest.chapters,
                         subtitles = manifest.subtitles.map {
                             SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                         },

@@ -10,6 +10,86 @@ import UIKit
 import VLCKit
 import os
 
+/// 当前播放版本的章节起点，时间单位为毫秒。
+struct PlaybackChapter: Decodable, Sendable, Equatable {
+  let startMs: Int
+  let title: String
+}
+
+/// 保留原生拖动与辅助功能的章节进度条；章节按钮具有独立的点击区域。
+@MainActor
+private final class ChapterPositionSlider: UISlider {
+  var chapters: [PlaybackChapter] = [] {
+    didSet {
+      guard chapters != oldValue else { return }
+      for button in chapterButtons { button.removeFromSuperview() }
+      chapterButtons = chapters.enumerated().map { index, chapter in
+        let button = UIButton(type: .custom)
+        button.setImage(
+          UIImage(
+            systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 6)),
+          for: .normal)
+        button.accessibilityLabel =
+          chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title
+        button.accessibilityIdentifier = "playback-chapter-\(chapter.startMs)"
+        button.accessibilityValue =
+          "\(chapter.startMs / 60000):\(String(format: "%02d", chapter.startMs / 1000 % 60))"
+        button.addAction(
+          UIAction { [weak self] _ in self?.onChapterSelected?(chapter) }, for: .touchUpInside)
+        superview?.addSubview(button)
+        return button
+      }
+      setNeedsLayout()
+    }
+  }
+  var durationMs = 0 { didSet { if durationMs != oldValue { setNeedsLayout() } } }
+  /// 仅在跨越章节边界时刷新标记，避免每次心跳都触发整条时间轴布局。
+  override var value: Float {
+    didSet {
+      if chapterIndex(at: oldValue) != chapterIndex(at: value) { setNeedsLayout() }
+    }
+  }
+  var onChapterSelected: ((PlaybackChapter) -> Void)?
+  private var chapterButtons: [UIButton] = []
+
+  /// 四舍五入消除原生浮点滑块在章节起点处的小数误差。
+  private func chapterIndex(at progress: Float) -> Int? {
+    guard durationMs > 0 else { return nil }
+    let current = Int((Double(progress) * Double(durationMs)).rounded())
+    return chapters.lastIndex { $0.startMs <= current }
+  }
+
+  /// 标记作为滑块的同级按钮，保留原生滑块与章节各自的辅助功能焦点。
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    for button in chapterButtons { superview?.addSubview(button) }
+  }
+
+  /// 将章节起点对齐到原生轨道并突出当前章节，不影响未知时长和越界章节。
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let track = trackRect(forBounds: bounds)
+    let first = thumbRect(forBounds: bounds, trackRect: track, value: minimumValue).midX
+    let last = thumbRect(forBounds: bounds, trackRect: track, value: maximumValue).midX
+    let active = chapterIndex(at: value)
+    for (index, button) in chapterButtons.enumerated() {
+      let chapter = chapters[index]
+      button.isHidden = durationMs <= 0 || chapter.startMs >= durationMs
+      let fraction = durationMs > 0 ? CGFloat(chapter.startMs) / CGFloat(durationMs) : 0
+      if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
+      let frame = convert(
+        CGRect(
+          x: first + (last - first) * fraction - 12, y: bounds.midY - 12, width: 24, height: 24),
+        to: superview)
+      if button.frame != frame { button.frame = frame }
+      let tint: UIColor = index == active ? .systemCyan : .white
+      if button.tintColor != tint { button.tintColor = tint }
+      let traits: UIAccessibilityTraits = index == active ? [.button, .selected] : .button
+      if button.accessibilityTraits != traits { button.accessibilityTraits = traits }
+    }
+  }
+}
+
 /// 已由当前 MoviePilot 实例授权的媒体清单，不包含访问令牌；当条目为 `.strm` 时可选携带客户端直链地址。
 struct MediaPlaybackManifest: Decodable, Sendable {
   let itemId: String
@@ -23,6 +103,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   var artist: String?
   var album: String?
   let subtitles: [MediaPlaybackSubtitle]
+  let chapters: [PlaybackChapter]
   let lyricsUrl: URL?
   let mediaSourceId: String?
   let playSessionId: String?
@@ -54,6 +135,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     case artist
     case album
     case subtitles
+    case chapters
     case lyricsUrl
     case mediaSourceId
     case playSessionId
@@ -71,6 +153,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     case playbackRoutes
   }
 
+  /// 创建播放清单；缺少章节的旧服务端继续使用空时间轴。
   init(
     itemId: String,
     server: String?,
@@ -83,6 +166,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     artist: String?,
     album: String?,
     subtitles: [MediaPlaybackSubtitle],
+    chapters: [PlaybackChapter] = [],
     lyricsUrl: URL?,
     mediaSourceId: String? = nil,
     playSessionId: String? = nil,
@@ -113,6 +197,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     self.artist = artist
     self.album = album
     self.subtitles = subtitles
+    self.chapters = chapters
     self.lyricsUrl = lyricsUrl
     self.mediaSourceId = mediaSourceId
     self.playSessionId = playSessionId
@@ -133,6 +218,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     self.fileNameHint = fileNameHint
   }
 
+  /// 解码兼容旧服务端的播放清单。
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     itemId = try container.decode(String.self, forKey: .itemId)
@@ -148,6 +234,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     album = try container.decodeIfPresent(String.self, forKey: .album)
     subtitles =
       try container.decodeIfPresent([MediaPlaybackSubtitle].self, forKey: .subtitles) ?? []
+    chapters = (try container.decodeIfPresent([PlaybackChapter].self, forKey: .chapters) ?? [])
+      .filter { $0.startMs >= 0 }.sorted { $0.startMs < $1.startMs }
     lyricsUrl = try container.decodeIfPresent(URL.self, forKey: .lyricsUrl)
     mediaSourceId = try container.decodeIfPresent(String.self, forKey: .mediaSourceId)
     playSessionId = try container.decodeIfPresent(String.self, forKey: .playSessionId)
@@ -218,6 +306,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
       artist: artist,
       album: album,
       subtitles: rebasedSubtitles,
+      chapters: chapters,
       lyricsUrl: rebasedLyrics,
       mediaSourceId: mediaSourceId,
       playSessionId: playSessionId,
@@ -1223,7 +1312,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let topScrimLayer = CAGradientLayer()
   private let bottomScrimLayer = CAGradientLayer()
   private let seekHudLabel = UILabel()
-  private let danmakuToggleButton = UIButton(type: .system)
   private let danmakuPrefs = DanmakuPreferencesStore.shared
   private var danmakuRepository: DanmakuRepository?
   private var danmakuTask: Task<Void, Never>?
@@ -1263,8 +1351,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let controls = UIView()
   private let transport = UIStackView()
   private let topBar = UIStackView()
-  private let progressPanel = UIVisualEffectView(
-    effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+  private let videoControlsStack = UIStackView()
+  private let videoToolsSpacer = UIView()
+  private let orientationButton = UIButton(type: .system)
+  private let aspectButton = UIButton(type: .system)
+  private let pictureInPictureButton = UIButton(type: .system)
+  private var videoControlsLeadingConstraint: NSLayoutConstraint?
+  private var videoLayoutIsCompact: Bool?
+  private var manualOrientation: UIInterfaceOrientationMask?
+  private var lockedOrientation: UIInterfaceOrientationMask?
   private let elapsedLabel = UILabel()
   private let durationLabel = UILabel()
   private let loading = UIActivityIndicatorView(style: .large)
@@ -1274,7 +1369,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let skipForwardButton = UIButton(type: .system)
 
   // Video toolbar & utility buttons
-  private let pipTopButton = UIButton(type: .system)
   private let videoMoreButton = UIButton(type: .system)
   private let lockTopButton = UIButton(type: .system)
   private let episodeListButton = UIButton(type: .system)
@@ -1312,9 +1406,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let lyricsToggleButton = UIButton(type: .system)
   private let musicQueueButton = UIButton(type: .system)
 
-  private let positionSlider = UISlider()
+  private let positionSlider = ChapterPositionSlider()
 
   // MARK: - Responsive Audio & Video Layout Constraints
+  /// 音乐舞台响应式布局的缓存签名，避免相同窗口尺寸重复更新约束。
   private struct AudioLayoutSignature: Equatable {
     let isCompactLandscape: Bool
     let showsLyrics: Bool
@@ -1339,8 +1434,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var lyricsStackTopConstraint: NSLayoutConstraint?
   private var lyricsStackBottomConstraint: NSLayoutConstraint?
   private var activeAudioLayoutSignature: AudioLayoutSignature?
-  private var lockButtonCenterYConstraint: NSLayoutConstraint?
-  private var lockButtonCompactTopConstraint: NSLayoutConstraint?
 
   // MARK: - State
   private var pictureInPictureAvailable = false
@@ -1507,6 +1600,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     super.viewWillLayoutSubviews()
     if isAudioPlayback {
       updateAudioLayoutForViewportIfNeeded(animated: false)
+    } else {
+      updateVideoControlsLayout()
     }
   }
 
@@ -1534,8 +1629,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 视频防误触锁屏时锁定横屏方向；其余情况下在 iPad 支持四向，在 iPhone 保持 `.allButUpsideDown`。
   override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     if isLocked && !isAudioPlayback {
-      return .landscape
+      return lockedOrientation ?? .portrait
     }
+    if let manualOrientation, !isAudioPlayback { return manualOrientation }
     return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
   }
 
@@ -1711,9 +1807,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       closeButton.addAction(
         UIAction { [weak self] _ in self?.minimizeAudioPlayback() }, for: .touchUpInside)
     } else {
-      configureGlassButton(
-        closeButton, symbol: "chevron.left", accessibility: L10n.text("关闭播放器"), diameter: 42,
-        pointSize: 17)
+      configureVideoIconDockButton(
+        closeButton, symbol: "chevron.left", accessibility: L10n.text("关闭播放器"))
       closeButton.accessibilityIdentifier = "video-playback-close"
       closeButton.addAction(
         UIAction { [weak self] _ in self?.dismissPlayback() }, for: .touchUpInside)
@@ -1742,33 +1837,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       moreButton.menu = makeMusicMenu()
       topBar.addArrangedSubview(fixedSquareControl(moreButton, diameter: 40))
     } else {
-      // 视频模式右上角精简为玻璃按钮组（内核名称与是否直流播放统一收折进「…」弹出菜单，完整保留标题展示空间）。
-      let topButtonDiameter: CGFloat = 40
-      let topButtonPointSize: CGFloat = 16
-
-      configureGlassButton(
-        danmakuToggleButton, symbol: danmakuPrefs.enabled ? "text.bubble.fill" : "text.bubble",
-        accessibility: L10n.text("弹幕"),
-        diameter: topButtonDiameter, pointSize: topButtonPointSize)
-      danmakuToggleButton.accessibilityIdentifier = "video-playback-danmaku-toggle"
-      danmakuToggleButton.isHidden = !manifest.danmakuEnabled
-      danmakuToggleButton.addAction(
-        UIAction { [weak self] _ in self?.toggleDanmakuQuickly() }, for: .touchUpInside)
-
-      configureGlassButton(
-        pipTopButton, symbol: "pip.enter", accessibility: L10n.text("小屏播放"),
-        diameter: topButtonDiameter, pointSize: topButtonPointSize)
-      pipTopButton.accessibilityIdentifier = "video-playback-pip"
-      pipTopButton.isEnabled = pictureInPictureAvailable
-      pipTopButton.alpha = pictureInPictureAvailable ? 1.0 : 0.45
-      pipTopButton.addAction(
+      let topButtonDiameter: CGFloat = 44
+      let airPlayTopControl = makeVideoAirPlayControl(diameter: topButtonDiameter)
+      configureVideoIconDockButton(
+        pictureInPictureButton, symbol: "pip.enter", accessibility: L10n.text("小窗播放"))
+      pictureInPictureButton.accessibilityIdentifier = "video-playback-pip"
+      pictureInPictureButton.isEnabled = pictureInPictureAvailable
+      pictureInPictureButton.addAction(
         UIAction { [weak self] _ in self?.minimizePlayback() }, for: .touchUpInside)
 
-      let airPlayTopControl = makeVideoAirPlayControl(diameter: topButtonDiameter)
-
-      configureGlassButton(
-        videoMoreButton, symbol: "ellipsis", accessibility: L10n.text("更多播放选项"),
-        diameter: topButtonDiameter, pointSize: topButtonPointSize)
+      configureVideoIconDockButton(
+        videoMoreButton, symbol: "ellipsis", accessibility: L10n.text("更多播放选项"))
       videoMoreButton.accessibilityIdentifier = "video-playback-more"
       videoMoreButton.accessibilityValue = activeEngineKind.rawValue
       videoMoreButton.showsMenuAsPrimaryAction = true
@@ -1776,9 +1855,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       videoMoreButton.menu = makePlaybackMenu()
 
       let topActionsStack = UIStackView(arrangedSubviews: [
-        fixedSquareControl(danmakuToggleButton, diameter: topButtonDiameter),
+        fixedSquareControl(pictureInPictureButton, diameter: topButtonDiameter),
         airPlayTopControl,
-        fixedSquareControl(pipTopButton, diameter: topButtonDiameter),
         fixedSquareControl(videoMoreButton, diameter: topButtonDiameter),
       ])
       topActionsStack.axis = .horizontal
@@ -1826,19 +1904,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       seekHudLabel.heightAnchor.constraint(equalToConstant: 36),
     ])
 
-    // 仅横屏显示于右侧的纯图标锁屏/解锁按钮（紧凑横屏贴近顶栏下方以避让底部连播浮层，大屏居中）
-    // 注意：切勿在 iOS 26+ `UIButton.Configuration.glass()` 上置 `isSelected = true`，否则系统会将选中背景填为纯白（`tintColor`），
-    // 与白色前景图标叠成实心白圆。
-    configureGlassButton(
-      lockTopButton, symbol: "lock.open", accessibility: L10n.text("锁定屏幕"), diameter: 44,
-      pointSize: 16)
+    // 锁定图标独立于主控制栏，锁定后仍可原位解锁。
+    configureVideoIconDockButton(
+      lockTopButton, symbol: "lock.open", accessibility: L10n.text("锁定屏幕"), pointSize: 16,
+      weight: .light)
     lockTopButton.accessibilityIdentifier = "video-playback-lock"
     lockTopButton.accessibilityValue = L10n.text("未锁定")
     lockTopButton.configurationUpdateHandler = { [weak self] button in
       guard let self, var config = button.configuration else { return }
       config.image = UIImage(systemName: self.isLocked ? "lock.fill" : "lock.open")
       config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-        pointSize: 16, weight: .semibold)
+        pointSize: 16, weight: .light)
       config.baseForegroundColor = .white
       button.configuration = config
     }
@@ -1850,16 +1926,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         self.setLocked(!self.isLocked)
       }, for: .touchUpInside)
     view.addSubview(lockTopButton)
-    let lockCenterY = lockTopButton.centerYAnchor.constraint(equalTo: view.centerYAnchor)
-    let lockCompactTop = lockTopButton.topAnchor.constraint(
-      equalTo: topBar.bottomAnchor, constant: 12)
-    lockButtonCenterYConstraint = lockCenterY
-    lockButtonCompactTopConstraint = lockCompactTop
-    let useCompactLockTop = view.bounds.height > 0 && view.bounds.height < 520
     NSLayoutConstraint.activate([
-      lockTopButton.trailingAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
-      useCompactLockTop ? lockCompactTop : lockCenterY,
+      lockTopButton.leadingAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
+      lockTopButton.bottomAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+      lockTopButton.widthAnchor.constraint(equalToConstant: 44),
+      lockTopButton.heightAnchor.constraint(equalToConstant: 44),
     ])
 
     let doubleTap = UITapGestureRecognizer(
@@ -1876,7 +1949,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     view.addGestureRecognizer(singleTap)
   }
 
-  /// 将除小屏播放外的所有剩余控制项（字幕、音轨、画面比例、倍速）折叠至右上角「…」实时下拉菜单，适配 iPhone / iPad / iPhone Duo。
+  /// 将章节、音轨、弹幕和内核等次要功能折叠至右上角实时菜单。
   private func makePlaybackMenu() -> UIMenu {
     let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
       guard let self else {
@@ -1888,7 +1961,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return UIMenu(children: [dynamicElement])
   }
 
-  /// 按当前内核实时轨道、画面比例、倍速、内核热切与外部播放器构造视频「…」下拉菜单项。
+  /// 构建原生更多菜单；小窗、画面填充和方向另有独立外露入口。
   private func buildVideoMoreMenuElements() -> [UIMenuElement] {
     let textTracks = engine?.subtitleTracks ?? []
     let audioTracks = engine?.audioTracks ?? []
@@ -1983,20 +2056,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         children: audioItems)
     }
 
-    let aspectAction = UIAction(
-      title: isAspectFill ? L10n.text("画面适应") : L10n.text("画面填充"),
-      subtitle: isAspectFill ? L10n.text("当前：画面填充") : L10n.text("当前：画面适应"),
-      image: UIImage(
-        systemName: isAspectFill
-          ? "arrow.down.right.and.arrow.up.left"
-          : "arrow.up.left.and.arrow.down.right")
-    ) { [weak self] _ in
-      self?.toggleAspectMode()
-    }
-
     let speedMenu = makeSpeedSubmenu()
     let engineMenu = makeEngineSubmenu()
-    let externalAction = makeExternalPlayerAction()
     var elements: [UIMenuElement] = [subtitleElement, audioElement]
     if manifest.danmakuEnabled {
       let danmakuMenu = UIMenu(
@@ -2026,11 +2087,38 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       )
       elements.append(danmakuMenu)
     }
-    elements.append(contentsOf: [aspectAction, speedMenu, engineMenu])
+    elements.append(contentsOf: [speedMenu, engineMenu])
     if let routeInfo = makePlaybackRouteMenuElement() {
       elements.append(routeInfo)
     }
-    elements.append(externalAction)
+    let chapters = manifest.chapters.filter {
+      $0.startMs >= 0 && (lastObservedDurationMs <= 0 || $0.startMs < lastObservedDurationMs)
+    }
+    if !chapters.isEmpty {
+      let items = chapters.enumerated().map { index, chapter in
+        UIAction(
+          title: chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title,
+          subtitle: Self.format(milliseconds: chapter.startMs)
+        ) { [weak self] _ in self?.seekToChapter(chapter) }
+      }
+      elements.insert(
+        UIMenu(
+          title: L10n.text("章节"), image: UIImage(systemName: "list.bullet.rectangle"),
+          children: items), at: 0)
+    }
+    if queue.count > 1 {
+      elements.append(
+        UIMenu(
+          title: L10n.text("选集"), image: UIImage(systemName: "list.bullet"),
+          children: [
+            UIAction(title: L10n.text("上一集"), attributes: queueIndex > 0 ? [] : .disabled) {
+              [weak self] _ in self?.playPreviousTrack()
+            },
+            UIAction(
+              title: L10n.text("下一集"), attributes: queueIndex + 1 < queue.count ? [] : .disabled
+            ) { [weak self] _ in self?.playNextTrack() },
+          ]))
+    }
     return elements
   }
 
@@ -2069,32 +2157,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       image: UIImage(systemName: "cpu"),
       children: items
     )
-  }
-
-  /// 构造外部播放器安全拉起菜单项（仅当存在无实例凭据直链或本地文件时启用）。
-  private func makeExternalPlayerAction() -> UIAction {
-    if let safeURL = currentLoadedSource?.rawExternalSafeURL {
-      return UIAction(
-        title: L10n.text("使用外部播放器打开"),
-        image: UIImage(systemName: "arrow.up.forward.app")
-      ) { [weak self] _ in
-        guard let self else { return }
-        self.engine?.pause()
-        self.reportPlaybackEvent(.pause, isPausedOverride: true)
-        _ = ExternalPlayerLauncher.open(
-          url: safeURL,
-          title: self.displayTitle,
-          from: self,
-          sourceView: self.playbackMenuButton ?? self.topBar
-        )
-      }
-    }
-    return UIAction(
-      title: L10n.text("使用外部播放器打开"),
-      subtitle: L10n.text("仅支持无凭据直链或本地文件"),
-      image: UIImage(systemName: "arrow.up.forward.app"),
-      attributes: .disabled
-    ) { _ in }
   }
 
   /// 统一构造视频与音频共享的播放速度二级下拉菜单。
@@ -2163,12 +2225,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return UIMenu(children: [dynamicElement])
   }
 
-  /// 画中画准备好后启用顶栏小屏播放按钮。
+  /// 画中画准备好后启用顶部小窗入口，不支持时保留禁用图标。
   private func updatePictureInPictureAvailability(_ available: Bool) {
     guard pictureInPictureAvailable != available else { return }
     pictureInPictureAvailable = available
-    pipTopButton.isEnabled = available
-    pipTopButton.alpha = available ? 1.0 : 0.45
+    pictureInPictureButton.isEnabled = available
   }
 
   /// 将播放控制固定在正方形触控槽内，阻止玻璃按钮在水平布局里被拉宽。
@@ -2251,7 +2312,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     } else {
       playButton.setImage(
         UIImage(systemName: symbol)?.withConfiguration(
-          UIImage.SymbolConfiguration(pointSize: isAudioPlayback ? 26 : 28, weight: .semibold)),
+          UIImage.SymbolConfiguration(
+            pointSize: 26, weight: isAudioPlayback ? .semibold : .medium)),
         for: .normal)
     }
   }
@@ -2263,8 +2325,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     view.addSubview(controls)
     if !isAudioPlayback {
       NSLayoutConstraint.activate([
-        controls.leadingAnchor.constraint(
-          equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
+        makeVideoControlsLeadingConstraint(),
         controls.trailingAnchor.constraint(
           equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
         controls.bottomAnchor.constraint(
@@ -2290,6 +2351,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     sliderHeight.isActive = true
     positionSliderHeightConstraint = sliderHeight
 
+    elapsedLabel.accessibilityIdentifier = "playback-elapsed"
+    durationLabel.accessibilityIdentifier = "playback-duration"
     elapsedLabel.text = Self.format(milliseconds: 0)
     durationLabel.text = Self.format(milliseconds: 0)
     for label in [elapsedLabel, durationLabel] {
@@ -2410,18 +2473,16 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     ])
   }
 
-  /// 影院视频控制布局：居中平衡三键 + 底部统一玻璃进度栏（多集时两侧附带上一集、下一集与选集按钮）。
+  /// 视频控制布局：中央固定三键，底部以时间轴和纯图标工具栏自适应横竖屏。
   private func configureVideoControlsLayout() {
-    configureGlassButton(
-      skipBackButton, symbol: "gobackward.10", accessibility: L10n.text("后退 10 秒"),
-      diameter: 54, pointSize: 20)
-    configureGlassButton(
-      playButton, symbol: "pause.fill", accessibility: L10n.text("暂停"),
-      diameter: 68, pointSize: 27)
-    configureGlassButton(
-      skipForwardButton, symbol: "goforward.10", accessibility: L10n.text("前进 10 秒"),
-      diameter: 54, pointSize: 20)
-
+    configureVideoTransportButton(
+      skipBackButton, symbol: "gobackward.10", accessibility: L10n.text("后退 10 秒"), diameter: 54,
+      pointSize: 22)
+    configureVideoTransportButton(
+      playButton, symbol: "pause.fill", accessibility: L10n.text("暂停"), diameter: 68, pointSize: 26)
+    configureVideoTransportButton(
+      skipForwardButton, symbol: "goforward.10", accessibility: L10n.text("前进 10 秒"), diameter: 54,
+      pointSize: 22)
     skipBackButton.addAction(
       UIAction { [weak self] _ in self?.skip(seconds: -10, showHud: true) }, for: .touchUpInside)
     playButton.addAction(UIAction { [weak self] _ in self?.togglePlayback() }, for: .touchUpInside)
@@ -2444,81 +2505,160 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
     configureUpNextOverlay()
 
-    // 进度条两侧的上一集 / 下一集 / 选集按钮（多集队列时显示，单影片自动隐藏）
     configureVideoIconDockButton(
-      prevEpisodeButton, symbol: "backward.end.fill", accessibility: L10n.text("上一集"))
-    prevEpisodeButton.accessibilityIdentifier = "video-playback-prev-episode"
-    prevEpisodeButton.isHidden = queue.count <= 1
-    prevEpisodeButton.setContentHuggingPriority(.required, for: .horizontal)
-    prevEpisodeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-    prevEpisodeButton.addAction(
-      UIAction { [weak self] _ in
-        guard let self else { return }
-        self.switchTrack(at: self.queueIndex - 1)
-      }, for: .touchUpInside)
-
-    configureVideoIconDockButton(
-      nextEpisodeButton, symbol: "forward.end.fill", accessibility: L10n.text("下一集"))
-    nextEpisodeButton.accessibilityIdentifier = "video-playback-next-episode"
-    nextEpisodeButton.isHidden = queue.count <= 1
-    nextEpisodeButton.setContentHuggingPriority(.required, for: .horizontal)
-    nextEpisodeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-    nextEpisodeButton.addAction(
-      UIAction { [weak self] _ in self?.playNextTrack() }, for: .touchUpInside)
-
-    configureVideoIconDockButton(
-      episodeListButton, symbol: "list.bullet", accessibility: L10n.text("选集"))
+      episodeListButton, symbol: "list.bullet", accessibility: L10n.text("选集"), pointSize: 16,
+      weight: .light)
     episodeListButton.accessibilityIdentifier = "video-playback-episodes"
     episodeListButton.isHidden = queue.count <= 1
-    episodeListButton.setContentHuggingPriority(.required, for: .horizontal)
-    episodeListButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     episodeListButton.addAction(
       UIAction { [weak self] _ in self?.showQueueMenu() }, for: .touchUpInside)
-
-    let progressRow = UIStackView(arrangedSubviews: [
-      prevEpisodeButton, elapsedLabel, positionSlider, durationLabel, nextEpisodeButton,
-      episodeListButton,
+    let subtitles = UIButton(type: .system)
+    configureVideoIconDockButton(
+      subtitles, symbol: "captions.bubble", accessibility: L10n.text("字幕"), pointSize: 16,
+      weight: .light)
+    subtitles.accessibilityIdentifier = "video-playback-subtitles"
+    subtitles.addAction(
+      UIAction { [weak self] _ in self?.showSubtitleMenu() }, for: .touchUpInside)
+    let speed = UIButton(type: .system)
+    configureVideoIconDockButton(
+      speed, symbol: "speedometer", accessibility: L10n.text("倍速"), pointSize: 16, weight: .light)
+    speed.accessibilityIdentifier = "video-playback-speed"
+    speed.showsMenuAsPrimaryAction = true
+    speed.menu = UIMenu(children: [
+      UIDeferredMenuElement.uncached { [weak self] completion in
+        guard let self else {
+          completion([])
+          return
+        }
+        completion([self.makeSpeedSubmenu()])
+      }
     ])
-    progressRow.axis = .horizontal
-    progressRow.alignment = .center
-    progressRow.spacing = 8
-    progressRow.translatesAutoresizingMaskIntoConstraints = false
-
-    // 底部统一玻璃进度栏：进度条居中伸展，多集时左侧上一集、右侧下一集与选集
-    progressPanel.layer.cornerRadius = 22
-    progressPanel.layer.cornerCurve = .continuous
-    progressPanel.layer.borderWidth = 0.7
-    progressPanel.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
-    progressPanel.clipsToBounds = true
-    progressPanel.translatesAutoresizingMaskIntoConstraints = false
-    progressPanel.contentView.addSubview(progressRow)
-    controls.addSubview(progressPanel)
-
+    configureVideoIconDockButton(
+      orientationButton, symbol: "rectangle.portrait.rotate",
+      accessibility: L10n.text("切换横竖屏"), pointSize: 16, weight: .light)
+    orientationButton.accessibilityIdentifier = "video-playback-orientation"
+    orientationButton.addAction(
+      UIAction { [weak self] _ in self?.toggleVideoOrientation() }, for: .touchUpInside)
+    configureVideoIconDockButton(
+      aspectButton, symbol: "viewfinder", accessibility: L10n.text("铺满屏幕"), pointSize: 16,
+      weight: .light)
+    aspectButton.accessibilityIdentifier = "video-playback-aspect"
+    aspectButton.addAction(
+      UIAction { [weak self] _ in self?.toggleAspectMode() }, for: .touchUpInside)
+    updateAspectButton()
+    let tools = UIStackView(
+      arrangedSubviews: [videoToolsSpacer]
+        + [episodeListButton, subtitles, speed, orientationButton, aspectButton].map {
+          fixedSquareControl($0, diameter: 44)
+        })
+    tools.axis = .horizontal
+    tools.alignment = .center
+    tools.spacing = 6
+    tools.setContentHuggingPriority(.required, for: .horizontal)
+    tools.setContentCompressionResistancePriority(.required, for: .horizontal)
+    videoToolsSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    let timeline = UIStackView(arrangedSubviews: [elapsedLabel, positionSlider, durationLabel])
+    timeline.axis = .horizontal
+    timeline.alignment = .center
+    timeline.spacing = 8
+    timeline.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    timeline.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    positionSlider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    positionSlider.onChapterSelected = { [weak self] chapter in self?.seekToChapter(chapter) }
+    videoControlsStack.axis = .vertical
+    videoControlsStack.alignment = .fill
+    videoControlsStack.spacing = 4
+    videoControlsStack.translatesAutoresizingMaskIntoConstraints = false
+    videoControlsStack.addArrangedSubview(timeline)
+    videoControlsStack.addArrangedSubview(tools)
+    controls.addSubview(videoControlsStack)
     NSLayoutConstraint.activate([
-      progressRow.leadingAnchor.constraint(
-        equalTo: progressPanel.contentView.leadingAnchor, constant: 12),
-      progressRow.trailingAnchor.constraint(
-        equalTo: progressPanel.contentView.trailingAnchor, constant: -12),
-      progressRow.topAnchor.constraint(equalTo: progressPanel.contentView.topAnchor, constant: 8),
-      progressRow.bottomAnchor.constraint(
-        equalTo: progressPanel.contentView.bottomAnchor, constant: -8),
-      progressPanel.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
-      progressPanel.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
-      progressPanel.topAnchor.constraint(equalTo: controls.topAnchor),
-      progressPanel.bottomAnchor.constraint(equalTo: controls.bottomAnchor),
+      videoControlsStack.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
+      videoControlsStack.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
+      videoControlsStack.topAnchor.constraint(equalTo: controls.topAnchor),
+      videoControlsStack.bottomAnchor.constraint(equalTo: controls.bottomAnchor),
     ])
+    updateVideoControlsLayout()
   }
 
-  /// 极简视频底部纯图标按钮（无文字标签，保持画面通透克制）。
+  /// 底部首行在横屏预留锁定按钮位置，竖屏恢复完整进度条宽度。
+  private func makeVideoControlsLeadingConstraint() -> NSLayoutConstraint {
+    let constraint = controls.leadingAnchor.constraint(
+      equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18)
+    videoControlsLeadingConstraint = constraint
+    return constraint
+  }
+
+  /// 竖屏按时间轴和两端对齐工具栏分成两行，窗口过窄时也使用同样布局。
+  private func updateVideoControlsLayout() {
+    let width = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
+    let compact = view.bounds.width <= view.bounds.height || width < 600
+    guard compact != videoLayoutIsCompact else { return }
+    videoLayoutIsCompact = compact
+    videoControlsStack.axis = compact ? .vertical : .horizontal
+    videoControlsStack.alignment = compact ? .fill : .center
+    videoToolsSpacer.isHidden = !compact
+    videoControlsLeadingConstraint?.constant = compact ? 18 : 70
+    orientationButton.accessibilityValue = compact ? L10n.text("竖屏") : L10n.text("横屏")
+  }
+
+  /// 手动请求固定方向，不依赖手机是否开启自动旋转，也不重建解码器。
+  private func toggleVideoOrientation() {
+    guard !isLocked, let scene = view.window?.windowScene else { return }
+    let target: UIInterfaceOrientationMask =
+      view.bounds.width > view.bounds.height ? .portrait : .landscapeRight
+    let previous = manualOrientation
+    manualOrientation = target
+    setNeedsUpdateOfSupportedInterfaceOrientations()
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] _ in
+      guard let self else { return }
+      self.manualOrientation = previous
+      self.setNeedsUpdateOfSupportedInterfaceOrientations()
+      self.presentSeekHud(L10n.text("当前窗口无法切换方向"))
+    }
+    showControls()
+  }
+
+  /// 跳转到章节并复用现有心跳上报，不改变当前播放或暂停状态。
+  private func seekToChapter(_ chapter: PlaybackChapter) {
+    let duration = engine?.durationMs ?? 0
+    guard engine?.isSeekable == true, chapter.startMs >= 0, duration > chapter.startMs else {
+      return
+    }
+    engine?.seek(toMs: chapter.startMs)
+    refreshPlaybackState()
+    reportPlaybackEvent(.seek, positionOverrideMs: chapter.startMs)
+    presentSeekHud(
+      chapter.title.isEmpty ? Self.format(milliseconds: chapter.startMs) : chapter.title)
+    showControls()
+  }
+
+  /// 中央三键使用低对比圆底；其余视频按钮均为纯图标。
+  private func configureVideoTransportButton(
+    _ button: UIButton, symbol: String, accessibility: String, diameter: CGFloat, pointSize: CGFloat
+  ) {
+    configureVideoIconDockButton(button, symbol: symbol, accessibility: accessibility)
+    var configuration = button.configuration ?? .plain()
+    configuration.background.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+    configuration.background.cornerRadius = diameter / 2
+    configuration.background.strokeColor = UIColor.white.withAlphaComponent(0.10)
+    configuration.background.strokeWidth = 0.7
+    configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+      pointSize: pointSize, weight: .medium)
+    button.configuration = configuration
+  }
+
+  /// 透明视频工具按钮：顶部默认 18 点，底部采用 16 点细线图标并保留 44 点触控槽。
   private func configureVideoIconDockButton(
-    _ button: UIButton, symbol: String, accessibility: String
+    _ button: UIButton, symbol: String, accessibility: String, pointSize: CGFloat = 18,
+    weight: UIImage.SymbolWeight = .regular
   ) {
     var config = UIButton.Configuration.plain()
     config.baseForegroundColor = UIColor.white.withAlphaComponent(0.92)
     config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
-    config.image = UIImage(
-      systemName: symbol,
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+    config.image = UIImage(systemName: symbol)
+    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+      pointSize: pointSize, weight: weight)
     button.configuration = config
     button.accessibilityLabel = accessibility
   }
@@ -4295,42 +4435,19 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 创建与顶部玻璃按钮视觉一致的系统隔空播放（AirPlay 视频/音频）选择器容器。
   private func makeVideoAirPlayControl(diameter: CGFloat) -> UIView {
-    let container = UIView()
-    container.translatesAutoresizingMaskIntoConstraints = false
-    container.backgroundColor = UIColor.black.withAlphaComponent(0.28)
-    container.layer.cornerRadius = diameter / 2
-    container.layer.cornerCurve = .continuous
-    container.layer.borderWidth = 0.7
-    container.layer.borderColor = UIColor.white.withAlphaComponent(0.20).cgColor
-    container.clipsToBounds = true
-
-    let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    blur.isUserInteractionEnabled = false
-    blur.translatesAutoresizingMaskIntoConstraints = false
-    container.addSubview(blur)
-
     let picker = AVRoutePickerView()
     picker.translatesAutoresizingMaskIntoConstraints = false
     picker.prioritizesVideoDevices = true
     picker.tintColor = .white
     picker.activeTintColor = .systemCyan
+    picker.backgroundColor = .clear
     picker.accessibilityIdentifier = "video-playback-airplay"
     picker.accessibilityLabel = L10n.text("投屏与隔空播放")
-    container.addSubview(picker)
-
     NSLayoutConstraint.activate([
-      container.widthAnchor.constraint(equalToConstant: diameter),
-      container.heightAnchor.constraint(equalToConstant: diameter),
-      blur.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-      blur.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-      blur.topAnchor.constraint(equalTo: container.topAnchor),
-      blur.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-      picker.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-      picker.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-      picker.topAnchor.constraint(equalTo: container.topAnchor),
-      picker.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      picker.widthAnchor.constraint(equalToConstant: diameter),
+      picker.heightAnchor.constraint(equalToConstant: diameter),
     ])
-    return container
+    return picker
   }
 
   /// 为指定控件设置磨砂玻璃背景、边线、图标尺寸和固定触控区域。
@@ -4397,6 +4514,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let current = max(0, engine?.currentTimeMs ?? 0)
     let duration = max(0, engine?.durationMs ?? 0)
     let isPlaying = engine?.isPlaying == true
+    if !isAudioPlayback {
+      positionSlider.chapters = manifest.chapters
+      positionSlider.durationMs = duration
+    }
 
     if !isScrubbing {
       positionSlider.isEnabled = (engine?.isSeekable == true) && duration > 0
@@ -4650,8 +4771,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func toggleAspectMode() {
     isAspectFill.toggle()
     applyAspectMode()
+    updateAspectButton()
+    videoMoreButton.menu = makePlaybackMenu()
     presentSeekHud(isAspectFill ? L10n.text("画面已填充") : L10n.text("画面已适应"))
     showControls()
+  }
+
+  /// 四角按钮只控制等比适应与裁剪铺满，不改变窗口方向。
+  private func updateAspectButton() {
+    aspectButton.accessibilityLabel = isAspectFill ? L10n.text("适应屏幕") : L10n.text("铺满屏幕")
+    aspectButton.accessibilityValue = isAspectFill ? L10n.text("铺满裁剪") : L10n.text("适应")
+    aspectButton.isSelected = isAspectFill
   }
 
   /// 应用当前比例设置至当前视频内核（适应 / 满屏填充）。
@@ -4660,47 +4790,19 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     engine?.setAspectFill(isAspectFill)
   }
 
-  /// 当前视频是否处于横屏状态（锁定图标仅横屏展示）。
+  /// 当前视频是否处于横屏状态，供横向手势和方向交互判断使用。
   private var isVideoLandscape: Bool {
     !isAudioPlayback && view.bounds.width > view.bounds.height
   }
 
-  /// 根据横竖屏方向与紧凑高度自动定位和显隐右侧锁定按钮；切回竖屏时自动解除锁屏防止用户被卡住。
+  /// 画中画期间隐藏底部锁定图标，普通横竖屏使用同一位置。
   private func updateLockButtonVisibilityForOrientation() {
     guard !isAudioPlayback else { return }
-    let useCompactLockTop = view.bounds.height > 0 && view.bounds.height < 520
-    if useCompactLockTop {
-      if lockButtonCenterYConstraint?.isActive == true {
-        lockButtonCenterYConstraint?.isActive = false
-      }
-      if lockButtonCompactTopConstraint?.isActive == false {
-        lockButtonCompactTopConstraint?.isActive = true
-      }
-    } else {
-      if lockButtonCompactTopConstraint?.isActive == true {
-        lockButtonCompactTopConstraint?.isActive = false
-      }
-      if lockButtonCenterYConstraint?.isActive == false {
-        lockButtonCenterYConstraint?.isActive = true
-      }
-    }
-
-    if isVideoLandscape {
-      let suppressedByUpNext = useCompactLockTop && !upNextOverlay.isHidden && !isLocked
-      lockTopButton.isHidden = suppressedByUpNext
-      lockTopButton.alpha = (!suppressedByUpNext && (controlsVisible || isLocked)) ? 1 : 0
-    } else {
-      if isLocked {
-        isLocked = false
-        updateLockButtonSymbol(locked: false)
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-      }
-      lockTopButton.isHidden = true
-      lockTopButton.alpha = 0
-    }
+    lockTopButton.isHidden = pictureInPicture.keepsPlaybackAlive
+    if view.subviews.last !== lockTopButton { view.bringSubviewToFront(lockTopButton) }
   }
 
-  /// 刷新右侧居中锁定/解锁纯图标按钮样式（保持半透明液态玻璃底色并切换锁头图标，避免 `isSelected` 在 iOS 26+ 将胶囊染成纯白）。
+  /// 刷新左下角锁定/解锁纯图标，不添加背景或边框。
   private func updateLockButtonSymbol(locked: Bool) {
     let symbol = locked ? "lock.fill" : "lock.open"
     let accessibility = locked ? L10n.text("解锁屏幕") : L10n.text("锁定屏幕")
@@ -4709,7 +4811,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if var config = lockTopButton.configuration {
       config.image = UIImage(systemName: symbol)
       config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-        pointSize: 16, weight: .semibold)
+        pointSize: 16, weight: .light)
       config.baseForegroundColor = .white
       lockTopButton.configuration = config
       lockTopButton.setNeedsUpdateConfiguration()
@@ -4717,15 +4819,22 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     } else {
       let image = UIImage(
         systemName: symbol,
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .light))
       lockTopButton.setImage(image, for: .normal)
     }
   }
 
-  /// 切换视频防误触锁屏状态并同步系统方向锁定（仅横屏生效，锁屏与解锁复用右侧纯图标按钮）。
+  /// 切换防误触锁屏并锁住当前方向，竖屏也可原位解锁。
   private func setLocked(_ locked: Bool) {
     guard !isAudioPlayback else { return }
-    if locked && !isVideoLandscape { return }
+    if locked {
+      let orientation = view.window?.windowScene?.interfaceOrientation
+      lockedOrientation =
+        orientation == .landscapeLeft
+        ? .landscapeLeft : (orientation == .landscapeRight ? .landscapeRight : .portrait)
+    } else {
+      lockedOrientation = nil
+    }
     isLocked = locked
     setNeedsUpdateOfSupportedInterfaceOrientations()
     updateLockButtonSymbol(locked: locked)
@@ -5177,11 +5286,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       self.controls.alpha = 1
       self.bottomScrimView.alpha = 1
       self.transport.alpha = 1
-      if self.isVideoLandscape {
-        let suppressed = self.view.bounds.height < 520 && !self.upNextOverlay.isHidden
-        self.lockTopButton.isHidden = suppressed
-        self.lockTopButton.alpha = suppressed ? 0 : 1
-      }
+      self.lockTopButton.isHidden = false
+      self.lockTopButton.alpha = 1
     }
     setNeedsStatusBarAppearanceUpdate()
     scheduleControlsHide()
@@ -5420,6 +5526,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 立即解除 UI/定时/画中画绑定，并将底层播放内核释放、音频会话释放与临时文件清理全部移交后台串行队列，彻底根除点返回主线程死锁。
   private func closePlayback() {
+    manualOrientation = nil
+    lockedOrientation = nil
+    isLocked = false
+    setNeedsUpdateOfSupportedInterfaceOrientations()
     guard !closed else { return }
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
@@ -5566,28 +5676,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   // MARK: - Danmaku Lifecycle & Controls
 
+  /// 由当前服务端能力与偏好更新弹幕图层，入口统一在更多面板内。
   private func updateDanmakuControlsVisibility() {
     guard !isAudioPlayback else {
-      danmakuToggleButton.isHidden = true
       danmakuOverlay.isHidden = true
       return
     }
     let available = manifest.danmakuEnabled && danmakuRepository != nil
-    danmakuToggleButton.isHidden = !available
-    let symbol = danmakuPrefs.enabled ? "text.bubble.fill" : "text.bubble"
-    if var cfg = danmakuToggleButton.configuration {
-      cfg.image = UIImage(systemName: symbol)
-      cfg.baseForegroundColor =
-        danmakuPrefs.enabled ? .white : UIColor.white.withAlphaComponent(0.55)
-      danmakuToggleButton.configuration = cfg
-    } else {
-      danmakuToggleButton.setImage(
-        UIImage(
-          systemName: symbol,
-          withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)),
-        for: .normal)
-      danmakuToggleButton.alpha = danmakuPrefs.enabled ? 1.0 : 0.6
-    }
     if !available {
       danmakuOverlay.stopAndClear()
       danmakuOverlay.isHidden = true

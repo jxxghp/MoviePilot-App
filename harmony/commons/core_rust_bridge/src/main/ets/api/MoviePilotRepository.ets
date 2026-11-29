@@ -525,6 +525,12 @@ export interface MpExternalSubtitle {
   url: string;
 }
 
+/** 当前播放版本的章节起点，单位为毫秒。 */
+export interface MpPlaybackChapter {
+  startMs: number;
+  title: string;
+}
+
 /** 媒体播放流与鉴权头清单（严禁在 `contentUrl` 拼接 `?token=`，统一经 `headers` 同源携带 `Cookie` + `Authorization`）。 */
 export interface MpVideoStreamInfo {
   itemId: string;
@@ -548,6 +554,7 @@ export interface MpVideoStreamInfo {
   resumePositionMs: number;
   durationMs: number;
   subtitles: MpExternalSubtitle[];
+  chapters?: MpPlaybackChapter[];
   lyricsUrl: string;
   danmakuEnabled?: boolean;
   seriesName?: string;
@@ -5000,6 +5007,16 @@ export class MoviePilotRepository {
       });
     }
 
+    const chapters: MpPlaybackChapter[] = [];
+    const rawChapters = asArr(r['chapters']);
+    for (let i = 0; i < rawChapters.length; i++) {
+      const chapter = asRec(rawChapters[i]);
+      if (!chapter) { continue; }
+      const start = numVal(chapter, 'start_ms', -1);
+      if (!Number.isFinite(start) || start < 0 || chapters.some((value: MpPlaybackChapter) => value.startMs === start)) { continue; }
+      chapters.push({ startMs: Math.floor(start), title: strVal(chapter, 'title') });
+    }
+    chapters.sort((a: MpPlaybackChapter, b: MpPlaybackChapter) => a.startMs - b.startMs);
     const rawLyrics = strVal(r, 'lyrics_url');
     const lyricsUrl = rawLyrics.length > 0 ? this.resolveTrustedSameOriginUrl(rawLyrics) : '';
     const artworkRaw = strVal(r, 'poster') || strVal(r, 'thumb') || strVal(r, 'artwork_url') || strVal(r, 'image');
@@ -5030,6 +5047,7 @@ export class MoviePilotRepository {
       resumePositionMs: Math.max(0, Math.round(numVal(r, 'resume_position_ms', numVal(r, 'position_ms', 0)))),
       durationMs: Math.max(0, Math.round(numVal(r, 'duration_ms', 0))),
       subtitles: subtitles,
+      chapters: chapters,
       lyricsUrl: lyricsUrl,
       danmakuEnabled: boolVal(r, 'danmaku_enabled', false),
       seriesName: strVal(r, 'series_name').trim() || undefined,
