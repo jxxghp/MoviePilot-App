@@ -1,6 +1,6 @@
 //! 站点资源 9 维级联筛选与同规格分组引擎：统一 iOS / Android / 鸿蒙站点资源页的核心筛选与分组算法。
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 单条站点资源条目。
@@ -14,9 +14,9 @@ pub struct ResourceItem {
     pub site_name: String,
     #[serde(default)]
     pub size: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_non_negative_count")]
     pub seeders: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_non_negative_count")]
     pub peers: u32,
     #[serde(default)]
     pub resource_pix: String,
@@ -46,6 +46,15 @@ pub struct ResourceItem {
 
 fn default_one() -> f64 {
     1.0
+}
+
+/// Parse site count fields and treat negative server sentinels as an unknown count of zero.
+fn deserialize_non_negative_count<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let count = i64::deserialize(deserializer)?.max(0);
+    u32::try_from(count).map_err(serde::de::Error::custom)
 }
 
 impl ResourceItem {
@@ -397,5 +406,28 @@ mod tests {
         let res = ResourceFilterEngine::evaluate(&items, &snake);
         assert_eq!(res.filtered_count, 1);
         assert_eq!(res.groups[0].primary.id, "1");
+    }
+
+    #[test]
+    fn normalizes_negative_site_count_sentinels() {
+        let items: Vec<ResourceItem> = serde_json::from_str(
+            r#"[
+                {"id":"unknown","seeders":-9,"peers":-9},
+                {"id":"available","seeders":4,"peers":2}
+            ]"#,
+        )
+        .unwrap();
+
+        assert_eq!(items[0].seeders, 0);
+        assert_eq!(items[0].peers, 0);
+        assert_eq!(items[1].seeders, 4);
+        assert_eq!(items[1].peers, 2);
+
+        let result = ResourceFilterEngine::evaluate(&items, &ResourceFilterCriteria::default());
+        assert_eq!(result.filtered_count, 2);
+        assert_eq!(
+            result.groups.iter().map(|g| g.primary.seeders).max(),
+            Some(4)
+        );
     }
 }

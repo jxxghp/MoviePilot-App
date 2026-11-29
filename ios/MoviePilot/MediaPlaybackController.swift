@@ -1356,10 +1356,20 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let orientationButton = UIButton(type: .system)
   private let aspectButton = UIButton(type: .system)
   private let pictureInPictureButton = UIButton(type: .system)
+  /// 播放器初始化完成前隐藏的顶部辅助操作。
+  private var videoTopActionsStack: UIStackView?
+  /// 首帧尚未就绪或正在切核时只展示返回、标题与加载动画。
+  private var videoReadyForControls = false
   private var videoControlsLeadingConstraint: NSLayoutConstraint?
   private var videoLayoutIsCompact: Bool?
   private var manualOrientation: UIInterfaceOrientationMask?
   private var lockedOrientation: UIInterfaceOrientationMask?
+  /// 记录进入播放器前的窗口方向，退出时恢复主界面原来的方向。
+  private var entryInterfaceOrientation: UIInterfaceOrientation = .portrait
+  /// 保留播放器所在场景，即使关闭动画先让控制器脱离窗口也能请求恢复方向。
+  private weak var playbackWindowScene: UIWindowScene?
+  /// 标记本次播放是否使用过手动横竖屏切换。
+  private var didRequestManualOrientation = false
   private let elapsedLabel = UILabel()
   private let durationLabel = UILabel()
   private let loading = UIActivityIndicatorView(style: .large)
@@ -1630,6 +1640,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 恢复全屏后重新启用视频控制栏自动隐藏。
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    if playbackWindowScene == nil, let scene = view.window?.windowScene {
+      playbackWindowScene = scene
+      entryInterfaceOrientation = scene.interfaceOrientation
+    }
     playbackDidAppear = true
     scheduleControlsHide()
   }
@@ -1700,6 +1714,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
     configureTopBar()
     configureControls()
+    updateVideoLoadingChrome()
 
     if isAudioPlayback {
       configureMusicStage(below: topBar)
@@ -1872,6 +1887,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       topActionsStack.spacing = 8
       topActionsStack.setContentHuggingPriority(.required, for: .horizontal)
       topActionsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+      videoTopActionsStack = topActionsStack
       topBar.addArrangedSubview(topActionsStack)
     }
 
@@ -2632,6 +2648,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let target: UIInterfaceOrientationMask =
       view.bounds.width > view.bounds.height ? .portrait : .landscapeRight
     let previous = manualOrientation
+    didRequestManualOrientation = true
     manualOrientation = target
     setNeedsUpdateOfSupportedInterfaceOrientations()
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] _ in
@@ -3234,12 +3251,27 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       let plan = PlaybackEngineFactory.resolvePlan(
         url: source.url, manifest: manifest, isAudio: isAudioPlayback)
       enginePlan = plan
-      try activateEngine(
-        kind: plan.primary,
-        source: source,
-        startPositionMs: initialPlaybackPositionMs,
-        autoPlay: false
-      )
+      do {
+        try activateEngine(
+          kind: plan.primary,
+          source: source,
+          startPositionMs: initialPlaybackPositionMs,
+          autoPlay: false
+        )
+      } catch {
+        guard !isAudioPlayback,
+          PlaybackEnginePreferences.videoEngine == .auto,
+          let fallback = plan.fallback,
+          fallback != plan.primary
+        else { throw error }
+        didAutoFallbackEngine = true
+        try activateEngine(
+          kind: fallback,
+          source: source,
+          startPositionMs: initialPlaybackPositionMs,
+          autoPlay: false
+        )
+      }
       updateRouteBadge()
     } catch {
       showError(error.localizedDescription)
@@ -3279,6 +3311,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.activeEngineKind = kind
     self.currentLoadedSource = source
     self.currentEngineFailed = false
+    if !isAudioPlayback && (!hasPlayedCurrentItem || isSwitchingEngine) {
+      videoReadyForControls = false
+      updateVideoLoadingChrome()
+    }
     self.updateEngineBadge()
 
     if !isAudioPlayback {
@@ -3334,8 +3370,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     routeFallbackTask = nil
     isSwitchingEngine = true
     currentEngineFailed = false
+    videoReadyForControls = false
     appliedDefaultRate = false
     loading.startAnimating()
+    updateVideoLoadingChrome()
     do {
       try activateEngine(
         kind: targetKind,
@@ -3529,12 +3567,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       hasPlayedCurrentItem = true
       isSwitchingEngine = false
       currentEngineFailed = false
+      videoReadyForControls = true
       loading.stopAnimating()
+      updateVideoLoadingChrome()
       applyDefaultRateIfNeeded()
       applyTrackPreferencesIfReady()
     case .opening, .buffering:
       if !hasPlayedCurrentItem || isSwitchingEngine {
         loading.startAnimating()
+        updateVideoLoadingChrome()
       }
     case .ended:
       handlePossiblePlaybackCompletion()
@@ -3548,13 +3589,14 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 两级错误自愈：格式/解码不兼容优先自动切至回退内核，网络/鉴权失败优先沿直连->代理回退；全部耗尽时明确提示并允许点击播放键重新拉流。
   private func handleEngineError(_ errorKind: PlaybackEngineErrorKind) {
     let currentPos = max(lastObservedPositionMs, engine?.currentTimeMs ?? 0)
+    let isStartupFailure = !hasPlayedCurrentItem || currentPos <= 3_000
     let fallbackCandidate: ResolvedPlaybackEngine? =
       enginePlan?.fallback ?? (activeEngineKind == .native ? .enhanced : nil)
     let isFormatOrDecoderFailure =
       errorKind == .unsupportedFormat || errorKind == .decoderFailure
     let canAutoFallbackEngine =
       !didAutoFallbackEngine
-      && currentPos <= 3_000
+      && isStartupFailure
       && fallbackCandidate != nil
       && fallbackCandidate != activeEngineKind
       && (PlaybackEnginePreferences.videoEngine == .auto
@@ -3593,7 +3635,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     guard !closed else { return }
     currentEngineFailed = true
     isSwitchingEngine = false
+    videoReadyForControls = false
     loading.stopAnimating()
+    updateVideoLoadingChrome()
     refreshPlaybackState()
     if !isAudioPlayback {
       showControls()
@@ -5320,6 +5364,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 显示视频控制栏与渐变遮罩并在短暂停留后自动淡出。
   private func showControls() {
     guard !isAudioPlayback, !isLocked, !pictureInPicture.keepsPlaybackAlive else { return }
+    guard videoReadyForControls || currentEngineFailed else {
+      controlsVisible = true
+      updateVideoLoadingChrome()
+      return
+    }
     controlsVisible = true
     hideControlsTask?.cancel()
     UIView.animate(withDuration: 0.18) {
@@ -5338,6 +5387,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 在视频播放且没有系统弹窗时隐藏控制栏与渐变遮罩。
   private func hideControls() {
     guard !isAudioPlayback, !pictureInPicture.keepsPlaybackAlive else { return }
+    guard videoReadyForControls || currentEngineFailed else { return }
     controlsVisible = false
     UIView.animate(withDuration: 0.25) {
       self.topBar.alpha = 0
@@ -5572,6 +5622,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     lockedOrientation = nil
     isLocked = false
     setNeedsUpdateOfSupportedInterfaceOrientations()
+    restoreEntryInterfaceOrientationIfNeeded()
     guard !closed else { return }
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
@@ -5649,6 +5700,39 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       engineToStop.stopAndReleaseAsync(on: Self.teardownQueue, completion: finalizeResources)
     } else {
       Self.teardownQueue.async(execute: finalizeResources)
+    }
+  }
+
+  /// 播放器手动横屏后退出时，请求承载主界面的场景回到进入播放器前的方向。
+  private func restoreEntryInterfaceOrientationIfNeeded() {
+    guard didRequestManualOrientation,
+      let scene = playbackWindowScene ?? view.window?.windowScene
+    else { return }
+    didRequestManualOrientation = false
+    setNeedsUpdateOfSupportedInterfaceOrientations()
+    let target: UIInterfaceOrientationMask
+    switch entryInterfaceOrientation {
+    case .landscapeLeft: target = .landscapeLeft
+    case .landscapeRight: target = .landscapeRight
+    case .portraitUpsideDown: target = .portraitUpsideDown
+    default: target = .portrait
+    }
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: target))
+  }
+
+  /// 起播和自动切核期间保留返回、标题与加载圈，直到活动内核进入可播放状态。
+  private func updateVideoLoadingChrome() {
+    guard !isAudioPlayback else { return }
+    let isLoadingVideo = !videoReadyForControls && !currentEngineFailed
+    videoTopActionsStack?.isHidden = isLoadingVideo
+    controls.isHidden = isLoadingVideo
+    transport.isHidden = isLoadingVideo
+    if isLoadingVideo {
+      controlsVisible = true
+      lockTopButton.isHidden = true
+      loading.startAnimating()
+    } else {
+      lockTopButton.isHidden = pictureInPicture.keepsPlaybackAlive
     }
   }
 

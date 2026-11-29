@@ -1640,56 +1640,51 @@ export struct HarmonyMediaServerDetailPage {
               showStreamCards: true
             })
           } else {
-            // 3. 剧情简介与类型标签
+            // 3. 剧情简介与类型标签（与影视详情页保持裸排样式）
             if ((this.detail && (this.detail.overview.length > 0 || this.detail.genres.length > 0)) || this.item.overview.length > 0) {
-              Column() {
-                CinematicPanel({ panelPadding: 16, cornerRadius: 18 }) {
-                  Column({ space: 10 }) {
-                    Row() {
-                      Text('剧情简介')
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(mpPrimaryText(this.isDark))
-                        .layoutWeight(1)
-                      if (((this.detail ? this.detail.overview : this.item.overview) || '').length > 68) {
-                        Text(this.overviewExpanded ? '收起 ▴' : '展开 ▾')
-                          .fontSize(12.5)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(this.accentHex)
-                          .onClick(() => { this.overviewExpanded = !this.overviewExpanded; })
-                      }
-                    }
-                    .width('100%')
-
-                    if ((this.detail ? this.detail.overview : this.item.overview).length > 0) {
-                      Text(this.detail ? this.detail.overview : this.item.overview)
-                        .fontSize(14)
-                        .fontColor(mpSecondaryText(this.isDark))
-                        .lineHeight(22)
-                        .maxLines(this.overviewExpanded ? 99 : 3)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .width('100%')
-                        .onClick(() => {
-                          if (((this.detail ? this.detail.overview : this.item.overview) || '').length > 68) {
-                            this.overviewExpanded = !this.overviewExpanded;
-                          }
-                        })
-                    }
-
-                    if (this.detail && this.detail.genres.length > 0) {
-                      Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                        ForEach(this.detail.genres, (g: string) => {
-                          NativeAdaptiveBadge({ text: g })
-                        }, (g: string) => `ms_genre_${g}`)
-                      }
-                    }
+              Column({ space: 8 }) {
+                Row() {
+                  Text('剧情简介')
+                    .fontSize(16)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .layoutWeight(1)
+                  if (((this.detail ? this.detail.overview : this.item.overview) || '').length > 68) {
+                    Text(this.overviewExpanded ? '收起' : '展开全部')
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.accentHex)
+                      .onClick(() => { this.overviewExpanded = !this.overviewExpanded; })
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .width('100%')
+                }
+                .width('100%')
+
+                if ((this.detail ? this.detail.overview : this.item.overview).length > 0) {
+                  Text(this.detail ? this.detail.overview : this.item.overview)
+                    .fontSize(14)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .lineHeight(22)
+                    .maxLines(this.overviewExpanded ? 99 : 4)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                    .onClick(() => {
+                      if (((this.detail ? this.detail.overview : this.item.overview) || '').length > 68) {
+                        this.overviewExpanded = !this.overviewExpanded;
+                      }
+                    })
+                }
+
+                if (this.detail && this.detail.genres.length > 0) {
+                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                    ForEach(this.detail.genres, (g: string) => {
+                      NativeAdaptiveBadge({ text: g })
+                    }, (g: string) => `ms_genre_${g}`)
+                  }
                 }
               }
+              .alignItems(HorizontalAlign.Start)
               .width('100%')
-              .padding({ left: 16, right: 16 })
+              .padding({ left: 18, right: 18, top: 2, bottom: 2 })
             }
 
             // 4. 剧集列表（16:9 横版剧照横滑）或音乐专辑曲目单

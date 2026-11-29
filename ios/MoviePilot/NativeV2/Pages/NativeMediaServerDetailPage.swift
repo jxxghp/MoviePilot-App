@@ -198,6 +198,8 @@ struct NativeMediaServerDetailPage: View {
                   prePlayTrackSelectorCard(detail: detail, source: source)
                 }
 
+                synopsisSection(detail)
+
                 if detail.kind == .boxSet, !collectionItems.isEmpty {
                   collectionItemsSection(detail, containerWidth: viewportWidth)
                 }
@@ -215,8 +217,6 @@ struct NativeMediaServerDetailPage: View {
                 if detail.kind == .episode, !episodes.isEmpty {
                   adjacentEpisodesStrip(detail)
                 }
-
-                synopsisSection(detail)
 
                 if !detail.people.isEmpty {
                   castSection(detail.people)
@@ -645,6 +645,7 @@ struct NativeMediaServerDetailPage: View {
 
   // MARK: - Action Bar (Play / Subscribe / Search)
 
+  /// 渲染详情页播放、订阅和资源搜索操作，并按屏幕方向切换排列方式。
   private func actionBar(
     _ detail: MediaServerItemDetailDTO, isCompactLandscape: Bool = false
   ) -> some View {
@@ -653,146 +654,169 @@ struct NativeMediaServerDetailPage: View {
     let externalURL = detail.playUrl.flatMap(URL.init(string:))
     let hasOverflowActions = subscribeTarget != nil || externalURL != nil
     let useSingleRow = isCompactLandscape && !dynamicTypeSize.isAccessibilitySize
-    let layout =
-      useSingleRow
-      ? AnyLayout(HStackLayout(spacing: 10))
-      : AnyLayout(VStackLayout(spacing: 10))
-    return layout {
-      if hasPlayAction {
-        HStack(spacing: 10) {
-          Button {
-            Task { await triggerPrimaryPlay(detail) }
-          } label: {
-            HStack(spacing: 8) {
-              if isLaunchingPlayback {
-                ProgressView()
-                  .controlSize(.small)
-                  .tint(colorScheme == .light ? .white : .black)
-              } else {
-                Image(systemName: "play.fill")
-                  .font(.subheadline.weight(.bold))
-              }
-              Text(primaryPlayLabel(detail))
+    let content = AnyView(
+      actionBarContents(
+        detail,
+        hasPlayAction: hasPlayAction,
+        subscribeTarget: subscribeTarget,
+        externalURL: externalURL,
+        hasOverflowActions: hasOverflowActions,
+        useSingleRow: useSingleRow
+      )
+    )
+    return Group {
+      if useSingleRow {
+        HStack(spacing: 10) { content }
+      } else {
+        VStack(spacing: 10) { content }
+      }
+    }
+  }
+
+  /// 生成详情页操作按钮内容，单独擦除内部 SwiftUI 泛型以避免动态布局元数据过深。
+  @ViewBuilder
+  private func actionBarContents(
+    _ detail: MediaServerItemDetailDTO,
+    hasPlayAction: Bool,
+    subscribeTarget: (source: String, mediaID: String, type: String)?,
+    externalURL: URL?,
+    hasOverflowActions: Bool,
+    useSingleRow: Bool
+  ) -> some View {
+    if hasPlayAction {
+      HStack(spacing: 10) {
+        Button {
+          Task { await triggerPrimaryPlay(detail) }
+        } label: {
+          HStack(spacing: 8) {
+            if isLaunchingPlayback {
+              ProgressView()
+                .controlSize(.small)
+                .tint(colorScheme == .light ? .white : .black)
+            } else {
+              Image(systemName: "play.fill")
                 .font(.subheadline.weight(.bold))
+            }
+            Text(primaryPlayLabel(detail))
+              .font(.subheadline.weight(.bold))
+              .lineLimit(1)
+          }
+          .foregroundStyle(
+            colorScheme == .light ? .white : Color(red: 0.08, green: 0.08, blue: 0.12)
+          )
+          .frame(maxWidth: .infinity)
+          .frame(height: 48)
+          .background {
+            Capsule().fill(colorScheme == .light ? appearance.accentColor : .white)
+          }
+        }
+        .buttonStyle(.plain)
+        .disabled(isLaunchingPlayback)
+        .accessibilityIdentifier("native-mediaserver-detail-play")
+
+        if hasOverflowActions && !useSingleRow {
+          overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
+        }
+      }
+    }
+
+    if (canSubscribe && subscribeTarget != nil) || canSearchResources
+      || ((!hasPlayAction || useSingleRow) && hasOverflowActions)
+    {
+      HStack(spacing: 10) {
+        if canSubscribe, let ext = subscribeTarget {
+          let subscribedNow = isCurrentlySubscribed(detail, external: ext)
+          Button {
+            if subscribedNow {
+              let targetSeason = resolveCancelSeason(detail, external: ext)
+              let titleText = detail.seriesName ?? detail.title
+              let message =
+                targetSeason.map { "确认取消《\(titleText)》第 \($0) 季的订阅吗？" }
+                ?? "确认取消《\(titleText)》的订阅吗？"
+              pendingCancelSubscribe = MediaServerCancelSubscribeTarget(
+                source: ext.source,
+                mediaID: ext.mediaID,
+                type: ext.type,
+                season: targetSeason,
+                message: message
+              )
+            } else {
+              Task { await performSubscribe(detail, external: ext) }
+            }
+          } label: {
+            HStack(spacing: 6) {
+              if isSubscribing {
+                ProgressView().controlSize(.mini).tint(.primary)
+              } else {
+                Image(systemName: subscribedNow ? "checkmark.circle.fill" : "plus")
+                  .font(.subheadline.weight(.semibold))
+              }
+              Text(subscribeButtonTitle(detail, subscribed: subscribedNow))
+                .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             }
             .foregroundStyle(
-              colorScheme == .light ? .white : Color(red: 0.08, green: 0.08, blue: 0.12)
+              subscribedNow ? Color(red: 0.44, green: 0.90, blue: 0.66) : .primary
             )
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(height: useSingleRow ? 48 : 46)
             .background {
-              Capsule().fill(colorScheme == .light ? appearance.accentColor : .white)
+              Capsule()
+                .fill(
+                  subscribedNow
+                    ? Color(red: 0.24, green: 0.66, blue: 0.46).opacity(0.24)
+                    : .primary.opacity(colorScheme == .light ? 0.08 : 0.13)
+                )
+                .overlay {
+                  Capsule().strokeBorder(
+                    subscribedNow
+                      ? Color(red: 0.44, green: 0.90, blue: 0.66).opacity(0.36)
+                      : .primary.opacity(0.20),
+                    lineWidth: 0.7
+                  )
+                }
             }
           }
           .buttonStyle(.plain)
-          .disabled(isLaunchingPlayback)
-          .accessibilityIdentifier("native-mediaserver-detail-play")
-
-          if hasOverflowActions && !useSingleRow {
-            overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
+          .disabled(isSubscribing)
+          .contextMenu {
+            if subscribedNow {
+              Button {
+                openSubscribeFiles(detail, external: ext)
+              } label: {
+                Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
+              }
+            }
           }
+          .accessibilityIdentifier("native-mediaserver-detail-subscribe")
         }
-      }
 
-      if (canSubscribe && subscribeTarget != nil) || canSearchResources
-        || ((!hasPlayAction || useSingleRow) && hasOverflowActions)
-      {
-        HStack(spacing: 10) {
-          if canSubscribe, let ext = subscribeTarget {
-            let subscribedNow = isCurrentlySubscribed(detail, external: ext)
-            Button {
-              if subscribedNow {
-                let targetSeason = resolveCancelSeason(detail, external: ext)
-                let titleText = detail.seriesName ?? detail.title
-                let message =
-                  targetSeason.map { "确认取消《\(titleText)》第 \($0) 季的订阅吗？" }
-                  ?? "确认取消《\(titleText)》的订阅吗？"
-                pendingCancelSubscribe = MediaServerCancelSubscribeTarget(
-                  source: ext.source,
-                  mediaID: ext.mediaID,
-                  type: ext.type,
-                  season: targetSeason,
-                  message: message
-                )
-              } else {
-                Task { await performSubscribe(detail, external: ext) }
-              }
-            } label: {
-              HStack(spacing: 6) {
-                if isSubscribing {
-                  ProgressView().controlSize(.mini).tint(.primary)
-                } else {
-                  Image(systemName: subscribedNow ? "checkmark.circle.fill" : "plus")
-                    .font(.subheadline.weight(.semibold))
-                }
-                Text(subscribeButtonTitle(detail, subscribed: subscribedNow))
-                  .font(.subheadline.weight(.semibold))
-                  .lineLimit(1)
-              }
-              .foregroundStyle(
-                subscribedNow ? Color(red: 0.44, green: 0.90, blue: 0.66) : .primary
-              )
-              .frame(maxWidth: .infinity)
-              .frame(height: useSingleRow ? 48 : 46)
-              .background {
-                Capsule()
-                  .fill(
-                    subscribedNow
-                      ? Color(red: 0.24, green: 0.66, blue: 0.46).opacity(0.24)
-                      : .primary.opacity(colorScheme == .light ? 0.08 : 0.13)
-                  )
-                  .overlay {
-                    Capsule().strokeBorder(
-                      subscribedNow
-                        ? Color(red: 0.44, green: 0.90, blue: 0.66).opacity(0.36)
-                        : .primary.opacity(0.20),
-                      lineWidth: 0.7
-                    )
-                  }
-              }
+        if canSearchResources {
+          NavigationLink {
+            resourceSearchDestination(detail)
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "magnifyingglass")
+                .font(.subheadline.weight(.semibold))
+              Text("搜索资源")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .disabled(isSubscribing)
-            .contextMenu {
-              if subscribedNow {
-                Button {
-                  openSubscribeFiles(detail, external: ext)
-                } label: {
-                  Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
-                }
-              }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: useSingleRow ? 48 : 46)
+            .background {
+              Capsule()
+                .fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.13))
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.20), lineWidth: 0.7) }
             }
-            .accessibilityIdentifier("native-mediaserver-detail-subscribe")
           }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("native-mediaserver-detail-search")
+        }
 
-          if canSearchResources {
-            NavigationLink {
-              resourceSearchDestination(detail)
-            } label: {
-              HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                  .font(.subheadline.weight(.semibold))
-                Text("搜索资源")
-                  .font(.subheadline.weight(.semibold))
-                  .lineLimit(1)
-              }
-              .foregroundStyle(.primary)
-              .frame(maxWidth: .infinity)
-              .frame(height: useSingleRow ? 48 : 46)
-              .background {
-                Capsule()
-                  .fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.13))
-                  .overlay { Capsule().strokeBorder(.primary.opacity(0.20), lineWidth: 0.7) }
-              }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("native-mediaserver-detail-search")
-          }
-
-          if (!hasPlayAction || useSingleRow) && hasOverflowActions {
-            overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
-          }
+        if (!hasPlayAction || useSingleRow) && hasOverflowActions {
+          overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
         }
       }
     }
@@ -1560,26 +1584,30 @@ struct NativeMediaServerDetailPage: View {
     if let overview = detail.overview?.trimmingCharacters(in: .whitespacesAndNewlines),
       !overview.isEmpty
     {
-      CinematicPanel {
-        VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .firstTextBaseline) {
           Text("剧情简介")
-            .font(.headline)
+            .font(.headline.weight(.bold))
             .accessibilityAddTraits(.isHeader)
-          Text(overview)
-            .font(.subheadline)
-            .foregroundStyle(.primary.opacity(0.84))
-            .lineSpacing(4)
-            .lineLimit(synopsisExpanded ? nil : 4)
-          if overview.count > 100 {
+          Spacer(minLength: 8)
+          if overview.count > 120 {
             Button(synopsisExpanded ? "收起" : "展开全部") {
               withAnimation(.easeInOut(duration: 0.2)) { synopsisExpanded.toggle() }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(appearance.accentColor)
+            .buttonStyle(.plain)
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Text(overview)
+          .font(.subheadline)
+          .lineSpacing(5.5)
+          .foregroundStyle(.primary.opacity(0.82))
+          .lineLimit(synopsisExpanded ? nil : 4)
       }
+      .padding(.horizontal, 2)
+      .padding(.vertical, 2)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
@@ -3320,15 +3348,15 @@ struct NativeMediaServerDetailSkeletonView: View {
 
         middleKindSection
 
-        CinematicPanel(padding: 18) {
-          VStack(alignment: .leading, spacing: 8) {
-            Text("剧情简介")
-              .font(.headline)
-            NativeSkeletonBlock(height: 13, cornerRadius: 5)
-            NativeSkeletonBlock(height: 13, cornerRadius: 5)
-            NativeSkeletonBlock(width: 210, height: 13, cornerRadius: 5)
-          }
+        VStack(alignment: .leading, spacing: 8) {
+          NativeSkeletonBlock(width: 76, height: 16, cornerRadius: 5)
+          NativeSkeletonBlock(height: 13, cornerRadius: 5)
+          NativeSkeletonBlock(height: 13, cornerRadius: 5)
+          NativeSkeletonBlock(width: 210, height: 13, cornerRadius: 5)
         }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
         if kind != .audio {
           castSectionSkeleton

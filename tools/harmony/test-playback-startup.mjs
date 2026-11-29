@@ -56,6 +56,8 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
     videoLoadGeneration: 0, suppressStopForEngineSwitch: false,
     videoSyncTracker: { reset() {} }, externalSubCueCache: new Map(), subtitleLoadSeq: 0,
     releaseVideoPlayerResources() {}, resolveVideoEngineForRequest: () => 'native',
+    /** 测试中不操作真实窗口系统栏。 */
+    syncImmersiveSystemBars() {},
     clearUpNextTimer() {}, clearResumeBannerTimer() {}, loadDanmakuForRequest: async () => {},
     applyPlayerScaleType() {}, inspectTracksAndApplyDefaults: async () => {}, attachPipIfSupported() {},
     showResumeBanner() {}, pipController: { updatePlayState() {} },

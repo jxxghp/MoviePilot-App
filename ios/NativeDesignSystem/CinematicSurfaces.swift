@@ -1412,14 +1412,15 @@ struct NativeMediaDetailSkeletonView: View {
           NativeSkeletonBlock(height: 48, cornerRadius: 24)
         }
 
-        CinematicPanel(padding: 18) {
-          VStack(alignment: .leading, spacing: 10) {
-            NativeSkeletonBlock(width: 76, height: 16, cornerRadius: 5)
-            NativeSkeletonBlock(height: 13, cornerRadius: 5)
-            NativeSkeletonBlock(height: 13, cornerRadius: 5)
-            NativeSkeletonBlock(width: 220, height: 13, cornerRadius: 5)
-          }
+        VStack(alignment: .leading, spacing: 8) {
+          NativeSkeletonBlock(width: 76, height: 16, cornerRadius: 5)
+          NativeSkeletonBlock(height: 13, cornerRadius: 5)
+          NativeSkeletonBlock(height: 13, cornerRadius: 5)
+          NativeSkeletonBlock(width: 220, height: 13, cornerRadius: 5)
         }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
         if isTelevision {
           VStack(alignment: .leading, spacing: 14) {

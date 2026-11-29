@@ -1275,21 +1275,20 @@ fun NativeMediaDetailSkeleton(
                 }
             }
 
-            // 3. 剧情简介面板
+            // 3. 剧情简介（与正式详情页保持裸排样式）
             item(key = "sk_detail_overview") {
-                CinematicPanel(
-                    padding = 16.dp,
-                    showsShadow = false,
-                    modifier = Modifier.padding(horizontal = margin),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = margin + 2.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        NativeSkeletonBlock(
-                            cornerRadius = 6.dp,
-                            role = SkeletonSurfaceRole.Bar,
-                            modifier = Modifier.size(width = 76.dp, height = 16.dp),
-                        )
-                        NativeOverviewLinesSkeleton(lines = 3)
-                    }
+                    NativeSkeletonBlock(
+                        cornerRadius = 6.dp,
+                        role = SkeletonSurfaceRole.Bar,
+                        modifier = Modifier.size(width = 76.dp, height = 16.dp),
+                    )
+                    NativeOverviewLinesSkeleton(lines = 3)
                 }
             }
 

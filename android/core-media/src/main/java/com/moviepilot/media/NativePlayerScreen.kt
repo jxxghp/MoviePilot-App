@@ -107,6 +107,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -823,6 +824,8 @@ private class PlayerSessionState(
     val suppressStopForEngineSwitchRef: AtomicBoolean = AtomicBoolean(false)
     var didAutoFallbackEngine by mutableStateOf(false)
     var playbackLoadFailed by mutableStateOf(false)
+    /** 活动内核完成初始加载后才展示视频播放控件。 */
+    var videoReadyForControls by mutableStateOf(false)
     var mpvAudioTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var mpvSubtitleTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var positionMs by mutableLongStateOf(bestInitialResumeMs.coerceAtLeast(0L))
@@ -1017,6 +1020,7 @@ private class PlayerRuntimeController(
         session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
         session.suppressStopForEngineSwitchRef.set(true)
         session.playbackLoadFailed = false
+        session.videoReadyForControls = false
         session.mpvAudioTracks = emptyList()
         session.mpvSubtitleTracks = emptyList()
         session.activeEngineKind = target
@@ -1664,7 +1668,11 @@ fun NativeMediaPlayerOverlay(
     val danmakuPrefs = remember(context) { DanmakuPreferencesStore(context) }
     val activity = context as? Activity
     val initialOrientation = remember(activity) {
-        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        when (activity?.resources?.configuration?.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            Configuration.ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
     }
     val ui = remember {
         PlayerUiPersistentState(
@@ -2004,6 +2012,7 @@ private fun PlayerInitialSubtitlePrefetchEffect(
 }
 
 @Composable
+/** MPV 文件完成加载后通知界面显示完整播放控件。 */
 private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
     val request = controller.request
     val session = controller.session
@@ -2027,6 +2036,9 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                     controller.dispatchVideoSync("start", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = false)
                 }
             },
+            onPlaybackReady = {
+                session.videoReadyForControls = true
+            },
             onVideoSizeChanged = { w, h ->
                 ui.videoAspectRatio = PlaybackPipBridge.computeClampedPipAspectRatio(w, h)
             },
@@ -2046,7 +2058,8 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             },
             onError = { _ ->
                 val curPos = controller.activeCurrentPositionMs()
-                if (curPos <= 3_000L && session.mpvFallbackRoutes.isNotEmpty()) {
+                val isStartupFailure = !controller.hasEmittedVideoStart || curPos <= 3_000L
+                if (isStartupFailure && session.mpvFallbackRoutes.isNotEmpty()) {
                     val failedKind = session.currentRouteKind
                     val failedUrl = session.activeStreamRouteRef.get().first
                     if (failedKind == "server_lan" || failedKind == "server_wan") {
@@ -2060,7 +2073,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                         return@MpvPlaybackEngine
                     }
                 }
-                if (controller.playbackPrefs.videoEngine == "auto" && !session.didAutoFallbackEngine && curPos <= 3_000L) {
+                if (controller.playbackPrefs.videoEngine == "auto" && !session.didAutoFallbackEngine && isStartupFailure) {
                     session.didAutoFallbackEngine = true
                     controller.switchVideoEngine(ResolvedAndroidEngine.NATIVE, "已自动切换至 Media3 原生内核")
                     return@MpvPlaybackEngine
@@ -2179,7 +2192,8 @@ private fun createExoOverlayListener(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            if (!controller.ownsPlayer || ep.currentPosition > 3_000L) return
+            val currentPositionMs = ep.currentPosition.coerceAtLeast(0L)
+            if (!controller.ownsPlayer || (controller.hasEmittedVideoStart && currentPositionMs > 3_000L)) return
             val isDecoderOrFormatError = error.errorCode in setOf(
                 androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -2287,6 +2301,10 @@ private fun createExoOverlayListener(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY && controller.ownsPlayer && !request.isAudio) {
+                session.videoReadyForControls = true
+                session.playbackLoadFailed = false
+            }
             if (playbackState == Player.STATE_ENDED && controller.ownsPlayer && !request.isAudio) {
                 controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
                 val dur = ep.duration.coerceAtLeast(0L)
@@ -3654,6 +3672,7 @@ private fun AudioQueueBottomSheet(
     }
 }
 
+/** 视频加载期间只展示顶部标题/返回及居中进度圈。 */
 @OptIn(UnstableApi::class)
 @Composable
 private fun NativeVideoPlayerStage(
@@ -3670,6 +3689,7 @@ private fun NativeVideoPlayerStage(
     val request = controller.request
     val ui = controller.ui
     val session = controller.session
+    val isVideoLoading = !session.videoReadyForControls && !session.playbackLoadFailed
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
 
@@ -3861,7 +3881,7 @@ private fun NativeVideoPlayerStage(
 
         val safePlayerInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
-        if (!ui.isInPipMode) {
+        if (!ui.isInPipMode && !isVideoLoading) {
             if (ui.isLongPressBoost) {
                 Box(
                     modifier = Modifier
@@ -3916,7 +3936,7 @@ private fun NativeVideoPlayerStage(
             }
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible) {
+        if (!ui.isInPipMode && ui.controlsVisible && !isVideoLoading) {
             VideoIconButton(
                 icon = if (ui.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                 label = if (ui.isLocked) "解锁屏幕" else "锁定屏幕",
@@ -3937,7 +3957,7 @@ private fun NativeVideoPlayerStage(
             )
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked) {
+        if (!ui.isInPipMode && !ui.isLocked && (ui.controlsVisible || isVideoLoading)) {
             VideoTopBarOverlay(
                 controller = controller,
                 activity = activity,
@@ -3945,9 +3965,12 @@ private fun NativeVideoPlayerStage(
                 compactVideoHeight = compactVideoHeight,
                 safePlayerInsets = safePlayerInsets,
                 danmakuPrefs = danmakuPrefs,
+                isLoading = isVideoLoading,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+        }
 
+        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked && !isVideoLoading) {
             VideoCenterTransportOverlay(
                 controller = controller,
                 compactVideoHeight = compactVideoHeight,
@@ -3961,6 +3984,15 @@ private fun NativeVideoPlayerStage(
                 compactVideoHeight = compactVideoHeight,
                 safePlayerInsets = safePlayerInsets,
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        if (!ui.isInPipMode && isVideoLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(40.dp),
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.24f),
+                strokeWidth = 3.dp,
             )
         }
 
@@ -4112,6 +4144,7 @@ private fun VideoTopBarOverlay(
     compactVideoHeight: Boolean,
     safePlayerInsets: WindowInsets,
     danmakuPrefs: DanmakuPreferencesStore,
+    isLoading: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val request = controller.request
@@ -4128,24 +4161,25 @@ private fun VideoTopBarOverlay(
         VideoIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", { controller.closeVideoCleanly() })
         Text(request.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", {
-            if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val result = runCatching {
-                    activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ui.videoAspectRatio).build())
+        if (!isLoading) {
+            VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", {
+                if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val result = runCatching {
+                        activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ui.videoAspectRatio).build())
+                    }
+                    if (result.getOrDefault(false).not()) ui.hudMessage = "当前窗口无法开启小窗播放"
                 }
-                if (result.getOrDefault(false).not()) ui.hudMessage = "当前窗口无法开启小窗播放"
-            }
-            ui.bumpInteraction()
-        }, enabled = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
-        VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
-        Box {
-            VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
-                ui.bumpInteraction(); ui.showChapterMenu = false; ui.showTopMoreMenu = true
-            })
-            DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
-                ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
-            }) {
+                ui.bumpInteraction()
+            }, enabled = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
+            VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
+            Box {
+                VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
+                    ui.bumpInteraction(); ui.showChapterMenu = false; ui.showTopMoreMenu = true
+                })
+                DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
+                    ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
+                }) {
                 if (ui.showChapterMenu) {
                     VideoMoreItem("返回更多", Icons.AutoMirrored.Rounded.ArrowBack) { ui.showChapterMenu = false }
                     val chapters = request.chapters.filter { it.startMs >= 0 && (session.durationMs <= 0 || it.startMs < session.durationMs) }
@@ -4186,6 +4220,7 @@ private fun VideoTopBarOverlay(
                     }
                     val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
                     if (routeSummary != null) DropdownMenuItem(text = { Text("播放方式 · $routeSummary") }, enabled = false, onClick = {})
+                }
                 }
             }
         }

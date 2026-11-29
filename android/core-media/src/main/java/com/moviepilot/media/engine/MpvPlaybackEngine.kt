@@ -55,6 +55,7 @@ class MpvPlaybackEngine(
     initialStartPositionMs: Long,
     private val activeStreamRouteRef: AtomicReference<Pair<String, Map<String, String>>>,
     private val onStateSnapshot: (isPlaying: Boolean, positionMs: Long, durationMs: Long) -> Unit,
+    private val onPlaybackReady: () -> Unit = {},
     private val onVideoSizeChanged: (width: Int, height: Int) -> Unit,
     private val onTracksUpdated: (audio: List<EngineTrackItem>, subtitles: List<EngineTrackItem>) -> Unit,
     private val onEnded: () -> Unit,
@@ -169,6 +170,7 @@ class MpvPlaybackEngine(
                         hasLoadedFile = true
                         eofObserved = false
                         enginePlaybackState = Player.STATE_READY
+                        onPlaybackReady()
                         if (!externalSubtitlesQueued) {
                             externalSubtitlesQueued = true
                             attachManifestExternalSubtitles()

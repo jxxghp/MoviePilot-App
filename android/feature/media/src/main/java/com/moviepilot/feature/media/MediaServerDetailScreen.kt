@@ -1294,43 +1294,47 @@ fun MediaServerDetailScreen(
                             }
                         }
 
-                        // 3. 剧情简介卡
+                        // 3. 剧情简介（与影视详情页保持裸排样式）
                         if (d.overview.isNotBlank() || d.studios.isNotEmpty()) {
                             item(key = "ms_overview") {
-                                CinematicPanel(
-                                    padding = 16.dp,
-                                    showsShadow = false,
+                                Column(
                                     modifier = Modifier
-                                        .padding(horizontal = margin)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = margin + 2.dp, vertical = 2.dp)
                                         .clickable { expandOverview = !expandOverview },
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Text("剧情简介", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        if (d.overview.isNotBlank()) {
+                                        if (d.overview.length > 90) {
                                             Text(
-                                                text = d.overview,
-                                                color = colors.textSecondary,
-                                                fontSize = 14.sp,
-                                                lineHeight = 22.sp,
-                                                maxLines = if (expandOverview) Int.MAX_VALUE else 4,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (d.overview.length > 90) {
-                                                Text(
-                                                    text = if (expandOverview) "收起" else "展开全部",
-                                                    color = colors.textMuted,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                )
-                                            }
-                                        }
-                                        if (d.studios.isNotEmpty()) {
-                                            Text(
-                                                text = "出品：${d.studios.take(3).joinToString(" / ")}",
-                                                color = colors.textMuted,
+                                                text = if (expandOverview) "收起" else "展开全部",
+                                                color = colors.accent,
                                                 fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
+                                    }
+                                    if (d.overview.isNotBlank()) {
+                                        Text(
+                                            text = d.overview,
+                                            color = colors.textSecondary,
+                                            fontSize = 14.sp,
+                                            lineHeight = 22.sp,
+                                            maxLines = if (expandOverview) Int.MAX_VALUE else 4,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (d.studios.isNotEmpty()) {
+                                        Text(
+                                            text = "出品：${d.studios.take(3).joinToString(" / ")}",
+                                            color = colors.textMuted,
+                                            fontSize = 12.sp,
+                                        )
                                     }
                                 }
                             }

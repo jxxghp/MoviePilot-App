@@ -527,26 +527,16 @@ export struct HarmonyMediaDetailBodySkeleton {
   build() {
     HarmonySkeletonHost({ loadingLabel: '正在同步媒体详情与元数据' }) {
       Column({ space: 18 }) {
-        // 剧情简介面板
-        Column() {
-          CinematicPanel({ panelPadding: 16, cornerRadius: 18 }) {
-            Column({ space: 10 }) {
-              HarmonySkeletonBlock({ blockWidth: 78, blockHeight: 16, cornerRadius: 6 })
-              HarmonySkeletonBlock({ blockWidth: '100%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
-              HarmonySkeletonBlock({ blockWidth: '94%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
-              HarmonySkeletonBlock({ blockWidth: '66%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
-              Row({ space: 6 }) {
-                HarmonySkeletonBlock({ blockWidth: 48, blockHeight: 20, cornerRadius: 10, tone: 'subtle' })
-                HarmonySkeletonBlock({ blockWidth: 52, blockHeight: 20, cornerRadius: 10, tone: 'subtle' })
-                HarmonySkeletonBlock({ blockWidth: 56, blockHeight: 20, cornerRadius: 10, tone: 'subtle' })
-              }
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-          }
+        // 剧情简介（与正式详情页保持裸排样式）
+        Column({ space: 8 }) {
+          HarmonySkeletonBlock({ blockWidth: 78, blockHeight: 16, cornerRadius: 6 })
+          HarmonySkeletonBlock({ blockWidth: '100%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
+          HarmonySkeletonBlock({ blockWidth: '94%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
+          HarmonySkeletonBlock({ blockWidth: '66%', blockHeight: 13, cornerRadius: 5, tone: 'subtle' })
         }
         .width('100%')
-        .padding({ left: 16, right: 16 })
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 18, right: 18, top: 2, bottom: 2 })
 
         // 可选剧集横版剧照条
         if (this.showSeasons) {
