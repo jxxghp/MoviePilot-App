@@ -741,8 +741,16 @@ class PlaybackPreferencesStore(context: Context?) {
     var surfaceType by mutableStateOf(prefs?.getString(KEY_SURFACE_TYPE, "surface") ?: "surface")
         private set
 
-    /** 点击播放影片时默认优先唤起系统外部播放器选择器（仅限无实例凭据直链或本机文件）。 */
+    /** 所有影片播放入口优先选择外部播放器；鉴权流通过本机临时转发地址交接。 */
     var defaultExternalPlayer by mutableStateOf(prefs?.getBoolean(KEY_DEFAULT_EXTERNAL_PLAYER, false) ?: false)
+        private set
+
+    /** 用户明确记住的外部播放器组件；保留完整组件名，避免同包多个播放入口混淆。 */
+    var preferredExternalPlayer by mutableStateOf(prefs?.getString(KEY_EXTERNAL_PLAYER_COMPONENT, "").orEmpty())
+        private set
+
+    /** 记住选择时的应用名称，仅用于设置页展示，不参与 Intent 路由。 */
+    var preferredExternalPlayerLabel by mutableStateOf(prefs?.getString(KEY_EXTERNAL_PLAYER_LABEL, "").orEmpty())
         private set
 
     var hwDecode by mutableStateOf(
@@ -840,25 +848,45 @@ class PlaybackPreferencesStore(context: Context?) {
         prefs?.edit()?.putBoolean(KEY_DEFAULT_EXTERNAL_PLAYER, enabled)?.apply()
     }
 
+    /** 仅在用户同意且播放器成功打开后持久化选择；空组件同时清除名称。 */
+    fun updatePreferredExternalPlayer(component: String, label: String = "") {
+        preferredExternalPlayer = component.trim()
+        preferredExternalPlayerLabel = label.trim().takeIf { preferredExternalPlayer.isNotBlank() }.orEmpty()
+        prefs?.edit()
+            ?.putString(KEY_EXTERNAL_PLAYER_COMPONENT, preferredExternalPlayer)
+            ?.putString(KEY_EXTERNAL_PLAYER_LABEL, preferredExternalPlayerLabel)
+            ?.apply()
+    }
+
+    /** 清除已记住的播放器，下次外部播放时重新选择；不改变外播开关。 */
+    fun clearPreferredExternalPlayer() {
+        updatePreferredExternalPlayer("")
+    }
+
+    /** 兼容旧版硬件解码开关并同步新的解码模式。 */
     fun updateHwDecode(enabled: Boolean) {
         updateDecodeMode(if (enabled) "hw_auto" else "sw_force")
     }
 
+    /** 更新切后台自动进入画中画偏好。 */
     fun updateAutoPip(enabled: Boolean) {
         autoPip = enabled
         prefs?.edit()?.putBoolean(KEY_AUTO_PIP, enabled)?.apply()
     }
 
+    /** 更新默认画质展示与播放偏好。 */
     fun updateDefaultQuality(quality: String) {
         defaultQuality = quality
         prefs?.edit()?.putString(KEY_QUALITY, quality)?.apply()
     }
 
+    /** 更新新播放会话使用的默认倍速。 */
     fun updateDefaultSpeed(speed: Float) {
         defaultSpeed = speed
         prefs?.edit()?.putFloat(KEY_SPEED, speed)?.apply()
     }
 
+    /** 更新视频画面缩放模式。 */
     fun updateDefaultResizeMode(modeIndex: Int) {
         defaultResizeMode = modeIndex
         prefs?.edit()?.putInt(KEY_RESIZE_MODE, modeIndex)?.apply()
@@ -915,6 +943,8 @@ class PlaybackPreferencesStore(context: Context?) {
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         const val KEY_SURFACE_TYPE = "surface_type"
         const val KEY_DEFAULT_EXTERNAL_PLAYER = "default_external_player"
+        const val KEY_EXTERNAL_PLAYER_COMPONENT = "external_player_component"
+        const val KEY_EXTERNAL_PLAYER_LABEL = "external_player_label"
         const val KEY_HW_DECODE = "hw_decode"
         const val KEY_AUTO_PIP = "auto_pip"
         const val KEY_QUALITY = "default_quality"

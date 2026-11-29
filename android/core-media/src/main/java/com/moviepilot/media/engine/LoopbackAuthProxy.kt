@@ -16,10 +16,11 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 面向 `libmpv` 的单会话一次性令牌本地环回代理（仅绑定 `127.0.0.1:0`）：
+ * 面向内播与外部播放器的单会话令牌本地环回代理（仅绑定 `127.0.0.1:0`）：
  * 1. 复用 `PlaybackHttpDataSource.createOkHttpClient` 的全部安全策略（自签名 TLS、同源 Cookie/Bearer 隔离、跨源 302 令牌剥离）；
  * 2. 强制要求路径携带 128-bit 随机一次性会话令牌，拒绝任何非法路径或外部网络访问；
  * 3. 主媒体流支持 HTTP `GET` / `HEAD` 与 `Range` 字节区间请求，`/aux/` 辅助通道剥离 `Range` 并放宽读取超时以兼容实时字体子集化字幕；
@@ -36,6 +37,8 @@ class LoopbackAuthProxy(
     private val extraRoutes = ConcurrentHashMap<String, String>()
     private val closed = AtomicBoolean(false)
     private val activeCalls = CopyOnWriteArraySet<Call>()
+    private val activeSockets = CopyOnWriteArraySet<Socket>()
+    private val lastActivityNanos = AtomicLong(System.nanoTime())
     private val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
 
     /** 面向 `/aux/` 外挂字幕辅助通道的慢速读取客户端，共享主连接池与鉴权拦截器并放宽超时至 90 秒。 */
@@ -56,7 +59,7 @@ class LoopbackAuthProxy(
     val port: Int
         get() = serverSocket.localPort
 
-    /** 供 `libmpv` 加载的主流本机环回地址（含单会话随机令牌，绝不暴露实例主凭据）。 */
+    /** 供播放器加载的主流本机环回地址（含单会话随机令牌，绝不暴露实例主凭据）。 */
     val streamUrl: String
         get() = "http://127.0.0.1:$port/$sessionToken/stream"
 
@@ -77,6 +80,11 @@ class LoopbackAuthProxy(
         return "http://127.0.0.1:$port/$sessionToken/aux/$safeKey"
     }
 
+    /** 使用单调时间判定无有效请求的空闲窗口，长时间持续取流不会被误回收。 */
+    fun isIdleFor(timeoutMs: Long): Boolean = activeCalls.isEmpty() &&
+        System.nanoTime() - lastActivityNanos.get() >= TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+
+    /** 接收本机连接，并在关闭竞争或客户端提前断开时完整释放 Socket。 */
     private fun acceptLoop() {
         while (!closed.get() && !serverSocket.isClosed) {
             val socket = runCatching { serverSocket.accept() }.getOrNull() ?: break
@@ -84,10 +92,24 @@ class LoopbackAuthProxy(
                 runCatching { socket.close() }
                 break
             }
-            workerExecutor.execute { handleClient(socket) }
+            activeSockets.add(socket)
+            runCatching {
+                workerExecutor.execute {
+                    try {
+                        runCatching { handleClient(socket) }
+                    } finally {
+                        activeSockets.remove(socket)
+                        runCatching { socket.close() }
+                    }
+                }
+            }.onFailure {
+                activeSockets.remove(socket)
+                runCatching { socket.close() }
+            }
         }
     }
 
+    /** 仅转发带正确会话路径的 GET/HEAD 与 Range 请求，不接受客户端指定上游地址或鉴权。 */
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = 30_000
@@ -148,8 +170,10 @@ class LoopbackAuthProxy(
 
             val clientForCall = if (isAuxRoute) auxHttpClient else okHttpClient
             val call = clientForCall.newCall(reqBuilder.build())
+            lastActivityNanos.set(System.nanoTime())
             activeCalls.add(call)
             try {
+                if (closed.get()) return
                 call.execute().use { resp ->
                     val statusLine = "HTTP/1.1 ${resp.code} ${resp.message.ifBlank { "OK" }}\r\n"
                     val headersBuf = StringBuilder(statusLine)
@@ -182,14 +206,17 @@ class LoopbackAuthProxy(
             } catch (_: Throwable) {
                 runCatching { writeSimpleStatus(output, 502, "Bad Gateway") }
             } finally {
+                lastActivityNanos.set(System.nanoTime())
                 activeCalls.remove(call)
             }
         }
     }
 
+    /** 识别仅由 App 注册的字幕辅助通道。 */
     private fun isAuxiliaryPath(path: String): Boolean =
         path.startsWith("/$sessionToken/aux/")
 
+    /** 精确匹配本次会话的已注册目标，拒绝任意路径与请求参数改写上游。 */
     private fun resolveRemoteUrl(path: String): String? {
         val streamPrefix = "/$sessionToken/stream"
         if (path == streamPrefix) {
@@ -203,6 +230,7 @@ class LoopbackAuthProxy(
         return null
     }
 
+    /** 有界读取 HTTP 请求行与头，限制本机请求占用的单行内存。 */
     private fun readAsciiLine(input: BufferedInputStream): String? {
         val baos = ByteArrayOutputStream(128)
         var sawAny = false
@@ -216,6 +244,7 @@ class LoopbackAuthProxy(
         return if (!sawAny) null else baos.toString(Charsets.ISO_8859_1.name())
     }
 
+    /** 回写无上游信息的协议错误，不泄露远端 URL 或凭据。 */
     private fun writeSimpleStatus(output: OutputStream, code: Int, reason: String) {
         val payload = "HTTP/1.1 $code $reason\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         runCatching {
@@ -224,16 +253,21 @@ class LoopbackAuthProxy(
         }
     }
 
+    /** 立即撤销令牌对应的端口，并取消上游读取与外部客户端连接。 */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         activeCalls.forEach { runCatching { it.cancel() } }
         activeCalls.clear()
+        activeSockets.forEach { runCatching { it.close() } }
+        activeSockets.clear()
         runCatching { serverSocket.close() }
         acceptExecutor.shutdownNow()
         workerExecutor.shutdownNow()
     }
 
+    /** 每个代理独立生成不可预测的会话访问令牌。 */
     companion object {
+        /** 生成 128 位安全随机值；不复用账号令牌或播放会话标识。 */
         private fun generateRandomHexToken(): String {
             val bytes = ByteArray(16)
             SecureRandom().nextBytes(bytes)

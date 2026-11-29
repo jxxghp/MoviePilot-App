@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- 声明外部播放器与各媒体服务器原生客户端包可见性（Android 11+） -->
+    <!-- 声明应用内浏览器与媒体服务器原生客户端包可见性（Android 11+） -->
     <queries>
         <!-- 只选择支持应用内认证标签页的浏览器，避免回退成外部浏览器跳转。 -->
         <intent>
@@ -34,14 +34,6 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="trimemedia" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="video/*" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="audio/*" />
         </intent>
     </queries>
 
@@ -114,6 +106,17 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- 外部播放器仅访问本机临时地址，由未导出的前台服务保留鉴权并持续转发媒体。 -->
+        <service
+            android:name="com.moviepilot.media.ExternalPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 系统播放器选择器的显式组件回调仅由应用内部接收。 -->
+        <receiver
+            android:name="com.moviepilot.media.ExternalPlayerSelectionReceiver"
+            android:exported="false" />
 
         <!-- Jetpack Glance APP 主体桌面小组件与可选配置页 -->
         <activity

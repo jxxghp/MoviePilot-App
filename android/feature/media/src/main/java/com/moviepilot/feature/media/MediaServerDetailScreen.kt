@@ -625,22 +625,6 @@ fun MediaServerDetailScreen(
             val manifest = repository.fetchVideoStreamInfo(targetItemId, activeServerName.ifBlank { null }, sourceId)
             if (manifest != null) {
                 val forceAudio = isMusicAlbum || manifest.mediaType == "audio"
-                val preferExternal = launchInExternalPlayer ||
-                    (!forceAudio && com.moviepilot.designsystem.PlaybackPreferencesStore(context).defaultExternalPlayer)
-                if (preferExternal) {
-                    val ok = ExternalPlayerLauncher.launchExternalPlayerChooser(
-                        context = context,
-                        streamUrl = manifest.contentUrl,
-                        title = manifest.title.ifBlank { titleFallback },
-                        isAudio = forceAudio,
-                        headers = manifest.headers,
-                    )
-                    if (!ok) {
-                        feedbackIsError = true
-                        feedback = "未找到可用的外部播放器应用"
-                    }
-                    return@launch
-                }
                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
                 val preAudio = audioStreams.getOrNull(selectedPrePlayAudioOrdinal)
                 val disableSubs = subtitleStreams.isNotEmpty() && selectedPrePlaySubtitleIdx < 0
@@ -676,6 +660,7 @@ fun MediaServerDetailScreen(
                         queue = queue,
                         queueIndex = queueIndex,
                         externalPlayUrl = d?.playUrl,
+                        externalPlaybackRequested = launchInExternalPlayer,
                         preferredAudioIndex = selectedPrePlayAudioOrdinal.takeIf { audioStreams.isNotEmpty() },
                         preferredAudioLang = preAudio?.language ?: preAudio?.displayTitle,
                         preferredSubtitleId = preSub?.subtitleId?.takeIf { it.isNotBlank() },

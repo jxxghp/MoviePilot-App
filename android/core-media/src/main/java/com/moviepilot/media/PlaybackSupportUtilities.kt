@@ -2,12 +2,16 @@ package com.moviepilot.media
 
 import android.content.Context
 import android.content.Intent
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Rational
 import com.moviepilot.rustbridge.RustCoreBridge
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.net.URI
 
 /**
  * 画中画（PiP）动态宽高比收敛与 Android 10–11（API 29–30）Home 键自动小窗桥接器。
@@ -82,52 +86,83 @@ object ChineseSubtitleMatcher {
     }
 }
 
-/**
- * 外部第三方播放器选择器与媒体服务器原生客户端（`emby://` / `jellyfin://` / `plex://` / `trimemedia://`）唤起器。
- */
+/** 可由用户选择并持久化的外部播放组件，名称仅用于展示。 */
+data class ExternalPlayerTarget(val component: String, val label: String)
+
+/** 外部播放器组件发现、安全地址交接与媒体服务器原生客户端唤起器。 */
 object ExternalPlayerLauncher {
 
-    /**
-     * 拉起系统外部音视频播放器选择面板（兼容 VLC / MPV / MX Player 等通用 HTTP 请求头传递约定）。
-     * 安全红线：严禁把实例主 `Authorization` / `Cookie` / 媒体服务器直连令牌传递给第三方外部应用。
-     */
-    fun launchExternalPlayerChooser(
+    /** 默认外播覆盖全部影片入口；音乐仅在用户明确选择外播时交接。 */
+    fun shouldLaunchExternally(request: MediaPlaybackRequest, defaultExternalPlayer: Boolean): Boolean =
+        request.externalPlaybackRequested || (!request.isAudio && defaultExternalPlayer)
+
+    /** 只恢复仍在候选列表中的完整组件，已卸载、禁用或不再支持播放的应用重新选择。 */
+    fun preferredPlayer(players: List<ExternalPlayerTarget>, component: String): ExternalPlayerTarget? =
+        players.firstOrNull { it.component == component && component.isNotBlank() }
+
+    /** 外部应用只接收本机授权 content URI 或随机会话环回地址，远端 URL 与主凭据均不外传。 */
+    fun isSafePlaybackUrl(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        if (uri.scheme.equals("content", ignoreCase = true)) return !uri.rawAuthority.isNullOrBlank()
+        val http = url.toHttpUrlOrNull() ?: return false
+        return http.scheme == "http" && http.host == "127.0.0.1" && http.port > 0 &&
+            http.username.isEmpty() && http.password.isEmpty() && http.query == null && http.fragment == null &&
+            Regex("/[a-f0-9]{32}/stream").matches(http.encodedPath)
+    }
+
+    /** 用显式组件交出无远端凭据的媒体地址；是否记住选择由调用方在成功后决定。 */
+    fun launch(
         context: Context,
         streamUrl: String,
         title: String,
+        target: ExternalPlayerTarget,
         isAudio: Boolean = false,
-        headers: Map<String, String> = emptyMap(),
     ): Boolean {
-        if (streamUrl.isBlank()) return false
-        val safeHeaders = PlaybackHttpDataSource.stripAllSensitiveHeaders(headers)
+        if (!isSafePlaybackUrl(streamUrl)) return false
+        val component = ComponentName.unflattenFromString(target.component) ?: return false
+        if (component.packageName == context.packageName) return false
         return runCatching {
-            val uri = Uri.parse(streamUrl)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, if (isAudio) "audio/*" else "video/*")
-                putExtra("title", title)
-                putExtra("android.intent.extra.TITLE", title)
-                if (uri.scheme.equals("content", ignoreCase = true)) {
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                if (safeHeaders.isNotEmpty() && (uri.scheme == "http" || uri.scheme == "https")) {
-                    val flatHeaders = ArrayList<String>(safeHeaders.size * 2)
-                    val lineHeaders = ArrayList<String>(safeHeaders.size)
-                    safeHeaders.forEach { (k, v) ->
-                        flatHeaders.add(k)
-                        flatHeaders.add(v)
-                        lineHeaders.add("$k: $v")
-                    }
-                    putExtra("headers", flatHeaders.toTypedArray())
-                    putExtra("http-header-fields", lineHeaders.toTypedArray())
-                }
-            }
-            val chooser = Intent.createChooser(intent, "选择外部播放器").apply {
+            val intent = playbackIntent(streamUrl, title, isAudio).apply {
+                this.component = component
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 显示系统播放器选择器，并仅在用户明确勾选记住时监听最终选中组件。 */
+    fun launchChooser(
+        context: Context,
+        streamUrl: String,
+        title: String,
+        isAudio: Boolean,
+        selectionCallback: PendingIntent?,
+    ): Boolean {
+        if (!isSafePlaybackUrl(streamUrl)) return false
+        return runCatching {
+            val chooser = Intent.createChooser(
+                playbackIntent(streamUrl, title, isAudio),
+                "选择外部播放器",
+                selectionCallback?.intentSender,
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             context.startActivity(chooser)
             true
         }.getOrDefault(false)
     }
+
+    /** 构造不携带请求头或远端地址的播放 Intent，并转授本机 content URI 的只读权限。 */
+    private fun playbackIntent(url: String, title: String, isAudio: Boolean): Intent =
+        Intent(Intent.ACTION_VIEW).apply {
+            val uri = Uri.parse(url)
+            setDataAndType(uri, if (isAudio) "audio/*" else "video/*")
+            putExtra("title", title)
+            putExtra("android.intent.extra.TITLE", title)
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = android.content.ClipData.newRawUri("media", uri)
+            }
+        }
 
     /**
      * 构造媒体服务器官方客户端 Scheme 深度链接（对齐 iOS `emby://` / `jellyfin://` / `plex://` / `trimemedia://` 规范）。
@@ -238,6 +273,7 @@ object ExternalPlayerLauncher {
         return false
     }
 
+    /** 从媒体服务器播放入口提取原生客户端所需的主机与显式端口。 */
     private fun extractHostPort(rawUrl: String?): String? {
         if (rawUrl.isNullOrBlank()) return null
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return null
@@ -245,6 +281,7 @@ object ExternalPlayerLauncher {
         return if (uri.port > 0) "$host:${uri.port}" else host
     }
 
+    /** 提取深度链接中首个非空参数，保留既有客户端协议的兼容路径。 */
     private fun firstCapture(pattern: String, text: String?): String? {
         if (text.isNullOrBlank()) return null
         return Regex(pattern, RegexOption.IGNORE_CASE).find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }

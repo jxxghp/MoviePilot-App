@@ -2631,13 +2631,30 @@ fun PlaybackPreferencesScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("默认调用外部播放器", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                Text("点播影片时优先唤起系统外部播放器列表（仅传递无主凭据安全地址）", color = colors.textMuted, fontSize = 12.sp)
+                                Text("点播影片时优先使用外部播放器；鉴权由本机转发，外部观看进度不回传", color = colors.textMuted, fontSize = 12.sp)
                             }
                             Switch(
                                 checked = store.defaultExternalPlayer,
                                 onCheckedChange = { store.updateDefaultExternalPlayer(it) },
                                 colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("已记住的外部播放器", color = colors.textPrimary, fontSize = 15.sp)
+                                Text(
+                                    store.preferredExternalPlayerLabel.ifBlank { "每次播放时选择" },
+                                    color = colors.textMuted, fontSize = 12.sp,
+                                )
+                            }
+                            TextButton(
+                                enabled = store.preferredExternalPlayer.isNotBlank(),
+                                onClick = { store.clearPreferredExternalPlayer() },
+                            ) { Text("清除选择") }
                         }
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         Row(

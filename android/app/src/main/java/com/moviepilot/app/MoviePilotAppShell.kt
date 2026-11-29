@@ -135,6 +135,9 @@ import com.moviepilot.media.FloatingMiniMusicBar
 import com.moviepilot.media.LocalPlaybackHistoryStore
 import com.moviepilot.media.EmbeddedAudioMetadataFetcher
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.ExternalPlaybackService
+import com.moviepilot.media.ExternalPlayerLauncher
+import com.moviepilot.media.ExternalPlayerPicker
 import com.moviepilot.media.NativeMediaPlayerOverlay
 import com.moviepilot.media.PlaybackServiceBridge
 import com.moviepilot.media.QueueTrackSpec
@@ -348,6 +351,7 @@ fun MoviePilotRootShell(
     var audioShuffleEnabled by rememberSaveable { mutableStateOf(false) }
     var audioRepeatMode by rememberSaveable { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var pendingCellularRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
+    var pendingExternalRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var cellularConfirmedInSession by rememberSaveable { mutableStateOf(false) }
     var activeMedalShowcase by remember { mutableStateOf<Pair<CommunityProfile, String>?>(null) }
     var showAgentPetPicker by remember { mutableStateOf(false) }
@@ -545,7 +549,10 @@ fun MoviePilotRootShell(
         deleteTempFileIfUnused(prevReq?.tempFilePath, keepPaths = setOf(activePlayerRequest?.tempFilePath))
     }
 
+    /** 登出、凭据失效或切换实例时，同时撤销内播与外部播放器仍在使用的会话资源。 */
     fun stopSessionBoundPlayback() {
+        if (pendingExternalRequest?.isSessionBound == true) pendingExternalRequest = null
+        ExternalPlaybackService.stop(context, onlySessionBound = true)
         if (bgAudioRequest?.isSessionBound == true) {
             releaseBackgroundAudio(reportStopped = false)
         }
@@ -556,6 +563,7 @@ fun MoviePilotRootShell(
         }
     }
 
+    /** 统一补齐延迟清单、同源鉴权与直连降级路由，供内播和外播共用。 */
     suspend fun resolvePlayableRequest(rawReq: MediaPlaybackRequest): MediaPlaybackRequest? {
         val instanceUrl = currentActiveInstanceUrl()
         if (rawReq.url.isNotBlank()) {
@@ -792,14 +800,33 @@ fun MoviePilotRootShell(
         }
     }
 
-    fun executeStartPlayback(rawReq: MediaPlaybackRequest, expandOverlay: Boolean = true) {
+    /** 所有播放入口统一应用外播偏好；明确回退内播时跳过外播，避免循环唤起。 */
+    fun executeStartPlayback(
+        rawReq: MediaPlaybackRequest,
+        expandOverlay: Boolean = true,
+        allowExternalPlayer: Boolean = true,
+    ) {
         scope.launch {
+            val startingAuth = repository.session.value as? SessionState.Authenticated
             val req = runCatching { resolvePlayableRequest(rawReq) }.getOrNull()
             if (req == null) {
                 snackbarHostState.showSnackbar("暂无法解析「${rawReq.title}」的可播放流")
                 return@launch
             }
+            // 异步解析期间可能已登出或切换账号，不得再把旧凭据交给新的外播会话。
+            val currentAuth = repository.session.value as? SessionState.Authenticated
+            if (req.isSessionBound && (currentAuth == null ||
+                    currentAuth.serverUrl != startingAuth?.serverUrl || currentAuth.token != startingAuth.token)
+            ) return@launch
+            if (allowExternalPlayer && ExternalPlayerLauncher.shouldLaunchExternally(
+                    req, PlaybackPreferencesStore(context).defaultExternalPlayer,
+                )
+            ) {
+                pendingExternalRequest = req
+                return@launch
+            }
             try {
+            ExternalPlaybackService.stop(context)
             if (req.isAudio) {
                 val prevReq = bgAudioRequest
                 val prevPlayer = bgAudioPlayer
@@ -921,6 +948,7 @@ fun MoviePilotRootShell(
 
     startPlaybackInternalRef = { nextReq, expand -> executeStartPlayback(nextReq, expandOverlay = expand) }
 
+    /** 先统一确认移动网络流量，再进入全局内外部播放分流。 */
     fun startPlayback(req: MediaPlaybackRequest) {
         val isRemoteStream = req.url.startsWith("http://", ignoreCase = true) ||
             req.url.startsWith("https://", ignoreCase = true) ||
@@ -2048,6 +2076,25 @@ fun MoviePilotRootShell(
                     onMetadataEnriched = { enriched -> syncEnrichedAudioMetadata(enriched) },
                     repository = repository,
                 )
+            }
+
+            pendingExternalRequest?.let { pendingReq ->
+                key(pendingReq) {
+                    ExternalPlayerPicker(
+                        request = pendingReq,
+                        onDismiss = { pendingExternalRequest = null },
+                        onLaunched = {
+                            pendingExternalRequest = null
+                            bgAudioPlayer?.pause()
+                            activePlayerRequest = null
+                        },
+                        onFallback = { message ->
+                            pendingExternalRequest = null
+                            executeStartPlayback(pendingReq, allowExternalPlayer = false)
+                            scope.launch { snackbarHostState.showSnackbar(message) }
+                        },
+                    )
+                }
             }
 
             // 8. 蜂窝移动数据网络播放确认对话框

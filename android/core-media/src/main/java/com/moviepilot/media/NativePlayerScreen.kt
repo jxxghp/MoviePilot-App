@@ -282,6 +282,8 @@ data class MediaPlaybackRequest(
     val isSessionBound: Boolean = true,
     val tempFilePath: String? = null,
     val externalPlayUrl: String? = null,
+    /** 本次由用户明确选择外部播放器；统一交由根播放入口处理，回退内播时不再重复外跳。 */
+    val externalPlaybackRequested: Boolean = false,
     val preferredAudioLang: String? = null,
     val preferredAudioIndex: Int? = null,
     val preferredSubtitleId: String? = null,

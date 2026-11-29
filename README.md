@@ -10,6 +10,8 @@ MoviePilot 官方单仓三端全原生移动与大屏客户端，基于单一事
 - **[插件音频与系统播控接入指南](docs/plugin-audio-and-status-bar-guide.md)**：音频源选择、后台播放、锁屏与通知播控、歌词、收藏和自定义动作。
 - [内部设计与实现记录](docs/design/README.md)：运行时架构、播放器方案与 API 对接回归，供维护者追溯实现。
 
+Android 播放设置与使用限制见 [外部播放器说明](docs/android-external-playback.md)。
+
 ## 仓库目录结构
 
 ```text

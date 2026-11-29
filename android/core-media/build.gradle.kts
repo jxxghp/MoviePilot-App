@@ -29,4 +29,6 @@ dependencies {
     api(libs.media3.session)
     implementation(libs.media3.ffmpeg.decoder)
     implementation(libs.mpv.libmpv)
+    testImplementation(libs.junit)
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
