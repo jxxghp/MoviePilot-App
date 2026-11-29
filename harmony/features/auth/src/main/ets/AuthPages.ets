@@ -4,8 +4,10 @@ import {
   MoviePilotRepository,
   NativeHuksStore,
   SavedServerEntry,
-  CloudflareAccessOAuthManager
+  CloudflareAccessOAuthManager,
+  PasskeyAuthManager
 } from '@moviepilot/core_rust_bridge';
+import { HarmonyPasskeyAuthSheet } from './PasskeyAuthSheet';
 import {
   CinematicPanel,
   NativeAdaptivePill,
@@ -533,22 +535,35 @@ export struct HarmonyLoginPage {
   @State private loading: boolean = false;
   @State private passkeySupported: boolean = false;
   @State private passkeyLoading: boolean = false;
+  @State private passkeyAuthPresented: boolean = false;
+  @State private passkeyAuthorizeUrl: string = '';
+  @State private passkeyBrowserRetry: boolean = false;
+  private passkeyAttempt: number = 0;
   @State private cfBusy: boolean = false;
   @State private cfAuthorized: boolean = false;
   @State private cfChallengeDetected: boolean = false;
   onSwitchServer: () => void = () => {};
   onLoginSuccess: (token: string, userName: string, isSuperuser: boolean, avatar: string, keepLogin: boolean, userLevel?: number) => void = () => {};
 
+  /** 页面进入时恢复当前实例凭据与可用的登录方式。 */
   aboutToAppear(): void {
     this.hydrateSavedCredentials();
   }
 
+  /** 离开登录页时销毁认证页并作废尚未完成的事务。 */
+  aboutToDisappear(): void {
+    this.cancelPasskeyAuthentication();
+  }
+
+  /** 切换实例后取消旧认证，防止迟到响应再次打开窗口或串用会话。 */
   onServerUrlChanged(): void {
+    this.cancelPasskeyAuthentication();
     this.passkeySupported = false;
     this.cfChallengeDetected = false;
     this.hydrateSavedCredentials();
   }
 
+  /** 读取当前实例的安全存储，并按实例匹配异步更新认证能力。 */
   private async hydrateSavedCredentials(): Promise<void> {
     if (!this.serverUrl) { return; }
     const targetUrl = this.serverUrl;
@@ -612,30 +627,46 @@ export struct HarmonyLoginPage {
     this.loading = false;
   }
 
-  private async submitPasskeyLogin(): Promise<void> {
+  /** 默认在应用内认证，仅在用户明确点击兼容入口时打开系统浏览器。 */
+  private async submitPasskeyLogin(externalBrowser: boolean = false): Promise<void> {
     if (!this.serverUrl || this.loading || this.passkeyLoading || this.cfBusy) {
       return;
     }
     this.passkeyLoading = true;
+    this.passkeyBrowserRetry = false;
     this.isError = false;
+    const attempt = ++this.passkeyAttempt;
+    const serverUrl = this.serverUrl;
     try {
       MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
       const ctx = getContext(this) as common.UIAbilityContext;
       const res = await MoviePilotRepository.shared().loginWithPasskey(
-        this.serverUrl,
+        serverUrl,
         this.username,
         (authorizeUrl: string) => {
-          const want: Want = {
-            action: 'ohos.want.action.viewData',
-            entities: ['entity.system.browsable'],
-            uri: authorizeUrl
-          };
-          ctx.startAbility(want).catch(() => {});
-        }
+          if (this.passkeyAttempt !== attempt || this.serverUrl !== serverUrl) { throw new Error('canceled'); }
+          if (externalBrowser) {
+            const want: Want = {
+              action: 'ohos.want.action.viewData',
+              entities: ['entity.system.browsable'],
+              uri: authorizeUrl
+            };
+            ctx.startAbility(want).catch(() => {
+              if (this.passkeyAttempt === attempt) { PasskeyAuthManager.shared().failPending(); }
+            });
+          } else {
+            this.passkeyAuthorizeUrl = authorizeUrl;
+            this.passkeyAuthPresented = true;
+          }
+        },
+        externalBrowser,
+        () => this.passkeyAttempt === attempt && this.serverUrl === serverUrl
       );
+      if (this.passkeyAttempt !== attempt) { return; }
       if (res.success) {
         this.onLoginSuccess(res.token, res.userName, res.isSuperuser, res.avatar, this.keepLogin, res.userLevel ?? 1);
       } else if (!res.canceled) {
+        this.passkeyBrowserRetry = !externalBrowser;
         if (res.message && res.message.includes('Cloudflare Access')) {
           this.cfChallengeDetected = true;
         }
@@ -643,10 +674,42 @@ export struct HarmonyLoginPage {
         this.isError = true;
       }
     } catch {
+      if (this.passkeyAttempt !== attempt) { return; }
+      this.passkeyBrowserRetry = !externalBrowser;
       this.notice = '未能完成通行密钥验证，请重新尝试。';
       this.isError = true;
+    } finally {
+      if (this.passkeyAttempt === attempt) {
+        this.passkeyAuthPresented = false;
+        this.passkeyAuthorizeUrl = '';
+        this.passkeyLoading = false;
+      }
     }
+  }
+
+  /** 关闭系统半模态时取消等待，使登录按钮恢复可用。 */
+  private closePasskeyAuthentication(): void {
+    this.passkeyAuthPresented = false;
+    this.passkeyAuthorizeUrl = '';
+    PasskeyAuthManager.shared().cancelPending();
+  }
+
+  /** 切换或离开页面时同时作废准备中的请求及已展示的认证窗口。 */
+  private cancelPasskeyAuthentication(): void {
+    this.passkeyAttempt++;
+    this.closePasskeyAuthentication();
     this.passkeyLoading = false;
+    this.passkeyBrowserRetry = false;
+  }
+
+  /** 认证页使用独立隐私上下文，不复用业务 Web 容器的会话。 */
+  @Builder
+  private passkeyAuthSheetBuilder() {
+    HarmonyPasskeyAuthSheet({
+      authorizeUrl: this.passkeyAuthorizeUrl,
+      serverUrl: this.serverUrl,
+      onClose: () => this.closePasskeyAuthentication()
+    })
   }
 
   private isShortLandscape(): boolean {
@@ -787,6 +850,12 @@ export struct HarmonyLoginPage {
         .fontSize(12)
         .fontColor(this.isError ? GeneratedDesignTokens.semanticColor('danger', this.isDark) : mpSecondaryText(this.isDark))
         .width('100%')
+
+      if (this.passkeyBrowserRetry && !this.passkeyLoading) {
+        Button('使用系统浏览器重试')
+          .fontSize(13).fontColor(this.accentHex).backgroundColor(Color.Transparent)
+          .onClick(() => this.submitPasskeyLogin(true))
+      }
 
       if (this.isShortLandscape() && this.passkeySupported) {
         Row({ space: 10 }) {
@@ -1122,6 +1191,16 @@ export struct HarmonyLoginPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.passkeyAuthPresented, this.passkeyAuthSheetBuilder(), {
+        height: '90%',
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        dragBar: true,
+        showClose: true,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark),
+        onDisappear: () => {
+          if (!this.passkeyAuthPresented) { this.closePasskeyAuthentication(); }
+        }
       })
     }
     .width('100%')

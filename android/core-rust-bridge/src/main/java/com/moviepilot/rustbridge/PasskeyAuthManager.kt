@@ -11,13 +11,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 
 /**
- * Android 端通行密钥（`moviepilot.passkey` v1）系统浏览器会话协调器：
+ * Android 端通行密钥（`moviepilot.passkey` v1）应用内系统认证会话协调器：
  * - 生成 32 字节 `SecureRandom` 状态种子（64 位十六进制）；
- * - 单次接收 `MainActivity.handleIntent` 投递的 `moviepilot://passkey/callback#result=...`；
+ * - 单次接收 Auth Tab 结果或兼容深链投递的 `moviepilot://passkey/callback#result=...`；
  * - 若用户在浏览器标签页中直接点击返回而未触发深链回调，`MainActivity.onResume` 经短暂宽限期后自动解除等待，避免界面卡死加载态。
  */
 object PasskeyAuthManager {
 
+    /** 保存当前一次性回调和兼容 Custom Tab 返回时的取消宽限任务。 */
     private data class PendingSession(
         val deferred: CompletableDeferred<Result<String>>,
         val launchedAtMs: Long,
@@ -51,6 +52,12 @@ object PasskeyAuthManager {
     fun notifyActivityResumed() {
         val current = pending ?: return
         if (System.currentTimeMillis() - current.launchedAtMs < 1_200L) return
+        notifyBrowserClosed()
+    }
+
+    /** 关闭窗口后留出深链投递宽限，避免 Activity Result 先于成功回调到达时误取消。 */
+    fun notifyBrowserClosed() {
+        val current = pending ?: return
         current.resumeGraceJob?.cancel()
         current.resumeGraceJob = scope.launch {
             delay(900L)
@@ -69,7 +76,15 @@ object PasskeyAuthManager {
         current.deferred.complete(Result.failure(PasskeyCanceledException()))
     }
 
-    /** 拉起系统浏览器访问公开认证页 `authorizeUrl` 并等待一次性回调。 */
+    /** 认证窗口未返回有效结果时解除等待，不保留失效的登录事务。 */
+    fun failPending() {
+        val current = pending ?: return
+        pending = null
+        current.resumeGraceJob?.cancel()
+        current.deferred.complete(Result.failure(IllegalStateException("failed")))
+    }
+
+    /** 拉起应用内系统认证窗口访问公开认证页，并等待一次性回调。 */
     suspend fun awaitBrowserCallback(
         authorizeUrl: String,
         timeoutSecs: Long,
@@ -82,22 +97,25 @@ object PasskeyAuthManager {
             launchedAtMs = System.currentTimeMillis(),
         )
         pending = session
-        val launched = runCatching { launchBrowser(authorizeUrl) }
-        if (launched.isFailure) {
+        try {
+            val launched = runCatching { launchBrowser(authorizeUrl) }
+            if (launched.isFailure) {
+                val error = launched.exceptionOrNull()
+                return Result.failure(error as? PasskeyBrowserUnavailableException ?: IllegalStateException("failed"))
+            }
+            val timeoutMs = (timeoutSecs.coerceIn(5L, 120L)) * 1_000L
+            return withTimeoutOrNull(timeoutMs) { deferred.await() }
+                ?: Result.failure(IllegalStateException("expired"))
+        } finally {
             if (pending === session) pending = null
-            return Result.failure(IllegalStateException("failed"))
-        }
-        val timeoutMs = (timeoutSecs.coerceIn(5L, 120L)) * 1_000L
-        val awaited = withTimeoutOrNull(timeoutMs) {
-            deferred.await()
-        }
-        if (pending === session) {
-            pending = null
             session.resumeGraceJob?.cancel()
+            if (!deferred.isCompleted) deferred.cancel()
         }
-        return awaited ?: Result.failure(IllegalStateException("expired"))
     }
 }
 
 /** 标记用户主动取消通行密钥验证（不作为错误横幅展示）。 */
 class PasskeyCanceledException : Exception("canceled")
+
+/** 当前设备未安装或未启用支持应用内认证标签页的浏览器。 */
+class PasskeyBrowserUnavailableException : Exception("browser_unavailable")

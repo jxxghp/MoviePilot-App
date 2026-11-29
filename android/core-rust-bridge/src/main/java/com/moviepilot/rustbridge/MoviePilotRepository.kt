@@ -25,6 +25,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.roundToInt
 
 /** 已启用插件可绑定的桌面小组件目录描述项（兼容 `/api/v1/plugin/widgets/meta` 与仪表盘兜底）。 */
@@ -433,7 +435,7 @@ class MoviePilotRepository(context: Context) {
         return RustCoreBridge.parsePasskeyProviderEnabled(resp.body)
     }
 
-    /** 使用系统浏览器完成 `moviepilot.passkey` v1 通行密钥认证并激活实例会话。 */
+    /** 使用应用内系统认证窗口完成 `moviepilot.passkey` v1 通行密钥认证并激活实例会话。 */
     suspend fun loginWithPasskey(
         serverUrl: String,
         username: String = "",
@@ -506,10 +508,13 @@ class MoviePilotRepository(context: Context) {
             if (err is PasskeyCanceledException || err.message == "canceled") {
                 return LoginOutcome.Failure("", canceled = true)
             }
-            val msg = if (err.message == "expired") {
-                "通行密钥验证已过期，请重新尝试。"
-            } else {
-                "未能完成通行密钥验证，请重新尝试。"
+            val msg = when (err) {
+                is PasskeyBrowserUnavailableException -> "当前设备没有可用的应用内认证浏览器，请安装或启用支持的浏览器后重试。"
+                else -> if (err.message == "expired") {
+                    "通行密钥验证已过期，请重新尝试。"
+                } else {
+                    "未能完成通行密钥验证，请重新尝试。"
+                }
             }
             return LoginOutcome.Failure(msg)
         }
@@ -590,6 +595,8 @@ class MoviePilotRepository(context: Context) {
             }
         }
 
+        // 离开或切换实例后，迟到的完成响应不能再写入凭据或激活旧会话。
+        currentCoroutineContext().ensureActive()
         if (secretStore.keepLogin) {
             secretStore.saveToken(cleanUrl, token)
         }

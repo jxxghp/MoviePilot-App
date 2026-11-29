@@ -51,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +80,11 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeBrandDrawable
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.PasskeyAuthManager
 import com.moviepilot.rustbridge.SavedServerEntry
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -430,11 +435,20 @@ fun LoginScreen(
     var rememberCreds by remember { mutableStateOf(repository.secretStore.rememberCredentials) }
     var loading by remember { mutableStateOf(false) }
     var passkeySupported by remember(serverUrl) { mutableStateOf(false) }
-    var passkeyLoading by remember { mutableStateOf(false) }
+    var passkeyLoading by remember(serverUrl) { mutableStateOf(false) }
+    var passkeyJob by remember(serverUrl) { mutableStateOf<Job?>(null) }
     var notice by remember { mutableStateOf(initialNotice) }
     var cfAuthBusy by remember { mutableStateOf(false) }
     var cfRevision by remember { mutableStateOf(0) }
     var cfChallengeDetected by remember(serverUrl) { mutableStateOf(false) }
+    val launchPasskeyBrowser = rememberPasskeyBrowserLauncher()
+
+    DisposableEffect(serverUrl) {
+        onDispose {
+            passkeyJob?.cancel()
+            PasskeyAuthManager.cancelPending()
+        }
+    }
 
     LaunchedEffect(serverUrl) {
         repository.secretStore.loadCredentials(serverUrl)?.let { (u, p) ->
@@ -607,27 +621,31 @@ fun LoginScreen(
             }
 
             val submitPasskeyLogin: () -> Unit = {
-                scope.launch {
+                passkeyJob = scope.launch {
                     passkeyLoading = true
                     notice = null
-                    val res = repository.loginWithPasskey(serverUrl, username) { authUrl ->
-                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(browserIntent)
-                    }
-                    passkeyLoading = false
-                    when (res) {
-                        is LoginOutcome.Success -> onLoginSuccess()
-                        is LoginOutcome.OtpRequired -> {
-                            showOtpField = true
-                            notice = res.message
+                    val currentJob = currentCoroutineContext()[Job]!!
+                    try {
+                        val res = repository.loginWithPasskey(serverUrl, username) { authorizeUrl ->
+                            currentJob.ensureActive()
+                            launchPasskeyBrowser(authorizeUrl)
                         }
-                        is LoginOutcome.Failure -> {
-                            if (!res.canceled) {
-                                if (res.message.contains("Cloudflare Access")) cfChallengeDetected = true
+                        currentJob.ensureActive()
+                        when (res) {
+                            is LoginOutcome.Success -> onLoginSuccess()
+                            is LoginOutcome.OtpRequired -> {
+                                showOtpField = true
                                 notice = res.message
                             }
+                            is LoginOutcome.Failure -> {
+                                if (!res.canceled) {
+                                    if (res.message.contains("Cloudflare Access")) cfChallengeDetected = true
+                                    notice = res.message
+                                }
+                            }
                         }
+                    } finally {
+                        passkeyLoading = false
                     }
                 }
             }

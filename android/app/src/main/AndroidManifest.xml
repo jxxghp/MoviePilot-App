@@ -14,6 +14,10 @@
 
     <!-- 声明外部播放器与各媒体服务器原生客户端包可见性（Android 11+） -->
     <queries>
+        <!-- 只选择支持应用内认证标签页的浏览器，避免回退成外部浏览器跳转。 -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="emby" />

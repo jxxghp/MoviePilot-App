@@ -71,6 +71,7 @@ build_variant_apk() {
     local gradle_tasks=(
       :app:testDebugUnitTest
       :core-rust-bridge:testDebugUnitTest
+      :feature:auth:testDebugUnitTest
       :core-plugin-host:testDebugUnitTest
       :widget:testDebugUnitTest
     )

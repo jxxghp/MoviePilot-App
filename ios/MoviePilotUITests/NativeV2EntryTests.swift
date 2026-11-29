@@ -1678,16 +1678,12 @@ final class NativeV2EntryTests: XCTestCase {
     let sourceRequestsBefore = try await stats()["a"]?["GET api/v1/media/source"] ?? 0
     let mascot = app.buttons["native-agent-floating-mascot"]
     XCTAssertTrue(mascot.waitForExistence(timeout: 10))
-    mascot.press(forDuration: 1)
-    tap(app.buttons["更换助手形象"], app: app)
-    XCTAssertTrue(app.navigationBars["更换助手形象"].waitForExistence(timeout: 8))
+    openMascotPetPicker(mascot, app: app)
     app.buttons["取消"].tap()
     XCTAssertTrue(mascot.waitForExistence(timeout: 10))
     XCTAssertTrue(mascot.isHittable, "取消形象弹窗后，助手应恢复显示和交互")
 
-    mascot.press(forDuration: 1)
-    tap(app.buttons["更换助手形象"], app: app)
-    XCTAssertTrue(app.navigationBars["更换助手形象"].waitForExistence(timeout: 8))
+    openMascotPetPicker(mascot, app: app)
     tap(app.buttons["native-agent-pet-option-测试渲染助手"], app: app)
     app.buttons["保存"].tap()
     let renderer = app.buttons["native-agent-plugin-pet-renderer"]
@@ -1751,6 +1747,20 @@ final class NativeV2EntryTests: XCTestCase {
       counts["a"]?["GET api/v1/plugin/file/vuecompatdemo/dist/assets/remoteEntry.js"], 2)
     XCTAssertGreaterThan(counts["a"]?["GET api/v1/media/source"] ?? 0, sourceRequestsBefore)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 系统密码保存提示可能晚于长按出现；关闭该提示后重新展开菜单，避免滚动不存在的菜单项。
+  private func openMascotPetPicker(_ mascot: XCUIElement, app: XCUIApplication) {
+    _ = dismissSystemPasswordSavePromptIfPresent(app)
+    mascot.press(forDuration: 1)
+    if dismissSystemPasswordSavePromptIfPresent(app) {
+      mascot.press(forDuration: 1)
+    }
+    let action = app.buttons["更换助手形象"]
+    XCTAssertTrue(action.waitForExistence(timeout: 8))
+    guard action.exists else { return }
+    action.tap()
+    XCTAssertTrue(app.navigationBars["更换助手形象"].waitForExistence(timeout: 8))
   }
 
   /// P6.5：验证原生智能助手 SSE 流式回复解析、工具调用摘要与历史会话读取，零 WebView。
@@ -3935,6 +3945,7 @@ final class NativeV2EntryTests: XCTestCase {
     return dismissMatchedPasswordPrompt(prompt)
   }
 
+  /// 仅识别系统密码保存提示，避免误关闭业务 Sheet 或助手菜单。
   private func systemPasswordSavePromptSheet(_ app: XCUIApplication) -> XCUIElement {
     app.sheets.matching(
       NSPredicate(
@@ -3943,6 +3954,7 @@ final class NativeV2EntryTests: XCTestCase {
     ).firstMatch
   }
 
+  /// 明确拒绝保存合成凭据，并等待系统提示移出可访问性树。
   @discardableResult
   private func dismissMatchedPasswordPrompt(_ prompt: XCUIElement) -> Bool {
     let decline = prompt.buttons.matching(

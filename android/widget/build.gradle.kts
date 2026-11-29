@@ -11,8 +11,8 @@ val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdks")
 
 android {
     namespace = "com.moviepilot.widget"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
     defaultConfig { minSdk = 29 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

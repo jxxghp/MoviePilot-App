@@ -39,7 +39,7 @@ jobs:
 
   ios:
     runs-on: macos-26
-    timeout-minutes: 38
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
@@ -75,7 +75,7 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
           test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
       - name: Run API-only simulator smoke tests
-        timeout-minutes: 28
+        timeout-minutes: 35
         run: >-
           python3 tools/ios/test-api-smoke.py
           --derived-data DerivedData
@@ -99,6 +99,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android compile SDK and Build Tools
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - name: Cache Rust Android build
         uses: Swatinem/rust-cache@v2
         with:

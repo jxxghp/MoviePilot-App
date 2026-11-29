@@ -1846,11 +1846,13 @@ export class MoviePilotRepository {
     }
   }
 
-  /** 使用系统浏览器完成 `moviepilot.passkey` v1 通行密钥登录并激活会话。 */
+  /** 使用应用内认证页完成通行密钥登录；外部兼容模式须由用户明确选择。 */
   async loginWithPasskey(
     serverUrl: string,
     username: string,
-    launchBrowser: (authorizeUrl: string) => void
+    launchBrowser: (authorizeUrl: string) => void,
+    externalBrowser: boolean = false,
+    isCurrentAttempt: () => boolean = () => true
   ): Promise<MpLoginResult> {
     let cleanUrl = '';
     try {
@@ -1933,7 +1935,8 @@ export class MoviePilotRepository {
       const callbackUrl = await PasskeyAuthManager.shared().waitForCallback(
         prepared.authorizationUrl,
         prepared.timeoutSecs,
-        launchBrowser
+        launchBrowser,
+        externalBrowser
       );
       const verified = RustCoreBridge.verifyPasskeyCallback(
         callbackUrl,
@@ -2003,6 +2006,13 @@ export class MoviePilotRepository {
       return {
         success: false, requiresOtp: false, token: '', userName: name, isSuperuser: su, avatar: '', userLevel: 1,
         message: '未能完成通行密钥验证，请重新尝试。'
+      };
+    }
+    // 页面离开或实例切换后，迟到的完成响应不能重新配置共享仓库。
+    if (!isCurrentAttempt()) {
+      return {
+        success: false, requiresOtp: false, canceled: true,
+        token: '', userName: username, isSuperuser: false, avatar: '', message: ''
       };
     }
     this.configure(cleanUrl, token, name, su, avatar);
