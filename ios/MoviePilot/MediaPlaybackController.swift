@@ -1456,6 +1456,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let onClosePlayback: (MediaPlaybackViewController) -> Void
   private var updateTimer: Timer?
   private var hideControlsTask: Task<Void, Never>?
+  /// 解锁图标独立计时，避免暂停播放时的控制栏刷新取消其隐藏任务。
+  private var hideLockedButtonTask: Task<Void, Never>?
   private var seekHudTask: Task<Void, Never>?
   private var subtitleTask: Task<Void, Never>?
   private var lyricsTask: Task<Void, Never>?
@@ -1626,7 +1628,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     scheduleControlsHide()
   }
 
-  /// 视频防误触锁屏时锁定横屏方向；其余情况下在 iPad 支持四向，在 iPhone 保持 `.allButUpsideDown`。
+  /// 视频防误触锁屏时固定当前方向，解锁后恢复手动选择或设备默认方向策略。
   override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     if isLocked && !isAudioPlayback {
       return lockedOrientation ?? .portrait
@@ -1882,7 +1884,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     ])
   }
 
-  /// 视频播放器双点快进/快退手势、单点显隐控制栏与锁屏解锁胶囊。
+  /// 视频播放器双点快进/快退手势、单点显隐控制栏与独立解锁图标。
   private func configureVideoGesturesAndHud() {
     seekHudLabel.translatesAutoresizingMaskIntoConstraints = false
     seekHudLabel.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -4840,6 +4842,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateLockButtonSymbol(locked: locked)
     hideControlsTask?.cancel()
     hideControlsTask = nil
+    hideLockedButtonTask?.cancel()
+    hideLockedButtonTask = nil
     if locked {
       controlsVisible = false
       lockTopButton.isHidden = false
@@ -4858,13 +4862,14 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 锁屏状态下右侧居中纯图标按钮短暂停留后淡出，轻触画面可随时再次呼出解锁。
+  /// 锁屏状态下左下角纯图标按钮短暂停留后淡出，横竖屏均可轻触画面再次呼出。
   private func scheduleLockedButtonHide() {
-    hideControlsTask?.cancel()
+    hideLockedButtonTask?.cancel()
     guard isLocked else { return }
-    hideControlsTask = Task { [weak self] in
+    hideLockedButtonTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(3))
       guard !Task.isCancelled, let self, self.isLocked else { return }
+      self.hideLockedButtonTask = nil
       UIView.animate(withDuration: 0.22) { self.lockTopButton.alpha = 0 }
     }
   }
@@ -5143,10 +5148,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if !isAudioPlayback { showControls() }
   }
 
-  /// 视频画面轻点切换控制栏可见性；锁屏时仅闪烁解锁提示胶囊。
+  /// 视频画面轻点切换控制栏可见性；横竖屏锁定时均可唤回独立解锁图标。
   @objc private func toggleControls() {
     if isLocked {
-      guard isVideoLandscape else { return }
       lockTopButton.isHidden = false
       let reveal = lockTopButton.alpha < 0.5
       UIView.animate(withDuration: 0.16) { self.lockTopButton.alpha = reveal ? 1 : 0 }
@@ -5551,6 +5555,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
     hideControlsTask?.cancel()
+    hideLockedButtonTask?.cancel()
     seekHudTask?.cancel()
     NotificationCenter.default.removeObserver(self)
     pictureInPicture.stop()

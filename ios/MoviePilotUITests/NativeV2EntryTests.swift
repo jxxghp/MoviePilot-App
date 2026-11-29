@@ -2491,7 +2491,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(strmToggle.value as? String, "1")
   }
 
-  /// 验证章节高亮、铺满与方向互不干扰、小窗入口和真实展开的更多菜单。
+  /// 验证章节高亮、横竖屏锁定恢复、铺满与方向互不干扰、小窗入口和更多菜单。
   func testNativeVideoChapterSeekKeepsCurrentMarker() async throws {
     let app = try await signInToNativeBusiness("a", mode: "mediaserver")
     defer { app.terminate() }
@@ -2529,6 +2529,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
     aspect.tap()
     XCTAssertEqual(aspect.value as? String, "适应")
+    try await assertVideoScreenLockRecovery(app, landscape: false)
     capture("player-refined-portrait-chapters")
     more.tap()
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
@@ -2543,6 +2544,7 @@ final class NativeV2EntryTests: XCTestCase {
       }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
     XCTAssertEqual(aspect.value as? String, "适应")
+    try await assertVideoScreenLockRecovery(app, landscape: true)
     capture("player-refined-landscape-chapters")
     aspect.tap()
     XCTAssertEqual(aspect.value as? String, "铺满裁剪")
@@ -2553,6 +2555,70 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
     capture("player-more-landscape")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
+    orientation.tap()
+    let portrait = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in
+        app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+      }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
+    app.buttons["播放"].firstMatch.tap()
+    try await assertVideoScreenLockRecovery(app, landscape: false, playing: true)
+  }
+
+  /// 在两个方向等待解锁图标隐藏后轻触唤回，分别校验暂停与播放时的防误触和状态保持。
+  private func assertVideoScreenLockRecovery(
+    _ app: XCUIApplication, landscape: Bool, playing: Bool = false
+  ) async throws {
+    let lock = app.buttons["video-playback-lock"].firstMatch
+    let orientation = app.buttons["video-playback-orientation"].firstMatch
+    let progress = app.sliders["playback-progress"].firstMatch
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let currentTime = elapsed.label
+    let originalDeviceOrientation = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = originalDeviceOrientation }
+    XCTAssertTrue(lock.isHittable)
+    lock.tap()
+    XCTAssertEqual(lock.value as? String, "已锁定")
+    // 隐藏控件先检查存在性，避免 XCTest 自动查找重试耗尽解锁图标的三秒显示窗口。
+    XCTAssertFalse(orientation.exists && orientation.isHittable)
+    XCTAssertFalse(progress.exists && progress.isHittable)
+    let more = app.buttons["video-playback-more"].firstMatch
+    XCTAssertFalse(more.exists && more.isHittable)
+
+    let hidden = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in !lock.exists || !lock.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+    XCUIDevice.shared.orientation = landscape ? .portrait : .landscapeLeft
+    try await Task.sleep(for: .milliseconds(600))
+    let frame = app.windows.firstMatch.frame
+    XCTAssertEqual(frame.width > frame.height, landscape)
+    XCUIDevice.shared.orientation = originalDeviceOrientation
+    try await Task.sleep(for: .milliseconds(600))
+
+    // 锁定后双击右侧不能快进；单击只恢复解锁入口，不能恢复普通控制层。
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45)).doubleTap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+    let revealed = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in lock.exists && lock.isHittable }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 5), .completed)
+    XCTAssertEqual(lock.value as? String, "已锁定")
+    XCTAssertFalse(orientation.exists && orientation.isHittable)
+    XCTAssertFalse(progress.exists && progress.isHittable)
+    lock.tap()
+    XCTAssertEqual(lock.value as? String, "未锁定")
+    XCTAssertTrue(orientation.isHittable)
+    XCTAssertTrue(progress.isHittable)
+    XCTAssertTrue(app.buttons[playing ? "暂停" : "播放"].firstMatch.isHittable)
+    if playing {
+      XCTAssertNotEqual(elapsed.label, currentTime)
+    } else {
+      XCTAssertEqual(elapsed.label, currentTime)
+    }
+    let unlockedFrame = app.windows.firstMatch.frame
+    XCTAssertEqual(unlockedFrame.width > unlockedFrame.height, landscape)
+    let name = landscape ? "player-lock-recovered-landscape" : "player-lock-recovered-portrait"
+    capture(playing ? name + "-playing" : name)
   }
 
   /// 端到端验收多内核播放设置持久化、真实视频起播与三内核（AVPlayer / MPV / VLCKit）热切换。
