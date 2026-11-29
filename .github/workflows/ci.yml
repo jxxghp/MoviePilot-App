@@ -76,13 +76,19 @@ jobs:
         run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
       - name: Build iOS simulator app & WidgetKit extension
         run: |
-          xcodebuild ${{ inputs.run_ios_ui_tests && 'build-for-testing' || 'build' }} \
+          # 普通编译不接受测试专用参数；开启回归时才准备测试产物。
+          build_action=build
+          test_options=()
+          if [[ '${{ inputs.run_ios_ui_tests }}' == 'true' ]]; then
+            build_action=build-for-testing
+            test_options=(-enableCodeCoverage NO)
+          fi
+          xcodebuild "$build_action" "${test_options[@]}" \
             -project ios/MoviePilot.xcodeproj \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath DerivedData \
             -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
-            -enableCodeCoverage NO \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
           test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
