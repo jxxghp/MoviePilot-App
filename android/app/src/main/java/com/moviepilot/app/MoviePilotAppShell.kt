@@ -1605,6 +1605,9 @@ fun MoviePilotRootShell(
                                                     onSendTestNotification = {
                                                         AndroidNotificationSyncManager.sendTestNotification(context, s.serverUrl)
                                                     },
+                                                    onAutomaticAppUpdateChecksChanged = { enabled ->
+                                                        AndroidAppUpdateSyncManager.syncBackgroundWork(context, enabled)
+                                                    },
                                                     permissions = s.permissions,
                                                     onSwitchServer = { isSwitchingServer = true },
                                                     onLogout = {
