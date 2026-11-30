@@ -1384,7 +1384,8 @@ fun FloatingAgentMascot(
         if (!effectiveDocked || anchorX < 0f || vwNow <= 0f) {
             0f
         } else if (dockLeft) {
-            (safeLeftPx - mascotWidthPx * 0.36f) - (anchorX + offsetX)
+            // 左侧与右侧保持完全对称的半身贴边收起，露出的小手紧贴左边缘。
+            (safeLeftPx - mascotWidthPx * 0.50f) - (anchorX + offsetX)
         } else {
             // 右侧再向外收半身，只露出探头与扒边手臂。
             (vwNow - safeRightPx - mascotWidthPx * 0.50f) - (anchorX + offsetX)

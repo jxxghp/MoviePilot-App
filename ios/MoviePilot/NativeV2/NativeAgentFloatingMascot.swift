@@ -150,7 +150,7 @@ struct NativeAgentFloatingMascot: View {
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @State private var dragTranslation: CGSize = .zero
+  @GestureState private var gestureDragTranslation: CGSize = .zero
   @State private var isDragging: Bool = false
   @State private var isPressed: Bool = false
   @State private var isIdleDocked: Bool = false
@@ -197,8 +197,8 @@ struct NativeAgentFloatingMascot: View {
 
       let baseX = safeLeft + usableWidth * min(max(CGFloat(normalizedX), 0), 1)
       let baseY = safeTop + usableHeight * min(max(CGFloat(normalizedY), 0), 1)
-      let activeX = min(max(baseX + dragTranslation.width, safeLeft), safeRight)
-      let activeY = min(max(baseY + dragTranslation.height, safeTop), safeBottom)
+      let activeX = min(max(baseX + gestureDragTranslation.width, safeLeft), safeRight)
+      let activeY = min(max(baseY + gestureDragTranslation.height, safeTop), safeBottom)
 
       let distToLeft = activeX - leadingClearance - mascotWidth / 2
       let distToRight = (proxy.size.width - trailingClearance) - (activeX + mascotWidth / 2)
@@ -207,17 +207,18 @@ struct NativeAgentFloatingMascot: View {
       let canEdgeDock = nearLeft || nearRight
       let dockLeft = distToLeft < distToRight
 
-      // Web `.is-docked` 贴边探头坐标：保持 100% 清晰不透明，仅半张脸与一只扒边手露出
+      // Web `.is-docked` 贴边探头坐标：左右镜像对称，露出半脸与扒边小手紧贴屏幕边缘
       let effectiveDocked = isIdleDocked && !isDragging && !thinking && canEdgeDock
       let dockedX: CGFloat =
         dockLeft
-        ? (leadingClearance + mascotWidth * 0.14)
+        ? (leadingClearance - mascotWidth * 0.14)
         : (proxy.size.width - trailingClearance + mascotWidth * 0.14)
       let currentX = effectiveDocked ? dockedX : activeX
       let currentY = activeY
+      let globalOrigin = proxy.frame(in: .global).origin
       let hitRect = CGRect(
-        x: currentX - mascotWidth * 0.5,
-        y: currentY - mascotHeight * 0.5,
+        x: globalOrigin.x + currentX - mascotWidth * 0.5,
+        y: globalOrigin.y + currentY - mascotHeight * 0.5,
         width: mascotWidth,
         height: mascotHeight
       )
@@ -260,8 +261,9 @@ struct NativeAgentFloatingMascot: View {
           value: effectiveDocked
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isDragging)
-        .contentShape(Rectangle().inset(by: -8))
+        .contentShape(Rectangle().inset(by: -18))
         .onTapGesture {
+          onContextMenuVisibilityChange?(false)
           if effectiveDocked {
             isIdleDocked = false
             idleRevision += 1
@@ -302,10 +304,15 @@ struct NativeAgentFloatingMascot: View {
           }
         }
         .gesture(
-          DragGesture(minimumDistance: 4, coordinateSpace: .named("native-mascot-space"))
+          DragGesture(minimumDistance: 10, coordinateSpace: .named("native-mascot-space"))
+            .updating($gestureDragTranslation) { value, state, transaction in
+              transaction.animation = nil
+              state = value.translation
+            }
             .onChanged { value in
               let now = Date()
               if !isDragging {
+                onContextMenuVisibilityChange?(false)
                 dragStartedAt = now
                 shakePivotX = value.location.x
                 shakeDirection = 0
@@ -332,10 +339,10 @@ struct NativeAgentFloatingMascot: View {
                 isIdleDocked = false
                 isDragging = true
                 activeAction = nil
-                dragTranslation = value.translation
               }
             }
             .onEnded { value in
+              let travel = hypot(value.translation.width, value.translation.height)
               let endX = min(max(baseX + value.translation.width, safeLeft), safeRight)
               let endY = min(max(baseY + value.translation.height, safeTop), safeBottom)
               let now = Date()
@@ -344,12 +351,21 @@ struct NativeAgentFloatingMascot: View {
               var t = Transaction()
               t.disablesAnimations = true
               withTransaction(t) {
-                normalizedX = Double((endX - safeLeft) / usableWidth)
-                normalizedY = Double((endY - safeTop) / usableHeight)
-                dragTranslation = .zero
+                if travel >= 10 {
+                  normalizedX = Double((endX - safeLeft) / usableWidth)
+                  normalizedY = Double((endY - safeTop) / usableHeight)
+                }
                 isDragging = false
               }
               idleRevision += 1
+              if travel < 10 {
+                if effectiveDocked {
+                  isIdleDocked = false
+                  playAction(.wake)
+                }
+                onOpen()
+                return
+              }
               let reaction: NativeAgentPetAction =
                 recentTurns >= 6
                 ? .disassemble
@@ -371,11 +387,27 @@ struct NativeAgentFloatingMascot: View {
       .onAppear {
         onInteractiveFrameChange?(hitRect, isDragging)
       }
-      .onChange(of: "\(Int(hitRect.minX))|\(Int(hitRect.minY))|\(isDragging)") { _ in
+      .onChange(
+        of:
+          "\(Int(hitRect.minX))|\(Int(hitRect.minY))|\(Int(hitRect.width))|\(Int(hitRect.height))|\(isDragging)|\(effectiveDocked)|\(motionActive)"
+      ) { _ in
         onInteractiveFrameChange?(hitRect, isDragging)
+      }
+      .onChange(of: gestureDragTranslation) { translation in
+        // 系统边缘返回/弹窗打断拖拽时 DragGesture 不会触发 onEnded，但 @GestureState 会自动归零
+        if translation == .zero && isDragging {
+          isDragging = false
+          idleRevision += 1
+          onInteractiveFrameChange?(hitRect, false)
+        }
       }
     }
     .ignoresSafeArea()
+    .onChange(of: motionActive) { active in
+      if !active && isDragging {
+        isDragging = false
+      }
+    }
     .task(id: "\(idleRevision)|\(motionActive)|\(thinking)") {
       isIdleDocked = false
       guard motionActive, !thinking else { return }

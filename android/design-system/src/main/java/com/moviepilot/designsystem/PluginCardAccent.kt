@@ -301,31 +301,16 @@ fun Modifier.pluginCardBannerBackground(
 ): Modifier = drawBehind {
     if (size.width <= 0f || size.height <= 0f) return@drawBehind
     if (isDark) {
+        // 深色采用纯粹平面渐变染色，去除顶部白色高光与纵向压暗立体阴影
         drawRect(
             brush = Brush.linearGradient(
                 colorStops = arrayOf(
-                    0.0f to accent.copy(alpha = if (isInactive) 0.14f else 0.36f),
-                    0.56f to accent.copy(alpha = if (isInactive) 0.06f else 0.17f),
-                    1.0f to accent.copy(alpha = if (isInactive) 0.02f else 0.06f),
+                    0.0f to accent.copy(alpha = if (isInactive) 0.09f else 0.22f),
+                    0.58f to accent.copy(alpha = if (isInactive) 0.04f else 0.10f),
+                    1.0f to accent.copy(alpha = if (isInactive) 0.01f else 0.03f),
                 ),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height),
-            ),
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF121A2A).copy(alpha = 0.14f),
-                    Color(0xFF121A2A).copy(alpha = 0.36f),
-                ),
-            ),
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to Color.White.copy(alpha = if (isInactive) 0.03f else 0.075f),
-                    0.42f to Color.Transparent,
-                ),
             ),
         )
     } else {

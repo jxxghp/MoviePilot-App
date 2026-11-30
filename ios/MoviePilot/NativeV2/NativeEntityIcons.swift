@@ -115,7 +115,7 @@ struct NativeBrandOptionGrid: View {
 
   var body: some View {
     let gridColumns = Array(
-      repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(columns, 1))
+      repeating: GridItem(.flexible(), spacing: 10), count: max(columns, 1))
     LazyVGrid(columns: gridColumns, spacing: 10) {
       ForEach(items) { item in
         let isSelected = selection.lowercased() == item.id.lowercased()
@@ -192,7 +192,7 @@ struct NativeBrandMultiOptionGrid: View {
   var body: some View {
     let singleColumn = max(columns, 1) == 1
     let gridColumns = Array(
-      repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(columns, 1))
+      repeating: GridItem(.flexible(), spacing: 10), count: max(columns, 1))
     LazyVGrid(columns: gridColumns, spacing: 10) {
       ForEach(items) { item in
         let isSelected = selection.contains(item.id)
@@ -469,7 +469,7 @@ struct NativePluginIconView: View {
   }
 }
 
-/// 插件卡片顶部染色背景层：对标 Web `.plugin-card__banner`，深色走 135° 品牌柔光渐变 + 压暗读字遮罩 + 顶部镜面高光，浅色走轻柔渐变 + 右侧图标局部径向氛围光晕。
+/// 插件卡片顶部染色背景层：深色采用克制平面主色渐染（零镜面高光与零立体压暗），浅色走轻柔渐变 + 右侧图标局部径向氛围光晕。
 @MainActor
 struct NativePluginBannerBackground: View {
   let accent: Color
@@ -478,36 +478,16 @@ struct NativePluginBannerBackground: View {
 
   var body: some View {
     if colorScheme == .dark {
-      ZStack {
-        // 135° 品牌主色柔光渐变（对标 Web glass/plain 深色卡片染色密度）
-        LinearGradient(
-          stops: [
-            .init(color: accent.opacity(isInactive ? 0.14 : 0.36), location: 0.0),
-            .init(color: accent.opacity(isInactive ? 0.06 : 0.17), location: 0.56),
-            .init(color: accent.opacity(isInactive ? 0.02 : 0.06), location: 1.0),
-          ],
-          startPoint: .topLeading,
-          endPoint: .bottomTrailing
-        )
-        // 纵向轻度读字遮罩，确保高亮度品牌色上标题与简介始终清晰可读
-        LinearGradient(
-          colors: [
-            Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 42.0 / 255.0).opacity(0.14),
-            Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 42.0 / 255.0).opacity(0.36),
-          ],
-          startPoint: .top,
-          endPoint: .bottom
-        )
-        // 顶部柔和镜面高光层（对标 Web glass banner ::before）
-        LinearGradient(
-          colors: [
-            Color.white.opacity(isInactive ? 0.03 : 0.075),
-            Color.clear,
-          ],
-          startPoint: .top,
-          endPoint: UnitPoint(x: 0.5, y: 0.42)
-        )
-      }
+      // 纯平面哑光渐变：去除顶部白色镜面高光与纵向柱面阴影，保持扁平轻盈层次
+      LinearGradient(
+        stops: [
+          .init(color: accent.opacity(isInactive ? 0.09 : 0.22), location: 0.0),
+          .init(color: accent.opacity(isInactive ? 0.04 : 0.10), location: 0.58),
+          .init(color: accent.opacity(isInactive ? 0.01 : 0.03), location: 1.0),
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+      )
     } else {
       ZStack {
         // 浅色下保持纯净卡面，仅铺极轻对角品牌过渡与右侧图标局部径向光晕

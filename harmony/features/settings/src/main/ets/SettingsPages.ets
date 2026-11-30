@@ -452,164 +452,159 @@ struct HarmonyPluginCard {
     .padding({ left: 14, right: 14, top: 13, bottom: 11 })
   }
 
-  build() {
+  @Builder
+  private cardInnerBody() {
     Column() {
-      CinematicPanel({ panelPadding: 0, cornerRadius: 18, interactive: this.isInstalledContext }) {
+      // 上半区：图标主色渐变 Banner（深色采用纯平面渐变染色，零顶部高光与立体阴影；浅色轻柔过渡 + 右侧图标径向光晕）
+      if (this.isDark) {
         Column() {
-          // 上半区：图标主色渐变 Banner（深色 135° 渐变 + 压暗读字遮罩 + 顶部高光；浅色轻柔过渡 + 右侧图标径向光晕）
-          if (this.isDark) {
-            Column() {
-              Column() {
-                Column() {
-                  this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
-                }
-                .width('100%')
-                .linearGradient({
-                  angle: 180,
-                  colors: [
-                    [this.isCardInactive() ? '#08FFFFFF' : '#14FFFFFF', 0.0],
-                    ['#00FFFFFF', 0.42]
-                  ]
-                })
-              }
-              .width('100%')
-              .linearGradient({
-                angle: 180,
-                colors: [
-                  ['#24121A2A', 0.0],
-                  ['#5C121A2A', 1.0]
-                ]
-              })
-            }
-            .width('100%')
-            .linearGradient({
-              angle: 135,
-              colors: [
-                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.14 : 0.36), 0.0],
-                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.06 : 0.17), 0.56],
-                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.02 : 0.06), 1.0]
-              ]
-            })
-            .animation({ duration: 220, curve: Curve.EaseInOut })
-          } else {
-            Column() {
-              Column() {
-                this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
-              }
-              .width('100%')
-              .radialGradient({
-                center: ['88%', '56%'],
-                radius: 132,
-                colors: [
-                  [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
-                  [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.06), 0.58],
-                  ['#00000000', 1.0]
-                ]
-              })
-            }
-            .width('100%')
-            .linearGradient({
-              angle: 135,
-              colors: [
-                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.045 : 0.11), 0.0],
-                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.015 : 0.03), 1.0]
-              ]
-            })
-            .animation({ duration: 220, curve: Curve.EaseInOut })
+          this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
+        }
+        .width('100%')
+        .linearGradient({
+          angle: 135,
+          colors: [
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.04 : 0.10), 0.58],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.01 : 0.03), 1.0]
+          ]
+        })
+        .animation({ duration: 220, curve: Curve.EaseInOut })
+      } else {
+        Column() {
+          Column() {
+            this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
           }
+          .width('100%')
+          .radialGradient({
+            center: ['88%', '56%'],
+            radius: 132,
+            colors: [
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.06), 0.58],
+              ['#00000000', 1.0]
+            ]
+          })
+        }
+        .width('100%')
+        .linearGradient({
+          angle: 135,
+          colors: [
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.045 : 0.11), 0.0],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.015 : 0.03), 1.0]
+          ]
+        })
+        .animation({ duration: 220, curve: Curve.EaseInOut })
+      }
 
-          Divider().color(this.isDark ? '#14FFFFFF' : HarmonyThemeColors.divider(false))
+      Divider().color(this.isDark ? '#10FFFFFF' : HarmonyThemeColors.divider(false))
 
-          // 下半区：创作者铭牌栏（左作者，右下载量 + 星级评分 + 安装/更新与更多操作，对齐 Web `PluginCard.vue`）
-          Row({ space: 8 }) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.person_fill'))
-                .fontSize(15)
+      // 下半区：创作者铭牌栏（左作者，右下载量 + 星级评分 + 安装/更新与更多操作，对齐 Web `PluginCard.vue`）
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.person_fill'))
+            .fontSize(15)
+            .fontColor([mpSecondaryText(this.isDark)])
+          Text(formatHarmonyPluginAuthor(this.plugin.pluginAuthor))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(mpSecondaryText(this.isDark))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(VerticalAlign.Center)
+        .layoutWeight(1)
+
+        Row({ space: 8 }) {
+          if ((this.plugin.installCount ?? 0) > 0) {
+            Row({ space: 2.5 }) {
+              SymbolGlyph($r('sys.symbol.arrow_down_circle'))
+                .fontSize(13)
                 .fontColor([mpSecondaryText(this.isDark)])
-              Text(formatHarmonyPluginAuthor(this.plugin.pluginAuthor))
-                .fontSize(12)
+              Text(formatHarmonyPluginInstallCount(this.plugin.installCount ?? 0))
+                .fontSize(11.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpSecondaryText(this.isDark))
                 .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
-            .alignItems(VerticalAlign.Center)
-            .layoutWeight(1)
-
-            Row({ space: 8 }) {
-              if ((this.plugin.installCount ?? 0) > 0) {
-                Row({ space: 2.5 }) {
-                  SymbolGlyph($r('sys.symbol.arrow_down_circle'))
-                    .fontSize(13)
-                    .fontColor([mpSecondaryText(this.isDark)])
-                  Text(formatHarmonyPluginInstallCount(this.plugin.installCount ?? 0))
-                    .fontSize(11.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpSecondaryText(this.isDark))
-                    .maxLines(1)
-                }
-              }
-              if ((this.plugin.ratingCount ?? 0) > 0 || (this.plugin.averageRating ?? 0) > 0) {
-                Row({ space: 2 }) {
-                  SymbolGlyph($r('sys.symbol.star_fill'))
-                    .fontSize(12.5)
-                    .fontColor(['#F29B38'])
-                  Text((this.plugin.averageRating ?? 0).toFixed(1))
-                    .fontSize(11.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .maxLines(1)
-                }
-              }
-              if (this.isInstalledContext) {
-                if (this.plugin.hasUpdate) {
-                  Button(this.isInstalling ? '更新中…' : '更新')
-                    .height(28).padding({ left: 10, right: 10 }).borderRadius(14)
-                    .fontSize(12).fontWeight(FontWeight.Bold)
-                    .backgroundColor('#F29B38').fontColor(Color.White)
-                    .enabled(!this.isInstalling)
-                    .onClick(() => { this.onInstallOrUpdate(); })
-                }
-                Button({ type: ButtonType.Circle }) {
-                  SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                    .fontSize(15)
-                    .fontColor([mpSecondaryText(this.isDark)])
-                }
-                .width(30)
-                .height(30)
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                .accessibilityText(`更多操作 ${this.plugin.pluginName}`)
-                .onClick(() => { this.onMoreTap(); })
-              } else if (this.plugin.hasUpdate) {
-                Button(this.isInstalling ? '更新中…' : '更新')
-                  .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
-                  .fontSize(12).fontWeight(FontWeight.Bold)
-                  .backgroundColor('#F29B38').fontColor(Color.White)
-                  .enabled(!this.isInstalling)
-                  .onClick(() => { this.onInstallOrUpdate(); })
-              } else if (!(this.plugin.installed || this.isInstalledInList)) {
-                Button(this.isInstalling ? '安装中…' : '安装')
-                  .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
-                  .fontSize(12).fontWeight(FontWeight.Bold)
-                  .backgroundColor(this.themeAccentHex).fontColor(Color.White)
-                  .enabled(!this.isInstalling)
-                  .onClick(() => { this.onInstallOrUpdate(); })
-              }
-            }
-            .alignItems(VerticalAlign.Center)
           }
-          .width('100%')
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .backgroundColor(this.isDark ? '#2B000000' : '#06000000')
+          if ((this.plugin.ratingCount ?? 0) > 0 || (this.plugin.averageRating ?? 0) > 0) {
+            Row({ space: 2 }) {
+              SymbolGlyph($r('sys.symbol.star_fill'))
+                .fontSize(12.5)
+                .fontColor(['#F29B38'])
+              Text((this.plugin.averageRating ?? 0).toFixed(1))
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpPrimaryText(this.isDark))
+                .maxLines(1)
+            }
+          }
+          if (this.isInstalledContext) {
+            if (this.plugin.hasUpdate) {
+              Button(this.isInstalling ? '更新中…' : '更新')
+                .height(28).padding({ left: 10, right: 10 }).borderRadius(14)
+                .fontSize(12).fontWeight(FontWeight.Bold)
+                .backgroundColor('#F29B38').fontColor(Color.White)
+                .enabled(!this.isInstalling)
+                .onClick(() => { this.onInstallOrUpdate(); })
+            }
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+                .fontSize(15)
+                .fontColor([mpSecondaryText(this.isDark)])
+            }
+            .width(30)
+            .height(30)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .accessibilityText(`更多操作 ${this.plugin.pluginName}`)
+            .onClick(() => { this.onMoreTap(); })
+          } else if (this.plugin.hasUpdate) {
+            Button(this.isInstalling ? '更新中…' : '更新')
+              .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
+              .fontSize(12).fontWeight(FontWeight.Bold)
+              .backgroundColor('#F29B38').fontColor(Color.White)
+              .enabled(!this.isInstalling)
+              .onClick(() => { this.onInstallOrUpdate(); })
+          } else if (!(this.plugin.installed || this.isInstalledInList)) {
+            Button(this.isInstalling ? '安装中…' : '安装')
+              .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
+              .fontSize(12).fontWeight(FontWeight.Bold)
+              .backgroundColor(this.themeAccentHex).fontColor(Color.White)
+              .enabled(!this.isInstalling)
+              .onClick(() => { this.onInstallOrUpdate(); })
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+      .backgroundColor(this.isDark ? '#24000000' : '#06000000')
+    }
+    .width('100%')
+    .borderRadius(18)
+    .clip(true)
+    .border({
+      width: 0.75,
+      color: this.cardBorderColor(this.resolvedAccentHex(), this.isCardInactive()),
+      radius: 18
+    })
+  }
+
+  build() {
+    Column() {
+      if (this.isDark) {
+        // 深色采用纯平面哑光表面，无阴影与动态高光立体边
+        Column() {
+          this.cardInnerBody()
         }
         .width('100%')
         .borderRadius(18)
-        .clip(true)
-        .border({
-          width: 0.75,
-          color: this.cardBorderColor(this.resolvedAccentHex(), this.isCardInactive()),
-          radius: 18
-        })
+        .backgroundColor('#1D202A')
+      } else {
+        CinematicPanel({ panelPadding: 0, cornerRadius: 18, interactive: this.isInstalledContext }) {
+          this.cardInnerBody()
+        }
       }
     }
     .width('100%')

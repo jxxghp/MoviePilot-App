@@ -252,100 +252,117 @@ private struct NativePluginCatalogCardRow: View {
     let accent = resolvedAccentColor
     let cardShape = RoundedRectangle(cornerRadius: CinematicStyle.radius, style: .continuous)
 
-    CinematicPanel(padding: 0) {
-      Button(action: onTap) {
-        VStack(alignment: .leading, spacing: 0) {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-              Circle()
-                .fill(
-                  isInactive
-                    ? Color.secondary.opacity(0.42)
-                    : NativeTheme.success
-                )
-                .frame(width: 7, height: 7)
-              Text(plugin.name)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.primary.opacity(isInactive ? 0.80 : 0.98))
-                .lineLimit(1)
-              if !plugin.version.isEmpty {
-                Text("v" + plugin.version)
-                  .font(.caption2.monospacedDigit().weight(.medium))
-                  .foregroundStyle(.secondary)
-                  .padding(.horizontal, 6.5)
-                  .padding(.vertical, 2)
-                  .background {
-                    Capsule()
-                      .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
-                      .overlay {
-                        Capsule().strokeBorder(
-                          Color.primary.opacity(isDark ? 0.14 : 0.10), lineWidth: 0.5)
-                      }
-                  }
-                  .lineLimit(1)
-              }
-              Spacer(minLength: 4)
-              Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.45))
-            }
-            HStack(alignment: .center, spacing: 12) {
-              Text(plugin.summary.isEmpty ? "已安装插件" : plugin.summary)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.76))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-              NativePluginIconView(
-                session: session,
-                iconReference: plugin.icon,
-                size: 44,
-                cornerRadius: 12,
-                inactive: isInactive,
-                onAccentResolved: { resolved in
-                  if extractedAccent != resolved {
-                    extractedAccent = resolved
-                  }
+    let buttonContent = Button(action: onTap) {
+      VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 6) {
+            Circle()
+              .fill(
+                isInactive
+                  ? Color.secondary.opacity(0.42)
+                  : NativeTheme.success
+              )
+              .frame(width: 7, height: 7)
+            Text(plugin.name)
+              .font(.headline.weight(.semibold))
+              .foregroundStyle(.primary.opacity(isInactive ? 0.80 : 0.98))
+              .lineLimit(1)
+            if !plugin.version.isEmpty {
+              Text("v" + plugin.version)
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background {
+                  Capsule()
+                    .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
+                    .overlay {
+                      Capsule().strokeBorder(
+                        Color.primary.opacity(isDark ? 0.14 : 0.10), lineWidth: 0.5)
+                    }
                 }
-              )
-            }
-          }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 12)
-          .background {
-            NativePluginBannerBackground(accent: accent, isInactive: isInactive)
-          }
-          .animation(.easeInOut(duration: 0.22), value: effectiveAccentRGB)
-
-          if let author = plugin.author, !author.isEmpty {
-            Divider().overlay(isDark ? Color.white.opacity(0.08) : NativeTheme.divider)
-            HStack(spacing: 6) {
-              NativePluginAuthorAvatarView(
-                authorURL: plugin.authorURL,
-                authorName: author,
-                size: 18
-              )
-              Text(author)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary.opacity(0.68))
                 .lineLimit(1)
-              Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 34)
-            .background(isDark ? Color.black.opacity(0.16) : Color.black.opacity(0.025))
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.primary.opacity(0.45))
+          }
+          HStack(alignment: .center, spacing: 12) {
+            Text(plugin.summary.isEmpty ? "已安装插件" : plugin.summary)
+              .font(.caption)
+              .foregroundStyle(.primary.opacity(0.76))
+              .lineLimit(2)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            NativePluginIconView(
+              session: session,
+              iconReference: plugin.icon,
+              size: 44,
+              cornerRadius: 12,
+              inactive: isInactive,
+              onAccentResolved: { resolved in
+                if extractedAccent != resolved {
+                  extractedAccent = resolved
+                }
+              }
+            )
           }
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background {
+          NativePluginBannerBackground(accent: accent, isInactive: isInactive)
+        }
+        .animation(.easeInOut(duration: 0.22), value: effectiveAccentRGB)
+
+        if let author = plugin.author, !author.isEmpty {
+          Divider().overlay(isDark ? Color.white.opacity(0.06) : NativeTheme.divider)
+          HStack(spacing: 6) {
+            NativePluginAuthorAvatarView(
+              authorURL: plugin.authorURL,
+              authorName: author,
+              size: 18
+            )
+            Text(author)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.primary.opacity(0.68))
+              .lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 14)
+          .frame(minHeight: 34)
+          .background(isDark ? Color.black.opacity(0.14) : Color.black.opacity(0.025))
+        }
       }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("native-plugin-" + plugin.id)
+      .contentShape(Rectangle())
     }
-    .overlay {
-      cardShape.strokeBorder(
-        accent.opacity(isDark ? (isInactive ? 0.10 : 0.22) : (isInactive ? 0.08 : 0.18)),
-        lineWidth: 0.75
-      )
-      .allowsHitTesting(false)
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-plugin-" + plugin.id)
+
+    Group {
+      if isDark {
+        buttonContent
+          .background(cardShape.fill(Color(red: 0.115, green: 0.125, blue: 0.160)))
+          .clipShape(cardShape)
+          .overlay {
+            cardShape.strokeBorder(
+              accent.opacity(isInactive ? 0.10 : 0.18),
+              lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+          }
+      } else {
+        CinematicPanel(padding: 0) {
+          buttonContent
+        }
+        .overlay {
+          cardShape.strokeBorder(
+            accent.opacity(isInactive ? 0.08 : 0.18),
+            lineWidth: 0.75
+          )
+          .allowsHitTesting(false)
+        }
+      }
     }
   }
 }

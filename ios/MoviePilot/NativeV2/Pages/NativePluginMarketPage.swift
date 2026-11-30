@@ -1464,145 +1464,169 @@ private struct NativePluginCardSurface: View {
     let accent = resolvedAccentColor
     let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
-    return CinematicPanel(padding: 0, cornerRadius: 20, style: .subtle) {
-      VStack(alignment: .leading, spacing: 0) {
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(alignment: .center, spacing: 6) {
-            if isInstalledContext {
-              Circle()
-                .fill(isInactive ? Color.secondary.opacity(0.42) : NativeTheme.success)
-                .frame(width: 7, height: 7)
-            }
-            Text(plugin.displayName)
-              .font(.headline.weight(.semibold))
-              .foregroundStyle(isInactive ? Color.secondary : Color.primary)
-              .lineLimit(1)
-            if plugin.isInstance {
-              Text("分身")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(NativeTheme.info)
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 1.5)
-                .background { Capsule().fill(NativeTheme.info.opacity(0.14)) }
-            }
-            if !plugin.version.isEmpty {
-              Text("v\(plugin.version)")
-                .font(.caption2.monospacedDigit().weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background {
-                  Capsule()
-                    .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
-                    .overlay {
-                      Capsule().strokeBorder(
-                        Color.primary.opacity(isDark ? 0.14 : 0.10), lineWidth: 0.5)
-                    }
-                }
-                .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if isMutating {
-              ProgressView().controlSize(.mini).tint(.primary)
-            } else {
-              statusBadge
-            }
+    let cardInner = VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .center, spacing: 6) {
+          if isInstalledContext {
+            Circle()
+              .fill(isInactive ? Color.secondary.opacity(0.42) : NativeTheme.success)
+              .frame(width: 7, height: 7)
           }
-
-          HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-              if !plugin.summary.isEmpty {
-                Text(plugin.summary)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .lineLimit(3)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-              if !isInstalledContext && !plugin.labels.isEmpty {
-                HStack(spacing: 5) {
-                  ForEach(plugin.labels.prefix(3), id: \.self) { label in
-                    Text(label)
-                      .font(.caption2.weight(.medium))
-                      .foregroundStyle(accent)
-                      .padding(.horizontal, 6.5)
-                      .padding(.vertical, 2)
-                      .background {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                          .fill(accent.opacity(isDark ? 0.18 : 0.12))
-                      }
-                      .lineLimit(1)
-                  }
-                }
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            NativePluginIconView(
-              session: session,
-              iconReference: plugin.pluginIcon,
-              size: 46,
-              cornerRadius: 12,
-              inactive: isInactive,
-              onAccentResolved: { resolved in
-                if extractedAccent != resolved {
-                  extractedAccent = resolved
-                }
-              })
+          Text(plugin.displayName)
+            .font(.headline.weight(.semibold))
+            .foregroundStyle(isInactive ? Color.secondary : Color.primary)
+            .lineLimit(1)
+          if plugin.isInstance {
+            Text("分身")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(NativeTheme.info)
+              .padding(.horizontal, 5.5)
+              .padding(.vertical, 1.5)
+              .background { Capsule().fill(NativeTheme.info.opacity(0.14)) }
           }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 13)
-        .padding(.bottom, 11)
-        .background {
-          NativePluginBannerBackground(accent: accent, isInactive: isInactive)
-        }
-        .animation(.easeInOut(duration: 0.22), value: effectiveAccentRGB)
-
-        Divider().overlay(isDark ? Color.white.opacity(0.08) : NativeTheme.divider)
-
-        HStack(spacing: 8) {
-          HStack(spacing: 6) {
-            NativePluginAuthorAvatarView(
-              authorURL: plugin.authorURL,
-              authorName: plugin.author,
-              size: 20)
-            Text(Self.formatAuthorDisplay(plugin.author))
-              .font(.caption.weight(.medium))
+          if !plugin.version.isEmpty {
+            Text("v\(plugin.version)")
+              .font(.caption2.monospacedDigit().weight(.medium))
               .foregroundStyle(.secondary)
+              .padding(.horizontal, 6.5)
+              .padding(.vertical, 2)
+              .background {
+                Capsule()
+                  .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
+                  .overlay {
+                    Capsule().strokeBorder(
+                      Color.primary.opacity(isDark ? 0.14 : 0.10), lineWidth: 0.5)
+                  }
+              }
               .lineLimit(1)
           }
-          Spacer(minLength: 8)
-          if downloads > 0 {
-            HStack(spacing: 3) {
-              Image(systemName: "arrow.down.circle")
-                .font(.system(size: 11, weight: .medium))
-              Text(Self.formatInstallCount(downloads))
-                .font(.caption2.monospacedDigit().weight(.medium))
-            }
-            .foregroundStyle(.secondary)
-          }
-          if effectiveRating > 0 {
-            HStack(spacing: 2.5) {
-              Image(systemName: "star.fill")
-                .font(.system(size: 10))
-                .foregroundStyle(NativeTheme.warning)
-              Text(String(format: "%.1f", effectiveRating))
-                .font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.88))
-            }
+          Spacer(minLength: 4)
+          if isMutating {
+            ProgressView().controlSize(.mini).tint(.primary)
+          } else {
+            statusBadge
           }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 38)
-        .background(isDark ? Color.black.opacity(0.16) : Color.black.opacity(0.025))
+
+        HStack(alignment: .center, spacing: 12) {
+          VStack(alignment: .leading, spacing: 6) {
+            if !plugin.summary.isEmpty {
+              Text(plugin.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if !isInstalledContext && !plugin.labels.isEmpty {
+              HStack(spacing: 5) {
+                ForEach(plugin.labels.prefix(3), id: \.self) { label in
+                  Text(label)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background {
+                      RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(accent.opacity(isDark ? 0.18 : 0.12))
+                    }
+                    .lineLimit(1)
+                }
+              }
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          NativePluginIconView(
+            session: session,
+            iconReference: plugin.pluginIcon,
+            size: 46,
+            cornerRadius: 12,
+            inactive: isInactive,
+            onAccentResolved: { resolved in
+              if extractedAccent != resolved {
+                extractedAccent = resolved
+              }
+            })
+        }
       }
+      .padding(.horizontal, 14)
+      .padding(.top, 13)
+      .padding(.bottom, 11)
+      .background {
+        NativePluginBannerBackground(accent: accent, isInactive: isInactive)
+      }
+      .animation(.easeInOut(duration: 0.22), value: effectiveAccentRGB)
+
+      Divider().overlay(isDark ? Color.white.opacity(0.06) : NativeTheme.divider)
+
+      HStack(spacing: 8) {
+        HStack(spacing: 6) {
+          NativePluginAuthorAvatarView(
+            authorURL: plugin.authorURL,
+            authorName: plugin.author,
+            size: 20)
+          Text(Self.formatAuthorDisplay(plugin.author))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+        Spacer(minLength: 8)
+        if downloads > 0 {
+          HStack(spacing: 3) {
+            Image(systemName: "arrow.down.circle")
+              .font(.system(size: 11, weight: .medium))
+            Text(Self.formatInstallCount(downloads))
+              .font(.caption2.monospacedDigit().weight(.medium))
+          }
+          .foregroundStyle(.secondary)
+        }
+        if effectiveRating > 0 {
+          HStack(spacing: 2.5) {
+            Image(systemName: "star.fill")
+              .font(.system(size: 10))
+              .foregroundStyle(NativeTheme.warning)
+            Text(String(format: "%.1f", effectiveRating))
+              .font(.caption2.monospacedDigit().weight(.semibold))
+              .foregroundStyle(.primary.opacity(0.88))
+          }
+        }
+      }
+      .padding(.horizontal, 14)
+      .frame(minHeight: 38)
+      .background(isDark ? Color.black.opacity(0.14) : Color.black.opacity(0.025))
     }
-    .overlay {
-      cardShape.strokeBorder(
-        accent.opacity(isDark ? (isInactive ? 0.10 : 0.22) : (isInactive ? 0.08 : 0.18)),
-        lineWidth: 0.75
-      )
-      .allowsHitTesting(false)
+
+    return Group {
+      if isDark {
+        // 深色采用纯平面哑光表面 + 单色极细描边，去除斜向高光边框与投影立体感
+        cardInner
+          .background(
+            cardShape.fill(
+              appearance.pureBlackDark
+                ? Color(red: 0.085, green: 0.092, blue: 0.115)
+                : Color(red: 0.115, green: 0.125, blue: 0.160)
+            )
+          )
+          .clipShape(cardShape)
+          .overlay {
+            cardShape.strokeBorder(
+              accent.opacity(isInactive ? 0.10 : 0.18),
+              lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+          }
+      } else {
+        CinematicPanel(padding: 0, cornerRadius: 20, style: .subtle) {
+          cardInner
+        }
+        .overlay {
+          cardShape.strokeBorder(
+            accent.opacity(isInactive ? 0.08 : 0.18),
+            lineWidth: 0.75
+          )
+          .allowsHitTesting(false)
+        }
+      }
     }
     .contentShape(cardShape)
   }

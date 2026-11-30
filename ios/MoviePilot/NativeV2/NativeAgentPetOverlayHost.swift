@@ -444,7 +444,7 @@ final class NativeAgentPetPassthroughContainer: UIView {
     guard let rect = interactiveRect, rect.width > 0, rect.height > 0 else {
       return false
     }
-    return rect.insetBy(dx: -24, dy: -24).contains(point)
+    return rect.insetBy(dx: -18, dy: -18).contains(point)
   }
 
   /// 在不命中助手交互区域时让触摸穿透到下层窗口。
@@ -548,7 +548,7 @@ final class NativeAgentPetPassthroughWindow: UIWindow {
     guard let rect = interactiveRect, rect.width > 0, rect.height > 0 else {
       return false
     }
-    return rect.insetBy(dx: -24, dy: -24).contains(point)
+    return rect.insetBy(dx: -18, dy: -18).contains(point)
   }
 
   /// 在不命中助手交互区域时让触摸穿透到下层窗口。
@@ -602,10 +602,14 @@ final class NativeAgentPetWindowCoordinator {
   /// 保持全应用唯一的助手窗口协调器。
   private init() {}
 
-  /// 更新浮层窗口接收触摸的区域和全屏捕获策略。
+  /// 更新浮层窗口接收触摸的区域和全屏捕获策略（绝不用未完成布局的 `.zero` 覆盖已有有效热区）。
   func updateHitRegion(isCaptureEnabled: Bool, interactiveRect: CGRect?, forceFullCapture: Bool) {
     desiredCaptureEnabled = isCaptureEnabled
-    desiredInteractiveRect = interactiveRect
+    if let rect = interactiveRect, rect.width > 0, rect.height > 0 {
+      desiredInteractiveRect = rect
+    } else if !isCaptureEnabled {
+      desiredInteractiveRect = interactiveRect
+    }
     desiredForceFullCapture = forceFullCapture
     applyDesiredHitRegion()
   }
@@ -672,6 +676,7 @@ final class NativeAgentPetWindowCoordinator {
       win.isHidden = false
       self.overlayWindow = win
       self.hostingController = hc
+      applyDesiredHitRegion()
     }
     // UIViewRepresentable 更新期间不发布 SwiftUI 状态；按主线程顺序交付最新快照。
     DispatchQueue.main.async { [weak self, weak anchor] in
@@ -749,6 +754,10 @@ final class NativeAgentPetWindowCoordinator {
     let nextOccluded = mainWindow.isHidden || modalPresented
     if windowState.isModalOccluded != nextOccluded {
       windowState.isModalOccluded = nextOccluded
+      if nextOccluded {
+        isContextMenuVisible = false
+        desiredForceFullCapture = false
+      }
     }
     applyDesiredHitRegion()
   }
@@ -961,18 +970,11 @@ private struct NativeAgentPetWindowRootView: View {
         .environment(\.nativeVerticalBarEdge, verticalBarEdge)
         .opacity(effectiveVisible ? 1 : 0)
         .allowsHitTesting(effectiveVisible)
-        .onAppear {
-          NativeAgentPetWindowCoordinator.shared.updateHitRegion(
-            isCaptureEnabled: effectiveVisible,
-            interactiveRect: mascotHitRect,
-            forceFullCapture: isDraggingMascot
-          )
-        }
         .onChange(of: effectiveVisible) { vis in
           NativeAgentPetWindowCoordinator.shared.updateHitRegion(
             isCaptureEnabled: vis,
-            interactiveRect: mascotHitRect,
-            forceFullCapture: isDraggingMascot
+            interactiveRect: mascotHitRect.width > 0 ? mascotHitRect : nil,
+            forceFullCapture: vis && isDraggingMascot
           )
         }
       }

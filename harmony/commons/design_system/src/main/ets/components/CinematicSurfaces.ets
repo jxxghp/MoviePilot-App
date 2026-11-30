@@ -1154,14 +1154,14 @@ export struct FloatingAiMascotButton {
     return this.isIdleDocked && !this.isDragging && !this.thinking && this.nearScreenEdge();
   }
 
-  /** 右侧贴边时将半身收至屏幕外，仍保留可见的探头与手臂。 */
+  /** 左右贴边时保持对称将半身收至屏幕外，保留探头与紧贴屏边的扒边手臂。 */
   private effectiveTranslateX(): number {
     const clamped = this.clampDx(this.dragDx);
     if (!this.effectiveDocked()) {
       return clamped;
     }
     const bounds = this.dockBounds();
-    return this.dockOnLeft() ? (bounds[0] - 20) : (this.baseRight + 28);
+    return this.dockOnLeft() ? (bounds[0] - 36) : (this.baseRight + 28);
   }
 
   onViewportChanged(): void {
@@ -1643,7 +1643,7 @@ export struct FloatingAiMascotButton {
       this.onTap();
     })
     .gesture(
-      PanGesture({ distance: 4 })
+      PanGesture({ distance: 8 })
         .onActionStart(() => {
           this.clearIdleTimer();
           this.isDragging = true;

@@ -1882,6 +1882,7 @@ private fun PluginCardItem(
 
     CinematicPanel(
         padding = 0.dp,
+        showsShadow = !colors.isDark,
         borderColor = cardBorderColor,
         modifier = Modifier.combinedClickable(
             onClick = onCardClick,
