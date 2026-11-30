@@ -294,6 +294,7 @@ data class StorageConfigDto(
     val type: String = "local",
 )
 
+/** 后端规则组名称与规则表达式。 */
 @Serializable
 data class FilterRuleGroupDto(
     val name: String = "",
@@ -307,6 +308,10 @@ data class SubscribeSearchSettingsDto(
     val indexerSiteIds: List<Int> = emptyList(),
     val subscribeMode: String = "spider",
     val filterRuleGroups: List<FilterRuleGroupDto> = emptyList(),
+    val subscribeRuleGroups: List<String> = emptyList(),
+    val bestVersionRuleGroups: List<String> = emptyList(),
+    val searchRuleGroups: List<String> = emptyList(),
+    val ruleGroupsLoaded: Boolean = false,
 )
 
 /** 插件仪表盘元信息。 */

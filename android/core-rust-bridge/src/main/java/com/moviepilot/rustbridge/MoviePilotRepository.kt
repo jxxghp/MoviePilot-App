@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -2426,6 +2427,40 @@ class MoviePilotRepository(context: Context) {
         return ok
     }
 
+    /** 以服务端缺失清单判断指定季是否完整；网络、格式或身份不明时保持未知，不从历史或本地集数猜测。 */
+    suspend fun fetchMediaLibraryComplete(item: MediaCardItem, season: Int? = null): Boolean? {
+        val identity = normalizeCanonicalMediaIdentity(item.source, item.mediaId, item.tmdbId, item.doubanId,
+            item.bangumiId, item.imdbId, item.tvdbId) ?: return null
+        val payload = buildJsonObject {
+            put("title", item.title)
+            put("type", if (season != null) "电视剧" else "电影")
+            put("year", item.year)
+            put("media_source", identity.first)
+            put("media_id", identity.second)
+            if (season != null) put("season", season)
+        }
+        val response = authedRequest(listOf("mediaserver", "notexists"), method = "POST", body = payload.toString()).getOrNull()
+            ?: return null
+        if (response.status !in 200..299) return null
+        return MediaSubscriptionCoverage.isComplete(response.body, season)
+    }
+
+    /** 读取默认规则后生成新增草稿，始终重新绑定当前作品和季号；只在完整入库时默认洗版。 */
+    suspend fun prepareMediaLibrarySubscription(item: MediaCardItem, season: Int?, complete: Boolean?): SubscribeItemDto? {
+        val identity = normalizeCanonicalMediaIdentity(item.source, item.mediaId, item.tmdbId, item.doubanId,
+            item.bangumiId, item.imdbId, item.tvdbId) ?: return null
+        val type = if (season != null) "电视剧" else "电影"
+        val key = if (season != null) "DefaultTvSubscribeConfig" else "DefaultMovieSubscribeConfig"
+        val settingsResponse = authedRequest(listOf("system", "setting", "public", key)).getOrNull()
+        val setting = if (settingsResponse != null && settingsResponse.status in 200..299) extractObject(settingsResponse.body) else null
+        val defaults = (setting?.get("value").asObj() ?: setting).orEmpty().toMutableMap()
+        defaults["name"] = JsonPrimitive(item.title)
+        val base = parseSubscribeItem(JsonObject(defaults)) ?: SubscribeItemDto()
+        return base.copy(id = 0, name = item.title, year = item.year, type = type, season = season,
+            mediaSource = identity.first, mediaId = identity.second, totalEpisode = 0, startEpisode = 0,
+            bestVersion = complete == true, bestVersionFull = complete == true && season != null, rawJson = "")
+    }
+
     /** 创建或更新订阅，返回 `(是否成功, 服务端提示文案, 订阅ID)`。 */
     suspend fun createOrUpdateSubscriptionFull(
         item: SubscribeItemDto,
@@ -3600,6 +3635,7 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 全量系统设置模块 ====================
 
+    /** 读取后端系统设置的 value，保留对象类型配置的兼容响应。 */
     private suspend fun fetchSettingValue(key: String): JsonElement? {
         val resp = authedRequest(listOf("system", "setting", key)).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
@@ -3607,13 +3643,14 @@ class MoviePilotRepository(context: Context) {
         return obj["value"] ?: obj
     }
 
+    /** 按系统设置原始 JSON 合同写入，并刷新受影响的图片配置。 */
     suspend fun saveSettingValue(key: String, rawValueJson: String): Boolean {
         val resp = authedRequest(
             segments = listOf("system", "setting", key),
             method = "POST",
             body = rawValueJson,
         ).getOrNull()
-        val ok = resp != null && resp.status in 200..299
+        val ok = resp != null && resp.status in 200..299 && extractObject(resp.body)?.bool("success") != false
         if (ok && key in setOf("GLOBAL_IMAGE_CACHE", "TMDB_IMAGE_DOMAIN", "BANGUMI_PROXY_ENABLE", "BANGUMI_IMAGE_DOMAIN")) {
             refreshGlobalImageSettings()
         }
@@ -3896,15 +3933,54 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
+    /** 同时读取可选规则组及三个独立选择，失败状态不得冒充默认空选择。 */
     suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
         val rss = fetchSettingValue("RssSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
         val idx = fetchSettingValue("IndexerSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
         val mode = fetchSettingValue("SUBSCRIBE_MODE").asPrim()?.content?.takeIf { it != "null" } ?: "spider"
-        val groups = fetchSettingValue("UserFilterRuleGroups").asArr()?.mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            FilterRuleGroupDto(o.str("name") ?: return@mapNotNull null, o.str("rule_string") ?: "")
-        } ?: emptyList()
-        return SubscribeSearchSettingsDto(rss, idx, mode, groups)
+        val response = authedRequest(listOf("rule", "groups"), query = listOf("include_usage" to "false")).getOrNull()
+        val rows = if (response?.status in 200..299) extractObject(response?.body)?.get("rule_groups").asArr() else null
+        val groups = rows?.mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            FilterRuleGroupDto(obj.str("name") ?: return@mapNotNull null, obj.str("rule_string") ?: "")
+        }.orEmpty().distinctBy { it.name }
+        val subscribe = fetchRuleGroupSelection("SubscribeFilterRuleGroups")
+        val bestVersion = fetchRuleGroupSelection("BestVersionFilterRuleGroups")
+        val search = fetchRuleGroupSelection("SearchFilterRuleGroups")
+        return SubscribeSearchSettingsDto(
+            rssSiteIds = rss, indexerSiteIds = idx, subscribeMode = mode, filterRuleGroups = groups,
+            subscribeRuleGroups = subscribe.orEmpty(), bestVersionRuleGroups = bestVersion.orEmpty(),
+            searchRuleGroups = search.orEmpty(),
+            ruleGroupsLoaded = rows != null && subscribe != null && bestVersion != null && search != null,
+        )
+    }
+
+    /** 未配置的 null 表示默认；网络、权限或格式错误保持未知，避免保存时清空规则。 */
+    private suspend fun fetchRuleGroupSelection(key: String): List<String>? {
+        val response = authedRequest(listOf("system", "setting", key)).getOrNull() ?: return null
+        if (response.status !in 200..299) return null
+        val obj = extractObject(response.body) ?: return null
+        if (obj.bool("success") == false || !obj.containsKey("value")) return null
+        val value = obj["value"]
+        if (value == JsonNull) return emptyList()
+        val rows = value.asArr() ?: return null
+        if (rows.any { it.asPrim()?.isString != true }) return null
+        return rows.map { it.asPrim()!!.content }.distinct()
+    }
+
+    /** 完整保存页面草稿；三个规则组分别写入，不改写用户规则定义。 */
+    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): Boolean {
+        if (!settings.ruleGroupsLoaded) return false
+        val values = listOf(
+            "RssSites" to JsonArray(settings.rssSiteIds.map { JsonPrimitive(it) }),
+            "IndexerSites" to JsonArray(settings.indexerSiteIds.map { JsonPrimitive(it) }),
+            "SubscribeFilterRuleGroups" to JsonArray(settings.subscribeRuleGroups.distinct().map { JsonPrimitive(it) }),
+            "BestVersionFilterRuleGroups" to JsonArray(settings.bestVersionRuleGroups.distinct().map { JsonPrimitive(it) }),
+            "SearchFilterRuleGroups" to JsonArray(settings.searchRuleGroups.distinct().map { JsonPrimitive(it) }),
+        )
+        val saved = values.map { (key, value) -> saveSettingValue(key, value.toString()) }.all { it }
+        val modeSaved = saveSettingValue("SUBSCRIBE_MODE", JsonPrimitive(settings.subscribeMode).toString())
+        return saved && modeSaved
     }
 
     suspend fun fetchCustomWordList(settingKey: String): List<String> {

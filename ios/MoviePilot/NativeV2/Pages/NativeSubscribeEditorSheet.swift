@@ -14,12 +14,14 @@ struct NativeSubscribeEditorSheet: View {
     /// 区分新增订阅、编辑订阅与编辑默认规则的表单模式。
   enum Mode: Equatable {
     case subscribe(id: Int, title: String)
+    case create(NativeSubscribeCreateSeed)
     case defaultRule(mediaType: String)
   }
 
   let session: NativeSession
   let mode: Mode
   let onSaved: () -> Void
+  let onCreated: ((Int?) -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var loaded: NativeSubscribeDetailDraft?
@@ -101,6 +103,15 @@ struct NativeSubscribeEditorSheet: View {
     self.session = session
     self.mode = .subscribe(id: subscribeID, title: title)
     self.onSaved = onSaved
+    self.onCreated = nil
+  }
+
+  /// 提交前编辑新订阅，取消不会先行创建任何记录。
+  init(session: NativeSession, creating seed: NativeSubscribeCreateSeed, onSaved: @escaping (Int?) -> Void) {
+    self.session = session
+    self.mode = .create(seed)
+    self.onSaved = {}
+    self.onCreated = onSaved
   }
 
   /// 编辑全局默认订阅规则（电影 / 电视剧 / 音乐）。
@@ -112,6 +123,7 @@ struct NativeSubscribeEditorSheet: View {
     self.session = session
     self.mode = .defaultRule(mediaType: defaultMediaType)
     self.onSaved = onSaved
+    self.onCreated = nil
   }
 
   private var isDefaultMode: Bool {
@@ -128,6 +140,8 @@ struct NativeSubscribeEditorSheet: View {
     switch mode {
     case .subscribe(_, let title):
       return "编辑订阅 · \(title)"
+    case .create(let seed):
+      return "\(seed.upgrade ? "洗版订阅" : "添加订阅") · \(seed.name)"
     case .defaultRule(let mediaType):
       return "默认订阅规则 · \(mediaType)"
     }
@@ -149,6 +163,7 @@ struct NativeSubscribeEditorSheet: View {
   }
 
   private var hasChanges: Bool {
+    if case .create = mode { return loaded != nil }
     guard let loaded else { return false }
     return draft != loaded
   }
@@ -173,7 +188,7 @@ struct NativeSubscribeEditorSheet: View {
               .accessibilityIdentifier("native-subscribe-editor-error")
             }
             if isLoading && loaded == nil {
-              if !isDefaultMode {
+              if subscribeID != nil {
                 filesEntrySection
               }
               NativeCardListSkeletonView(count: 3, style: .formPanel)
@@ -190,10 +205,10 @@ struct NativeSubscribeEditorSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
             } else {
-              if !isDefaultMode {
+              if subscribeID != nil {
                 filesEntrySection
-                basicIdentityAndEpisodesSection
               }
+              if !isDefaultMode { basicIdentityAndEpisodesSection }
               if isMusicSubscribe {
                 musicQualitySection
               } else {
@@ -201,7 +216,7 @@ struct NativeSubscribeEditorSheet: View {
               }
               scopeAndDeliverySection
               advancedRulesSection
-              if !isDefaultMode {
+              if subscribeID != nil {
                 deleteSection
               }
             }
@@ -1188,6 +1203,20 @@ struct NativeSubscribeEditorSheet: View {
           detailEndpoint, as: NativeSubscribeDetailRaw.self, requiring: .init(category: .subscribe)
         ).value
         snapshot = NativeSubscribeDetailDraft(raw: detail).normalizedFilterOptions()
+      case .create(let seed):
+        let key = Self.defaultConfigSettingKey(for: seed.mediaType)
+        let ep = try APIEndpoint(path: ["system", "setting", "public", key], responseContract: .payload)
+        let rawData = (try? await session.requestPayload(ep).value) ?? Data()
+        var initial = NativeSubscribeDetailDraft.fromDefaultSettingPayload(
+          rawData, fallbackMediaType: seed.mediaType).normalizedFilterOptions()
+        initial.mediaSource = seed.mediaSource
+        initial.mediaID = seed.mediaID
+        initial.season = seed.season
+        initial.totalEpisode = 0
+        initial.startEpisode = 0
+        initial.bestVersion = seed.upgrade
+        initial.bestVersionFull = seed.upgrade && seed.season != nil
+        snapshot = initial
       case .defaultRule(let mediaType):
         let key = Self.defaultConfigSettingKey(for: mediaType)
         let ep = try APIEndpoint(path: ["system", "setting", "public", key], responseContract: .payload)
@@ -1260,6 +1289,28 @@ struct NativeSubscribeEditorSheet: View {
         let endpoint = try APIEndpoint(
           path: ["subscribe"], method: .put, body: body, trailingSlash: true)
         try await session.perform(endpoint, requiring: .init(category: .subscribe))
+      case .create(let seed):
+        var payload = draft.defaultRuleWritePayload(mediaType: seed.mediaType)
+        payload["name"] = seed.name
+        payload["year"] = seed.year
+        payload["media_source"] = seed.mediaSource
+        payload["media_id"] = seed.mediaID
+        payload["best_version"] = draft.bestVersion ? 1 : 0
+        payload["best_version_full"] = draft.bestVersion && draft.bestVersionFull && seed.season != nil ? 1 : 0
+        payload["keyword"] = draft.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        payload["media_category"] = draft.mediaCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+        payload["custom_words"] = draft.customWords.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let season = seed.season {
+          payload["season"] = draft.season ?? season
+          payload["total_episode"] = draft.totalEpisode
+          payload["start_episode"] = draft.startEpisode
+          payload["episode_group"] = draft.episodeGroup
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let endpoint = try APIEndpoint(path: ["subscribe"], method: .post, body: body, trailingSlash: true)
+        try await session.perform(endpoint, requiring: .init(category: .subscribe))
+        try Task.checkCancellation()
+        onCreated?(seed.season != nil ? (draft.season ?? seed.season) : nil)
       case .defaultRule(let mediaType):
         let key = Self.defaultConfigSettingKey(for: mediaType)
         let payload = draft.defaultRuleWritePayload(mediaType: mediaType)
@@ -1863,4 +1914,18 @@ private struct NativeSubscribeDetailDraft: Equatable {
       return raw
     }
   }
+}
+
+/// 新增订阅的固定作品身份；规则表单允许修改参数，但不会替换当前作品。
+struct NativeSubscribeCreateSeed: Equatable, Identifiable {
+  let name: String
+  let year: String
+  let mediaType: String
+  let mediaSource: String
+  let mediaID: String
+  let season: Int?
+  let upgrade: Bool
+
+  /// 同一作品的不同季使用独立表单身份，避免复用上一季草稿。
+  var id: String { "\(mediaSource)|\(mediaType)|\(mediaID)|\(season ?? -1)" }
 }

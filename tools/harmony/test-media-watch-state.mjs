@@ -32,7 +32,7 @@ function harness() {
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   return { repo, count: exports.mediaServerUnplayedEpisodeCount, watched: exports.mediaServerShowsWatchedBadge,
-    itemType: exports.mediaServerLibraryItemType }
+    itemType: exports.mediaServerLibraryItemType, complete: exports.mediaSubscriptionIsComplete }
 }
 
 const pageSource = fs.readFileSync(path.join(root,
@@ -367,4 +367,203 @@ test('旧账号的标记响应不能影响切换后的实例账号', async () =>
     return { status: 200, body: '{"success":true,"data":true}' }
   }
   assert.equal((await repo.setMediaServerPlayed('Home', 'ep-1', true)).success, false)
+})
+
+
+test('完整性仅根据指定季缺失清单判断，畸形和失败响应不能默认洗版', async () => {
+  const { repo, complete } = harness()
+  const missing = [{ season: 0, episodes: [1] }, { season: 1, episodes: [2], total_episode: 12 }, { season: 2, episodes: [], total_episode: 10 }]
+  assert.equal(complete([], undefined), true)
+  assert.equal(complete([{}], undefined), false)
+  for (const season of [0, 1, 2]) assert.equal(complete(missing, season), false)
+  assert.equal(complete({ data: missing }, 3), true)
+  for (const value of [null, {}, [null], { success: false, data: [] }]) assert.equal(complete(value, 1), undefined)
+  repo.resolveCanonicalMediaIdentity = () => ({ mediaSource: 'themoviedb', rawMediaId: '101' })
+  repo.postJson = async (segments, body) => {
+    assert.equal(segments.join('/'), 'mediaserver/notexists')
+    assert.deepEqual(JSON.parse(body), { title: '合成剧集', year: '2026', type: '电视剧', media_source: 'themoviedb', media_id: '101', season: 0 })
+    return { status: 200, body: JSON.stringify(missing) }
+  }
+  assert.equal(await repo.fetchMediaLibraryComplete({ title: '合成剧集', year: '2026' }, 0), false)
+  repo.postJson = async () => ({ status: 503, body: '[]' })
+  assert.equal(await repo.fetchMediaLibraryComplete({ title: '合成剧集', year: '2026' }, 0), undefined)
+})
+
+test('订阅模式显式传递普通、自动洗版和全集洗版，电影不得携带全集洗版', async () => {
+  const { repo } = harness()
+  repo.resolveCanonicalMediaIdentity = () => ({ mediaSource: 'themoviedb', rawMediaId: '101' })
+  repo.invalidateSubscriptionsCache = () => {}
+  let payload
+  repo.postJson = async (segments, body) => {
+    assert.equal(segments.join('/'), 'subscribe')
+    payload = JSON.parse(body)
+    return { status: 200, body: '{"success":true,"data":{"id":701}}' }
+  }
+  const item = { title: '合成剧集', type: '电视剧', year: '2026' }
+  for (const [bestVersion, bestVersionFull] of [[false, false], [true, false], [true, true], [false, true]]) {
+    const result = await repo.addSubscribeWithMessage(item, 0, {
+      bestVersion, bestVersionFull, quality: 'Remux', resolution: '4K', effect: 'HDR', keyword: ' 合成 '
+    })
+    assert.equal(result.ok, true)
+    assert.equal(payload.best_version, Number(bestVersion))
+    assert.equal(payload.best_version_full, Number(bestVersion && bestVersionFull))
+    assert.equal(payload.season, 0)
+    assert.equal(payload.media_source, 'themoviedb')
+    assert.equal(payload.media_id, '101')
+    assert.equal(payload.resolution, '4K|2160p|x2160')
+    assert.equal(payload.keyword, '合成')
+  }
+  await repo.addSubscribeWithMessage({ ...item, type: '电影' }, undefined, { bestVersion: true, bestVersionFull: true, quality: '', resolution: '', effect: '', keyword: '' })
+  assert.equal(payload.best_version_full, 0)
+  assert.equal(payload.season, undefined)
+})
+
+const detailSource = fs.readFileSync(path.join(root, 'harmony/features/media/src/main/ets/MediaServerDetailPage.ets'), 'utf8')
+const detailLogic = detailSource.slice(detailSource.indexOf('export struct HarmonyMediaServerDetailPage {'), detailSource.indexOf('  @Builder'))
+  .replace('export struct HarmonyMediaServerDetailPage', 'export class HarmonyMediaServerDetailPage')
+  .replace(/@(StorageLink|StorageProp|Watch)\([^)]*\)\s*/g, '')
+  .replace(/@(Prop|State)\s*/g, '') + '}\n'
+const compiledDetail = ts.transpileModule(detailLogic, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true })
+assert.equal(compiledDetail.diagnostics?.length ?? 0, 0)
+
+/** 只替换系统对象和仓库单例，运行真实详情页的草稿打开、取消与确认代码。 */
+function subscriptionDetail(repo) {
+  const exports = {}
+  vm.runInNewContext(compiledDetail.outputText, { exports, MoviePilotRepository: { shared: () => repo },
+    HarmonyAppearanceStore: {}, PLAYBACK_SYNC_REVISION_KEY: 'revision', Scroller: class {} })
+  const page = new exports.HarmonyMediaServerDetailPage()
+  page.item = { title: '合成剧集', type: '电视剧', year: '2026', mediaId: '101' }
+  page.showToastSafe = () => {}
+  return page
+}
+
+test('真实详情页打开与取消不创建，确认保留所选模式；另一季的已有订阅不阻挡当前季', async () => {
+  const calls = []
+  const repo = { addSubscribeWithMessage: async (item, season, options) => {
+    calls.push({ season, options }); return { ok: true, message: 'ok', id: 701 }
+  } }
+  const page = subscriptionDetail(repo)
+  page.subscribed = true
+  page.subscribedSeasons = [2]
+  page.libraryComplete = true
+  await page.handleToggleSubscribe()
+  assert.equal(page.showSubscribeOptions, true)
+  assert.equal(page.subscribeMode, 2)
+  assert.equal(calls.length, 0)
+  page.showSubscribeOptions = false
+  assert.equal(calls.length, 0)
+  await page.handleToggleSubscribe()
+  page.subscribeMode = 1
+  await page.confirmSubscribe()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].season, 1)
+  assert.equal(calls[0].options.bestVersion, true)
+  assert.equal(calls[0].options.bestVersionFull, false)
+  assert.equal(page.showSubscribeOptions, false)
+  assert.equal(page.mutatingSubscribe, false)
+})
+
+test('详情页提交异常可恢复并保留草稿；离页后的迟到响应不更新新页面状态', async () => {
+  const failed = subscriptionDetail({ addSubscribeWithMessage: async () => { throw new Error('synthetic offline') } })
+  await failed.handleToggleSubscribe()
+  await failed.confirmSubscribe()
+  assert.equal(failed.mutatingSubscribe, false)
+  assert.equal(failed.showSubscribeOptions, true)
+  assert.equal(failed.statusIsError, true)
+  let release
+  const page = subscriptionDetail({ addSubscribeWithMessage: async () => new Promise(resolve => { release = resolve }) })
+  await page.handleToggleSubscribe()
+  const pending = page.confirmSubscribe()
+  page.aboutToDisappear()
+  release({ ok: true, message: 'ok', id: 701 })
+  await pending
+  assert.equal(page.subscribed, false)
+})
+
+
+/** 编译设置页的真实草稿方法，界面框架和传输通过显式边界替换。 */
+function settingsPage(repo) {
+  const source = fs.readFileSync(path.join(root, 'harmony/features/settings/src/main/ets/SettingsPages.ets'), 'utf8')
+  const logic = source.slice(source.indexOf('  private async openSubscribeSearchSettings()'), source.indexOf('  private async saveCrud()'))
+  const compiled = ts.transpileModule(`exports.Page = class { ${logic} }`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics?.length ?? 0, 0)
+  const exports = {}
+  vm.runInNewContext(compiled.outputText, { exports, MoviePilotRepository: { shared: () => repo } })
+  return Object.assign(new exports.Page(), { subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
+    searchSource: 'themoviedb', subscribeMode: 'rss', subscribeSearchNow: false, searchMultipleName: true })
+}
+
+test('订阅、洗版、搜索各自保存规则组，默认空数组可读回，业务失败不假成功', async () => {
+  const { repo } = harness()
+  const values = { SubscribeFilterRuleGroups: ['4K'], BestVersionFilterRuleGroups: null, SearchFilterRuleGroups: ['HDR'] }
+  let rejected = false
+  const writes = []
+  repo.get = async segments => segments[0] === 'rule'
+    ? { status: 200, body: JSON.stringify({ success: true, data: { rule_groups: [{ name: '4K' }, { name: 'HDR' }] } }) }
+    : { status: 200, body: JSON.stringify({ success: true, data: { value: values[segments[2]] } }) }
+  repo.postJson = async (segments, body) => {
+    writes.push(segments[2])
+    if (!rejected) values[segments[2]] = JSON.parse(body)
+    return { status: 200, body: JSON.stringify({ success: !rejected }) }
+  }
+  const loaded = await repo.fetchSubscribeRuleSettings()
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), { options: ['4K', 'HDR'], subscribeGroups: ['4K'], bestVersionGroups: [], searchGroups: ['HDR'] })
+  assert.equal(writes.length, 0)
+  const draft = { ...loaded, subscribeGroups: ['4K', 'HDR'], bestVersionGroups: ['HDR'], searchGroups: [] }
+  assert.equal(await repo.saveSubscribeRuleSettings(draft), true)
+  assert.deepEqual(JSON.parse(JSON.stringify(await repo.fetchSubscribeRuleSettings())), JSON.parse(JSON.stringify(draft)))
+  rejected = true
+  assert.equal(await repo.saveSubscribeRuleSettings(draft), false)
+  repo.get = async () => ({ status: 503, body: '{}' })
+  assert.equal(await repo.fetchSubscribeRuleSettings(), null)
+})
+
+test('真实设置页三个展开选择互不污染，未保存不写入，失败保留草稿并可重试', async () => {
+  let writes = 0
+  let fail = false
+  const repo = {
+    fetchSubscribeRuleSettings: async () => ({ options: ['4K', 'HDR'], subscribeGroups: ['4K'], bestVersionGroups: [], searchGroups: ['HDR'] }),
+    saveSystemSettingScalar: async () => true,
+    saveSubscribeRuleSettings: async value => { writes++; if (fail) throw new Error('synthetic failure'); return value.bestVersionGroups[0] === 'HDR' },
+  }
+  const page = settingsPage(repo)
+  await page.openSubscribeSearchSettings()
+  page.toggleRuleGroup('best', 'HDR')
+  page.toggleRuleGroup('search', '')
+  assert.deepEqual(Array.from(page.subscribeRuleGroups), ['4K'])
+  assert.deepEqual(Array.from(page.bestVersionRuleGroups), ['HDR'])
+  assert.deepEqual(Array.from(page.searchRuleGroups), [])
+  assert.equal(writes, 0)
+  fail = true
+  await page.saveSubscribeSearchSettings()
+  assert.equal(page.savingSubSearch, false)
+  assert.equal(page.showSubscribeSearchSheet, true)
+  assert.match(page.subRulesNotice, /失败/)
+  fail = false
+  await page.saveSubscribeSearchSettings()
+  assert.equal(page.showSubscribeSearchSheet, false)
+  repo.fetchSubscribeRuleSettings = async () => null
+  await page.openSubscribeSearchSettings()
+  const before = writes
+  await page.saveSubscribeSearchSettings()
+  assert.equal(writes, before)
+  assert.equal(page.subRulesLoaded, false)
+})
+
+
+test('设置页重开后旧规则响应不覆盖新草稿', async () => {
+  let release
+  let calls = 0
+  const repo = { fetchSubscribeRuleSettings: () => ++calls === 1 ? new Promise(resolve => { release = resolve })
+    : Promise.resolve({ options: ['HDR'], subscribeGroups: ['HDR'], bestVersionGroups: [], searchGroups: [] }) }
+  const page = settingsPage(repo)
+  const old = page.openSubscribeSearchSettings()
+  await page.openSubscribeSearchSettings()
+  page.toggleRuleGroup('best', 'HDR')
+  release({ options: ['old'], subscribeGroups: ['old'], bestVersionGroups: [], searchGroups: [] })
+  await old
+  assert.deepEqual(Array.from(page.subscribeRuleGroups), ['HDR'])
+  assert.deepEqual(Array.from(page.bestVersionRuleGroups), ['HDR'])
 })

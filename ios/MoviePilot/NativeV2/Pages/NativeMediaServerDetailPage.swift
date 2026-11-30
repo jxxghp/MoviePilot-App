@@ -34,6 +34,8 @@ struct NativeMediaServerDetailPage: View {
   @State private var updatingPlayedItemID: String?
   @State private var isSubscribing = false
   @State private var isSubscribed = false
+  @State private var libraryComplete: Bool?
+  @State private var subscriptionDraft: NativeSubscribeCreateSeed?
   @State private var subscribedSeasons: Set<Int> = []
   @State private var subscribedRecordIDs: [Int: Int] = [:]
   @State private var pendingCancelSubscribe: MediaServerCancelSubscribeTarget?
@@ -283,6 +285,40 @@ struct NativeMediaServerDetailPage: View {
     .navigationBarTitleDisplayMode(.inline)
     .task(id: "\(server ?? "")|\(itemID)") {
       await loadAll()
+    }
+    .task(id: "\(detail?.itemId ?? "")|\(selectedSeasonNumber ?? detail?.seasonNumber ?? 1)") {
+      libraryComplete = nil
+      guard let detail, let external = effectiveExternalIdentity else { return }
+      let season = external.type == "电视剧" ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil
+      /// 仅查询固定作品和当前季的实时缺失信息。
+      struct CoverageRequest: Encodable {
+        let title: String
+        let type: String
+        let media_source: String
+        let media_id: String
+        let season: Int?
+      }
+      guard let body = try? JSONEncoder().encode(CoverageRequest(title: subscriptionBaseTitle(detail),
+        type: external.type, media_source: external.source, media_id: external.mediaID, season: season)),
+        let ep = try? APIEndpoint(path: ["mediaserver", "notexists"], method: .post, body: body, responseContract: .payload),
+        let response = try? await session.requestPayload(ep).value, !Task.isCancelled else { return }
+      libraryComplete = MediaSubscriptionCoverage.isComplete(response: response, season: season)
+    }
+    .sheet(item: $subscriptionDraft) { seed in
+      NativeSubscribeEditorSheet(session: session, creating: seed) { createdSeason in
+        isSubscribed = true
+        if let season = createdSeason { subscribedSeasons.insert(season) }
+        NativePageDataCache.shared.remove("subscriptions|list", session: session)
+        Task {
+          if let detail, let external = effectiveExternalIdentity,
+            let snapshot = await fetchSubscriptionSnapshot(detail, external: external)
+          {
+            isSubscribed = true
+            subscribedSeasons.formUnion(snapshot.seasons)
+          }
+        }
+      }
+      .nativeAdaptiveSheetSizing()
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
       Task { await loadAll() }
@@ -741,7 +777,11 @@ struct NativeMediaServerDetailPage: View {
                 message: message
               )
             } else {
-              Task { await performSubscribe(detail, external: ext) }
+              subscriptionDraft = NativeSubscribeCreateSeed(
+                name: subscriptionBaseTitle(detail), year: detail.yearText ?? "",
+                mediaType: ext.type, mediaSource: ext.source, mediaID: ext.mediaID,
+                season: ext.type == "电视剧" ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil,
+                upgrade: libraryComplete == true)
             }
           } label: {
             HStack(spacing: 6) {
@@ -2261,13 +2301,14 @@ struct NativeMediaServerDetailPage: View {
     return "立即播放"
   }
 
+  /// 当前季必须独立匹配，不能因同剧其他季已有订阅而阻止新增。
   private func isCurrentlySubscribed(
     _ detail: MediaServerItemDetailDTO,
     external: (source: String, mediaID: String, type: String)
   ) -> Bool {
     if external.type == "电视剧" {
-      if let season = detail.seasonNumber {
-        return subscribedSeasons.contains(season) || isSubscribed
+      if let season = selectedSeasonNumber ?? detail.seasonNumber {
+        return subscribedSeasons.contains(season) || (subscribedSeasons.isEmpty && isSubscribed)
       }
       return !subscribedSeasons.isEmpty || isSubscribed
     }
@@ -2288,6 +2329,13 @@ struct NativeMediaServerDetailPage: View {
     return subscribedSeasons.sorted().first
   }
 
+  /// 剧集以整剧命名，电影在服务器返回空 series_name 时仍使用自身标题。
+  private func subscriptionBaseTitle(_ detail: MediaServerItemDetailDTO) -> String {
+    if let seriesName = detail.seriesName, !seriesName.isEmpty { return seriesName }
+    return detail.title
+  }
+
+  /// 完整入库时显示洗版入口，已有订阅仍优先显示其状态。
   private func subscribeButtonTitle(
     _ detail: MediaServerItemDetailDTO, subscribed: Bool
   ) -> String {
@@ -2297,6 +2345,7 @@ struct NativeMediaServerDetailPage: View {
       }
       return "已订阅"
     }
+    if libraryComplete == true { return "洗版" }
     if detail.kind == .season || detail.kind == .episode { return "订阅本季" }
     return "订阅"
   }
@@ -2412,70 +2461,6 @@ struct NativeMediaServerDetailPage: View {
       ),
       fallbackTitle: displayTitle
     )
-  }
-
-  private func performSubscribe(
-    _ detail: MediaServerItemDetailDTO,
-    external: (source: String, mediaID: String, type: String)
-  ) async {
-    isSubscribing = true
-    defer { isSubscribing = false }
-    struct SubscribeBody: Encodable {
-      let name: String
-      let type: String
-      let year: String
-      let mediaSource: String
-      let mediaID: String
-      let season: Int?
-
-      private enum CodingKeys: String, CodingKey {
-        case name, type, year, season
-        case mediaSource = "media_source"
-        case mediaID = "media_id"
-      }
-    }
-    struct SubscribeCreatedPayload: Decodable, Sendable {
-      let id: Int?
-    }
-    do {
-      let targetSeason =
-        external.type == "电视剧" ? (detail.seasonNumber ?? selectedSeasonNumber ?? 1) : nil
-      let body = try JSONEncoder().encode(
-        SubscribeBody(
-          name: detail.seriesName ?? detail.title,
-          type: external.type,
-          year: detail.yearText ?? "",
-          mediaSource: external.source,
-          mediaID: external.mediaID,
-          season: targetSeason
-        )
-      )
-      let endpoint = try APIEndpoint(
-        path: ["subscribe"], method: .post, body: body, trailingSlash: true)
-      let created = try await session.request(
-        endpoint, as: SubscribeCreatedPayload?.self, requiring: .init(category: .subscribe)
-      ).value
-      if let createdID = created?.id, createdID > 0 {
-        subscribedRecordIDs[targetSeason ?? -1] = createdID
-      }
-
-      isSubscribed = true
-      if let targetSeason {
-        subscribedSeasons.insert(targetSeason)
-      }
-      NativePageDataCache.shared.remove("subscriptions|list", session: session)
-
-      if let snapshot = await fetchSubscriptionSnapshot(detail, external: external) {
-        isSubscribed = true
-        subscribedSeasons.formUnion(snapshot.seasons)
-        if let targetSeason {
-          subscribedSeasons.insert(targetSeason)
-        }
-      }
-      feedbackMessage = ("已成功添加订阅。", false)
-    } catch {
-      feedbackMessage = ("添加订阅失败，可能已存在或暂无权限。", true)
-    }
   }
 
   private func performUnsubscribe(_ target: MediaServerCancelSubscribeTarget) async {
