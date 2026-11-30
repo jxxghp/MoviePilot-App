@@ -30,7 +30,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -45,6 +47,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +59,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -77,11 +81,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -93,6 +99,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -1670,10 +1677,14 @@ fun NativeMediaPlayerOverlay(
     val danmakuPrefs = remember(context) { DanmakuPreferencesStore(context) }
     val activity = context as? Activity
     val initialOrientation = remember(activity) {
-        when (activity?.resources?.configuration?.orientation) {
-            Configuration.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            Configuration.ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+    val isPhoneDevice = LocalConfiguration.current.smallestScreenWidthDp < 600
+    LaunchedEffect(activity, request.isAudio, isPhoneDevice) {
+        if (activity != null && !request.isAudio && isPhoneDevice) {
+            // 手机端进入视频默认切至感应横屏（即使系统开启方向锁也能直接横屏并随持握左右翻转），
+            // 需要竖屏时可手动点击转向切回；退出播放器时自动恢复进入前方向。
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
     val ui = remember {
@@ -1889,10 +1900,17 @@ private fun PlayerBackAndCommonTimersEffect(
     BackHandler(enabled = ui.isLocked) {
         ui.controlsVisible = true
         ui.bumpInteraction()
-        ui.hudMessage = "屏幕已锁定，请点击右侧锁图标解锁"
+        ui.hudMessage = "屏幕已锁定，请点击左下角锁图标解锁"
     }
     BackHandler(enabled = !ui.isLocked) {
-        if (canMinimizeAudio) {
+        if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet)) {
+            ui.showQueueSheet = false
+            ui.showSubtitleSheet = false
+            ui.showAudioTrackSheet = false
+            ui.showSpeedSheet = false
+            ui.showEngineSheet = false
+            ui.bumpInteraction()
+        } else if (canMinimizeAudio) {
             onMinimizeToMiniBar?.invoke()
         } else if (request.isAudio) {
             onCloseAudio()
@@ -4011,52 +4029,58 @@ private fun NativeVideoPlayerStage(
             onCancelUpNext = { session.upNextCancelled = true },
             modifier = Modifier.align(Alignment.BottomEnd),
         )
+
+        val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
+        VideoQueueRightDrawer(
+            visible = ui.showQueueSheet,
+            request = request,
+            safePlayerInsets = safePlayerInsets,
+            onSelectEpisode = { idx ->
+                ui.showQueueSheet = false
+                if (idx != request.queueIndex) controller.switchVideoEpisode(idx)
+            },
+            onDismiss = { ui.showQueueSheet = false },
+        )
+        VideoSubtitleRightDrawer(
+            visible = ui.showSubtitleSheet,
+            choices = subtitleChoices,
+            safePlayerInsets = safePlayerInsets,
+            onSelectChoice = { controller.selectSubtitleChoice(it) },
+            onDismiss = { ui.showSubtitleSheet = false },
+        )
+        VideoAudioTrackRightDrawer(
+            visible = ui.showAudioTrackSheet,
+            choices = audioChoices,
+            safePlayerInsets = safePlayerInsets,
+            onSelectChoice = { controller.selectAudioChoice(it) },
+            onDismiss = { ui.showAudioTrackSheet = false },
+        )
+        VideoSpeedRightDrawer(
+            visible = ui.showSpeedSheet,
+            speeds = controller.speeds,
+            selectedIndex = controller.speedIndex,
+            safePlayerInsets = safePlayerInsets,
+            onSelectSpeed = { idx, spd ->
+                controller.speedIndex = idx
+                controller.activeSetSpeed(spd)
+                ui.hudMessage = "倍速：${spd}x"
+                ui.showSpeedSheet = false
+            },
+            onDismiss = { ui.showSpeedSheet = false },
+        )
+        VideoEngineRightDrawer(
+            visible = ui.showEngineSheet && controller.ownsPlayer,
+            activeEngineKind = session.activeEngineKind,
+            routeSummary = routeSummary,
+            safePlayerInsets = safePlayerInsets,
+            onSelectEngine = { kind ->
+                ui.showEngineSheet = false
+                controller.switchVideoEngine(kind)
+            },
+            onDismiss = { ui.showEngineSheet = false },
+        )
     }
 
-    VideoQueueBottomSheet(
-        visible = ui.showQueueSheet,
-        request = request,
-        onSelectEpisode = { idx ->
-            ui.showQueueSheet = false
-            if (idx != request.queueIndex) controller.switchVideoEpisode(idx)
-        },
-        onDismiss = { ui.showQueueSheet = false },
-    )
-    VideoSubtitleSelectorBottomSheet(
-        visible = ui.showSubtitleSheet,
-        choices = subtitleChoices,
-        onSelectChoice = { controller.selectSubtitleChoice(it) },
-        onDismiss = { ui.showSubtitleSheet = false },
-    )
-    VideoAudioTrackSelectorBottomSheet(
-        visible = ui.showAudioTrackSheet,
-        choices = audioChoices,
-        onSelectChoice = { controller.selectAudioChoice(it) },
-        onDismiss = { ui.showAudioTrackSheet = false },
-    )
-    SpeedSelectorBottomSheet(
-        visible = ui.showSpeedSheet,
-        speeds = controller.speeds,
-        selectedIndex = controller.speedIndex,
-        onSelectSpeed = { idx, spd ->
-            controller.speedIndex = idx
-            controller.activeSetSpeed(spd)
-            ui.hudMessage = "倍速：${spd}x"
-            ui.showSpeedSheet = false
-        },
-        onDismiss = { ui.showSpeedSheet = false },
-    )
-    val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
-    EngineSelectorBottomSheet(
-        visible = ui.showEngineSheet && controller.ownsPlayer,
-        activeEngineKind = session.activeEngineKind,
-        routeSummary = routeSummary,
-        onSelectEngine = { kind ->
-            ui.showEngineSheet = false
-            controller.switchVideoEngine(kind)
-        },
-        onDismiss = { ui.showEngineSheet = false },
-    )
     CastOptionsBottomSheet(
         visible = ui.showCastSheet,
         controller = controller,
@@ -4123,11 +4147,40 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
     }
 }
 
+/** 根据当前画面比例模式返回对应的直观图标。 */
+private fun videoResizeModeIcon(resizeModeIndex: Int): ImageVector = when (resizeModeIndex) {
+    1 -> Icons.Rounded.OpenInFull
+    2 -> Icons.Rounded.FitScreen
+    else -> Icons.Rounded.AspectRatio
+}
+
+/** 切换下一画面填充模式（自适应 -> 铺满裁剪 -> 拉伸填充）。 */
+private fun cycleVideoResizeMode(controller: PlayerRuntimeController) {
+    val ui = controller.ui
+    val next = (ui.resizeModeIndex + 1) % VIDEO_RESIZE_MODES.size
+    ui.resizeModeIndex = next
+    controller.session.mpvEngineHolder?.setResizeMode(next)
+    val modeLabel = VIDEO_RESIZE_MODES[next].second
+    ui.hudMessage = when (next) {
+        1 -> "画面已铺满裁剪"
+        2 -> "画面已拉伸填充"
+        else -> "画面已恢复$modeLabel"
+    }
+    ui.bumpInteraction()
+}
+
 /** 视频主界面使用透明图标触控区域，标题不与次要功能争夺空间。 */
 @Composable
-private fun VideoIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+private fun VideoIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = Color.White,
+) {
     IconButton(onClick = onClick, modifier = modifier.size(44.dp), enabled = enabled) {
-        Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = label, tint = tint.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -4137,7 +4190,7 @@ private fun VideoMoreItem(label: String, icon: ImageVector, onClick: () -> Unit)
     DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, contentDescription = null) }, onClick = onClick)
 }
 
-/** 顶部展示小窗、系统投屏和更多；小窗能力不可用时保留禁用入口。 */
+/** 顶部横屏展示画面拉伸、小窗、投屏与更多；竖屏将辅助图标统一折叠进更多菜单以保证标题宽度。 */
 @Composable
 private fun VideoTopBarOverlay(
     controller: PlayerRuntimeController,
@@ -4152,6 +4205,19 @@ private fun VideoTopBarOverlay(
     val request = controller.request
     val ui = controller.ui
     val session = controller.session
+    val pipSupported = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    val triggerPip: () -> Unit = {
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val result = runCatching {
+                activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ui.videoAspectRatio).build())
+            }
+            if (result.getOrDefault(false).not()) ui.hudMessage = "当前窗口无法开启小窗播放"
+        }
+        ui.bumpInteraction()
+    }
+    val resizeModeLabel = VIDEO_RESIZE_MODES.getOrElse(ui.resizeModeIndex) { VIDEO_RESIZE_MODES[0] }.second
+    val speedLabel = controller.speeds.getOrNull(controller.speedIndex)?.let { "${it}x" } ?: "1.0x"
     Row(
         modifier = modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
@@ -4164,17 +4230,16 @@ private fun VideoTopBarOverlay(
         Text(request.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!isLoading) {
-            VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", {
-                if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val result = runCatching {
-                        activity.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ui.videoAspectRatio).build())
-                    }
-                    if (result.getOrDefault(false).not()) ui.hudMessage = "当前窗口无法开启小窗播放"
-                }
-                ui.bumpInteraction()
-            }, enabled = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
-            VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
+            if (isLandscape) {
+                VideoIconButton(
+                    icon = videoResizeModeIcon(ui.resizeModeIndex),
+                    label = "画面比例 · $resizeModeLabel",
+                    onClick = { cycleVideoResizeMode(controller) },
+                    tint = if (ui.resizeModeIndex == 0) Color.White else Color(0xFF4DD0E1),
+                )
+                VideoIconButton(Icons.Rounded.PictureInPictureAlt, "小窗播放", triggerPip, enabled = pipSupported)
+                VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
+            }
             Box {
                 VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
                     ui.bumpInteraction(); ui.showChapterMenu = false; ui.showTopMoreMenu = true
@@ -4196,10 +4261,23 @@ private fun VideoTopBarOverlay(
                         })
                     }
                 } else {
+                    if (!isLandscape) {
+                        VideoMoreItem("画面比例 · $resizeModeLabel", videoResizeModeIcon(ui.resizeModeIndex)) {
+                            ui.showTopMoreMenu = false; cycleVideoResizeMode(controller)
+                        }
+                        if (pipSupported) {
+                            VideoMoreItem("小窗播放", Icons.Rounded.PictureInPictureAlt) {
+                                ui.showTopMoreMenu = false; triggerPip()
+                            }
+                        }
+                        VideoMoreItem("投屏", Icons.Rounded.Cast) {
+                            ui.showTopMoreMenu = false; ui.showCastSheet = true; ui.bumpInteraction()
+                        }
+                    }
                     if (request.chapters.isNotEmpty()) {
                         VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) { ui.showChapterMenu = true; ui.bumpInteraction() }
                     }
-                    VideoMoreItem("音轨", Icons.Rounded.GraphicEq) { ui.showTopMoreMenu = false; ui.showAudioTrackSheet = true; ui.bumpInteraction() }
+                    VideoMoreItem("倍速 · $speedLabel", Icons.Rounded.Speed) { ui.showTopMoreMenu = false; ui.showSpeedSheet = true; ui.bumpInteraction() }
                     if (request.danmakuEnabled) {
                         VideoMoreItem(if (ui.danmakuVisible) "关闭弹幕" else "开启弹幕", Icons.Rounded.Comment) {
                             val enabled = !danmakuPrefs.enabled
@@ -4229,16 +4307,41 @@ private fun VideoTopBarOverlay(
     }
 }
 
-/** 分集队列中央显示上下集，独立视频保留前后十秒。 */
+/** 中央左右键统一采用上一项/下一项图标：优先定位章节，无章节时直接切换上一集/下一集（快进快退由左右双击承担）。 */
 @Composable
 private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, compactVideoHeight: Boolean, modifier: Modifier = Modifier) {
     val ui = controller.ui
-    val episodic = controller.request.queue.size > 1
+    val session = controller.session
+    val duration = session.durationMs
+    val pos = session.positionMs
+    val chapters = controller.request.chapters
+        .filter { it.startMs >= 0L && (duration <= 0L || it.startMs < duration) }
+        .sortedBy { it.startMs }
+    val currentChapterIdx = chapters.indexOfLast { it.startMs <= pos }
+    val prevChapter: PlaybackChapterDto? = when {
+        currentChapterIdx < 0 -> null
+        pos - chapters[currentChapterIdx].startMs > 3_000L -> chapters[currentChapterIdx]
+        currentChapterIdx > 0 -> chapters[currentChapterIdx - 1]
+        else -> null
+    }
+    val nextChapter: PlaybackChapterDto? = chapters.firstOrNull { it.startMs > pos + 1_000L }
+    val canGoPrev = prevChapter != null || controller.hasPrevVideoEpisode
+    val canGoNext = nextChapter != null || controller.hasNextVideoEpisode
+
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-        VideoTransportButton(if (episodic) Icons.Rounded.SkipPrevious else Icons.Rounded.Replay10,
-            if (episodic) "上一集" else "后退 10 秒", false, !episodic || controller.hasPrevVideoEpisode) {
-            if (episodic) controller.switchVideoEpisode(controller.request.queueIndex - 1)
-            else controller.activeSeekTo((controller.activeCurrentPositionMs() - 10_000L).coerceAtLeast(0L))
+        VideoTransportButton(
+            icon = Icons.Rounded.SkipPrevious,
+            label = if (prevChapter != null) "上一章节" else "上一集",
+            primary = false,
+            enabled = canGoPrev,
+        ) {
+            if (prevChapter != null) {
+                controller.activeSeekTo(prevChapter.startMs)
+                val name = prevChapter.title.ifBlank { formatDurationMs(prevChapter.startMs) }
+                ui.hudMessage = "上一章节 · $name"
+            } else if (controller.hasPrevVideoEpisode) {
+                controller.switchVideoEpisode(controller.request.queueIndex - 1)
+            }
             ui.bumpInteraction()
         }
         VideoTransportButton(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -4246,10 +4349,19 @@ private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, com
             if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
             ui.bumpInteraction()
         }
-        VideoTransportButton(if (episodic) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
-            if (episodic) "下一集" else "前进 10 秒", false, !episodic || controller.hasNextVideoEpisode) {
-            if (episodic) controller.switchVideoEpisode(controller.request.queueIndex + 1)
-            else controller.activeSeekTo((controller.activeCurrentPositionMs() + 10_000L).coerceAtMost(controller.session.durationMs))
+        VideoTransportButton(
+            icon = Icons.Rounded.SkipNext,
+            label = if (nextChapter != null) "下一章节" else "下一集",
+            primary = false,
+            enabled = canGoNext,
+        ) {
+            if (nextChapter != null) {
+                controller.activeSeekTo(nextChapter.startMs)
+                val name = nextChapter.title.ifBlank { formatDurationMs(nextChapter.startMs) }
+                ui.hudMessage = "下一章节 · $name"
+            } else if (controller.hasNextVideoEpisode) {
+                controller.switchVideoEpisode(controller.request.queueIndex + 1)
+            }
             ui.bumpInteraction()
         }
     }
@@ -4354,7 +4466,7 @@ private fun VideoTimelineRow(controller: PlayerRuntimeController, modifier: Modi
     }
 }
 
-/** 底部为方向与画面填充分设图标，锁定键由独立图层保留解锁能力。 */
+/** 右下角保留最高频三项：字幕、音轨、转向（多集含选集）；倍速移入更多，画面拉伸移至右上角。 */
 @Composable
 private fun VideoUtilityButtons(controller: PlayerRuntimeController) {
     val ui = controller.ui
@@ -4363,15 +4475,13 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (controller.request.queue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
-        VideoIconButton(Icons.Rounded.Speed, "倍速", { ui.showSpeedSheet = true; ui.bumpInteraction() })
+        VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ScreenRotation, "切换横竖屏", {
-            activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            ui.bumpInteraction()
-        })
-        VideoIconButton(Icons.Rounded.Fullscreen, if (ui.resizeModeIndex == 1) "适应屏幕" else "铺满屏幕", {
-            ui.resizeModeIndex = if (ui.resizeModeIndex == 1) 0 else 1
-            controller.session.mpvEngineHolder?.setResizeMode(ui.resizeModeIndex)
-            ui.hudMessage = if (ui.resizeModeIndex == 1) "画面已铺满，边缘可能裁剪" else "画面已适应"
+            activity?.requestedOrientation = if (landscape) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
             ui.bumpInteraction()
         })
     }
@@ -4457,187 +4567,364 @@ private fun VideoUpNextCardOverlay(
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+/** 视频播放器右侧小巧半透明滑出抽屉（横竖屏均紧凑贴边，不遮挡半屏画面）。 */
 @Composable
-private fun VideoQueueBottomSheet(
+private fun VideoRightSideDrawer(
     visible: Boolean,
-    request: MediaPlaybackRequest,
-    onSelectEpisode: (Int) -> Unit,
+    title: String,
+    safePlayerInsets: WindowInsets,
     onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!visible) return
-    val colors = LocalMoviePilotColors.current
-    NativeGlassSheet(onDismissRequest = onDismiss) {
-        Column(
+    val cfg = LocalConfiguration.current
+    val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val panelWidth = if (isLandscape) {
+        (cfg.screenWidthDp * 0.36f).dp.coerceIn(236.dp, 296.dp)
+    } else {
+        (cfg.screenWidthDp * 0.74f).dp.coerceIn(232.dp, 296.dp)
+    }
+    val maxPanelHeight = (cfg.screenHeightDp - 28).coerceAtLeast(180).dp
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.28f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            val list = request.queue.ifEmpty { listOf(request) }
-            Text(
-                text = "选集 (${list.size})",
-                color = colors.textPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInHorizontally(tween(220)) { it } + fadeIn(tween(160)),
+                exit = slideOutHorizontally(tween(170)) { it } + fadeOut(tween(120)),
             ) {
-                itemsIndexed(list) { idx, ep ->
-                    val current = idx == request.queueIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (current) colors.activeIndicator else colors.surfaceContainerLow)
-                            .clickable { onSelectEpisode(idx) }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xEB141822),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+                        .padding(end = 10.dp, top = 10.dp, bottom = 10.dp)
+                        .width(panelWidth)
+                        .heightIn(max = maxPanelHeight)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "E%02d".format(idx + 1),
-                            color = if (current) colors.accent else colors.textMuted,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = ep.title,
-                                color = colors.textPrimary,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = title,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            if (ep.subtitle.isNotBlank()) {
-                                Text(ep.subtitle, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1)
+                            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "关闭",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
-                        if (current) {
-                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                        }
+                        content()
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VideoSubtitleSelectorBottomSheet(
+private fun VideoQueueRightDrawer(
+    visible: Boolean,
+    request: MediaPlaybackRequest,
+    safePlayerInsets: WindowInsets,
+    onSelectEpisode: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val list = request.queue.ifEmpty { listOf(request) }
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "选集 (${list.size})",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(list) { idx, ep ->
+                val current = idx == request.queueIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (current) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                        .clickable { onSelectEpisode(idx) }
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "E%02d".format(idx + 1),
+                        color = if (current) Color(0xFF4DD0E1) else Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ep.title,
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (ep.subtitle.isNotBlank()) {
+                            Text(ep.subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (current) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoSubtitleRightDrawer(
     visible: Boolean,
     choices: List<ResolvedTrackChoice>,
+    safePlayerInsets: WindowInsets,
     onSelectChoice: (ResolvedTrackChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    if (!visible) return
-    val colors = LocalMoviePilotColors.current
-    NativeGlassSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "选择字幕轨道",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("选择字幕轨道", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            itemsIndexed(choices) { _, choice ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (choice.selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                        .clickable { onSelectChoice(choice) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = choice.label,
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (choice.isLoading) {
+                            Text("正在加载外挂字幕…", color = Color(0xFF4DD0E1), fontSize = 11.sp)
+                        } else if (choice.isFailed) {
+                            Text("加载失败 · 点击重试", color = Color(0xFFFF8A80), fontSize = 11.sp)
+                        }
+                    }
+                    if (choice.selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoAudioTrackRightDrawer(
+    visible: Boolean,
+    choices: List<ResolvedTrackChoice>,
+    safePlayerInsets: WindowInsets,
+    onSelectChoice: (ResolvedTrackChoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "选择音轨",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+    ) {
+        if (choices.isEmpty()) {
+            Text(
+                text = "当前流仅包含默认音轨",
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            )
+        } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(choices) { _, choice ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (choice.selected) colors.activeIndicator else colors.surfaceContainerLow)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (choice.selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
                             .clickable { onSelectChoice(choice) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f).padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = choice.label,
-                                color = colors.textPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (choice.isLoading) {
-                                Text(
-                                    text = "正在加载外挂字幕…",
-                                    color = colors.accent,
-                                    fontSize = 12.sp,
-                                )
-                            } else if (choice.isFailed) {
-                                Text(
-                                    text = "加载失败 · 点击重试",
-                                    color = Color(0xFFFF8A80),
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
+                        Text(
+                            text = choice.label,
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
                         if (choice.selected) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VideoAudioTrackSelectorBottomSheet(
+private fun VideoSpeedRightDrawer(
     visible: Boolean,
-    choices: List<ResolvedTrackChoice>,
-    onSelectChoice: (ResolvedTrackChoice) -> Unit,
+    speeds: List<Float>,
+    selectedIndex: Int,
+    safePlayerInsets: WindowInsets,
+    onSelectSpeed: (Int, Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    if (!visible) return
-    val colors = LocalMoviePilotColors.current
-    NativeGlassSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "选择播放倍速",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("选择音轨", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            if (choices.isEmpty()) {
-                Text("当前流仅包含默认音轨", color = colors.textSecondary, fontSize = 14.sp)
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemsIndexed(speeds) { idx, spd ->
+                val selected = idx == selectedIndex
+                val label = if (abs(spd - 1.0f) < 0.01f) "1.0x（正常原速）" else "${spd}x"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                        .clickable { onSelectSpeed(idx, spd) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    itemsIndexed(choices) { _, choice ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (choice.selected) colors.activeIndicator else colors.surfaceContainerLow)
-                                .clickable { onSelectChoice(choice) }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(choice.label, color = colors.textPrimary, fontSize = 15.sp, fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Normal)
-                            if (choice.selected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                    if (selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun VideoEngineRightDrawer(
+    visible: Boolean,
+    activeEngineKind: ResolvedAndroidEngine,
+    routeSummary: String?,
+    safePlayerInsets: WindowInsets,
+    onSelectEngine: (ResolvedAndroidEngine) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf(
+        Triple(ResolvedAndroidEngine.NATIVE, "Media3 原生", "系统硬解省电秒开，支持原生画中画"),
+        Triple(ResolvedAndroidEngine.ENHANCED, "MPV 全能", "libmpv 全格式，支持 ASS/PGS 特效字幕"),
+    )
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "切换播放内核",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+    ) {
+        if (routeSummary != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("播放方式", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
+                Text(routeSummary, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+        options.forEach { (kind, title, desc) ->
+            val selected = activeEngineKind == kind
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                    .clickable { onSelectEngine(kind) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(desc, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp)
+                }
+                if (selected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 }

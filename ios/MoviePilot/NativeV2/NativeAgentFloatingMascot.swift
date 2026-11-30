@@ -129,9 +129,10 @@ struct NativeRobotPalette {
 }
 
 /// 原生内置智能助手浮动机器人（全量对标 Web `CssRobotRenderer.vue`）：
-/// - 主题色自动派生立体外壳 + 清晰 2px 实线描边 + 顶部高光与底部暗部倒角；
-/// - 靠近屏幕左右边缘空闲 4.2 秒进入「贴边探头」形态：100% 清晰不透明，歪头 ±19° 露出半脸与单眼，内侧手臂 78° 扒住屏幕边缘；
-/// - 5.8s 上半身轻呼吸 + 7.6s 双眨眼 + 全部 16 个 Web 离散动作 + 拖拽晃动彩蛋（晃 3 次晕眩、晃 6 次散架重组、久拖困惑、轻挪点头）。
+/// - 外壳绘制继续复用 `NativeCssRobotView`（主题色自动派生 + 16 个 Web 动作 + 左右镜像贴边探头）；
+/// - 交互层采用纯 UIKit `UIView` + `UITapGestureRecognizer` + `UIPanGestureRecognizer` + `UIContextMenuInteraction`，
+///   位置移动、热区上报与命中测试均与真实 `UIView.frame` 同步，彻底杜绝 SwiftUI `.position` + `.contextMenu` + `DragGesture`
+///   在独立穿透 `UIWindow` 中拖拽后下一次触摸失灵的问题。
 @MainActor
 struct NativeAgentFloatingMascot: View {
   let onOpen: () -> Void
@@ -143,313 +144,686 @@ struct NativeAgentFloatingMascot: View {
   var dockVisible: Bool = true
   var onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)? = nil
 
-  @ObservedObject private var appearance = NativeAppearanceStore.shared
-  @AppStorage("nativeV2.mascot.x") private var normalizedX: Double = 0.96
-  @AppStorage("nativeV2.mascot.y") private var normalizedY: Double = 0.74
   @Environment(\.nativeVerticalBarEdge) private var verticalBarEdge
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+  var body: some View {
+    NativeMascotInteractiveRepresentable(
+      onOpen: onOpen,
+      onHide: onHide,
+      onSelectPet: onSelectPet,
+      onContextMenuVisibilityChange: onContextMenuVisibilityChange,
+      thinking: thinking,
+      motionActive: motionActive,
+      dockVisible: dockVisible,
+      verticalBarEdge: verticalBarEdge,
+      isCompactVerticalClass: verticalSizeClass == .compact,
+      onInteractiveFrameChange: onInteractiveFrameChange
+    )
+    .ignoresSafeArea()
+  }
+}
+
+/// 驱动纯绘制层 `NativeCssRobotView` 的轻量状态模型（仅视觉，不参与任何触摸命中）。
+@MainActor
+private final class NativeMascotCanvasState: ObservableObject {
+  @Published var isDocked: Bool = false
+  @Published var dockOnLeft: Bool = false
+  @Published var isDragging: Bool = false
+  @Published var isThinking: Bool = false
+  @Published var motionActive: Bool = true
+  @Published var activeAction: NativeAgentPetAction? = nil
+  @Published var actionStartedAt: Date = .now
+}
+
+/// 纯绘制层机器人视图：挂载在 UIKit 交互容器内，关闭自身触摸接收，避免与外层 UIKit 手势冲突。
+@MainActor
+private struct NativeMascotCanvasContent: View {
+  @ObservedObject var state: NativeMascotCanvasState
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  @GestureState private var gestureDragTranslation: CGSize = .zero
-  @State private var isDragging: Bool = false
-  @State private var isPressed: Bool = false
-  @State private var isIdleDocked: Bool = false
-  @State private var idleRevision: Int = 0
-
-  @State private var activeAction: NativeAgentPetAction? = nil
-  @State private var actionStartedAt: Date = .now
-  @State private var lastRandomAction: NativeAgentPetAction? = nil
-  @State private var actionClearTask: Task<Void, Never>?
-
-  // 摇晃手势状态（对齐 useAgentPetInteractions.ts）
-  @State private var dragStartedAt: Date = .now
-  @State private var shakePivotX: CGFloat = 0
-  @State private var shakeDirection: Int = 0
-  @State private var shakeTurns: Int = 0
-  @State private var lastShakeTurnAt: Date = .distantPast
 
   private let mascotWidth: CGFloat = 58
   private let mascotHeight: CGFloat = 70
 
   var body: some View {
-    GeometryReader { proxy in
-      let isCompactHeight =
-        verticalSizeClass == .compact
-        || (proxy.size.width > proxy.size.height && proxy.size.height < 500)
-      let leadingClearance: CGFloat = verticalBarEdge == .leading ? 76 : 6
-      let trailingClearance: CGFloat = verticalBarEdge == .trailing ? 76 : 6
-      let topClearance: CGFloat =
-        NativeDeviceLayout.isIPad ? 72 : (isCompactHeight ? 12 : 52)
-      let bottomClearance: CGFloat =
-        (NativeDeviceLayout.isIPad || verticalBarEdge.isActive)
-        ? 28
-        : (dockVisible ? (isCompactHeight ? 58 : 94) : 28)
+    let palette = NativeRobotPalette.derived(from: appearance.accentColor)
+    TimelineView(
+      .animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !state.motionActive)
+    ) { timeline in
+      let now = timeline.date
+      let t = now.timeIntervalSinceReferenceDate
+      let actionProgress: Double = {
+        guard let act = state.activeAction else { return 0 }
+        let elapsed = now.timeIntervalSince(state.actionStartedAt)
+        return min(max(elapsed / max(act.durationSeconds, 0.1), 0), 1)
+      }()
 
-      let safeLeft = leadingClearance + mascotWidth / 2
-      let safeRight = max(
-        proxy.size.width - trailingClearance - mascotWidth / 2,
-        safeLeft + 1)
-      let safeTop = topClearance + mascotHeight / 2
-      let safeBottom = max(
-        proxy.size.height - bottomClearance - mascotHeight / 2, safeTop + 1)
-      let usableWidth = max(safeRight - safeLeft, 1)
-      let usableHeight = max(safeBottom - safeTop, 1)
-
-      let baseX = safeLeft + usableWidth * min(max(CGFloat(normalizedX), 0), 1)
-      let baseY = safeTop + usableHeight * min(max(CGFloat(normalizedY), 0), 1)
-      let activeX = min(max(baseX + gestureDragTranslation.width, safeLeft), safeRight)
-      let activeY = min(max(baseY + gestureDragTranslation.height, safeTop), safeBottom)
-
-      let distToLeft = activeX - leadingClearance - mascotWidth / 2
-      let distToRight = (proxy.size.width - trailingClearance) - (activeX + mascotWidth / 2)
-      let nearLeft = distToLeft <= 88
-      let nearRight = distToRight <= 88
-      let canEdgeDock = nearLeft || nearRight
-      let dockLeft = distToLeft < distToRight
-
-      // Web `.is-docked` 贴边探头坐标：左右镜像对称，露出半脸与扒边小手紧贴屏幕边缘
-      let effectiveDocked = isIdleDocked && !isDragging && !thinking && canEdgeDock
-      let dockedX: CGFloat =
-        dockLeft
-        ? (leadingClearance - mascotWidth * 0.14)
-        : (proxy.size.width - trailingClearance + mascotWidth * 0.14)
-      let currentX = effectiveDocked ? dockedX : activeX
-      let currentY = activeY
-      let globalOrigin = proxy.frame(in: .global).origin
-      let hitRect = CGRect(
-        x: globalOrigin.x + currentX - mascotWidth * 0.5,
-        y: globalOrigin.y + currentY - mascotHeight * 0.5,
-        width: mascotWidth,
-        height: mascotHeight
+      NativeCssRobotView(
+        palette: palette,
+        time: t,
+        isDocked: state.isDocked,
+        dockOnLeft: state.dockOnLeft,
+        isDragging: state.isDragging,
+        isPressed: false,
+        isThinking: state.isThinking,
+        action: state.isDocked ? nil : state.activeAction,
+        actionProgress: actionProgress,
+        reduceMotion: reduceMotion || !state.motionActive
       )
+      .frame(width: mascotWidth, height: mascotHeight)
+    }
+    .shadow(
+      color: palette.shadow.opacity(state.isDocked ? 0.55 : 0.95),
+      radius: state.isDocked ? 4 : 7,
+      y: state.isDocked ? 2 : 5
+    )
+    .scaleEffect(state.isDragging ? 1.06 : 1.0)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: state.isDragging)
+    .frame(width: mascotWidth, height: mascotHeight)
+    .allowsHitTesting(false)
+  }
+}
 
-      let palette = NativeRobotPalette.derived(from: appearance.accentColor)
+/// 将纯 UIKit 交互宿主桥接到 SwiftUI 浮层窗口树。
+@MainActor
+private struct NativeMascotInteractiveRepresentable: UIViewRepresentable {
+  let onOpen: () -> Void
+  let onHide: () -> Void
+  let onSelectPet: (() -> Void)?
+  let onContextMenuVisibilityChange: ((Bool) -> Void)?
+  let thinking: Bool
+  let motionActive: Bool
+  let dockVisible: Bool
+  let verticalBarEdge: NativeDeviceLayout.VerticalBarEdge
+  let isCompactVerticalClass: Bool
+  let onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)?
 
-      ZStack {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !motionActive))
-        { timeline in
-          let now = timeline.date
-          let t = now.timeIntervalSinceReferenceDate
-          let actionProgress: Double = {
-            guard let act = activeAction else { return 0 }
-            let elapsed = now.timeIntervalSince(actionStartedAt)
-            return min(max(elapsed / max(act.durationSeconds, 0.1), 0), 1)
-          }()
+  func makeUIView(context: Context) -> NativeMascotInteractiveHostView {
+    let view = NativeMascotInteractiveHostView()
+    applyProps(to: view)
+    return view
+  }
 
-          NativeCssRobotView(
-            palette: palette,
-            time: t,
-            isDocked: effectiveDocked,
-            dockOnLeft: dockLeft,
-            isDragging: isDragging,
-            isPressed: isPressed,
-            isThinking: thinking,
-            action: effectiveDocked ? nil : activeAction,
-            actionProgress: actionProgress,
-            reduceMotion: reduceMotion || !motionActive
-          )
-          .frame(width: mascotWidth, height: mascotHeight)
-        }
-        .shadow(
-          color: palette.shadow.opacity(effectiveDocked ? 0.55 : 0.95),
-          radius: effectiveDocked ? 4 : 7,
-          y: effectiveDocked ? 2 : 5
-        )
-        .scaleEffect(isDragging ? 1.06 : (isPressed ? 0.95 : 1.0))
-        .animation(
-          reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.78),
-          value: effectiveDocked
-        )
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isDragging)
-        .contentShape(Rectangle().inset(by: -18))
-        .onTapGesture {
-          onContextMenuVisibilityChange?(false)
-          if effectiveDocked {
-            isIdleDocked = false
-            idleRevision += 1
-            playAction(.wake)
-          }
-          onOpen()
-        }
-        .contextMenu {
-          Button {
-            onOpen()
-          } label: {
-            Label("打开智能助手", systemImage: "text.bubble")
-          }
-          .onAppear { onContextMenuVisibilityChange?(true) }
-          .onDisappear { onContextMenuVisibilityChange?(false) }
-          if let onSelectPet {
-            Button {
-              onSelectPet()
-            } label: {
-              Label("更换助手形象", systemImage: "sparkles")
-            }
-          }
-          Button {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-              normalizedX = 0.96
-              normalizedY = 0.74
-              isIdleDocked = false
-              idleRevision += 1
-            }
-            playAction(.happyJump)
-          } label: {
-            Label("重置默认位置", systemImage: "arrow.uturn.backward")
-          }
-          Button(role: .destructive) {
-            onHide()
-          } label: {
-            Label("隐藏浮动助手", systemImage: "eye.slash")
-          }
-        }
-        .gesture(
-          DragGesture(minimumDistance: 10, coordinateSpace: .named("native-mascot-space"))
-            .updating($gestureDragTranslation) { value, state, transaction in
-              transaction.animation = nil
-              state = value.translation
-            }
-            .onChanged { value in
-              let now = Date()
-              if !isDragging {
-                onContextMenuVisibilityChange?(false)
-                dragStartedAt = now
-                shakePivotX = value.location.x
-                shakeDirection = 0
-                shakeTurns = 0
-                lastShakeTurnAt = .distantPast
-              } else {
-                let delta = value.location.x - shakePivotX
-                if abs(delta) >= 18 {
-                  let dir = delta > 0 ? 1 : -1
-                  if now.timeIntervalSince(lastShakeTurnAt) > 0.55 {
-                    shakeTurns = 0
-                  }
-                  if shakeDirection != 0 && dir != shakeDirection {
-                    shakeTurns += 1
-                  }
-                  shakeDirection = dir
-                  shakePivotX = value.location.x
-                  lastShakeTurnAt = now
-                }
-              }
-              var t = Transaction()
-              t.disablesAnimations = true
-              withTransaction(t) {
-                isIdleDocked = false
-                isDragging = true
-                activeAction = nil
-              }
-            }
-            .onEnded { value in
-              let travel = hypot(value.translation.width, value.translation.height)
-              let endX = min(max(baseX + value.translation.width, safeLeft), safeRight)
-              let endY = min(max(baseY + value.translation.height, safeTop), safeBottom)
-              let now = Date()
-              let recentTurns = now.timeIntervalSince(lastShakeTurnAt) <= 0.55 ? shakeTurns : 0
-              let elapsed = now.timeIntervalSince(dragStartedAt)
-              var t = Transaction()
-              t.disablesAnimations = true
-              withTransaction(t) {
-                if travel >= 10 {
-                  normalizedX = Double((endX - safeLeft) / usableWidth)
-                  normalizedY = Double((endY - safeTop) / usableHeight)
-                }
-                isDragging = false
-              }
-              idleRevision += 1
-              if travel < 10 {
-                if effectiveDocked {
-                  isIdleDocked = false
-                  playAction(.wake)
-                }
-                onOpen()
-                return
-              }
-              let reaction: NativeAgentPetAction =
-                recentTurns >= 6
-                ? .disassemble
-                : (recentTurns >= 3 ? .faint : (elapsed > 4.0 ? .confused : .nod))
-              playAction(reaction)
-            }
-        )
-        .position(x: currentX, y: currentY)
-        .transaction { transaction in
-          if isDragging { transaction.animation = nil }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("浮动智能助手")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("native-agent-floating-mascot")
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .coordinateSpace(name: "native-mascot-space")
-      .onAppear {
-        onInteractiveFrameChange?(hitRect, isDragging)
-      }
-      .onChange(
-        of:
-          "\(Int(hitRect.minX))|\(Int(hitRect.minY))|\(Int(hitRect.width))|\(Int(hitRect.height))|\(isDragging)|\(effectiveDocked)|\(motionActive)"
-      ) { _ in
-        onInteractiveFrameChange?(hitRect, isDragging)
-      }
-      .onChange(of: gestureDragTranslation) { translation in
-        // 系统边缘返回/弹窗打断拖拽时 DragGesture 不会触发 onEnded，但 @GestureState 会自动归零
-        if translation == .zero && isDragging {
-          isDragging = false
-          idleRevision += 1
-          onInteractiveFrameChange?(hitRect, false)
-        }
-      }
+  func updateUIView(_ uiView: NativeMascotInteractiveHostView, context: Context) {
+    applyProps(to: uiView)
+  }
+
+  static func dismantleUIView(_ uiView: NativeMascotInteractiveHostView, coordinator: ()) {
+    uiView.tearDown()
+  }
+
+  private func applyProps(to view: NativeMascotInteractiveHostView) {
+    view.updateConfiguration(
+      onOpen: onOpen,
+      onHide: onHide,
+      onSelectPet: onSelectPet,
+      onContextMenuVisibilityChange: onContextMenuVisibilityChange,
+      thinking: thinking,
+      motionActive: motionActive,
+      dockVisible: dockVisible,
+      verticalBarEdge: verticalBarEdge,
+      isCompactVerticalClass: isCompactVerticalClass,
+      onInteractiveFrameChange: onInteractiveFrameChange
+    )
+  }
+}
+
+/// 扩展自身命中边界 ±18pt 的实体交互盒，与 `NativeAgentPetPassthroughWindow` 热区严格一致，无死区。
+@MainActor
+private final class NativeMascotHitBoxView: UIView {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    bounds.insetBy(dx: -18, dy: -18).contains(point)
+  }
+}
+
+/// 纯 UIKit 浮动助手交互宿主：直接管理 `mascotBox.center`、点击/拖动手势、长按菜单、贴边休眠与随机待机动作。
+@MainActor
+private final class NativeMascotInteractiveHostView: UIView, UIContextMenuInteractionDelegate {
+  private static let normalizedXKey = "nativeV2.mascot.x"
+  private static let normalizedYKey = "nativeV2.mascot.y"
+  private let mascotWidth: CGFloat = 58
+  private let mascotHeight: CGFloat = 70
+
+  private let canvasState = NativeMascotCanvasState()
+  private let mascotBox = NativeMascotHitBoxView()
+  private let canvasHost: UIHostingController<NativeMascotCanvasContent>
+
+  private var onOpen: (() -> Void)?
+  private var onHide: (() -> Void)?
+  private var onSelectPet: (() -> Void)?
+  private var onContextMenuVisibilityChange: ((Bool) -> Void)?
+  private var onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)?
+
+  private var thinking: Bool = false
+  private var motionActive: Bool = true
+  private var dockVisible: Bool = true
+  private var verticalBarEdge: NativeDeviceLayout.VerticalBarEdge = .none
+  private var isCompactVerticalClass: Bool = false
+
+  private var isDragging: Bool = false
+  private var isIdleDocked: Bool = false
+  private var lastLayoutSize: CGSize = .zero
+  private var lastReportedRect: CGRect = .zero
+  private var lastReportedDragging: Bool = false
+
+  // 拖拽与摇晃状态
+  private var dragStartCenter: CGPoint = .zero
+  private var dragStartedAt: Date = .now
+  private var shakePivotX: CGFloat = 0
+  private var shakeDirection: Int = 0
+  private var shakeTurns: Int = 0
+  private var lastShakeTurnAt: Date = .distantPast
+
+  // 定时器任务
+  private var idleDockTask: Task<Void, Never>?
+  private var randomIdleTask: Task<Void, Never>?
+  private var actionClearTask: Task<Void, Never>?
+  private var lastRandomAction: NativeAgentPetAction? = nil
+
+  private var normalizedX: Double {
+    get {
+      if UserDefaults.standard.object(forKey: Self.normalizedXKey) == nil { return 0.96 }
+      return UserDefaults.standard.double(forKey: Self.normalizedXKey)
     }
-    .ignoresSafeArea()
-    .onChange(of: motionActive) { active in
-      if !active && isDragging {
-        isDragging = false
-      }
-    }
-    .task(id: "\(idleRevision)|\(motionActive)|\(thinking)") {
-      isIdleDocked = false
-      guard motionActive, !thinking else { return }
-      try? await Task.sleep(for: .seconds(4.2))
-      guard !Task.isCancelled, !isDragging, !thinking else { return }
-      isIdleDocked = true
-    }
-    .task(id: "\(motionActive)|\(reduceMotion)") {
-      guard motionActive, !reduceMotion else { return }
-      while !Task.isCancelled {
-        let waitSec = Double.random(in: 12.0...24.0)
-        try? await Task.sleep(for: .seconds(waitSec))
-        guard !Task.isCancelled else { break }
-        guard !isDragging, !isIdleDocked, !thinking, activeAction == nil else { continue }
-        let next = NativeAgentPetAction.pickRandomIdle(last: lastRandomAction)
-        lastRandomAction = next
-        playAction(next)
-      }
-    }
-    .onChange(of: thinking) { isThinkingNow in
-      if isThinkingNow {
-        isIdleDocked = false
-        playAction(.scan)
-      }
-    }
-    .onDisappear {
-      actionClearTask?.cancel()
-      actionClearTask = nil
+    set {
+      UserDefaults.standard.set(min(max(newValue, 0), 1), forKey: Self.normalizedXKey)
     }
   }
 
-  /// 播放指定动作并重置动画进度。
+  private var normalizedY: Double {
+    get {
+      if UserDefaults.standard.object(forKey: Self.normalizedYKey) == nil { return 0.74 }
+      return UserDefaults.standard.double(forKey: Self.normalizedYKey)
+    }
+    set {
+      UserDefaults.standard.set(min(max(newValue, 0), 1), forKey: Self.normalizedYKey)
+    }
+  }
+
+  override init(frame: CGRect) {
+    self.canvasHost = UIHostingController(rootView: NativeMascotCanvasContent(state: canvasState))
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+
+    mascotBox.frame = CGRect(x: 0, y: 0, width: mascotWidth, height: mascotHeight)
+    mascotBox.backgroundColor = .clear
+    mascotBox.isOpaque = false
+    mascotBox.clipsToBounds = false
+    mascotBox.isAccessibilityElement = true
+    mascotBox.accessibilityLabel = "浮动智能助手"
+    mascotBox.accessibilityTraits = .button
+    mascotBox.accessibilityIdentifier = "native-agent-floating-mascot"
+    addSubview(mascotBox)
+
+    canvasHost.view.frame = mascotBox.bounds
+    canvasHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    canvasHost.view.backgroundColor = .clear
+    canvasHost.view.isOpaque = false
+    canvasHost.view.isUserInteractionEnabled = false
+    if #available(iOS 16.4, *) {
+      canvasHost.safeAreaRegions = []
+    }
+    mascotBox.addSubview(canvasHost.view)
+
+    let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+    let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+    pan.maximumNumberOfTouches = 1
+    tap.require(toFail: pan)
+    mascotBox.addGestureRecognizer(tap)
+    mascotBox.addGestureRecognizer(pan)
+    mascotBox.addInteraction(UIContextMenuInteraction(delegate: self))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil {
+      lastReportedRect = .zero
+      repositionAndReport(animated: false, forceReport: true)
+      scheduleIdleDock()
+      startRandomIdleLoopIfNeeded()
+    } else {
+      tearDown()
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard bounds.width > 1, bounds.height > 1 else { return }
+    if bounds.size != lastLayoutSize {
+      lastLayoutSize = bounds.size
+      if !isDragging {
+        repositionAndReport(animated: false, forceReport: true)
+      }
+    }
+  }
+
+  /// 仅在实体 `mascotBox`（含 ±18pt 扩展热区及动画中表现层）内捕获触摸，其余全屏区域穿透到底层主窗口。
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
+    let ptInBox = convert(point, to: mascotBox)
+    if mascotBox.point(inside: ptInBox, with: event) {
+      return mascotBox
+    }
+    if let presentationFrame = mascotBox.layer.presentation()?.frame,
+      presentationFrame.insetBy(dx: -18, dy: -18).contains(point)
+    {
+      return mascotBox
+    }
+    return nil
+  }
+
+  func updateConfiguration(
+    onOpen: @escaping () -> Void,
+    onHide: @escaping () -> Void,
+    onSelectPet: (() -> Void)?,
+    onContextMenuVisibilityChange: ((Bool) -> Void)?,
+    thinking: Bool,
+    motionActive: Bool,
+    dockVisible: Bool,
+    verticalBarEdge: NativeDeviceLayout.VerticalBarEdge,
+    isCompactVerticalClass: Bool,
+    onInteractiveFrameChange: ((_ hitRect: CGRect, _ isDragging: Bool) -> Void)?
+  ) {
+    self.onOpen = onOpen
+    self.onHide = onHide
+    self.onSelectPet = onSelectPet
+    self.onContextMenuVisibilityChange = onContextMenuVisibilityChange
+    self.onInteractiveFrameChange = onInteractiveFrameChange
+
+    let thinkingChanged = self.thinking != thinking
+    let motionChanged = self.motionActive != motionActive
+    let layoutChanged =
+      self.dockVisible != dockVisible || self.verticalBarEdge != verticalBarEdge
+      || self.isCompactVerticalClass != isCompactVerticalClass
+
+    self.thinking = thinking
+    self.motionActive = motionActive
+    self.dockVisible = dockVisible
+    self.verticalBarEdge = verticalBarEdge
+    self.isCompactVerticalClass = isCompactVerticalClass
+
+    if canvasState.isThinking != thinking {
+      canvasState.isThinking = thinking
+    }
+    if canvasState.motionActive != motionActive {
+      canvasState.motionActive = motionActive
+    }
+
+    if thinkingChanged && thinking {
+      isIdleDocked = false
+      idleDockTask?.cancel()
+      playAction(.scan)
+      repositionAndReport(animated: true)
+    } else if thinkingChanged && !thinking {
+      scheduleIdleDock()
+    }
+
+    if motionChanged {
+      if motionActive {
+        scheduleIdleDock()
+        startRandomIdleLoopIfNeeded()
+      } else {
+        idleDockTask?.cancel()
+        randomIdleTask?.cancel()
+        randomIdleTask = nil
+        if isDragging {
+          isDragging = false
+          if canvasState.isDragging {
+            canvasState.isDragging = false
+          }
+          repositionAndReport(animated: false, forceReport: true)
+        }
+      }
+    }
+
+    if layoutChanged && !isDragging {
+      repositionAndReport(animated: false)
+    } else if bounds.width > 1, bounds.height > 1, !isDragging {
+      reportHitRect(center: mascotBox.center, dragging: false)
+    }
+  }
+
+  func tearDown() {
+    idleDockTask?.cancel()
+    idleDockTask = nil
+    randomIdleTask?.cancel()
+    randomIdleTask = nil
+    actionClearTask?.cancel()
+    actionClearTask = nil
+  }
+
+  // MARK: - 坐标计算与热区同步
+
+  private struct LayoutMetrics {
+    let leadingClearance: CGFloat
+    let trailingClearance: CGFloat
+    let safeLeft: CGFloat
+    let safeRight: CGFloat
+    let safeTop: CGFloat
+    let safeBottom: CGFloat
+    let usableWidth: CGFloat
+    let usableHeight: CGFloat
+  }
+
+  private func computeMetrics() -> LayoutMetrics {
+    let w = max(bounds.width, 1)
+    let h = max(bounds.height, 1)
+    let isCompactHeight = isCompactVerticalClass || (w > h && h < 500)
+    let leadingClearance: CGFloat = verticalBarEdge == .leading ? 76 : 6
+    let trailingClearance: CGFloat = verticalBarEdge == .trailing ? 76 : 6
+    let topClearance: CGFloat = NativeDeviceLayout.isIPad ? 72 : (isCompactHeight ? 12 : 52)
+    let bottomClearance: CGFloat =
+      (NativeDeviceLayout.isIPad || verticalBarEdge.isActive)
+      ? 28
+      : (dockVisible ? (isCompactHeight ? 58 : 94) : 28)
+
+    let safeLeft = leadingClearance + mascotWidth * 0.5
+    let safeRight = max(w - trailingClearance - mascotWidth * 0.5, safeLeft + 1)
+    let safeTop = topClearance + mascotHeight * 0.5
+    let safeBottom = max(h - bottomClearance - mascotHeight * 0.5, safeTop + 1)
+    return LayoutMetrics(
+      leadingClearance: leadingClearance,
+      trailingClearance: trailingClearance,
+      safeLeft: safeLeft,
+      safeRight: safeRight,
+      safeTop: safeTop,
+      safeBottom: safeBottom,
+      usableWidth: max(safeRight - safeLeft, 1),
+      usableHeight: max(safeBottom - safeTop, 1)
+    )
+  }
+
+  private func baseCenter(using m: LayoutMetrics) -> CGPoint {
+    let x = m.safeLeft + m.usableWidth * min(max(CGFloat(normalizedX), 0), 1)
+    let y = m.safeTop + m.usableHeight * min(max(CGFloat(normalizedY), 0), 1)
+    return CGPoint(x: x, y: y)
+  }
+
+  private func edgeState(for center: CGPoint, metrics m: LayoutMetrics) -> (
+    canDock: Bool, dockLeft: Bool, dockedX: CGFloat
+  ) {
+    let distToLeft = center.x - m.leadingClearance - mascotWidth * 0.5
+    let distToRight = (bounds.width - m.trailingClearance) - (center.x + mascotWidth * 0.5)
+    let canDock = distToLeft <= 88 || distToRight <= 88
+    let dockLeft = distToLeft < distToRight
+    // 左右严格镜像对称：贴边时露出的小手刚好贴住屏幕边缘
+    let dockedX: CGFloat =
+      dockLeft
+      ? (m.leadingClearance - mascotWidth * 0.14)
+      : (bounds.width - m.trailingClearance + mascotWidth * 0.14)
+    return (canDock, dockLeft, dockedX)
+  }
+
+  private func repositionAndReport(animated: Bool, forceReport: Bool = false) {
+    guard bounds.width > 1, bounds.height > 1 else { return }
+    let m = computeMetrics()
+    let base = baseCenter(using: m)
+    let edge = edgeState(for: base, metrics: m)
+    let effectiveDocked = isIdleDocked && !isDragging && !thinking && edge.canDock
+    let targetCenter = CGPoint(x: effectiveDocked ? edge.dockedX : base.x, y: base.y)
+
+    if canvasState.isDocked != effectiveDocked {
+      canvasState.isDocked = effectiveDocked
+    }
+    if canvasState.dockOnLeft != edge.dockLeft {
+      canvasState.dockOnLeft = edge.dockLeft
+    }
+    if canvasState.isDragging != isDragging {
+      canvasState.isDragging = isDragging
+    }
+
+    mascotBox.layer.removeAllAnimations()
+    if animated && !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(
+        withDuration: 0.36,
+        delay: 0,
+        usingSpringWithDamping: 0.78,
+        initialSpringVelocity: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState]
+      ) {
+        self.mascotBox.center = targetCenter
+      }
+    } else {
+      mascotBox.center = targetCenter
+    }
+    reportHitRect(center: targetCenter, dragging: isDragging, force: forceReport)
+  }
+
+  private func reportHitRect(center: CGPoint, dragging: Bool, force: Bool = false) {
+    let localRect = CGRect(
+      x: center.x - mascotWidth * 0.5,
+      y: center.y - mascotHeight * 0.5,
+      width: mascotWidth,
+      height: mascotHeight
+    )
+    let windowRect = window.map { convert(localRect, to: $0) } ?? localRect
+    let changed =
+      force || dragging != lastReportedDragging
+      || abs(windowRect.minX - lastReportedRect.minX) > 0.5
+      || abs(windowRect.minY - lastReportedRect.minY) > 0.5
+      || abs(windowRect.width - lastReportedRect.width) > 0.5
+      || abs(windowRect.height - lastReportedRect.height) > 0.5
+    guard changed else { return }
+    lastReportedRect = windowRect
+    lastReportedDragging = dragging
+    onInteractiveFrameChange?(windowRect, dragging)
+  }
+
+  // MARK: - 点击 / 拖动 / 长按菜单
+
+  @objc private func handleTap() {
+    onContextMenuVisibilityChange?(false)
+    if isIdleDocked {
+      isIdleDocked = false
+      playAction(.wake)
+      repositionAndReport(animated: true)
+    }
+    scheduleIdleDock()
+    onOpen?()
+  }
+
+  @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+    guard bounds.width > 1, bounds.height > 1 else { return }
+    let m = computeMetrics()
+    let translation = gesture.translation(in: self)
+
+    switch gesture.state {
+    case .began:
+      onContextMenuVisibilityChange?(false)
+      idleDockTask?.cancel()
+      let currentVisualCenter = mascotBox.layer.presentation()?.position ?? mascotBox.center
+      mascotBox.layer.removeAllAnimations()
+      let clampedStart = CGPoint(
+        x: min(max(currentVisualCenter.x, m.safeLeft), m.safeRight),
+        y: min(max(currentVisualCenter.y, m.safeTop), m.safeBottom)
+      )
+      mascotBox.center = clampedStart
+      dragStartCenter = clampedStart
+      dragStartedAt = Date()
+      shakePivotX = clampedStart.x
+      shakeDirection = 0
+      shakeTurns = 0
+      lastShakeTurnAt = .distantPast
+
+      isIdleDocked = false
+      isDragging = true
+      canvasState.isDocked = false
+      canvasState.isDragging = true
+      canvasState.activeAction = nil
+      reportHitRect(center: clampedStart, dragging: true)
+
+    case .changed:
+      let nextX = min(max(dragStartCenter.x + translation.x, m.safeLeft), m.safeRight)
+      let nextY = min(max(dragStartCenter.y + translation.y, m.safeTop), m.safeBottom)
+      let nextCenter = CGPoint(x: nextX, y: nextY)
+      mascotBox.center = nextCenter
+
+      let now = Date()
+      let delta = nextX - shakePivotX
+      if abs(delta) >= 18 {
+        let dir = delta > 0 ? 1 : -1
+        if now.timeIntervalSince(lastShakeTurnAt) > 0.55 {
+          shakeTurns = 0
+        }
+        if shakeDirection != 0 && dir != shakeDirection {
+          shakeTurns += 1
+        }
+        shakeDirection = dir
+        shakePivotX = nextX
+        lastShakeTurnAt = now
+      }
+      reportHitRect(center: nextCenter, dragging: true)
+
+    case .ended:
+      let travel = hypot(translation.x, translation.y)
+      let endX = min(max(dragStartCenter.x + translation.x, m.safeLeft), m.safeRight)
+      let endY = min(max(dragStartCenter.y + translation.y, m.safeTop), m.safeBottom)
+      let endCenter = CGPoint(x: endX, y: endY)
+      mascotBox.center = endCenter
+
+      isDragging = false
+      canvasState.isDragging = false
+
+      if travel >= 8 {
+        normalizedX = Double((endX - m.safeLeft) / m.usableWidth)
+        normalizedY = Double((endY - m.safeTop) / m.usableHeight)
+      }
+      reportHitRect(center: endCenter, dragging: false)
+      scheduleIdleDock()
+
+      if travel < 8 {
+        playAction(.wake)
+        onOpen?()
+        return
+      }
+      let now = Date()
+      let recentTurns = now.timeIntervalSince(lastShakeTurnAt) <= 0.55 ? shakeTurns : 0
+      let elapsed = now.timeIntervalSince(dragStartedAt)
+      let reaction: NativeAgentPetAction =
+        recentTurns >= 6
+        ? .disassemble
+        : (recentTurns >= 3 ? .faint : (elapsed > 4.0 ? .confused : .nod))
+      playAction(reaction)
+
+    case .cancelled, .failed:
+      isDragging = false
+      canvasState.isDragging = false
+      repositionAndReport(animated: false)
+      scheduleIdleDock()
+
+    default:
+      break
+    }
+  }
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    configurationForMenuAtLocation location: CGPoint
+  ) -> UIContextMenuConfiguration? {
+    UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+      guard let self else { return UIMenu() }
+      var actions: [UIAction] = [
+        UIAction(title: "打开智能助手", image: UIImage(systemName: "text.bubble")) { [weak self] _ in
+          self?.onOpen?()
+        }
+      ]
+      if let onSelectPet = self.onSelectPet {
+        actions.append(
+          UIAction(title: "更换助手形象", image: UIImage(systemName: "sparkles")) { _ in
+            onSelectPet()
+          }
+        )
+      }
+      actions.append(
+        UIAction(title: "重置默认位置", image: UIImage(systemName: "arrow.uturn.backward")) {
+          [weak self] _ in
+          guard let self else { return }
+          self.normalizedX = 0.96
+          self.normalizedY = 0.74
+          self.isIdleDocked = false
+          self.repositionAndReport(animated: true)
+          self.scheduleIdleDock()
+          self.playAction(.happyJump)
+        }
+      )
+      actions.append(
+        UIAction(
+          title: "隐藏浮动助手", image: UIImage(systemName: "eye.slash"), attributes: .destructive
+        ) { [weak self] _ in
+          self?.onHide?()
+        }
+      )
+      return UIMenu(title: "", children: actions)
+    }
+  }
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    willDisplayMenuFor configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    onContextMenuVisibilityChange?(true)
+  }
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    willEndFor configuration: UIContextMenuConfiguration,
+    animator: (any UIContextMenuInteractionAnimating)?
+  ) {
+    onContextMenuVisibilityChange?(false)
+  }
+
+  // MARK: - 定时贴边与随机待机动作
+
+  private func scheduleIdleDock() {
+    idleDockTask?.cancel()
+    isIdleDocked = false
+    guard motionActive, !thinking else { return }
+    idleDockTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(4.2))
+      guard let self, !Task.isCancelled, !self.isDragging, !self.thinking, self.motionActive else {
+        return
+      }
+      self.isIdleDocked = true
+      self.repositionAndReport(animated: true)
+    }
+  }
+
+  private func startRandomIdleLoopIfNeeded() {
+    guard randomIdleTask == nil, motionActive else { return }
+    randomIdleTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        let waitSec = Double.random(in: 12.0...24.0)
+        try? await Task.sleep(for: .seconds(waitSec))
+        guard let self, !Task.isCancelled else { break }
+        guard self.motionActive, !UIAccessibility.isReduceMotionEnabled,
+          !self.isDragging, !self.isIdleDocked, !self.thinking,
+          self.canvasState.activeAction == nil
+        else { continue }
+        let next = NativeAgentPetAction.pickRandomIdle(last: self.lastRandomAction)
+        self.lastRandomAction = next
+        self.playAction(next)
+      }
+    }
+  }
+
   private func playAction(_ action: NativeAgentPetAction) {
     actionClearTask?.cancel()
-    activeAction = action
-    actionStartedAt = Date()
+    canvasState.activeAction = action
+    canvasState.actionStartedAt = Date()
     let duration = action.durationSeconds
-    actionClearTask = Task { @MainActor in
+    actionClearTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(duration))
-      guard !Task.isCancelled else { return }
-      if activeAction == action {
-        activeAction = nil
+      guard let self, !Task.isCancelled else { return }
+      if self.canvasState.activeAction == action {
+        self.canvasState.activeAction = nil
       }
     }
   }

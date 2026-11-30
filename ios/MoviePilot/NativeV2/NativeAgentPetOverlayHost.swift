@@ -614,6 +614,15 @@ final class NativeAgentPetWindowCoordinator {
     applyDesiredHitRegion()
   }
 
+  /// 仅切换浮层窗口的触摸捕获开关，保留已上报的有效热区；隐藏时自动清除全屏捕获锁。
+  func setCaptureEnabled(_ enabled: Bool) {
+    desiredCaptureEnabled = enabled
+    if !enabled {
+      desiredForceFullCapture = false
+    }
+    applyDesiredHitRegion()
+  }
+
   /// 原生快捷菜单超出角色热区时，由助手窗口接收菜单按钮点击。
   func setContextMenuVisible(_ visible: Bool) {
     isContextMenuVisible = visible
@@ -912,9 +921,6 @@ private struct NativeAgentPetWindowRootView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  @State private var mascotHitRect: CGRect = .zero
-  @State private var isDraggingMascot: Bool = false
-
   private var isVisible: Bool { windowState.presentation.isVisible }
   private var panelOpen: Bool { windowState.presentation.panelOpen }
   private var dockVisible: Bool { windowState.presentation.dockVisible }
@@ -958,8 +964,6 @@ private struct NativeAgentPetWindowRootView: View {
           motionActive: effectiveVisible && windowState.isSceneActive,
           dockVisible: dockVisible,
           onInteractiveFrameChange: { rect, dragging in
-            mascotHitRect = rect
-            isDraggingMascot = dragging
             NativeAgentPetWindowCoordinator.shared.updateHitRegion(
               isCaptureEnabled: effectiveVisible,
               interactiveRect: rect,
@@ -970,12 +974,11 @@ private struct NativeAgentPetWindowRootView: View {
         .environment(\.nativeVerticalBarEdge, verticalBarEdge)
         .opacity(effectiveVisible ? 1 : 0)
         .allowsHitTesting(effectiveVisible)
+        .onAppear {
+          NativeAgentPetWindowCoordinator.shared.setCaptureEnabled(effectiveVisible)
+        }
         .onChange(of: effectiveVisible) { vis in
-          NativeAgentPetWindowCoordinator.shared.updateHitRegion(
-            isCaptureEnabled: vis,
-            interactiveRect: mascotHitRect.width > 0 ? mascotHitRect : nil,
-            forceFullCapture: vis && isDraggingMascot
-          )
+          NativeAgentPetWindowCoordinator.shared.setCaptureEnabled(vis)
         }
       }
     }

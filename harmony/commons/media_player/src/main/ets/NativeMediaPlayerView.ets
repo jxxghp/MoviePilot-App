@@ -107,7 +107,7 @@ export struct NativeMediaPlayerView {
   @State private displayArtworkUrl: string = '';
   @State private localCoverPixelMap: image.PixelMap | null = null;
 
-  @State private isPlaying: boolean = true;
+  @State @Watch('onPlayingStateChanged') private isPlaying: boolean = true;
   @State private isBuffering: boolean = false;
   /// 首次加载完成前隐藏播放操作，只保留返回、标题与居中加载圈。
   @State private videoReadyForControls: boolean = false;
@@ -224,7 +224,9 @@ export struct NativeMediaPlayerView {
   private lastScrolledLyricIdx: number = -1;
 
   // 统一半模态面板状态
-  @State private showPlayerSheet: boolean = false;
+  @State @Watch('onPlayerSheetVisibilityChanged') private showPlayerSheet: boolean = false;
+  @State private showAudioBindSheet: boolean = false;
+  private lastWindowKeepScreenOn: boolean = false;
   @State private activeSheetKind: PlayerSheetKind = 'none';
 
   private orientationOverridden: boolean = false;
@@ -308,7 +310,36 @@ export struct NativeMediaPlayerView {
     }
   }
 
+  private onPlayingStateChanged(): void {
+    this.applyWindowKeepScreenOn(!this.request.isAudio && this.isPlaying);
+  }
+
+  private onPlayerSheetVisibilityChanged(): void {
+    if (this.request.isAudio) {
+      this.showAudioBindSheet = this.showPlayerSheet;
+    } else if (!this.showPlayerSheet) {
+      this.showAudioBindSheet = false;
+    }
+  }
+
+  private applyWindowKeepScreenOn(keepOn: boolean): void {
+    if (keepOn === this.lastWindowKeepScreenOn) {
+      return;
+    }
+    this.lastWindowKeepScreenOn = keepOn;
+    try {
+      const ctx = this.getUIContext().getHostContext();
+      if (!ctx) { return; }
+      window.getLastWindow(ctx).then((win: window.Window) => {
+        win.setWindowKeepScreenOn(keepOn).catch(() => {});
+      }).catch(() => {});
+    } catch {
+      // ignore keep-screen-on error
+    }
+  }
+
   private restoreWindowBarsAndBrightness(): void {
+    this.applyWindowKeepScreenOn(false);
     try {
       const ctx = this.getUIContext().getHostContext();
       if (!ctx) { return; }
@@ -392,11 +423,13 @@ export struct NativeMediaPlayerView {
     }, delayMs);
   }
 
-  /** 显式切换固定横竖屏，不依赖手机是否开启方向检测。 */
+  /** 显式切换横竖屏（横屏采用感应横屏，即使开启方向锁也能双侧横屏），不依赖系统方向开关。 */
   private handleToggleFullscreenOrientation(): void {
     if (this.isLocked) { return; }
     this.orientationOverridden = true;
-    this.manualWindowOrientation = this.effectiveLandscape() ? window.Orientation.PORTRAIT : window.Orientation.LANDSCAPE;
+    this.manualWindowOrientation = this.effectiveLandscape()
+      ? window.Orientation.PORTRAIT
+      : window.Orientation.AUTO_ROTATION_LANDSCAPE;
     this.applyWindowOrientation(this.manualWindowOrientation);
     this.resetControlsAutoHideTimer();
   }
@@ -464,12 +497,40 @@ export struct NativeMediaPlayerView {
     }
   }
 
-  /** 外露四角按钮只在等比适应与裁剪铺满间切换，不请求屏幕旋转。 */
+  /** 根据当前画面比例模式返回对应直观图标。 */
+  private scaleModeSymbol(): Resource {
+    if (this.scaleMode === 'fill') {
+      return $r('sys.symbol.full_screen_tv');
+    }
+    if (this.scaleMode === 'stretch') {
+      return $r('sys.symbol.arrow_left_arrow_right');
+    }
+    return $r('sys.symbol.aspect_ratio');
+  }
+
+  /** 当前画面比例中文说明。 */
+  private scaleModeLabel(): string {
+    if (this.scaleMode === 'fill') {
+      return '铺满裁剪';
+    }
+    if (this.scaleMode === 'stretch') {
+      return '拉伸填充';
+    }
+    return '自适应';
+  }
+
+  /** 循环切换自适应 / 铺满裁剪 / 拉伸填充，不请求屏幕旋转。 */
   private handleToggleAspectFill(): void {
-    this.scaleMode = this.scaleMode === 'fill' ? 'fit' : 'fill';
+    const next: PlaybackScaleMode =
+      this.scaleMode === 'fit' ? 'fill' : (this.scaleMode === 'fill' ? 'stretch' : 'fit');
+    this.scaleMode = next;
     PlaybackPreferencesStore.setScaleMode(this.scaleMode);
     this.applyPlayerScaleType();
-    this.showTransientHud('aspect_ratio', this.scaleMode === 'fill' ? '画面已铺满，边缘可能裁剪' : '画面已适应');
+    const hint =
+      this.scaleMode === 'fill'
+        ? '画面已铺满裁剪'
+        : (this.scaleMode === 'stretch' ? '画面已拉伸填充' : '画面已恢复自适应');
+    this.showTransientHud('aspect_ratio', hint);
     this.resetControlsAutoHideTimer();
   }
 
@@ -500,6 +561,14 @@ export struct NativeMediaPlayerView {
       this.entryWindowOrientation = this.effectiveLandscape()
         ? window.Orientation.LANDSCAPE
         : window.Orientation.PORTRAIT;
+      // 手机端视频起播默认进入感应横屏（即使开启方向锁定也能直接横屏），退出自动恢复进入前方向。
+      const shortSide = Math.min(this.effectiveAreaWidth(), this.effectiveAreaHeight());
+      if (shortSide < 600 && !this.effectiveLandscape()) {
+        this.orientationOverridden = true;
+        this.manualWindowOrientation = window.Orientation.AUTO_ROTATION_LANDSCAPE;
+        this.applyWindowOrientation(this.manualWindowOrientation);
+      }
+      this.applyWindowKeepScreenOn(true);
       this.scaleMode = PlaybackPreferencesStore.getScaleMode();
       this.speedIndex = PlaybackPreferencesStore.speedToIndex(PlaybackPreferencesStore.getDefaultVideoSpeed());
       this.pipSupported = HarmonyPipController.isSupported();
@@ -2653,13 +2722,13 @@ export struct NativeMediaPlayerView {
     }
   }
 
-  /** 视频底栏图标按钮，保留原生点击反馈、选中状态和完整的无障碍说明。 */
+  /** 视频底栏与顶栏图标按钮，保留原生点击反馈、选中高亮和完整的无障碍说明。 */
   @Builder
   private videoControlIcon(symbol: Resource, label: string, active: boolean, onTap: () => void, enabled: boolean = true) {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(symbol)
         .fontSize(18)
-        .fontColor([Color.White])
+        .fontColor([active ? '#4DD0E1' : Color.White])
     }
     .width(44)
     .height(44)
@@ -2682,11 +2751,63 @@ export struct NativeMediaPlayerView {
       chapter.startMs >= 0 && (this.durationMs <= 0 || chapter.startMs < this.durationMs));
   }
 
+  /** 计算中央左侧按钮的目标上一章节。 */
+  private targetPreviousVideoChapter(): MpPlaybackChapter | undefined {
+    const chapters = this.videoChapters();
+    if (chapters.length === 0) { return undefined; }
+    let currentIdx = -1;
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].startMs <= this.positionMs) {
+        currentIdx = i;
+      }
+    }
+    if (currentIdx < 0) { return undefined; }
+    if (this.positionMs - chapters[currentIdx].startMs > 3000) {
+      return chapters[currentIdx];
+    }
+    if (currentIdx > 0) {
+      return chapters[currentIdx - 1];
+    }
+    return undefined;
+  }
+
+  /** 计算中央右侧按钮的目标下一章节。 */
+  private targetNextVideoChapter(): MpPlaybackChapter | undefined {
+    const chapters = this.videoChapters();
+    for (let i = 0; i < chapters.length; i++) {
+      if (chapters[i].startMs > this.positionMs + 1000) {
+        return chapters[i];
+      }
+    }
+    return undefined;
+  }
+
+  /** 中央左侧按钮：优先定位上一章节，无章节时直接切至上一集。 */
+  private handleVideoPrevChapterOrEpisode(): void {
+    const prevChapter = this.targetPreviousVideoChapter();
+    if (prevChapter) {
+      this.jumpToChapter(prevChapter, '上一章节');
+    } else if (this.videoQueueIdx > 0) {
+      this.playPreviousVideoEpisode();
+    }
+  }
+
+  /** 中央右侧按钮：优先定位下一章节，无章节时直接切至下一集。 */
+  private handleVideoNextChapterOrEpisode(): void {
+    const nextChapter = this.targetNextVideoChapter();
+    if (nextChapter) {
+      this.jumpToChapter(nextChapter, '下一章节');
+    } else if (this.videoQueueIdx + 1 < this.videoQueue.length) {
+      this.playNextVideoEpisode();
+    }
+  }
+
   /** 章节点击沿用当前播放会话，不重新加载影片。 */
-  private jumpToChapter(chapter: MpPlaybackChapter): void {
+  private jumpToChapter(chapter: MpPlaybackChapter, hudPrefix?: string): void {
     if (this.durationMs <= 0 || chapter.startMs >= this.durationMs) { return; }
     this.seekVideoMs(chapter.startMs);
-    this.showTransientHud('checkmark', chapter.title || formatMediaDurationMs(chapter.startMs));
+    const title = chapter.title || formatMediaDurationMs(chapter.startMs);
+    this.showTransientHud('checkmark', hudPrefix ? `${hudPrefix} · ${title}` : title);
     this.resetControlsAutoHideTimer();
   }
 
@@ -2730,7 +2851,7 @@ export struct NativeMediaPlayerView {
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 底部方向与铺满屏幕分设入口，四角图标不再兼任旋转。 */
+  /** 右下角保留最高频三项：字幕、音轨、转向（多集含选集）；倍速移入更多，画面拉伸移至右上角。 */
   @Builder
   private videoUtilityBuilder() {
     Row({ space: 6 }) {
@@ -2738,9 +2859,8 @@ export struct NativeMediaPlayerView {
         this.videoControlIcon($r('sys.symbol.list_bullet'), '选集', false, () => this.openSheet('queue'))
       }
       this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
-      this.videoControlIcon($r('sys.symbol.timer'), '倍速', false, () => this.openSheet('speed'))
+      this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))
       this.videoControlIcon($r('sys.symbol.screen_rotation_1'), '切换横竖屏', false, () => this.handleToggleFullscreenOrientation())
-      this.videoControlIcon($r('sys.symbol.full_screen_tv'), this.scaleMode === 'fill' ? '适应屏幕' : '铺满屏幕', this.scaleMode === 'fill', () => this.handleToggleAspectFill())
     }
     .height(44)
   }
@@ -2805,10 +2925,23 @@ export struct NativeMediaPlayerView {
       if (this.activeSheetKind === 'more') {
         Scroll() {
           Column({ space: 8 }) {
+            if (!this.effectiveLandscape()) {
+              this.videoMoreOption(this.scaleModeSymbol(), `画面比例 · ${this.scaleModeLabel()}`, () => {
+                this.showPlayerSheet = false;
+                this.handleToggleAspectFill();
+              })
+              if (this.pipSupported && this.activeEngineKind === 'native') {
+                this.videoMoreOption($r('sys.symbol.dual_view_PIP'), '小窗播放', () => {
+                  this.showPlayerSheet = false;
+                  this.handleStartManualPip();
+                })
+              }
+              this.videoMoreOption($r('sys.symbol.TV_tv'), '投屏', () => this.openSheet('cast'))
+            }
             if (this.videoChapters().length > 0) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '章节', () => this.openSheet('chapters'))
             }
-            this.videoMoreOption($r('sys.symbol.waveform'), '音轨', () => this.openSheet('audioTracks'))
+            this.videoMoreOption($r('sys.symbol.timer'), `倍速 · ${HARMONY_SPEED_LABELS[this.speedIndex] ?? '1.0x'}`, () => this.openSheet('speed'))
             if (this.activeVideoReq.danmakuEnabled) {
               this.videoMoreOption($r('sys.symbol.message_on_message'), this.danmakuVisible ? '关闭弹幕' : '开启弹幕', () => {
                 this.danmakuVisible = !this.danmakuVisible;
@@ -3890,10 +4023,10 @@ export struct NativeMediaPlayerView {
         }
 
         if (this.videoReadyForControls && this.controlsVisible && !this.isLocked) {
-            // 分集队列使用上下集，独立视频保留前后十秒。
+            // 中央左右键统一采用上一项/下一项：优先章节定位，无章节时直接切换上一集/下一集。
             Row({ space: 28 }) {
               Stack() {
-                SymbolGlyph($r(this.videoQueue.length > 1 ? 'sys.symbol.backward_end_fill' : 'sys.symbol.gobackward_10'))
+                SymbolGlyph($r('sys.symbol.backward_end_fill'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -3902,13 +4035,10 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .enabled(this.videoQueue.length <= 1 || this.videoQueueIdx > 0)
-              .opacity(this.videoQueue.length > 1 && this.videoQueueIdx <= 0 ? 0.42 : 1)
-              .accessibilityText(this.videoQueue.length > 1 ? '上一集' : '快退 10 秒')
-              .onClick(() => {
-                if (this.videoQueue.length > 1) { this.playPreviousVideoEpisode(); }
-                else { this.seekVideoRelativeMs(-10000); }
-              })
+              .enabled(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0)
+              .opacity(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0 ? 1 : 0.42)
+              .accessibilityText(this.targetPreviousVideoChapter() !== undefined ? '上一章节' : '上一集')
+              .onClick(() => this.handleVideoPrevChapterOrEpisode())
 
               Stack() {
                 if (this.isBuffering) {
@@ -3931,7 +4061,7 @@ export struct NativeMediaPlayerView {
               .onClick(() => this.handleTogglePlay())
 
               Stack() {
-                SymbolGlyph($r(this.videoQueue.length > 1 ? 'sys.symbol.forward_end_fill' : 'sys.symbol.goforward_10'))
+                SymbolGlyph($r('sys.symbol.forward_end_fill'))
                   .fontSize(22)
                   .fontColor([Color.White])
               }
@@ -3940,13 +4070,10 @@ export struct NativeMediaPlayerView {
               .borderRadius(27)
               .backgroundColor('#47000000')
               .border({ width: 0.7, color: '#1AFFFFFF', radius: 27 })
-              .enabled(this.videoQueue.length <= 1 || this.videoQueueIdx + 1 < this.videoQueue.length)
-              .opacity(this.videoQueue.length > 1 && this.videoQueueIdx + 1 >= this.videoQueue.length ? 0.42 : 1)
-              .accessibilityText(this.videoQueue.length > 1 ? '下一集' : '快进 10 秒')
-              .onClick(() => {
-                if (this.videoQueue.length > 1) { this.playNextVideoEpisode(); }
-                else { this.seekVideoRelativeMs(10000); }
-              })
+              .enabled(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length)
+              .opacity(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length ? 1 : 0.42)
+              .accessibilityText(this.targetNextVideoChapter() !== undefined ? '下一章节' : '下一集')
+              .onClick(() => this.handleVideoNextChapterOrEpisode())
             }
             .alignItems(VerticalAlign.Center)
 
@@ -3955,14 +4082,22 @@ export struct NativeMediaPlayerView {
         // 视频主控面板（未锁定时可见）
         if ((this.controlsVisible && !this.isLocked) || !this.videoReadyForControls) {
           Column() {
-            // 小窗独立外露，顶部仍保持纯图标与单行标题。
+            // 横屏在右上角外露画面比例、小窗、投屏与更多；竖屏将辅助图标统一折进更多菜单。
             Row({ space: 8 }) {
               this.videoControlIcon($r('sys.symbol.chevron_left'), '返回', false, () => this.onClose())
               Text(this.displayTitle).fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               if (this.videoReadyForControls) {
-                this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported && this.activeEngineKind === 'native')
-                this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
+                if (this.effectiveLandscape()) {
+                  this.videoControlIcon(
+                    this.scaleModeSymbol(),
+                    `画面比例 · ${this.scaleModeLabel()}`,
+                    this.scaleMode !== 'fit',
+                    () => this.handleToggleAspectFill()
+                  )
+                  this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported && this.activeEngineKind === 'native')
+                  this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
+                }
                 Button({ type: ButtonType.Circle }) {
                   Row({ space: 3 }) {
                     Circle().width(3).height(3).fill(Color.White)
@@ -4013,6 +4148,47 @@ export struct NativeMediaPlayerView {
             .color(Color.White)
             .hitTestBehavior(HitTestMode.None)
         }
+
+        // 视频模式使用右侧小巧滑出抽屉替代半屏底部弹窗，不遮挡主要播放画面。
+        if (this.showPlayerSheet) {
+          Stack({ alignContent: Alignment.End }) {
+            Column()
+              .width('100%')
+              .height('100%')
+              .backgroundColor('#47000000')
+              .onClick(() => {
+                this.showPlayerSheet = false;
+                this.resetControlsAutoHideTimer();
+              })
+
+            Column() {
+              this.playerSheetBuilder()
+            }
+            .width(
+              this.effectiveLandscape()
+                ? Math.min(296, Math.max(236, Math.round(this.effectiveAreaWidth() * 0.36)))
+                : Math.min(296, Math.max(232, Math.round(this.effectiveAreaWidth() * 0.74)))
+            )
+            .height(
+              this.effectiveLandscape()
+                ? Math.max(200, this.effectiveAreaHeight() - this.safeTopVp - this.safeBottomVp - 24)
+                : Math.min(440, Math.max(260, Math.round(this.effectiveAreaHeight() * 0.56)))
+            )
+            .margin({
+              right: 10 + this.safeRightVp,
+              top: 10 + this.safeTopVp,
+              bottom: 10 + this.safeBottomVp
+            })
+            .backgroundColor('#EB141822')
+            .borderRadius(18)
+            .border({ width: 1, color: '#24FFFFFF', radius: 18 })
+            .clip(true)
+            .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
+            .onClick(() => {})
+          }
+          .width('100%')
+          .height('100%')
+        }
       }
     }
     .width('100%')
@@ -4023,12 +4199,13 @@ export struct NativeMediaPlayerView {
       [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
       [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]
     )
-    .bindSheet($$this.showPlayerSheet, this.playerSheetBuilder(), {
+    .bindSheet($$this.showAudioBindSheet, this.playerSheetBuilder(), {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       preferType: SheetType.BOTTOM,
       showClose: false,
       backgroundColor: '#F2151821',
       onDisappear: () => {
+        this.showPlayerSheet = false;
         this.resetControlsAutoHideTimer();
       }
     })
