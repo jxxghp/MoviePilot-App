@@ -309,6 +309,75 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 媒体库、最近入库和继续观看均保留 Cookie 代理标记，缓存开关不改变鉴权需求。 */
+    @Test fun mediaServerArtworkPreservesCookieProxyRequirement() = runBlocking {
+        ApiFixture().use { api ->
+            var cacheEnabled = false
+            api.systemGlobal = { exchange ->
+                exchange.reply(200, """{"data":{"GLOBAL_IMAGE_CACHE":$cacheEnabled}}""")
+            }
+            val source = "https://trimemedia.example.test:5666/v/api/v1/sys/img"
+            val rows = listOf("true", "false", "missing").joinToString(",") { flag ->
+                val cookies = if (flag == "missing") "" else ",\"use_cookies\":$flag"
+                """{"id":"$flag","title":"$flag","image":"$source/$flag.png"$cookies}"""
+            }
+            val libraries = listOf("true", "false", "missing").flatMap { flag ->
+                val cookies = if (flag == "missing") "" else ",\"use_cookies\":$flag"
+                listOf(
+                    """{"id":"$flag-image","name":"$flag","image":"$source/$flag.png"$cookies}""",
+                    """{"id":"$flag-list","name":"$flag","image_list":["$source/$flag.png"]$cookies}""",
+                )
+            }.joinToString(",")
+            var imageRequests = 0
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/system/setting/MediaServers") -> exchange.reply(
+                        200, """{"data":{"value":[{"name":"Home","type":"trimemedia","enabled":true}]}}""",
+                    )
+                    exchange.requestURI.path.endsWith("/mediaserver/playing") ||
+                        exchange.requestURI.path.endsWith("/mediaserver/latest") -> exchange.reply(200, "[$rows]")
+                    exchange.requestURI.path.endsWith("/mediaserver/library") -> exchange.reply(200, "[$libraries]")
+                    exchange.requestURI.path.endsWith("/system/img/0") -> {
+                        val query = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                            .encodedQuery(exchange.requestURI.rawQuery).build()
+                        assertEquals("true", query.queryParameter("use_cookies"))
+                        assertEquals("$source/true.png", query.queryParameter("imgurl"))
+                        imageRequests++
+                        exchange.responseHeaders.add("Content-Type", "image/png")
+                        exchange.reply(200, "synthetic-png")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val auth = repo.session.value as SessionState.Authenticated
+            val client = repo.transport.buildImageClient({ auth.serverUrl }, { auth.token })
+            for (cache in listOf(false, true)) {
+                cacheEnabled = cache
+                repo.refreshGlobalImageSettings(auth.serverUrl)
+                val images = buildList {
+                    addAll(repo.fetchContinueWatching().map { it.id to it.image })
+                    addAll(repo.fetchMediaServerLatest().map { it.serverItemId.orEmpty() to it.posterPath })
+                    addAll(repo.fetchMediaServerLibraries("Home").map { it.id to it.imageUrl })
+                }
+                assertEquals(12, images.size)
+                for ((id, image) in images) {
+                    assertNotNull(image)
+                    assertEquals(id.startsWith("true"), image!!.contains("use_cookies=true"))
+                    if (id.startsWith("true")) {
+                        assertTrue(image.startsWith("${api.base}/a/api/v1/system/img/0?"))
+                        assertTrue(image.contains("cache=$cache"))
+                        client.newCall(okhttp3.Request.Builder().url(image).build()).execute().use {
+                            assertEquals(200, it.code)
+                            assertEquals("synthetic-png", it.body?.string())
+                        }
+                    }
+                }
+            }
+            assertEquals(8, imageRequests)
+        }
+    }
+
     /** 订阅新增与更新须将短标签展开为与 Web 一致的等价正则，同时保留用户自定义正则。 */
     @Test fun subscribeCreateAndUpdateExpandShortFilterLabelsAndPreserveCustomRegex() = runBlocking {
         ApiFixture().use { api ->
