@@ -111,6 +111,8 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
   let detail: String?
   let posterReference: String?
   let backdropReference: String?
+  /// 图片是否需要由后端携带媒体服务器 Cookie 拉取。
+  let useCookies: Bool
   let identity: NativeMediaIdentity?
   let mediaServerItemID: String?
   let mediaServerName: String?
@@ -121,6 +123,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
   init(
     id: String, title: String, year: String? = nil, detail: String? = nil,
     posterReference: String? = nil, backdropReference: String? = nil,
+    useCookies: Bool = false,
     identity: NativeMediaIdentity? = nil,
     mediaServerItemID: String? = nil,
     mediaServerName: String? = nil,
@@ -133,6 +136,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
     self.detail = detail
     self.posterReference = posterReference
     self.backdropReference = backdropReference
+    self.useCookies = useCookies
     self.identity = identity
     self.mediaServerItemID = mediaServerItemID
     self.mediaServerName = mediaServerName
@@ -149,6 +153,7 @@ struct NativeDiscoverProgress: Identifiable {
   let itemID: String?
   let server: String?
 
+  /// 保留媒体图片鉴权语义与后端返回的观看进度。
   init(
     media: NativeDiscoverMedia, progress: Double, progressLabel: String,
     itemID: String? = nil, server: String? = nil
@@ -174,6 +179,8 @@ struct NativeDiscoverProvider: Identifiable {
   let name: String
   let itemCount: Int?
   let artworkReference: String?
+  /// 主封面和封面组均沿用媒体库返回的 Cookie 代理标记。
+  let useCookies: Bool
   let server: String?
   let serverType: String?
   let serverID: String?
@@ -184,6 +191,7 @@ struct NativeDiscoverProvider: Identifiable {
   /// 负数量代表无有效计数时按缺失处理，不显示伪造的零片目。
   init(
     id: String, name: String, itemCount: Int? = nil, artworkReference: String? = nil,
+    useCookies: Bool = false,
     server: String? = nil, serverType: String? = nil, serverID: String? = nil,
     itemID: String? = nil, libraryType: String? = nil, link: String? = nil
   ) {
@@ -191,6 +199,7 @@ struct NativeDiscoverProvider: Identifiable {
     self.name = name
     self.itemCount = itemCount.flatMap { $0 >= 0 ? $0 : nil }
     self.artworkReference = artworkReference
+    self.useCookies = useCookies
     self.server = server
     self.serverType = serverType
     self.serverID = serverID
@@ -311,7 +320,7 @@ private struct NativeDiscoverHeroBackdropStrip: View {
   let fallbackIndex: Int
   let width: CGFloat
   let height: CGFloat
-  let artwork: (String?, NativeDiscoverArtworkRole) -> AnyView
+  let artwork: (String?, NativeDiscoverArtworkRole, Bool) -> AnyView
 
   /// 只渲染当前页及左右相邻页：既保证滑动中两张图无缝衔接，也让下一张背景提前就绪；首尾回弹时背景保持不动。
   var body: some View {
@@ -321,7 +330,7 @@ private struct NativeDiscoverHeroBackdropStrip: View {
     ZStack {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
         if abs(index - center) <= 1 {
-          artwork(item.backdropReference, .backdrop)
+          artwork(item.backdropReference, .backdrop, false)
             .frame(width: width, height: height)
             .clipped()
             .offset(x: (CGFloat(index) - position) * width)
@@ -371,7 +380,7 @@ struct NativeDiscoverPage: View {
   let session: NativeSession
   let content: NativeDiscoverContent
   let isPreview: Bool
-  let artwork: (String?, NativeDiscoverArtworkRole) -> AnyView
+  let artwork: (String?, NativeDiscoverArtworkRole, Bool) -> AnyView
   let onOpenSearch: (() -> Void)?
   let onSearchMedia: ((NativeDiscoverMedia) -> Void)?
   let onSubscribeMedia: ((NativeDiscoverMedia) -> Void)?
@@ -401,8 +410,9 @@ struct NativeDiscoverPage: View {
     session: NativeSession,
     content: NativeDiscoverContent,
     isPreview: Bool = false,
-    artwork: @escaping (String?, NativeDiscoverArtworkRole) -> AnyView = {
-      reference, role in AnyView(NativeDiscoverArtworkPlaceholder(reference: reference, role: role))
+    artwork: @escaping (String?, NativeDiscoverArtworkRole, Bool) -> AnyView = {
+      reference, role, _ in
+      AnyView(NativeDiscoverArtworkPlaceholder(reference: reference, role: role))
     },
     onOpenSearch: (() -> Void)? = nil,
     onSearchMedia: ((NativeDiscoverMedia) -> Void)? = nil,
@@ -972,7 +982,7 @@ struct NativeDiscoverPage: View {
             } label: {
               VStack(alignment: .leading, spacing: 7) {
                 ZStack(alignment: .bottomLeading) {
-                  artwork(item.media.posterReference, .continueWatching)
+                  artwork(item.media.posterReference, .continueWatching, item.media.useCookies)
                     .aspectRatio(16.0 / 9.0, contentMode: .fill)
                     .frame(width: cardWidth, height: cardWidth * 9.0 / 16.0).clipped()
                   LinearGradient(
@@ -1139,7 +1149,7 @@ struct NativeDiscoverPage: View {
   private func squareCard(_ item: NativeDiscoverMedia) -> some View {
     let side = max(posterWidth + 14, 122)
     return VStack(alignment: .leading, spacing: 6) {
-      artwork(item.posterReference, .poster)
+      artwork(item.posterReference, .poster, item.useCookies)
         .frame(width: side, height: side).clipped()
         .clipShape(.rect(cornerRadius: 14))
         .overlay {
@@ -1167,7 +1177,7 @@ struct NativeDiscoverPage: View {
   private func backdropCard(_ item: NativeDiscoverMedia, showExistsBadge: Bool = true) -> some View
   {
     VStack(alignment: .leading, spacing: 7) {
-      artwork(item.backdropReference ?? item.posterReference, .continueWatching)
+      artwork(item.backdropReference ?? item.posterReference, .continueWatching, item.useCookies)
         .aspectRatio(16.0 / 9.0, contentMode: .fill)
         .frame(width: cardWidth, height: cardWidth * 9.0 / 16.0).clipped()
         .clipShape(.rect(cornerRadius: 15))
@@ -1205,7 +1215,7 @@ struct NativeDiscoverPage: View {
   /// Cinematic 居中排版海报卡：2:3 比例、细微边缘高光、居中标题与克制年份。
   private func poster(_ item: NativeDiscoverMedia, showExistsBadge: Bool = true) -> some View {
     VStack(alignment: .center, spacing: 6) {
-      artwork(item.posterReference, .poster)
+      artwork(item.posterReference, .poster, item.useCookies)
         .frame(width: posterWidth, height: posterWidth * 1.5).clipped()
         .clipShape(.rect(cornerRadius: 13))
         .overlay {
@@ -1348,7 +1358,7 @@ struct NativeDiscoverPage: View {
   private func providerArtwork(_ provider: NativeDiscoverProvider) -> some View {
     let providerHeight: CGFloat = NativeDeviceLayout.isWideCanvas(effectiveWidth) ? 136 : 112
     return ZStack(alignment: .topTrailing) {
-      artwork(provider.artworkReference, .provider)
+      artwork(provider.artworkReference, .provider, provider.useCookies)
         .frame(width: cardWidth, height: providerHeight).clipped()
       if let count = provider.itemCount {
         Text(count.formatted(.number))
@@ -1379,7 +1389,7 @@ struct NativeDiscoverPage: View {
   private func categoryArtwork(_ category: NativeDiscoverCategory) -> some View {
     let parts = category.title.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
     return HStack(spacing: 9) {
-      artwork(category.posterReference, .poster)
+      artwork(category.posterReference, .poster, false)
         .aspectRatio(2.0 / 3.0, contentMode: .fill)
         .frame(width: 44, height: 66).clipped()
         .clipShape(.rect(cornerRadius: 9))
@@ -1600,7 +1610,8 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
       Color.clear.aspectRatio(rail.style == .square ? 1.0 : 2.0 / 3.0, contentMode: .fit)
         .overlay {
           NativeMediaArtwork(
-            session: session, reference: item.posterReference, role: .poster, maximumWidth: 420)
+            session: session, reference: item.posterReference, role: .poster, maximumWidth: 420,
+            useCookies: item.useCookies)
         }
         .clipShape(.rect(cornerRadius: 13))
         .overlay {
