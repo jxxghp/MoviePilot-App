@@ -2115,9 +2115,15 @@ export class MoviePilotRepository {
     };
   }
 
+  /** 给管理弹窗绑定一次会话代次；该值不包含账号、令牌或认证资料。 */
+  nativePasskeySession(): number {
+    return this.token ? this.nativePasskeySessionGeneration : -1;
+  }
+
   /** 注册允许以 available 为准，实例尚未添加第一把密钥时不能被登录 enabled 状态阻止。 */
-  async nativePasskeyRegistrationAvailable(): Promise<boolean> {
-    const generation = this.nativePasskeySessionGeneration;
+  async nativePasskeyRegistrationAvailable(expectedGeneration: number): Promise<boolean> {
+    const generation = expectedGeneration;
+    this.checkNativePasskeySession(generation);
     const query: Record<string, string> = {};
     query['platform'] = 'harmony';
     const response = await this.get(['mfa', 'passkey', 'native', 'status'], query);
@@ -2127,9 +2133,9 @@ export class MoviePilotRepository {
   }
 
   /** 读取当前账号的全部通行密钥，网页旧凭据继续保留明确的类别标记。 */
-  async fetchPasskeys(): Promise<NativePasskeyInfo[]> {
-    const generation = this.nativePasskeySessionGeneration;
-    if (!this.token) { throw new Error('session_invalid'); }
+  async fetchPasskeys(expectedGeneration: number): Promise<NativePasskeyInfo[]> {
+    const generation = expectedGeneration;
+    this.checkNativePasskeySession(generation);
     const response = await this.get(['mfa', 'passkey', 'list']);
     this.checkNativePasskeySession(generation);
     const root = this.checkedNativePasskeyResponse(response);
@@ -2145,9 +2151,10 @@ export class MoviePilotRepository {
   async registerNativePasskey(
     name: string,
     authenticate: (optionsJson: string) => Promise<string>,
-    isCurrentAttempt: () => boolean
+    isCurrentAttempt: () => boolean,
+    expectedGeneration: number
   ): Promise<void> {
-    const generation = this.nativePasskeySessionGeneration;
+    const generation = expectedGeneration;
     const origin = this.baseUrl;
     this.checkNativePasskeySession(generation);
     if (!isCurrentAttempt()) { throw new Error('canceled'); }
@@ -2173,8 +2180,8 @@ export class MoviePilotRepository {
   }
 
   /** 使用服务端既有密码确认机制删除当前用户的一条密钥记录。 */
-  async deletePasskey(id: number, password: string): Promise<void> {
-    const generation = this.nativePasskeySessionGeneration;
+  async deletePasskey(id: number, password: string, expectedGeneration: number): Promise<void> {
+    const generation = expectedGeneration;
     this.checkNativePasskeySession(generation);
     const response = await this.postJson(['mfa', 'passkey', 'delete'], JSON.stringify({ passkey_id: id, password: password }));
     this.checkNativePasskeySession(generation);

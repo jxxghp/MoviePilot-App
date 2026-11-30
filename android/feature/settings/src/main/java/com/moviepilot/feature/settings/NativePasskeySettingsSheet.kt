@@ -39,11 +39,13 @@ import com.moviepilot.rustbridge.NativePasskeyManagement
 import com.moviepilot.rustbridge.PasskeyCanceledException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 /** 当前实例账号的原生密钥管理，系统注册或删除均由用户明确操作触发。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDismiss: () -> Unit) {
+    val manager = remember(repository) { NativePasskeyManagement(repository) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var keys by remember { mutableStateOf(emptyList<NativePasskeyInfo>()) }
@@ -59,14 +61,24 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
     suspend fun reload() {
         loading = true
         try {
-            available = NativePasskeyManagement.available(repository)
-            keys = NativePasskeyManagement.list(repository)
+            available = manager.available()
+            keys = manager.list()
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) { message = "读取通行密钥失败，请稍后重试。" }
         finally { loading = false }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(manager) { reload() }
+    LaunchedEffect(manager) {
+        repository.session.collect {
+            if (!manager.isCurrent) {
+                password = ""
+                deleting = null
+                keys = emptyList()
+                onDismiss()
+            }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
@@ -83,7 +95,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                             busy = true
                             message = null
                             try {
-                                NativePasskeyManagement.register(repository, name) { options ->
+                                manager.register(name) { options ->
                                     NativePasskeyAuthenticator.register(context, options)
                                 }
                                 message = "通行密钥已添加。"
@@ -133,7 +145,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                     deleting = null
                     scope.launch {
                         busy = true
-                        try { NativePasskeyManagement.delete(repository, key.id, confirmation); reload() }
+                        try { manager.delete(key.id, confirmation); reload() }
                         catch (error: CancellationException) { throw error }
                         catch (error: Exception) { message = "删除失败，请检查登录密码后重试。" }
                         finally { busy = false }

@@ -186,3 +186,24 @@ test('native repository ignores late system results after account or instance ch
     assert.equal(paths.filter(path => path.endsWith('/finish')).length, 0)
   }
 })
+
+/** 旧管理弹窗持有原代次，重登同实例或切换实例均不触发网络和系统认证器。 */
+test('passkey management rejects a stale modal session before every operation', async () => {
+  for (const nextInstance of [instance, 'https://other.example']) {
+    const { repo, paths } = repositoryHarness()
+    repo.configure(instance, 'synthetic-old-account', 'member', false)
+    const generation = repo.nativePasskeySession()
+    repo.configure(nextInstance, 'synthetic-new-account', 'member', false)
+    paths.length = 0
+    let systemCalls = 0
+    await assert.rejects(repo.nativePasskeyRegistrationAvailable(generation), /session_changed/)
+    await assert.rejects(repo.fetchPasskeys(generation), /session_changed/)
+    await assert.rejects(repo.registerNativePasskey('synthetic', async () => {
+      systemCalls += 1
+      return '{}'
+    }, () => true, generation), /session_changed/)
+    await assert.rejects(repo.deletePasskey(1, 'synthetic-only', generation), /session_changed/)
+    assert.equal(systemCalls, 0)
+    assert.equal(paths.length, 0)
+  }
+})

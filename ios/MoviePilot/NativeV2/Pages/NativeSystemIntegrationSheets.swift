@@ -564,7 +564,7 @@ struct NativeWidgetSettingsSheet: View {
 /// 当前实例账号的原生通行密钥管理；旧网页凭据保留并清楚标注迁移范围。
 @MainActor
 struct NativePasskeySettingsSheet: View {
-  let session: NativeSession
+  @State private var session: NativeSession
   @Environment(\.dismiss) private var dismiss
   @State private var keys: [NativePasskeyInfo] = []
   @State private var available = false
@@ -575,6 +575,11 @@ struct NativePasskeySettingsSheet: View {
   @State private var deleting: NativePasskeyInfo?
   @State private var message: String?
   @State private var operation: Task<Void, Never>?
+
+  /// 固定弹窗最初的会话；父视图切换账号重新求值时，旧列表不能改绑到新会话。
+  init(session: NativeSession) {
+    _session = State(initialValue: session)
+  }
 
   /// 以原生弹窗管理密钥，系统注册结果只交还给打开此弹窗的会话。
   var body: some View {

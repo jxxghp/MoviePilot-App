@@ -116,6 +116,38 @@ struct NativeSessionLifecycleTests {
     #expect(LifecycleHTTPProtocol.state.requests().count == requestCount)
   }
 
+  /// 旧管理弹窗的会话句柄不能在同实例重新登录或切换实例后发出凭据操作。
+  @Test func passkeyManagementRejectsTheOriginalModalAfterSessionChanges() async throws {
+    let a = try SessionLifecycleTestData.instance()
+    for next in [a, try SessionLifecycleTestData.instance("b.test")] {
+      let store = SessionTestTokenStore()
+      let first = try ControlledAuthentication(instance: a)
+      let second = try ControlledAuthentication(instance: next)
+      let manager = SessionLifecycleTestData.manager(tokens: store, clients: [first, second])
+      let old = try await manager.login(
+        to: a, username: "member", password: "synthetic-only", remember: false)
+      _ = try await manager.login(
+        to: next, username: "member", password: "synthetic-only", remember: false)
+      LifecycleHTTPProtocol.state.prepare(body: Data())
+      let available = await NativePasskeyManagement.available(session: old, platform: "ios")
+      #expect(!available)
+      await #expect(throws: NativeSessionFailure.invalidated) {
+        try await NativePasskeyManagement.list(session: old)
+      }
+      await #expect(throws: NativeSessionFailure.invalidated) {
+        try await NativePasskeyManagement.delete(session: old, id: 1, password: "synthetic-only")
+      }
+      var systemCalls = 0
+      await #expect(throws: NativeSessionFailure.invalidated) {
+        try await NativePasskeyManagement.register(session: old, platform: "ios", name: "synthetic") { _ in
+          systemCalls += 1
+          return Data()
+        }
+      }
+      #expect(systemCalls == 0 && LifecycleHTTPProtocol.state.requests().isEmpty)
+    }
+  }
+
   /// A→B→A 全部恢复后，保存记录独立且旧会话句柄与确认无法复用。
   @Test func switchesBetweenInstancesWithNewGenerations() async throws {
     let a = try SessionLifecycleTestData.instance()

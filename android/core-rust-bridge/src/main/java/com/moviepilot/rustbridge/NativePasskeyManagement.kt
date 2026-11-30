@@ -17,14 +17,20 @@ import kotlinx.serialization.json.put
 data class NativePasskeyInfo(val id: Int, val name: String, val native: Boolean)
 
 /** 已登录账号的通行密钥管理；所有系统交互前后均核对原会话对象。 */
-object NativePasskeyManagement {
+class NativePasskeyManagement(private val repository: MoviePilotRepository) {
+    private val originalSession = repository.session.value as? SessionState.Authenticated
+
+    /** 弹窗从打开到关闭只归属一个会话，不能把旧列表的操作发送给新账号。 */
+    val isCurrent: Boolean
+        get() = originalSession != null && repository.session.value === originalSession
+
     /** 老后端与未配置平台保持可登录，只禁用原生注册。 */
-    suspend fun available(repository: MoviePilotRepository): Boolean = try {
-        val auth = current(repository)
+    suspend fun available(): Boolean = try {
+        val auth = current()
         val response = repository.authedRequest(
             listOf("mfa", "passkey", "native", "status"), query = listOf("platform" to "android"), expectedSession = auth,
         ).getOrThrow()
-        verify(repository, auth)
+        verify(auth)
         val root = Json.parseToJsonElement(response.body) as JsonObject
         val data = root["data"] as? JsonObject
         response.status == 200 && root["success"]?.jsonPrimitive?.booleanOrNull == true &&
@@ -36,10 +42,10 @@ object NativePasskeyManagement {
     }
 
     /** 展示当前实例当前用户的全部密钥，旧网页凭据可以独立删除。 */
-    suspend fun list(repository: MoviePilotRepository): List<NativePasskeyInfo> {
-        val auth = current(repository)
+    suspend fun list(): List<NativePasskeyInfo> {
+        val auth = current()
         val response = repository.authedRequest(listOf("mfa", "passkey", "list"), expectedSession = auth).getOrThrow()
-        verify(repository, auth)
+        verify(auth)
         val root = checked(response)
         val entries = root["data"] as? JsonArray ?: error("invalid")
         return entries.map {
@@ -53,19 +59,19 @@ object NativePasskeyManagement {
     }
 
     /** 先验证实例绑定再注册，取消或切换账号后绝不向新会话提交旧结果。 */
-    suspend fun register(repository: MoviePilotRepository, name: String, authenticate: suspend (String) -> String) {
-        val auth = current(repository)
+    suspend fun register(name: String, authenticate: suspend (String) -> String) {
+        val auth = current()
         val body = buildJsonObject {
             put("platform", "android"); put("instance_url", auth.serverUrl); put("name", name.trim().take(100))
         }.toString()
         val start = repository.authedRequest(
             listOf("mfa", "passkey", "native", "register", "start"), "POST", body = body, expectedSession = auth,
         ).getOrThrow()
-        verify(repository, auth)
+        verify(auth)
         check(start.status == 200)
         val request = NativePasskeyProtocol.parse(start.body, auth.serverUrl, registration = true)
         val credential = authenticate(request.optionsJson)
-        verify(repository, auth)
+        verify(auth)
         require(credential.length <= 65536)
         val finishBody = buildJsonObject {
             put("credential", Json.parseToJsonElement(credential) as JsonObject)
@@ -74,27 +80,29 @@ object NativePasskeyManagement {
         val finish = repository.authedRequest(
             listOf("mfa", "passkey", "native", "register", "finish"), "POST", body = finishBody, expectedSession = auth,
         ).getOrThrow()
-        verify(repository, auth)
+        verify(auth)
         checked(finish)
     }
 
     /** 删除沿用服务端密码确认与用户归属检查，不放宽旧安全规则。 */
-    suspend fun delete(repository: MoviePilotRepository, id: Int, password: String) {
-        val auth = current(repository)
+    suspend fun delete(id: Int, password: String) {
+        val auth = current()
         val body = buildJsonObject { put("passkey_id", id); put("password", password) }.toString()
         val response = repository.authedRequest(
             listOf("mfa", "passkey", "delete"), "POST", body = body, expectedSession = auth,
         ).getOrThrow()
-        verify(repository, auth)
+        verify(auth)
         checked(response)
     }
 
-    /** 不缓存账号句柄，当前每次操作都重新确认已登录。 */
-    private fun current(repository: MoviePilotRepository): SessionState.Authenticated =
-        repository.session.value as? SessionState.Authenticated ?: error("session_invalid")
+    /** 每次操作均验证弹窗最初会话，不从新登录状态重新选择账号。 */
+    private fun current(): SessionState.Authenticated {
+        check(isCurrent) { "session_changed" }
+        return originalSession ?: error("session_invalid")
+    }
 
     /** 同实例重新登录也属于新会话，旧系统 UI 结果不得写入。 */
-    private suspend fun verify(repository: MoviePilotRepository, auth: SessionState.Authenticated) {
+    private suspend fun verify(auth: SessionState.Authenticated) {
         currentCoroutineContext().ensureActive()
         check(repository.session.value === auth) { "session_changed" }
     }

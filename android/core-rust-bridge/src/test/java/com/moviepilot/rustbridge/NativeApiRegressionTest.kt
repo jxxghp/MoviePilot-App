@@ -31,6 +31,33 @@ class NativeApiRegressionTest {
         return """{"success":true,"data":{"transaction_token":"${encoder.encodeToString(ByteArray(32) { 9 })}","options":{"rpId":"movie-pilot.org","userVerification":"required","challenge":"${encoder.encodeToString(challenge)}","allowCredentials":[{"type":"public-key","id":"bG9jYWw"}]}}}"""
     }
 
+    /** 旧管理弹窗在同实例重登、换账号或切换实例后均不得发送任何凭据请求。 */
+    @Test fun nativePasskeyManagementCannotRebindToAnotherSession() = runBlocking {
+        for ((nextInstance, nextAccount) in listOf("a" to 7, "a" to 8, "b" to 7)) {
+            ApiFixture().use { api ->
+                val passkeyRequests = CopyOnWriteArrayList<String>()
+                api.route = { exchange ->
+                    if (exchange.requestURI.path.contains("/mfa/passkey/")) passkeyRequests += exchange.requestURI.path
+                    exchange.reply(404, "{}")
+                }
+                val repo = repository(); api.login(repo, "a")
+                val management = NativePasskeyManagement(repo)
+                assertTrue(management.isCurrent)
+                repo.logout(); api.login(repo, nextInstance, nextAccount)
+                var systemCalls = 0
+                assertFalse(management.isCurrent)
+                assertFalse(management.available())
+                assertTrue(runCatching { management.list() }.isFailure)
+                assertTrue(runCatching { management.delete(1, "synthetic-only") }.isFailure)
+                assertTrue(runCatching {
+                    management.register("synthetic") { systemCalls += 1; "{}" }
+                }.isFailure)
+                assertEquals(0, systemCalls)
+                assertTrue(passkeyRequests.isEmpty())
+            }
+        }
+    }
+
     /** 原生登录直接提交当前实例，current 验证成功后才激活会话。 */
     @Test fun nativePasskeyLoginActivatesOnlyVerifiedIdentity() = runBlocking {
         ApiFixture().use { api ->

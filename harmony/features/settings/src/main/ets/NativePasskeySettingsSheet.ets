@@ -16,10 +16,12 @@ export struct NativePasskeySettingsSheet {
   @State private busy: boolean = false;
   @State private message: string = '';
   private active: boolean = false;
+  private sessionGeneration: number = -1;
 
   /** 仅在弹窗存活时更新当前账号的数据。 */
   aboutToAppear(): void {
     this.active = true;
+    this.sessionGeneration = MoviePilotRepository.shared().nativePasskeySession();
     this.reload();
   }
 
@@ -27,65 +29,80 @@ export struct NativePasskeySettingsSheet {
   aboutToDisappear(): void {
     this.active = false;
     this.password = '';
+    this.deletingID = 0;
+    this.keys = [];
+  }
+
+  /** 会话变化时关闭旧账号的管理弹窗，不把旧列表或确认框绑定到新实例。 */
+  private isCurrentSession(): boolean {
+    if (!this.active) { return false; }
+    if (this.sessionGeneration >= 0
+      && MoviePilotRepository.shared().nativePasskeySession() === this.sessionGeneration) { return true; }
+    this.active = false;
+    this.password = '';
+    this.keys = [];
+    this.onClose();
+    return false;
   }
 
   /** 读取可注册状态与当前用户凭据，旧后端缺少能力时仍保留旧记录。 */
   private async reload(): Promise<void> {
+    if (!this.isCurrentSession()) { return; }
     this.loading = true;
     try {
       const repository = MoviePilotRepository.shared();
-      const available = await repository.nativePasskeyRegistrationAvailable();
-      const keys = await repository.fetchPasskeys();
-      if (!this.active) { return; }
+      const available = await repository.nativePasskeyRegistrationAvailable(this.sessionGeneration);
+      const keys = await repository.fetchPasskeys(this.sessionGeneration);
+      if (!this.isCurrentSession()) { return; }
       this.available = NativePasskeyAuthenticator.isSupported() && available;
       this.keys = keys;
     } catch {
-      if (this.active) { this.message = '读取通行密钥失败，请稍后重试。'; }
+      if (this.isCurrentSession()) { this.message = '读取通行密钥失败，请稍后重试。'; }
     } finally {
-      if (this.active) { this.loading = false; }
+      if (this.isCurrentSession()) { this.loading = false; }
     }
   }
 
   /** 用户点击后只创建一次系统注册，失败或取消不回退浏览器。 */
   private async register(): Promise<void> {
-    if (this.busy || !this.available) { return; }
+    if (!this.isCurrentSession() || this.busy || !this.available) { return; }
     this.busy = true;
     this.message = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
       await MoviePilotRepository.shared().registerNativePasskey(this.name,
-        (options: string) => NativePasskeyAuthenticator.register(context, options), () => this.active);
-      if (this.active) { this.message = '通行密钥已添加。'; await this.reload(); }
+        (options: string) => NativePasskeyAuthenticator.register(context, options), () => this.isCurrentSession(), this.sessionGeneration);
+      if (this.isCurrentSession()) { this.message = '通行密钥已添加。'; await this.reload(); }
     } catch (error) {
-      if (this.active && (error as Error).message !== 'canceled') {
+      if (this.isCurrentSession() && (error as Error).message !== 'canceled') {
         this.message = '添加失败，请检查实例配置和 App 的域名关联后重试。';
       }
     } finally {
-      if (this.active) { this.busy = false; }
+      if (this.isCurrentSession()) { this.busy = false; }
     }
   }
 
   /** 密码仅用于服务端单次确认；操作发出后立即从输入状态清空。 */
   private async deleteSelected(): Promise<void> {
-    if (this.deletingID <= 0 || this.busy) { return; }
+    if (!this.isCurrentSession() || this.deletingID <= 0 || this.busy) { return; }
     const id = this.deletingID;
     const password = this.password;
     this.deletingID = 0;
     this.password = '';
     this.busy = true;
     try {
-      await MoviePilotRepository.shared().deletePasskey(id, password);
-      if (this.active) { await this.reload(); }
+      await MoviePilotRepository.shared().deletePasskey(id, password, this.sessionGeneration);
+      if (this.isCurrentSession()) { await this.reload(); }
     } catch {
-      if (this.active) { this.message = '删除失败，请检查登录密码后重试。'; }
+      if (this.isCurrentSession()) { this.message = '删除失败，请检查登录密码后重试。'; }
     } finally {
-      if (this.active) { this.busy = false; }
+      if (this.isCurrentSession()) { this.busy = false; }
     }
   }
 
   /** 删除经系统确认框二次确认，密码输入卡片只负责收集本次确认密码。 */
   private confirmDelete(): void {
-    if (this.deletingID <= 0 || this.busy || !this.password) { return; }
+    if (!this.isCurrentSession() || this.deletingID <= 0 || this.busy || !this.password) { return; }
     this.getUIContext().showAlertDialog({
       title: '删除通行密钥',
       message: '确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。',
@@ -121,7 +138,7 @@ export struct NativePasskeySettingsSheet {
                 Text(key.name).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                 Text(key.native ? 'App' : '网页').fontSize(12).fontColor(mpSecondaryText(this.isDark))
                 NativeAdaptivePill({ title: '删除', onTap: () => {
-                  if (!this.busy) { this.deletingID = key.id; this.password = ''; }
+                  if (this.isCurrentSession() && !this.busy) { this.deletingID = key.id; this.password = ''; }
                 } })
               }
             }
