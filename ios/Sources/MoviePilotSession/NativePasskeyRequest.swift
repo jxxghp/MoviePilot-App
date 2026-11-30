@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import MoviePilotCore
 
-/// 打包阶段声明原生通行密钥可用性；个人重签包缺少域名能力时默认关闭入口。
+/// 读取打包阶段的原生通行密钥声明；正式包默认开启，临时测试包可显式关闭。
 public enum NativePasskeyBuildPolicy {
-  /// 只有安装包显式声明启用时才允许调起系统认证器，缺失或无效配置均关闭。
+  /// 按安装包的布尔开关调起系统认证器；缺失或无效的构建清单不视为有效能力声明。
   public static func isEnabled(info: [String: Any]?) -> Bool {
     info?["MoviePilotNativePasskeysEnabled"] as? Bool == true
   }

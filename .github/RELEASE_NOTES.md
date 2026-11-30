@@ -8,7 +8,7 @@ MoviePilot 现已全面提供 **iOS / iPadOS**、**Android** 与 **HarmonyOS NEX
 - **iOS 网格对齐修复**：多行内容的卡片和选择项按顶部对齐，改善同排内容高度不同时的排列。
 - **原生通行密钥基础能力**：三端注册、登录和账号内管理代码已接入固定 RP 协议，强化实例绑定、一次性挑战与会话切换隔离；实际启用仍需平台签名、域名关联与设备支持，未将编译和协议测试视为真机验收。
 
-**iOS 通行密钥说明：** 本次公开 unsigned IPA 面向个人重签，默认关闭原生通行密钥，保留密码、OTP 与其它功能。免费 Personal Team 不支持 Associated Domains；具备相应开发者团队及描述文件后，可按仓库文档构建启用版本。Android / 鸿蒙仅在实例已配置且平台条件满足时启用，不自动跳转浏览器。
+**通行密钥默认启用：** iOS 公开 unsigned IPA 保留原生通行密钥入口与域名关联声明，重签时需要支持 Associated Domains 的开发者团队、有效描述文件与匹配的 AASA；免费 Personal Team 无法完成该原生认证。Android / 鸿蒙同样保留原生能力，仅在实例已配置且平台条件满足时提供可用入口，认证失败不自动跳转浏览器。
 
 原生通行密钥需要后端包含 [#7692](https://github.com/jxxghp/MoviePilot/pull/7692)，并按 [原生通行密钥文档](https://github.com/jxxghp/MoviePilot-App/blob/v2/docs/design/passkey-authentication.md) 配置受信任的实例入口、平台来源和域名关联。现有网页凭据继续保留；三端正式系统认证仍需独立验收。
 

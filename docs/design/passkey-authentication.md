@@ -20,7 +20,7 @@
 | Android | AndroidX Credential Manager 1.5；项目最低 Android 10；还需要支持 passkey 的系统凭据提供程序与设备锁屏 | 固定域名 `assetlinks.json` 包名与最终 APK 签名证书 SHA-256 一致；实例允许同一证书的 `android:apk-key-hash:...` Origin |
 | HarmonyOS | OnlineAuthenticationKit FIDO2 从 HarmonyOS 6.0.0 / API 20 提供；运行时能力检查，不提升整个 App 的最低 API 12 | 精确 RP 的 App Linking、正式 appIdentifier、支持 FIDO2 的实际系统与设备，以及经正式包核验的 clientDataJSON Origin |
 
-iOS 公开 unsigned IPA 默认供个人重签使用，关闭原生通行密钥入口且不携带 Associated Domains entitlement，保留密码、OTP 与其它功能。免费 Personal Team 不支持 Associated Domains；删除旧 App 或填写域名字符串不能补足签名权限。具备 Apple Developer Program 团队及有效描述文件时，可设置 `MOVIEPILOT_IOS_NATIVE_PASSKEYS=1` 构建启用包，并核验 AASA 中的最终 App ID。此开关只选择打包能力，不绕过平台签名、域名关联或 WebAuthn 校验。
+iOS 公开 unsigned IPA 默认启用原生通行密钥，并保留 `webcredentials:movie-pilot.org` 的 Associated Domains 声明；正式重签后需核验有效描述文件与 AASA 中的最终 App ID。免费 Personal Team 不支持 Associated Domains，不能完成原生通行密钥认证。只有单独测试其它功能时，才显式设置 `MOVIEPILOT_IOS_NATIVE_PASSKEYS=0` 构建关闭入口及域名权限的临时兼容包；默认发布与默认校验均要求通行密钥启用。开关不绕过平台签名、域名关联或 WebAuthn 校验。
 
 未签名 IPA/HAP 和任意个人重签不能假设继承官方域名关联。Android 调试证书不能当作生产身份。HarmonyOS Origin 未实际核验前，后端默认空配置关闭该平台；不能照搬 iOS Origin 后宣称已通过。iOS 后端默认 Origin 并不表示最终签名或网站关联已经完成。
 

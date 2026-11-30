@@ -127,6 +127,7 @@ jobs:
       - name: Build and verify unsigned iOS IPA
         env:
           CLONED_SOURCE_PACKAGES_DIR: ${{ runner.temp }}/SourcePackages
+          MOVIEPILOT_IOS_NATIVE_PASSKEYS: "1"
         run: bash tools/ios/build-ipa.sh "${{ needs.prepare.outputs.version }}" artifacts
       - uses: actions/upload-artifact@v7
         with:

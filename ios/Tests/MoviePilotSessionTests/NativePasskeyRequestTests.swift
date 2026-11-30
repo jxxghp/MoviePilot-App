@@ -9,8 +9,8 @@ import Testing
 struct NativePasskeyRequestTests {
   private let instance = "https://instance.example/moviepilot"
 
-  /// 未签名或个人重签包必须明确关闭原生入口，不能因实例配置而误启用。
-  @Test func buildPolicyRequiresExplicitEnablement() {
+  /// 正式包的有效开启声明可用；临时关闭和损坏的构建声明不能被实例配置覆盖。
+  @Test func buildPolicyReadsValidCapabilityDeclaration() {
     #expect(!NativePasskeyBuildPolicy.isEnabled(info: nil))
     #expect(!NativePasskeyBuildPolicy.isEnabled(info: [:]))
     #expect(!NativePasskeyBuildPolicy.isEnabled(info: ["MoviePilotNativePasskeysEnabled": false]))

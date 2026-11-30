@@ -1,9 +1,9 @@
 #!/bin/bash
-# 为个人重签构建默认启用生产 APNs 的真机 IPA；不读取 Apple 签名身份。
+# 构建默认启用生产 APNs 与原生通行密钥的真机 IPA；不读取 Apple 签名身份。
 set -euo pipefail
 
-# 公开 unsigned IPA 面向个人重签；仅具备正式域名签名能力的构建显式选择 1。
-native_passkeys="${MOVIEPILOT_IOS_NATIVE_PASSKEYS:-0}"
+# 正式发行默认启用原生通行密钥；临时兼容测试才显式选择 0。
+native_passkeys="${MOVIEPILOT_IOS_NATIVE_PASSKEYS:-1}"
 if [[ "$native_passkeys" != 0 && "$native_passkeys" != 1 ]]; then
   echo 'MOVIEPILOT_IOS_NATIVE_PASSKEYS must be 0 or 1.' >&2
   exit 1
@@ -44,7 +44,7 @@ fi
 mkdir -p "$source_packages_dir"
 
 xcodebuild -version
-# 使用真机 SDK；只保留待重签的推送和共享组声明，不注入个人团队。
+# 使用真机 SDK；保留待正式重签的推送、共享组与域名声明，不注入个人团队。
 xcodebuild archive \
   -project "$source_root/ios/MoviePilot.xcodeproj" \
   -scheme MoviePilot \
@@ -87,6 +87,6 @@ ipa_path="$output_dir/MoviePilot-$release_version-ios-unsigned.ipa"
 ditto -c -k --norsrc --noextattr --keepParent "$build_dir/staging/Payload" "$ipa_path"
 rm -f "$output_dir/build-ios.log"
 verify_args=("$ipa_path" --version "$release_version" --build-number "$build_number")
-if [[ "$native_passkeys" == 1 ]]; then verify_args+=(--native-passkeys); fi
+if [[ "$native_passkeys" == 0 ]]; then verify_args+=(--no-native-passkeys); fi
 python3 "$source_root/tools/ios/verify-ipa.py" "${verify_args[@]}"
 echo "iOS IPA 构建与校验通过：$ipa_path"

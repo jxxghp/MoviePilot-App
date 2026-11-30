@@ -91,8 +91,8 @@ def verify_device_executable(binary: bytes, *, widget_metadata: bool = False, na
         verify_metadata_signature(signature, native_push=native_push, native_passkeys=native_passkeys)
 
 
-def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: bool = False) -> dict:
-    """读取实际 ZIP，分别验证主 App 与唯一 Widget 扩展的平台、版本、权限与签名边界。"""
+def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: bool = True) -> dict:
+    """默认要求原生通行密钥，分别验证主 App 与 Widget 的平台、版本、权限与签名边界。"""
     with zipfile.ZipFile(path) as archive:
         corrupt = archive.testzip()
         if corrupt:
@@ -177,7 +177,10 @@ def main() -> None:
     parser.add_argument("ipa", type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--build-number", default="1")
-    parser.add_argument("--native-passkeys", action="store_true", help="验证具备域名权限的显式启用构建")
+    passkeys = parser.add_mutually_exclusive_group()
+    passkeys.add_argument("--native-passkeys", dest="native_passkeys", action="store_true", help="验证默认启用的原生通行密钥与域名权限")
+    passkeys.add_argument("--no-native-passkeys", dest="native_passkeys", action="store_false", help="仅验证显式禁用通行密钥的临时测试包")
+    parser.set_defaults(native_passkeys=True)
     args = parser.parse_args()
     print(json.dumps(verify_ipa(args.ipa, args.version, args.build_number, native_passkeys=args.native_passkeys), ensure_ascii=False))
 
