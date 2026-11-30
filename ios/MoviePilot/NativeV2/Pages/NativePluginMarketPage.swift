@@ -1522,12 +1522,20 @@ private struct NativePluginCardSurface: View {
                 ForEach(plugin.labels.prefix(3), id: \.self) { label in
                   Text(label)
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(accent)
+                    .foregroundStyle(
+                      isDark ? Color.white.opacity(0.90) : Color.primary.opacity(0.82)
+                    )
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2)
                     .background {
                       RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(accent.opacity(isDark ? 0.18 : 0.12))
+                        .fill(isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.06))
+                        .overlay {
+                          RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                              isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.10),
+                              lineWidth: 0.5)
+                        }
                     }
                     .lineLimit(1)
                 }
@@ -1598,17 +1606,25 @@ private struct NativePluginCardSurface: View {
 
     return Group {
       if isDark {
-        // 深色采用通透纯平面基底 + 单色细边，保留主色氛围且彻底去除高光斜边与投影立体感
+        // 深色采用原生磨砂玻璃平面卡面（.ultraThinMaterial + 极细平边，零斜向高光、零投影立体感）
         cardInner
-          .background(
-            cardShape.fill(
-              Color.white.opacity(appearance.pureBlackDark ? 0.08 : 0.11)
-            )
-          )
+          .background {
+            ZStack {
+              cardShape.fill(.ultraThinMaterial)
+              cardShape.fill(Color.white.opacity(appearance.pureBlackDark ? 0.03 : 0.055))
+            }
+          }
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.14 : 0.24),
+              Color.white.opacity(0.14),
+              lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+          }
+          .overlay {
+            cardShape.strokeBorder(
+              accent.opacity(isInactive ? 0.12 : 0.22),
               lineWidth: 0.75
             )
             .allowsHitTesting(false)

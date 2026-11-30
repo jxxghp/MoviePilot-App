@@ -420,10 +420,11 @@ struct HarmonyPluginCard {
                 Text(lbl)
                   .fontSize(10.5)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(accent)
+                  .fontColor(this.isDark ? '#E6FFFFFF' : '#D11C1C1E')
                   .padding({ left: 6.5, right: 6.5, top: 2, bottom: 2 })
                   .borderRadius(6)
-                  .backgroundColor(PluginCardAccentColor.hexWithAlpha(accent, this.isDark ? 0.18 : 0.12))
+                  .backgroundColor(this.isDark ? '#21FFFFFF' : '#0F000000')
+                  .border({ width: 0.5, color: this.isDark ? '#33FFFFFF' : '#1A000000', radius: 6 })
                   .maxLines(1)
               }, (lbl: string) => lbl)
             }

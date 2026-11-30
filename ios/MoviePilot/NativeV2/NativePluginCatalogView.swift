@@ -342,11 +342,23 @@ private struct NativePluginCatalogCardRow: View {
     Group {
       if isDark {
         buttonContent
-          .background(cardShape.fill(Color.white.opacity(0.11)))
+          .background {
+            ZStack {
+              cardShape.fill(.ultraThinMaterial)
+              cardShape.fill(Color.white.opacity(0.055))
+            }
+          }
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.14 : 0.24),
+              Color.white.opacity(0.14),
+              lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+          }
+          .overlay {
+            cardShape.strokeBorder(
+              accent.opacity(isInactive ? 0.12 : 0.22),
               lineWidth: 0.75
             )
             .allowsHitTesting(false)

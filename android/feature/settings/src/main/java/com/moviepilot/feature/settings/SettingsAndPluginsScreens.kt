@@ -1982,12 +1982,17 @@ private fun PluginCardItem(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(animatedAccent.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
+                                            .background(if (colors.isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.06f))
+                                            .border(
+                                                width = 0.5.dp,
+                                                color = if (colors.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.10f),
+                                                shape = RoundedCornerShape(6.dp),
+                                            )
                                             .padding(horizontal = 6.5.dp, vertical = 2.dp),
                                     ) {
                                         Text(
                                             text = lbl,
-                                            color = animatedAccent,
+                                            color = if (colors.isDark) Color.White.copy(alpha = 0.90f) else colors.textPrimary.copy(alpha = 0.84f),
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
