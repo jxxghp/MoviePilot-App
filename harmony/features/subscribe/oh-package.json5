@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/subscribe",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "MoviePilot HarmonyOS NEXT subscribe HAR",
   "main": "Index.ets",
   "dependencies": {
