@@ -180,3 +180,6 @@ export {
   HarmonyPlaybackProgressReporter,
   PLAYBACK_SYNC_REVISION_KEY
 } from './src/main/ets/api/HarmonyPlaybackProgressReporter';
+
+export { NativePasskeyAuthenticator } from './src/main/ets/api/NativePasskeyAuthenticator';
+export { NativePasskeyProtocol, NativePasskeyInfo } from './src/main/ets/api/NativePasskeyProtocol';

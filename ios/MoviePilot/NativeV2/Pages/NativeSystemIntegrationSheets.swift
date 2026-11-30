@@ -560,3 +560,134 @@ struct NativeWidgetSettingsSheet: View {
     }
   }
 }
+
+/// 当前实例账号的原生通行密钥管理；旧网页凭据保留并清楚标注迁移范围。
+@MainActor
+struct NativePasskeySettingsSheet: View {
+  @State private var session: NativeSession
+  @Environment(\.dismiss) private var dismiss
+  @State private var keys: [NativePasskeyInfo] = []
+  @State private var available = false
+  @State private var loading = true
+  @State private var busy = false
+  @State private var name = ""
+  @State private var password = ""
+  @State private var deleting: NativePasskeyInfo?
+  @State private var message: String?
+  @State private var operation: Task<Void, Never>?
+
+  /// 固定弹窗最初的会话；父视图切换账号重新求值时，旧列表不能改绑到新会话。
+  init(session: NativeSession) {
+    _session = State(initialValue: session)
+  }
+
+  /// 以原生弹窗管理密钥，系统注册结果只交还给打开此弹窗的会话。
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        CinematicBackground()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 16) {
+            Text(L10n.text("网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。"))
+              .font(.subheadline).foregroundStyle(.secondary)
+            if let message { Text(L10n.text(message)).font(.subheadline).foregroundStyle(.secondary) }
+            if loading { ProgressView() }
+            CinematicPanel(padding: 16) {
+              VStack(alignment: .leading, spacing: 12) {
+                TextField(L10n.text("密钥名称"), text: $name).textContentType(.none).autocorrectionDisabled()
+                  .accessibilityIdentifier("native-passkey-name")
+                Button { startRegistration() } label: {
+                  Label(L10n.text("添加通行密钥"), systemImage: "key.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!available || busy || loading)
+                .accessibilityIdentifier("native-passkey-register")
+                if !loading && !available {
+                  Text(L10n.text("当前实例尚未启用原生通行密钥。"))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }
+            ForEach(keys) { key in
+              CinematicPanel(padding: 16) {
+                HStack {
+                  Label(key.name ?? "通行密钥", systemImage: "key.fill")
+                  Spacer()
+                  Text(key.isNative ? "App" : "网页").font(.caption).foregroundStyle(.secondary)
+                  Button(role: .destructive) { password = ""; deleting = key } label: {
+                    Image(systemName: "trash")
+                  }
+                  .disabled(busy)
+                  .accessibilityLabel(L10n.text("删除通行密钥"))
+                }
+              }
+            }
+            if !loading && keys.isEmpty { Text(L10n.text("尚未添加通行密钥")).foregroundStyle(.secondary) }
+          }
+          .padding(CinematicStyle.margin)
+        }
+      }
+      .navigationTitle(L10n.text("通行密钥"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
+      .task { await reload() }
+      .onDisappear { operation?.cancel(); password = "" }
+      .alert("删除通行密钥", isPresented: Binding(
+        get: { deleting != nil }, set: { if !$0 { deleting = nil; password = "" } }
+      )) {
+        SecureField(L10n.text("登录密码"), text: $password)
+        Button("取消", role: .cancel) { deleting = nil; password = "" }
+        Button("删除", role: .destructive) { deleteSelected() }
+      } message: { Text(L10n.text("确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。")) }
+    }
+    .nativeGlassSheet()
+  }
+
+  /// 只读取当前账号摘要；旧后端缺少原生接口时仍展示已有网页密钥。
+  private func reload() async {
+    loading = true
+    defer { loading = false }
+    available = await NativePasskeyManagement.available(session: session, platform: "ios")
+    do { keys = try await NativePasskeyManagement.list(session: session) }
+    catch { message = "读取通行密钥失败，请稍后重试。" }
+  }
+
+  /// 由用户明确点击启动一次注册，取消后不自动重试或打开浏览器。
+  private func startRegistration() {
+    busy = true
+    message = nil
+    operation = Task {
+      defer { busy = false }
+      do {
+        try await NativePasskeyManagement.register(session: session, platform: "ios", name: name) { request in
+          try await NativePasskeyAuthenticator().register(request: request)
+        }
+        message = "通行密钥已添加。"
+        await reload()
+      } catch is CancellationError {
+      } catch PasskeyFailure.canceled {
+      } catch PasskeyFailure.unsupported {
+        message = "当前系统无法完成注册，请检查系统版本、签名和域名关联。"
+      } catch {
+        message = "添加失败，请检查实例配置和 App 的域名关联后重试。"
+      }
+    }
+  }
+
+  /// 密码仅提交一次并立即清空；服务端继续核验当前账号与记录归属。
+  private func deleteSelected() {
+    guard let key = deleting else { return }
+    let confirmation = password
+    deleting = nil
+    password = ""
+    busy = true
+    operation = Task {
+      defer { busy = false }
+      do {
+        try await NativePasskeyManagement.delete(session: session, id: key.id, password: confirmation)
+        await reload()
+      } catch is CancellationError {
+      } catch { message = "删除失败，请检查登录密码后重试。" }
+    }
+  }
+}

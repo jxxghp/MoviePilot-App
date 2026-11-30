@@ -607,25 +607,20 @@ struct NativeV2RootView: View {
           .listRowBackground(Color.clear).listRowSeparator(.hidden)
           .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
-          if model.passkeySupported {
+          if model.passkeySupported || model.resolvedCloudflareTargetAddress != nil {
             CinematicGlassGroup {
-              passkeySecondaryButton
+              HStack(spacing: 10) {
+                if model.passkeySupported { passkeySecondaryButton }
+                if model.resolvedCloudflareTargetAddress != nil { cloudflareSecondaryButton }
+              }
             }
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
           }
         }
       }
-      if model.resolvedCloudflareTargetAddress != nil || model.cloudflareChallengeDetected {
-        if model.form == .login
-          && !model.hasActiveCloudflareSession
-          && !model.cloudflareChallengeDetected
-          && !model.cloudflareAuthenticating
-        {
-          cloudflareCompactGatewayRow
-        } else {
-          cloudflareAccessSection
-        }
+      if model.hasActiveCloudflareSession || model.cloudflareChallengeDetected || model.cloudflareAuthenticating {
+        cloudflareAccessSection
       }
     }
   }
@@ -638,44 +633,56 @@ struct NativeV2RootView: View {
         : L10n.text("若服务部署在 Cloudflare Access 网关后，可先完成 OAuth 授权；不影响 MoviePilot 账号令牌。")
     ) {
       CinematicFormRow(symbol: "shield.lefthalf.filled") {
-        Button {
-          model.authenticateCloudflareAccess()
-        } label: {
+        if model.form == .login {
           HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(
-                model.cloudflareAuthenticating
-                  ? L10n.text("正在进行 Cloudflare Access 认证…")
-                  : (model.hasActiveCloudflareSession
-                    ? L10n.text("重新进行 Cloudflare Access 认证")
-                    : L10n.text("通过 Cloudflare Access 认证"))
-              )
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(
-                model.cloudflareChallengeDetected ? appearance.accentColor : .primary)
-              if model.hasActiveCloudflareSession {
-                Text(L10n.text("已获取 Cloudflare Access 网关凭据"))
-                  .font(.caption2)
-                  .foregroundStyle(NativeTheme.success)
+            Text(model.hasActiveCloudflareSession
+              ? L10n.text("Cloudflare Access 已授权")
+              : L10n.text("检测到 Cloudflare Access 验证要求"))
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
+            Spacer(minLength: 8)
+            if model.cloudflareAuthenticating { ProgressView() }
+          }
+        } else {
+          Button {
+            model.authenticateCloudflareAccess()
+          } label: {
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(
+                  model.cloudflareAuthenticating
+                    ? L10n.text("正在进行 Cloudflare Access 认证…")
+                    : (model.hasActiveCloudflareSession
+                      ? L10n.text("重新进行 Cloudflare Access 认证")
+                      : L10n.text("通过 Cloudflare Access 认证"))
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(
+                  model.cloudflareChallengeDetected ? appearance.accentColor : .primary)
+                if model.hasActiveCloudflareSession {
+                  Text(L10n.text("已获取 Cloudflare Access 网关凭据"))
+                    .font(.caption2)
+                    .foregroundStyle(NativeTheme.success)
+                }
+              }
+              Spacer(minLength: 8)
+              if model.cloudflareAuthenticating {
+                ProgressView()
+              } else {
+                Image(systemName: "arrow.up.forward.app")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(appearance.accentColor)
               }
             }
-            Spacer(minLength: 8)
-            if model.cloudflareAuthenticating {
-              ProgressView()
-            } else {
-              Image(systemName: "arrow.up.forward.app")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(appearance.accentColor)
-            }
+            .contentShape(Rectangle())
           }
-          .contentShape(Rectangle())
+          .buttonStyle(.plain)
+          .disabled(
+            model.busy || model.cloudflareAuthenticating
+              || model.resolvedCloudflareTargetAddress == nil
+          )
+          .accessibilityIdentifier("native-v2-cf-access-auth")
         }
-        .buttonStyle(.plain)
-        .disabled(
-          model.busy || model.cloudflareAuthenticating
-            || model.resolvedCloudflareTargetAddress == nil
-        )
-        .accessibilityIdentifier("native-v2-cf-access-auth")
       }
       if model.hasActiveCloudflareSession {
         CinematicFormDivider()
@@ -768,44 +775,38 @@ struct NativeV2RootView: View {
     }.buttonStyle(.plain).accessibilityIdentifier(id)
   }
 
-  /// 登录页在未触发网关拦截且未持有网关会话时收敛为轻量化入口，避免在双登录按钮下方堆叠厚重卡片。
-  private var cloudflareCompactGatewayRow: some View {
-    Section {
-      Button {
-        model.authenticateCloudflareAccess()
-      } label: {
-        HStack(spacing: 7) {
+  /// Cloudflare Access 图标按钮与通行密钥按钮共享登录页的次级认证行。
+  private var cloudflareSecondaryButton: some View {
+    let isDisabled = model.busy || model.cloudflareAuthenticating
+    return Button {
+      model.authenticateCloudflareAccess()
+    } label: {
+      HStack(spacing: 6) {
+        if model.cloudflareAuthenticating {
+          ProgressView().tint(appearance.accentColor)
+        } else {
           Image(systemName: "shield.lefthalf.filled")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(appearance.accentColor)
-          Text(L10n.text("通过 Cloudflare Access 认证"))
             .font(.footnote.weight(.medium))
-            .foregroundStyle(.secondary)
-          Image(systemName: "arrow.up.forward.app")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary.opacity(0.8))
+            .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : appearance.accentColor)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background {
-          Capsule()
-            .fill(NativeTheme.chipFill)
-            .overlay {
-              Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 40)
-        .contentShape(Rectangle())
+        Text("Cloudflare")
+          .font(.footnote.weight(.medium))
+          .lineLimit(1)
+          .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.92))
       }
-      .buttonStyle(.plain)
-      .disabled(
-        model.busy || model.cloudflareAuthenticating || model.resolvedCloudflareTargetAddress == nil
-      )
-      .accessibilityIdentifier("native-v2-cf-access-auth")
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
-      .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .background {
+        Capsule()
+          .fill(appearance.accentColor.opacity(colorScheme == .light ? 0.10 : 0.15))
+          .overlay {
+            Capsule().strokeBorder(appearance.accentColor.opacity(0.34), lineWidth: 0.85)
+          }
+      }
+      .contentShape(Capsule())
     }
+    .buttonStyle(.plain)
+    .disabled(isDisabled || model.resolvedCloudflareTargetAddress == nil)
+    .accessibilityIdentifier("native-v2-cf-access-auth")
   }
 
   /// 次级玻璃胶囊通行密钥登录按钮：无需填写账号密码即可直接唤起系统通行密钥面板。
@@ -817,24 +818,25 @@ struct NativeV2RootView: View {
         #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
       model.loginWithPasskey()
     } label: {
-      HStack(spacing: 9) {
+      HStack(spacing: 6) {
         if model.passkeyAuthenticating {
           ProgressView()
             .tint(appearance.accentColor)
         } else {
           Image(systemName: "person.badge.key.fill")
-            .font(.subheadline.weight(.semibold))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(
               isDisabled ? Color.primary.opacity(0.42) : appearance.accentColor
             )
         }
-        Text(L10n.text("使用通行密钥登录"))
-          .font(.body.weight(.semibold))
+        Text("通行密钥")
+          .font(.footnote.weight(.medium))
+          .lineLimit(1)
           .foregroundStyle(
             isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.92)
           )
       }
-      .frame(maxWidth: .infinity, minHeight: 50)
+      .frame(maxWidth: .infinity, minHeight: 44)
       .background {
         Capsule()
           .fill(

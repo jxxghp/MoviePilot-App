@@ -12,6 +12,8 @@ MoviePilot 官方单仓三端全原生移动与大屏客户端，基于单一事
 
 Android 播放设置与使用限制见 [外部播放器说明](docs/android-external-playback.md)。
 
+三端原生通行密钥的实例配置、旧凭据迁移、正式签名与域名部署要求见 [原生通行密钥说明](docs/design/passkey-authentication.md)。
+
 ## 仓库目录结构
 
 ```text

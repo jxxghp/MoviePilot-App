@@ -10,6 +10,7 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>MoviePilotNativePasskeysEnabled</key><true/>
   <key>MoviePilotAPNsEnvironment</key><string>$(MOVIEPILOT_APNS_ENVIRONMENT)</string>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>org.moviepilot.app.notification</string>

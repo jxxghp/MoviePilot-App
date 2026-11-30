@@ -16,6 +16,7 @@
     <string name="mp_060bd69b" formatted="false">專輯封面</string>
     <string name="mp_061c171e" formatted="false">上一頁預覽</string>
     <string name="mp_06507d6e" formatted="false">暫無已安裝外掛</string>
+    <string name="mp_06caf5dc" formatted="false">網頁</string>
     <string name="mp_07c1bdfb" formatted="false">重新整理帳號狀態</string>
     <string name="mp_08128200" formatted="false">僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解</string>
     <string name="mp_082dd865" formatted="false">自訂標頭權杖</string>
@@ -28,6 +29,7 @@
     <string name="mp_09fe2f71" formatted="false">無法連接此實例，請檢查地址、網路和服務狀態。</string>
     <string name="mp_0d1d4913" formatted="false">尚無資料</string>
     <string name="mp_0d776c4b" formatted="false">複製綁定碼</string>
+    <string name="mp_0d7e9ade" formatted="false">無法確認目前實例帳號身分，請重新登入。</string>
     <string name="mp_0df05ba1" formatted="false">無法恢復系統音頻會話，請手動繼續播放。</string>
     <string name="mp_0fecb1ba" formatted="false">繼續收聽</string>
     <string name="mp_0fee3e35" formatted="false">追劇與社區</string>
@@ -59,6 +61,7 @@
     <string name="mp_19c0b3d2" formatted="false">通行密鑰驗證已過期，請重新嘗試。</string>
     <string name="mp_1_1_d1d3a4ce" formatted="false">每年 1 月 1 日</string>
     <string name="mp_1_eea4bd1a" formatted="false">每月 1 日</string>
+    <string name="mp_1a317b13" formatted="false">登入密碼</string>
     <string name="mp_1ba3846c" formatted="false">桌面、鎖屏與今天視圖</string>
     <string name="mp_1bddd5aa" formatted="false">請在對應服務登錄後，重新啓用小組件資料。</string>
     <string name="mp_1cead06d" formatted="false">放棄修改</string>
@@ -101,6 +104,7 @@
     <string name="mp_2d526151" formatted="false">下載未完成</string>
     <string name="mp_2e151582" formatted="false">海報加載中</string>
     <string name="mp_2e728a38" formatted="false">字幕字號</string>
+    <string name="mp_2f3a6a3e" formatted="false">讀取通行密鑰失敗，請稍後重試。</string>
     <string name="mp_2f752c00" formatted="false">移除</string>
     <string name="mp_307161a0" formatted="false">顯示操作菜單</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">每個服務使用當前帳號的只讀資料。有效期為 30 天，屆時需在 App 內續期；退出帳號會移除資料。更新頻率由 iOS 決定。</string>
@@ -110,6 +114,8 @@
     <string name="mp_32249c71" formatted="false">賬號與綁定</string>
     <string name="mp_32bc332f" formatted="false">區域網直連</string>
     <string name="mp_33246f6a" formatted="false">完成</string>
+    <string name="mp_3371cf20" formatted="false">目前實例尚未啟用原生通行密鑰。</string>
+    <string name="mp_33a51c57" formatted="false">確認後只刪除目前實例中的記錄，系統密碼管理器中的密鑰可另行移除。</string>
     <string name="mp_33b6a458" formatted="false">服務暫時不可用，正在自動重試…</string>
     <string name="mp_344d0525" formatted="false">無法連線至服務，請重試或變更位址。</string>
     <string name="mp_348e7686" formatted="false">剩餘 %1$s</string>
@@ -177,6 +183,7 @@
     <string name="mp_51d80639" formatted="false">月份</string>
     <string name="mp_523e40a0" formatted="false">發現</string>
     <string name="mp_5319af76" formatted="false">訂閱</string>
+    <string name="mp_53d248e4" formatted="false">刪除通行密鑰</string>
     <string name="mp_55a8b99f" formatted="false">服務回應無法解析，請檢查後端版本及位址。</string>
     <string name="mp_567cb450" formatted="false">未比對到彈幕</string>
     <string name="mp_5692388b" formatted="false">快捷工具與系統診斷</string>
@@ -190,6 +197,7 @@
     <string name="mp_5_31dad6cc" formatted="false">產生 5 分鐘管道關聯綁定碼</string>
     <string name="mp_5a781bec" formatted="false">繼續收聽？</string>
     <string name="mp_5b6bd8b2" formatted="false">無法存取安全儲存，請解鎖裝置後重試。</string>
+    <string name="mp_5c23b974" formatted="false">加入通行密鑰</string>
     <string name="mp_5c8a9476" formatted="false">當前安裝</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\n將清除此服務保存的帳號密碼、登錄狀態和網頁資料。</string>
     <string name="mp_5ea60e8a" formatted="false">即時會話同步</string>
@@ -249,7 +257,9 @@
     <string name="mp_7d34369f" formatted="false">媒體伺服器進度同步與賬號綁定</string>
     <string name="mp_7debf9cb" formatted="false">設定</string>
     <string name="mp_7e45236f" formatted="false">分類探索</string>
+    <string name="mp_7e60ffb1" formatted="false">通行密鑰已加入。</string>
     <string name="mp_7ea6ff3e" formatted="false">無法讀取播放資訊，請確認影片仍在媒體庫中並檢查後台連接。</string>
+    <string name="mp_7f045b4b" formatted="false">實例認證選項無效，請檢查實例入口設定。</string>
     <string name="mp_8150b51b" formatted="false">目前格式不相容，已自動切換全能核心</string>
     <string name="mp_81c80048" formatted="false">播放核心與解碼</string>
     <string name="mp_81d56e3e" formatted="false">網路緩衝</string>
@@ -344,6 +354,8 @@
     <string name="mp_app_9ed00266" formatted="false">請在 App 中重新啓用</string>
     <string name="mp_app_ba4a34d9" formatted="false">此實例尚未初始化，請先在瀏覽器中創建管理員，再返回 App 重新檢查。</string>
     <string name="mp_app_be9e79c6" formatted="false">資料已過期，請打開 App 刷新</string>
+    <string name="mp_app_c23bf8cd" formatted="false">網頁密鑰繼續保留。加入原生密鑰後，即可在 App 內直接登入目前實例。</string>
+    <string name="mp_app_d95c0e1d" formatted="false">加入失敗，請檢查實例設定和 App 的網域關聯後重試。</string>
     <string name="mp_app_e726a7ad" formatted="false">App 導航連接已中斷。請確認實例前端已更新，再重新打開。</string>
     <string name="mp_app_fa2776e2" formatted="false">請更新實例的前端資源後，再使用 App 通行密鑰登錄。</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">免費 Apple 個人簽名沒有 APNs 能力。主屏幕通知使用相同的私有 Server，無需開發者帳號。</string>
@@ -391,6 +403,7 @@
     <string name="mp_c493338e" formatted="false">自訂</string>
     <string name="mp_c4ad2079" formatted="false">返回全螢幕</string>
     <string name="mp_c4e4c1a7" formatted="false">設定已儲存</string>
+    <string name="mp_c51c69cc" formatted="false">尚未加入通行密鑰</string>
     <string name="mp_c55d54fe" formatted="false">捲動彈幕</string>
     <string name="mp_c5ca3950" formatted="false">資源</string>
     <string name="mp_c6215495" formatted="false">解除綁定恢復自動比對</string>
@@ -405,6 +418,7 @@
     <string name="mp_ca00c78d" formatted="false">語言切換後會重新加載當前頁面，並與網頁共享設置。</string>
     <string name="mp_cb042c78" formatted="false">符合此欄位的全部值</string>
     <string name="mp_cb20077e" formatted="false">立即重試</string>
+    <string name="mp_cb6be3e5" formatted="false">通行密鑰</string>
     <string name="mp_cbd05864" formatted="false">關閉播放器</string>
     <string name="mp_cc19798b" formatted="false">工作流程</string>
     <string name="mp_cc35d36b" formatted="false">連接超時，請檢查網路及服務狀態後重試。</string>
@@ -414,6 +428,9 @@
     <string name="mp_ce20a22a" formatted="false">正在讀取通知綁定…</string>
     <string name="mp_ce52b3cf" formatted="false">近期入庫</string>
     <string name="mp_cf4f090b" formatted="false">修改顯示名稱</string>
+    <string name="mp_cf79845d" formatted="false">刪除失敗，請檢查登入密碼後重試。</string>
+    <string name="mp_cloudflare_a5b966cd" formatted="false">Cloudflare</string>
+    <string name="mp_d013d4bd" formatted="false">目前系統無法完成註冊，請檢查系統版本、簽名和網域關聯。</string>
     <string name="mp_d04f51a0" formatted="false">沒有符合項目，可直接新增輸入值。</string>
     <string name="mp_d0d89915" formatted="false">強制軟體解碼</string>
     <string name="mp_d0ff6b41" formatted="false">圖標加載中</string>
@@ -455,6 +472,7 @@
     <string name="mp_dns_daec2d0d" formatted="false">無法解析服務地址，請檢查主機名及當前網路的 DNS 設置。</string>
     <string name="mp_e10994d9" formatted="false">未能完成通行密鑰驗證，請重新嘗試。</string>
     <string name="mp_e1119ef7" formatted="false">資源與媒體流轉</string>
+    <string name="mp_e16e03cb" formatted="false">密鑰名稱</string>
     <string name="mp_e188ebca" formatted="false">起點</string>
     <string name="mp_e2a97512" formatted="false">直流播放</string>
     <string name="mp_e3526937" formatted="false">星期</string>
@@ -524,6 +542,7 @@
     <string name="mp_fd3b1706" formatted="false">無法產生安全金鑰，請重試。</string>
     <string name="mp_fd60ff58" formatted="false">訊息推播設定</string>
     <string name="mp_fd900500" formatted="false">簡繁轉換</string>
+    <string name="mp_fd9ce928" formatted="false">管理目前帳號的登入密鑰</string>
     <string name="mp_fdad07e6" formatted="false">下載速度 %1$s，上傳速度 %2$s</string>
     <string name="mp_fdc1bfa5" formatted="false">播放方式</string>
     <string name="mp_fe33307a" formatted="false">媒體</string>

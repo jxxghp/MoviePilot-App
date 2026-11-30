@@ -1,8 +1,11 @@
 """验证真实发布边界：真机/模拟器、主包/扩展、无证书元数据与权限白名单。"""
 
 import importlib.util
+import json
 import plistlib
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -46,7 +49,8 @@ def executable(*, platform=2, signature=None):
 
 
 def archive(path, *, widgets=True, enabled=None, extension_version="1.0.1", extension_platform=2, provision=False,
-            bundle="com.moviepilot.app", app_environment="production", signed_environment="production", widget_push=False):
+            bundle="com.moviepilot.app", app_environment="production", signed_environment="production", widget_push=False,
+            native_passkeys=True, associated_domains=("webcredentials:movie-pilot.org",)):
     """构造完整 ZIP，分别改变扩展元数据而不依赖构建目录或网络。"""
     common = {
         "CFBundleShortVersionString": "1.0.1", "CFBundleVersion": "1", "DTPlatformName": "iphoneos",
@@ -55,6 +59,7 @@ def archive(path, *, widgets=True, enabled=None, extension_version="1.0.1", exte
     root = "Payload/MoviePilot.app"
     app = dict(common, CFBundleIdentifier=bundle, MoviePilotAPNsEnvironment=app_environment)
     app["MoviePilotWidgetsEnabled"] = widgets if enabled is None else enabled
+    app["MoviePilotNativePasskeysEnabled"] = native_passkeys
     with zipfile.ZipFile(path, "w") as target:
         if widgets:
             extension = dict(common, CFBundleIdentifier=bundle + ".widgets", CFBundleShortVersionString=extension_version,
@@ -67,6 +72,8 @@ def archive(path, *, widgets=True, enabled=None, extension_version="1.0.1", exte
         target.writestr(f"{root}/_CodeSignature/CodeResources", b"synthetic-resources")
         target.writestr(f"{root}/Info.plist", plistlib.dumps(app))
         extra = {"aps-environment": signed_environment} if signed_environment is not None else None
+        if associated_domains is not None:
+            extra = dict(extra or {}, **{"com.apple.developer.associated-domains": associated_domains})
         target.writestr(f"{root}/MoviePilot", executable(signature=metadata(extra=extra)))
         if provision:
             target.writestr(f"{root}/embedded.mobileprovision", b"synthetic-forbidden-profile")
@@ -88,6 +95,36 @@ class IpaBoundaryTests(unittest.TestCase):
                     self.assertEqual(value["signing"], "ad-hoc metadata; requires re-signing")
                     self.assertEqual(value["bundleIdentifier"], "com.moviepilot.app")
                     self.assertEqual(value["apnsEnvironment"], "production")
+
+    def test_native_passkeys_are_required_by_default_with_matching_metadata(self):
+        """发布默认要求开启标志和精确 RP；临时关闭包只能通过显式兼容校验。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ipa"
+            archive(path)
+            self.assertTrue(VERIFY.verify_ipa(path, "1.0.1", "1")["nativePasskeys"])
+            archive(path, native_passkeys=False, associated_domains=None)
+            self.assertFalse(VERIFY.verify_ipa(path, "1.0.1", "1", native_passkeys=False)["nativePasskeys"])
+            with self.assertRaises(ValueError):
+                VERIFY.verify_ipa(path, "1.0.1", "1")
+            for enabled, domains in [(False, ["webcredentials:movie-pilot.org"]), (True, None),
+                                     (True, ["webcredentials:other.example"])]:
+                with self.subTest(enabled=enabled, domains=domains), self.assertRaises(ValueError):
+                    archive(path, native_passkeys=enabled, associated_domains=domains)
+                    VERIFY.verify_ipa(path, "1.0.1", "1", native_passkeys=enabled)
+
+    def test_cli_requires_native_passkeys_unless_explicitly_disabled(self):
+        """实际命令行默认拒绝关闭包；临时测试必须明确传入关闭参数。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ipa"
+            command = [sys.executable, str(VERIFY.__file__), str(path), "--version", "1.0.1"]
+            archive(path)
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            self.assertTrue(json.loads(result.stdout)["nativePasskeys"])
+            archive(path, native_passkeys=False, associated_domains=None)
+            rejected = subprocess.run(command, check=False, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            result = subprocess.run(command + ["--no-native-passkeys"], check=True, capture_output=True, text=True)
+            self.assertFalse(json.loads(result.stdout)["nativePasskeys"])
 
     def test_rejects_disabled_mismatched_or_missing_native_push(self):
         """主包配置与生产推送权限须一致，旧包名和扩展夹带推送权限均不能发布。"""

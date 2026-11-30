@@ -23,6 +23,119 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 构造只绑定当前回环实例的公开选项；系统私钥和真实账号均不参与。 */
+    private fun nativePasskeyOptions(instance: String): String {
+        val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+        val challenge = "MPN1\u0000".toByteArray() + java.security.MessageDigest.getInstance("SHA-256")
+            .digest(instance.trimEnd('/').toByteArray()) + ByteArray(32) { 7 }
+        return """{"success":true,"data":{"transaction_token":"${encoder.encodeToString(ByteArray(32) { 9 })}","options":{"rpId":"movie-pilot.org","userVerification":"required","challenge":"${encoder.encodeToString(challenge)}","allowCredentials":[{"type":"public-key","id":"bG9jYWw"}]}}}"""
+    }
+
+    /** 旧管理弹窗在同实例重登、换账号或切换实例后均不得发送任何凭据请求。 */
+    @Test fun nativePasskeyManagementCannotRebindToAnotherSession() = runBlocking {
+        for ((nextInstance, nextAccount) in listOf("a" to 7, "a" to 8, "b" to 7)) {
+            ApiFixture().use { api ->
+                val passkeyRequests = CopyOnWriteArrayList<String>()
+                api.route = { exchange ->
+                    if (exchange.requestURI.path.contains("/mfa/passkey/")) passkeyRequests += exchange.requestURI.path
+                    exchange.reply(404, "{}")
+                }
+                val repo = repository(); api.login(repo, "a")
+                val management = NativePasskeyManagement(repo)
+                assertTrue(management.isCurrent)
+                repo.logout(); api.login(repo, nextInstance, nextAccount)
+                var systemCalls = 0
+                assertFalse(management.isCurrent)
+                assertFalse(management.available())
+                assertTrue(runCatching { management.list() }.isFailure)
+                assertTrue(runCatching { management.delete(1, "synthetic-only") }.isFailure)
+                assertTrue(runCatching {
+                    management.register("synthetic") { systemCalls += 1; "{}" }
+                }.isFailure)
+                assertEquals(0, systemCalls)
+                assertTrue(passkeyRequests.isEmpty())
+            }
+        }
+    }
+
+    /** 原生登录直接提交当前实例，current 验证成功后才激活会话。 */
+    @Test fun nativePasskeyLoginActivatesOnlyVerifiedIdentity() = runBlocking {
+        ApiFixture().use { api ->
+            val paths = CopyOnWriteArrayList<String>()
+            api.currentUser = { it.reply(200, """{"id":7,"name":"member-7","is_active":true,"is_superuser":false,"permissions":{}}""") }
+            api.route = { exchange ->
+                paths += exchange.requestURI.path
+                when {
+                    exchange.requestURI.path.endsWith("/native/authenticate/start") -> {
+                        val body = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
+                        assertTrue(body.contains("${api.base}/a"))
+                        exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                    }
+                    exchange.requestURI.path.endsWith("/native/authenticate/finish") -> exchange.reply(200,
+                        """{"access_token":"synthetic-native","user_id":7,"user_name":"member-7","super_user":true,"permissions":{}}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a"); repo.logout()
+            var systemCalls = 0
+            val result = repo.loginWithNativePasskey("${api.base}/a") { options ->
+                systemCalls += 1
+                assertTrue(options.contains("movie-pilot.org"))
+                """{"type":"public-key","id":"local"}"""
+            }
+            assertTrue(result is LoginOutcome.Success)
+            assertEquals(1, systemCalls)
+            val auth = repo.session.value as SessionState.Authenticated
+            assertEquals("synthetic-native", auth.token)
+            assertFalse(auth.identity.isSuperuser)
+            assertEquals(1, paths.count { it.endsWith("/native/authenticate/finish") })
+            assertTrue(paths.none { it.contains("/passkey/authenticate/") })
+        }
+    }
+
+    /** 缺少活跃用户确认时保持未登录，也不重发一次性完成请求。 */
+    @Test fun nativePasskeyCannotActivateMissingCurrentIdentity() = runBlocking {
+        ApiFixture().use { api ->
+            var finished = 0
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else if (exchange.requestURI.path.endsWith("/native/authenticate/finish")) {
+                    finished += 1
+                    exchange.reply(200, """{"access_token":"synthetic-native","user_id":7,"user_name":"member-7"}""")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository(); api.login(repo, "a"); repo.logout()
+            val result = repo.loginWithNativePasskey("${api.base}/a") { """{"type":"public-key","id":"local"}""" }
+            assertTrue(result is LoginOutcome.Failure)
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertEquals(1, finished)
+        }
+    }
+
+    /** 系统面板挂起时切换实例，旧回调不能提交 finish 或覆盖新会话。 */
+    @Test fun nativePasskeyLateSystemResultCannotCrossInstances() = runBlocking {
+        ApiFixture().use { api ->
+            var finished = 0
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else {
+                    if (exchange.requestURI.path.endsWith("/native/authenticate/finish")) finished += 1
+                    exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a"); repo.logout()
+            val result = repo.loginWithNativePasskey("${api.base}/a") {
+                api.login(repo, "b")
+                """{"type":"public-key","id":"local"}"""
+            }
+            assertTrue(result is LoginOutcome.Failure)
+            assertEquals(0, finished)
+            assertEquals("${api.base}/b", (repo.session.value as SessionState.Authenticated).serverUrl.trimEnd('/'))
+        }
+    }
+
     /** 跨源重定向不能携带任何实例凭据，包括自定义 Cloudflare 头和 Cookie。 */
     @Test fun redirectedImagesStripAllCredentials() {
         ApiFixture().use { target ->

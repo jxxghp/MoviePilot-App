@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/settings",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "MoviePilot HarmonyOS NEXT settings HAR",
   "main": "Index.ets",
   "dependencies": {

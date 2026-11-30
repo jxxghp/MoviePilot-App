@@ -54,6 +54,12 @@
             "actions": ["action.system.home"]
           },
           {
+            "entities": ["entity.system.browsable"],
+            "actions": ["ohos.want.action.viewData"],
+            "uris": [{ "scheme": "https", "host": "movie-pilot.org" }],
+            "domainVerify": true
+          },
+          {
             "actions": ["ohos.want.action.viewData"],
             "uris": [
               { "scheme": "moviepilot" },

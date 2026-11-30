@@ -271,7 +271,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 config = json.loads(body)
                 name, mode = config["profile"], config["mode"]
                 if name not in self.server.profiles or mode not in {
-                    "ready", "new", "otp", "expired", "unavailable", "slow",
+                    "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
@@ -601,6 +601,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             ("POST", "api/v1/login/access-token"),
             ("GET", "api/v1/user/current"),
             ("GET", "api/v1/auth/providers"),
+            ("GET", "api/v1/mfa/passkey/native/status"),
         }
         if name not in self.server.profiles or (self.command, endpoint) not in allowed:
             with self.server.lock:
@@ -619,6 +620,10 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.initialization(name, mode, body)
         elif endpoint.endswith("access-token"):
             self.login(name, mode, body)
+        elif endpoint == "api/v1/mfa/passkey/native/status":
+            # 仅用于布局验收，不提供合成成功的系统注册或认证响应。
+            enabled = mode == "native-passkey"
+            self.reply(200, {"success": True, "data": {"available": enabled, "enabled": enabled}})
         elif endpoint == "api/v1/auth/providers":
             self.reply(
                 200,

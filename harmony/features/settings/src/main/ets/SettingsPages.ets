@@ -1,3 +1,4 @@
+import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
 import { bundleManager } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
@@ -1807,6 +1808,7 @@ export struct HarmonySettingsHubPage {
   @Prop serverUrl: string = '';
   @Prop userName: string = 'admin';
   @Prop isSuperuser: boolean = true;
+  @State private showPasskeySettingsSheet: boolean = false;
   @State private stats: MpDashboardStats = {
     movieCount: 0, tvCount: 0, episodeCount: 0, userCount: 0,
     storageUsedBytes: 0, storageTotalBytes: 0,
@@ -2503,6 +2505,12 @@ export struct HarmonySettingsHubPage {
     } finally {
       this.authGenerating = false;
     }
+  }
+
+  /** 当前账号的通行密钥管理半模态，不影响其它设置与管理员权限。 */
+  @Builder
+  private passkeySettingsSheetBuilder() {
+    NativePasskeySettingsSheet({ isDark: this.isDark, onClose: () => { this.showPasskeySettingsSheet = false; } })
   }
 
   @Builder
@@ -5326,6 +5334,11 @@ export struct HarmonySettingsHubPage {
               }
             }
 
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            HarmonySettingsRow({ title: '通行密钥', sub: '管理当前账号的登录密钥', symbolName: 'sys.symbol.key',
+              symbolTint: this.accentHex, onTap: () => { this.showPasskeySettingsSheet = true; } })
+          }
+
           // 账号与版本
           CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
             Column() {
@@ -5487,6 +5500,12 @@ export struct HarmonySettingsHubPage {
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showPasskeySettingsSheet, this.passkeySettingsSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR, showClose: false, dragBar: true,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showAccountBindSheet, this.accountBindSheetBuilder(), {

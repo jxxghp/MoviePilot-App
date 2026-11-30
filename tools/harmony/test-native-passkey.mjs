@@ -1,0 +1,209 @@
+/** 对实际 ArkTS 固定 RP 协议与系统适配器执行单元回归；不冒充真机或生产域名关联验收。 */
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const sdkRoots = [
+  process.env.DEVECO_SDK_HOME,
+  process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk',
+].filter(Boolean)
+const compilerPath = sdkRoots.flatMap(sdk => [
+  path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+  path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+  path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compilerPath, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compilerPath)
+const instance = 'https://instance.example/moviepilot'
+const b64 = bytes => Buffer.from(bytes).toString('base64url')
+
+/** 只替换操作系统能力，实际协议解析、请求转换和错误映射保持产品源码。 */
+function load(name, mocks) {
+  const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', `${name}.ets`), 'utf8')
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics?.length ?? 0, 0)
+  const exports = {}
+  vm.runInNewContext(compiled.outputText, {
+    exports, Uint8Array, canIUse: () => mocks.supported !== false,
+    require: name => {
+      if (mocks.imports?.[name]) return mocks.imports[name]
+      if (name === '@kit.ArkTS') return { util: {
+        TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value) } },
+        Base64Helper: class {
+          decodeSync(value) { return new Uint8Array(Buffer.from(value, 'base64')) }
+          encodeToStringSync(value) { return Buffer.from(value).toString('base64') }
+        },
+      } }
+      if (name === '@kit.CryptoArchitectureKit') return { cryptoFramework: { createMd: () => {
+        const hash = crypto.createHash('sha256')
+        return { update: async blob => { hash.update(blob.data) }, digest: async () => ({ data: new Uint8Array(hash.digest()) }) }
+      } } }
+      if (name === '@kit.OnlineAuthenticationKit') return { fido2: mocks.fido2 }
+      throw new Error(`unexpected OS import: ${name}`)
+    },
+  })
+  return exports[name]
+}
+
+/** 为本地实例构造合成服务器挑战，凭据和签名从不接触真实用户。 */
+function fixture(address = instance, registration = false) {
+  const challenge = Buffer.concat([Buffer.from('MPN1\0'), crypto.createHash('sha256').update(address).digest(), Buffer.alloc(32, 7)])
+  const options = {
+    challenge: b64(challenge), rpId: 'movie-pilot.org', rp: { id: 'movie-pilot.org', name: 'MoviePilot' },
+    allowCredentials: [{ type: 'public-key', id: b64('local-credential') }],
+    userVerification: 'required', user: { id: b64(Buffer.alloc(32, 1)), name: 'member', displayName: 'member' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  }
+  if (registration) delete options.allowCredentials
+  return JSON.stringify({ success: true, data: { options, transaction_token: b64(Buffer.alloc(32, 9)) } })
+}
+
+test('fixed RP challenges bind full instance address, including reverse proxy path', async () => {
+  const protocol = load('NativePasskeyProtocol', {})
+  const request = await protocol.parse(fixture(), instance)
+  assert.equal(request.transactionToken, b64(Buffer.alloc(32, 9)))
+  for (const other of ['https://evil.example', 'https://instance.example/other', 'http://instance.example/moviepilot']) {
+    await assert.rejects(protocol.parse(fixture(other), instance))
+  }
+})
+
+test('login refuses missing allowed credentials and registration cannot substitute login', async () => {
+  const protocol = load('NativePasskeyProtocol', {})
+  await assert.rejects(protocol.parse(fixture(instance, true), instance))
+  await protocol.parse(fixture(instance, true), instance, true)
+  const empty = JSON.parse(fixture())
+  empty.data.options.allowCredentials = []
+  await assert.rejects(protocol.parse(JSON.stringify(empty), instance))
+})
+
+test('native adapter converts byte arrays and returns standard WebAuthn JSON without browser APIs', async () => {
+  const calls = []
+  const fido2 = {
+    PublicKeyCredentialType: { PUBLIC_KEY: 'public-key' }, UserVerificationRequirement: { REQUIRED: 'required' },
+    CredentialMediationRequirement: { REQUIRED: 'required' }, Algorithm: { ES256: -7 },
+    authenticate: async (context, options) => { calls.push(options); return { authenticationResponseJson: { type: 'public-key', id: 'local' } } },
+    register: async (context, options) => { calls.push(options); return { registrationResponseJson: { type: 'public-key', id: 'new' } } },
+  }
+  const adapter = load('NativePasskeyAuthenticator', { fido2 })
+  const options = JSON.parse(fixture()).data.options
+  assert.equal(JSON.parse(await adapter.authenticate({}, JSON.stringify(options))).id, 'local')
+  assert.ok(calls[0].publicKey.challenge instanceof Uint8Array)
+  assert.equal(calls[0].publicKey.userVerification, 'required')
+  assert.equal(JSON.parse(await adapter.register({}, JSON.stringify(options))).id, 'new')
+  assert.equal(calls[1].publicKey.authenticatorSelection.userVerification, 'required')
+  assert.equal(calls[1].publicKey.user.id.length, 32)
+})
+
+test('unsupported systems, cancel and expiry fail closed without browser fallback', async () => {
+  const options = JSON.stringify(JSON.parse(fixture()).data.options)
+  const unsupported = load('NativePasskeyAuthenticator', { supported: false })
+  await assert.rejects(unsupported.authenticate({}, options), /unsupported/)
+  for (const [code, expected] of [[1021300004, /canceled/], [1021300010, /canceled/], [1021300005, /expired/]]) {
+    const fido2 = {
+      PublicKeyCredentialType: { PUBLIC_KEY: 'public-key' }, UserVerificationRequirement: { REQUIRED: 'required' },
+      CredentialMediationRequirement: { REQUIRED: 'required' }, authenticate: async () => { throw { code } },
+    }
+    await assert.rejects(load('NativePasskeyAuthenticator', { fido2 }).authenticate({}, options), expected)
+  }
+})
+
+
+/** 实际仓库执行原生 REST 协议，仅替换网络、系统关联与 Rust 地址边界。 */
+function repositoryHarness(current = { id: 7, name: 'member', is_active: true }) {
+  const paths = []
+  const manager = { hydrateOrigin: async () => {}, refreshIfNeeded: async () => {} }
+  const transport = class {
+    isAllowSelfSigned() { return false }
+    setBaseUrl() {}
+    clearCookies() {}
+    async execute(url) {
+      paths.push(url)
+      let body
+      if (url.endsWith('/start')) body = fixture()
+      else if (url.endsWith('/finish')) body = JSON.stringify({ access_token: 'synthetic-native' })
+      else if (url.endsWith('/current')) body = JSON.stringify(current)
+      else throw new Error('unexpected request')
+      return { status: 200, body, headers: {} }
+    }
+  }
+  const protocol = load('NativePasskeyProtocol', {})
+  const repository = load('MoviePilotRepository', { imports: {
+    '@kit.ImageKit': {}, './PasskeyAuthManager': {},
+    './HarmonyPlaybackProgressReporter': {}, './HarmonyPlaybackRouteResolver': {},
+    '../network/NativeRcpTransport': { NativeRcpTransport: transport },
+    '../bridge/RustCoreBridge': { RustCoreBridge: {
+      normalizeServerAddress: value => value.replace(/\/+$/, ''),
+      buildV3EndpointUrl: (base, path) => `${base}/api/v1/${path.join('/')}`,
+      detectCloudflareAccessChallenge: () => ({ isChallenge: false }),
+    } },
+    './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => manager } },
+    './NativePasskeyProtocol': { NativePasskeyProtocol: protocol },
+    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '' }) } },
+  } })
+  return { repo: new repository(), paths }
+}
+
+test('native repository activates only the current instance verified identity', async () => {
+  const { repo, paths } = repositoryHarness()
+  const result = await repo.loginWithNativePasskey(instance, '', async () => '{"type":"public-key","id":"local"}', () => true)
+  assert.equal(result.success, true)
+  assert.equal(repo.token, 'synthetic-native')
+  assert.equal(repo.baseUrl, instance)
+  assert.equal(paths.filter(path => path.endsWith('/finish')).length, 1)
+  assert.equal(paths.filter(path => path.endsWith('/current')).length, 1)
+})
+
+test('native repository rejects missing active flag or local user identity', async () => {
+  for (const identity of [{ id: 7, name: 'member' }, { id: 0, name: 'member', is_active: true }, { id: 7, is_active: true }]) {
+    const { repo, paths } = repositoryHarness(identity)
+    const result = await repo.loginWithNativePasskey(instance, '', async () => '{"type":"public-key","id":"local"}', () => true)
+    assert.equal(result.success, false)
+    assert.equal(repo.token, '')
+    assert.equal(paths.filter(path => path.endsWith('/finish')).length, 1)
+  }
+})
+
+test('native repository ignores late system results after account or instance changes', async () => {
+  for (const nextInstance of [instance, 'https://other.example']) {
+    const { repo, paths } = repositoryHarness()
+    const result = await repo.loginWithNativePasskey(instance, '', async () => {
+      repo.configure(nextInstance, 'synthetic-new-account', 'next-member', false)
+      return '{"type":"public-key","id":"local"}'
+    }, () => true)
+    assert.equal(result.canceled, true)
+    assert.equal(repo.token, 'synthetic-new-account')
+    assert.equal(repo.baseUrl, nextInstance)
+    assert.equal(paths.filter(path => path.endsWith('/finish')).length, 0)
+  }
+})
+
+/** 旧管理弹窗持有原代次，重登同实例或切换实例均不触发网络和系统认证器。 */
+test('passkey management rejects a stale modal session before every operation', async () => {
+  for (const nextInstance of [instance, 'https://other.example']) {
+    const { repo, paths } = repositoryHarness()
+    repo.configure(instance, 'synthetic-old-account', 'member', false)
+    const generation = repo.nativePasskeySession()
+    repo.configure(nextInstance, 'synthetic-new-account', 'member', false)
+    paths.length = 0
+    let systemCalls = 0
+    await assert.rejects(repo.nativePasskeyRegistrationAvailable(generation), /session_changed/)
+    await assert.rejects(repo.fetchPasskeys(generation), /session_changed/)
+    await assert.rejects(repo.registerNativePasskey('synthetic', async () => {
+      systemCalls += 1
+      return '{}'
+    }, () => true, generation), /session_changed/)
+    await assert.rejects(repo.deletePasskey(1, 'synthetic-only', generation), /session_changed/)
+    assert.equal(systemCalls, 0)
+    assert.equal(paths.length, 0)
+  }
+})
