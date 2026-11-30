@@ -1880,6 +1880,36 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 从真实首页取图，媒体库主图、封面组、最新入库和继续观看均保留 Cookie 代理要求。
+  func testNativeMediaServerCookieArtwork() async throws {
+    let app = try await signInToNativeBusiness(mode: "cookie-artwork")
+    defer { app.terminate() }
+    for identifier in [
+      "native-discover-provider-library|main",
+      "native-discover-provider-library|list",
+      "native-discover-poster-latest|飞牛|latest",
+    ] {
+      let card = app.descendants(matching: .any)[identifier].firstMatch
+      reveal(card, app: app)
+      XCTAssertTrue(card.waitForExistence(timeout: 12))
+    }
+    let expected = ["library-main.png", "library-list.png", "latest.png", "playing.png"]
+    var counts: [String: [String: Int]] = [:]
+    for _ in 0..<40 {
+      counts = try await stats()
+      if expected.allSatisfy({ (counts["a"]?["cookie-artwork:\($0)"] ?? 0) > 0 }) { break }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    for name in expected {
+      XCTAssertGreaterThan(counts["a"]?["cookie-artwork:\(name)"] ?? 0, 0, name)
+    }
+    XCTAssertEqual(counts["a"]?["cookie-artwork-rejected"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["image-auth-rejected"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+    capture("native-mediaserver-cookie-artwork")
+  }
+
   /// 最新入库真实未看集数、已看完与未知各自显示，刷新后采用新的用户状态。
   func testNativeLatestWatchBadgesRefresh() async throws {
     let app = try await signInToNativeBusiness(mode: "watch-state")
@@ -1920,14 +1950,16 @@ final class NativeV2EntryTests: XCTestCase {
   func testNativeLibraryWatchBadgesRefresh() async throws {
     let app = try await signInToNativeBusiness(mode: "watch-state")
     defer { app.terminate() }
-    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"].firstMatch
+    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
+      .firstMatch
     reveal(library, app: app)
     XCTAssertTrue(library.waitForExistence(timeout: 12))
     tap(library, app: app)
     let pending = app.descendants(matching: .any)["native-mediaserver-item-series-100"].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 12))
     XCTAssertEqual(pending.value as? String, "还有 8 集未看")
-    let season = app.descendants(matching: .any)["native-mediaserver-item-season-pending"].firstMatch
+    let season = app.descendants(matching: .any)["native-mediaserver-item-season-pending"]
+      .firstMatch
     XCTAssertEqual(season.value as? String, "还有 3 集未看")
     let done = app.descendants(matching: .any)["native-mediaserver-item-done"].firstMatch
     XCTAssertEqual(done.value as? String, "已看完")

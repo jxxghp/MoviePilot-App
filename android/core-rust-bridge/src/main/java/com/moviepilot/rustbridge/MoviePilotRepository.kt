@@ -1749,7 +1749,11 @@ class MoviePilotRepository(context: Context) {
                     id = obj.str("id") ?: obj.str("item_id") ?: "",
                     title = obj.str("title") ?: obj.str("name") ?: "",
                     subtitle = obj.str("subtitle") ?: obj.str("episode_title") ?: "",
-                    image = resolveImageUrl(obj.str("image") ?: obj.str("backdrop_path"), maxWidth = 720),
+                    image = resolveImageUrl(
+                        obj.str("image") ?: obj.str("backdrop_path"),
+                        maxWidth = 720,
+                        useCookies = obj.bool("use_cookies") == true,
+                    ),
                     percent = (obj.dbl("percent") ?: 0.0).roundToInt().coerceIn(0, 100),
                     server = obj.str("server") ?: srv,
                     serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
@@ -4471,7 +4475,7 @@ class MoviePilotRepository(context: Context) {
                     itemCount = obj.int("item_count")?.takeIf { it >= 0 },
                     server = srvName,
                     serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
-                    imageUrl = resolveImageUrl(rawImg, maxWidth = 640),
+                    imageUrl = resolveImageUrl(rawImg, maxWidth = 640, useCookies = obj.bool("use_cookies") == true),
                     link = obj.str("link"),
                 )
             }

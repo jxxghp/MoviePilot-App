@@ -2297,6 +2297,7 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 拉取继续观看条目，通过统一映射保留媒体服务器图片鉴权需求。 */
   async fetchContinueWatching(): Promise<MpMediaItem[]> {
     const servers = await this.fetchMediaServerClients();
     const out: MpMediaItem[] = [];
@@ -4261,6 +4262,7 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
+  /** 聚合媒体库封面，兼容 image_list 并保留各媒体库的 Cookie 代理标记。 */
   async fetchMediaServerLibraries(): Promise<MpMediaServerLibrary[]> {
     const res = await Promise.all([
       this.fetchMediaServerClients(),

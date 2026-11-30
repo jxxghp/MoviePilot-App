@@ -186,6 +186,21 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertIsNone(dashboard["data"]["episode_count"])
         self.assertEqual(dashboard["data"]["episode_count_month"], 4)
 
+    def test_media_server_cookie_artwork_requires_explicit_proxy_flag(self):
+        """资源会话有效仍须传递媒体服务器 Cookie 标记，否则不能把错误响应当图片。"""
+        self.request("/__native/config", b'{"profile":"a","mode":"cookie-artwork"}')
+        _, response = self.request("/a/api/v1/mediaserver/library?server=Trim", token="synthetic-native-a")
+        self.assertTrue(all(row["use_cookies"] for row in response["data"]))
+        reference = response["data"][1]["image_list"][0]
+        path = self.base + "/a/api/v1/system/img/0?imgurl=" + reference
+        headers = {"Cookie": "MoviePilot=" + MODULE.NativeHandler.resource_token("a")}
+        with self.assertRaises(HTTPError) as rejected:
+            urlopen(Request(path, headers=headers), timeout=2)
+        self.assertEqual(rejected.exception.code, 403)
+        with urlopen(Request(path + "&use_cookies=true", headers=headers), timeout=2) as image:
+            self.assertEqual(image.headers["Content-Type"], "image/png")
+            self.assertTrue(image.read().startswith(b"\x89PNG\r\n\x1a\n"))
+
     def test_animated_images_preserve_bytes_and_resource_authentication(self):
         """三端共用动画经真实 HTTP 返回原始字节，仍拒绝用主令牌替代资源 Cookie。"""
         self.request("/__native/config", b'{"profile":"a","mode":"animated-images"}')

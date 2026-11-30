@@ -1,4 +1,4 @@
-/** 编译执行实际鸿蒙数据仓库，验证浏览映射、海报观看状态及刷新隔离，不访问真实账号。 */
+/** 编译执行实际鸿蒙数据仓库，验证媒体图片鉴权、观看状态及刷新隔离，不访问真实账号。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -33,6 +33,53 @@ function harness() {
   repo.resolveImageUrl = value => value ?? ''
   return { repo, count: exports.mediaServerUnplayedEpisodeCount, watched: exports.mediaServerShowsWatchedBadge }
 }
+
+test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {
+  const { repo } = harness()
+  delete repo.resolveImageUrl
+  repo.baseUrl = 'https://moviepilot.example.test'
+  repo.tmdbImageDomain = 'image.tmdb.org'
+  repo.bangumiImageDomain = ''
+  repo.bangumiProxyEnable = false
+  repo.transport = { isSameOriginUrl: value => value.startsWith(`${repo.baseUrl}/`) }
+  repo.fetchMediaServerClients = async () => ['Home']
+  repo.fetchMediaServers = async () => [{ name: 'Home', type: 'trimemedia', enabled: true }]
+  const source = 'https://trimemedia.example.test:5666/v/api/v1/sys/img'
+  const rows = [true, false, undefined].map(flag => ({
+    id: String(flag), title: '合成条目', image: `${source}/${String(flag)}.png`,
+    use_cookies: flag,
+  }))
+  const libraries = rows.flatMap(row => [
+    { ...row, id: `${row.id}-image`, name: '合成媒体库' },
+    { ...row, id: `${row.id}-list`, image: undefined, image_list: [row.image], name: '合成媒体库' },
+  ])
+  repo.get = async (segments, query) => {
+    assert.equal(query.server, 'Home')
+    const route = segments.join('/')
+    assert.ok(['mediaserver/library', 'mediaserver/playing', 'mediaserver/latest'].includes(route))
+    return { status: 200, body: JSON.stringify(route.endsWith('/library') ? libraries : rows) }
+  }
+  for (const cache of [false, true]) {
+    repo.globalImageCache = cache
+    const images = [
+      ...(await repo.fetchMediaServerLibraries()).map(item => [item.id, item.imageUrl]),
+      ...(await repo.fetchContinueWatching()).map(item => [item.id, item.posterUrl]),
+      ...(await repo.fetchMediaServerLatest()).map(item => [item.id, item.posterUrl]),
+    ]
+    assert.equal(images.length, 12)
+    for (const [id, image] of images) {
+      assert.equal(image.includes('use_cookies=true'), id.startsWith('true'))
+      if (id.startsWith('true')) {
+        const url = new URL(image)
+        assert.equal(url.origin, repo.baseUrl)
+        assert.equal(url.pathname, '/api/v1/system/img/1')
+        assert.equal(url.searchParams.get('imgurl'), `${source}/true.png`)
+        assert.equal(url.searchParams.get('cache'), String(cache))
+        assert.equal(repo.upgradeImageUrlForCurrentConfig(image), image)
+      }
+    }
+  }
+})
 
 test('浏览条目只使用当前剧或季的真实未看集数，未知与零值不推断看完', async () => {
   const { repo, count, watched } = harness()

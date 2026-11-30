@@ -275,7 +275,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
-                    "watch-state", "watch-state-refreshed", "vue-no-close",
+                    "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -2571,6 +2571,15 @@ export async function get(moduleName) {
             with self.server.lock:
                 profile["counts"]["image-auth-rejected"] += 1
             self.reply(401, {"success": False})
+        elif reference.startswith("https://trimemedia.example.test:5666/v/api/v1/sys/img/"):
+            if endpoint != "api/v1/system/img/0" or query.get("use_cookies") != ["true"]:
+                with self.server.lock:
+                    profile["counts"]["cookie-artwork-rejected"] += 1
+                self.reply(403, {"msg": "Auth Failed", "code": -2, "data": None})
+                return
+            with self.server.lock:
+                profile["counts"][f"cookie-artwork:{reference.rsplit('/', 1)[-1]}"] += 1
+            self.reply_image(reference)
         elif re.fullmatch(r"https://images\.example\.test/animated/(?:two-frames\.(?:gif|png|webp)|static\.png)", reference):
             with self.server.lock:
                 profile["counts"]["image-served"] += 1
@@ -2663,6 +2672,21 @@ export async function get(moduleName) {
     @staticmethod
     def mediaserver_fixture(endpoint, query, mode):
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
+        if mode == "cookie-artwork":
+            image_base = "https://trimemedia.example.test:5666/v/api/v1/sys/img/"
+            if endpoint == "api/v1/mediaserver/clients":
+                return [{"name": "飞牛", "type": "trimemedia"}]
+            if endpoint == "api/v1/mediaserver/library":
+                return [
+                    {"id": "main", "name": "主图媒体库", "use_cookies": True,
+                     "image": image_base + "library-main.png"},
+                    {"id": "list", "name": "封面组媒体库", "use_cookies": True,
+                     "image_list": [image_base + "library-list.png"]},
+                ]
+            if endpoint in {"api/v1/mediaserver/latest", "api/v1/mediaserver/playing"}:
+                kind = endpoint.rsplit("/", 1)[-1]
+                return [{"id": kind, "title": "飞牛鉴权封面", "type": "Movie", "percent": 42,
+                         "image": image_base + kind + ".png", "use_cookies": True}]
         if mode not in {"mediaserver", "watch-state", "watch-state-refreshed"}:
             if endpoint == "api/v1/mediaserver/browse":
                 return {"items": [], "total_count": 0, "start_index": 0, "limit": 30, "has_more": False}

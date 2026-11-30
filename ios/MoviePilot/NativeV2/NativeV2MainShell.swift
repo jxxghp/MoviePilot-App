@@ -1236,12 +1236,13 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeDiscoverPage(
         session: session,
         content: discovery,
-        artwork: { reference, role in
+        artwork: { reference, role, useCookies in
           AnyView(
             NativeMediaArtwork(
               session: session, reference: reference, role: role,
               maximumWidth: role == .backdrop
-                ? 1280 : (role == .continueWatching || role == .provider ? 720 : 420)))
+                ? 1280 : (role == .continueWatching || role == .provider ? 720 : 420),
+              useCookies: useCookies))
         },
         onOpenSearch: { selectedTab = .search },
         onSearchMedia: { media in
@@ -2901,6 +2902,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       year: item.year?.value,
       detail: item.subtitle,
       posterReference: item.image,
+      useCookies: item.useCookies ?? false,
       mediaServerItemID: rawItemID,
       mediaServerName: resolvedServer,
       mediaServerItemType: item.type
@@ -2923,6 +2925,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       title: title,
       year: item.year?.value ?? item.subtitle,
       posterReference: item.image,
+      useCookies: item.useCookies ?? false,
       mediaServerItemID: rawItemID,
       mediaServerName: resolvedServer,
       mediaServerItemType: item.itemType ?? item.type,
@@ -2943,6 +2946,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       name: name,
       itemCount: item.itemCount,
       artworkReference: item.image ?? item.imageList?.first,
+      useCookies: item.useCookies ?? false,
       server: !server.isEmpty ? server : (item.server ?? server),
       serverType: item.serverType ?? defaultServerType,
       serverID: item.serverID?.value,
@@ -3332,13 +3336,14 @@ struct NativeMediaArtwork: View {
     onImageResolved?(decoded.firstFrame)
   }
 
-  /// 缓存键覆盖服务器实例、用户 ID、尺寸与规范化 URL，跨冷启动复用本地磁盘缓存，登出时按作用域清理。
+  /// 缓存键覆盖实例、用户、尺寸、Cookie 代理需求与图片 URL，鉴权需求改变时重新加载。
   private var cacheKey: String {
     let settings = NativeGlobalImageSettingsStore.shared.currentSettings(for: session)
     return [
       session.scope.instanceID.uuidString,
       String(session.scope.userID),
       String(maximumWidth),
+      useCookies ? "cookies" : "public",
       normalizedURL(using: settings)?.absoluteString ?? reference ?? "",
     ].joined(separator: "|")
   }
@@ -3908,6 +3913,8 @@ private struct NativeMediaServerPlayItem: Decodable, Sendable {
   let subtitle: String?
   let year: NativeMediaServerScalar?
   let image: String?
+  /// 不在客户端保存媒体服务器凭据，仅把鉴权需求传给同源图片代理。
+  let useCookies: Bool?
   let percent: Double?
   let itemType: String?
   let played: Bool?
@@ -3917,6 +3924,7 @@ private struct NativeMediaServerPlayItem: Decodable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case id, server, type, title, subtitle, year, image, percent, played
     case itemID = "item_id"
+    case useCookies = "use_cookies"
     case itemType = "item_type"
     case unplayedCount = "unplayed_count"
   }
@@ -3932,6 +3940,8 @@ private struct NativeMediaServerLibrary: Decodable, Sendable {
   let itemCount: Int?
   let image: String?
   let imageList: [String]?
+  /// 主封面与封面列表共用后端提供的图片鉴权标记。
+  let useCookies: Bool?
   let link: String?
   let serverType: String?
   let serverID: NativeMediaServerScalar?
@@ -3942,6 +3952,7 @@ private struct NativeMediaServerLibrary: Decodable, Sendable {
     case itemID = "item_id"
     case itemCount = "item_count"
     case imageList = "image_list"
+    case useCookies = "use_cookies"
     case serverType = "server_type"
     case serverID = "server_id"
   }
