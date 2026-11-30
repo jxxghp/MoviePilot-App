@@ -112,6 +112,40 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * 最新入库与媒体库共用的未观看集数角标，确保海报上的尺寸、配色和描边保持一致。
+ *
+ * @param unplayedCount 尚未观看的集数；非正数时不显示
+ * @param modifier 外部布局修饰符
+ */
+@Composable
+fun NativeUnplayedCountBadge(
+    unplayedCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (unplayedCount <= 0) return
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF2CC856))
+            .border(1.4.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = unplayedCount.toString(),
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics {
+                contentDescription = "还有 $unplayedCount 集未看"
+            },
+        )
+    }
+}
+
 /** 自适应高对比小角标（依据 Material 3 Expressive 亮度自动计算前景字色，浅粉彩自动配深墨字）。 */
 @Composable
 fun NativeAdaptiveBadge(
@@ -981,20 +1015,10 @@ fun NativePosterCard(
                 }
             }
             if (unplayedCount != null && unplayedCount > 0) {
-                Box(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
-                        .clip(CircleShape).background(Color(0xFF2CC856))
-                        .border(1.4.dp, Color.White.copy(alpha = 0.92f), CircleShape)
-                        .padding(horizontal = 5.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = unplayedCount.toString(), color = Color.White,
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { contentDescription = "还有 $unplayedCount 集未看" },
-                    )
-                }
+                NativeUnplayedCountBadge(
+                    unplayedCount = unplayedCount,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                )
             } else if (watched || inLibrary) {
                 Box(
                     modifier = Modifier

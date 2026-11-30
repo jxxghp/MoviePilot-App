@@ -69,6 +69,7 @@ import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeEntityLogo
+import com.moviepilot.designsystem.NativeUnplayedCountBadge
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
@@ -597,22 +598,10 @@ fun MediaServerLibraryScreen(
                                     )
                                 }
                                 if ((entry.unplayedEpisodeCount ?: 0) > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            "${entry.unplayedEpisodeCount}", color = colors.primaryButtonFg,
-                                            fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.semantics {
-                                                contentDescription = "还有 ${entry.unplayedEpisodeCount} 集未看"
-                                            },
-                                        )
-                                    }
+                                    NativeUnplayedCountBadge(
+                                        unplayedCount = entry.unplayedEpisodeCount ?: 0,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                                    )
                                 } else if (entry.showsWatchedBadge) {
                                     Box(
                                         modifier = Modifier
