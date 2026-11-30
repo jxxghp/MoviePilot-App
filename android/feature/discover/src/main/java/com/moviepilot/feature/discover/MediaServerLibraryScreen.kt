@@ -39,11 +39,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,14 +81,17 @@ import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
-import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerBrowsePager
 import com.moviepilot.rustbridge.MediaServerClientDto
 import com.moviepilot.rustbridge.MediaServerFilterOptionsDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
+import com.moviepilot.rustbridge.MediaServerLibraryQuery
 import com.moviepilot.rustbridge.MoviePilotRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -130,13 +135,26 @@ fun MediaServerLibraryScreen(
     var searchText by remember { mutableStateOf("") }
     var committedSearch by remember { mutableStateOf("") }
 
-    var items by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var totalCount by remember { mutableStateOf(0) }
-    var hasMore by remember { mutableStateOf(false) }
+    val query = MediaServerLibraryQuery(
+        server = activeServer,
+        libraryId = activeLibraryId.ifBlank { null },
+        libraryType = activeLibraryType,
+        sortBy = sortBy,
+        genre = selectedGenre,
+        year = selectedYear,
+        playedFilter = playedFilter,
+        keyword = committedSearch,
+    )
+    val pager = remember(repository, query) {
+        MediaServerBrowsePager { startIndex -> query.fetchPage(repository, startIndex) }
+    }
+    val browseState by pager.state.collectAsState()
+    val items = browseState.items
+    val totalCount = browseState.totalCount
+    val isLoading = browseState.isLoading
+    val isLoadingMore = browseState.isLoadingMore
     var isLoadingLibraries by remember { mutableStateOf(true) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    var isLoadingMore by remember { mutableStateOf(false) }
+    var isRefreshing by remember(pager) { mutableStateOf(false) }
     var statusTip by remember { mutableStateOf<String?>(null) }
 
     val isMusicLib = activeLibraryType.equals("音乐", ignoreCase = true) ||
@@ -145,35 +163,20 @@ fun MediaServerLibraryScreen(
 
     /** 刷新时替换整页条目，重新读取当前服务器用户的观看状态。 */
     suspend fun reload(showSpinner: Boolean = true) {
-        if (showSpinner) isLoading = true
-        val itemType = if (activeLibraryType.lowercase() in listOf("合集", "boxsets", "boxset", "collections")) "BoxSet" else null
-        val page = repository.fetchMediaServerBrowse(
-            server = activeServer,
-            libraryId = activeLibraryId.ifBlank { null },
-            sortBy = sortBy,
-            sortOrder = if (sortBy == "name") "asc" else "desc",
-            genre = selectedGenre,
-            year = selectedYear,
-            playedFilter = playedFilter,
-            keyword = committedSearch,
-            startIndex = 0,
-            limit = 30,
-            itemType = itemType,
-        )
-        items = page.items
-        totalCount = page.totalCount
-        hasMore = page.hasMore
-        isLoading = false
-        isRefreshing = false
+        try {
+            pager.reload(showSpinner)
+        } finally {
+            isRefreshing = false
+        }
     }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, pager) {
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             reload(showSpinner = false)
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(repository) {
         coroutineScope {
             isLoadingLibraries = true
             clients = repository.fetchMediaServerClients()
@@ -193,8 +196,6 @@ fun MediaServerLibraryScreen(
                 activeLibraryName = libraries.first().name
                 activeLibraryType = libraries.first().type
             }
-            filterOptions = repository.fetchMediaServerFilters(activeServer, activeLibraryId.ifBlank { null })
-            reload(showSpinner = true)
         }
     }
 
@@ -204,13 +205,29 @@ fun MediaServerLibraryScreen(
         if (trimmed == committedSearch) return@LaunchedEffect
         delay(350)
         committedSearch = trimmed
-        reload(showSpinner = false)
     }
 
-    LaunchedEffect(activeServer, activeLibraryId, sortBy, selectedGenre, selectedYear, playedFilter) {
-        if (activeServer.isNotBlank()) {
-            filterOptions = repository.fetchMediaServerFilters(activeServer, activeLibraryId.ifBlank { null })
-            reload(showSpinner = items.isEmpty())
+    LaunchedEffect(pager, isLoadingLibraries) {
+        if (!isLoadingLibraries) {
+            gridState.scrollToItem(0)
+            filterOptions = repository.fetchMediaServerFilters(query.server, query.libraryId)
+            reload()
+        }
+    }
+
+    // 在页面作用域观察触底，避免网格单元的重组、回收或加载标记变化取消网络请求。
+    LaunchedEffect(pager, gridState) {
+        combine(pager.state, snapshotFlow {
+            val layout = gridState.layoutInfo
+            (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
+        }) { state, (lastVisible, totalVisible) ->
+            state.nextStartIndex.takeIf {
+                !state.isLoading && !state.isLoadingMore && state.hasMore &&
+                    state.items.isNotEmpty() && totalVisible >= state.items.size &&
+                    lastVisible >= totalVisible - 6
+            }
+        }.distinctUntilChanged().collect { nextIndex ->
+            if (nextIndex != null) pager.loadMore()
         }
     }
 
@@ -457,29 +474,7 @@ fun MediaServerLibraryScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(items, key = { idx, it -> "${it.itemId}_$idx" }) { index, entry ->
-                        if (index >= items.size - 6 && hasMore && !isLoadingMore) {
-                            LaunchedEffect(items.size) {
-                                isLoadingMore = true
-                                val next = repository.fetchMediaServerBrowse(
-                                    server = activeServer,
-                                    libraryId = activeLibraryId.ifBlank { null },
-                                    sortBy = sortBy,
-                                    sortOrder = if (sortBy == "name") "asc" else "desc",
-                                    genre = selectedGenre,
-                                    year = selectedYear,
-                                    playedFilter = playedFilter,
-                                    keyword = committedSearch,
-                                    startIndex = items.size,
-                                    limit = 30,
-                                )
-                                val seen = items.map { it.itemId }.toSet()
-                                items = items + next.items.filter { it.itemId !in seen }
-                                hasMore = next.hasMore && next.items.isNotEmpty()
-                                isLoadingMore = false
-                            }
-                        }
-
+                    itemsIndexed(items, key = { idx, it -> "${it.itemId}_$idx" }) { _, entry ->
                         val ratio = if (isMusicLib) 1f else (2f / 3f)
                         Column(
                             modifier = Modifier

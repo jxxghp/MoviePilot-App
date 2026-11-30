@@ -680,6 +680,68 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 电影与合集分库的首屏、续页使用同一类型和筛选条件，33 项全部可达。 */
+    @Test fun mediaLibraryQueriesKeepTheirScopeOnEveryPage() = runBlocking {
+        ApiFixture().use { api ->
+            val offsets = CopyOnWriteArrayList<Pair<String, Int>>()
+            api.route = { exchange ->
+                val query = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                    .encodedQuery(exchange.requestURI.rawQuery).build()
+                val library = query.queryParameter("library_id")!!
+                val start = query.queryParameter("start_index")!!.toInt()
+                assertEquals(if (library == "movies") "Movie" else "BoxSet", query.queryParameter("item_type"))
+                assertEquals("Home", query.queryParameter("server"))
+                assertEquals("name", query.queryParameter("sort_by"))
+                assertEquals("asc", query.queryParameter("sort_order"))
+                assertEquals("剧情", query.queryParameter("genre"))
+                assertEquals("2026", query.queryParameter("year"))
+                assertEquals("unplayed", query.queryParameter("played_filter"))
+                assertEquals("合成", query.queryParameter("keyword"))
+                assertEquals("30", query.queryParameter("limit"))
+                offsets += library to start
+                val end = minOf(start + 30, 33)
+                val rows = (start until end).joinToString(",") { """{"item_id":"$library-$it","title":"合成 $it"}""" }
+                exchange.reply(200, """{"data":{"items":[$rows],"total_count":33,"has_more":${end < 33}}}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            for ((library, type) in listOf("movies" to "电影", "collections" to "合集")) {
+                val query = MediaServerLibraryQuery("Home", library, type, "name", "剧情", 2026, "unplayed", "合成")
+                val pager = MediaServerBrowsePager { query.fetchPage(repo, it) }
+                pager.reload()
+                pager.loadMore()
+                assertEquals(33, pager.state.value.items.size)
+                assertEquals(33, pager.state.value.totalCount)
+                assertFalse(pager.state.value.hasMore)
+                assertEquals(listOf(0, 30), offsets.filter { it.first == library }.map { it.second })
+            }
+        }
+    }
+
+    /** 无效条目和重复海报不改变服务端偏移，避免 300 项等大库被可见数量截断。 */
+    @Test fun mediaLibraryOffsetsUseRawResponseRows() = runBlocking {
+        ApiFixture().use { api ->
+            val offsets = CopyOnWriteArrayList<Int>()
+            api.route = { exchange ->
+                val query = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                    .encodedQuery(exchange.requestURI.rawQuery).build()
+                val start = query.queryParameter("start_index")!!.toInt()
+                offsets += start
+                val rows = if (start == 0) """{"title":"无编号条目"},{"item_id":"one"},{"item_id":"one"}"""
+                    else """{"item_id":"two"}"""
+                exchange.reply(200, """{"items":[$rows],"total_count":4,"has_more":${start == 0}}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val query = MediaServerLibraryQuery("Home", "movies", "电影")
+            val pager = MediaServerBrowsePager { query.fetchPage(repo, it) }
+            pager.reload()
+            assertEquals(3, pager.state.value.nextStartIndex)
+            pager.loadMore()
+            assertEquals(listOf(0, 3), offsets.toList())
+            assertEquals(listOf("one", "two"), pager.state.value.items.map { it.itemId })
+            assertFalse(pager.state.value.hasMore)
+        }
+    }
+
     /** 浏览海报保留整剧和单季的真实计数，矛盾标记数字优先；刷新不借用其他服务器或用户的数据。 */
     @Test fun browseWatchCountsRemainScopedAndRefreshable() = runBlocking {
         ApiFixture().use { api ->

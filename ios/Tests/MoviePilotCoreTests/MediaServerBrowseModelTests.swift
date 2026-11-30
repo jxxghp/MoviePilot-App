@@ -5,6 +5,19 @@ import Testing
 
 /// 验证媒体库浏览与详情的解码、观看状态和轨道选择契约。
 struct MediaServerBrowseModelTests {
+  /// 各类分库与合集使用独立类型过滤，未知库类型仍允许普通混合媒体内容。
+  @Test func libraryBrowseScopesExcludeUnrelatedCollections() {
+    for (type, expected) in [
+      ("电影", "Movie"), ("movies", "Movie"), (" Movie ", "Movie"),
+      ("电视剧", "Series"), ("tvshows", "Series"), ("音乐", "MusicAlbum"),
+      ("合集", "BoxSet"), ("boxsets", "BoxSet"), (" Collection ", "BoxSet"),
+      ("", "Movie,Series,MusicAlbum"), ("mixed", "Movie,Series,MusicAlbum"),
+    ] {
+      #expect(MediaServerItemKind.libraryBrowseItemType(for: type) == expected)
+    }
+    #expect(MediaServerItemKind.libraryBrowseItemType(for: nil) == "Movie,Series,MusicAlbum")
+  }
+
   /// 浏览解码后沿用最新入库规则，整剧与单季独立，未知和非法计数不能推算为看完。
   @Test func browseWatchStateUsesItemScopeAndRefreshSnapshot() throws {
     for (kind, raw, count, watched) in [

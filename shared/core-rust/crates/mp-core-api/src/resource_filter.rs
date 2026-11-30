@@ -44,6 +44,7 @@ pub struct ResourceItem {
     pub page_url: String,
 }
 
+/// 未返回促销倍率时按普通上传和下载计算。
 fn default_one() -> f64 {
     1.0
 }
@@ -73,16 +74,19 @@ impl ResourceItem {
         }
     }
 
-    /// 生成同规格分组键（分辨率 + 介质 + 视频编码 + 制作组 + 版本）。
+    /// 只合并同标题、同体积和同音视频规格的发行版，缺少识别元数据时也不跨影片或季集合并。
     pub fn spec_group_key(&self) -> String {
-        format!(
-            "{}|{}|{}|{}|{}",
+        serde_json::json!([
+            self.title.trim().to_ascii_lowercase(),
+            self.size,
             self.resource_pix.to_ascii_lowercase(),
             self.resource_type.to_ascii_lowercase(),
             self.video_encode.to_ascii_lowercase(),
+            self.audio_encode.to_ascii_lowercase(),
             self.resource_team.to_ascii_lowercase(),
             self.edition.to_ascii_lowercase()
-        )
+        ])
+        .to_string()
     }
 }
 
@@ -221,6 +225,7 @@ impl ResourceFilterEngine {
         }
     }
 
+    /// 同时匹配关键词与各维度筛选，标签保持全部满足的语义。
     fn matches(item: &ResourceItem, c: &ResourceFilterCriteria) -> bool {
         let kw = c.keyword.trim().to_ascii_lowercase();
         if !kw.is_empty()
@@ -244,10 +249,12 @@ impl ResourceFilterEngine {
                     .all(|req| item.labels.iter().any(|lbl| lbl.eq_ignore_ascii_case(req))))
     }
 
+    /// 空选项表示不限，同维度多个选项按大小写无关的并集匹配。
     fn match_set(selected: &[String], value: &str) -> bool {
         selected.is_empty() || selected.iter().any(|s| s.eq_ignore_ascii_case(value))
     }
 
+    /// 按当前排序维度稳定排列资源，供分组选择推荐源。
     fn sort_items(items: &mut [ResourceItem], sort_by: ResourceSortBy) {
         items.sort_by(|a, b| match sort_by {
             ResourceSortBy::Seeders => b.seeders.cmp(&a.seeders),
@@ -262,6 +269,7 @@ impl ResourceFilterEngine {
         });
     }
 
+    /// 从原始资源收集非空筛选候选项，避免当前筛选遮蔽其他选项。
     fn collect_options(items: &[ResourceItem]) -> ResourceFilterOptions {
         let mut sites = BTreeSet::new();
         let mut resolutions = BTreeSet::new();
@@ -321,6 +329,51 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// 站点浏览缺少识别元数据时，不同标题仍须独立分组，做种数不能跨内容累加。
+    #[test]
+    fn keeps_unparsed_site_resources_and_counts_separate() {
+        let resources: Vec<ResourceItem> = serde_json::from_value(serde_json::json!([
+            {"id":"a1","title":"Synthetic.Show.A.S01E01.1080p","site_name":"A","size":1024,"seeders":10},
+            {"id":"a2","title":"Synthetic.Show.A.S01E01.1080p","site_name":"B","size":1024,"seeders":5},
+            {"id":"b1","title":"Synthetic.Show.B.S01E01.1080p","site_name":"A","size":1024,"seeders":20},
+            {"id":"a3","title":"Synthetic.Show.A.S01E02.1080p","site_name":"A","size":1024,"seeders":30}
+        ])).unwrap();
+
+        let result = ResourceFilterEngine::evaluate(&resources, &ResourceFilterCriteria::default());
+        assert_eq!(result.total_count, 4);
+        assert_eq!(result.filtered_count, 4);
+        assert_eq!(result.groups.len(), 3);
+        let first_episode = result
+            .groups
+            .iter()
+            .find(|group| group.primary.id == "a1")
+            .unwrap();
+        assert_eq!(first_episode.items.len(), 2);
+        assert_eq!(first_episode.total_seeders, 15);
+        assert_eq!(result.groups[0].primary.id, "a3");
+        assert_eq!(result.groups[0].total_seeders, 30);
+    }
+
+    /// 同名但体积或音轨不同的发行版不得合并，真正相同的跨站资源仍可合并。
+    #[test]
+    fn separates_release_sizes_and_audio_specs() {
+        let resources: Vec<ResourceItem> = serde_json::from_value(serde_json::json!([
+            {"id":"a","title":"Synthetic.Movie.2026.1080p","size":1024,"audio_encode":"AAC"},
+            {"id":"b","title":"Synthetic.Movie.2026.1080p","size":2048,"audio_encode":"AAC"},
+            {"id":"c","title":"Synthetic.Movie.2026.1080p","size":1024,"audio_encode":"DTS"},
+            {"id":"d","title":" synthetic.movie.2026.1080p ","size":1024,"audio_encode":"aac"}
+        ]))
+        .unwrap();
+
+        let result = ResourceFilterEngine::evaluate(&resources, &ResourceFilterCriteria::default());
+        assert_eq!(result.groups.len(), 3);
+        assert_eq!(
+            result.groups.iter().map(|group| group.items.len()).max(),
+            Some(2)
+        );
+    }
+
+    /// 相同发行版跨站合并，并保持九维筛选与推荐源排序。
     #[test]
     fn groups_same_spec_and_filters_nine_dimensions() {
         let path =
@@ -349,6 +402,7 @@ mod tests {
         assert_eq!(only_free.groups[0].primary.id, "r1");
     }
 
+    /// 三端传入的蛇形或驼峰筛选字段必须得到同样的结果。
     #[test]
     fn accepts_both_camel_case_and_snake_case_criteria_keys() {
         let items = vec![
@@ -408,6 +462,7 @@ mod tests {
         assert_eq!(res.groups[0].primary.id, "1");
     }
 
+    /// 站点返回负数哨兵值时显示未知零计数，避免无符号解码失败。
     #[test]
     fn normalizes_negative_site_count_sentinels() {
         let items: Vec<ResourceItem> = serde_json::from_str(
