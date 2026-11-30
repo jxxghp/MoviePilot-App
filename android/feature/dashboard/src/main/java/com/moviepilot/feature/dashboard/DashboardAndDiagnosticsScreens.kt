@@ -1,6 +1,7 @@
 package com.moviepilot.feature.dashboard
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -126,6 +127,7 @@ import com.moviepilot.rustbridge.DashboardStatsDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NetTestResultDto
+import com.moviepilot.rustbridge.NetTestTargetDto
 import com.moviepilot.rustbridge.PluginDashboardMetaDto
 import com.moviepilot.rustbridge.RecognizeResultDto
 import com.moviepilot.rustbridge.ScheduledServiceDto
@@ -1209,8 +1211,6 @@ private data class WordCategoryMeta(
     val guideNote: String,
 )
 
-private data class NetTargetPreset(val name: String, val url: String)
-
 private fun resolveModuleLogoKind(mod: SystemModuleStatusDto): Pair<String, String>? {
     val probe = "${mod.id} ${mod.name} ${mod.moduleType} ${mod.subType}".lowercase()
     return when {
@@ -1233,7 +1233,7 @@ private fun resolveModuleLogoKind(mod: SystemModuleStatusDto): Pair<String, Stri
  * 全量接入 MoviePilot V3 真实后端接口：
  * - `健康检查`：`GET /api/v1/module/modulelist` + `GET /api/v1/module/moduletest/{id}`；
  * - `名称识别`：`GET /api/v1/media/recognize?title=...`（支持副标题、一键执行与跳转影视详情）；
- * - `网络测试`：`GET /api/v1/system/nettest`（内置常用目标 + 自定义 URL + 代理开关）；
+ * - `网络测试`：`GET /api/v1/system/nettest/targets` + `GET /api/v1/system/nettest?target_id=...`（对齐 iOS）；
  * - `实时日志`：`GET /api/v1/system/logging`（支持日志级别胶囊过滤、关键字检索与手动刷新）；
  * - `定时服务`：`GET /api/v1/dashboard/schedule` + `/api/v1/system/runscheduler`；
  * - `词表`：5 类识别/屏蔽/剧集规则词表读取与保存。
@@ -1252,8 +1252,18 @@ fun ShortcutsDiagnosticsScreen(
     val snackbar = LocalSnackbarHostState.current
 
     val validTools = remember { listOf("健康检查", "名称识别", "网络测试", "实时日志", "定时服务", "词表") }
-    var activeTool by remember(initialTab) {
-        mutableStateOf(if (initialTab in validTools) initialTab else "健康检查")
+    val normalizedInitialTool = remember(initialTab) {
+        when (initialTab) {
+            "系统检查", "健康检查" -> "健康检查"
+            "词表管理", "词表" -> "词表"
+            else -> if (initialTab in validTools) initialTab else "健康检查"
+        }
+    }
+    val activeTool = normalizedInitialTool
+    val displayTitle = when (activeTool) {
+        "健康检查" -> "系统检查"
+        "词表" -> "词表管理"
+        else -> activeTool
     }
     var services by remember { mutableStateOf<List<ScheduledServiceDto>>(emptyList()) }
     var isLoadingServices by remember { mutableStateOf(false) }
@@ -1275,21 +1285,11 @@ fun ShortcutsDiagnosticsScreen(
     var recognizeResult by remember { mutableStateOf<RecognizeResultDto?>(null) }
     var recognizeError by remember { mutableStateOf<String?>(null) }
 
-    // 网络测试真实状态
-    val netPresets = remember {
-        listOf(
-            NetTargetPreset("TheMovieDB API", "https://api.themoviedb.org/3/configuration"),
-            NetTargetPreset("TheMovieDB 网站", "https://www.themoviedb.org"),
-            NetTargetPreset("TMDB 图片节点", "https://image.tmdb.org"),
-            NetTargetPreset("GitHub API", "https://api.github.com"),
-            NetTargetPreset("GitHub 主站", "https://github.com"),
-            NetTargetPreset("Telegram API", "https://api.telegram.org"),
-        )
-    }
-    var netUseProxy by remember { mutableStateOf(true) }
-    var customNetUrl by remember { mutableStateOf("") }
+    // 网络测试真实状态（严格对齐 iOS `nettestContent`：拉取服务端目标清单并逐项测速）
+    var netTargets by remember { mutableStateOf<List<NetTestTargetDto>>(emptyList()) }
+    var isLoadingNetTargets by remember { mutableStateOf(false) }
     var isTestingAllNet by remember { mutableStateOf(false) }
-    val testingNetUrls = remember { mutableStateMapOf<String, Boolean>() }
+    var testingNetTargetId by remember { mutableStateOf<String?>(null) }
     val netResults = remember { mutableStateMapOf<String, NetTestResultDto>() }
 
     var activeWordTab by remember { mutableStateOf("识别词") }
@@ -1401,6 +1401,29 @@ fun ShortcutsDiagnosticsScreen(
         testingModuleIds.remove(moduleId)
     }
 
+    suspend fun runSingleNetTest(target: NetTestTargetDto) {
+        testingNetTargetId = target.id
+        try {
+            netResults[target.id] = repository.runNetworkTestTarget(target)
+        } finally {
+            if (testingNetTargetId == target.id) {
+                testingNetTargetId = null
+            }
+        }
+    }
+
+    suspend fun runAllNetTests(targets: List<NetTestTargetDto> = netTargets) {
+        if (isTestingAllNet || targets.isEmpty()) return
+        isTestingAllNet = true
+        netResults.clear()
+        try {
+            targets.forEach { target -> runSingleNetTest(target) }
+        } finally {
+            isTestingAllNet = false
+            testingNetTargetId = null
+        }
+    }
+
     LaunchedEffect(activeTool) {
         when (activeTool) {
             "健康检查" -> if (systemModules.isEmpty()) {
@@ -1412,6 +1435,25 @@ fun ShortcutsDiagnosticsScreen(
                 if (services.isEmpty()) isLoadingServices = true
                 services = repository.fetchScheduledServices()
                 isLoadingServices = false
+            }
+            "网络测试" -> {
+                if (netTargets.isEmpty()) {
+                    isLoadingNetTargets = true
+                    val loaded = try {
+                        repository.fetchNetworkTestTargets()
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        snackbar?.showSnackbar(error.message ?: "暂时无法载入网络测试目标")
+                        emptyList()
+                    } finally {
+                        isLoadingNetTargets = false
+                    }
+                    netTargets = loaded
+                    if (loaded.isNotEmpty() && netResults.isEmpty()) {
+                        runAllNetTests(loaded)
+                    }
+                }
             }
             "实时日志" -> {
                 isRefreshingLogs = true
@@ -1452,7 +1494,7 @@ fun ShortcutsDiagnosticsScreen(
     )
 
     ExpressiveTintedScaffold(
-        title = activeTool,
+        title = displayTitle,
         onBack = onBack,
         actions = when (activeTool) {
             "词表" -> {
@@ -1519,35 +1561,52 @@ fun ShortcutsDiagnosticsScreen(
                     )
                 }
             }
+            "网络测试" -> {
+                {
+                    Surface(
+                        onClick = {
+                            if (!isTestingAllNet && !isLoadingNetTargets) {
+                                scope.launch {
+                                    if (netTargets.isEmpty()) {
+                                        isLoadingNetTargets = true
+                                        netTargets = runCatching { repository.fetchNetworkTestTargets() }.getOrDefault(emptyList())
+                                        isLoadingNetTargets = false
+                                    }
+                                    runAllNetTests(netTargets)
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = colors.accent,
+                        contentColor = colors.primaryButtonFg,
+                    ) {
+                        Text(
+                            if (isTestingAllNet) "测速中…" else "全部测速",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
             else -> null
         },
-        headerExtra = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val toolIdx = validTools.indexOf(activeTool).coerceAtLeast(0)
+        headerExtra = if (activeTool == "词表") {
+            {
+                val wIdx = wordTabLabels.indexOf(activeWordTab).coerceAtLeast(0)
                 ExpressivePillTabRow(
-                    tabs = validTools,
-                    selectedIndex = toolIdx,
+                    tabs = wordTabLabels,
+                    selectedIndex = wIdx,
                     onSelect = { idx ->
-                        activeTool = validTools[idx]
+                        activeWordTab = wordTabLabels[idx]
                         saveMsg = null
                     },
                     scrollable = true,
                     onTintedHeader = true,
                 )
-                if (activeTool == "词表") {
-                    val wIdx = wordTabLabels.indexOf(activeWordTab).coerceAtLeast(0)
-                    ExpressivePillTabRow(
-                        tabs = wordTabLabels,
-                        selectedIndex = wIdx,
-                        onSelect = { idx ->
-                            activeWordTab = wordTabLabels[idx]
-                            saveMsg = null
-                        },
-                        scrollable = true,
-                        onTintedHeader = true,
-                    )
-                }
             }
+        } else {
+            null
         },
     ) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -1950,131 +2009,47 @@ fun ShortcutsDiagnosticsScreen(
                     }
 
                     "网络测试" -> {
-                        item(key = "nettest_controls") {
-                            CinematicPanel(padding = 16.dp) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (isLoadingNetTargets && netTargets.isEmpty()) {
+                            item(key = "nettest_skeleton") {
+                                CinematicPanel(padding = 16.dp) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("服务端网络连通测速", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                            Text("由 MoviePilot 后端发起真实 HTTP 连通与耗时探测", color = colors.textSecondary, fontSize = 12.sp)
-                                        }
-                                        Surface(
-                                            onClick = {
-                                                if (!isTestingAllNet) {
-                                                    scope.launch {
-                                                        isTestingAllNet = true
-                                                        netPresets.forEach { target ->
-                                                            testingNetUrls[target.url] = true
-                                                            netResults[target.url] = repository.runNetworkTest(target.url, proxy = netUseProxy, name = target.name)
-                                                            testingNetUrls.remove(target.url)
-                                                        }
-                                                        isTestingAllNet = false
-                                                    }
-                                                }
-                                            },
-                                            shape = CircleShape,
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
                                             color = colors.accent,
-                                            contentColor = colors.primaryButtonFg,
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Text(if (isTestingAllNet) "测速中…" else "全部测速", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text("经由系统代理请求 (proxy)", color = colors.textPrimary, fontSize = 14.sp)
-                                        Switch(
-                                            checked = netUseProxy,
-                                            onCheckedChange = { netUseProxy = it },
-                                            colors = SwitchDefaults.colors(
-                                                checkedTrackColor = colors.accent,
-                                                checkedThumbColor = colors.primaryButtonFg,
-                                            ),
                                         )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        OutlinedTextField(
-                                            value = customNetUrl,
-                                            onValueChange = { customNetUrl = it },
-                                            label = { Text("自定义测试 URL") },
-                                            placeholder = { Text("https://...") },
-                                            singleLine = true,
-                                            colors = fieldColors,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        NativeAdaptivePill(
-                                            title = if (testingNetUrls[customNetUrl.trim()] == true) "…" else "测试",
-                                            selected = true,
-                                            onClick = {
-                                                val raw = customNetUrl.trim()
-                                                if (raw.isNotBlank()) {
-                                                    val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                                                    scope.launch {
-                                                        testingNetUrls[normalized] = true
-                                                        netResults[normalized] = repository.runNetworkTest(normalized, proxy = netUseProxy, name = "自定义地址")
-                                                        testingNetUrls.remove(normalized)
-                                                    }
-                                                }
-                                            },
-                                        )
+                                        Text("正在加载服务端网络测试目标…", color = colors.textSecondary, fontSize = 13.5.sp)
                                     }
                                 }
                             }
-                        }
-
-                        val customUrlNormalized = customNetUrl.trim().let { raw ->
-                            if (raw.isBlank()) "" else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                        }
-                        if (customUrlNormalized.isNotBlank() && netResults.containsKey(customUrlNormalized)) {
-                            val customRes = netResults[customUrlNormalized]!!
-                            item(key = "nettest_custom_result") {
+                        } else if (netTargets.isEmpty()) {
+                            item(key = "nettest_empty") {
+                                CinematicPanel(padding = 18.dp) {
+                                    Text(
+                                        text = "暂无网络测试目标",
+                                        color = colors.textSecondary,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(netTargets, key = { it.id }) { target ->
                                 NetTestResultCard(
-                                    title = "自定义地址",
-                                    url = customRes.url,
-                                    result = customRes,
-                                    isTesting = testingNetUrls[customUrlNormalized] == true,
+                                    title = target.name,
+                                    url = target.address,
+                                    result = netResults[target.id],
+                                    isTesting = testingNetTargetId == target.id,
+                                    anyTesting = testingNetTargetId != null || isTestingAllNet,
                                     onRetest = {
-                                        scope.launch {
-                                            testingNetUrls[customUrlNormalized] = true
-                                            netResults[customUrlNormalized] = repository.runNetworkTest(customUrlNormalized, proxy = netUseProxy, name = "自定义地址")
-                                            testingNetUrls.remove(customUrlNormalized)
-                                        }
+                                        scope.launch { runSingleNetTest(target) }
                                     },
                                 )
                             }
-                        }
-
-                        items(netPresets, key = { it.url }) { preset ->
-                            NetTestResultCard(
-                                title = preset.name,
-                                url = preset.url,
-                                result = netResults[preset.url],
-                                isTesting = testingNetUrls[preset.url] == true,
-                                onRetest = {
-                                    scope.launch {
-                                        testingNetUrls[preset.url] = true
-                                        netResults[preset.url] = repository.runNetworkTest(preset.url, proxy = netUseProxy, name = preset.name)
-                                        testingNetUrls.remove(preset.url)
-                                    }
-                                },
-                            )
                         }
                     }
 
@@ -2151,64 +2126,76 @@ private fun NetTestResultCard(
     url: String,
     result: NetTestResultDto?,
     isTesting: Boolean,
+    anyTesting: Boolean,
     onRetest: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
-    val statusTint = when {
-        isTesting -> colors.info
-        result == null -> colors.textMuted
-        !result.ok -> colors.danger
-        (result.latencyMs ?: 0L) > 1500L -> colors.warning
-        else -> colors.success
-    }
-    val statusText = when {
-        isTesting -> "测速中…"
-        result == null -> "未测速"
-        result.ok -> result.latencyMs?.let { "${it} ms" } ?: "连通"
-        else -> "不可达"
-    }
-    CinematicPanel(padding = 14.dp) {
+    CinematicPanel(padding = 13.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(statusTint.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (result?.ok == true) Icons.Rounded.CheckCircle else Icons.Rounded.Language,
-                    contentDescription = null,
-                    tint = statusTint,
-                    modifier = Modifier.size(19.dp),
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    NativeAdaptiveBadge(statusText, tint = statusTint)
-                    if (result?.proxy == true) {
-                        NativeAdaptiveBadge("代理", tint = colors.info)
-                    }
+                if (url.isNotBlank()) {
+                    Text(
+                        text = url,
+                        color = colors.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
                 }
-                Text(url, color = colors.textMuted, fontSize = 11.5.sp, maxLines = 1)
-                if (result != null && result.message.isNotBlank()) {
+                if (result != null) {
                     Text(
                         text = result.message,
-                        color = if (result.ok) colors.textSecondary else colors.danger,
+                        color = if (result.ok) colors.success else colors.danger,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
-            NativeAdaptivePill(
-                title = if (isTesting) "…" else "测速",
-                selected = false,
-                onClick = { if (!isTesting) onRetest() },
-            )
+            Surface(
+                onClick = { if (!anyTesting) onRetest() },
+                enabled = !anyTesting,
+                shape = CircleShape,
+                color = colors.chipFill,
+                border = BorderStroke(0.6.dp, colors.borderSubtle),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = colors.textPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = "测速",
+                        color = colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
     }
 }

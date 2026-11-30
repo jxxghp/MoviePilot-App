@@ -361,6 +361,7 @@ data class PluginItemDto(
     @SerialName("plugin_version") val version: String = "1.0.0",
     @SerialName("plugin_author") val author: String = "",
     @SerialName("plugin_icon") val icon: String? = null,
+    @SerialName("plugin_color") val color: String? = null,
     val labels: List<String> = emptyList(),
     val installed: Boolean = false,
     val state: Boolean = false,
@@ -372,6 +373,7 @@ data class PluginItemDto(
     @SerialName("install_count") val installCount: Int = 0,
     @SerialName("add_time") val addTime: Int = 0,
     @SerialName("average_rating") val averageRating: Double = 0.0,
+    @SerialName("rating_count") val ratingCount: Int = 0,
 )
 
 /** 消息中心通知条目。 */
@@ -1186,9 +1188,19 @@ data class RecognizeResultDto(
     )
 }
 
+/** 网络测试目标节点定义（对应 `GET /api/v1/system/nettest/targets`）。 */
+@Serializable
+data class NetTestTargetDto(
+    val id: String = "",
+    val name: String = "",
+    val address: String = "",
+    val icon: String = "",
+)
+
 /** 网络连通性检测结果（对应 `GET /api/v1/system/nettest`）。 */
 @Serializable
 data class NetTestResultDto(
+    val targetId: String = "",
     val name: String = "",
     val url: String = "",
     val proxy: Boolean = false,

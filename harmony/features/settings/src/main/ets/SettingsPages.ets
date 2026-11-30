@@ -1,5 +1,6 @@
 import { bundleManager } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { image } from '@kit.ImageKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -55,6 +56,7 @@ import {
   PLAYBACK_SUBTITLE_SCALE_VALUES,
   PLAYBACK_SUBTITLE_SCALE_LABELS,
   PlaybackPreferencesStore,
+  PluginCardAccentColor,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -97,19 +99,523 @@ const NOTIFICATION_TYPES: string[][] = [
   ['chrome', 'WebPush']
 ];
 
+/** 鸿蒙插件图标主色提取与有界缓存：复用已解码首帧 `PixelMap` 按 Web OKLCH 规格归一化。 */
+class HarmonyPluginIconAccentCache {
+  private static readonly MAX_ENTRIES: number = 256;
+  private static readonly MAX_BUFFER_BYTES: number = 16 * 1024 * 1024;
+  private static cache: Map<string, string> = new Map<string, string>();
+  private static inflight: Map<string, Promise<string>> = new Map<string, Promise<string>>();
+
+  private static makeKey(iconUrl: string): string {
+    return `${MoviePilotRepository.shared().baseUrl}|${iconUrl.trim()}`;
+  }
+
+  /** 同步查询已缓存的归一化十六进制主色（未命中返回 `undefined`，负缓存返回空串）。 */
+  static lookupCached(iconUrl: string): string | undefined {
+    const clean = iconUrl.trim();
+    if (!clean) {
+      return '';
+    }
+    return HarmonyPluginIconAccentCache.cache.get(HarmonyPluginIconAccentCache.makeKey(clean));
+  }
+
+  /** 同步获取已命中的非空归一化主色。 */
+  static getCachedHex(iconUrl: string): string {
+    return HarmonyPluginIconAccentCache.lookupCached(iconUrl) ?? '';
+  }
+
+  private static remember(key: string, hex: string): void {
+    if (!HarmonyPluginIconAccentCache.cache.has(key) &&
+      HarmonyPluginIconAccentCache.cache.size >= HarmonyPluginIconAccentCache.MAX_ENTRIES) {
+      const oldest = HarmonyPluginIconAccentCache.cache.keys().next().value as string | undefined;
+      if (oldest !== undefined) {
+        HarmonyPluginIconAccentCache.cache.delete(oldest);
+      }
+    }
+    HarmonyPluginIconAccentCache.cache.set(key, hex);
+  }
+
+  /** 异步读取首帧 `PixelMap` 像素并提取 OKLCH 归一化品牌色，合并并发提取请求。 */
+  static async resolveFromPixelMap(pixelMap: image.PixelMap | null, iconUrl: string): Promise<string> {
+    const clean = iconUrl.trim();
+    if (!clean || !pixelMap) {
+      return '';
+    }
+    const key = HarmonyPluginIconAccentCache.makeKey(clean);
+    const cached = HarmonyPluginIconAccentCache.cache.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const pending = HarmonyPluginIconAccentCache.inflight.get(key);
+    if (pending) {
+      return pending;
+    }
+    const task = HarmonyPluginIconAccentCache.extractAsync(pixelMap, key);
+    HarmonyPluginIconAccentCache.inflight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      if (HarmonyPluginIconAccentCache.inflight.get(key) === task) {
+        HarmonyPluginIconAccentCache.inflight.delete(key);
+      }
+    }
+  }
+
+  private static async extractAsync(pixelMap: image.PixelMap, key: string): Promise<string> {
+    try {
+      const info = await pixelMap.getImageInfo();
+      const byteCount = pixelMap.getPixelBytesNumber();
+      if (byteCount <= 0 || byteCount > HarmonyPluginIconAccentCache.MAX_BUFFER_BYTES) {
+        HarmonyPluginIconAccentCache.remember(key, '');
+        return '';
+      }
+      const buffer = new ArrayBuffer(byteCount);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const stride = pixelMap.getBytesNumberPerRow();
+      const extracted = PluginCardAccentColor.extractDominantAccentFromPixels(
+        new Uint8Array(buffer),
+        info.size.width,
+        info.size.height,
+        info.pixelFormat as number,
+        stride
+      );
+      const hex = extracted ? extracted.hex : '';
+      HarmonyPluginIconAccentCache.remember(key, hex);
+      return hex;
+    } catch {
+      return '';
+    }
+  }
+}
+
+/** 对齐 Web `formatCardCount` 紧凑格式化插件下载量（`<1k` 整数、`<100k` 一位小数去零、`<1M` 整数 k、`>=1M` M）。 */
+function formatHarmonyPluginInstallCount(count: number): string {
+  if (count <= 0) {
+    return '0';
+  }
+  if (count < 1000) {
+    return `${Math.round(count)}`;
+  }
+  if (count < 99950) {
+    return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  if (count < 999500) {
+    return `${Math.round(count / 1000)}k`;
+  }
+  return `${(count / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+/** 对齐 Web `formatAuthorDisplay`：联合署名紧凑展示主作者与协作者数量，为下载量与评分留出空间。 */
+function formatHarmonyPluginAuthor(raw: string): string {
+  const parts = (raw ?? '').split(/[,，]/).map((s: string) => s.trim()).filter((s: string) => s.length > 0);
+  if (parts.length === 0) {
+    return 'MoviePilot';
+  }
+  return parts.length === 1 ? parts[0] : `${parts[0]} +${parts.length - 1}`;
+}
+
+/** 解析插件标签列表（兼容逗号、中文逗号与空格分隔）。 */
+function parseHarmonyPluginLabels(rawLabel?: string): string[] {
+  const clean = (rawLabel ?? '').trim();
+  if (!clean) {
+    return [];
+  }
+  const parts = clean.split(/[,，\s]+/);
+  const result: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const item = parts[i].trim();
+    if (item.length > 0 && result.length < 3) {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
 /**
- * 插件卡片圆角图标：优先渲染远程插件图标，加载中或远程不可达时自动回退至 `logo_plugin.png`。
+ * 插件卡片圆角图标：优先渲染远程插件图标，加载中或远程不可达时自动回退至 `logo_plugin.png`；
+ * 支持在首帧解码完成后回调 OKLCH 归一化品牌色，并在深色下轻度压光以驯服白底图标。
  */
 @Component
 struct HarmonyPluginCardIcon {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @Prop iconUrl: string = '';
   @Prop pluginName: string = '';
+  @Prop iconSize: number = 46;
+  @Prop iconRadius: number = 12;
+  @Prop inactive: boolean = false;
+  onAccentResolved?: (hex: string) => void;
+  private extractGeneration: number = 0;
 
-  /** 与全局图片组件共用动画、可见性和缓存生命周期，失败时保留品牌图标。 */
-  build() {
-    MpRemoteImage({ src: this.iconUrl, imgWidth: 44, imgHeight: 44, imgRadius: 12 }) {
-      HarmonyEntityLogo({ kind: 'plugin', value: this.pluginName, logoSize: 44, cornerRadius: 12 })
+  private handlePixelMapReady(pixelMap: image.PixelMap | null, src: string): void {
+    if (!this.onAccentResolved) {
+      return;
     }
+    const generation = ++this.extractGeneration;
+    if (!pixelMap || !src) {
+      this.onAccentResolved('');
+      return;
+    }
+    const cached = HarmonyPluginIconAccentCache.lookupCached(src);
+    if (cached !== undefined) {
+      this.onAccentResolved(cached);
+      return;
+    }
+    HarmonyPluginIconAccentCache.resolveFromPixelMap(pixelMap, src).then((hex: string) => {
+      if (this.extractGeneration === generation && this.onAccentResolved) {
+        this.onAccentResolved(hex);
+      }
+    }).catch(() => {});
+  }
+
+  /** 仅限制圆角形状，不额外渲染背景块与边框（对齐 Web `.plugin-card__plugin-icon`）。 */
+  build() {
+    Stack() {
+      MpRemoteImage({
+        src: this.iconUrl,
+        imgWidth: this.iconSize,
+        imgHeight: this.iconSize,
+        imgRadius: this.iconRadius,
+        placeholderColor: Color.Transparent,
+        onPixelMapReady: (pixelMap: image.PixelMap | null, src: string) => {
+          this.handlePixelMapReady(pixelMap, src);
+        }
+      }) {
+        HarmonyEntityLogo({
+          kind: 'plugin',
+          value: this.pluginName,
+          logoSize: this.iconSize,
+          cornerRadius: this.iconRadius
+        })
+      }
+    }
+    .width(this.iconSize)
+    .height(this.iconSize)
+    .borderRadius(this.iconRadius)
+    .clip(true)
+    .opacity(this.inactive ? 0.72 : 1.0)
+    .saturate(this.inactive ? 0.35 : 1.0)
+  }
+}
+
+/**
+ * 鸿蒙双区插件卡片（对标 Web `PluginCard.vue` / `PluginAppCard.vue`）：
+ * - 上半区按图标提取的 OKLCH 归一化品牌色渲染背景渐变（深色 135° 柔光渐变 + 读字压暗遮罩 + 顶部镜面高光，浅色轻柔过渡 + 右侧图标径向光晕）；
+ * - 下半区为创作者铭牌与快捷操作栏，展示作者、安装量、评分及状态/安装按钮。
+ */
+@Component
+struct HarmonyPluginCard {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) themeAccentHex: string = '#317AF7';
+  @Prop @Watch('onPluginChanged') plugin: MpPluginItem = {
+    id: '',
+    pluginName: '',
+    pluginDesc: '',
+    pluginVersion: '',
+    pluginAuthor: '',
+    installed: false,
+    state: false,
+    hasPage: false,
+    iconUrl: '',
+    renderMode: 'vuetify'
+  };
+  @Prop isInstalledContext: boolean = true;
+  @Prop isInstalledInList: boolean = false;
+  @Prop isInstalling: boolean = false;
+  onCardTap: () => void = () => {};
+  onCardLongPress: () => void = () => {};
+  onInstallOrUpdate: () => void = () => {};
+  onMoreTap: () => void = () => {};
+  @State private extractedAccentHex: string = '';
+
+  aboutToAppear(): void {
+    this.extractedAccentHex = HarmonyPluginIconAccentCache.getCachedHex(this.plugin.iconUrl);
+  }
+
+  onPluginChanged(): void {
+    this.extractedAccentHex = HarmonyPluginIconAccentCache.getCachedHex(this.plugin.iconUrl);
+  }
+
+  private resolvedAccentHex(): string {
+    if (this.extractedAccentHex.length > 0) {
+      return this.extractedAccentHex;
+    }
+    const cached = HarmonyPluginIconAccentCache.getCachedHex(this.plugin.iconUrl);
+    if (cached.length > 0) {
+      return cached;
+    }
+    const serverHex = PluginCardAccentColor.normalizeHex(this.plugin.pluginColor ?? '');
+    if (serverHex) {
+      return serverHex.hex;
+    }
+    return this.themeAccentHex;
+  }
+
+  private isCardInactive(): boolean {
+    return this.isInstalledContext && !this.plugin.state;
+  }
+
+  private cardBorderColor(accent: string, inactive: boolean): string {
+    if (this.isDark) {
+      return PluginCardAccentColor.hexWithAlpha(accent, inactive ? 0.10 : 0.22);
+    }
+    return PluginCardAccentColor.hexWithAlpha(accent, inactive ? 0.08 : 0.18);
+  }
+
+  @Builder
+  private bannerContent(accent: string, inactive: boolean) {
+    Column({ space: 8 }) {
+      // 标题行：运行状态点 + 插件名 + 版本胶囊 + 更新/安装状态角标
+      Row({ space: 6 }) {
+        if (this.isInstalledContext) {
+          Column()
+            .width(7)
+            .height(7)
+            .borderRadius(3.5)
+            .backgroundColor(inactive ? (this.isDark ? '#66FFFFFF' : '#55000000') : '#34C759')
+        }
+        Text(this.plugin.pluginName)
+          .fontSize(15.5)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(inactive ? mpSecondaryText(this.isDark) : mpPrimaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '68%' })
+        if (this.plugin.pluginVersion.length > 0) {
+          Text(`v${this.plugin.pluginVersion}`)
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(mpSecondaryText(this.isDark))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(99)
+            .backgroundColor(this.isDark ? '#14FFFFFF' : '#0D000000')
+            .border({ width: 0.6, color: this.isDark ? '#24FFFFFF' : '#1A000000', radius: 99 })
+            .maxLines(1)
+        }
+        Blank()
+        if (this.plugin.hasUpdate) {
+          NativeAdaptiveBadge({ text: '有更新', tintHex: '#F29B38' })
+        } else if (!this.isInstalledContext && (this.plugin.installed || this.isInstalledInList)) {
+          NativeAdaptiveBadge({ text: '已安装', tintHex: '#34C759' })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      // 正文行：左侧简介与主题色标签，右侧插件图标
+      Row({ space: 12 }) {
+        Column({ space: 6 }) {
+          Text(this.plugin.pluginDesc || this.plugin.id)
+            .fontSize(12.5)
+            .lineHeight(18)
+            .fontColor(mpSecondaryText(this.isDark))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+
+          if (parseHarmonyPluginLabels(this.plugin.pluginLabel).length > 0) {
+            Row({ space: 5 }) {
+              ForEach(parseHarmonyPluginLabels(this.plugin.pluginLabel), (lbl: string) => {
+                Text(lbl)
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accent)
+                  .padding({ left: 6.5, right: 6.5, top: 2, bottom: 2 })
+                  .borderRadius(6)
+                  .backgroundColor(PluginCardAccentColor.hexWithAlpha(accent, this.isDark ? 0.18 : 0.12))
+                  .maxLines(1)
+              }, (lbl: string) => lbl)
+            }
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        HarmonyPluginCardIcon({
+          iconUrl: this.plugin.iconUrl,
+          pluginName: this.plugin.pluginName,
+          iconSize: 46,
+          iconRadius: 12,
+          inactive: inactive,
+          onAccentResolved: (hex: string) => {
+            if (this.extractedAccentHex !== hex) {
+              this.extractedAccentHex = hex;
+            }
+          }
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 13, bottom: 11 })
+  }
+
+  build() {
+    Column() {
+      CinematicPanel({ panelPadding: 0, cornerRadius: 18, interactive: this.isInstalledContext }) {
+        Column() {
+          // 上半区：图标主色渐变 Banner（深色 135° 渐变 + 压暗读字遮罩 + 顶部高光；浅色轻柔过渡 + 右侧图标径向光晕）
+          if (this.isDark) {
+            Column() {
+              Column() {
+                Column() {
+                  this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
+                }
+                .width('100%')
+                .linearGradient({
+                  angle: 180,
+                  colors: [
+                    [this.isCardInactive() ? '#08FFFFFF' : '#14FFFFFF', 0.0],
+                    ['#00FFFFFF', 0.42]
+                  ]
+                })
+              }
+              .width('100%')
+              .linearGradient({
+                angle: 180,
+                colors: [
+                  ['#24121A2A', 0.0],
+                  ['#5C121A2A', 1.0]
+                ]
+              })
+            }
+            .width('100%')
+            .linearGradient({
+              angle: 135,
+              colors: [
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.14 : 0.36), 0.0],
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.06 : 0.17), 0.56],
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.02 : 0.06), 1.0]
+              ]
+            })
+            .animation({ duration: 220, curve: Curve.EaseInOut })
+          } else {
+            Column() {
+              Column() {
+                this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
+              }
+              .width('100%')
+              .radialGradient({
+                center: ['88%', '56%'],
+                radius: 132,
+                colors: [
+                  [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
+                  [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.06), 0.58],
+                  ['#00000000', 1.0]
+                ]
+              })
+            }
+            .width('100%')
+            .linearGradient({
+              angle: 135,
+              colors: [
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.045 : 0.11), 0.0],
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.015 : 0.03), 1.0]
+              ]
+            })
+            .animation({ duration: 220, curve: Curve.EaseInOut })
+          }
+
+          Divider().color(this.isDark ? '#14FFFFFF' : HarmonyThemeColors.divider(false))
+
+          // 下半区：创作者铭牌栏（左作者，右下载量 + 星级评分 + 安装/更新与更多操作，对齐 Web `PluginCard.vue`）
+          Row({ space: 8 }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.person_fill'))
+                .fontSize(15)
+                .fontColor([mpSecondaryText(this.isDark)])
+              Text(formatHarmonyPluginAuthor(this.plugin.pluginAuthor))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(VerticalAlign.Center)
+            .layoutWeight(1)
+
+            Row({ space: 8 }) {
+              if ((this.plugin.installCount ?? 0) > 0) {
+                Row({ space: 2.5 }) {
+                  SymbolGlyph($r('sys.symbol.arrow_down_circle'))
+                    .fontSize(13)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                  Text(formatHarmonyPluginInstallCount(this.plugin.installCount ?? 0))
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                }
+              }
+              if ((this.plugin.ratingCount ?? 0) > 0 || (this.plugin.averageRating ?? 0) > 0) {
+                Row({ space: 2 }) {
+                  SymbolGlyph($r('sys.symbol.star_fill'))
+                    .fontSize(12.5)
+                    .fontColor(['#F29B38'])
+                  Text((this.plugin.averageRating ?? 0).toFixed(1))
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                }
+              }
+              if (this.isInstalledContext) {
+                if (this.plugin.hasUpdate) {
+                  Button(this.isInstalling ? '更新中…' : '更新')
+                    .height(28).padding({ left: 10, right: 10 }).borderRadius(14)
+                    .fontSize(12).fontWeight(FontWeight.Bold)
+                    .backgroundColor('#F29B38').fontColor(Color.White)
+                    .enabled(!this.isInstalling)
+                    .onClick(() => { this.onInstallOrUpdate(); })
+                }
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+                    .fontSize(15)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                }
+                .width(30)
+                .height(30)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .accessibilityText(`更多操作 ${this.plugin.pluginName}`)
+                .onClick(() => { this.onMoreTap(); })
+              } else if (this.plugin.hasUpdate) {
+                Button(this.isInstalling ? '更新中…' : '更新')
+                  .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
+                  .fontSize(12).fontWeight(FontWeight.Bold)
+                  .backgroundColor('#F29B38').fontColor(Color.White)
+                  .enabled(!this.isInstalling)
+                  .onClick(() => { this.onInstallOrUpdate(); })
+              } else if (!(this.plugin.installed || this.isInstalledInList)) {
+                Button(this.isInstalling ? '安装中…' : '安装')
+                  .height(28).padding({ left: 12, right: 12 }).borderRadius(14)
+                  .fontSize(12).fontWeight(FontWeight.Bold)
+                  .backgroundColor(this.themeAccentHex).fontColor(Color.White)
+                  .enabled(!this.isInstalling)
+                  .onClick(() => { this.onInstallOrUpdate(); })
+              }
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor(this.isDark ? '#2B000000' : '#06000000')
+        }
+        .width('100%')
+        .borderRadius(18)
+        .clip(true)
+        .border({
+          width: 0.75,
+          color: this.cardBorderColor(this.resolvedAccentHex(), this.isCardInactive()),
+          radius: 18
+        })
+      }
+    }
+    .width('100%')
+    .gesture(
+      LongPressGesture({ repeat: false })
+        .onAction(() => { this.onCardLongPress(); })
+    )
+    .onClick(() => { this.onCardTap(); })
   }
 }
 
@@ -223,7 +729,9 @@ export struct HarmonyPluginsPage {
       installCount: cur.installCount,
       addTime: cur.addTime,
       averageRating: cur.averageRating,
-      pluginLabel: cur.pluginLabel
+      ratingCount: cur.ratingCount,
+      pluginLabel: cur.pluginLabel,
+      pluginColor: cur.pluginColor
     };
   }
 
@@ -936,96 +1444,32 @@ export struct HarmonyPluginsPage {
       Grid() {
         ForEach(items, (pl: MpPluginItem) => {
           GridItem() {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: this.activeTabIdx === 0 }) {
-                Row({ space: 12 }) {
-                  HarmonyPluginCardIcon({
-                    iconUrl: pl.iconUrl,
-                    pluginName: pl.pluginName
-                  })
-
-                  Column({ space: 4 }) {
-                    Row({ space: 6 }) {
-                      Text(pl.pluginName).fontSize(15).fontWeight(FontWeight.Bold)
-                        .fontColor(mpPrimaryText(this.isDark)).maxLines(1).layoutWeight(1)
-                      if (pl.pluginVersion.length > 0) {
-                        NativeAdaptiveBadge({ text: `v${pl.pluginVersion}`, tintHex: this.accentHex })
-                      }
-                    }.width('100%')
-                    Text(pl.pluginDesc || pl.id).fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                      .maxLines(2).width('100%')
-                    Row({ space: 8 }) {
-                      Text(`作者：${pl.pluginAuthor || 'MoviePilot'}`).fontSize(11).fontColor(mpSecondaryText(this.isDark))
-                      if (pl.hasPage) {
-                        NativeAdaptiveBadge({ text: '数据页', tintHex: '#5AC8FA' })
-                      }
-                    }
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-
-                  if (this.activeTabIdx === 0) {
-                    Row({ space: 6 }) {
-                      if (pl.hasUpdate) {
-                        Button(this.installingId === pl.id ? '更新中…' : '更新')
-                          .height(28).padding({ left: 10, right: 10 }).borderRadius(14)
-                          .fontSize(12).fontWeight(FontWeight.Bold)
-                          .backgroundColor('#F29B38').fontColor(Color.White)
-                          .enabled(this.installingId.length === 0)
-                          .onClick(() => { this.handleInstallPlugin(pl, true); })
-                      } else {
-                        NativeAdaptiveBadge({
-                          text: pl.state ? '已启用' : '配置',
-                          tintHex: pl.state ? '#34C759' : this.accentHex
-                        })
-                      }
-                      Button({ type: ButtonType.Circle }) {
-                        SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                          .fontSize(16)
-                          .fontColor([mpSecondaryText(this.isDark)])
-                      }
-                      .width(34)
-                      .height(34)
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                      .accessibilityText(`更多操作 ${pl.pluginName}`)
-                      .onClick(() => { this.openActionSheetForPlugin(pl); })
-                    }
-                  } else if (pl.hasUpdate) {
-                    Button(this.installingId === pl.id ? '更新中…' : '更新')
-                      .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
-                      .fontSize(12).fontWeight(FontWeight.Bold)
-                      .backgroundColor('#F29B38').fontColor(Color.White)
-                      .enabled(this.installingId.length === 0)
-                      .onClick(() => { this.handleInstallPlugin(pl, true); })
-                  } else if (pl.installed || this.isInstalledInList(pl.id)) {
-                    NativeAdaptiveBadge({ text: '已安装', tintHex: '#34C759' })
-                  } else {
-                    Button(this.installingId === pl.id ? '安装中…' : '安装')
-                      .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
-                      .fontSize(12).fontWeight(FontWeight.Bold)
-                      .backgroundColor(this.accentHex).fontColor(Color.White)
-                      .enabled(this.installingId.length === 0)
-                      .onClick(() => { this.handleInstallPlugin(pl, false); })
-                  }
-                }.width('100%')
-              }
-            }
-            .width('100%')
-            .gesture(
-              LongPressGesture({ repeat: false })
-                .onAction(() => {
-                  if (this.activeTabIdx === 0) {
-                    this.openActionSheetForPlugin(pl);
-                  } else if (this.isInstalledInList(pl.id)) {
-                    const installed = this.installedPlugins.find((x: MpPluginItem) => x.id === pl.id);
-                    if (installed) { this.openActionSheetForPlugin(installed); }
-                  }
-                })
-            )
-            .onClick(() => {
-              if (this.activeTabIdx === 0) {
-                this.openPluginDetail(pl);
-              } else {
-                this.marketDetailTarget = pl;
-                this.showMarketDetailSheet = true;
+            HarmonyPluginCard({
+              plugin: pl,
+              isInstalledContext: this.activeTabIdx === 0,
+              isInstalledInList: this.isInstalledInList(pl.id),
+              isInstalling: this.installingId === pl.id,
+              onCardTap: () => {
+                if (this.activeTabIdx === 0) {
+                  this.openPluginDetail(pl);
+                } else {
+                  this.marketDetailTarget = pl;
+                  this.showMarketDetailSheet = true;
+                }
+              },
+              onCardLongPress: () => {
+                if (this.activeTabIdx === 0) {
+                  this.openActionSheetForPlugin(pl);
+                } else if (this.isInstalledInList(pl.id)) {
+                  const installed = this.installedPlugins.find((x: MpPluginItem) => x.id === pl.id);
+                  if (installed) { this.openActionSheetForPlugin(installed); }
+                }
+              },
+              onInstallOrUpdate: () => {
+                this.handleInstallPlugin(pl, Boolean(this.activeTabIdx === 0 || pl.hasUpdate));
+              },
+              onMoreTap: () => {
+                this.openActionSheetForPlugin(pl);
               }
             })
           }

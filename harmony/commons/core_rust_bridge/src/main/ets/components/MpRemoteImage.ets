@@ -188,6 +188,7 @@ export struct MpRemoteImage {
   @Prop fit: ImageFit = ImageFit.Cover;
   @Prop placeholderColor: ResourceColor = '#1C2230';
   @BuilderParam placeholder: () => void = this.defaultPlaceholder;
+  onPixelMapReady?: (pixelMap: image.PixelMap | null, src: string) => void;
   @State private pixelMap: image.PixelMap | null = null;
   @State private animationSource: string = '';
   @State private visible: boolean = false;
@@ -223,6 +224,9 @@ export struct MpRemoteImage {
     this.pixelMap = next ? next.firstFrame : null;
     this.animationSource = next ? next.animationSource : '';
     this.animationFailed = false;
+    if (this.onPixelMapReady) {
+      this.onPixelMapReady(this.pixelMap, (this.src ?? '').trim());
+    }
   }
 
   /** 内存命中同步显示，异步完成后校验组件代次，避免离开页面或切图后串图。 */

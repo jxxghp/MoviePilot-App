@@ -1,7 +1,13 @@
 package com.moviepilot.designsystem
 
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -70,6 +76,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -814,6 +821,7 @@ fun NativeEntityLogo(
 /**
  * 支持远端图标 URL 优先加载、失败或为空时平滑回退到官方 `NativeEntityLogo` 的组合图标组件：
  * 专用于 PT 站点 Favicon（回退 `logo_site`）、插件图标（回退 `logo_plugin`）与用户头像（回退 `logo_avatar_default`）。
+ * 可选传入 `onAccentResolved` 在后台线程提取 OKLCH 归一化图标主色并写入有界缓存，供插件卡片渐变复用。
  */
 @Composable
 fun NativeNetworkEntityLogo(
@@ -822,38 +830,111 @@ fun NativeNetworkEntityLogo(
     value: String = "",
     size: Dp = 36.dp,
     cornerRadius: Dp = 10.dp,
+    inactive: Boolean = false,
+    frameless: Boolean = false,
+    onAccentResolved: ((PluginCardAccentRgb?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val isPureBlack = LocalAppearanceStore.current.pureBlackDark
     val skelPalette = remember(colors, isPureBlack) { resolveSkeletonPalette(colors, isPureBlack) }
     var loadFailed by remember(imageUrl) { mutableStateOf(false) }
+    var isImageLoaded by remember(imageUrl) { mutableStateOf(false) }
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val inactiveFilter = remember(inactive) {
+        if (inactive) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.35f) })
+        } else {
+            null
+        }
+    }
+    val borderStrokeColor = if (colors.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+
+    LaunchedEffect(imageUrl, onAccentResolved != null) {
+        val callback = onAccentResolved ?: return@LaunchedEffect
+        val key = imageUrl?.trim().orEmpty()
+        if (key.isEmpty()) {
+            callback(null)
+        } else if (PluginIconAccentCache.contains(key)) {
+            callback(PluginIconAccentCache.get(key))
+        }
+    }
+
     if (!imageUrl.isNullOrBlank() && !loadFailed) {
         val targetPx = with(density) { size.roundToPx().coerceIn(48, 256) }
-        val request = remember(context, imageUrl, targetPx) {
+        val needsAccent = onAccentResolved != null
+        val request = remember(context, imageUrl, targetPx, needsAccent) {
             coil.request.ImageRequest.Builder(context)
                 .data(imageUrl)
                 .size(targetPx, targetPx)
                 .precision(coil.size.Precision.INEXACT)
+                // 提取像素主色时禁用 HARDWARE 位图，避免 Android 10+ 调用 getPixels 抛异常
+                .allowHardware(!needsAccent)
                 .build()
         }
         Box(
             modifier = modifier
                 .size(size)
+                .graphicsLayer { alpha = if (inactive) 0.72f else 1f }
                 .clip(shape)
-                .background(skelPalette.tileFill, shape),
+                .then(
+                    if (frameless) {
+                        if (isImageLoaded) Modifier else Modifier.background(skelPalette.tileFill.copy(alpha = 0.35f), shape)
+                    } else {
+                        Modifier
+                            .background(skelPalette.tileFill, shape)
+                            .border(0.6.dp, borderStrokeColor, shape)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
                 model = request,
                 contentDescription = value.ifBlank { kind },
                 contentScale = ContentScale.Crop,
-                onError = { loadFailed = true },
+                colorFilter = inactiveFilter,
+                onSuccess = { success ->
+                    isImageLoaded = true
+                    val callback = onAccentResolved ?: return@AsyncImage
+                    val key = imageUrl.trim()
+                    if (PluginIconAccentCache.contains(key)) {
+                        callback(PluginIconAccentCache.get(key))
+                        return@AsyncImage
+                    }
+                    val bitmap = (success.result.drawable as? BitmapDrawable)?.bitmap
+                    if (bitmap == null) {
+                        PluginIconAccentCache.put(key, null)
+                        callback(null)
+                        return@AsyncImage
+                    }
+                    scope.launch {
+                        val extracted = withContext(Dispatchers.Default) {
+                            PluginIconAccentCache.extractFromBitmap(bitmap)
+                        }
+                        PluginIconAccentCache.put(key, extracted)
+                        callback(extracted)
+                    }
+                },
+                onError = {
+                    loadFailed = true
+                    onAccentResolved?.invoke(null)
+                },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (colors.isDark && !frameless) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.08f)),
+                )
+            }
         }
     } else {
         NativeEntityLogo(
@@ -861,7 +942,7 @@ fun NativeNetworkEntityLogo(
             value = value,
             size = size,
             cornerRadius = cornerRadius,
-            modifier = modifier,
+            modifier = modifier.graphicsLayer { alpha = if (inactive) 0.72f else 1f },
         )
     }
 }

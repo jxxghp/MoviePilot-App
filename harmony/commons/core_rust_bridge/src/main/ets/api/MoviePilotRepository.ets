@@ -356,7 +356,9 @@ export interface MpPluginItem {
   installCount?: number;
   addTime?: number;
   averageRating?: number;
+  ratingCount?: number;
   pluginLabel?: string;
+  pluginColor?: string;
 }
 
 export interface MpUserItem {
@@ -919,6 +921,20 @@ export interface MpAgentPetSelection {
   key: string;
 }
 
+export interface MpNetworkTestTarget {
+  id: string;
+  name: string;
+  address: string;
+  icon?: string;
+}
+
+export interface MpNetworkTestOutcome {
+  targetId: string;
+  ok: boolean;
+  latencyMs: number;
+  summary: string;
+}
+
 export interface MpNetworkCheckItem {
   name: string;
   ok: boolean;
@@ -926,11 +942,32 @@ export interface MpNetworkCheckItem {
   detail: string;
 }
 
+export interface MpSystemModuleItem {
+  id: string;
+  name: string;
+}
+
+export interface MpSystemModuleTestResult {
+  state: string; // 'ok' | 'failed' | 'disabled'
+  message: string;
+}
+
+export interface MpRecognizeMetaField {
+  label: string;
+  value: string;
+}
+
 export interface MpRecognizeResult {
+  matched?: boolean;
+  headline?: string;
   title: string;
   enTitle: string;
   year: string;
   type: string;
+  mediaSource?: string;
+  mediaId?: string;
+  category?: string;
+  voteAverage?: number;
   season: string;
   episode: string;
   resolution: string;
@@ -939,6 +976,16 @@ export interface MpRecognizeResult {
   tmdbId: string;
   posterUrl: string;
   overview: string;
+  metaFields?: MpRecognizeMetaField[];
+  applyWords?: string[];
+}
+
+export interface MpRuleTestResult {
+  matched: boolean;
+  priority: number | null;
+  subtitle: string;
+  tags: string[];
+  ruleDetail: string;
 }
 
 /** 规范化后的 V3 媒体数据源与无前缀原生 ID。 */
@@ -4028,47 +4075,45 @@ export class MoviePilotRepository {
         })
         .catch(() => new Set<string>())
       : Promise.resolve(new Set<string>());
-    const statsPromise: Promise<Map<string, number>> = state === 'market'
-      ? this.get(['plugin', 'statistic'])
-        .then((stResp) => {
-          const counts = new Map<string, number>();
-          if (stResp.status === 200) {
-            const stObj = unwrapObject(parseJsonSafe(stResp.body));
-            if (stObj) {
-              const keys = Object.keys(stObj);
-              for (let j = 0; j < keys.length; j++) {
-                const k = keys[j];
-                const cnt = numVal(stObj, k, 0);
-                if (cnt > 0) { counts.set(k.toLowerCase(), Math.round(cnt)); }
+    // 已安装与市场页统一拉取安装量统计与评分快照，对齐 Web `PluginCardListView.vue`。
+    const statsPromise: Promise<Map<string, number>> = this.get(['plugin', 'statistic'])
+      .then((stResp) => {
+        const counts = new Map<string, number>();
+        if (stResp.status === 200) {
+          const stObj = unwrapObject(parseJsonSafe(stResp.body));
+          if (stObj) {
+            const keys = Object.keys(stObj);
+            for (let j = 0; j < keys.length; j++) {
+              const k = keys[j];
+              const cnt = numVal(stObj, k, 0);
+              if (cnt > 0) { counts.set(k.toLowerCase(), Math.round(cnt)); }
+            }
+          }
+        }
+        return counts;
+      })
+      .catch(() => new Map<string, number>());
+    const ratingsPromise: Promise<Map<string, [number, number]>> = this.get(['plugin', 'rating'])
+      .then((rtResp) => {
+        const avgMap = new Map<string, [number, number]>();
+        if (rtResp.status === 200) {
+          const rtObj = unwrapObject(parseJsonSafe(rtResp.body));
+          if (rtObj) {
+            const keys = Object.keys(rtObj);
+            for (let j = 0; j < keys.length; j++) {
+              const k = keys[j];
+              const entry = asRec(rtObj[k]);
+              if (entry) {
+                const avg = numVal(entry, 'average_rating', 0);
+                const rCnt = Math.round(numVal(entry, 'rating_count', 0));
+                if (avg > 0 || rCnt > 0) { avgMap.set(k.toLowerCase(), [avg, rCnt]); }
               }
             }
           }
-          return counts;
-        })
-        .catch(() => new Map<string, number>())
-      : Promise.resolve(new Map<string, number>());
-    const ratingsPromise: Promise<Map<string, number>> = state === 'market'
-      ? this.get(['plugin', 'rating'])
-        .then((rtResp) => {
-          const avgMap = new Map<string, number>();
-          if (rtResp.status === 200) {
-            const rtObj = unwrapObject(parseJsonSafe(rtResp.body));
-            if (rtObj) {
-              const keys = Object.keys(rtObj);
-              for (let j = 0; j < keys.length; j++) {
-                const k = keys[j];
-                const entry = asRec(rtObj[k]);
-                if (entry) {
-                  const avg = numVal(entry, 'average_rating', 0);
-                  if (avg > 0) { avgMap.set(k.toLowerCase(), avg); }
-                }
-              }
-            }
-          }
-          return avgMap;
-        })
-        .catch(() => new Map<string, number>())
-      : Promise.resolve(new Map<string, number>());
+        }
+        return avgMap;
+      })
+      .catch(() => new Map<string, [number, number]>());
 
     const resp = await this.get(['plugin'], q, true);
     const remoteVueIds = await remotesPromise;
@@ -4083,7 +4128,10 @@ export class MoviePilotRepository {
       const pid = strVal(r, 'id');
       if (!pid) { continue; }
       const lowerId = pid.toLowerCase();
-      const rawSrcId = strVal(r, 'source_plugin_id');
+      const candidateSrc = strVal(r, 'source_plugin_id').trim();
+      const rawSrcId = (candidateSrc.length > 0 && candidateSrc.toLowerCase() !== 'none' && candidateSrc.toLowerCase() !== 'null')
+        ? candidateSrc
+        : '';
       const srcId = rawSrcId.toLowerCase();
       const rawMode = strVal(r, 'render_mode', 'vuetify');
       const resolvedMode = (rawMode.toLowerCase() === 'vue'
@@ -4094,7 +4142,10 @@ export class MoviePilotRepository {
       const rawInstalls = Math.round(numVal(r, 'install_count', 0));
       const statInstalls = Math.max(statsMap.get(lowerId) ?? 0, srcId.length > 0 ? (statsMap.get(srcId) ?? 0) : 0);
       const rawRating = numVal(r, 'average_rating', 0);
-      const mergedRating = rawRating > 0 ? rawRating : (ratingsMap.get(lowerId) ?? (srcId.length > 0 ? (ratingsMap.get(srcId) ?? 0) : 0));
+      const rawRatingCount = Math.round(numVal(r, 'rating_count', 0));
+      const ratingPair = ratingsMap.get(lowerId) ?? (srcId.length > 0 ? ratingsMap.get(srcId) : undefined);
+      const mergedRating = rawRating > 0 ? rawRating : (ratingPair ? ratingPair[0] : 0);
+      const mergedRatingCount = Math.max(rawRatingCount, ratingPair ? ratingPair[1] : 0);
       out.push({
         id: pid,
         pluginName: strVal(r, 'plugin_name') || pid,
@@ -4112,7 +4163,9 @@ export class MoviePilotRepository {
         installCount: Math.max(rawInstalls, statInstalls),
         addTime: Math.round(numVal(r, 'add_time', 0)),
         averageRating: mergedRating,
-        pluginLabel: strVal(r, 'plugin_label')
+        ratingCount: mergedRatingCount,
+        pluginLabel: strVal(r, 'plugin_label'),
+        pluginColor: strVal(r, 'plugin_color')
       });
     }
     return out;
@@ -4576,13 +4629,58 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 读取系统日志快照；后端已按新到旧返回，保留开头 50 行并避免等待 SSE。 */
-  async fetchLiveLogs(): Promise<string[]> {
+  /** 读取系统日志快照；后端已按新到旧返回，取最新 limit 行后按时间正序返回供结构化解析器归并多行日志。 */
+  async fetchLiveLogs(limit: number = 400, logfile: string = 'moviepilot.log'): Promise<string[]> {
     const q: Record<string, string> = {};
     q['length'] = '-1';
+    if (logfile.trim().length > 0) { q['logfile'] = logfile.trim(); }
     const resp = await this.get(['system', 'logging'], q);
     if (resp.status !== 200) { return []; }
-    return resp.body.split(/\r?\n/).filter((line: string) => line.trim().length > 0).slice(0, 50);
+    const lines = resp.body.split(/\r?\n/).filter((line: string) => line.trim().length > 0);
+    return lines.slice(0, Math.max(1, limit)).reverse();
+  }
+
+  /** 拉取后端系统健康检查模块清单（`GET /api/v1/system/modulelist`）。 */
+  async fetchSystemModuleList(): Promise<MpSystemModuleItem[]> {
+    const resp = await this.get(['system', 'modulelist']);
+    if (resp.status !== 200) { return []; }
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    const arr = root ? asArr(root['modules']) : [];
+    const out: MpSystemModuleItem[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const r = asRec(arr[i]);
+      if (!r) { continue; }
+      const id = strVal(r, 'id').trim();
+      if (id.length === 0) { continue; }
+      const nameI18n = strVal(r, 'name_i18n').trim();
+      const name = strVal(r, 'name').trim();
+      out.push({ id: id, name: nameI18n.length > 0 ? nameI18n : (name.length > 0 ? name : id) });
+    }
+    return out;
+  }
+
+  /** 对单个后端模块执行健康检查（`GET /api/v1/system/moduletest/{id}`），语义对齐 Web/iOS。 */
+  async testSystemModule(moduleId: string): Promise<MpSystemModuleTestResult> {
+    try {
+      const resp = await this.get(['system', 'moduletest', moduleId]);
+      if (resp.status < 200 || resp.status >= 300) {
+        return { state: 'failed', message: `模块检测请求失败 (HTTP ${resp.status})` };
+      }
+      const raw = asRec(parseJsonSafe(resp.body));
+      if (!raw) {
+        return { state: 'failed', message: '模块检测响应解析失败' };
+      }
+      if (boolVal(raw, 'success', false)) {
+        return { state: 'ok', message: '' };
+      }
+      const msg = strVal(raw, 'message').trim();
+      if (msg.length > 0) {
+        return { state: 'failed', message: msg };
+      }
+      return { state: 'disabled', message: '' };
+    } catch {
+      return { state: 'failed', message: '模块检测请求失败' };
+    }
   }
 
   async fetchSystemSettingList(key: string): Promise<MpSimpleSettingItem[]> {
@@ -6450,8 +6548,29 @@ export class MoviePilotRepository {
     return results.every((ok: boolean) => ok);
   }
 
-  /** 获取用户优先级规则组列表。 */
+  /** 获取用户优先级规则组列表：优先走 V3 `GET /api/v1/rule/groups?include_usage=false`，兼容回退旧设置项。 */
   async fetchFilterRuleGroups(): Promise<MpFilterRuleGroup[]> {
+    try {
+      const v3Query: Record<string, string> = {};
+      v3Query['include_usage'] = 'false';
+      const v3Resp = await this.get(['rule', 'groups'], v3Query);
+      if (v3Resp.status === 200) {
+        const v3Root = unwrapObject(parseJsonSafe(v3Resp.body));
+        const v3Arr = v3Root ? asArr(v3Root['rule_groups']) : [];
+        const v3Out: MpFilterRuleGroup[] = [];
+        for (let i = 0; i < v3Arr.length; i++) {
+          const r = asRec(v3Arr[i]);
+          if (!r) { continue; }
+          const name = strVal(r, 'name').trim();
+          if (name.length > 0) {
+            v3Out.push({ name: name, ruleString: strVal(r, 'rule_string') });
+          }
+        }
+        if (v3Out.length > 0) { return v3Out; }
+      }
+    } catch {
+      // 回退到旧接口
+    }
     const resp = await this.get(['system', 'setting', 'UserFilterRuleGroups']);
     if (resp.status !== 200) { return []; }
     const root = unwrapObject(parseJsonSafe(resp.body));
@@ -6460,7 +6579,7 @@ export class MoviePilotRepository {
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
       if (!r) { continue; }
-      const name = strVal(r, 'name');
+      const name = strVal(r, 'name').trim();
       if (name.length > 0) {
         out.push({ name: name, ruleString: strVal(r, 'rule_string') });
       }
@@ -6810,22 +6929,65 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 在线识别种子/文件名。 */
-  async recognizeTitle(title: string, subtitle: string = ''): Promise<MpRecognizeResult | null> {
+  /** 在线识别种子/文件名（对标 Web `NameTestView.vue` / iOS：支持指定数据源与临时自定义识别词及完整元信息链路）。 */
+  async recognizeTitle(
+    title: string,
+    subtitle: string = '',
+    mediaSource: string = '',
+    customWords: string = ''
+  ): Promise<MpRecognizeResult | null> {
     const q: Record<string, string> = {};
     q['title'] = title.trim();
     if (subtitle.trim().length > 0) { q['subtitle'] = subtitle.trim(); }
+    if (mediaSource.trim().length > 0) { q['media_source'] = mediaSource.trim(); }
+    if (customWords.trim().length > 0) { q['custom_words'] = customWords.trim(); }
     const resp = await this.get(['media', 'recognize'], q);
     if (resp.status !== 200) { return null; }
     const root = unwrapObject(parseJsonSafe(resp.body));
     if (!root) { return null; }
     const meta = asRec(root['meta_info']);
     const media = asRec(root['media_info']);
+    const mediaTitle = strVal(media, 'title').trim();
+    const mediaTitleYear = strVal(media, 'title_year').trim();
+    const matched = media !== null && (mediaTitle.length > 0 || mediaTitleYear.length > 0);
+    const headline = mediaTitleYear || mediaTitle || strVal(meta, 'name').trim()
+      || strVal(meta, 'cn_name').trim() || strVal(meta, 'en_name').trim() || '未识别到匹配媒体';
+    const metaFields: MpRecognizeMetaField[] = [];
+    const addField = (label: string, val: string): void => {
+      const clean = val.trim();
+      if (clean.length > 0 && clean.toLowerCase() !== 'none' && clean.toLowerCase() !== 'null') {
+        metaFields.push({ label: label, value: clean });
+      }
+    };
+    addField('提取名称', strVal(meta, 'name'));
+    addField('中文名', strVal(meta, 'cn_name'));
+    addField('英文名', strVal(meta, 'en_name'));
+    addField('年份', strVal(meta, 'year'));
+    addField('季 / 集', strVal(meta, 'season_episode'));
+    addField('分辨率', strVal(meta, 'resource_pix'));
+    addField('质量版本', strVal(meta, 'edition') || strVal(meta, 'resource_type'));
+    addField('视频编码', strVal(meta, 'video_encode'));
+    addField('音频编码', strVal(meta, 'audio_encode'));
+    addField('制作组', strVal(meta, 'resource_team'));
+
+    const rawWords = meta ? asArr(meta['apply_words']) : [];
+    const applyWords: string[] = [];
+    for (let i = 0; i < rawWords.length; i++) {
+      const w = String(rawWords[i] ?? '').trim();
+      if (w.length > 0) { applyWords.push(w); }
+    }
+    const rawMediaId = strVal(media, 'media_id').trim() || strVal(media, 'tmdb_id').trim();
     return {
-      title: strVal(media, 'title') || strVal(meta, 'cn_name') || strVal(meta, 'name'),
+      matched: matched,
+      headline: headline,
+      title: mediaTitle || strVal(meta, 'cn_name') || strVal(meta, 'name'),
       enTitle: strVal(media, 'en_title') || strVal(meta, 'en_name'),
       year: strVal(media, 'year') || strVal(meta, 'year'),
       type: strVal(media, 'type') || strVal(meta, 'type', '未知'),
+      mediaSource: strVal(media, 'media_source').trim(),
+      mediaId: rawMediaId,
+      category: strVal(media, 'category').trim(),
+      voteAverage: numVal(media, 'vote_average', 0),
       season: strVal(meta, 'season'),
       episode: strVal(meta, 'episode'),
       resolution: strVal(meta, 'resource_pix'),
@@ -6833,36 +6995,114 @@ export class MoviePilotRepository {
       releaseGroup: strVal(meta, 'resource_team'),
       tmdbId: strVal(media, 'tmdb_id'),
       posterUrl: this.resolveImageUrl(strVal(media, 'poster_path')),
-      overview: strVal(media, 'overview')
+      overview: strVal(media, 'overview'),
+      metaFields: metaFields,
+      applyWords: applyWords
     };
   }
 
-  /** 网络连通性检测（多目标并发测试）。 */
+  /** 执行优先级过滤规则测试（`GET /api/v1/system/ruletest`），对标 Web `RuleTestView.vue` / iOS。 */
+  async testFilterRule(title: string, ruleGroupName: string, subtitle: string = ''): Promise<MpRuleTestResult | null> {
+    const q: Record<string, string> = {};
+    q['title'] = title.trim();
+    q['rulegroup_name'] = ruleGroupName.trim();
+    if (subtitle.trim().length > 0) { q['subtitle'] = subtitle.trim(); }
+    const resp = await this.get(['system', 'ruletest'], q);
+    if (resp.status < 200 || resp.status >= 300) { return null; }
+    const raw = asRec(parseJsonSafe(resp.body));
+    if (!raw) { return null; }
+    const data = asRec(raw['data']);
+    const isMatched = boolVal(raw, 'success', false) && boolVal(data, 'matched', false);
+    const meta = asRec(data ? data['meta_info'] : undefined);
+    const media = asRec(data ? data['media_info'] : undefined);
+    const ruleGroup = asRec(data ? data['rulegroup'] : undefined);
+    const tags: string[] = [];
+    const rgName = strVal(data, 'rulegroup_name').trim();
+    if (rgName.length > 0) { tags.push(`规则组：${rgName}`); }
+    const metaType = strVal(meta, 'type').trim();
+    if (metaType.length > 0) { tags.push(metaType); }
+    const se = strVal(meta, 'season_episode').trim();
+    if (se.length > 0) { tags.push(se); }
+    const pix = strVal(meta, 'resource_pix').trim();
+    if (pix.length > 0) { tags.push(pix); }
+    const edition = strVal(meta, 'edition').trim();
+    if (edition.length > 0) { tags.push(edition); }
+    const team = strVal(meta, 'resource_team').trim();
+    if (team.length > 0) { tags.push(team); }
+    const rawPriority = data ? data['priority'] : undefined;
+    const priorityNum = (rawPriority !== null && rawPriority !== undefined && Number.isFinite(Number(rawPriority)))
+      ? Math.round(Number(rawPriority))
+      : null;
+    const msg = strVal(raw, 'message').trim();
+    const matchedSubtitle = strVal(media, 'title_year').trim()
+      || strVal(media, 'title').trim()
+      || strVal(meta, 'name').trim()
+      || title.trim();
+    return {
+      matched: isMatched,
+      priority: priorityNum,
+      subtitle: isMatched ? matchedSubtitle : (msg.length > 0 ? msg : '当前标题未通过所选优先级规则组'),
+      tags: tags,
+      ruleDetail: strVal(ruleGroup, 'rule_string').trim()
+    };
+  }
+
+  /** 拉取服务端预置网络测试目标清单（`GET /api/v1/system/nettest/targets`），对齐 Web/iOS。 */
+  async fetchNetworkTestTargets(): Promise<MpNetworkTestTarget[]> {
+    const resp = await this.get(['system', 'nettest', 'targets']);
+    if (resp.status !== 200) { return []; }
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const out: MpNetworkTestTarget[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const r = asRec(arr[i]);
+      if (!r) { continue; }
+      const id = strVal(r, 'id').trim();
+      if (id.length === 0) { continue; }
+      const name = strVal(r, 'name').trim() || id;
+      out.push({
+        id: id,
+        name: name,
+        address: strVal(r, 'address').trim(),
+        icon: strVal(r, 'icon').trim()
+      });
+    }
+    return out;
+  }
+
+  /** 按 `target_id` 执行单个服务端网络连通测速（`GET /api/v1/system/nettest?target_id=...`），对齐 iOS `runNetTest`。 */
+  async runNetworkTestTarget(targetId: string): Promise<MpNetworkTestOutcome> {
+    const q: Record<string, string> = {};
+    q['target_id'] = targetId;
+    const start = Date.now();
+    try {
+      const resp = await this.get(['system', 'nettest'], q);
+      if (resp.status < 200 || resp.status >= 300) {
+        return { targetId: targetId, ok: false, latencyMs: 0, summary: '连接失败或超时' };
+      }
+      const root = asRec(parseJsonSafe(resp.body));
+      const ok = boolVal(root, 'success', true);
+      const dataRec = asRec(root ? root['data'] : undefined) ?? root;
+      const ms = Math.max(0, Math.round(numVal(dataRec, 'time', Date.now() - start)));
+      const msg = strVal(root, 'message').trim();
+      return {
+        targetId: targetId,
+        ok: ok,
+        latencyMs: ok ? ms : 0,
+        summary: ok ? `连通正常 · ${ms} ms` : (msg.length > 0 ? msg : '连接失败或超时')
+      };
+    } catch {
+      return { targetId: targetId, ok: false, latencyMs: 0, summary: '连接失败或超时' };
+    }
+  }
+
+  /** 网络连通性检测（复用服务端 `/system/nettest/targets` 与 `target_id` 协议）。 */
   async testNetworkConnectivity(): Promise<MpNetworkCheckItem[]> {
-    const targets: string[][] = [
-      ['TheMovieDB API', 'https://api.themoviedb.org'],
-      ['TheMovieDB 图片', 'https://image.tmdb.org'],
-      ['豆瓣', 'https://movie.douban.com'],
-      ['GitHub', 'https://github.com'],
-      ['Fanart', 'https://webservice.fanart.tv']
-    ];
+    const targets = await this.fetchNetworkTestTargets();
     const results: MpNetworkCheckItem[] = [];
     for (let i = 0; i < targets.length; i++) {
-      const tName = targets[i][0];
-      const tUrl = targets[i][1];
-      const q: Record<string, string> = {};
-      q['url'] = tUrl;
-      const start = Date.now();
-      try {
-        const resp = await this.get(['system', 'nettest'], q);
-        const root = asRec(parseJsonSafe(resp.body));
-        const ok = boolVal(root, 'success', resp.status === 200);
-        const dataRec = asRec(root ? root['data'] : undefined);
-        const ms = Math.round(numVal(dataRec, 'time', Date.now() - start));
-        results.push({ name: tName, ok: ok, latencyMs: ms, detail: strVal(root, 'message') || (ok ? '连通正常' : '超时或不可达') });
-      } catch {
-        results.push({ name: tName, ok: false, latencyMs: Date.now() - start, detail: '请求异常' });
-      }
+      const t = targets[i];
+      const outcome = await this.runNetworkTestTarget(t.id);
+      results.push({ name: t.name, ok: outcome.ok, latencyMs: outcome.latencyMs, detail: outcome.summary });
     }
     return results;
   }

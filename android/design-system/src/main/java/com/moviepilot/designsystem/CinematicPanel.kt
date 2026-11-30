@@ -67,6 +67,7 @@ fun CinematicPanel(
     cornerRadius: Dp = Dp.Unspecified,
     elevatedBlur: Boolean = false,
     showsShadow: Boolean = false,
+    borderColor: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -98,7 +99,14 @@ fun CinematicPanel(
                 },
             )
             .clip(shape)
-            .background(containerColor, shape),
+            .background(containerColor, shape)
+            .then(
+                if (borderColor != null) {
+                    Modifier.border(width = 0.75.dp, color = borderColor, shape = shape)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Box(
             modifier = Modifier

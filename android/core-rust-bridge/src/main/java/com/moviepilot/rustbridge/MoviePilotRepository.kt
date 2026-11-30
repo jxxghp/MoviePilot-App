@@ -3324,6 +3324,58 @@ class MoviePilotRepository(context: Context) {
         )
     }
 
+    /** 拉取服务端预置网络测试目标清单（`GET /api/v1/system/nettest/targets`），对齐 Web/iOS。 */
+    suspend fun fetchNetworkTestTargets(): List<NetTestTargetDto> {
+        val resp = authedRequest(segments = listOf("system", "nettest", "targets")).getOrNull() ?: return emptyList()
+        if (resp.status !in 200..299) return emptyList()
+        return extractArray(resp.body).mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val id = obj.str("id")?.trim().orEmpty()
+            if (id.isEmpty()) return@mapNotNull null
+            NetTestTargetDto(
+                id = id,
+                name = obj.str("name")?.trim().takeUnless { it.isNullOrEmpty() } ?: id,
+                address = obj.str("address")?.trim().orEmpty(),
+                icon = obj.str("icon")?.trim().orEmpty(),
+            )
+        }
+    }
+
+    /** 按 `target_id` 执行服务端网络连通测速（`GET /api/v1/system/nettest?target_id=...`），对齐 iOS `runNetTest`。 */
+    suspend fun runNetworkTestTarget(target: NetTestTargetDto): NetTestResultDto {
+        val startMs = System.currentTimeMillis()
+        val resp = authedRequest(
+            segments = listOf("system", "nettest"),
+            query = listOf("target_id" to target.id),
+        ).getOrNull()
+        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        if (resp == null || resp.status !in 200..299) {
+            return NetTestResultDto(
+                targetId = target.id,
+                name = target.name,
+                url = target.address,
+                ok = false,
+                latencyMs = null,
+                message = "连接失败或超时",
+            )
+        }
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val dataObj = obj?.get("data").asObj() ?: obj
+        val ok = obj?.bool("success") ?: true
+        val ms = dataObj?.dbl("time")?.let { kotlin.math.round(it).toLong() }?.coerceAtLeast(0L)
+            ?: dataObj?.lng("latency")?.coerceAtLeast(0L)
+            ?: if (ok) elapsed else null
+        val errMsg = obj?.str("message")?.trim().takeUnless { it.isNullOrEmpty() } ?: "连接失败或超时"
+        return NetTestResultDto(
+            targetId = target.id,
+            name = target.name,
+            url = target.address,
+            ok = ok,
+            latencyMs = ms,
+            message = if (ok) "连通正常 · ${ms ?: elapsed} ms" else errMsg,
+        )
+    }
+
     /** 调用服务端真实网络连通性测试接口（`GET /api/v1/system/nettest`）。 */
     suspend fun runNetworkTest(url: String, proxy: Boolean = true, name: String = ""): NetTestResultDto {
         val targetUrl = url.trim()
@@ -4133,23 +4185,16 @@ class MoviePilotRepository(context: Context) {
                     null
                 }
             }
+            // 已安装与市场页统一拉取安装量统计与评分快照，对齐 Web `PluginCardListView.vue`。
             val statsDeferred = async {
-                if (!installedOnly) {
-                    runCatching {
-                        authedRequest(segments = listOf("plugin", "statistic")).getOrNull()
-                    }.getOrNull()
-                } else {
-                    null
-                }
+                runCatching {
+                    authedRequest(segments = listOf("plugin", "statistic")).getOrNull()
+                }.getOrNull()
             }
             val ratingsDeferred = async {
-                if (!installedOnly) {
-                    runCatching {
-                        authedRequest(segments = listOf("plugin", "rating")).getOrNull()
-                    }.getOrNull()
-                } else {
-                    null
-                }
+                runCatching {
+                    authedRequest(segments = listOf("plugin", "rating")).getOrNull()
+                }.getOrNull()
             }
             Triple(listDeferred.await(), remotesDeferred.await(), statsDeferred.await() to ratingsDeferred.await())
         }
@@ -4177,10 +4222,13 @@ class MoviePilotRepository(context: Context) {
         } else {
             emptyMap()
         }
-        val ratingsMap: Map<String, Double> = if (ratingsResp != null && ratingsResp.status in 200..299) {
+        val ratingsMap: Map<String, Pair<Double, Int>> = if (ratingsResp != null && ratingsResp.status in 200..299) {
             extractObject(ratingsResp.body)?.entries?.mapNotNull { (k, v) ->
-                val avg = v.asObj()?.dbl("average_rating") ?: return@mapNotNull null
-                k.lowercase() to avg
+                val obj = v.asObj() ?: return@mapNotNull null
+                val avg = obj.dbl("average_rating") ?: 0.0
+                val count = obj.int("rating_count") ?: 0
+                if (avg <= 0.0 && count <= 0) return@mapNotNull null
+                k.lowercase() to (avg to count)
             }?.toMap().orEmpty()
         } else {
             emptyMap()
@@ -4188,7 +4236,10 @@ class MoviePilotRepository(context: Context) {
         return extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val id = obj.str("id") ?: return@mapNotNull null
-            val rawSourceId = obj.str("source_plugin_id").orEmpty()
+            val rawSourceId = obj.str("source_plugin_id")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) && !it.equals("null", ignoreCase = true) }
+                .orEmpty()
             val sourceId = rawSourceId.takeIf { it.isNotBlank() }?.lowercase()
             val rawRenderMode = obj.str("render_mode")
             val resolvedRenderMode = if (
@@ -4208,6 +4259,9 @@ class MoviePilotRepository(context: Context) {
                 statsMap[id.lowercase()] ?: 0,
                 sourceId?.let { statsMap[it] } ?: 0,
             )
+            val mergedRatingEntry = ratingsMap[id.lowercase()] ?: sourceId?.let { ratingsMap[it] }
+            val rawAvg = obj.dbl("average_rating")?.takeIf { it > 0.0 }
+            val rawRatingCount = obj.int("rating_count") ?: 0
             PluginItemDto(
                 id = id,
                 name = obj.str("plugin_name") ?: id,
@@ -4215,6 +4269,7 @@ class MoviePilotRepository(context: Context) {
                 version = obj.str("plugin_version") ?: "1.0.0",
                 author = obj.str("plugin_author") ?: "",
                 icon = resolvePluginIconUrl(obj.str("plugin_icon")),
+                color = obj.str("plugin_color"),
                 labels = labels,
                 installed = obj.bool("installed") ?: installedOnly,
                 state = obj.bool("state") ?: false,
@@ -4225,10 +4280,8 @@ class MoviePilotRepository(context: Context) {
                 sourcePluginId = rawSourceId,
                 installCount = mergedDownloads,
                 addTime = obj.int("add_time") ?: 0,
-                averageRating = obj.dbl("average_rating")
-                    ?: ratingsMap[id.lowercase()]
-                    ?: sourceId?.let { ratingsMap[it] }
-                    ?: 0.0,
+                averageRating = rawAvg ?: mergedRatingEntry?.first ?: 0.0,
+                ratingCount = maxOf(rawRatingCount, mergedRatingEntry?.second ?: 0),
             )
         }.distinctBy { it.id }.also { parsed ->
             if (installedOnly) {

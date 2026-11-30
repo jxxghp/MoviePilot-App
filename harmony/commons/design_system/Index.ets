@@ -80,6 +80,17 @@ export {
 } from './src/main/ets/components/HarmonyEntityLogo';
 
 export {
+  PluginCardAccentRgb,
+  PluginCardAccentColor
+} from './src/main/ets/components/PluginCardAccent';
+
+export {
+  HarmonyStructuredLogEntry,
+  parseHarmonyStructuredLogs,
+  harmonyLogLevelColor
+} from './src/main/ets/components/StructuredLogParser';
+
+export {
   HarmonySkeletonTone,
   HarmonyHeroSkeletonMode,
   HarmonyPosterRowSkeletonVariant,

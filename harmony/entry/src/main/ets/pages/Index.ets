@@ -944,7 +944,8 @@ struct Index {
       } else if (this.currentRoute().startsWith('diag_') || this.currentRoute() === 'diagnostics') {
         HarmonyDiagnosticsPage({
           initialSection: this.diagSectionFromRoute(this.currentRoute()),
-          onBack: () => this.popRoute()
+          onBack: () => this.popRoute(),
+          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it)
         })
       } else if (this.currentRoute() === 'agent') {
         HarmonyAgentChatPage({

@@ -333,12 +333,16 @@ struct NativePluginIconView: View {
   var size: CGFloat = 44
   var cornerRadius: CGFloat = 12
   var inactive: Bool = false
-  @Environment(\.colorScheme) private var colorScheme
+  var onAccentResolved: ((PluginCardAccentRGB?) -> Void)? = nil
   @State private var image: NativeImageAsset?
+
+  /// 生成与图标缓存、提色缓存共用的会话隔离键。
+  static func cacheKey(session: NativeSession, iconReference: String?) -> String {
+    "plugin|\(session.scope.instanceID.uuidString)|\(session.scope.userID)|\(iconReference ?? "")"
+  }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    let isDark = colorScheme == .dark
     Group {
       if let resolved = image ?? NativeEntityIconCache.shared.image(for: cacheKey) {
         let ratio = resolved.size.height > 0 ? resolved.size.width / resolved.size.height : 1.0
@@ -355,18 +359,6 @@ struct NativePluginIconView: View {
     }
     .frame(width: size, height: size)
     .clipShape(shape)
-    .overlay {
-      if isDark {
-        // 深色模式下轻度压暗纯白底图标高光并补齐精致内框线，消除第三方白底图块突兀感。
-        shape
-          .fill(Color.black.opacity(0.08))
-          .overlay {
-            shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-          }
-      } else {
-        shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
-      }
-    }
     .saturation(inactive ? 0.35 : 1.0)
     .opacity(inactive ? 0.72 : 1.0)
     .task(id: cacheKey) { await load() }
@@ -374,25 +366,30 @@ struct NativePluginIconView: View {
   }
 
   private var cacheKey: String {
-    "plugin|\(session.scope.instanceID.uuidString)|\(session.scope.userID)|\(iconReference ?? "")"
+    Self.cacheKey(session: session, iconReference: iconReference)
   }
 
-  /// 按会话加载并缓存原始图片，取消后不再更新复用组件。
+  /// 按会话加载并缓存原始图片，取消后不再更新复用组件；加载完成后按需异步提取图标品牌主色。
   private func load() async {
     let key = cacheKey
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)
     if let cached = NativeEntityIconCache.shared.image(for: key) {
       image = cached
+      await resolveAccentIfNeeded(for: cached, key: key)
       return
     }
     guard let raw = iconReference?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty
-    else { return }
+    else {
+      onAccentResolved?(nil)
+      return
+    }
     let pixelLimit = Int(size * 3)
     if let disk = await NativeEntityIconCache.shared.diskImage(
       for: key, scopeDir: scopeDir, limit: pixelLimit)
     {
       guard !Task.isCancelled else { return }
       image = disk
+      await resolveAccentIfNeeded(for: disk, key: key)
       return
     }
     if raw.hasPrefix("data:") || raw.lowercased().hasPrefix("http://")
@@ -404,6 +401,10 @@ struct NativePluginIconView: View {
         guard !Task.isCancelled else { return }
         NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
         image = loaded
+        await resolveAccentIfNeeded(for: loaded, key: key)
+      } else {
+        guard !Task.isCancelled else { return }
+        onAccentResolved?(nil)
       }
       return
     }
@@ -413,7 +414,10 @@ struct NativePluginIconView: View {
     let fileName =
       cleaned.hasPrefix("plugin_icon/")
       ? String(cleaned.dropFirst("plugin_icon/".count)) : cleaned
-    guard !fileName.isEmpty, !fileName.contains("..") else { return }
+    guard !fileName.isEmpty, !fileName.contains("..") else {
+      onAccentResolved?(nil)
+      return
+    }
 
     if let instanceURL = URL(
       string: "plugin_icon/\(fileName)", relativeTo: session.instance.address.url)?.absoluteURL,
@@ -423,6 +427,7 @@ struct NativePluginIconView: View {
       guard !Task.isCancelled else { return }
       NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
       image = loaded
+      await resolveAccentIfNeeded(for: loaded, key: key)
       return
     }
 
@@ -435,7 +440,147 @@ struct NativePluginIconView: View {
       guard !Task.isCancelled else { return }
       NativeEntityIconCache.shared.store(loaded, for: key, scopeDir: scopeDir)
       image = loaded
+      await resolveAccentIfNeeded(for: loaded, key: key)
+      return
     }
+
+    guard !Task.isCancelled else { return }
+    onAccentResolved?(nil)
+  }
+
+  /// 命中提色缓存时直接回调，否则在后台线程将首帧降采样至 32×32 提取归一化品牌色。
+  private func resolveAccentIfNeeded(for asset: NativeImageAsset, key: String) async {
+    guard let onAccentResolved else { return }
+    if let cached = NativeEntityIconCache.shared.cachedAccentLookup(for: key) {
+      onAccentResolved(cached)
+      return
+    }
+    guard let cgImage = asset.firstFrame.cgImage else {
+      NativeEntityIconCache.shared.storeAccent(nil, for: key)
+      onAccentResolved(nil)
+      return
+    }
+    let extracted = await Task.detached(priority: .utility) {
+      NativePluginIconAccentExtractor.extractAccent(from: cgImage)
+    }.value
+    guard !Task.isCancelled else { return }
+    NativeEntityIconCache.shared.storeAccent(extracted, for: key)
+    onAccentResolved(extracted)
+  }
+}
+
+/// 插件卡片顶部染色背景层：对标 Web `.plugin-card__banner`，深色走 135° 品牌柔光渐变 + 压暗读字遮罩 + 顶部镜面高光，浅色走轻柔渐变 + 右侧图标局部径向氛围光晕。
+@MainActor
+struct NativePluginBannerBackground: View {
+  let accent: Color
+  let isInactive: Bool
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    if colorScheme == .dark {
+      ZStack {
+        // 135° 品牌主色柔光渐变（对标 Web glass/plain 深色卡片染色密度）
+        LinearGradient(
+          stops: [
+            .init(color: accent.opacity(isInactive ? 0.14 : 0.36), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.06 : 0.17), location: 0.56),
+            .init(color: accent.opacity(isInactive ? 0.02 : 0.06), location: 1.0),
+          ],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
+        // 纵向轻度读字遮罩，确保高亮度品牌色上标题与简介始终清晰可读
+        LinearGradient(
+          colors: [
+            Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 42.0 / 255.0).opacity(0.14),
+            Color(red: 18.0 / 255.0, green: 26.0 / 255.0, blue: 42.0 / 255.0).opacity(0.36),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        // 顶部柔和镜面高光层（对标 Web glass banner ::before）
+        LinearGradient(
+          colors: [
+            Color.white.opacity(isInactive ? 0.03 : 0.075),
+            Color.clear,
+          ],
+          startPoint: .top,
+          endPoint: UnitPoint(x: 0.5, y: 0.42)
+        )
+      }
+    } else {
+      ZStack {
+        // 浅色下保持纯净卡面，仅铺极轻对角品牌过渡与右侧图标局部径向光晕
+        LinearGradient(
+          colors: [
+            accent.opacity(isInactive ? 0.045 : 0.11),
+            accent.opacity(isInactive ? 0.015 : 0.03),
+          ],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
+        RadialGradient(
+          stops: [
+            .init(color: accent.opacity(isInactive ? 0.09 : 0.22), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.03 : 0.06), location: 0.58),
+            .init(color: .clear, location: 1.0),
+          ],
+          center: UnitPoint(x: 0.88, y: 0.56),
+          startRadius: 4,
+          endRadius: 132
+        )
+      }
+    }
+  }
+}
+
+/// 从图标 `CGImage` 在标准 sRGB 空间降采样为 32×32 非预乘 RGBA 像素并调用 `PluginCardAccentColor` 提取归一化主色。
+enum NativePluginIconAccentExtractor {
+  private static let sampleDimension = 32
+
+  nonisolated static func extractAccent(from cgImage: CGImage) -> PluginCardAccentRGB? {
+    let width = sampleDimension
+    let height = sampleDimension
+    let bytesPerRow = width * 4
+    var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+    let bitmapInfo =
+      CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+    let drawn: Bool = pixels.withUnsafeMutableBytes { rawBuffer in
+      guard let baseAddress = rawBuffer.baseAddress,
+        let context = CGContext(
+          data: baseAddress,
+          width: width,
+          height: height,
+          bitsPerComponent: 8,
+          bytesPerRow: bytesPerRow,
+          space: colorSpace,
+          bitmapInfo: bitmapInfo
+        )
+      else { return false }
+      context.interpolationQuality = .medium
+      context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return nil }
+
+    // 还原预乘 Alpha，避免半透明边缘色偏暗
+    for offset in stride(from: 0, to: pixels.count, by: 4) {
+      let a = Int(pixels[offset + 3])
+      if a > 0 && a < 255 {
+        pixels[offset] = UInt8(min(255, (Int(pixels[offset]) * 255) / a))
+        pixels[offset + 1] = UInt8(min(255, (Int(pixels[offset + 1]) * 255) / a))
+        pixels[offset + 2] = UInt8(min(255, (Int(pixels[offset + 2]) * 255) / a))
+      }
+    }
+
+    return PluginCardAccentColor.extractDominantAccent(
+      rgbaPixels: pixels,
+      width: width,
+      height: height,
+      bytesPerRow: bytesPerRow
+    )
   }
 }
 
@@ -783,10 +928,36 @@ enum NativeEntityIconLoader {
 final class NativeEntityIconCache {
   static let shared = NativeEntityIconCache()
   private let storage = NSCache<NSString, NativeImageAsset>()
+  private var accentStorage: [String: PluginCardAccentRGB?] = [:]
+  private var accentOrder: [String] = []
+  private let accentLimit = 256
 
   /// 限制实体图标首帧与原始字节的总内存成本。
   private init() {
     storage.totalCostLimit = 24 * 1024 * 1024
+  }
+
+  /// 同步查询图标提色缓存；外层 `nil` 表示尚未提取，内层 `nil` 表示已提取但无有效品牌色。
+  func cachedAccentLookup(for key: String) -> PluginCardAccentRGB?? {
+    guard let entry = accentStorage[key] else { return nil }
+    return entry
+  }
+
+  /// 同步读取已缓存的非空插件图标品牌色。
+  func cachedAccent(for key: String) -> PluginCardAccentRGB? {
+    accentStorage[key] ?? nil
+  }
+
+  /// 写入有界 FIFO 图标提色缓存，避免滚动复用重复采样。
+  func storeAccent(_ accent: PluginCardAccentRGB?, for key: String) {
+    if accentStorage[key] == nil {
+      if accentOrder.count >= accentLimit, let oldest = accentOrder.first {
+        accentOrder.removeFirst()
+        accentStorage.removeValue(forKey: oldest)
+      }
+      accentOrder.append(key)
+    }
+    accentStorage[key] = accent
   }
 
   /// 同步读取缓存的首帧与动画资源。
@@ -826,6 +997,8 @@ final class NativeEntityIconCache {
   /// 清除当前用户的磁盘缓存与共享内存引用。
   func clearSession(_ session: NativeSession) {
     storage.removeAllObjects()
+    accentStorage.removeAll()
+    accentOrder.removeAll()
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)
     Task.detached(priority: .utility) {
       if let dir = Self.cacheDirectory(scopeDir: scopeDir) {

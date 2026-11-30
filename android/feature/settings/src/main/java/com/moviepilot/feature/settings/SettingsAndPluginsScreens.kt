@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -74,6 +76,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -141,11 +144,15 @@ import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSegmentedControl
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.PluginCardAccentColor
+import com.moviepilot.designsystem.PluginCardAccentRgb
+import com.moviepilot.designsystem.PluginIconAccentCache
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
 import com.moviepilot.designsystem.contrastingForeground
+import com.moviepilot.designsystem.pluginCardBannerBackground
 import com.moviepilot.pluginhost.IsolatedVuePluginWebView
 import com.moviepilot.pluginhost.NativePluginDataPageView
 import com.moviepilot.pluginhost.NativePluginFormRenderer
@@ -1404,11 +1411,12 @@ fun PluginsCenterScreen(
                                 }
                             }
                             items(filtered, key = { "${pageIdx}_${it.id}" }) { plugin ->
-                            val isInstalling = installingIds[plugin.id] == true
-                            CinematicPanel(
-                                padding = 16.dp,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
+                                val isInstalling = installingIds[plugin.id] == true
+                                PluginCardItem(
+                                    plugin = plugin,
+                                    isInstalledContext = pageIdx == 0,
+                                    isInstalling = isInstalling,
+                                    onCardClick = {
                                         if (pageIdx == 1) {
                                             val installedMatch = installedPlugins.find { it.id.equals(plugin.id, ignoreCase = true) }
                                             marketInstallSheetPlugin = plugin.copy(
@@ -1419,123 +1427,33 @@ fun PluginsCenterScreen(
                                             onOpenPluginDetail(plugin, false)
                                         }
                                     },
-                                    onLongClick = {
+                                    onCardLongClick = {
                                         if (plugin.installed) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             actionSheetPlugin = plugin
                                         }
                                     },
-                                ),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(plugin.name, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("v${plugin.version}", color = colors.textSecondary, fontSize = 12.sp)
-                                                if (plugin.hasUpdate) {
-                                                    NativeAdaptiveBadge("有更新", tint = colors.warning)
-                                                }
-                                            }
-                                            if (plugin.desc.isNotBlank()) {
-                                                Text(plugin.desc, color = colors.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            if (plugin.labels.isNotEmpty()) {
-                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    plugin.labels.take(4).forEach { lbl -> NativeAdaptiveBadge(lbl) }
-                                                }
-                                            }
-                                        }
-                                        NativeNetworkEntityLogo(
-                                            imageUrl = plugin.icon,
-                                            kind = "plugin",
-                                            value = plugin.name,
-                                            size = 48.dp,
-                                            cornerRadius = 14.dp,
-                                        )
-                                    }
-                                    HorizontalDivider(color = colors.divider)
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Icon(Icons.Rounded.AccountCircle, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
-                                            Text(plugin.author.ifBlank { "MoviePilot" }, color = colors.textSecondary, fontSize = 12.sp)
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            if (plugin.hasPage) {
-                                                NativeAdaptiveBadge("数据页", tint = colors.info)
-                                            }
-                                            if (plugin.installed && !plugin.hasUpdate) {
-                                                NativeAdaptiveBadge(
-                                                    if (plugin.state) "已启用" else "未启用",
-                                                    tint = if (plugin.state) colors.success else colors.textMuted,
+                                    onInstallOrUpdate = {
+                                        scope.launch {
+                                            installingIds[plugin.id] = true
+                                            val (ok, msg) = repository.installPlugin(
+                                                pluginId = plugin.id,
+                                                repoUrl = plugin.repoUrl,
+                                                force = plugin.hasUpdate || plugin.installed,
+                                            )
+                                            if (ok) {
+                                                reloadBoth(
+                                                    forceRefresh = true,
+                                                    updatedPluginId = plugin.id,
+                                                    updatedSourcePluginId = plugin.sourcePluginId,
                                                 )
-                                            } else {
-                                                val ctaBg = if (plugin.hasUpdate) colors.warning else colors.accent
-                                                Button(
-                                                    enabled = !isInstalling,
-                                                    onClick = {
-                                                        scope.launch {
-                                                            installingIds[plugin.id] = true
-                                                            val (ok, msg) = repository.installPlugin(
-                                                                pluginId = plugin.id,
-                                                                repoUrl = plugin.repoUrl,
-                                                                force = plugin.hasUpdate || plugin.installed,
-                                                            )
-                                                            if (ok) {
-                                                                reloadBoth(
-                                                                    forceRefresh = true,
-                                                                    updatedPluginId = plugin.id,
-                                                                    updatedSourcePluginId = plugin.sourcePluginId,
-                                                                )
-                                                            }
-                                                            installingIds.remove(plugin.id)
-                                                            snackbar?.showSnackbar(msg)
-                                                        }
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = ctaBg,
-                                                        contentColor = Color.White,
-                                                        disabledContainerColor = ctaBg.copy(alpha = 0.55f),
-                                                        disabledContentColor = Color.White.copy(alpha = 0.85f),
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                                    shape = CircleShape,
-                                                    modifier = Modifier.height(32.dp),
-                                                ) {
-                                                    Icon(
-                                                        if (plugin.hasUpdate) Icons.Rounded.Refresh else Icons.Rounded.Download,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(15.dp),
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(
-                                                        when {
-                                                            isInstalling -> "处理中…"
-                                                            plugin.hasUpdate -> "更新"
-                                                            else -> "安装"
-                                                        },
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                    )
-                                                }
                                             }
-                                            if (plugin.installed) {
-                                                IconButton(
-                                                    onClick = { actionSheetPlugin = plugin },
-                                                    modifier = Modifier.size(38.dp),
-                                                ) {
-                                                    Icon(
-                                                        Icons.Rounded.MoreVert,
-                                                        contentDescription = "插件更多操作",
-                                                        tint = colors.textSecondary,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                }
-                                            }
+                                            installingIds.remove(plugin.id)
+                                            snackbar?.showSnackbar(msg)
                                         }
-                                        }
-                                    }
-                                }
+                                    },
+                                    onMoreClick = { actionSheetPlugin = plugin },
+                                )
                             }
                         }
                     }
@@ -1888,6 +1806,336 @@ fun PluginsCenterScreen(
                 }
             },
         )
+    }
+}
+
+/** 对齐 Web `formatCardCount` 紧凑格式化插件下载量（`<1k` 整数、`<100k` 保留一位小数去零、`<1M` 整数 k、`>=1M` M）。 */
+private fun formatPluginInstallCount(count: Int): String {
+    if (count <= 0) return "0"
+    if (count < 1_000) return count.toString()
+    if (count < 99_950) {
+        val text = String.format("%.1f", count / 1_000.0).removeSuffix(".0")
+        return "${text}k"
+    }
+    if (count < 999_500) return "${kotlin.math.round(count / 1_000.0).toInt()}k"
+    val text = String.format("%.1f", count / 1_000_000.0).removeSuffix(".0")
+    return "${text}M"
+}
+
+/** 对齐 Web `formatAuthorDisplay`：联合署名紧凑显示主作者与协作者人数后缀，为下载量和评分留出横向空间。 */
+private fun formatPluginAuthorDisplay(raw: String): String {
+    val parts = raw.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+    return when {
+        parts.isEmpty() -> "MoviePilot"
+        parts.size == 1 -> parts[0]
+        else -> "${parts[0]} +${parts.size - 1}"
+    }
+}
+
+/**
+ * 双区插件卡片（对标 Web `PluginCard.vue` / `PluginAppCard.vue`）：
+ * - 顶部染色区根据插件图标动态提取 OKLCH 归一化品牌色渲染柔光渐变（深色 135° 柔光渐变+压暗遮罩+镜面高光，浅色轻柔过渡+右侧图标径向光晕）；
+ * - 底部创作者铭牌栏展示作者、下载量、星级评分与操作入口。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PluginCardItem(
+    plugin: PluginItemDto,
+    isInstalledContext: Boolean,
+    isInstalling: Boolean,
+    onCardClick: () -> Unit,
+    onCardLongClick: () -> Unit,
+    onInstallOrUpdate: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val isInactive = isInstalledContext && !plugin.state
+    val iconKey = plugin.icon?.trim().orEmpty()
+    var extractedAccent by remember(iconKey) {
+        mutableStateOf(if (iconKey.isNotEmpty()) PluginIconAccentCache.get(iconKey) else null)
+    }
+    val fallbackHexAccent = remember(plugin.color) { PluginCardAccentColor.normalizeHex(plugin.color) }
+    val targetAccent = (extractedAccent ?: fallbackHexAccent)?.toComposeColor() ?: colors.accent
+    val animatedAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 220),
+        label = "pluginCardAccent",
+    )
+    val cardBorderColor = animatedAccent.copy(
+        alpha = when {
+            colors.isDark && isInactive -> 0.10f
+            colors.isDark -> 0.22f
+            isInactive -> 0.08f
+            else -> 0.18f
+        },
+    )
+    val versionPillBg = (if (colors.isDark) Color.White else Color.Black).copy(alpha = if (colors.isDark) 0.08f else 0.05f)
+    val versionPillBorder = (if (colors.isDark) Color.White else Color.Black).copy(alpha = if (colors.isDark) 0.14f else 0.10f)
+    val dockBg = if (colors.isDark) Color.Black.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.025f)
+
+    CinematicPanel(
+        padding = 0.dp,
+        borderColor = cardBorderColor,
+        modifier = Modifier.combinedClickable(
+            onClick = onCardClick,
+            onLongClick = onCardLongClick,
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 上半区：图标主色渐变 Banner
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pluginCardBannerBackground(
+                        accent = animatedAccent,
+                        isDark = colors.isDark,
+                        isInactive = isInactive,
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isInstalledContext) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isInactive) colors.textMuted.copy(alpha = 0.55f) else colors.success),
+                            )
+                        }
+                        Text(
+                            text = plugin.name,
+                            color = if (isInactive) colors.textSecondary else colors.textPrimary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (plugin.version.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(versionPillBg)
+                                    .border(0.6.dp, versionPillBorder, CircleShape)
+                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                            ) {
+                                Text(
+                                    text = "v${plugin.version}",
+                                    color = colors.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    if (plugin.hasUpdate) {
+                        NativeAdaptiveBadge("有更新", tint = colors.warning)
+                    } else if (!isInstalledContext && plugin.installed) {
+                        NativeAdaptiveBadge("已安装", tint = colors.success)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (plugin.desc.isNotBlank()) {
+                            Text(
+                                text = plugin.desc,
+                                color = colors.textSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (plugin.labels.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                plugin.labels.take(3).forEach { lbl ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(animatedAccent.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
+                                            .padding(horizontal = 6.5.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            color = animatedAccent,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    NativeNetworkEntityLogo(
+                        imageUrl = plugin.icon,
+                        kind = "plugin",
+                        value = plugin.name,
+                        size = 48.dp,
+                        cornerRadius = 13.dp,
+                        inactive = isInactive,
+                        frameless = true,
+                        onAccentResolved = { resolved ->
+                            if (extractedAccent != resolved) {
+                                extractedAccent = resolved
+                            }
+                        },
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = if (colors.isDark) Color.White.copy(alpha = 0.08f) else colors.divider,
+            )
+
+            // 下半区：创作者生态铭牌栏（左作者，右下载量 + 星级评分 + 安装/更新与更多操作，对齐 Web `PluginCard.vue`）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(dockBg)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.AccountCircle,
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = formatPluginAuthorDisplay(plugin.author),
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (plugin.installCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(13.5.dp),
+                            )
+                            Text(
+                                text = formatPluginInstallCount(plugin.installCount),
+                                color = colors.textSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (plugin.ratingCount > 0 || plugin.averageRating > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = colors.warning,
+                                modifier = Modifier.size(13.5.dp),
+                            )
+                            Text(
+                                text = String.format("%.1f", plugin.averageRating),
+                                color = colors.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (!plugin.installed || plugin.hasUpdate) {
+                        val ctaBg = if (plugin.hasUpdate) colors.warning else colors.accent
+                        val ctaFg = ctaBg.contrastingForeground()
+                        Button(
+                            enabled = !isInstalling,
+                            onClick = onInstallOrUpdate,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ctaBg,
+                                contentColor = ctaFg,
+                                disabledContainerColor = ctaBg.copy(alpha = 0.55f),
+                                disabledContentColor = ctaFg.copy(alpha = 0.85f),
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = CircleShape,
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Icon(
+                                if (plugin.hasUpdate) Icons.Rounded.Refresh else Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                when {
+                                    isInstalling -> "处理中…"
+                                    plugin.hasUpdate -> "更新"
+                                    else -> "安装"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (plugin.installed) {
+                        IconButton(
+                            onClick = onMoreClick,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "插件更多操作",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

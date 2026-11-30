@@ -531,6 +531,91 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 已安装与市场插件均须合并 `/plugin/statistic` 与 `/plugin/rating` 快照，并忽略后端 `source_plugin_id: "None"` 占位符。 */
+    @Test fun installedAndMarketPluginsMergeStatsAndRatingsWithNoneSourceId() = runBlocking {
+        ApiFixture().use { api ->
+            val pluginPayload = """
+                [
+                  {"id":"MediaServerRefresh","source_plugin_id":"None","plugin_name":"媒体库刷新","installed":true,"state":true,"install_count":0,"average_rating":0.0},
+                  {"id":"AutoSignIn_Copy","source_plugin_id":"AutoSignIn","plugin_name":"站点签到分身","installed":true,"state":true,"install_count":0}
+                ]
+            """.trimIndent()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/plugin/") -> exchange.reply(200, pluginPayload)
+                    exchange.requestURI.path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    exchange.requestURI.path.endsWith("/plugin/statistic") -> exchange.reply(
+                        200,
+                        """{"success":true,"message":"","data":{"MediaServerRefresh":676253,"AutoSignIn":2382608}}""",
+                    )
+                    exchange.requestURI.path.endsWith("/plugin/rating") -> exchange.reply(
+                        200,
+                        """{"success":true,"message":"","data":{"mediaserverrefresh":{"plugin_id":"mediaserverrefresh","average_rating":4.7,"rating_count":3},"autosignin":{"plugin_id":"autosignin","average_rating":4.8,"rating_count":53}}}""",
+                    )
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            for (installedOnly in listOf(true, false)) {
+                val items = repo.fetchPlugins(installedOnly = installedOnly, forceRefresh = true).associateBy { it.id }
+                val refresh = items["MediaServerRefresh"]!!
+                assertEquals("", refresh.sourcePluginId)
+                assertEquals(676253, refresh.installCount)
+                assertEquals(4.7, refresh.averageRating, 0.001)
+                assertEquals(3, refresh.ratingCount)
+                val clone = items["AutoSignIn_Copy"]!!
+                assertEquals("AutoSignIn", clone.sourcePluginId)
+                assertEquals(2382608, clone.installCount)
+                assertEquals(4.8, clone.averageRating, 0.001)
+                assertEquals(53, clone.ratingCount)
+            }
+        }
+    }
+
+    /** 网络测试须拉取服务端预置目标清单并按 `target_id` 调用 `GET /api/v1/system/nettest`（对齐 Web/iOS）。 */
+    @Test fun networkTestLoadsServerTargetsAndProbesByTargetId() = runBlocking {
+        ApiFixture().use { api ->
+            val probedIds = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/system/nettest/targets") -> exchange.reply(
+                        200,
+                        """{"success":true,"message":"","data":[{"id":"pip_proxy","name":"PyPI 软件源","address":"https://pypi.org","icon":"python"},{"id":"tmdb_api","name":"TMDB API","address":"https://api.themoviedb.org","icon":"tmdb"}]}""",
+                    )
+                    exchange.requestURI.path.endsWith("/system/nettest") -> {
+                        val query = exchange.requestURI.query.orEmpty()
+                        val tid = query.split("&").firstOrNull { it.startsWith("target_id=") }?.substringAfter("=") ?: ""
+                        probedIds += tid
+                        if (tid == "pip_proxy") {
+                            exchange.reply(200, """{"success":true,"message":"","data":{"time":1538}}""")
+                        } else {
+                            exchange.reply(200, """{"success":false,"message":"连接超时","data":null}""")
+                        }
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val targets = repo.fetchNetworkTestTargets()
+            assertEquals(2, targets.size)
+            assertEquals("pip_proxy", targets[0].id)
+            assertEquals("PyPI 软件源", targets[0].name)
+            assertEquals("https://pypi.org", targets[0].address)
+
+            val okRes = repo.runNetworkTestTarget(targets[0])
+            assertTrue(okRes.ok)
+            assertEquals(1538L, okRes.latencyMs)
+            assertEquals("连通正常 · 1538 ms", okRes.message)
+
+            val failRes = repo.runNetworkTestTarget(targets[1])
+            assertFalse(failRes.ok)
+            assertEquals("连接超时", failRes.message)
+            assertEquals(listOf("pip_proxy", "tmdb_api"), probedIds.toList())
+        }
+    }
+
     /** 同源 `/plugin_icon/` 命中时直接返回；404 或 SPA HTML 回退时再回退官方图标仓库且剥离凭据，直连受限时走后端代理。 */
     @Test fun pluginIconImageClientFallsBackToOfficialRepoOnlyWhenSameOriginMissing() {
         ApiFixture().use { official ->

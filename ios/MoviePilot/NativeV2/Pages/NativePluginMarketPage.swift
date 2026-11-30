@@ -385,13 +385,24 @@ struct NativePluginMarketPage: View {
   }
 
   private func resolvedDownloads(for plugin: NativeMarketPluginRecord) -> Int {
-    let key = plugin.sourcePluginID ?? plugin.id
-    return max(plugin.installCount, installStats[key] ?? installStats[key.lowercased()] ?? 0)
+    let byID = installStats[plugin.id] ?? installStats[plugin.id.lowercased()] ?? 0
+    let bySource: Int
+    if let src = plugin.sourcePluginID, !src.isEmpty {
+      bySource = installStats[src] ?? installStats[src.lowercased()] ?? 0
+    } else {
+      bySource = 0
+    }
+    return max(plugin.installCount, max(byID, bySource))
   }
 
   private func resolvedRating(for plugin: NativeMarketPluginRecord) -> NativePluginRatingSummary? {
-    let key = plugin.sourcePluginID ?? plugin.id
-    return ratings[key] ?? ratings[key.lowercased()]
+    if let found = ratings[plugin.id] ?? ratings[plugin.id.lowercased()] {
+      return found
+    }
+    if let src = plugin.sourcePluginID, !src.isEmpty {
+      return ratings[src] ?? ratings[src.lowercased()]
+    }
+    return nil
   }
 
   private func isVuePlugin(_ plugin: NativeMarketPluginRecord) -> Bool {
@@ -617,6 +628,11 @@ struct NativePluginMarketPage: View {
       }
       isLoading = false
       loadFailed = false
+      if installStats.isEmpty || ratings.isEmpty {
+        Task(priority: .utility) {
+          await loadPluginStatsAndRatings(pluginIDs: installedPlugins.map(\.id))
+        }
+      }
       return
     }
     if installedPlugins.isEmpty { isLoading = true }
@@ -669,7 +685,8 @@ struct NativePluginMarketPage: View {
   private func recordPluginUpdated(id: String, sourcePluginID: String?) {
     let lowerID = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if !lowerID.isEmpty { completedUpdateIDs.insert(lowerID) }
-    let lowerSource = sourcePluginID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    let lowerSource =
+      sourcePluginID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     if !lowerSource.isEmpty { completedUpdateIDs.insert(lowerSource) }
 
     if !installedPlugins.isEmpty {
@@ -867,17 +884,16 @@ struct NativePluginMarketPage: View {
     return ids
   }
 
-  private func loadPluginStatsAndRatings(pluginIDs: [String]) async {
+  private func loadPluginStatsAndRatings(pluginIDs _: [String]) async {
     async let statsTask: [String: Int]? = {
       guard let ep = try? APIEndpoint(path: ["plugin", "statistic"]) else { return nil }
       return try? await session.request(
         ep, as: [String: Int].self, requiring: PermissionRequirement(category: .admin)
       ).value
     }()
-    let idsParam = Array(Set(pluginIDs)).prefix(80).joined(separator: ",")
+    // 对齐 Web `getPluginRatings`：不截断前 80 条，直接拉取全量评分快照覆盖全部已安装与市场插件。
     async let ratingsTask: [String: NativePluginRatingSummary]? = {
-      let query = idsParam.isEmpty ? [] : [URLQueryItem(name: "plugin_ids", value: idsParam)]
-      guard let ep = try? APIEndpoint(path: ["plugin", "rating"], query: query) else { return nil }
+      guard let ep = try? APIEndpoint(path: ["plugin", "rating"]) else { return nil }
       return try? await session.request(
         ep, as: [String: NativePluginRatingSummary].self,
         requiring: PermissionRequirement(category: .admin)
@@ -1280,11 +1296,24 @@ private struct NativePluginStorePage: View {
   }
 
   private func resolvedDownloads(for plugin: NativeMarketPluginRecord) -> Int {
-    max(plugin.installCount, installStats[plugin.id] ?? installStats[plugin.id.lowercased()] ?? 0)
+    let byID = installStats[plugin.id] ?? installStats[plugin.id.lowercased()] ?? 0
+    let bySource: Int
+    if let src = plugin.sourcePluginID, !src.isEmpty {
+      bySource = installStats[src] ?? installStats[src.lowercased()] ?? 0
+    } else {
+      bySource = 0
+    }
+    return max(plugin.installCount, max(byID, bySource))
   }
 
   private func resolvedRating(for plugin: NativeMarketPluginRecord) -> NativePluginRatingSummary? {
-    ratings[plugin.id] ?? ratings[plugin.id.lowercased()]
+    if let found = ratings[plugin.id] ?? ratings[plugin.id.lowercased()] {
+      return found
+    }
+    if let src = plugin.sourcePluginID, !src.isEmpty {
+      return ratings[src] ?? ratings[src.lowercased()]
+    }
+    return nil
   }
 
   private func load(forceMarket: Bool, forceRefresh: Bool) async {
@@ -1297,6 +1326,9 @@ private struct NativePluginStorePage: View {
       marketHasMore = false
       isLoading = false
       loadFailed = false
+      if installStats.isEmpty || ratings.isEmpty {
+        Task { await loadStatsAndRatings(ids: cached.map(\.id)) }
+      }
       return
     }
     if marketPlugins.isEmpty { isLoading = true }
@@ -1361,17 +1393,15 @@ private struct NativePluginStorePage: View {
     }
   }
 
-  private func loadStatsAndRatings(ids: [String]) async {
+  private func loadStatsAndRatings(ids _: [String]) async {
     async let statsTask: [String: Int]? = {
       guard let ep = try? APIEndpoint(path: ["plugin", "statistic"]) else { return nil }
       return try? await session.request(
         ep, as: [String: Int].self, requiring: PermissionRequirement(category: .admin)
       ).value
     }()
-    let idsParam = ids.prefix(80).joined(separator: ",")
     async let ratingsTask: [String: NativePluginRatingSummary]? = {
-      let query = idsParam.isEmpty ? [] : [URLQueryItem(name: "plugin_ids", value: idsParam)]
-      guard let ep = try? APIEndpoint(path: ["plugin", "rating"], query: query) else { return nil }
+      guard let ep = try? APIEndpoint(path: ["plugin", "rating"]) else { return nil }
       return try? await session.request(
         ep, as: [String: NativePluginRatingSummary].self,
         requiring: PermissionRequirement(category: .admin)
@@ -1397,7 +1427,7 @@ private struct NativePluginStorePage: View {
   }
 }
 
-/// 共用插件卡片渲染面（兼容浅/深色自适应主题，清晰展示分身标记、状态点、版本、简介、标签与底部作者/下载量/评分铭牌栏）。
+/// 共用插件卡片渲染面（对标 Web `PluginCard.vue` / `PluginAppCard.vue`：根据图标提取 OKLCH 归一化主色渲染顶部柔光渐变与浅色光晕，底部承接作者头像/下载量/评分铭牌栏）。
 @MainActor
 private struct NativePluginCardSurface: View {
   let session: NativeSession
@@ -1407,16 +1437,42 @@ private struct NativePluginCardSurface: View {
   let downloads: Int
   let effectiveRating: Double
   var onQuickUpdate: (() -> Void)? = nil
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @State private var extractedAccent: PluginCardAccentRGB?
+
+  private var iconCacheKey: String {
+    NativePluginIconView.cacheKey(session: session, iconReference: plugin.pluginIcon)
+  }
+
+  private var effectiveAccentRGB: PluginCardAccentRGB? {
+    extractedAccent
+      ?? NativeEntityIconCache.shared.cachedAccent(for: iconCacheKey)
+      ?? PluginCardAccentColor.normalizeHex(plugin.pluginColor)
+  }
+
+  private var resolvedAccentColor: Color {
+    if let rgb = effectiveAccentRGB {
+      return Color(red: rgb.redFraction, green: rgb.greenFraction, blue: rgb.blueFraction)
+    }
+    return NativeTheme.brand
+  }
 
   var body: some View {
     let isInactive = isInstalledContext && !plugin.isRunning
-    let accent = Self.pluginAccentColor(from: plugin.pluginColor)
+    let isDark = colorScheme == .dark
+    let accent = resolvedAccentColor
+    let cardShape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     return CinematicPanel(padding: 0, cornerRadius: 20, style: .subtle) {
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: .leading, spacing: 8) {
           HStack(alignment: .center, spacing: 6) {
+            if isInstalledContext {
+              Circle()
+                .fill(isInactive ? Color.secondary.opacity(0.42) : NativeTheme.success)
+                .frame(width: 7, height: 7)
+            }
             Text(plugin.displayName)
               .font(.headline.weight(.semibold))
               .foregroundStyle(isInactive ? Color.secondary : Color.primary)
@@ -1431,8 +1487,18 @@ private struct NativePluginCardSurface: View {
             }
             if !plugin.version.isEmpty {
               Text("v\(plugin.version)")
-                .font(.caption.monospacedDigit().weight(.medium))
+                .font(.caption2.monospacedDigit().weight(.medium))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background {
+                  Capsule()
+                    .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
+                    .overlay {
+                      Capsule().strokeBorder(
+                        Color.primary.opacity(isDark ? 0.14 : 0.10), lineWidth: 0.5)
+                    }
+                }
                 .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -1457,12 +1523,12 @@ private struct NativePluginCardSurface: View {
                   ForEach(plugin.labels.prefix(3), id: \.self) { label in
                     Text(label)
                       .font(.caption2.weight(.medium))
-                      .foregroundStyle(NativeTheme.brand)
+                      .foregroundStyle(accent)
                       .padding(.horizontal, 6.5)
                       .padding(.vertical, 2)
                       .background {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                          .fill(NativeTheme.brand.opacity(0.12))
+                          .fill(accent.opacity(isDark ? 0.18 : 0.12))
                       }
                       .lineLimit(1)
                   }
@@ -1476,20 +1542,23 @@ private struct NativePluginCardSurface: View {
               iconReference: plugin.pluginIcon,
               size: 46,
               cornerRadius: 12,
-              inactive: isInactive)
+              inactive: isInactive,
+              onAccentResolved: { resolved in
+                if extractedAccent != resolved {
+                  extractedAccent = resolved
+                }
+              })
           }
         }
         .padding(.horizontal, 14)
         .padding(.top, 13)
         .padding(.bottom, 11)
-        .background(
-          LinearGradient(
-            colors: [accent.opacity(isInactive ? 0.04 : 0.13), .clear],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing)
-        )
+        .background {
+          NativePluginBannerBackground(accent: accent, isInactive: isInactive)
+        }
+        .animation(.easeInOut(duration: 0.22), value: effectiveAccentRGB)
 
-        Divider().overlay(NativeTheme.divider)
+        Divider().overlay(isDark ? Color.white.opacity(0.08) : NativeTheme.divider)
 
         HStack(spacing: 8) {
           HStack(spacing: 6) {
@@ -1497,7 +1566,7 @@ private struct NativePluginCardSurface: View {
               authorURL: plugin.authorURL,
               authorName: plugin.author,
               size: 20)
-            Text(plugin.author.isEmpty ? "MoviePilot" : plugin.author)
+            Text(Self.formatAuthorDisplay(plugin.author))
               .font(.caption.weight(.medium))
               .foregroundStyle(.secondary)
               .lineLimit(1)
@@ -1519,51 +1588,50 @@ private struct NativePluginCardSurface: View {
                 .foregroundStyle(NativeTheme.warning)
               Text(String(format: "%.1f", effectiveRating))
                 .font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(NativeTheme.warning)
+                .foregroundStyle(.primary.opacity(0.88))
             }
           }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 38)
+        .background(isDark ? Color.black.opacity(0.16) : Color.black.opacity(0.025))
       }
     }
-    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .overlay {
+      cardShape.strokeBorder(
+        accent.opacity(isDark ? (isInactive ? 0.10 : 0.22) : (isInactive ? 0.08 : 0.18)),
+        lineWidth: 0.75
+      )
+      .allowsHitTesting(false)
+    }
+    .contentShape(cardShape)
   }
 
   @ViewBuilder
   private var statusBadge: some View {
     if isInstalledContext && plugin.hasUpdate, let onQuickUpdate {
-      HStack(spacing: 6) {
-        badgePill(
-          plugin.isRunning ? "运行中" : "未启用",
-          tint: plugin.isRunning ? NativeTheme.success : NativeTheme.badgeMutedText)
-        Button {
-          onQuickUpdate()
-        } label: {
-          HStack(spacing: 3.5) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-              .font(.system(size: 10, weight: .bold))
-            Text("更新")
-              .font(.caption2.weight(.bold))
-          }
-          .foregroundStyle(.white)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 4)
-          .background {
-            Capsule().fill(Color.orange)
-          }
+      Button {
+        onQuickUpdate()
+      } label: {
+        HStack(spacing: 3.5) {
+          Image(systemName: "arrow.triangle.2.circlepath")
+            .font(.system(size: 10, weight: .bold))
+          Text("更新")
+            .font(.caption2.weight(.bold))
         }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier("native-installed-update-\(plugin.id)")
+        .foregroundStyle(.white)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background {
+          Capsule().fill(Color.orange)
+        }
       }
+      .buttonStyle(.borderless)
+      .accessibilityIdentifier("native-installed-update-\(plugin.id)")
     } else if plugin.hasUpdate {
       badgePill("有更新", tint: NativeTheme.warning)
     } else if !isInstalledContext && plugin.installed {
       badgePill("已安装", tint: NativeTheme.success)
-    } else if isInstalledContext {
-      badgePill(
-        plugin.isRunning ? "运行中" : "未启用",
-        tint: plugin.isRunning ? NativeTheme.success : NativeTheme.badgeMutedText)
     }
   }
 
@@ -1580,23 +1648,28 @@ private struct NativePluginCardSurface: View {
       }
   }
 
-  private static func pluginAccentColor(from hex: String?) -> Color {
-    guard let hex else { return NativeTheme.brand }
-    let cleaned = hex.trimmingCharacters(
-      in: CharacterSet(charactersIn: "# ").union(.whitespacesAndNewlines))
-    guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else {
-      return NativeTheme.brand
-    }
-    let r = Double((value >> 16) & 0xFF) / 255.0
-    let g = Double((value >> 8) & 0xFF) / 255.0
-    let b = Double(value & 0xFF) / 255.0
-    return Color(red: r, green: g, blue: b)
+  /// 对齐 Web `formatAuthorDisplay`：联合署名紧凑展示主作者与协作者数量，为下载量与评分留出空间。
+  static func formatAuthorDisplay(_ raw: String) -> String {
+    let parts = raw.split { $0 == "," || $0 == "，" }
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard let first = parts.first else { return "MoviePilot" }
+    return parts.count <= 1 ? first : "\(first) +\(parts.count - 1)"
   }
 
+  /// 对齐 Web `formatCardCount`：紧凑格式化下载次数（`<1k` 整数、`<100k` 保留一位小数去零、`<1M` 整数 k、`>=1M` M）。
   static func formatInstallCount(_ count: Int) -> String {
-    if count >= 10_000 { return String(format: "%.1fw", Double(count) / 10_000.0) }
-    if count >= 1_000 { return String(format: "%.1fk", Double(count) / 1_000.0) }
-    return "\(count)"
+    guard count > 0 else { return "0" }
+    if count < 1_000 { return "\(count)" }
+    if count < 99_950 {
+      let s = String(format: "%.1f", Double(count) / 1_000.0)
+      return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "k"
+    }
+    if count < 999_500 {
+      return "\(Int((Double(count) / 1_000.0).rounded()))k"
+    }
+    let s = String(format: "%.1f", Double(count) / 1_000_000.0)
+    return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "M"
   }
 }
 
@@ -2021,7 +2094,7 @@ private struct NativePluginMarketDetailSheet: View {
       ).value
     else { return }
     liveRating = loaded
-    userStars = loaded.userRating ?? 0
+    userStars = Int((loaded.userRating ?? 0).rounded())
   }
 
   private func loadDocumentation() async {
@@ -3248,13 +3321,13 @@ private struct NativePluginEnvelope<T: Decodable & Sendable>: Decodable, Sendabl
 private struct NativePluginRatingSummary: Decodable, Sendable {
   let averageRating: Double
   let ratingCount: Int
-  let userRating: Int?
+  let userRating: Double?
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     averageRating = (try? c.decodeIfPresent(Double.self, forKey: .averageRating)) ?? 0
     ratingCount = (try? c.decodeIfPresent(Int.self, forKey: .ratingCount)) ?? 0
-    userRating = try? c.decodeIfPresent(Int.self, forKey: .userRating)
+    userRating = try? c.decodeIfPresent(Double.self, forKey: .userRating)
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -3330,7 +3403,16 @@ private struct NativeMarketPluginRecord: Codable, Sendable, Identifiable, Equata
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = (try? container.decodeIfPresent(String.self, forKey: .id)) ?? ""
-    sourcePluginID = try? container.decodeIfPresent(String.self, forKey: .sourcePluginID)
+    let rawSource = (try? container.decodeIfPresent(String.self, forKey: .sourcePluginID))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let rawSource, !rawSource.isEmpty,
+      rawSource.caseInsensitiveCompare("none") != .orderedSame,
+      rawSource.caseInsensitiveCompare("null") != .orderedSame
+    {
+      sourcePluginID = rawSource
+    } else {
+      sourcePluginID = nil
+    }
     isInstance = (try? container.decodeIfPresent(Bool.self, forKey: .isInstance)) ?? false
     isDefaultTarget = (try? container.decodeIfPresent(Bool.self, forKey: .isDefaultTarget)) ?? false
     pluginName = try? container.decodeIfPresent(String.self, forKey: .pluginName)
