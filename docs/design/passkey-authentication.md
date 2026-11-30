@@ -20,6 +20,8 @@
 | Android | AndroidX Credential Manager 1.5；项目最低 Android 10；还需要支持 passkey 的系统凭据提供程序与设备锁屏 | 固定域名 `assetlinks.json` 包名与最终 APK 签名证书 SHA-256 一致；实例允许同一证书的 `android:apk-key-hash:...` Origin |
 | HarmonyOS | OnlineAuthenticationKit FIDO2 从 HarmonyOS 6.0.0 / API 20 提供；运行时能力检查，不提升整个 App 的最低 API 12 | 精确 RP 的 App Linking、正式 appIdentifier、支持 FIDO2 的实际系统与设备，以及经正式包核验的 clientDataJSON Origin |
 
+iOS 公开 unsigned IPA 默认供个人重签使用，关闭原生通行密钥入口且不携带 Associated Domains entitlement，保留密码、OTP 与其它功能。免费 Personal Team 不支持 Associated Domains；删除旧 App 或填写域名字符串不能补足签名权限。具备 Apple Developer Program 团队及有效描述文件时，可设置 `MOVIEPILOT_IOS_NATIVE_PASSKEYS=1` 构建启用包，并核验 AASA 中的最终 App ID。此开关只选择打包能力，不绕过平台签名、域名关联或 WebAuthn 校验。
+
 未签名 IPA/HAP 和任意个人重签不能假设继承官方域名关联。Android 调试证书不能当作生产身份。HarmonyOS Origin 未实际核验前，后端默认空配置关闭该平台；不能照搬 iOS Origin 后宣称已通过。iOS 后端默认 Origin 并不表示最终签名或网站关联已经完成。
 
 `available` 仅表示实例配置，`enabled` 还要求实例已有原生凭据；它们不证明系统能力、正式签名或域名部署成功。未配置或老后端没有原生接口时隐藏原生登录按钮，保留密码登录。系统不支持、关联失败或用户取消时均不自动打开浏览器。
@@ -68,4 +70,4 @@ python3 tools/native-passkey-associations.py \
 
 每端真机至少覆盖首次注册、重复注册、已有/同步密钥登录、无浏览器窗口、取消/超时、切换实例和账号、同名账号、同本地 ID 的不同实例、子路径和备用入口、来源撤销、旧网页密钥并存与独立删除。不支持的系统保持密码入口；没有完成的平台保留关闭状态。
 
-参考：[Apple passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys/)、[Android Credential Manager 前置条件](https://developer.android.com/identity/credential-manager/prerequisites)、[Huawei FIDO2 API](https://developer.huawei.com/consumer/en/doc/harmonyos-references/onlineauthentication-passkey-api/)、[Huawei App Linking](https://developer.huawei.com/consumer/en/doc/doccenter-capabilities/app-linking-startupapp)。
+参考：[Apple 支持能力与会员要求](https://developer.apple.com/help/account/reference/supported-capabilities-ios)、[Apple passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys/)、[Android Credential Manager 前置条件](https://developer.android.com/identity/credential-manager/prerequisites)、[Huawei FIDO2 API](https://developer.huawei.com/consumer/en/doc/harmonyos-references/onlineauthentication-passkey-api/)、[Huawei App Linking](https://developer.huawei.com/consumer/en/doc/doccenter-capabilities/app-linking-startupapp)。

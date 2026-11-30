@@ -2,6 +2,13 @@
 # 为个人重签构建默认启用生产 APNs 的真机 IPA；不读取 Apple 签名身份。
 set -euo pipefail
 
+# 公开 unsigned IPA 面向个人重签；仅具备正式域名签名能力的构建显式选择 1。
+native_passkeys="${MOVIEPILOT_IOS_NATIVE_PASSKEYS:-0}"
+if [[ "$native_passkeys" != 0 && "$native_passkeys" != 1 ]]; then
+  echo 'MOVIEPILOT_IOS_NATIVE_PASSKEYS must be 0 or 1.' >&2
+  exit 1
+fi
+
 release_version="${1:?Usage: bash tools/ios/build-ipa.sh VERSION [OUTPUT_DIRECTORY]}"
 if [[ ! "$release_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   echo 'Version must use MAJOR.MINOR.PATCH.' >&2
@@ -62,6 +69,12 @@ staged_app="$build_dir/staging/Payload/MoviePilot.app"
 # 构建变量需在元数据签名前展开；主包保留 APNs，扩展仅保留共享组。
 cp "$source_root/ios/MoviePilot/Resources/APNs.entitlements" "$build_dir/app.entitlements"
 /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$build_dir/app.entitlements"
+if [[ "$native_passkeys" == 1 ]]; then
+  /usr/libexec/PlistBuddy -c 'Set :MoviePilotNativePasskeysEnabled true' "$staged_app/Info.plist"
+else
+  /usr/libexec/PlistBuddy -c 'Set :MoviePilotNativePasskeysEnabled false' "$staged_app/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "$build_dir/app.entitlements"
+fi
 if [[ -d "$staged_app/PlugIns/MoviePilotWidgets.appex" ]]; then
   codesign --force --sign - --timestamp=none --generate-entitlement-der \
     --entitlements "$source_root/ios/MoviePilotWidgets/Widgets.entitlements" \
@@ -73,5 +86,7 @@ codesign --verify --deep --strict "$staged_app"
 ipa_path="$output_dir/MoviePilot-$release_version-ios-unsigned.ipa"
 ditto -c -k --norsrc --noextattr --keepParent "$build_dir/staging/Payload" "$ipa_path"
 rm -f "$output_dir/build-ios.log"
-python3 "$source_root/tools/ios/verify-ipa.py" "$ipa_path" --version "$release_version" --build-number "$build_number"
+verify_args=("$ipa_path" --version "$release_version" --build-number "$build_number")
+if [[ "$native_passkeys" == 1 ]]; then verify_args+=(--native-passkeys); fi
+python3 "$source_root/tools/ios/verify-ipa.py" "${verify_args[@]}"
 echo "iOS IPA 构建与校验通过：$ipa_path"

@@ -473,9 +473,13 @@ struct NativeSettingsHubPage: View {
   private var accountAndServerSection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("服务与账号")) {
-      navRow(title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",
-        id: "native-settings-passkeys") { showsPasskeySettings = true }
-      settingsRowDivider
+      if NativePasskeyAuthenticator.isAvailable {
+        navRow(
+          title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",
+          id: "native-settings-passkeys"
+        ) { showsPasskeySettings = true }
+        settingsRowDivider
+      }
       navRow(
         title: t("切换服务"), subtitle: host, symbol: "arrow.left.arrow.right.circle",
         id: "native-v2-switch"

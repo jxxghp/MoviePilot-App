@@ -104,6 +104,11 @@ final class NativePasskeyAuthenticator: NSObject, ASAuthorizationControllerDeleg
   private var started = false
   private var expectsRegistration = false
 
+  /// 个人重签发行包不声明域名关联能力，不能展示或调用原生凭据入口。
+  static var isAvailable: Bool {
+    NativePasskeyBuildPolicy.isEnabled(info: Bundle.main.infoDictionary)
+  }
+
   /// 使用发起登录的前台窗口承载系统认证提示，避免多实例切换时串到其它场景。
   init(anchor: ASPresentationAnchor? = nil) {
     self.anchor = anchor
@@ -111,6 +116,7 @@ final class NativePasskeyAuthenticator: NSObject, ASAuthorizationControllerDeleg
 
   /// 将一次性后端 challenge 交给 iOS 平台凭据提供器，并只交付一次断言结果。
   func authenticate(request: NativePasskeyRequest) async throws -> Data {
+    guard Self.isAvailable else { throw PasskeyFailure.unsupported }
     let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(
       relyingPartyIdentifier: request.relyingPartyIdentifier)
     let assertion = provider.createCredentialAssertionRequest(challenge: request.challenge)
@@ -123,6 +129,7 @@ final class NativePasskeyAuthenticator: NSObject, ASAuthorizationControllerDeleg
 
   /// 在当前已登录实例内注册平台通行密钥；不向系统认证器传入实例 token。
   func register(request: NativePasskeyRequest) async throws -> Data {
+    guard Self.isAvailable else { throw PasskeyFailure.unsupported }
     guard let userID = request.registrationUserID, let name = request.registrationUserName else {
       throw PasskeyFailure.invalid
     }

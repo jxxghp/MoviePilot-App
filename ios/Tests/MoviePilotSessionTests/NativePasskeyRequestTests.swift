@@ -9,6 +9,15 @@ import Testing
 struct NativePasskeyRequestTests {
   private let instance = "https://instance.example/moviepilot"
 
+  /// 未签名或个人重签包必须明确关闭原生入口，不能因实例配置而误启用。
+  @Test func buildPolicyRequiresExplicitEnablement() {
+    #expect(!NativePasskeyBuildPolicy.isEnabled(info: nil))
+    #expect(!NativePasskeyBuildPolicy.isEnabled(info: [:]))
+    #expect(!NativePasskeyBuildPolicy.isEnabled(info: ["MoviePilotNativePasskeysEnabled": false]))
+    #expect(!NativePasskeyBuildPolicy.isEnabled(info: ["MoviePilotNativePasskeysEnabled": "true"]))
+    #expect(NativePasskeyBuildPolicy.isEnabled(info: ["MoviePilotNativePasskeysEnabled": true]))
+  }
+
   /// 仅构造当前测试所需的服务器公开选项，随机值不写入日志。
   private func fixture(
     instance: String? = nil, registration: Bool = false,

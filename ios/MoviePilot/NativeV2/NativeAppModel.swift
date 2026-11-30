@@ -299,7 +299,9 @@ final class NativeAppModel: ObservableObject {
 
   /// 使用 iOS 平台认证器完成无浏览器通行密钥登录，挑战与会话仍由当前实例事务隔离。
   func loginWithPasskey() {
-    guard let selected, !busy, !passkeyAuthenticating else { return }
+    guard NativePasskeyAuthenticator.isAvailable, let selected, !busy, !passkeyAuthenticating else {
+      return
+    }
     let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
     let keepSession = rememberSession
     execute { [self] id in
@@ -324,7 +326,7 @@ final class NativeAppModel: ObservableObject {
   private func refreshPasskeySupport(for instance: SavedInstance?) {
     passkeyProbeTask?.cancel()
     passkeyProbeTask = nil
-    guard let instance else {
+    guard NativePasskeyAuthenticator.isAvailable, let instance else {
       passkeySupported = false
       return
     }
@@ -416,7 +418,7 @@ final class NativeAppModel: ObservableObject {
       isSwitchingServer = false
       previousAuthenticatedInstance = nil
       NativeAgentChatStore.resetAll()
-    NativeAgentPetStore.resetAll()
+      NativeAgentPetStore.resetAll()
       PluginWebViewPool.shared.resetForSessionChange()
       NativePageDataCache.shared.clearAll()
       NativeMediaArtworkCache.shared.clearMemory()
@@ -460,7 +462,7 @@ final class NativeAppModel: ObservableObject {
       let target = selected ?? saved.first(where: { $0.id == instance.id })
       if let target { selected = target }
       NativeAgentChatStore.resetAll()
-    NativeAgentPetStore.resetAll()
+      NativeAgentPetStore.resetAll()
       PluginWebViewPool.shared.resetForSessionChange()
       NativePageDataCache.shared.clearAll()
       NativeMediaArtworkCache.shared.clearMemory()
