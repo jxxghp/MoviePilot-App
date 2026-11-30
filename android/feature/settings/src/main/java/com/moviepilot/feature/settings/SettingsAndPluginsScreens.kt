@@ -243,6 +243,11 @@ fun SettingsHubScreen(
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
 
+    var showPasskeySettings by remember { mutableStateOf(false) }
+    if (showPasskeySettings) {
+        NativePasskeySettingsSheet(repository) { showPasskeySettings = false }
+    }
+
     val initialSummary = remember { repository.cachedSettingsSummary }
     var stats by remember { mutableStateOf(initialSummary?.stats ?: repository.cachedDashboard?.stats ?: DashboardStatsDto()) }
     var activeSitesCount by remember { mutableIntStateOf(initialSummary?.activeSitesCount ?: 0) }
@@ -583,6 +588,8 @@ fun SettingsHubScreen(
                                 updateRepository = remember(context) { AppUpdateRepository(context) },
                                 onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
                             )
+                            HorizontalDivider(color = colors.divider)
+                            SettingsRow(Icons.Outlined.Key, "通行密钥", "管理当前账号的登录密钥", onClick = { showPasskeySettings = true })
                             if (onSwitchServer != null) {
                                 HorizontalDivider(color = colors.divider)
                                 SettingsRow(

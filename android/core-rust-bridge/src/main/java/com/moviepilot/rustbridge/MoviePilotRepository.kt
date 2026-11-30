@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
 
 /** 已启用插件可绑定的桌面小组件目录描述项（兼容 `/api/v1/plugin/widgets/meta` 与仪表盘兜底）。 */
@@ -441,6 +442,26 @@ class MoviePilotRepository(context: Context) {
         return RustCoreBridge.parsePasskeyProviderEnabled(resp.body)
     }
 
+    /** 探测当前实例是否已配置 Android 固定 RP 原生凭据；旧实例或网关拦截只隐藏入口。 */
+    suspend fun probeNativePasskeyEnabled(serverUrl: String): Boolean {
+        val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrNull() ?: return false
+        cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val url = runCatching {
+            RustCoreBridge.buildEndpointUrl(
+                cleanUrl,
+                listOf("mfa", "passkey", "native", "status"),
+                listOf("platform" to "android"),
+            )
+        }.getOrNull() ?: return false
+        val resp = runCatching { transport.execute(url = url, method = "GET", token = null) }.getOrNull()
+            ?: return false
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            ?: return false
+        val data = root["data"].asObj() ?: return false
+        return resp.status == 200 && root.bool("success") == true
+            && data.bool("available") == true && data.bool("enabled") == true
+    }
+
     /** 使用应用内系统认证窗口完成 `moviepilot.passkey` v1 通行密钥认证并激活实例会话。 */
     suspend fun loginWithPasskey(
         serverUrl: String,
@@ -558,31 +579,111 @@ class MoviePilotRepository(context: Context) {
             return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
         }
 
+        return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser)
+    }
+
+    /** 使用 Android Credential Manager 生成的标准断言完成无浏览器原生登录。 */
+    suspend fun loginWithNativePasskey(
+        serverUrl: String,
+        username: String = "",
+        authenticate: suspend (requestOptionsJson: String) -> String,
+    ): LoginOutcome {
+        val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
+            return LoginOutcome.Failure("服务地址无效：${it.message}")
+        }
+        val attemptGeneration = synchronized(sessionLock) { sessionGeneration }
+        cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val startUrl = runCatching {
+            RustCoreBridge.buildEndpointUrl(
+                cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "start"),
+            )
+        }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
+        val trimmedUser = username.trim()
+        val startBody = buildJsonObject {
+            put("platform", "android")
+            put("instance_url", cleanUrl)
+            if (trimmedUser.isNotEmpty()) put("username", trimmedUser)
+        }.toString()
+        val startResp = runCatching {
+            transport.execute(
+                url = startUrl, method = "POST", body = startBody, contentType = "application/json",
+            )
+        }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
+        if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
+            return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
+        }
+        currentCoroutineContext().ensureActive()
+        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
+        if (startResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+
+        currentCoroutineContext().ensureActive()
+        val nativeRequest = runCatching { NativePasskeyProtocol.parse(startResp.body, cleanUrl) }.getOrElse {
+            return LoginOutcome.Failure("实例认证选项无效，请检查实例入口配置。")
+        }
+        val credentialJson = try {
+            authenticate(nativeRequest.optionsJson)
+        } catch (error: PasskeyCanceledException) {
+            return LoginOutcome.Failure("", canceled = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+        }
+        currentCoroutineContext().ensureActive()
+        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
+        if (credentialJson.length > 65536) return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
+        val credential = runCatching { json.parseToJsonElement(credentialJson).asObj() }.getOrNull()
+            ?: return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
+        val finishUrl = runCatching {
+            RustCoreBridge.buildEndpointUrl(
+                cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "finish"),
+            )
+        }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
+        val finishBody = buildJsonObject {
+            put("credential", credential)
+            put("transaction_token", nativeRequest.transactionToken)
+        }.toString()
+        val finishResp = runCatching {
+            transport.execute(
+                url = finishUrl, method = "POST", body = finishBody, contentType = "application/json",
+            )
+        }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
+        currentCoroutineContext().ensureActive()
+        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
+        if (finishResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+        return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser, attemptGeneration)
+    }
+
+    /** 使用认证端点返回的令牌完成实例身份确认、持久化与会话激活。 */
+    private suspend fun activatePasskeyLogin(
+        cleanUrl: String,
+        finishResp: NativeHttpResponse,
+        fallbackUsername: String,
+        expectedGeneration: Long? = null,
+    ): LoginOutcome {
         val root = runCatching { json.parseToJsonElement(finishResp.body).asObj() }.getOrNull()
             ?: return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
         val payloadObj = root["data"].asObj() ?: root
         val token = payloadObj.str("access_token") ?: root.str("access_token")
-        if (token.isNullOrBlank()) {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
+        if (token.isNullOrBlank()) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
 
         val superUser = payloadObj.bool("super_user") ?: root.bool("super_user") ?: false
-        val userName = payloadObj.str("user_name") ?: root.str("user_name") ?: trimmedUser
+        val userName = payloadObj.str("user_name") ?: root.str("user_name") ?: fallbackUsername
         val userLevel = payloadObj.int("level") ?: root.int("level") ?: 1
         val avatar = payloadObj.str("avatar") ?: root.str("avatar")
         val permsJson = payloadObj["permissions"]?.toString() ?: root["permissions"]?.toString() ?: "{}"
-
+        currentCoroutineContext().ensureActive()
         val identityResp = runCatching {
             val meUrl = RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("user", "current"))
             transport.execute(url = meUrl, method = "GET", token = token)
         }.getOrNull()
 
+        var nativeIdentityConfirmed = false
         var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
         var permissions = RustCoreBridge.evaluatePermissions(permsJson, superUser)
-
         if (identityResp != null && identityResp.status == 200) {
-            val dataObj = extractObject(identityResp.body)
-            if (dataObj != null) {
+            extractObject(identityResp.body)?.let { dataObj ->
+                nativeIdentityConfirmed = dataObj.bool("is_active") == true && (dataObj.int("id") ?: 0) > 0 && !dataObj.str("name").isNullOrBlank()
                 val isSu = dataObj.bool("is_superuser") ?: superUser
                 identity = UserIdentity(
                     id = dataObj.int("id") ?: 0,
@@ -595,31 +696,37 @@ class MoviePilotRepository(context: Context) {
                     avatar = dataObj.str("avatar") ?: avatar,
                 )
                 permissions = RustCoreBridge.evaluatePermissions(
-                    dataObj["permissions"]?.toString() ?: permsJson,
-                    isSu,
+                    dataObj["permissions"]?.toString() ?: permsJson, isSu,
                 )
             }
         }
 
+        if (expectedGeneration != null && !nativeIdentityConfirmed) {
+            return LoginOutcome.Failure("无法确认当前实例账号身份，请重新登录。")
+        }
         // 离开或切换实例后，迟到的完成响应不能再写入凭据或激活旧会话。
         currentCoroutineContext().ensureActive()
-        if (secretStore.keepLogin) {
-            secretStore.saveToken(cleanUrl, token)
+        synchronized(sessionLock) {
+            if (expectedGeneration != null && sessionGeneration != expectedGeneration) {
+                return LoginOutcome.Failure("", canceled = true)
+            }
+            if (secretStore.keepLogin) secretStore.saveToken(cleanUrl, token)
+            secretStore.upsertServer(
+                SavedServerEntry(
+                    id = cleanUrl.hashCode().toString(),
+                    name = cleanUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
+                    url = cleanUrl,
+                    username = identity.name,
+                    lastUsedEpochMs = System.currentTimeMillis(),
+                ),
+            )
+            _savedServers.value = secretStore.loadServers()
+            resourceCookiePrimed = false
+            globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
+            setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
         }
-        secretStore.upsertServer(
-            SavedServerEntry(
-                id = cleanUrl.hashCode().toString(),
-                name = cleanUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
-                url = cleanUrl,
-                username = identity.name,
-                lastUsedEpochMs = System.currentTimeMillis(),
-            ),
-        )
-        _savedServers.value = secretStore.loadServers()
-        resourceCookiePrimed = false
-        globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
-        refreshGlobalImageSettings(cleanUrl)
-        setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
+        if (expectedGeneration == null) refreshGlobalImageSettings(cleanUrl)
+        currentCoroutineContext().ensureActive()
         primeResourceCookie()
         return LoginOutcome.Success(identity)
     }

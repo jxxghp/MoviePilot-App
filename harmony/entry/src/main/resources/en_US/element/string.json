@@ -61,6 +61,10 @@
       "value": "No installed plugins"
     },
     {
+      "name": "mp_06caf5dc",
+      "value": "Web"
+    },
+    {
       "name": "mp_07c1bdfb",
       "value": "Refresh Account"
     },
@@ -107,6 +111,10 @@
     {
       "name": "mp_0d776c4b",
       "value": "Copy pairing code"
+    },
+    {
+      "name": "mp_0d7e9ade",
+      "value": "Could not verify this account. Sign in again."
     },
     {
       "name": "mp_0df05ba1",
@@ -231,6 +239,10 @@
     {
       "name": "mp_1_eea4bd1a",
       "value": "First day of each month"
+    },
+    {
+      "name": "mp_1a317b13",
+      "value": "Sign-in password"
     },
     {
       "name": "mp_1ba3846c",
@@ -401,6 +413,10 @@
       "value": "Subtitle Size"
     },
     {
+      "name": "mp_2f3a6a3e",
+      "value": "Could not load passkeys. Try again later."
+    },
+    {
       "name": "mp_2f752c00",
       "value": "Remove"
     },
@@ -435,6 +451,14 @@
     {
       "name": "mp_33246f6a",
       "value": "Done"
+    },
+    {
+      "name": "mp_3371cf20",
+      "value": "Native passkeys are not enabled for this instance."
+    },
+    {
+      "name": "mp_33a51c57",
+      "value": "This removes the record from this instance. You can remove the key separately in your password manager."
     },
     {
       "name": "mp_33b6a458",
@@ -705,6 +729,10 @@
       "value": "Subscriptions"
     },
     {
+      "name": "mp_53d248e4",
+      "value": "Delete passkey"
+    },
+    {
       "name": "mp_55a8b99f",
       "value": "The service response could not be read. Check the backend version and address."
     },
@@ -755,6 +783,10 @@
     {
       "name": "mp_5b6bd8b2",
       "value": "Secure storage is unavailable. Unlock your device and try again."
+    },
+    {
+      "name": "mp_5c23b974",
+      "value": "Add passkey"
     },
     {
       "name": "mp_5c8a9476",
@@ -993,8 +1025,16 @@
       "value": "Explore Categories"
     },
     {
+      "name": "mp_7e60ffb1",
+      "value": "Passkey added."
+    },
+    {
       "name": "mp_7ea6ff3e",
       "value": "Unable to load playback information. Check the library item and server connection."
+    },
+    {
+      "name": "mp_7f045b4b",
+      "value": "Invalid authentication options. Check the configured instance address."
     },
     {
       "name": "mp_8150b51b",
@@ -1373,6 +1413,14 @@
       "value": "Data has expired. Open the App to refresh"
     },
     {
+      "name": "mp_app_c23bf8cd",
+      "value": "Existing web passkeys stay available. Add an app passkey to sign in directly to this instance."
+    },
+    {
+      "name": "mp_app_d95c0e1d",
+      "value": "Could not add the passkey. Check instance settings and the app domain association."
+    },
+    {
       "name": "mp_app_e726a7ad",
       "value": "The App navigation connection was interrupted. Update the instance frontend, then reopen."
     },
@@ -1561,6 +1609,10 @@
       "value": "Settings saved"
     },
     {
+      "name": "mp_c51c69cc",
+      "value": "No passkeys yet"
+    },
+    {
       "name": "mp_c55d54fe",
       "value": "Scrolling"
     },
@@ -1617,6 +1669,10 @@
       "value": "Retry now"
     },
     {
+      "name": "mp_cb6be3e5",
+      "value": "Passkeys"
+    },
+    {
       "name": "mp_cbd05864",
       "value": "Close player"
     },
@@ -1651,6 +1707,18 @@
     {
       "name": "mp_cf4f090b",
       "value": "Rename"
+    },
+    {
+      "name": "mp_cf79845d",
+      "value": "Could not delete the passkey. Check your sign-in password."
+    },
+    {
+      "name": "mp_cloudflare_a5b966cd",
+      "value": "Cloudflare"
+    },
+    {
+      "name": "mp_d013d4bd",
+      "value": "Registration is unavailable. Check the OS version, app signing and domain association."
     },
     {
       "name": "mp_d04f51a0",
@@ -1815,6 +1883,10 @@
     {
       "name": "mp_e1119ef7",
       "value": "Resources & Media Flow"
+    },
+    {
+      "name": "mp_e16e03cb",
+      "value": "Passkey name"
     },
     {
       "name": "mp_e188ebca",
@@ -2091,6 +2163,10 @@
     {
       "name": "mp_fd900500",
       "value": "Chinese Script Conversion"
+    },
+    {
+      "name": "mp_fd9ce928",
+      "value": "Manage sign-in keys for this account"
     },
     {
       "name": "mp_fdad07e6",

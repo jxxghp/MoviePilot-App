@@ -64,6 +64,7 @@ final class NativeHTTPState: @unchecked Sendable {
   private var reply = NativeHTTPReply(
     status: 200, body: Data(), headers: [:], redirect: nil, hold: false, error: nil)
   private var captured: [NativeHTTPRequest] = []
+  private var sequence: [NativeHTTPReply]?
 
   /// 一次只配置一个响应，避免将上一账号的捕获误当成当前测试证据。
   func prepare(
@@ -75,6 +76,19 @@ final class NativeHTTPState: @unchecked Sendable {
       reply = NativeHTTPReply(
         status: status, body: body, headers: headers, redirect: redirect, hold: hold, error: error)
       captured = []
+      sequence = nil
+    }
+  }
+
+  /// 按请求顺序提供合成响应；额外请求失败，避免重放被重复成功响应掩盖。
+  func prepare(sequence replies: [(Int, Data)]) {
+    lock.withLock {
+      sequence = replies.map {
+        NativeHTTPReply(
+          status: $0.0, body: $0.1, headers: ["Content-Type": "application/json"],
+          redirect: nil, hold: false, error: nil)
+      }
+      captured = []
     }
   }
 
@@ -82,6 +96,14 @@ final class NativeHTTPState: @unchecked Sendable {
   func answer(_ request: URLRequest, body: Data) -> NativeHTTPReply {
     lock.withLock {
       captured.append(NativeHTTPRequest(request: request, body: body))
+      if sequence != nil {
+        guard sequence?.isEmpty == false else {
+          return NativeHTTPReply(
+            status: 503, body: Data(), headers: [:], redirect: nil,
+            hold: false, error: nil)
+        }
+        return sequence!.removeFirst()
+      }
       if request.url == reply.redirect {
         return NativeHTTPReply(
           status: 200, body: reply.body, headers: reply.headers, redirect: nil, hold: false,

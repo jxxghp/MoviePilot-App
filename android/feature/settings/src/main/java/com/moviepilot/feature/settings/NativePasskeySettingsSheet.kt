@@ -1,0 +1,145 @@
+package com.moviepilot.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.NativePasskeyAuthenticator
+import com.moviepilot.rustbridge.NativePasskeyInfo
+import com.moviepilot.rustbridge.NativePasskeyManagement
+import com.moviepilot.rustbridge.PasskeyCanceledException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/** 当前实例账号的原生密钥管理，系统注册或删除均由用户明确操作触发。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var keys by remember { mutableStateOf(emptyList<NativePasskeyInfo>()) }
+    var available by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<NativePasskeyInfo?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    /** 重新获取当前用户摘要，缺少原生接口的旧实例仍可管理网页凭据。 */
+    suspend fun reload() {
+        loading = true
+        try {
+            available = NativePasskeyManagement.available(repository)
+            keys = NativePasskeyManagement.list(repository)
+        } catch (error: CancellationException) { throw error }
+        catch (error: Exception) { message = "读取通行密钥失败，请稍后重试。" }
+        finally { loading = false }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            item {
+                Text("通行密钥")
+                Text("网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。")
+            }
+            message?.let { item { Text(it) } }
+            if (loading) item { CircularProgressIndicator() }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("密钥名称") }, modifier = Modifier.fillMaxWidth())
+                    Button(enabled = available && !busy && !loading, modifier = Modifier.fillMaxWidth(), onClick = {
+                        scope.launch {
+                            busy = true
+                            message = null
+                            try {
+                                NativePasskeyManagement.register(repository, name) { options ->
+                                    NativePasskeyAuthenticator.register(context, options)
+                                }
+                                message = "通行密钥已添加。"
+                                reload()
+                            } catch (error: CancellationException) { throw error }
+                            catch (error: PasskeyCanceledException) { }
+                            catch (error: Exception) { message = "添加失败，请检查实例配置和 App 的域名关联后重试。" }
+                            finally { busy = false }
+                        }
+                    }) {
+                        Icon(Icons.Outlined.Key, contentDescription = null)
+                        Text("添加通行密钥")
+                    }
+                    if (!loading && !available) Text("当前实例尚未启用原生通行密钥。")
+                }
+            }
+            items(keys, key = { it.id }) { key ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(key.name)
+                        Text(if (key.native) "App" else "网页")
+                    }
+                    IconButton(enabled = !busy, onClick = { password = ""; deleting = key }) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "删除通行密钥")
+                    }
+                }
+            }
+            if (!loading && keys.isEmpty()) item { Text("尚未添加通行密钥") }
+            item { Spacer(Modifier.padding(bottom = 24.dp)) }
+        }
+    }
+    deleting?.let { key ->
+        AlertDialog(
+            onDismissRequest = { deleting = null; password = "" },
+            title = { Text("删除通行密钥") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。")
+                    OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("登录密码") }, visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null; password = "" }) { Text("取消") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    val confirmation = password
+                    password = ""
+                    deleting = null
+                    scope.launch {
+                        busy = true
+                        try { NativePasskeyManagement.delete(repository, key.id, confirmation); reload() }
+                        catch (error: CancellationException) { throw error }
+                        catch (error: Exception) { message = "删除失败，请检查登录密码后重试。" }
+                        finally { busy = false }
+                    }
+                }) { Text("删除") }
+            },
+        )
+    }
+}

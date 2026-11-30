@@ -1,3 +1,4 @@
+import { NativePasskeyProtocol, NativePasskeyInfo } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
@@ -1471,6 +1472,7 @@ export class MoviePilotRepository {
   private static instance: MoviePilotRepository | null = null;
   readonly transport: NativeRcpTransport = new NativeRcpTransport();
   private multiRatingsCache: Map<string, MpMediaRatingBadge[]> = new Map<string, MpMediaRatingBadge[]>();
+  private nativePasskeySessionGeneration: number = 0;
   baseUrl: string = '';
   token: string = '';
   userName: string = '';
@@ -1650,7 +1652,9 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 以新代次激活实例账号，废弃所有旧原生认证与注册尝试。 */
   configure(baseUrl: string, token: string, userName: string, isSuperuser: boolean, avatar: string = ''): void {
+    this.nativePasskeySessionGeneration++;
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
     this.baseUrl = normalizedBase;
@@ -1669,6 +1673,7 @@ export class MoviePilotRepository {
 
   /** 配置当前实例地址与自签名 HTTPS 证书策略。 */
   configureServer(baseUrl: string, allowSelfSigned: boolean = false): void {
+    this.nativePasskeySessionGeneration++;
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
     this.baseUrl = normalizedBase;
@@ -1682,6 +1687,7 @@ export class MoviePilotRepository {
 
   /** 更新当前会话访问令牌。 */
   setAuthToken(token: string): void {
+    this.nativePasskeySessionGeneration++;
     this.token = token;
   }
 
@@ -1690,7 +1696,9 @@ export class MoviePilotRepository {
     this.transport.onAuthExpired = cb;
   }
 
+  /** 清除当前身份，并阻止旧系统认证结果重新激活会话。 */
   clearSession(): void {
+    this.nativePasskeySessionGeneration++;
     this.token = '';
     this.userAvatar = '';
     this.cachedMediaServers = [];
@@ -2009,6 +2017,180 @@ export class MoviePilotRepository {
     } catch {
       return false;
     }
+  }
+
+  /** 探测当前实例固定 RP 的 HarmonyOS 原生能力，旧后端和无效响应只隐藏入口。 */
+  async probeNativePasskeyEnabled(serverUrl: string): Promise<boolean> {
+    try {
+      const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
+      await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
+      await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
+      const query: Record<string, string> = {};
+      query['platform'] = 'harmony';
+      const url = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'native', 'status'], query);
+      const response = await this.transport.execute(url, 'GET', '');
+      const root = asRec(parseJsonSafe(response.body));
+      const data = asRec(root?.['data']);
+      return response.status === 200 && boolVal(root, 'success') && boolVal(data, 'available') && boolVal(data, 'enabled');
+    } catch {
+      return false;
+    }
+  }
+
+  /** 通过系统 FIDO2 断言完成固定 RP 登录，系统只接收公开选项，令牌始终送回发起实例。 */
+  async loginWithNativePasskey(
+    serverUrl: string,
+    username: string,
+    authenticate: (optionsJson: string) => Promise<string>,
+    isCurrentAttempt: () => boolean
+  ): Promise<MpLoginResult> {
+    const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
+    const generation = this.nativePasskeySessionGeneration;
+    // 同实例换账号、退出或外部切换会话，也必须作废系统面板中的旧挑战。
+    const isActive: () => boolean = (): boolean =>
+      generation === this.nativePasskeySessionGeneration && isCurrentAttempt();
+    const failure: MpLoginResult = {
+      success: false, requiresOtp: false, token: '', userName: username,
+      isSuperuser: false, avatar: '', message: '未能完成通行密钥验证，请重新尝试。'
+    };
+    const canceled: MpLoginResult = {
+      success: false, requiresOtp: false, canceled: true, token: '', userName: username,
+      isSuperuser: false, avatar: '', message: ''
+    };
+    await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
+    await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
+    if (!isActive()) { return canceled; }
+    const startUrl = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'native', 'authenticate', 'start']);
+    const startResponse = await this.transport.execute(startUrl, 'POST', '', JSON.stringify({
+      username: username.trim(), platform: 'harmony', instance_url: cleanUrl
+    }), 'application/json');
+    if (!isActive()) { return canceled; }
+    if (RustCoreBridge.detectCloudflareAccessChallenge(
+      startResponse.status, startResponse.headers ?? {}, startResponse.body, startUrl
+    ).isChallenge) {
+      failure.message = '检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证。';
+      return failure;
+    }
+    const root = asRec(parseJsonSafe(startResponse.body));
+    const data = asRec(root?.['data']);
+    const options = asRec(data?.['options']);
+    const transactionToken = strVal(data, 'transaction_token');
+    if (startResponse.status !== 200 || !boolVal(root, 'success') || !options || !transactionToken
+      || strVal(options, 'rpId') !== 'movie-pilot.org') { return failure; }
+    const nativeRequest = await NativePasskeyProtocol.parse(startResponse.body, cleanUrl);
+    if (!isActive()) { return canceled; }
+    let credentialJson = '';
+    try {
+      credentialJson = await authenticate(nativeRequest.optionsJson);
+    } catch (error) {
+      if ((error as Error).message === 'canceled' || !isActive()) { return canceled; }
+      return failure;
+    }
+    if (!isActive()) { return canceled; }
+    if (credentialJson.length > 65536) { return failure; }
+    const credential = asRec(parseJsonSafe(credentialJson));
+    if (!credential) { return failure; }
+    const finishUrl = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'native', 'authenticate', 'finish']);
+    const finishResponse = await this.transport.execute(finishUrl, 'POST', '', JSON.stringify({
+      credential: credential, transaction_token: transactionToken
+    }), 'application/json');
+    if (!isActive()) { return canceled; }
+    const tokenData = unwrapObject(parseJsonSafe(finishResponse.body));
+    const token = strVal(tokenData, 'access_token');
+    if (finishResponse.status !== 200 || !token) { return failure; }
+    const meUrl = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['user', 'current']);
+    const meResponse = await this.transport.execute(meUrl, 'GET', token);
+    if (!isActive()) { return canceled; }
+    const me = unwrapObject(parseJsonSafe(meResponse.body));
+    if (meResponse.status !== 200 || !me || me['is_active'] !== true
+      || numVal(me, 'id') <= 0 || strVal(me, 'name').trim().length === 0) { return failure; }
+    const name = strVal(me, 'name');
+    const superuser = boolVal(me, 'is_superuser');
+    const avatar = strVal(me, 'avatar');
+    this.configure(cleanUrl, token, name, superuser, avatar);
+    this.userLevel = numVal(me, 'level', MoviePilotRepository.parseJwtLevel(token) ?? 1);
+    return {
+      success: true, requiresOtp: false, token: token, userName: name,
+      isSuperuser: superuser, avatar: avatar, userLevel: this.userLevel, message: ''
+    };
+  }
+
+  /** 注册允许以 available 为准，实例尚未添加第一把密钥时不能被登录 enabled 状态阻止。 */
+  async nativePasskeyRegistrationAvailable(): Promise<boolean> {
+    const generation = this.nativePasskeySessionGeneration;
+    const query: Record<string, string> = {};
+    query['platform'] = 'harmony';
+    const response = await this.get(['mfa', 'passkey', 'native', 'status'], query);
+    if (generation !== this.nativePasskeySessionGeneration || !this.token) { return false; }
+    const root = asRec(parseJsonSafe(response.body));
+    return response.status === 200 && boolVal(root, 'success') && boolVal(asRec(root?.['data']), 'available');
+  }
+
+  /** 读取当前账号的全部通行密钥，网页旧凭据继续保留明确的类别标记。 */
+  async fetchPasskeys(): Promise<NativePasskeyInfo[]> {
+    const generation = this.nativePasskeySessionGeneration;
+    if (!this.token) { throw new Error('session_invalid'); }
+    const response = await this.get(['mfa', 'passkey', 'list']);
+    this.checkNativePasskeySession(generation);
+    const root = this.checkedNativePasskeyResponse(response);
+    const rows = root['data'] as Object[];
+    if (!Array.isArray(rows)) { throw new Error('invalid'); }
+    return rows.map((value: Object): NativePasskeyInfo => {
+      const item = asRec(value);
+      return { id: numVal(item, 'id'), name: strVal(item, 'name', '通行密钥'), native: strVal(item, 'client') === 'native' };
+    });
+  }
+
+  /** 用户明确发起注册；系统返回前后均检查原会话与弹窗生命周期，不能提交迟到结果。 */
+  async registerNativePasskey(
+    name: string,
+    authenticate: (optionsJson: string) => Promise<string>,
+    isCurrentAttempt: () => boolean
+  ): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
+    const origin = this.baseUrl;
+    this.checkNativePasskeySession(generation);
+    if (!isCurrentAttempt()) { throw new Error('canceled'); }
+    const start = await this.postJson(['mfa', 'passkey', 'native', 'register', 'start'], JSON.stringify({
+      platform: 'harmony', instance_url: origin, name: name.trim().slice(0, 100)
+    }));
+    this.checkNativePasskeySession(generation);
+    if (!isCurrentAttempt() || start.status !== 200) { throw new Error('canceled'); }
+    const request = await NativePasskeyProtocol.parse(start.body, origin, true);
+    this.checkNativePasskeySession(generation);
+    if (!isCurrentAttempt()) { throw new Error('canceled'); }
+    const credentialJson = await authenticate(request.optionsJson);
+    this.checkNativePasskeySession(generation);
+    if (!isCurrentAttempt()) { throw new Error('canceled'); }
+    if (credentialJson.length > 65536) { throw new Error('invalid'); }
+    const credential = asRec(parseJsonSafe(credentialJson));
+    if (!credential) { throw new Error('invalid'); }
+    const finish = await this.postJson(['mfa', 'passkey', 'native', 'register', 'finish'], JSON.stringify({
+      credential: credential, transaction_token: request.transactionToken
+    }));
+    this.checkNativePasskeySession(generation);
+    this.checkedNativePasskeyResponse(finish);
+  }
+
+  /** 使用服务端既有密码确认机制删除当前用户的一条密钥记录。 */
+  async deletePasskey(id: number, password: string): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
+    this.checkNativePasskeySession(generation);
+    const response = await this.postJson(['mfa', 'passkey', 'delete'], JSON.stringify({ passkey_id: id, password: password }));
+    this.checkNativePasskeySession(generation);
+    this.checkedNativePasskeyResponse(response);
+  }
+
+  /** 同实例重新登录也递增代次，不能把旧系统注册结果写入新的会话。 */
+  private checkNativePasskeySession(generation: number): void {
+    if (!this.token || generation !== this.nativePasskeySessionGeneration) { throw new Error('session_changed'); }
+  }
+
+  /** HTTP 与业务包装均须成功，不将 HTTP 200 的失败结果显示为操作完成。 */
+  private checkedNativePasskeyResponse(response: NativeHttpResponse): Record<string, Object> {
+    const root = asRec(parseJsonSafe(response.body));
+    if (response.status !== 200 || !root || !boolVal(root, 'success')) { throw new Error('failed'); }
+    return root;
   }
 
   /** 使用应用内认证页完成通行密钥登录；外部兼容模式须由用户明确选择。 */

@@ -16,6 +16,7 @@
     <string name="mp_060bd69b" formatted="false">Album artwork</string>
     <string name="mp_061c171e" formatted="false">Previous page preview</string>
     <string name="mp_06507d6e" formatted="false">No installed plugins</string>
+    <string name="mp_06caf5dc" formatted="false">Web</string>
     <string name="mp_07c1bdfb" formatted="false">Refresh Account</string>
     <string name="mp_08128200" formatted="false">Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode</string>
     <string name="mp_082dd865" formatted="false">Custom Header Token</string>
@@ -28,6 +29,7 @@
     <string name="mp_09fe2f71" formatted="false">Unable to connect to this instance. Check the address, network and server status.</string>
     <string name="mp_0d1d4913" formatted="false">No data yet</string>
     <string name="mp_0d776c4b" formatted="false">Copy pairing code</string>
+    <string name="mp_0d7e9ade" formatted="false">Could not verify this account. Sign in again.</string>
     <string name="mp_0df05ba1" formatted="false">Unable to resume audio. Resume playback manually.</string>
     <string name="mp_0fecb1ba" formatted="false">Resume listening</string>
     <string name="mp_0fee3e35" formatted="false">Calendar &amp; Community</string>
@@ -59,6 +61,7 @@
     <string name="mp_19c0b3d2" formatted="false">Passkey verification expired. Try again.</string>
     <string name="mp_1_1_d1d3a4ce" formatted="false">January 1 each year</string>
     <string name="mp_1_eea4bd1a" formatted="false">First day of each month</string>
+    <string name="mp_1a317b13" formatted="false">Sign-in password</string>
     <string name="mp_1ba3846c" formatted="false">Home Screen, Lock Screen and Today View</string>
     <string name="mp_1bddd5aa" formatted="false">Sign in to the corresponding server, then enable the widget profile again.</string>
     <string name="mp_1cead06d" formatted="false">Discard changes</string>
@@ -101,6 +104,7 @@
     <string name="mp_2d526151" formatted="false">Download incomplete</string>
     <string name="mp_2e151582" formatted="false">Loading poster</string>
     <string name="mp_2e728a38" formatted="false">Subtitle Size</string>
+    <string name="mp_2f3a6a3e" formatted="false">Could not load passkeys. Try again later.</string>
     <string name="mp_2f752c00" formatted="false">Remove</string>
     <string name="mp_307161a0" formatted="false">Show actions menu</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency.</string>
@@ -110,6 +114,8 @@
     <string name="mp_32249c71" formatted="false">Account &amp; Bindings</string>
     <string name="mp_32bc332f" formatted="false">LAN Direct</string>
     <string name="mp_33246f6a" formatted="false">Done</string>
+    <string name="mp_3371cf20" formatted="false">Native passkeys are not enabled for this instance.</string>
+    <string name="mp_33a51c57" formatted="false">This removes the record from this instance. You can remove the key separately in your password manager.</string>
     <string name="mp_33b6a458" formatted="false">Server unavailable. Retrying automatically…</string>
     <string name="mp_344d0525" formatted="false">Unable to connect. Retry or change the service address.</string>
     <string name="mp_348e7686" formatted="false">%1$s free</string>
@@ -177,6 +183,7 @@
     <string name="mp_51d80639" formatted="false">Month</string>
     <string name="mp_523e40a0" formatted="false">Discover</string>
     <string name="mp_5319af76" formatted="false">Subscriptions</string>
+    <string name="mp_53d248e4" formatted="false">Delete passkey</string>
     <string name="mp_55a8b99f" formatted="false">The service response could not be read. Check the backend version and address.</string>
     <string name="mp_567cb450" formatted="false">No danmaku matched</string>
     <string name="mp_5692388b" formatted="false">Shortcuts &amp; Diagnostics</string>
@@ -190,6 +197,7 @@
     <string name="mp_5_31dad6cc" formatted="false">Generate a 5-minute channel bind code</string>
     <string name="mp_5a781bec" formatted="false">Resume listening?</string>
     <string name="mp_5b6bd8b2" formatted="false">Secure storage is unavailable. Unlock your device and try again.</string>
+    <string name="mp_5c23b974" formatted="false">Add passkey</string>
     <string name="mp_5c8a9476" formatted="false">This installation</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\nSaved credentials, sign-in status and web data for this server will be removed.</string>
     <string name="mp_5ea60e8a" formatted="false">Live Session Sync</string>
@@ -249,7 +257,9 @@
     <string name="mp_7d34369f" formatted="false">Media Server Progress Sync &amp; Account Binding</string>
     <string name="mp_7debf9cb" formatted="false">Settings</string>
     <string name="mp_7e45236f" formatted="false">Explore Categories</string>
+    <string name="mp_7e60ffb1" formatted="false">Passkey added.</string>
     <string name="mp_7ea6ff3e" formatted="false">Unable to load playback information. Check the library item and server connection.</string>
+    <string name="mp_7f045b4b" formatted="false">Invalid authentication options. Check the configured instance address.</string>
     <string name="mp_8150b51b" formatted="false">Format unsupported by native engine; switched to enhanced engine</string>
     <string name="mp_81c80048" formatted="false">Playback Engine &amp; Decoding</string>
     <string name="mp_81d56e3e" formatted="false">Network Buffer</string>
@@ -344,6 +354,8 @@
     <string name="mp_app_9ed00266" formatted="false">Enable again in the App</string>
     <string name="mp_app_ba4a34d9" formatted="false">This instance is not initialized. Create an administrator in a browser, then return to the App and check again.</string>
     <string name="mp_app_be9e79c6" formatted="false">Data has expired. Open the App to refresh</string>
+    <string name="mp_app_c23bf8cd" formatted="false">Existing web passkeys stay available. Add an app passkey to sign in directly to this instance.</string>
+    <string name="mp_app_d95c0e1d" formatted="false">Could not add the passkey. Check instance settings and the app domain association.</string>
     <string name="mp_app_e726a7ad" formatted="false">The App navigation connection was interrupted. Update the instance frontend, then reopen.</string>
     <string name="mp_app_fa2776e2" formatted="false">Update the instance\'s frontend before signing in with a passkey in the App.</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">Free Apple personal signing does not support APNs. Home Screen notifications use the same private Server and need no developer account.</string>
@@ -391,6 +403,7 @@
     <string name="mp_c493338e" formatted="false">Custom</string>
     <string name="mp_c4ad2079" formatted="false">Return to full screen</string>
     <string name="mp_c4e4c1a7" formatted="false">Settings saved</string>
+    <string name="mp_c51c69cc" formatted="false">No passkeys yet</string>
     <string name="mp_c55d54fe" formatted="false">Scrolling</string>
     <string name="mp_c5ca3950" formatted="false">Torrents</string>
     <string name="mp_c6215495" formatted="false">Unbind &amp; Restore Auto-Match</string>
@@ -405,6 +418,7 @@
     <string name="mp_ca00c78d" formatted="false">Changing language reloads the current page and shares the setting with the web interface.</string>
     <string name="mp_cb042c78" formatted="false">Match every value in this field</string>
     <string name="mp_cb20077e" formatted="false">Retry now</string>
+    <string name="mp_cb6be3e5" formatted="false">Passkeys</string>
     <string name="mp_cbd05864" formatted="false">Close player</string>
     <string name="mp_cc19798b" formatted="false">Workflows</string>
     <string name="mp_cc35d36b" formatted="false">Connection timed out. Check the network and server status, then retry.</string>
@@ -414,6 +428,9 @@
     <string name="mp_ce20a22a" formatted="false">Loading notification pairing…</string>
     <string name="mp_ce52b3cf" formatted="false">Recent imports</string>
     <string name="mp_cf4f090b" formatted="false">Rename</string>
+    <string name="mp_cf79845d" formatted="false">Could not delete the passkey. Check your sign-in password.</string>
+    <string name="mp_cloudflare_a5b966cd" formatted="false">Cloudflare</string>
+    <string name="mp_d013d4bd" formatted="false">Registration is unavailable. Check the OS version, app signing and domain association.</string>
     <string name="mp_d04f51a0" formatted="false">No matches. You can add the entered value.</string>
     <string name="mp_d0d89915" formatted="false">Force Software</string>
     <string name="mp_d0ff6b41" formatted="false">Loading icon</string>
@@ -455,6 +472,7 @@
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
     <string name="mp_e10994d9" formatted="false">Unable to verify the passkey. Try again.</string>
     <string name="mp_e1119ef7" formatted="false">Resources &amp; Media Flow</string>
+    <string name="mp_e16e03cb" formatted="false">Passkey name</string>
     <string name="mp_e188ebca" formatted="false">Starting value</string>
     <string name="mp_e2a97512" formatted="false">Direct Stream</string>
     <string name="mp_e3526937" formatted="false">Weekday</string>
@@ -524,6 +542,7 @@
     <string name="mp_fd3b1706" formatted="false">Unable to generate a secure key. Please try again.</string>
     <string name="mp_fd60ff58" formatted="false">Notification Channels</string>
     <string name="mp_fd900500" formatted="false">Chinese Script Conversion</string>
+    <string name="mp_fd9ce928" formatted="false">Manage sign-in keys for this account</string>
     <string name="mp_fdad07e6" formatted="false">Download %1$s, upload %2$s</string>
     <string name="mp_fdc1bfa5" formatted="false">Playback Mode</string>
     <string name="mp_fe33307a" formatted="false">Media</string>

@@ -1,19 +1,67 @@
-# 通行密钥认证窗口
+# 原生通行密钥认证
 
-三端继续复用 `moviepilot.passkey` v1 公开认证页及共享内核的状态、挑战、来源和一次性事务校验。
-认证页不接收 MoviePilot 登录令牌，也不挂载插件桥接，不放宽 WebAuthn 或 TLS 校验。
+三端正常登录直接访问当前实例的 native REST 协议，使用系统通行密钥接口，不加载认证网页、Auth Tab、ArkWeb 或外部浏览器。用户手动发起的 Cloudflare Access 网关授权是独立入口，仍按网关支持的系统 OAuth 流程执行。
 
-- iOS 保留现有临时 `ASWebAuthenticationSession`。
-- Android 使用 AndroidX Browser 1.9 的 Auth Tab，认证结果直接交回当前登录事务。旧浏览器使用同一 Intent 中的 Custom Tab 兼容路径及现有深链；只选择声明支持 Custom Tabs 的浏览器，不降级成普通浏览器跳转。关闭窗口后保留短暂回调宽限，避免兼容模式的关闭事件先到时误取消成功认证。
-- HarmonyOS 使用系统 `bindSheet` 与独立隐私 ArkWeb，只允许当前实例内导航，并在窗口内部消费 `moviepilot://passkey/callback`。关闭、加载失败、过期及切换实例均释放等待，准备阶段的迟到响应不能重开旧窗口。
+## 实例与账号隔离
 
-HarmonyOS 的 ArkWeb 通行密钥能力需要按系统版本与设备验证；公开宿主 SDK 没有等同 Android Auth Tab 的接口。
-应用内认证失败后提供“使用系统浏览器重试”，仅在用户点击时才发起新的认证事务并打开外部浏览器。
-不通过修改 `navigator.credentials`、伪造来源或跳过服务端校验模拟成功。
+固定 RP 为 `movie-pilot.org`，用于三端正式签名 App 的域名关联；不要求任意自部署实例域名预先写进安装包。账号、凭据公钥、一次性挑战和登录令牌仍保存在用户所选实例，没有中央账号登录服务。
 
-Android 构建使用 AGP 8.10.1、现有 Gradle 8.11.1 与编译 SDK / Build Tools 36，满足 Browser 1.9 依赖要求；最低系统版本与目标行为 SDK 保持原配置。
-Android 回归使用真实 Intent/Bundle 检查应用内认证标记、回调协议、兼容标记和任务栈，并验证一次性交付、关闭与回调竞争、取消后重试、启动失败、任务取消与真实计时过期。
-鸿蒙会话回归直接编译执行同一份 ArkTS 协调器，覆盖内部认证前台恢复、显式外部兼容模式、取消、失败和过期。
-构建和这些边界回归不等于真实账户的通行密钥验收，实际认证还需目标设备上的凭据及匹配的实例前端资源。
+原生 challenge 使用 `MPN1\0` + `SHA-256(规范化完整实例入口)` + 32 字节随机数。三端在调起系统认证器前校验标记、RP 和当前入口摘要；服务器的 `instance_url` 必须属于管理员声明的 `APP_DOMAIN` 或 `PASSKEY_NATIVE_INSTANCE_URLS`。完整入口包含反代子路径和非默认端口，不能只比较域名。此约束阻止固定 RP 下恶意实例中继其它实例挑战。
 
-参考：[Android Auth Tab](https://developer.chrome.com/docs/android/custom-tabs/guide-auth-tab)、[AGP 8.10 兼容性](https://developer.android.com/build/releases/agp-8-10-0-release-notes)、[ArkWeb Web 组件](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/ts-basic-components-web)。
+登录只提供当前实例的凭据允许列表，不能省略列表后查询整个 RP 的其它实例账号。注册使用当前实例当前用户的随机 32 字节 user handle，不按用户名、数字 ID 或 localhost 配置确定性派生。服务端继续验证真实 WebAuthn 签名、RP hash、精确 Origin、挑战、用户验证和签名计数；不能由 App 传入来源扩大信任。
+
+取消、超时、关闭页面、切换实例或账号都会终止当前尝试；迟到结果不能提交到新实例或覆盖新会话。密码、OTP、注册和断言完成请求均不自动重放。三端不得输出 challenge、事务 token、断言或带凭据的回调 URL 到日志。
+
+## 平台与发布边界
+
+| 平台 | 原生接口与支持范围 | 正式启用条件 |
+| --- | --- | --- |
+| iOS / iPadOS | AuthenticationServices；项目最低 iOS 16。已有密钥的重复注册排除 API 从 iOS 17.4 可用；较早系统在已有原生密钥时拒绝再次添加，避免覆盖 | 最终 App ID Prefix + Bundle ID、有效 Associated Domains 签名 entitlement、官方域名 AASA 的 `webcredentials.apps` 三者一致 |
+| Android | AndroidX Credential Manager 1.5；项目最低 Android 10；还需要支持 passkey 的系统凭据提供程序与设备锁屏 | 固定域名 `assetlinks.json` 包名与最终 APK 签名证书 SHA-256 一致；实例允许同一证书的 `android:apk-key-hash:...` Origin |
+| HarmonyOS | OnlineAuthenticationKit FIDO2 从 HarmonyOS 6.0.0 / API 20 提供；运行时能力检查，不提升整个 App 的最低 API 12 | 精确 RP 的 App Linking、正式 appIdentifier、支持 FIDO2 的实际系统与设备，以及经正式包核验的 clientDataJSON Origin |
+
+未签名 IPA/HAP 和任意个人重签不能假设继承官方域名关联。Android 调试证书不能当作生产身份。HarmonyOS Origin 未实际核验前，后端默认空配置关闭该平台；不能照搬 iOS Origin 后宣称已通过。iOS 后端默认 Origin 并不表示最终签名或网站关联已经完成。
+
+`available` 仅表示实例配置，`enabled` 还要求实例已有原生凭据；它们不证明系统能力、正式签名或域名部署成功。未配置或老后端没有原生接口时隐藏原生登录按钮，保留密码登录。系统不支持、关联失败或用户取消时均不自动打开浏览器。
+
+## 域名关联准备
+
+`tools/native-passkey-associations.py` 只接受显式填写的公开发布身份，不读取签名私钥、不自动部署、不给未知平台生成占位信任。输出中不同内容的既有关联文件会阻止覆盖，须人工合并保留已有 App 关系。
+
+```zsh
+# 先从最终发布签名与控制台核对环境变量；不使用调试指纹。
+python3 tools/native-passkey-associations.py \
+  --output /Volumes/DISK/TmpBuild/native-passkey-associations/release \
+  --apple-app-id "${APPLE_APP_ID:?填写 App ID Prefix.Bundle ID}" \
+  --android-package com.moviepilot.app \
+  --android-sha256 "${ANDROID_RELEASE_SHA256:?填写最终签名证书 SHA-256}" \
+  --harmony-app-identifier "${HARMONY_APP_IDENTIFIER:?填写正式 appIdentifier}"
+```
+
+各平台参数可分别使用；证书轮换时可多次传入 `--android-sha256`。生成的 `native-passkey-backend.env` 仅用于核对 Android Origin，不应作为静态网站文件部署。HarmonyOS 的 appIdentifier 不能推导 WebAuthn Origin，工具不会替它生成启用配置。
+
+待审核的三个文件部署到 `https://movie-pilot.org/.well-known/`：
+
+- `apple-app-site-association`：无扩展名，包含正式 App 的 `webcredentials` 关系。
+- `assetlinks.json`：只授予 `common.get_login_creds`，不扩大为处理整个官网所有链接。
+- `applinking.json`：正式 appIdentifier 的精确 App Linking 关系，同时完成华为控制台的域名配置。
+
+应以公开有效 TLS、HTTP 200、正确 JSON MIME 类型直接提供文件，不经过登录、Cloudflare Access、验证码或重定向。App 已声明 iOS `webcredentials`、Android `asset_statements`、HarmonyOS `domainVerify`；客户端声明不会代替服务端关联部署。现有网站关联须合并，不可用生成文件覆盖其它产品身份。
+
+生产配置和真机验收前，记录最终 IPA/APK/HAP 的签名身份与 SHA，而不是仅记录本地项目中的标识。Android Origin 为证书 SHA-256 原始 32 字节的无填充 Base64URL，加前缀 `android:apk-key-hash:`，不是十六进制指纹文本的摘要。HarmonyOS 可用 `hdc shell hidumper -s AppDomainVerifyManager` 核验精确 RP 关联；系统回调的 Origin 只记录格式与预期匹配结论，不输出原始断言。
+
+## 老用户迁移
+
+先用原有密码/OTP 登录，再在“设置 → 通行密钥”添加 App 密钥。管理页区分 `App` 与 `网页`，删除继续要求当前用户登录密码；删除服务器记录不自动删除系统密码管理器中的私钥。
+
+旧网页密钥绑定原实例 RP，不能通过改数据库 RP 标记直接迁移。后端保留旧网页注册/认证协议，原生与网页凭据互不混用；新版 App 不把旧网页流程当作原生登录的自动降级。数据库升级保留原记录，降级前须删除原生凭据，避免误分类。
+
+登录页主登录按钮独占首行，下方按可用数量排列带图标的“通行密钥”和“Cloudflare”短按钮；一项占满，多项等宽。次级按钮视觉高度为 44 点/逻辑像素，图标与短标签比主按钮小一号；Android 保留 48dp 触控区。网关状态说明只在已授权、检测到挑战或授权进行中显示。
+
+## 验收要求
+
+本地协议测试使用合成数据验证实例摘要、反代路径、RP、允许列表、取消和会话切换；后端另用真实 P-256 签名与 CBOR 注册响应验证密码学边界。编译、模拟器布局和 mock 测试分别记录，均不替代正式签名包在真机上的系统认证。
+
+每端真机至少覆盖首次注册、重复注册、已有/同步密钥登录、无浏览器窗口、取消/超时、切换实例和账号、同名账号、同本地 ID 的不同实例、子路径和备用入口、来源撤销、旧网页密钥并存与独立删除。不支持的系统保持密码入口；没有完成的平台保留关闭状态。
+
+参考：[Apple passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys/)、[Android Credential Manager 前置条件](https://developer.android.com/identity/credential-manager/prerequisites)、[Huawei FIDO2 API](https://developer.huawei.com/consumer/en/doc/harmonyos-references/onlineauthentication-passkey-api/)、[Huawei App Linking](https://developer.huawei.com/consumer/en/doc/doccenter-capabilities/app-linking-startupapp)。

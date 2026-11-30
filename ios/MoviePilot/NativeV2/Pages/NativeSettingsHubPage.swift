@@ -29,6 +29,7 @@ struct NativeSettingsHubPage: View {
   @State private var cacheBytes: Int64 = 0
   @State private var showsNotificationSettings = false
   @State private var showsWidgetSettings = false
+  @State private var showsPasskeySettings = false
   @State private var showsClearCacheConfirm = false
   @State private var showsLogoutConfirm = false
   @State private var cacheClearedNotice = false
@@ -118,6 +119,9 @@ struct NativeSettingsHubPage: View {
     .sheet(isPresented: $showsNotificationSettings) {
       NativeNotificationSettingsSheet(session: session)
         .nativeAdaptiveSheetSizing()
+    }
+    .sheet(isPresented: $showsPasskeySettings) {
+      NativePasskeySettingsSheet(session: session).nativeAdaptiveSheetSizing()
     }
     .sheet(isPresented: $showsWidgetSettings) {
       NativeWidgetSettingsSheet(session: session)
@@ -469,6 +473,9 @@ struct NativeSettingsHubPage: View {
   private var accountAndServerSection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("服务与账号")) {
+      navRow(title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",
+        id: "native-settings-passkeys") { showsPasskeySettings = true }
+      settingsRowDivider
       navRow(
         title: t("切换服务"), subtitle: host, symbol: "arrow.left.arrow.right.circle",
         id: "native-v2-switch"

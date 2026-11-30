@@ -297,29 +297,22 @@ final class NativeAppModel: ObservableObject {
     execute { [self] id in try await submitLogin(id) }
   }
 
-  /// 使用系统通行密钥（`ASWebAuthenticationSession` + `moviepilot.passkey` v1）完成无密码或指定账号登录。
+  /// 使用 iOS 平台认证器完成无浏览器通行密钥登录，挑战与会话仍由当前实例事务隔离。
   func loginWithPasskey() {
     guard let selected, !busy, !passkeyAuthenticating else { return }
-    var stateBytes = [UInt8](repeating: 0, count: 32)
-    guard SecRandomCopyBytes(kSecRandomDefault, stateBytes.count, &stateBytes) == errSecSuccess
-    else {
-      messageKey = "无法生成安全密钥，请重试。"
-      return
-    }
-    let stateData = Data(stateBytes)
     let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
     let keepSession = rememberSession
     execute { [self] id in
       passkeyAuthenticating = true
       defer { passkeyAuthenticating = false }
-      let authenticator = PasskeyAuthenticator()
-      _ = try await manager.loginWithPasskey(
+      let authenticator = NativePasskeyAuthenticator()
+      _ = try await manager.loginWithNativePasskey(
         to: selected.nativeInstance,
         username: trimmedUser.isEmpty ? nil : trimmedUser,
-        state: stateData,
+        platform: "ios",
         remember: keepSession
-      ) { authorizationURL in
-        try await authenticator.authenticate(url: authorizationURL)
+      ) { request in
+        try await authenticator.authenticate(request: request)
       }
       try check(id)
       instances.setKeepsSession(keepSession, for: selected.id)
@@ -339,7 +332,8 @@ final class NativeAppModel: ObservableObject {
     let nativeTarget = instance.nativeInstance
     passkeyProbeTask = Task { @MainActor [weak self] in
       guard let self else { return }
-      let enabled = await self.manager.probePasskeyEnabled(for: nativeTarget)
+      let enabled = await self.manager.probeNativePasskeyEnabled(
+        for: nativeTarget, platform: "ios")
       guard !Task.isCancelled, self.selected?.id == targetID, self.form == .login else { return }
       self.passkeySupported = enabled
     }

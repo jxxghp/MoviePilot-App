@@ -90,6 +90,14 @@ public final class NativeSessionManager: ObservableObject {
     return await authentication.passkeyEnabled()
   }
 
+  /// 独立探测固定 RP 的平台原生能力，不读取或改变当前登录会话。
+  public func probeNativePasskeyEnabled(for instance: NativeInstance, platform: String) async -> Bool {
+    let authentication = makeAuthentication(instance)
+    defer { authentication.cancel() }
+    guard authentication.address == instance.address else { return false }
+    return await authentication.nativePasskeyEnabled(platform: platform)
+  }
+
   /// 执行完整通行密钥登录事务（`start` -> 系统认证窗口 -> 一次性回调校验 -> `finish`），尊重尝试代次与保持登录偏好。
   @discardableResult
   public func loginWithPasskey(
@@ -116,6 +124,38 @@ public final class NativeSessionManager: ObservableObject {
       }
       finish(pending)
       self.state = .loginRequired(pending.instance, reason: .cancelled)
+      throw failure
+    } catch {
+      try fail(error, attempt: pending, restoring: false)
+    }
+  }
+
+  /// 执行无浏览器的系统通行密钥登录；认证器只接收一次性公开选项，实例与会话仍由同一尝试代次隔离。
+  @discardableResult
+  public func loginWithNativePasskey(
+    to instance: NativeInstance,
+    username: String?,
+    platform: String,
+    remember: Bool,
+    authenticate: @MainActor (NativePasskeyRequest) async throws -> Data
+  ) async throws -> NativeSession {
+    let pending = try begin(instance, connecting: false)
+    do {
+      let request = try await pending.authentication.beginNativePasskey(
+        username: username, platform: platform)
+      try check(pending)
+      let credential = try await authenticate(request)
+      try check(pending)
+      let identity = try await pending.authentication.finishNativePasskey(
+        request: request, credential: credential)
+      try check(pending)
+      return try activate(identity, attempt: pending, remember: remember)
+    } catch let failure as PasskeyFailure where failure == .canceled {
+      guard attempt?.id == pending.id, selected == pending.instance else {
+        throw NativeSessionFailure.superseded
+      }
+      finish(pending)
+      state = .loginRequired(pending.instance, reason: .cancelled)
       throw failure
     } catch {
       try fail(error, attempt: pending, restoring: false)

@@ -3823,6 +3823,37 @@ final class NativeV2EntryTests: XCTestCase {
     app.terminate()
   }
 
+  /// 真实登录页按可用入口数量均分次行按钮，不通过网页或伪造系统认证结果验收。
+  func testNativePasskeySecondaryLoginButtonsAdaptWidth() async throws {
+    for (profile, enabled) in [("a", true), ("b", false)] {
+      try await configure(profile, mode: enabled ? "native-passkey" : "ready", reset: true)
+      let app = try cleanPicker()
+      connect(profile, app: app)
+      let primary = app.buttons["native-v2-login"]
+      let cloudflare = app.buttons["native-v2-cf-access-auth"]
+      reveal(cloudflare, app: app)
+      XCTAssertTrue(primary.exists && cloudflare.waitForExistence(timeout: 10))
+      capture(enabled ? "native-passkey-login-two-buttons" : "native-passkey-login-one-button")
+      let passkey = app.buttons["native-passkey-login"]
+      if enabled {
+        XCTAssertTrue(passkey.waitForExistence(timeout: 10))
+        XCTAssertEqual(passkey.frame.midY, cloudflare.frame.midY, accuracy: 1)
+        XCTAssertEqual(passkey.frame.width, cloudflare.frame.width, accuracy: 1)
+        XCTAssertGreaterThan(passkey.frame.minY, primary.frame.maxY)
+        XCTAssertLessThan(passkey.frame.maxX, cloudflare.frame.minX)
+      } else {
+        XCTAssertFalse(passkey.exists)
+        XCTAssertEqual(cloudflare.frame.width, primary.frame.width, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(cloudflare.frame.minY + 0.5, primary.frame.maxY)
+      }
+      XCTAssertLessThan(cloudflare.frame.height, primary.frame.height - 4)
+      XCTAssertGreaterThanOrEqual(cloudflare.frame.height, 44)
+      XCTAssertEqual(cloudflare.label, "Cloudflare")
+      XCTAssertEqual(app.webViews.count, 0)
+      app.terminate()
+    }
+  }
+
   /// 两个部署子路径的身份、可选密码和令牌跨切换/重启隔离，过期不能自动重发密码。
   func testSeparateInstancesRestorationAndExplicitPasswordMemory() async throws {
     try await configure("a", mode: "ready", reset: true)

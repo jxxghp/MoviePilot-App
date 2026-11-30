@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 固定 RP 的关联文件必须独立部署，并包含最终 APK 的签名身份。 -->
+    <string name="asset_statements" translatable="false">[{\"include\":\"https://movie-pilot.org/.well-known/assetlinks.json\"}]</string>
+</resources>

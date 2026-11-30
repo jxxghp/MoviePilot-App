@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 import MoviePilotAPI
+import MoviePilotCore
 import Testing
 
 @testable import MoviePilotSession
@@ -7,6 +9,61 @@ import Testing
 /// 通过实际 URLSession 检验原生认证，不启动网页、服务器或真实账号。
 @Suite(.serialized)
 struct NativeAuthenticationTests {
+  /// 合成挑战只绑定回环替身实例；不依赖真实系统凭据。
+  private func nativeRequest() throws -> NativePasskeyRequest {
+    let instance = "https://example.test/moviepilot"
+    let challenge =
+      Data("MPN1\0".utf8) + Data(SHA256.hash(data: Data(instance.utf8)))
+      + Data(repeating: 1, count: 32)
+    /// 编码合成字段，不在断言或日志中暴露真实认证数据。
+    func encode(_ value: Data) -> String {
+      value.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    let start = try JSONSerialization.data(withJSONObject: [
+      "success": true,
+      "data": [
+        "transaction_token": encode(Data(repeating: 9, count: 32)),
+        "options": [
+          "rpId": "movie-pilot.org", "challenge": encode(challenge),
+          "allowCredentials": [["type": "public-key", "id": encode(Data("local".utf8))]],
+        ],
+      ],
+    ])
+    return try NativePasskeyRequest(startData: start, address: ServerAddress(instance))
+  }
+
+  /// 完成原生断言后必须由当前实例确认用户，令牌响应中的角色不能替代 current。
+  @Test func nativeFinishVerifiesCurrentInstanceIdentity() async throws {
+    NativeHTTPProtocol.state.prepare(sequence: [
+      (200, NativeSessionTestData.login), (200, NativeSessionTestData.current),
+    ])
+    let identity = try await NativeSessionTestData.client().finishNativePasskey(
+      request: nativeRequest(), credential: Data(#"{"type":"public-key","id":"local"}"#.utf8))
+    #expect(identity.user.id == 3 && !identity.user.isSuperuser)
+    let requests = NativeHTTPProtocol.state.requests()
+    #expect(
+      requests.map { $0.request.url?.path } == [
+        "/moviepilot/api/v1/mfa/passkey/native/authenticate/finish",
+        "/moviepilot/api/v1/user/current",
+      ])
+    #expect(requests[0].request.httpMethod == "POST")
+    #expect(requests[0].request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(
+      requests[1].request.value(forHTTPHeaderField: "Authorization")
+        == "Bearer synthetic.session.token")
+  }
+
+  /// 令牌成功但身份失效不能进入登录态，也不能自动重放已消费的 finish 请求。
+  @Test func nativeFinishNeverReplaysAfterCurrentRejects() async throws {
+    NativeHTTPProtocol.state.prepare(sequence: [(200, NativeSessionTestData.login), (401, Data())])
+    await #expect(throws: APIError.self) {
+      try await NativeSessionTestData.client().finishNativePasskey(
+        request: nativeRequest(), credential: Data(#"{"type":"public-key","id":"local"}"#.utf8))
+    }
+    #expect(NativeHTTPProtocol.state.requests().count == 2)
+  }
+
   /// 初始化 JSON 与登录表单不同，确认密码和 API Key 都必须只进入本次请求体。
   @Test func createsInitialAdministratorThroughTheJSONContract() async throws {
     NativeHTTPProtocol.state.prepare(
