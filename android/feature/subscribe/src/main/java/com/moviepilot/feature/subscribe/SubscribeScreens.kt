@@ -191,6 +191,7 @@ fun SubscriptionsScreen(
     var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var searchingSubId by remember { mutableStateOf<Int?>(null) }
 
     suspend fun loadSubs(forceRefresh: Boolean = true) {
         items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
@@ -200,6 +201,24 @@ fun SubscriptionsScreen(
 
     LaunchedEffect(Unit) {
         loadSubs(forceRefresh = items.isEmpty())
+    }
+
+    fun triggerSubSearch(sub: SubscribeItemDto) {
+        if (searchingSubId != null) return
+        searchingSubId = sub.id
+        scope.launch {
+            try {
+                val (ok, message) = repository.searchSubscription(sub.id, sub.name)
+                snackbar?.showSnackbar(message = message, duration = SnackbarDuration.Short)
+                if (ok) {
+                    loadSubs(forceRefresh = true)
+                }
+            } finally {
+                if (searchingSubId == sub.id) {
+                    searchingSubId = null
+                }
+            }
+        }
     }
 
     fun toggleSubWithUndo(sub: SubscribeItemDto) {
@@ -466,6 +485,21 @@ fun SubscriptionsScreen(
                                                 modifier = Modifier
                                                     .size(34.dp)
                                                     .clip(CircleShape)
+                                                    .background(colors.chipFill)
+                                                    .clickable { actionSheetSub = sub },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.MoreVert,
+                                                    contentDescription = "更多订阅操作",
+                                                    tint = colors.textSecondary,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
                                                     .background(colors.danger.copy(alpha = if (colors.isDark) 0.16f else 0.11f))
                                                     .clickable { confirmDeleteItem = sub },
                                                 contentAlignment = Alignment.Center,
@@ -506,6 +540,21 @@ fun SubscriptionsScreen(
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {
                     Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = searchingSubId == null) {
+                                    actionSheetSub = null
+                                    triggerSubSearch(target)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                            Text("立即搜索", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
+                        HorizontalDivider(color = colors.divider)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

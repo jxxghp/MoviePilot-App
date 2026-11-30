@@ -2534,6 +2534,33 @@ class MoviePilotRepository(context: Context) {
         return ok
     }
 
+    /** 触发单条订阅立即搜索（对齐 Web `POST /api/v1/subscribe/search/{id}`），区分新排程与进行中状态。 */
+    suspend fun searchSubscription(id: Int, name: String): Pair<Boolean, String> {
+        val resp = authedRequest(
+            segments = listOf("subscribe", "search", id.toString()),
+            method = "POST",
+        ).getOrNull() ?: return false to "触发订阅搜索失败，请稍后重试"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        if (resp.status !in 200..299 || obj?.bool("success") == false) {
+            val errMsg = obj?.str("message")?.takeIf { it.isNotBlank() }
+                ?: obj?.str("detail")?.takeIf { it.isNotBlank() }
+                ?: "触发订阅搜索失败，请稍后重试"
+            return false to errMsg
+        }
+        val dataObj = obj?.get("data")?.asObj()
+        val queuedCount = dataObj?.int("queued_count")
+        val ongoingCount = dataObj?.int("ongoing_count") ?: 0
+        val alreadyRunning = queuedCount == 0 && ongoingCount > 0
+        cachedSubscriptions = null
+        val displayName = name.ifBlank { "订阅 #$id" }
+        val message = if (alreadyRunning) {
+            "$displayName 已经在搜索中，请稍候"
+        } else {
+            "$displayName 已安排搜索，很快开始"
+        }
+        return true to message
+    }
+
     /** 以服务端缺失清单判断指定季是否完整；网络、格式或身份不明时保持未知，不从历史或本地集数猜测。 */
     suspend fun fetchMediaLibraryComplete(item: MediaCardItem, season: Int? = null): Boolean? {
         val identity = normalizeCanonicalMediaIdentity(item.source, item.mediaId, item.tmdbId, item.doubanId,

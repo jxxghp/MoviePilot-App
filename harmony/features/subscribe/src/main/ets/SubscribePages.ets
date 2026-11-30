@@ -181,6 +181,7 @@ export struct HarmonySubscriptionsPage {
   @State private loadingFiles: boolean = false;
   @State private filesModeIdx: number = 0; // 0: 下载文件, 1: 媒体库文件
   @State private filesStatusFilter: string = '全部'; // '全部' | '已入库' | '已下载' | '待入库'
+  @State private searchingSubId: number = -1;
 
   onBack: () => void = () => {};
   onOpenCalendar: () => void = () => {};
@@ -739,9 +740,37 @@ export struct HarmonySubscriptionsPage {
     return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
   }
 
+  private async triggerSubSearch(sub: MpSubscribeItem): Promise<void> {
+    if (this.searchingSubId !== -1) { return; }
+    this.searchingSubId = sub.id;
+    try {
+      const res = await MoviePilotRepository.shared().searchSubscription(sub.id, sub.name);
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: res.message, duration: 2000 });
+      } catch {
+        // ignore toast error when view detached
+      }
+      if (res.ok) {
+        await this.loadSubscriptions();
+      }
+    } catch {
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: '触发订阅搜索失败，请稍后重试', duration: 2000 });
+      } catch {
+        // ignore
+      }
+    } finally {
+      if (this.searchingSubId === sub.id) {
+        this.searchingSubId = -1;
+      }
+    }
+  }
+
   @Builder
   private subscribeCardMenuBuilder(sub: MpSubscribeItem) {
     Menu() {
+      MenuItem({ content: '立即搜索' })
+        .onClick(() => { this.triggerSubSearch(sub); })
       MenuItem({ content: '查看关联文件' })
         .onClick(() => { this.openFilesSheet(sub); })
       MenuItem({ content: '查看媒体详情' })
@@ -2329,6 +2358,7 @@ export struct HarmonySubscriptionsPage {
                   }
                   .width('100%')
                   .onClick(() => { this.openFilesSheet(sub); })
+                  .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                   .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                 }
               }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.lackEpisode}`)

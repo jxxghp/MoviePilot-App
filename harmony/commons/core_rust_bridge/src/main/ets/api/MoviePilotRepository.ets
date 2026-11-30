@@ -3875,6 +3875,33 @@ export class MoviePilotRepository {
     return this.toggleSubscribeStatus(sub);
   }
 
+  /** 触发单条订阅立即搜索（对齐 Web `POST /api/v1/subscribe/search/{id}`）。 */
+  async searchSubscription(subId: number, subName: string): Promise<MpSubscribeMutationResult> {
+    const resp = await this.postJson(['subscribe', 'search', String(subId)], '{}');
+    const root = parseJsonSafe(resp.body);
+    const rec = asRec(root);
+    if (resp.status < 200 || resp.status >= 300 || (rec && rec['success'] === false)) {
+      const errMsg = rec ? (strVal(rec, 'message') || strVal(rec, 'detail')) : '';
+      return {
+        ok: false,
+        message: errMsg.length > 0 ? errMsg : '触发订阅搜索失败，请稍后重试',
+        id: subId
+      };
+    }
+    const dataRec = rec ? asRec(rec['data']) : null;
+    const queuedCount = dataRec && dataRec['queued_count'] !== undefined ? numVal(dataRec, 'queued_count', -1) : -1;
+    const ongoingCount = dataRec ? numVal(dataRec, 'ongoing_count', 0) : 0;
+    const alreadyRunning = queuedCount === 0 && ongoingCount > 0;
+    const displayName = subName.trim().length > 0 ? subName.trim() : `订阅 #${subId}`;
+    return {
+      ok: true,
+      message: alreadyRunning
+        ? `${displayName} 已经在搜索中，请稍候`
+        : `${displayName} 已安排搜索，很快开始`,
+      id: subId
+    };
+  }
+
   /** 使用本地日期格式，避免 UTC 转换令日历窗口偏移一天。 */
   private calendarDate(date: Date): string {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

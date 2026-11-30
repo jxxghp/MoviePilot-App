@@ -650,6 +650,27 @@ struct NativeSubscriptionsPage: View {
             }
 
             Spacer(minLength: 0)
+
+            Menu {
+              cardMenuActions(for: item)
+            } label: {
+              Image(systemName: "ellipsis")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary.opacity(0.76))
+                .frame(width: 32, height: 32)
+                .background {
+                  Circle()
+                    .fill(
+                      colorScheme == .light
+                        ? Color.black.opacity(0.045)
+                        : Color.white.opacity(0.065)
+                    )
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更多订阅操作")
+            .accessibilityIdentifier("native-subscribe-more-\(item.id)")
           }
           .padding(.top, 2)
         }
@@ -660,39 +681,54 @@ struct NativeSubscriptionsPage: View {
       viewingFilesItem = item
     }
     .contextMenu {
-      Button {
-        viewingFilesItem = item
-      } label: {
-        Label("文件详情", systemImage: "doc.text.magnifyingglass")
-      }
-      if let identity = item.detailIdentity {
-        Button {
-          detailDestination = identity
-        } label: {
-          Label("媒体详情", systemImage: "film")
-        }
-      }
-      Button {
-        editingItem = item
-      } label: {
-        Label("编辑订阅规则", systemImage: "slider.horizontal.3")
-      }
-      Button {
-        Task { await toggleStatus(item) }
-      } label: {
-        Label(
-          item.isPaused ? "恢复订阅" : "暂停订阅",
-          systemImage: item.isPaused ? "play.fill" : "pause.fill"
-        )
-      }
-      Button(role: .destructive) {
-        pendingDelete = item
-      } label: {
-        Label("取消订阅", systemImage: "trash")
-      }
+      cardMenuActions(for: item)
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("native-subscribe-card-\(item.id)")
+  }
+
+  /// 订阅卡片长按菜单与「更多」按钮共用的操作项（对齐 Web `SubscribeCard.vue`）。
+  @ViewBuilder
+  private func cardMenuActions(for item: NativeSubscribeItem) -> some View {
+    Button {
+      Task { await searchSubscribe(item) }
+    } label: {
+      Label("立即搜索", systemImage: "magnifyingglass")
+    }
+    .disabled(mutatingID != nil)
+
+    Button {
+      viewingFilesItem = item
+    } label: {
+      Label("文件详情", systemImage: "doc.text.magnifyingglass")
+    }
+    if let identity = item.detailIdentity {
+      Button {
+        detailDestination = identity
+      } label: {
+        Label("媒体详情", systemImage: "film")
+      }
+    }
+    Button {
+      editingItem = item
+    } label: {
+      Label("编辑订阅规则", systemImage: "slider.horizontal.3")
+    }
+    Button {
+      Task { await toggleStatus(item) }
+    } label: {
+      Label(
+        item.isPaused ? "恢复订阅" : "暂停订阅",
+        systemImage: item.isPaused ? "play.fill" : "pause.fill"
+      )
+    }
+    .disabled(mutatingID != nil)
+
+    Button(role: .destructive) {
+      pendingDelete = item
+    } label: {
+      Label("取消订阅", systemImage: "trash")
+    }
   }
 
   /// 订阅卡片底部轻量无厚边框操作按钮：降低列表重复描边噪音，保留清晰点击态与 32pt 易触区。
@@ -1059,6 +1095,46 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
+  /// 触发单条订阅立即搜索（对齐 Web `POST /api/v1/subscribe/search/{id}`），防连点并按排队/进行中状态提示。
+  private func searchSubscribe(_ item: NativeSubscribeItem) async {
+    guard mutatingID == nil else { return }
+    mutatingID = item.id
+    defer { mutatingID = nil }
+    do {
+      let endpoint = try APIEndpoint(
+        path: ["subscribe", "search", String(item.id)],
+        method: .post,
+        responseContract: .payload
+      )
+      let raw = try await session.requestPayload(
+        endpoint, requiring: .init(category: .subscribe)
+      ).value
+      try Task.checkCancellation()
+      let envelope = try? JSONDecoder().decode(NativeSubscribeSearchEnvelope.self, from: raw)
+      if envelope?.success == false {
+        let errMsg = envelope?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        feedback = NativeSubscribeFeedback(
+          isError: true,
+          message: (errMsg?.isEmpty == false ? errMsg! : "触发订阅搜索失败，请稍后重试。")
+        )
+        return
+      }
+      let alreadyRunning =
+        envelope?.data?.queuedCount == 0 && (envelope?.data?.ongoingCount ?? 0) > 0
+      feedback = NativeSubscribeFeedback(
+        isError: false,
+        message: alreadyRunning
+          ? "\(item.name) 已经在搜索中，请稍候"
+          : "\(item.name) 已安排搜索，很快开始"
+      )
+      await load(forceRefresh: true)
+    } catch is CancellationError {
+      return
+    } catch {
+      feedback = NativeSubscribeFeedback(isError: true, message: "触发订阅搜索失败，请稍后重试。")
+    }
+  }
+
   /// 单次切换订阅暂停/恢复状态（`PUT /api/v1/subscribe/status/{id}?state=S|R`）。
   private func toggleStatus(_ item: NativeSubscribeItem) async {
     mutatingID = item.id
@@ -1108,6 +1184,24 @@ struct NativeSubscriptionsPage: View {
 private struct NativeSubscribeFeedback {
   let isError: Bool
   let message: String
+}
+
+/// 单条订阅搜索接口 `POST /api/v1/subscribe/search/{id}` 响应包装。
+private struct NativeSubscribeSearchEnvelope: Decodable, Sendable {
+  let success: Bool?
+  let message: String?
+  let data: NativeSubscribeSearchSubmission?
+}
+
+/// 用户主动发起单订阅搜索后的安排结果（对齐 Web `SubscriptionSearchSubmission`）。
+private struct NativeSubscribeSearchSubmission: Decodable, Sendable {
+  let queuedCount: Int?
+  let ongoingCount: Int?
+
+  enum CodingKeys: String, CodingKey {
+    case queuedCount = "queued_count"
+    case ongoingCount = "ongoing_count"
+  }
 }
 
 /// `GET /api/v1/subscribe/` 单条订阅投影。

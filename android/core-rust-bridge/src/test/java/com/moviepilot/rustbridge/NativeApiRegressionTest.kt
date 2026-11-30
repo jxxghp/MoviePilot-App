@@ -1179,6 +1179,47 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 触发单条订阅搜索须调用 `POST /api/v1/subscribe/search/{id}` 并区分新排程、进行中与业务失败提示。 */
+    @Test fun searchSubscriptionTriggersSingleSubscribeSearchAndReportsStatus() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "sub-search")
+            var mode = "scheduled"
+            api.route = { exchange ->
+                assertEquals("POST", exchange.requestMethod)
+                assertTrue(exchange.requestURI.path.endsWith("/subscribe/search/88"))
+                when (mode) {
+                    "scheduled" -> exchange.reply(
+                        200,
+                        """{"success":true,"message":"已安排搜索，很快开始","data":{"queued_count":1,"ongoing_count":0,"single":true}}""",
+                    )
+                    "running" -> exchange.reply(
+                        200,
+                        """{"success":true,"message":"这个订阅已经在搜索中，请稍候","data":{"queued_count":0,"ongoing_count":1,"single":true}}""",
+                    )
+                    else -> exchange.reply(
+                        200,
+                        """{"success":false,"message":"订阅不存在"}""",
+                    )
+                }
+            }
+
+            val (ok1, msg1) = repo.searchSubscription(88, "三体")
+            assertTrue(ok1)
+            assertEquals("三体 已安排搜索，很快开始", msg1)
+
+            mode = "running"
+            val (ok2, msg2) = repo.searchSubscription(88, "三体")
+            assertTrue(ok2)
+            assertEquals("三体 已经在搜索中，请稍候", msg2)
+
+            mode = "missing"
+            val (ok3, msg3) = repo.searchSubscription(88, "三体")
+            assertEquals(false, ok3)
+            assertEquals("订阅不存在", msg3)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
