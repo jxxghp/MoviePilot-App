@@ -1878,7 +1878,7 @@ private fun PluginCardItem(
     )
     val versionPillBg = (if (colors.isDark) Color.White else Color.Black).copy(alpha = if (colors.isDark) 0.08f else 0.05f)
     val versionPillBorder = (if (colors.isDark) Color.White else Color.Black).copy(alpha = if (colors.isDark) 0.14f else 0.10f)
-    val dockBg = if (colors.isDark) Color.Black.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.025f)
+    val dockBg = if (colors.isDark) Color.Black.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.025f)
 
     CinematicPanel(
         padding = 0.dp,

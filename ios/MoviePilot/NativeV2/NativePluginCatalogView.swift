@@ -331,7 +331,7 @@ private struct NativePluginCatalogCardRow: View {
           }
           .padding(.horizontal, 14)
           .frame(minHeight: 34)
-          .background(isDark ? Color.black.opacity(0.14) : Color.black.opacity(0.025))
+          .background(isDark ? Color.black.opacity(0.06) : Color.black.opacity(0.025))
         }
       }
       .contentShape(Rectangle())
@@ -342,11 +342,11 @@ private struct NativePluginCatalogCardRow: View {
     Group {
       if isDark {
         buttonContent
-          .background(cardShape.fill(Color(red: 0.115, green: 0.125, blue: 0.160)))
+          .background(cardShape.fill(Color.white.opacity(0.11)))
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.10 : 0.18),
+              accent.opacity(isInactive ? 0.14 : 0.24),
               lineWidth: 0.75
             )
             .allowsHitTesting(false)

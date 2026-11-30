@@ -301,13 +301,13 @@ fun Modifier.pluginCardBannerBackground(
 ): Modifier = drawBehind {
     if (size.width <= 0f || size.height <= 0f) return@drawBehind
     if (isDark) {
-        // 深色采用纯粹平面渐变染色，去除顶部白色高光与纵向压暗立体阴影
+        // 深色采用通透明亮的纯平面渐变染色，去除顶部白色高光与纵向压暗立体阴影
         drawRect(
             brush = Brush.linearGradient(
                 colorStops = arrayOf(
-                    0.0f to accent.copy(alpha = if (isInactive) 0.09f else 0.22f),
-                    0.58f to accent.copy(alpha = if (isInactive) 0.04f else 0.10f),
-                    1.0f to accent.copy(alpha = if (isInactive) 0.01f else 0.03f),
+                    0.0f to accent.copy(alpha = if (isInactive) 0.16f else 0.36f),
+                    0.58f to accent.copy(alpha = if (isInactive) 0.08f else 0.18f),
+                    1.0f to accent.copy(alpha = if (isInactive) 0.03f else 0.07f),
                 ),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height),

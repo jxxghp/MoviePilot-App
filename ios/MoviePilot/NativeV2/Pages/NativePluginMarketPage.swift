@@ -1593,24 +1593,22 @@ private struct NativePluginCardSurface: View {
       }
       .padding(.horizontal, 14)
       .frame(minHeight: 38)
-      .background(isDark ? Color.black.opacity(0.14) : Color.black.opacity(0.025))
+      .background(isDark ? Color.black.opacity(0.06) : Color.black.opacity(0.025))
     }
 
     return Group {
       if isDark {
-        // 深色采用纯平面哑光表面 + 单色极细描边，去除斜向高光边框与投影立体感
+        // 深色采用通透纯平面基底 + 单色细边，保留主色氛围且彻底去除高光斜边与投影立体感
         cardInner
           .background(
             cardShape.fill(
-              appearance.pureBlackDark
-                ? Color(red: 0.085, green: 0.092, blue: 0.115)
-                : Color(red: 0.115, green: 0.125, blue: 0.160)
+              Color.white.opacity(appearance.pureBlackDark ? 0.08 : 0.11)
             )
           )
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.10 : 0.18),
+              accent.opacity(isInactive ? 0.14 : 0.24),
               lineWidth: 0.75
             )
             .allowsHitTesting(false)

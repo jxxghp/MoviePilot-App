@@ -464,9 +464,9 @@ struct HarmonyPluginCard {
         .linearGradient({
           angle: 135,
           colors: [
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.04 : 0.10), 0.58],
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.01 : 0.03), 1.0]
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.16 : 0.36), 0.0],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.08 : 0.18), 0.58],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.07), 1.0]
           ]
         })
         .animation({ duration: 220, curve: Curve.EaseInOut })
@@ -579,7 +579,7 @@ struct HarmonyPluginCard {
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-      .backgroundColor(this.isDark ? '#24000000' : '#06000000')
+      .backgroundColor(this.isDark ? '#12000000' : '#06000000')
     }
     .width('100%')
     .borderRadius(18)
@@ -594,13 +594,13 @@ struct HarmonyPluginCard {
   build() {
     Column() {
       if (this.isDark) {
-        // 深色采用纯平面哑光表面，无阴影与动态高光立体边
+        // 深色采用通透纯平面基底，无阴影与动态高光立体边
         Column() {
           this.cardInnerBody()
         }
         .width('100%')
         .borderRadius(18)
-        .backgroundColor('#1D202A')
+        .backgroundColor('#1CFFFFFF')
       } else {
         CinematicPanel({ panelPadding: 0, cornerRadius: 18, interactive: this.isInstalledContext }) {
           this.cardInnerBody()

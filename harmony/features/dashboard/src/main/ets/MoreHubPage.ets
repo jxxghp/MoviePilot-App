@@ -1,241 +1,339 @@
 import {
-  MoviePilotRepository,
-  MpDownloadTask
-} from '@moviepilot/core_rust_bridge';
-import {
-  CinematicPanel,
   HarmonyAppearanceStore,
   HarmonyPageHeader,
-  HarmonyThemeColors,
-  MORE_TOOL_ITEMS,
-  MoreToolItem,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
 
+interface HarmonyToolDockItem {
+  id: string;
+  title: string;
+  symbolName: string;
+  tintHex: string;
+}
+
+const HARMONY_SYSTEM_TOOL_ITEMS: HarmonyToolDockItem[] = [
+  { id: 'diag_check', title: '系统检查', symbolName: 'sys.symbol.checkmark_shield', tintHex: '#34C759' },
+  { id: 'diag_schedulers', title: '定时服务', symbolName: 'sys.symbol.clock', tintHex: '#5B8DF9' },
+  { id: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text', tintHex: '#4DD0E1' },
+  { id: 'diag_words', title: '词表管理', symbolName: 'sys.symbol.bookmark', tintHex: '#9478FF' },
+  { id: 'diag_recognize', title: '识别规则', symbolName: 'sys.symbol.magnifyingglass', tintHex: '#5B8DF9' },
+  { id: 'diag_network', title: '网络测试', symbolName: 'sys.symbol.worldclock', tintHex: '#38B2AC' }
+];
+
 /**
- * 鸿蒙「更多」工作台一级主页面（按 3 大清晰业务域归类，右上角承载系统设置入口，站点管理归属设置页，追剧日历与订阅广场归属订阅页，媒体库入口归属发现页）：
- * 1. 资源与媒体流转（站点资源 / 下载管理 / 文件管理 / 整理历史）
- * 2. 插件与工作流（插件中心 / 工作流）
- * 3. 快捷工具与系统诊断（系统检查 / 定时服务 / 实时日志 / 词表管理 / 识别和规则 / 网络测试，点击直达单功能页）
+ * 鸿蒙「更多」工作台一级主页面（方案 B：非对称 Bento 拼图 + 品牌紫扩展双卡 + 3×2 极简图标坞）。
+ * 与「我的」仪表盘职责解耦，首帧无阻塞直出，专注高频工作台入口与清透扁平质感。
  */
 @Component
 export struct HarmonyMoreHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_BREAKPOINT) breakpoint: string = 'sm';
-  @State private activeDownloads: number = 0;
-  @State private installedPlugins: number = 0;
-  @State private workflowsCount: number = 0;
-  @State private loadingSummary: boolean = true;
   onSelectRoute: (routeId: string) => void = () => {};
 
-  aboutToAppear(): void {
-    this.loadSummary();
-  }
-
-  private async loadSummary(): Promise<void> {
-    this.loadingSummary = true;
-    const repo = MoviePilotRepository.shared();
-    try {
-      const res = await Promise.all([
-        repo.fetchDownloads(),
-        repo.fetchPlugins('installed'),
-        repo.fetchWorkflows()
-      ]);
-      const tasks: MpDownloadTask[] = res[0];
-      this.activeDownloads = tasks.length;
-      this.installedPlugins = res[1].length;
-      this.workflowsCount = res[2].length;
-    } catch {
-      // keep existing state
+  private baseCardBg(): string {
+    if (this.isDark) {
+      return this.pureBlack ? '#12FFFFFF' : '#18FFFFFF';
     }
-    this.loadingSummary = false;
+    return '#C8FFFFFF';
   }
 
-  private liveSubtitle(item: MoreToolItem): string {
-    if (this.loadingSummary) { return item.subtitle; }
-    if (item.id === 'downloads') { return `${this.activeDownloads} 个任务`; }
-    if (item.id === 'plugins' && this.installedPlugins > 0) { return `已装 ${this.installedPlugins} 款`; }
-    if (item.id === 'workflows' && this.workflowsCount > 0) { return `${this.workflowsCount} 个自动化编排`; }
-    return item.subtitle;
+  private neutralBorderColor(): string {
+    return this.isDark ? '#1CFFFFFF' : '#10000000';
   }
 
-  private gridTemplate(): string {
-    if (this.breakpoint === 'lg') { return '1fr 1fr 1fr 1fr'; }
-    if (this.breakpoint === 'md') { return '1fr 1fr 1fr'; }
-    return '1fr 1fr';
+  private dockColumnsTemplate(): string {
+    return this.breakpoint === 'lg' ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
   }
 
-  private isOddTwoColumnTail(items: MoreToolItem[]): boolean {
-    return this.breakpoint !== 'md' && this.breakpoint !== 'lg' && items.length > 1 && items.length % 2 === 1;
-  }
-
-  private gridMainItems(items: MoreToolItem[]): MoreToolItem[] {
-    return this.isOddTwoColumnTail(items) ? items.slice(0, items.length - 1) : items;
-  }
-
+  /** 左侧双高 Bento 主卡：下载管理 */
   @Builder
-  toolGridSection(title: string, items: MoreToolItem[]) {
-    Column({ space: 10 }) {
-      Text(title)
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(mpSecondaryText(this.isDark))
-        .width('100%')
+  private downloadsHeroBentoCard() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      SymbolGlyph($r('sys.symbol.arrow_down_circle'))
+        .fontSize(58)
+        .fontColor([HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '24' : '1C')])
+        .margin({ right: 8, bottom: 6 })
 
-      Grid() {
-        ForEach(this.gridMainItems(items), (item: MoreToolItem) => {
-          GridItem() {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
-                Column({ space: 10 }) {
-                  Stack() {
-                    SymbolGlyph($r(item.symbolName))
-                      .fontSize(20)
-                      .fontColor([item.tintHex])
-                  }
-                  .width(40)
-                  .height(40)
-                  .borderRadius(20)
-                  .backgroundColor(HarmonyAppearanceStore.withAlpha(item.tintHex, this.isDark ? '24' : '16'))
-
-                  Column({ space: 3 }) {
-                    Text(item.title)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .maxLines(1)
-                    Text(this.liveSubtitle(item))
-                      .fontSize(11.5)
-                      .fontColor(mpSecondaryText(this.isDark))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .width('100%')
-                }
-                .alignItems(HorizontalAlign.Start)
-              }
-            }
-            .width('100%')
-            .accessibilityText(`${item.title}，${this.liveSubtitle(item)}`)
-            .onClick(() => this.onSelectRoute(item.id))
-          }
-        }, (item: MoreToolItem) => item.id)
-      }
-      .columnsTemplate(this.gridTemplate())
-      .columnsGap(12)
-      .rowsGap(12)
-      .width('100%')
-
-      // 窄屏双列出现奇数尾项时以全宽横卡自然承托，避免右侧半行空洞。
-      if (this.isOddTwoColumnTail(items)) {
-        this.fullWidthTailTile(items[items.length - 1])
-      }
-    }
-    .width('100%')
-  }
-
-  @Builder
-  fullWidthTailTile(item: MoreToolItem) {
-    Column() {
-      CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
-        Row({ space: 12 }) {
-          Stack() {
-            SymbolGlyph($r(item.symbolName))
-              .fontSize(20)
-              .fontColor([item.tintHex])
-          }
-          .width(40)
-          .height(40)
-          .borderRadius(20)
-          .backgroundColor(HarmonyAppearanceStore.withAlpha(item.tintHex, this.isDark ? '24' : '16'))
-
-          Column({ space: 2 }) {
-            Text(item.title)
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(mpPrimaryText(this.isDark))
-              .maxLines(1)
-            Text(this.liveSubtitle(item))
-              .fontSize(11.5)
-              .fontColor(mpSecondaryText(this.isDark))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(14)
-            .fontColor([mpSecondaryText(this.isDark)])
+      Column() {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.arrow_down_circle'))
+            .fontSize(22)
+            .fontColor([this.isDark ? '#0B1E26' : '#38B2AC'])
         }
+        .width(42)
+        .height(42)
+        .borderRadius(21)
+        .backgroundColor(this.isDark ? '#E04DD0E1' : '#2638B2AC')
+
+        Blank()
+
+        Column({ space: 3 }) {
+          Text('下载管理')
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .maxLines(1)
+          Text('下载队列')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isDark ? '#E04DD0E1' : '#289E98')
+            .maxLines(1)
+        }
+        .alignItems(HorizontalAlign.Start)
         .width('100%')
       }
+      .width('100%')
+      .height('100%')
+      .padding(16)
+      .alignItems(HorizontalAlign.Start)
+    }
+    .layoutWeight(1)
+    .height(148)
+    .borderRadius(22)
+    .clip(true)
+    .backgroundColor(this.baseCardBg())
+    .linearGradient({
+      angle: 135,
+      colors: [
+        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '3C' : '22'), 0.0],
+        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '0F' : '08'), 1.0]
+      ]
+    })
+    .border({
+      width: 0.75,
+      color: HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '44' : '36'),
+      radius: 22
+    })
+    .hoverEffect(HoverEffect.Highlight)
+    .accessibilityText('下载管理，下载队列')
+    .onClick(() => this.onSelectRoute('downloads'))
+  }
+
+  /** 右侧双叠紧凑横卡（站点资源 / 文件管理） */
+  @Builder
+  private compactHorizontalBentoCard(routeId: string, title: string, symbolName: string, tintHex: string) {
+    Row({ space: 10 }) {
+      SymbolGlyph($r(symbolName))
+        .fontSize(21)
+        .fontColor([tintHex])
+      Text(title)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(mpPrimaryText(this.isDark))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([this.isDark ? '#80FFFFFF' : '#73000000'])
     }
     .width('100%')
-    .accessibilityText(`${item.title}，${this.liveSubtitle(item)}`)
-    .onClick(() => this.onSelectRoute(item.id))
+    .height(68)
+    .padding({ left: 14, right: 12 })
+    .borderRadius(20)
+    .backgroundColor(this.baseCardBg())
+    .border({ width: 0.75, color: this.neutralBorderColor(), radius: 20 })
+    .hoverEffect(HoverEffect.Highlight)
+    .accessibilityText(title)
+    .onClick(() => this.onSelectRoute(routeId))
+  }
+
+  /** 全宽整理历史横条 */
+  @Builder
+  private historyStripBentoCard() {
+    Row({ space: 12 }) {
+      SymbolGlyph($r('sys.symbol.clock'))
+        .fontSize(20)
+        .fontColor(['#4DD0E1'])
+      Text('整理历史')
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(mpPrimaryText(this.isDark))
+        .maxLines(1)
+        .layoutWeight(1)
+      Text('入库与重整理')
+        .fontSize(12)
+        .fontColor(mpSecondaryText(this.isDark))
+        .maxLines(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([this.isDark ? '#80FFFFFF' : '#73000000'])
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: 16, right: 14 })
+    .borderRadius(20)
+    .clip(true)
+    .backgroundColor(this.baseCardBg())
+    .linearGradient({
+      angle: 135,
+      colors: [
+        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '16' : '0E'), 0.0],
+        [HarmonyAppearanceStore.withAlpha('#4DD0E1', '00'), 1.0]
+      ]
+    })
+    .border({ width: 0.75, color: this.neutralBorderColor(), radius: 20 })
+    .hoverEffect(HoverEffect.Highlight)
+    .accessibilityText('整理历史，入库与重整理')
+    .onClick(() => this.onSelectRoute('history'))
+  }
+
+  /** 中段品牌紫扩展双卡（插件中心 / 工作流） */
+  @Builder
+  private featureAccentBentoCard(routeId: string, title: string, subtitle: string, symbolName: string, tintHex: string) {
+    Row({ space: 11 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r(symbolName))
+          .fontSize(18)
+          .fontColor([this.isDark ? '#F0FFFFFF' : tintHex])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(11)
+      .backgroundColor(HarmonyAppearanceStore.withAlpha(tintHex, this.isDark ? '4D' : '24'))
+      .border({
+        width: 0.6,
+        color: HarmonyAppearanceStore.withAlpha(tintHex, this.isDark ? '6B' : '38'),
+        radius: 11
+      })
+
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(mpPrimaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(subtitle)
+          .fontSize(11.5)
+          .fontColor(mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .layoutWeight(1)
+    .height(72)
+    .padding({ left: 13, right: 12 })
+    .borderRadius(20)
+    .clip(true)
+    .backgroundColor(this.baseCardBg())
+    .linearGradient({
+      angle: 135,
+      colors: [
+        [HarmonyAppearanceStore.withAlpha(tintHex, this.isDark ? '38' : '1A'), 0.0],
+        [HarmonyAppearanceStore.withAlpha(tintHex, this.isDark ? '0E' : '06'), 1.0]
+      ]
+    })
+    .border({
+      width: 0.75,
+      color: HarmonyAppearanceStore.withAlpha(tintHex, this.isDark ? '47' : '33'),
+      radius: 20
+    })
+    .hoverEffect(HoverEffect.Highlight)
+    .accessibilityText(`${title}，${subtitle}`)
+    .onClick(() => this.onSelectRoute(routeId))
   }
 
   build() {
     Column() {
       HarmonyPageHeader({
         title: '更多',
-        subtitle: '资源、下载与自动化中心',
         primarySymbol: 'sys.symbol.gearshape',
         primaryAccessibility: '系统设置',
         onPrimaryClick: () => this.onSelectRoute('settings')
       })
 
       Scroll() {
-        Column({ space: 18 }) {
-          // 1. 资源与媒体流转
-          this.toolGridSection('资源与媒体流转', MORE_TOOL_ITEMS.filter((i: MoreToolItem) => i.group === 0))
-          // 2. 插件与工作流
-          this.toolGridSection('插件与工作流', MORE_TOOL_ITEMS.filter((i: MoreToolItem) => i.group === 1))
+        Column({ space: 14 }) {
+          // 1. 顶部非对称 Bento 拼图（下载管理双高主卡 + 站点资源/文件管理双叠 + 整理历史横条）
+          Column({ space: 12 }) {
+            Row({ space: 12 }) {
+              this.downloadsHeroBentoCard()
 
-          // 3. 快捷工具与系统诊断（6 项独立捷径直达）
+              Column({ space: 12 }) {
+                this.compactHorizontalBentoCard('resources', '站点资源', 'sys.symbol.magnifyingglass', '#5B8DF9')
+                this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+
+            this.historyStripBentoCard()
+          }
+          .width('100%')
+
+          // 2. 中段品牌紫扩展双卡（插件中心 + 工作流）
+          Row({ space: 12 }) {
+            this.featureAccentBentoCard('plugins', '插件中心', '已安装 · 市场', 'sys.symbol.puzzle', '#9478FF')
+            this.featureAccentBentoCard('workflows', '工作流', '节点自动化', 'sys.symbol.share', '#6E75F5')
+          }
+          .width('100%')
+
+          // 3. 底部 3×2 系统工具极简图标坞
           Column({ space: 10 }) {
-            Text('快捷工具与系统诊断')
-              .fontSize(14)
+            Text('系统工具')
+              .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpSecondaryText(this.isDark))
+              .padding({ left: 4 })
               .width('100%')
 
-            CinematicPanel({ panelPadding: 12, cornerRadius: 20 }) {
+            Column() {
               Grid() {
-                ForEach(MORE_TOOL_ITEMS.filter((i: MoreToolItem) => i.group === 2), (item: MoreToolItem) => {
+                ForEach(HARMONY_SYSTEM_TOOL_ITEMS, (item: HarmonyToolDockItem) => {
                   GridItem() {
-                    Row({ space: 8 }) {
-                      SymbolGlyph($r(item.symbolName))
-                        .fontSize(17)
-                        .fontColor([item.tintHex])
+                    Column({ space: 8 }) {
+                      Stack({ alignContent: Alignment.Center }) {
+                        SymbolGlyph($r(item.symbolName))
+                          .fontSize(20)
+                          .fontColor([item.tintHex])
+                      }
+                      .width(44)
+                      .height(44)
+                      .borderRadius(13)
+                      .backgroundColor(HarmonyAppearanceStore.withAlpha(item.tintHex, this.isDark ? '38' : '22'))
+                      .border({
+                        width: 0.75,
+                        color: HarmonyAppearanceStore.withAlpha(item.tintHex, this.isDark ? '5C' : '38'),
+                        radius: 13
+                      })
+
                       Text(item.title)
-                        .fontSize(13.5)
+                        .fontSize(12)
                         .fontWeight(FontWeight.Medium)
                         .fontColor(mpPrimaryText(this.isDark))
                         .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
                     }
                     .width('100%')
-                    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+                    .padding({ top: 4, bottom: 4 })
                     .borderRadius(14)
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                     .hoverEffect(HoverEffect.Highlight)
+                    .accessibilityText(item.title)
                     .onClick(() => this.onSelectRoute(item.id))
                   }
-                }, (item: MoreToolItem) => item.id)
+                }, (item: HarmonyToolDockItem) => item.id)
               }
-              .columnsTemplate(this.gridTemplate())
-              .columnsGap(10)
-              .rowsGap(10)
+              .columnsTemplate(this.dockColumnsTemplate())
+              .columnsGap(8)
+              .rowsGap(16)
               .width('100%')
             }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 18, bottom: 18 })
+            .borderRadius(22)
+            .backgroundColor(this.baseCardBg())
+            .border({ width: 0.75, color: this.neutralBorderColor(), radius: 22 })
           }
           .width('100%')
+          .padding({ top: 4 })
         }
-        .padding({ left: 16, right: 16, top: 6, bottom: 128 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 128 })
       }
       .scrollBar(BarState.Off)
       .layoutWeight(1)

@@ -1,15 +1,21 @@
 package com.moviepilot.feature.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,64 +23,65 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TravelExplore
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
-import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
-import com.moviepilot.designsystem.NativeWorkspaceSkeleton
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
-import com.moviepilot.rustbridge.WorkspaceSessionSnapshot
 import com.moviepilot.rustcore.PermissionsFfi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
+
+private data class BentoToolDockItem(
+    val title: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val onClick: () -> Unit,
+)
+
+private data class BentoFeatureItem(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val onClick: () -> Unit,
+)
 
 /**
- * Android Material Design 3「更多（工作台）」一级主 Tab：
- * 顶栏右上角统一承载「设置」入口，正文按「资源与媒体流转 / 插件与工作流 / 快捷工具与系统诊断」
- * 三大分组展示全部能力磁贴（站点管理归属设置页，追剧日历与订阅广场归属订阅页），支持下拉刷新、内存快照保活与基于 `PermissionsFfi` 的细粒度 RBAC 权限过滤。
+ * Android「更多（工作台）」一级主 Tab（方案 B：非对称 Bento 拼图 + 品牌紫扩展双卡 + 3×2 极简图标坞）。
+ * 与「我的」实时仪表盘解耦，首帧零网络阻塞直出，完整支持 RBAC 权限过滤与横竖屏/平板自适应。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceHubScreen(
     repository: MoviePilotRepository,
@@ -96,62 +103,58 @@ fun WorkspaceHubScreen(
 ) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val gridCols = AdaptiveDeviceLayout.effectiveContentWidthDp().let { w ->
-        when {
-            w >= 1040 -> 4
-            w >= 700 -> 3
-            else -> 2
-        }
-    }
+    val contentWidth = AdaptiveDeviceLayout.effectiveContentWidthDp()
+    val dockCols = if (contentWidth >= 820) 6 else 3
     val bottomOverlayInset = LocalBottomOverlayInset.current
-    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     val canDiscover = permissions?.discovery != false
     val canSearch = permissions?.search != false
     val canManage = permissions?.manage != false
     val isAdmin = permissions?.admin != false
-    val initialCache = remember { repository.cachedWorkspace }
 
-    var activeDownloads by remember { mutableIntStateOf(initialCache?.activeDownloads?.size ?: 0) }
-    var pluginsCount by remember { mutableIntStateOf(initialCache?.pluginsCount ?: 0) }
-    var workflowsCount by remember { mutableIntStateOf(initialCache?.workflows?.size ?: 0) }
-    var isInitialLoading by remember { mutableStateOf(initialCache == null) }
-    var isRefreshing by remember { mutableStateOf(false) }
-
-    suspend fun loadSummary() {
-        coroutineScope {
-            val dlDef = async { if (canManage) repository.fetchDownloads() else emptyList() }
-            val plugDef = async { if (isAdmin) repository.fetchPlugins(installedOnly = true) else emptyList() }
-            val wfDef = async { if (isAdmin) repository.fetchWorkflows() else emptyList() }
-            val loadedDls = dlDef.await()
-            val loadedPlugins = plugDef.await()
-            val loadedWorkflows = wfDef.await()
-
-            activeDownloads = loadedDls.size
-            pluginsCount = loadedPlugins.size
-            workflowsCount = loadedWorkflows.size
-            repository.cachedWorkspace = WorkspaceSessionSnapshot(
-                activeDownloads = loadedDls,
-                sites = initialCache?.sites ?: emptyList(),
-                pluginsCount = loadedPlugins.size,
-                workflows = loadedWorkflows,
-                libraries = initialCache?.libraries ?: emptyList(),
+    val featureItems = buildList {
+        if (isAdmin) {
+            add(
+                BentoFeatureItem(
+                    title = "插件中心",
+                    subtitle = "已安装 · 市场",
+                    icon = Icons.Rounded.Extension,
+                    tint = colors.brand,
+                    onClick = onOpenPlugins,
+                ),
             )
-            isInitialLoading = false
-            isRefreshing = false
+        }
+        if (canManage) {
+            add(
+                BentoFeatureItem(
+                    title = "工作流",
+                    subtitle = "节点自动化",
+                    icon = Icons.Rounded.Hub,
+                    tint = Color(0xFF6E75F5),
+                    onClick = onOpenWorkflows,
+                ),
+            )
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (repository.cachedWorkspace == null) {
-            loadSummary()
+    val toolItems = buildList {
+        if (isAdmin) {
+            add(BentoToolDockItem("系统检查", Icons.Rounded.Shield, colors.success) { onOpenDiagnosticTab("健康检查") })
+            add(BentoToolDockItem("定时服务", Icons.Rounded.Schedule, colors.info) { onOpenDiagnosticTab("定时服务") })
+            add(BentoToolDockItem("实时日志", Icons.Rounded.Terminal, colors.cyan) { onOpenDiagnosticTab("实时日志") })
+            add(BentoToolDockItem("词表管理", Icons.Rounded.Book, colors.brand) { onOpenDiagnosticTab("词表") })
+        }
+        if (canDiscover || isAdmin) {
+            add(BentoToolDockItem("识别规则", Icons.Rounded.Search, colors.info) { onOpenDiagnosticTab("名称识别") })
+        }
+        if (isAdmin) {
+            add(BentoToolDockItem("网络测试", Icons.Rounded.Language, colors.cyan) { onOpenDiagnosticTab("网络测试") })
         }
     }
 
     ExpressiveTintedScaffold(
         title = "更多",
-        subtitle = "资源、下载与自动化中心",
         actions = {
             ExpressiveHeaderActionButton(
                 icon = Icons.Outlined.Settings,
@@ -160,169 +163,132 @@ fun WorkspaceHubScreen(
             )
         },
     ) {
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = {
-                isRefreshing = true
-                scope.launch { loadSummary() }
-            },
+        LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = margin,
+                end = margin,
+                top = 12.dp,
+                bottom = bottomOverlayInset + 28.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (isInitialLoading) {
-                NativeWorkspaceSkeleton()
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = margin,
-                        end = margin,
-                        top = 16.dp,
-                        bottom = bottomOverlayInset + 28.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    // 分组 1：资源与媒体流转（冷静蓝青色系收束；窄屏双列若为奇数项则尾项全宽承托）
-                    val flowCards = buildList<@Composable (Modifier) -> Unit> {
-                        if (canSearch) {
-                            add { mod ->
-                                WorkspaceTileCard(
-                                    title = "站点资源",
-                                    subtitle = "多站搜索与精细筛选",
-                                    icon = Icons.Rounded.TravelExplore,
-                                    accentTint = colors.info,
-                                    onClick = onOpenResources,
-                                    modifier = mod,
-                                )
-                            }
-                        }
-                        if (canManage) {
-                            add { mod ->
-                                WorkspaceTileCard(
-                                    title = "下载管理",
-                                    subtitle = if (activeDownloads > 0) "$activeDownloads 个任务" else "队列与限速控制",
-                                    icon = Icons.Rounded.DownloadForOffline,
-                                    accentTint = colors.cyan,
-                                    onClick = onOpenDownloads,
-                                    modifier = mod,
-                                )
-                            }
-                            add { mod ->
-                                WorkspaceTileCard(
-                                    title = "文件管理",
-                                    subtitle = "多存储浏览与播放",
-                                    icon = Icons.Rounded.Folder,
-                                    accentTint = colors.info,
-                                    onClick = onOpenFiles,
-                                    modifier = mod,
-                                )
-                            }
-                            add { mod ->
-                                WorkspaceTileCard(
-                                    title = "整理历史",
-                                    subtitle = "识别入库与记录队列",
-                                    icon = Icons.Rounded.History,
-                                    accentTint = colors.cyan,
-                                    onClick = onOpenHistory,
-                                    modifier = mod,
-                                )
-                            }
-                        }
-                    }
-                    if (flowCards.isNotEmpty()) {
-                        item(key = "ws_media_flow") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "资源与媒体流转",
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                                flowCards.chunked(gridCols).forEach { rowItems ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        rowItems.forEach { card -> card(Modifier.weight(1f)) }
-                                        if (!(gridCols == 2 && rowItems.size == 1 && flowCards.size > 1)) {
-                                            repeat(gridCols - rowItems.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 分组 2：插件与工作流（面向管理员开放，单插件中心入口默认展示已安装并可切换插件商店）
-                    if (isAdmin) {
-                        val automationCards = listOf<@Composable (Modifier) -> Unit>(
-                            { mod ->
-                                WorkspaceTileCard(
-                                    title = "插件中心",
-                                    subtitle = if (pluginsCount > 0) "已装 $pluginsCount 款" else "插件市场与管理",
-                                    icon = Icons.Rounded.Extension,
-                                    accentTint = colors.cyan,
-                                    onClick = onOpenPlugins,
-                                    modifier = mod,
-                                )
-                            },
-                            { mod ->
-                                WorkspaceTileCard(
-                                    title = "工作流",
-                                    subtitle = if (workflowsCount > 0) "$workflowsCount 个编排画布" else "自动化流程编排",
-                                    icon = Icons.Rounded.Hub,
-                                    accentTint = colors.accent,
-                                    onClick = onOpenWorkflows,
-                                    modifier = mod,
-                                )
-                            },
-                        )
-                        item(key = "ws_plugins_workflows") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "插件与工作流",
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(start = 4.dp),
-                                )
-                                automationCards.chunked(gridCols).forEach { rowItems ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        rowItems.forEach { card -> card(Modifier.weight(1f)) }
-                                        repeat(gridCols - rowItems.size) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 分组 3：快捷工具与系统诊断（管理员专属，自适应 2~4 列网格，保留全部 6 项工具）
-                    if (isAdmin) {
-                        item(key = "ws_system_diagnostics") {
-                            val diagItems: List<@Composable (Modifier) -> Unit> = listOf(
-                                { mod -> DiagnosticQuickPill("系统检查", Icons.Rounded.Shield, colors.success, mod) { onOpenDiagnosticTab("健康检查") } },
-                                { mod -> DiagnosticQuickPill("定时服务", Icons.Rounded.Schedule, colors.pink, mod) { onOpenDiagnosticTab("定时服务") } },
-                                { mod -> DiagnosticQuickPill("实时日志", Icons.Rounded.Terminal, colors.info, mod) { onOpenDiagnosticTab("实时日志") } },
-                                { mod -> DiagnosticQuickPill("词表管理", Icons.Rounded.Book, colors.cyan, mod) { onOpenDiagnosticTab("词表") } },
-                                { mod -> DiagnosticQuickPill("名称识别", Icons.Rounded.Search, colors.brand, mod) { onOpenDiagnosticTab("名称识别") } },
-                                { mod -> DiagnosticQuickPill("网络测试", Icons.Rounded.Language, colors.warning, mod) { onOpenDiagnosticTab("网络测试") } },
+            // 1. 顶部非对称 Bento 拼图（下载主卡 + 站点资源/文件管理双叠 + 整理历史横条）
+            if (canManage) {
+                item(key = "bento_media_hero") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            DownloadsHeroBentoCard(
+                                onClick = onOpenDownloads,
+                                modifier = Modifier.weight(1f).height(148.dp),
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "快捷工具与系统诊断",
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(start = 4.dp),
+                            if (canSearch) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CompactHorizontalBentoCard(
+                                        title = "站点资源",
+                                        icon = Icons.Rounded.TravelExplore,
+                                        tint = colors.info,
+                                        onClick = onOpenResources,
+                                        modifier = Modifier.fillMaxWidth().height(68.dp),
+                                    )
+                                    CompactHorizontalBentoCard(
+                                        title = "文件管理",
+                                        icon = Icons.Rounded.Folder,
+                                        tint = Color(0xFF5CB8FA),
+                                        onClick = onOpenFiles,
+                                        modifier = Modifier.fillMaxWidth().height(68.dp),
+                                    )
+                                }
+                            } else {
+                                CompactHorizontalBentoCard(
+                                    title = "文件管理",
+                                    icon = Icons.Rounded.Folder,
+                                    tint = Color(0xFF5CB8FA),
+                                    onClick = onOpenFiles,
+                                    modifier = Modifier.weight(1f).height(148.dp),
                                 )
-                                CinematicPanel(padding = 12.dp, showsShadow = false) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        diagItems.chunked(gridCols).forEach { rowItems ->
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                rowItems.forEach { pill -> pill(Modifier.weight(1f)) }
-                                                repeat(gridCols - rowItems.size) {
-                                                    Spacer(Modifier.weight(1f))
-                                                }
-                                            }
+                            }
+                        }
+
+                        HistoryStripBentoCard(
+                            onClick = onOpenHistory,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else if (canSearch) {
+                item(key = "bento_resources_only") {
+                    CompactHorizontalBentoCard(
+                        title = "站点资源",
+                        icon = Icons.Rounded.TravelExplore,
+                        tint = colors.info,
+                        onClick = onOpenResources,
+                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                    )
+                }
+            }
+
+            // 2. 中段品牌紫扩展双卡（插件中心 + 工作流）
+            if (featureItems.isNotEmpty()) {
+                item(key = "bento_feature_duo") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        featureItems.forEach { item ->
+                            FeatureAccentBentoCard(
+                                item = item,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. 底部 3×2 系统工具极简图标坞
+            if (toolItems.isNotEmpty()) {
+                item(key = "bento_system_tools") {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "系统工具",
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                        BentoFlatContainer(
+                            cornerRadius = 22.dp,
+                            borderColor = if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                toolItems.chunked(dockCols).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        rowItems.forEach { tool ->
+                                            ToolDockTile(
+                                                item = tool,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        repeat(dockCols - rowItems.size) {
+                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -336,49 +302,276 @@ fun WorkspaceHubScreen(
 }
 
 @Composable
-private fun WorkspaceTileCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accentTint: Color,
+private fun BentoFlatContainer(
+    cornerRadius: Dp,
+    borderColor: Color,
+    tint: Color? = null,
+    tintStrength: Float = 0f,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val shape = RoundedCornerShape(cornerRadius)
+    val baseFill = if (colors.isDark) {
+        Color.White.copy(alpha = 0.09f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
+    }
+    val clickModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+
+    Surface(
+        shape = shape,
+        color = baseFill,
+        border = BorderStroke(0.75.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (tint != null && tintStrength > 0f) {
+                        Modifier.background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    tint.copy(alpha = tintStrength),
+                                    tint.copy(alpha = tintStrength * 0.24f),
+                                ),
+                            ),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(clickModifier),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DownloadsHeroBentoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
-    Surface(
+    val cyan = colors.cyan
+    BentoFlatContainer(
+        cornerRadius = 22.dp,
+        borderColor = cyan.copy(alpha = if (colors.isDark) 0.28f else 0.22f),
+        tint = cyan,
+        tintStrength = if (colors.isDark) 0.24f else 0.13f,
         onClick = onClick,
-        shape = RoundedCornerShape(colors.cardRadiusDp.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 0.dp,
-        modifier = modifier.heightIn(min = 92.dp),
+        modifier = modifier,
     ) {
+        Icon(
+            imageVector = Icons.Rounded.Download,
+            contentDescription = null,
+            tint = cyan.copy(alpha = if (colors.isDark) 0.16f else 0.12f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = (-6).dp, y = (-4).dp)
+                .size(58.dp),
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
-                    .background(accentTint.copy(alpha = if (colors.isDark) 0.22f else 0.14f)),
+                    .background(cyan.copy(alpha = if (colors.isDark) 0.88f else 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = title, tint = accentTint, modifier = Modifier.size(21.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "下载管理",
+                    tint = if (colors.isDark) Color(0xFF0C1E26) else cyan,
+                    modifier = Modifier.size(22.dp),
+                )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = title,
+                    text = "下载管理",
                     color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = subtitle,
+                    text = "下载队列",
+                    color = cyan.copy(alpha = if (colors.isDark) 0.88f else 0.92f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactHorizontalBentoCard(
+    title: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    BentoFlatContainer(
+        cornerRadius = 20.dp,
+        borderColor = if (colors.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.06f),
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.textSecondary.copy(alpha = 0.55f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryStripBentoCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    val teal = colors.cyan
+    BentoFlatContainer(
+        cornerRadius = 20.dp,
+        borderColor = if (colors.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.06f),
+        tint = teal,
+        tintStrength = if (colors.isDark) 0.08f else 0.05f,
+        onClick = onClick,
+        modifier = modifier.height(56.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.History,
+                contentDescription = "整理历史",
+                tint = teal,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = "整理历史",
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "入库与重整理",
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.textSecondary.copy(alpha = 0.55f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeatureAccentBentoCard(
+    item: BentoFeatureItem,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    BentoFlatContainer(
+        cornerRadius = 20.dp,
+        borderColor = item.tint.copy(alpha = if (colors.isDark) 0.28f else 0.20f),
+        tint = item.tint,
+        tintStrength = if (colors.isDark) 0.22f else 0.10f,
+        onClick = item.onClick,
+        modifier = modifier.heightIn(min = 72.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(item.tint.copy(alpha = if (colors.isDark) 0.30f else 0.14f))
+                    .border(
+                        width = 0.6.dp,
+                        color = item.tint.copy(alpha = if (colors.isDark) 0.42f else 0.22f),
+                        shape = RoundedCornerShape(11.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.title,
+                    tint = if (colors.isDark) Color.White.copy(alpha = 0.94f) else item.tint,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.subtitle,
                     color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -388,29 +581,46 @@ private fun WorkspaceTileCard(
 }
 
 @Composable
-private fun DiagnosticQuickPill(
-    title: String,
-    icon: ImageVector,
-    tint: Color,
+private fun ToolDockTile(
+    item: BentoToolDockItem,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.heightIn(min = 48.dp),
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = item.onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .size(44.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(item.tint.copy(alpha = if (colors.isDark) 0.22f else 0.13f))
+                .border(
+                    width = 0.75.dp,
+                    color = item.tint.copy(alpha = if (colors.isDark) 0.36f else 0.22f),
+                    shape = RoundedCornerShape(13.dp),
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(18.dp))
-            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1)
+            Icon(
+                imageVector = item.icon,
+                contentDescription = item.title,
+                tint = item.tint,
+                modifier = Modifier.size(20.dp),
+            )
         }
+        Text(
+            text = item.title,
+            color = colors.textPrimary.copy(alpha = 0.92f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

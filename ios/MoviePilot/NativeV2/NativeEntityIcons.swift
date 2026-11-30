@@ -478,12 +478,12 @@ struct NativePluginBannerBackground: View {
 
   var body: some View {
     if colorScheme == .dark {
-      // 纯平面哑光渐变：去除顶部白色镜面高光与纵向柱面阴影，保持扁平轻盈层次
+      // 纯平面主色渐染：零顶部白色镜面高光与零纵向压暗立体阴影，保持明亮通透的扁平层次
       LinearGradient(
         stops: [
-          .init(color: accent.opacity(isInactive ? 0.09 : 0.22), location: 0.0),
-          .init(color: accent.opacity(isInactive ? 0.04 : 0.10), location: 0.58),
-          .init(color: accent.opacity(isInactive ? 0.01 : 0.03), location: 1.0),
+          .init(color: accent.opacity(isInactive ? 0.16 : 0.36), location: 0.0),
+          .init(color: accent.opacity(isInactive ? 0.08 : 0.18), location: 0.58),
+          .init(color: accent.opacity(isInactive ? 0.03 : 0.07), location: 1.0),
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
