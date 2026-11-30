@@ -1362,9 +1362,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 仅在横屏时外露的顶部快捷按钮容器（竖屏统一折叠进右上角更多菜单）。
   private var videoLandscapeOnlyTopControls: [UIView] = []
   private weak var videoAirPlayPicker: AVRoutePickerView?
-  /// 右侧轻量抽屉容器（字幕 / 音轨 / 选集等小巧选择面板）。
-  private var videoSideDrawerBackdrop: UIView?
-  private var videoSideDrawerPanel: UIVisualEffectView?
   /// 首帧尚未就绪或正在切核时只展示返回、标题与加载动画。
   private var videoReadyForControls = false
   private var videoControlsLeadingConstraint: NSLayoutConstraint?
@@ -2037,6 +2034,140 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     view.addGestureRecognizer(singleTap)
   }
 
+  /// 底部选集按钮的原生 iOS 实时弹出菜单。
+  private func makeVideoQueueMenu() -> UIMenu {
+    let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
+      guard let self else {
+        completion([])
+        return
+      }
+      let items: [UIMenuElement] = self.queue.prefix(50).enumerated().map { index, item in
+        let title: String
+        if let sub = item.subtitle, !sub.isEmpty {
+          title = "\(sub) · \(item.title)"
+        } else {
+          title = "\(index + 1). \(item.title)"
+        }
+        return UIAction(
+          title: title,
+          state: index == self.queueIndex ? .on : .off
+        ) { [weak self] _ in
+          self?.switchTrack(at: index)
+        }
+      }
+      completion(items)
+    }
+    return UIMenu(title: L10n.text("选集"), children: [dynamicElement])
+  }
+
+  /// 底部字幕按钮的原生 iOS 实时弹出菜单（内嵌与外挂轨道实时同步选中态与加载状态）。
+  private func makeVideoSubtitleMenu() -> UIMenu {
+    let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
+      guard let self else {
+        completion([])
+        return
+      }
+      let textTracks = self.engine?.subtitleTracks ?? []
+      if self.manifest.subtitles.isEmpty && textTracks.isEmpty {
+        completion([
+          UIAction(
+            title: L10n.text("无可用字幕"),
+            attributes: .disabled
+          ) { _ in }
+        ])
+        return
+      }
+      let anySelected =
+        textTracks.contains(where: \.isSelected) || self.activeExternalSubtitleID != nil
+      var items: [UIMenuElement] = [
+        UIAction(
+          title: L10n.text("关闭字幕"),
+          state: anySelected ? .off : .on
+        ) { [weak self] _ in
+          guard let self else { return }
+          self.cancelPendingExternalSubtitleLoad()
+          self.activeExternalSubtitleID = nil
+          self.engine?.deselectAllSubtitles()
+          self.videoMoreButton.menu = self.makePlaybackMenu()
+          self.reportPlaybackEvent(.trackChange)
+          self.showControls()
+        }
+      ]
+      for track in textTracks {
+        let name = track.label.isEmpty ? L10n.text("字幕") : track.label
+        let selected = track.isSelected && self.activeExternalSubtitleID == nil
+        items.append(
+          UIAction(
+            title: L10n.format("内嵌 · %@", name),
+            state: selected ? .on : .off
+          ) { [weak self] _ in
+            guard let self else { return }
+            self.cancelPendingExternalSubtitleLoad()
+            self.activeExternalSubtitleID = nil
+            self.engine?.selectSubtitleTrack(id: track.id)
+            self.videoMoreButton.menu = self.makePlaybackMenu()
+            self.reportPlaybackEvent(.trackChange)
+            self.showControls()
+          })
+      }
+      for subtitle in self.manifest.subtitles {
+        let selected = self.activeExternalSubtitleID == subtitle.subtitleId
+        let isLoading = self.loadingExternalSubtitleID == subtitle.subtitleId
+        let isFailed = !isLoading && self.failedExternalSubtitleIDs.contains(subtitle.subtitleId)
+        let statusHint: String? =
+          isLoading
+          ? L10n.text("正在加载外挂字幕…")
+          : (isFailed ? L10n.text("加载失败，点击重试") : nil)
+        items.append(
+          UIAction(
+            title: "\(subtitle.language ?? L10n.text("外挂")) · \(subtitle.title)",
+            subtitle: statusHint,
+            state: selected ? .on : .off
+          ) { [weak self] _ in
+            self?.loadSubtitle(subtitle, isAutoSelection: false)
+          })
+      }
+      completion(items)
+    }
+    return UIMenu(title: L10n.text("字幕"), children: [dynamicElement])
+  }
+
+  /// 底部音轨按钮的原生 iOS 实时弹出菜单。
+  private func makeVideoAudioMenu() -> UIMenu {
+    let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
+      guard let self else {
+        completion([])
+        return
+      }
+      let audioTracks = self.engine?.audioTracks ?? []
+      if audioTracks.isEmpty {
+        completion([
+          UIAction(
+            title: L10n.text("默认音轨"),
+            subtitle: L10n.text("当前视频仅包含一条音轨"),
+            attributes: .disabled,
+            state: .on
+          ) { _ in }
+        ])
+        return
+      }
+      let items: [UIMenuElement] = audioTracks.map { track in
+        let name = track.label.isEmpty ? L10n.text("音轨") : track.label
+        return UIAction(
+          title: name,
+          state: track.isSelected ? .on : .off
+        ) { [weak self] _ in
+          self?.engine?.selectAudioTrack(id: track.id)
+          self?.videoMoreButton.menu = self?.makePlaybackMenu()
+          self?.reportPlaybackEvent(.trackChange)
+          self?.showControls()
+        }
+      }
+      completion(items)
+    }
+    return UIMenu(title: L10n.text("音轨"), children: [dynamicElement])
+  }
+
   /// 将章节、音轨、弹幕和内核等次要功能折叠至右上角实时菜单。
   private func makePlaybackMenu() -> UIMenu {
     let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
@@ -2633,21 +2764,21 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       weight: .light)
     episodeListButton.accessibilityIdentifier = "video-playback-episodes"
     episodeListButton.isHidden = queue.count <= 1
-    episodeListButton.addAction(
-      UIAction { [weak self] _ in self?.showQueueMenu() }, for: .touchUpInside)
+    episodeListButton.showsMenuAsPrimaryAction = true
+    episodeListButton.menu = makeVideoQueueMenu()
     let subtitles = UIButton(type: .system)
     configureVideoIconDockButton(
       subtitles, symbol: "captions.bubble", accessibility: L10n.text("字幕"), pointSize: 16,
       weight: .light)
     subtitles.accessibilityIdentifier = "video-playback-subtitles"
-    subtitles.addAction(
-      UIAction { [weak self] _ in self?.showSubtitleMenu() }, for: .touchUpInside)
+    subtitles.showsMenuAsPrimaryAction = true
+    subtitles.menu = makeVideoSubtitleMenu()
     configureVideoIconDockButton(
       audioTrackButton, symbol: "waveform", accessibility: L10n.text("音轨"), pointSize: 16,
       weight: .light)
     audioTrackButton.accessibilityIdentifier = "video-playback-audio"
-    audioTrackButton.addAction(
-      UIAction { [weak self] _ in self?.showAudioMenu() }, for: .touchUpInside)
+    audioTrackButton.showsMenuAsPrimaryAction = true
+    audioTrackButton.menu = makeVideoAudioMenu()
     configureVideoIconDockButton(
       orientationButton, symbol: "rectangle.portrait.rotate",
       accessibility: L10n.text("切换横竖屏"), pointSize: 16, weight: .light)
@@ -2703,7 +2834,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let isLandscape = view.bounds.width > view.bounds.height
     if videoTopBarIsLandscape != isLandscape {
       videoTopBarIsLandscape = isLandscape
-      dismissVideoSideDrawer(animated: false)
       for control in videoLandscapeOnlyTopControls {
         control.isHidden = !isLandscape
       }
@@ -5106,7 +5236,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     hideLockedButtonTask?.cancel()
     hideLockedButtonTask = nil
     if locked {
-      dismissVideoSideDrawer(animated: false)
       controlsVisible = false
       lockTopButton.isHidden = false
       UIView.animate(withDuration: 0.22) {
@@ -5326,29 +5455,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 展示当前剧集选集列表或专辑播放队列，支持直接点选切集/切歌。
+  /// 展示当前专辑播放队列，支持直接点选切歌。
   private func showQueueMenu() {
     guard queue.count > 1 else { return }
-    if !isAudioPlayback {
-      let options: [VideoDrawerOption] = queue.prefix(50).enumerated().map { index, item in
-        let title: String
-        if let sub = item.subtitle, !sub.isEmpty {
-          title = "\(sub) · \(item.title)"
-        } else {
-          title = "\(index + 1). \(item.title)"
-        }
-        return VideoDrawerOption(
-          title: title,
-          subtitle: index == queueIndex ? L10n.text("正在播放") : nil,
-          isSelected: index == queueIndex,
-          isEnabled: true
-        ) { [weak self] in
-          self?.switchTrack(at: index)
-        }
-      }
-      presentVideoSideDrawer(title: L10n.text("选集"), options: options)
-      return
-    }
     let alert = UIAlertController(
       title: L10n.text("播放队列"),
       message: nil, preferredStyle: .actionSheet)
@@ -5632,261 +5741,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 右侧轻量选择抽屉项模型。
-  private struct VideoDrawerOption {
-    let title: String
-    let subtitle: String?
-    let isSelected: Bool
-    let isEnabled: Bool
-    let onSelect: () -> Void
-  }
-
-  /// 在视频画面右侧弹出小巧半透明抽屉（不遮挡半屏画面），轻触外部自动收起。
-  private func presentVideoSideDrawer(title: String, options: [VideoDrawerOption]) {
-    dismissVideoSideDrawer(animated: false)
-    hideControlsTask?.cancel()
-    hideControlsTask = nil
-
-    let backdrop = UIView()
-    backdrop.translatesAutoresizingMaskIntoConstraints = false
-    backdrop.backgroundColor = UIColor.black.withAlphaComponent(0.28)
-    backdrop.alpha = 0
-    let dismissTap = UITapGestureRecognizer(
-      target: self, action: #selector(handleSideDrawerBackdropTap))
-    backdrop.addGestureRecognizer(dismissTap)
-    view.addSubview(backdrop)
-    NSLayoutConstraint.activate([
-      backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      backdrop.topAnchor.constraint(equalTo: view.topAnchor),
-      backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-    ])
-
-    let panel = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    panel.translatesAutoresizingMaskIntoConstraints = false
-    panel.clipsToBounds = true
-    panel.layer.cornerRadius = 18
-    panel.layer.borderWidth = 1
-    panel.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-    panel.contentView.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.12, alpha: 0.72)
-
-    let headerLabel = UILabel()
-    headerLabel.text = title
-    headerLabel.textColor = .white
-    headerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-    headerLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    let closeBtn = UIButton(type: .system)
-    closeBtn.translatesAutoresizingMaskIntoConstraints = false
-    closeBtn.setImage(
-      UIImage(
-        systemName: "xmark",
-        withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
-      for: .normal)
-    closeBtn.tintColor = UIColor.white.withAlphaComponent(0.76)
-    closeBtn.addAction(
-      UIAction { [weak self] _ in self?.dismissVideoSideDrawer() }, for: .touchUpInside)
-
-    let headerRow = UIStackView(arrangedSubviews: [headerLabel, closeBtn])
-    headerRow.axis = .horizontal
-    headerRow.alignment = .center
-    headerRow.spacing = 8
-    headerRow.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      closeBtn.widthAnchor.constraint(equalToConstant: 28),
-      closeBtn.heightAnchor.constraint(equalToConstant: 28),
-    ])
-
-    let scrollView = UIScrollView()
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.showsVerticalScrollIndicator = true
-    scrollView.alwaysBounceVertical = false
-
-    let listStack = UIStackView()
-    listStack.axis = .vertical
-    listStack.spacing = 6
-    listStack.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.addSubview(listStack)
-    NSLayoutConstraint.activate([
-      listStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-      listStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-      listStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-      listStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-      listStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-    ])
-
-    for option in options {
-      var config = UIButton.Configuration.plain()
-      config.contentInsets = NSDirectionalEdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 12)
-      config.titleAlignment = .leading
-      var titleAttr = AttributedString(option.title)
-      titleAttr.font = .systemFont(ofSize: 13.5, weight: option.isSelected ? .semibold : .regular)
-      titleAttr.foregroundColor =
-        option.isEnabled
-        ? (option.isSelected ? UIColor.white : UIColor.white.withAlphaComponent(0.88))
-        : UIColor.white.withAlphaComponent(0.45)
-      config.attributedTitle = titleAttr
-      if let sub = option.subtitle, !sub.isEmpty {
-        var subAttr = AttributedString(sub)
-        subAttr.font = .systemFont(ofSize: 11.5, weight: .regular)
-        subAttr.foregroundColor = UIColor.white.withAlphaComponent(0.58)
-        config.attributedSubtitle = subAttr
-      }
-      if option.isSelected {
-        config.image = UIImage(
-          systemName: "checkmark",
-          withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
-        config.imagePlacement = .trailing
-        config.imagePadding = 8
-        config.baseForegroundColor = .systemCyan
-      }
-      let rowBtn = UIButton(configuration: config)
-      rowBtn.contentHorizontalAlignment = .fill
-      rowBtn.isEnabled = option.isEnabled
-      rowBtn.layer.cornerRadius = 11
-      rowBtn.backgroundColor =
-        option.isSelected
-        ? UIColor.systemCyan.withAlphaComponent(0.22)
-        : UIColor.white.withAlphaComponent(0.06)
-      rowBtn.addAction(
-        UIAction { [weak self] _ in
-          self?.dismissVideoSideDrawer()
-          option.onSelect()
-        }, for: .touchUpInside)
-      listStack.addArrangedSubview(rowBtn)
-    }
-
-    panel.contentView.addSubview(headerRow)
-    panel.contentView.addSubview(scrollView)
-    let drawerWidth: CGFloat =
-      isVideoLandscape
-      ? min(292, max(236, view.bounds.width * 0.35))
-      : min(280, max(230, view.bounds.width * 0.72))
-    let maxHeight = max(
-      180,
-      view.bounds.height - view.safeAreaInsets.top - view.safeAreaInsets.bottom - 28
-    )
-    let estimatedContentHeight = CGFloat(options.count) * 48 + 64
-    let panelHeight = min(maxHeight, max(126, estimatedContentHeight))
-
-    view.addSubview(panel)
-    NSLayoutConstraint.activate([
-      panel.trailingAnchor.constraint(
-        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
-      panel.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
-      panel.widthAnchor.constraint(equalToConstant: drawerWidth),
-      panel.heightAnchor.constraint(equalToConstant: panelHeight),
-
-      headerRow.topAnchor.constraint(equalTo: panel.contentView.topAnchor, constant: 12),
-      headerRow.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 14),
-      headerRow.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -10),
-
-      scrollView.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 8),
-      scrollView.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 10),
-      scrollView.trailingAnchor.constraint(
-        equalTo: panel.contentView.trailingAnchor, constant: -10),
-      scrollView.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor, constant: -10),
-    ])
-
-    videoSideDrawerBackdrop = backdrop
-    videoSideDrawerPanel = panel
-
-    panel.transform = CGAffineTransform(translationX: drawerWidth + 24, y: 0)
-    UIView.animate(
-      withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2
-    ) {
-      backdrop.alpha = 1
-      panel.transform = .identity
-    }
-  }
-
-  @objc private func handleSideDrawerBackdropTap() {
-    dismissVideoSideDrawer()
-  }
-
-  /// 收起右侧轻量选择抽屉并恢复控制栏自动隐藏倒计时。
-  private func dismissVideoSideDrawer(animated: Bool = true) {
-    guard let backdrop = videoSideDrawerBackdrop, let panel = videoSideDrawerPanel else { return }
-    videoSideDrawerBackdrop = nil
-    videoSideDrawerPanel = nil
-    let finish = {
-      backdrop.removeFromSuperview()
-      panel.removeFromSuperview()
-      if !self.isAudioPlayback {
-        self.scheduleControlsHide()
-      }
-    }
-    if animated {
-      UIView.animate(
-        withDuration: 0.18,
-        animations: {
-          backdrop.alpha = 0
-          panel.transform = CGAffineTransform(translationX: panel.bounds.width + 24, y: 0)
-        },
-        completion: { _ in finish() })
-    } else {
-      finish()
-    }
-  }
-
-  /// 显示内嵌和外挂字幕选项（右侧小巧抽屉）并标记当前激活轨道。
-  private func showSubtitleMenu() {
-    let tracks = engine?.subtitleTracks ?? []
-    let anySelected = tracks.contains(where: \.isSelected) || activeExternalSubtitleID != nil
-    var options: [VideoDrawerOption] = [
-      VideoDrawerOption(
-        title: L10n.text("关闭字幕"),
-        subtitle: nil,
-        isSelected: !anySelected,
-        isEnabled: true
-      ) { [weak self] in
-        guard let self else { return }
-        self.cancelPendingExternalSubtitleLoad()
-        self.activeExternalSubtitleID = nil
-        self.engine?.deselectAllSubtitles()
-        self.videoMoreButton.menu = self.makePlaybackMenu()
-        self.reportPlaybackEvent(.trackChange)
-      }
-    ]
-    for track in tracks {
-      let name = track.label.isEmpty ? L10n.text("字幕") : track.label
-      let selected = track.isSelected && activeExternalSubtitleID == nil
-      options.append(
-        VideoDrawerOption(
-          title: L10n.format("内嵌 · %@", name),
-          subtitle: nil,
-          isSelected: selected,
-          isEnabled: true
-        ) { [weak self] in
-          guard let self else { return }
-          self.cancelPendingExternalSubtitleLoad()
-          self.activeExternalSubtitleID = nil
-          self.engine?.selectSubtitleTrack(id: track.id)
-          self.videoMoreButton.menu = self.makePlaybackMenu()
-          self.reportPlaybackEvent(.trackChange)
-        })
-    }
-    for subtitle in manifest.subtitles {
-      let selected = activeExternalSubtitleID == subtitle.subtitleId
-      let isLoading = loadingExternalSubtitleID == subtitle.subtitleId
-      let isFailed = !isLoading && failedExternalSubtitleIDs.contains(subtitle.subtitleId)
-      let statusHint: String? =
-        isLoading
-        ? L10n.text("加载中…")
-        : (isFailed ? L10n.text("加载失败，点击重试") : nil)
-      options.append(
-        VideoDrawerOption(
-          title: "\(subtitle.language ?? L10n.text("外挂")) · \(subtitle.title)",
-          subtitle: statusHint,
-          isSelected: selected,
-          isEnabled: true
-        ) { [weak self] in
-          self?.loadSubtitle(subtitle, isAutoSelection: false)
-        })
-    }
-    presentVideoSideDrawer(title: L10n.text("选择字幕轨道"), options: options)
-  }
-
   /// 将已落盘的外挂字幕文件挂载到当前播放内核；若系统 `AVPlayer` 原生内核不支持外挂或特效内嵌字体，自动无缝热切至 `MPV` 全能内核。
   private func attachDownloadedSubtitleFile(_ fileURL: URL, for subtitle: MediaPlaybackSubtitle) {
     activeSubtitleFile = fileURL
@@ -5973,37 +5827,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 显示当前内嵌音轨（右侧小巧抽屉）并标记正在播放的音轨。
-  private func showAudioMenu() {
-    let tracks = engine?.audioTracks ?? []
-    let options: [VideoDrawerOption]
-    if tracks.isEmpty {
-      options = [
-        VideoDrawerOption(
-          title: L10n.text("默认音轨"),
-          subtitle: L10n.text("当前视频仅包含一条音轨"),
-          isSelected: true,
-          isEnabled: false,
-          onSelect: {})
-      ]
-    } else {
-      options = tracks.map { track in
-        let name = track.label.isEmpty ? L10n.text("音轨") : track.label
-        return VideoDrawerOption(
-          title: name,
-          subtitle: nil,
-          isSelected: track.isSelected,
-          isEnabled: true
-        ) { [weak self] in
-          self?.engine?.selectAudioTrack(id: track.id)
-          self?.videoMoreButton.menu = self?.makePlaybackMenu()
-          self?.reportPlaybackEvent(.trackChange)
-        }
-      }
-    }
-    presentVideoSideDrawer(title: L10n.text("选择音轨"), options: options)
-  }
-
   /// 显示常用播放速度并实时更新倍速状态。
   private func showSpeedMenu() {
     let alert = UIAlertController(
@@ -6050,7 +5873,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 立即解除 UI/定时/画中画绑定，并将底层播放内核释放、音频会话释放与临时文件清理全部移交后台串行队列，彻底根除点返回主线程死锁。
   private func closePlayback() {
     updateIdleTimerDisabled(false)
-    dismissVideoSideDrawer(animated: false)
     manualOrientation = nil
     lockedOrientation = nil
     isLocked = false
