@@ -1284,7 +1284,7 @@ struct NativeDiscoverPage: View {
     VStack(alignment: .leading, spacing: 14) {
       sectionHeader("媒体库")
       ScrollView(.horizontal) {
-        LazyHStack(spacing: 12) {
+        LazyHStack(alignment: .top, spacing: 12) {
           ForEach(content.providers) { provider in
             Group {
               if let onOpenProvider {
@@ -1553,7 +1553,8 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
       ScrollView {
         VStack(spacing: 24) {
           LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 11)], spacing: 18
+            columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 11, alignment: .top)],
+            spacing: 18
           ) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
               Group {

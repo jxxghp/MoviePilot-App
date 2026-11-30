@@ -3873,7 +3873,8 @@ struct NativePersonDetailPage: View {
                   .font(.title3.weight(.bold))
                   .accessibilityAddTraits(.isHeader)
                 LazyVGrid(
-                  columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 11)], spacing: 18
+                  columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 11, alignment: .top)],
+                  spacing: 18
                 ) {
                   ForEach(works) { item in
                     if let resolved = item.resolvedIdentity(fallbackSource: source) {

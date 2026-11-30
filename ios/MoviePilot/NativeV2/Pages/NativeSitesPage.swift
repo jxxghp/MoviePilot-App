@@ -569,7 +569,10 @@ private struct NativeSiteDataSheet: View {
                 .transition(.opacity)
             } else if let latest = latestData {
               LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                columns: [
+                  GridItem(.flexible(), spacing: 10, alignment: .top),
+                  GridItem(.flexible(), spacing: 10, alignment: .top),
+                ],
                 spacing: 10
               ) {
                 metricTile(
@@ -706,7 +709,10 @@ private struct NativeSiteDataSheet: View {
   private var siteDataSkeleton: some View {
     VStack(alignment: .leading, spacing: 16) {
       LazyVGrid(
-        columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+        columns: [
+          GridItem(.flexible(), spacing: 10, alignment: .top),
+          GridItem(.flexible(), spacing: 10, alignment: .top),
+        ],
         spacing: 10
       ) {
         ForEach(0..<6, id: \.self) { _ in

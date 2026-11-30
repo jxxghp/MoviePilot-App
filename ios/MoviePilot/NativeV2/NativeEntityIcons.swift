@@ -115,7 +115,7 @@ struct NativeBrandOptionGrid: View {
 
   var body: some View {
     let gridColumns = Array(
-      repeating: GridItem(.flexible(), spacing: 10), count: max(columns, 1))
+      repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(columns, 1))
     LazyVGrid(columns: gridColumns, spacing: 10) {
       ForEach(items) { item in
         let isSelected = selection.lowercased() == item.id.lowercased()
@@ -192,7 +192,7 @@ struct NativeBrandMultiOptionGrid: View {
   var body: some View {
     let singleColumn = max(columns, 1) == 1
     let gridColumns = Array(
-      repeating: GridItem(.flexible(), spacing: 10), count: max(columns, 1))
+      repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: max(columns, 1))
     LazyVGrid(columns: gridColumns, spacing: 10) {
       ForEach(items) { item in
         let isSelected = selection.contains(item.id)

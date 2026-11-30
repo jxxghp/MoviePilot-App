@@ -189,7 +189,7 @@ struct NativeAppearanceSettingsPage: View {
     VStack(alignment: .leading, spacing: 10) {
       sectionHeader("背景过渡颜色")
       LazyVGrid(
-        columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+        columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3),
         spacing: 10
       ) {
         ForEach(NativeBackgroundPreset.allCases) { preset in

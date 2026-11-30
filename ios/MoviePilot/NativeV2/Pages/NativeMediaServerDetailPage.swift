@@ -1572,7 +1572,7 @@ struct NativeMediaServerDetailPage: View {
         .font(.headline)
         .accessibilityAddTraits(.isHeader)
       ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(spacing: 10) {
+        LazyHStack(alignment: .top, spacing: 10) {
           ForEach(episodes) { ep in
             let isCurrent = ep.itemId == detail.itemId
             let epArtwork = ep.thumb ?? ep.backdrop ?? detail.backdrop ?? ep.poster
