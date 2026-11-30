@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,14 +51,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -180,11 +187,89 @@ private fun MainTabIcon(
     }
 }
 
+/** 底部导航专用高通透晶体磨砂容器：深海墨黑/纯净乳白玻璃基色 + 顶缘高光描边，彻底去除灰蒙感并保持海报上方清晰可读。 */
+@Composable
+private fun FloatingNavGlassCapsule(
+    shape: Shape,
+    isFloating: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val hazeState = LocalHazeState.current
+    val isDark = colors.isDark
+    val glassBase = if (isDark) Color(0xFF0E131D) else Color(0xFFFFFFFF)
+    val fillAlpha = when {
+        isDark && isFloating -> 0.56f
+        isDark -> 0.82f
+        isFloating -> 0.74f
+        else -> 0.90f
+    }
+    val topSheen = if (isDark) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.13f),
+            0.38f to Color.White.copy(alpha = 0.03f),
+            1.0f to Color.Black.copy(alpha = 0.12f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.55f),
+            0.42f to Color.White.copy(alpha = 0.10f),
+            1.0f to Color(0xFF0F172A).copy(alpha = 0.04f),
+        )
+    }
+    val rimBrush = if (isDark) {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.30f),
+            0.45f to Color.White.copy(alpha = 0.10f),
+            1.0f to Color.White.copy(alpha = 0.07f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0.0f to Color.White.copy(alpha = 0.95f),
+            0.50f to Color(0xFF0F172A).copy(alpha = 0.08f),
+            1.0f to Color(0xFF0F172A).copy(alpha = 0.14f),
+        )
+    }
+    val hazeStyle = HazeStyle(
+        backgroundColor = glassBase,
+        tints = listOf(HazeTint(glassBase.copy(alpha = fillAlpha))),
+        blurRadius = 26.dp,
+        noiseFactor = 0f,
+    )
+
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = if (isDark) 12.dp else 8.dp,
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.14f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.18f),
+            )
+            .clip(shape)
+            .border(width = 0.85.dp, brush = rimBrush, shape = shape),
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(
+                    if (hazeState != null) {
+                        Modifier.hazeEffect(state = hazeState, style = hazeStyle)
+                    } else {
+                        Modifier.background(glassBase.copy(alpha = (fillAlpha + 0.22f).coerceAtMost(0.95f)))
+                    },
+                )
+                .background(topSheen),
+        )
+        content()
+    }
+}
+
 /**
  * Material 3 Expressive 底部 4+1 分离式悬浮磨砂玻璃胶囊导航栏：
  * - 左侧 `62.dp` 实时背板模糊圆胶囊承载「发现、订阅、我的、更多」4 大主入口；
  * - 右侧独立分离 `62.dp` 圆形实时磨砂玻璃「全局搜索」按钮，与 iOS / 鸿蒙形成统一视觉节奏；
- * - 兼容「外观与主题」中的 `FloatingPill`（标准通透悬浮）与 `RoundedDock`（高不透明度贴底 4+1 胶囊）模式。
+ * - 兼容「外观与主题」中的 `FloatingPill`（通透晶体悬浮）与 `RoundedDock`（高对比贴底 4+1 胶囊）模式。
  */
 @Composable
 fun MoviePilotBottomNavigationBar(
@@ -199,11 +284,11 @@ fun MoviePilotBottomNavigationBar(
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val isFloating = colors.navBarStyle == ExpressiveNavBarStyle.FloatingPill
-    val darkTintAlpha = if (isFloating) 0.74f else 0.88f
-    val lightTintAlpha = if (isFloating) 0.88f else 0.95f
     val verticalPad = if (isFloating) 10.dp else 6.dp
-    val activeFg = if (colors.isDark) scheme.primary else scheme.onSecondaryContainer
-    val activePillTarget = scheme.secondaryContainer.copy(alpha = if (colors.isDark) 0.90f else 0.94f)
+    val activeFg = scheme.primary
+    val inactiveFg = if (colors.isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF1A202C).copy(alpha = 0.74f)
+    val activePillTarget = scheme.primary.copy(alpha = if (colors.isDark) 0.22f else 0.13f)
+    val activePillBorder = scheme.primary.copy(alpha = if (colors.isDark) 0.36f else 0.22f)
     val searchInteraction = remember { MutableInteractionSource() }
     val currentOnTabClick by rememberUpdatedState(onTabClick)
     val currentOnSearchClick by rememberUpdatedState(onSearchClick)
@@ -216,12 +301,10 @@ fun MoviePilotBottomNavigationBar(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧 4-Tab 悬浮磨砂玻璃主胶囊
-        CinematicGlassSurface(
+        // 左侧 4-Tab 高通透悬浮玻璃主胶囊
+        FloatingNavGlassCapsule(
             shape = CircleShape,
-            blurRadiusDp = 24.dp,
-            darkTintAlpha = darkTintAlpha,
-            lightTintAlpha = lightTintAlpha,
+            isFloating = isFloating,
             modifier = Modifier
                 .weight(1f)
                 .height(62.dp),
@@ -241,7 +324,7 @@ fun MoviePilotBottomNavigationBar(
                         label = "navPillBg",
                     )
                     val contentColor by animateColorAsState(
-                        targetValue = if (active) activeFg else colors.textSecondary,
+                        targetValue = if (active) activeFg else inactiveFg,
                         animationSpec = tween(200),
                         label = "navPillFg",
                     )
@@ -252,6 +335,9 @@ fun MoviePilotBottomNavigationBar(
                             .fillMaxHeight()
                             .clip(CircleShape)
                             .background(pillBg, CircleShape)
+                            .then(
+                                if (active) Modifier.border(0.75.dp, activePillBorder, CircleShape) else Modifier,
+                            )
                             .clickable(
                                 interactionSource = interaction,
                                 indication = ripple(bounded = true, color = scheme.primary),
@@ -290,12 +376,10 @@ fun MoviePilotBottomNavigationBar(
             }
         }
 
-        // 右侧分离圆形磨砂玻璃「全局搜索」按钮
-        CinematicGlassSurface(
+        // 右侧分离圆形晶体玻璃「全局搜索」按钮
+        FloatingNavGlassCapsule(
             shape = CircleShape,
-            blurRadiusDp = 24.dp,
-            darkTintAlpha = darkTintAlpha,
-            lightTintAlpha = lightTintAlpha,
+            isFloating = isFloating,
             modifier = Modifier.size(62.dp),
         ) {
             Box(
@@ -316,7 +400,7 @@ fun MoviePilotBottomNavigationBar(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "全局搜索",
-                    tint = scheme.onSurface,
+                    tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
                     modifier = Modifier.size(24.dp),
                 )
             }

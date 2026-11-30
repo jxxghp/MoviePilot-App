@@ -154,14 +154,27 @@ export interface MpWorkflowActionNode {
   id: string;
   name: string;
   type: string;
+  description?: string;
   posX: number;
   posY: number;
+  dataJson?: string;
+  timeout?: number;
+  failPolicy?: string;
 }
 
 export interface MpWorkflowFlowEdge {
   id: string;
   source: string;
   target: string;
+  animated?: boolean;
+  condition?: string;
+}
+
+export interface MpWorkflowActionDef {
+  type: string;
+  name: string;
+  description: string;
+  dataJson: string;
 }
 
 export interface MpWorkflowShareItem {
@@ -331,7 +344,10 @@ export interface MpWorkflowItem {
   name: string;
   description: string;
   timer: string;
+  triggerType?: string;
+  eventType?: string;
   state: string;
+  result?: string;
   runCount: number;
   actionCount: number;
   actions?: MpWorkflowActionNode[];
@@ -368,6 +384,25 @@ export interface MpUserItem {
   isActive: boolean;
   isSuperuser: boolean;
   avatar: string;
+  isOtp?: boolean;
+  permDiscovery?: boolean;
+  permSearch?: boolean;
+  permSubscribe?: boolean;
+  permManage?: boolean;
+  rawJson?: string;
+}
+
+export interface MpUserSavePayload {
+  id?: number;
+  name: string;
+  email: string;
+  password: string;
+  isActive: boolean;
+  isSuperuser: boolean;
+  permDiscovery: boolean;
+  permSearch: boolean;
+  permSubscribe: boolean;
+  permManage: boolean;
 }
 
 export interface MpMessageItem {
@@ -3937,6 +3972,118 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
+  private parseWorkflowRecord(r: Record<string, Object>): MpWorkflowItem {
+    const rawActions = asArr(r['actions']);
+    const parsedActions: MpWorkflowActionNode[] = [];
+    for (let a = 0; a < rawActions.length; a++) {
+      const ar = asRec(rawActions[a]);
+      if (!ar) { continue; }
+      const dataRec = asRec(ar['data']);
+      const posRec = asRec(ar['position']);
+      const rawTimeout = ar['timeout'];
+      const timeoutNum = typeof rawTimeout === 'number' ? rawTimeout : undefined;
+      const failPol = strVal(ar, 'fail_policy');
+      parsedActions.push({
+        id: strVal(ar, 'id', `n_${a}`),
+        name: strVal(ar, 'name') || (dataRec ? strVal(dataRec, 'label') || strVal(dataRec, 'name') : '') || `节点 ${a + 1}`,
+        type: strVal(ar, 'type') || (dataRec ? strVal(dataRec, 'action') : 'Action'),
+        description: strVal(ar, 'description'),
+        posX: posRec ? numVal(posRec, 'x', 24 + (a % 2) * 220) : (24 + (a % 2) * 220),
+        posY: posRec ? numVal(posRec, 'y', 32 + Math.floor(a / 2) * 116) : (32 + Math.floor(a / 2) * 116),
+        dataJson: dataRec ? JSON.stringify(dataRec) : '{}',
+        timeout: timeoutNum,
+        failPolicy: failPol.length > 0 ? failPol : undefined
+      });
+    }
+    const rawFlows = asArr(r['flows']);
+    const parsedFlows: MpWorkflowFlowEdge[] = [];
+    for (let f = 0; f < rawFlows.length; f++) {
+      const fr = asRec(rawFlows[f]);
+      if (!fr) { continue; }
+      const srcId = strVal(fr, 'source');
+      const dstId = strVal(fr, 'target');
+      if (srcId.length > 0 && dstId.length > 0) {
+        const cond = strVal(fr, 'condition');
+        parsedFlows.push({
+          id: strVal(fr, 'id', `e_${f}`),
+          source: srcId,
+          target: dstId,
+          animated: boolVal(fr, 'animated', true),
+          condition: cond.length > 0 ? cond : undefined
+        });
+      }
+    }
+    const eventType = strVal(r, 'event_type');
+    const triggerType = strVal(r, 'trigger_type') || (eventType.length > 0 ? 'event' : 'timer');
+    return {
+      id: numVal(r, 'id'),
+      name: strVal(r, 'name'),
+      description: strVal(r, 'description'),
+      timer: strVal(r, 'timer'),
+      triggerType,
+      eventType,
+      state: strVal(r, 'state', 'W'),
+      result: strVal(r, 'result'),
+      runCount: numVal(r, 'run_count', 0),
+      actionCount: rawActions.length,
+      actions: parsedActions,
+      flows: parsedFlows,
+      rawJson: JSON.stringify(r)
+    };
+  }
+
+  private serializeWorkflowPayload(wf: MpWorkflowItem): string {
+    const actionsOut: Record<string, Object>[] = [];
+    const actions = wf.actions ?? [];
+    for (let i = 0; i < actions.length; i++) {
+      const a = actions[i];
+      const posObj: Record<string, number> = {};
+      posObj['x'] = a.posX;
+      posObj['y'] = a.posY;
+      const dataParsed = a.dataJson && a.dataJson.length > 0 ? asRec(parseJsonSafe(a.dataJson)) : null;
+      const dataObj: Record<string, Object> = dataParsed ?? {};
+      const actRec: Record<string, Object> = {};
+      actRec['id'] = a.id;
+      actRec['type'] = a.type;
+      actRec['name'] = a.name;
+      actRec['description'] = a.description ?? '';
+      actRec['position'] = posObj;
+      actRec['data'] = dataObj;
+      if (a.timeout !== undefined && a.timeout > 0) {
+        actRec['timeout'] = a.timeout;
+      }
+      if (a.failPolicy && a.failPolicy.length > 0) {
+        actRec['fail_policy'] = a.failPolicy;
+      }
+      actionsOut.push(actRec);
+    }
+    const flowsOut: Record<string, Object>[] = [];
+    const flows = wf.flows ?? [];
+    for (let i = 0; i < flows.length; i++) {
+      const e = flows[i];
+      const edgeRec: Record<string, Object> = {};
+      edgeRec['id'] = e.id.length > 0 ? e.id : `edge_${e.source}_${e.target}`;
+      edgeRec['source'] = e.source;
+      edgeRec['target'] = e.target;
+      edgeRec['animated'] = e.animated !== false;
+      if (e.condition && e.condition.length > 0) {
+        edgeRec['condition'] = e.condition;
+      }
+      flowsOut.push(edgeRec);
+    }
+    const root: Record<string, Object> = {};
+    if (wf.id > 0) { root['id'] = wf.id; }
+    root['name'] = wf.name.trim();
+    root['description'] = wf.description.trim();
+    root['trigger_type'] = (wf.triggerType && wf.triggerType.length > 0) ? wf.triggerType : 'timer';
+    root['timer'] = wf.timer.trim();
+    root['event_type'] = (wf.eventType ?? '').trim();
+    root['state'] = wf.state.length > 0 ? wf.state : 'W';
+    root['actions'] = actionsOut;
+    root['flows'] = flowsOut;
+    return JSON.stringify(root);
+  }
+
   async fetchWorkflows(): Promise<MpWorkflowItem[]> {
     const resp = await this.get(['workflow'], {}, true);
     if (resp.status !== 200) { return []; }
@@ -3945,56 +4092,113 @@ export class MoviePilotRepository {
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
       if (!r) { continue; }
-      const rawActions = asArr(r['actions']);
-      const parsedActions: MpWorkflowActionNode[] = [];
-      for (let a = 0; a < rawActions.length; a++) {
-        const ar = asRec(rawActions[a]);
-        if (!ar) { continue; }
-        const dataRec = asRec(ar['data']);
-        const posRec = asRec(ar['position']);
-        parsedActions.push({
-          id: strVal(ar, 'id', `n_${a}`),
-          name: (dataRec ? strVal(dataRec, 'label') || strVal(dataRec, 'name') : '') || strVal(ar, 'name', `节点 ${a + 1}`),
-          type: strVal(ar, 'type') || (dataRec ? strVal(dataRec, 'action') : 'Action'),
-          posX: posRec ? numVal(posRec, 'x', 16 + (a % 2) * 162) : (16 + (a % 2) * 162),
-          posY: posRec ? numVal(posRec, 'y', 24 + Math.floor(a / 2) * 74) : (24 + Math.floor(a / 2) * 74)
-        });
-      }
-      const rawFlows = asArr(r['flows']);
-      const parsedFlows: MpWorkflowFlowEdge[] = [];
-      for (let f = 0; f < rawFlows.length; f++) {
-        const fr = asRec(rawFlows[f]);
-        if (!fr) { continue; }
-        const srcId = strVal(fr, 'source');
-        const dstId = strVal(fr, 'target');
-        if (srcId.length > 0 && dstId.length > 0) {
-          parsedFlows.push({
-            id: strVal(fr, 'id', `e_${f}`),
-            source: srcId,
-            target: dstId
-          });
-        }
-      }
+      out.push(this.parseWorkflowRecord(r));
+    }
+    return out;
+  }
+
+  /** 拉取单个工作流详情（`GET /api/v1/workflow/{id}`）。 */
+  async fetchWorkflowDetail(workflowId: number): Promise<MpWorkflowItem | null> {
+    const resp = await this.get(['workflow', String(workflowId)]);
+    if (resp.status !== 200) { return null; }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) { return null; }
+    const inner = asRec(root['data']) ?? root;
+    return this.parseWorkflowRecord(inner);
+  }
+
+  /** 拉取工作流可用动作节点目录（`GET /api/v1/workflow/actions`）。 */
+  async fetchWorkflowActionCatalog(): Promise<MpWorkflowActionDef[]> {
+    const resp = await this.get(['workflow', 'actions']);
+    if (resp.status !== 200) { return []; }
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const out: MpWorkflowActionDef[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const r = asRec(arr[i]);
+      if (!r) { continue; }
+      const t = strVal(r, 'type');
+      if (t.length === 0) { continue; }
+      const d = asRec(r['data']);
       out.push({
-        id: numVal(r, 'id'),
-        name: strVal(r, 'name'),
+        type: t,
+        name: strVal(r, 'name') || t,
         description: strVal(r, 'description'),
-        timer: strVal(r, 'timer'),
-        state: strVal(r, 'state', 'W'),
-        runCount: numVal(r, 'run_count', 0),
-        actionCount: rawActions.length,
-        actions: parsedActions,
-        flows: parsedFlows,
-        rawJson: JSON.stringify(r)
+        dataJson: d ? JSON.stringify(d) : '{}'
       });
     }
     return out;
   }
 
-  /** 手动立即执行工作流（`POST /api/v1/workflow/{id}/run`）。 */
-  async runWorkflow(workflowId: number): Promise<boolean> {
-    const resp = await this.postJson(['workflow', String(workflowId), 'run'], '{}');
+  /** 新增工作流（`POST /api/v1/workflow/`）。 */
+  async createWorkflow(
+    name: string,
+    description: string,
+    triggerType: string,
+    timer: string,
+    eventType: string
+  ): Promise<MpOperationOutcome> {
+    const root: Record<string, Object> = {};
+    root['name'] = name.trim();
+    root['description'] = description.trim();
+    root['trigger_type'] = triggerType.length > 0 ? triggerType : 'timer';
+    root['timer'] = triggerType === 'timer' ? timer.trim() : '';
+    root['event_type'] = triggerType === 'event' ? eventType.trim() : '';
+    root['state'] = 'W';
+    root['actions'] = [];
+    root['flows'] = [];
+    const resp = await this.postJson(['workflow'], JSON.stringify(root), true);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    return {
+      ok,
+      message: ok ? `已创建工作流「${name.trim()}」` : (strVal(rec, 'message') || '创建工作流失败')
+    };
+  }
+
+  /** 更新工作流定义、节点与连线（`PUT /api/v1/workflow/{id}`）。 */
+  async updateWorkflow(wf: MpWorkflowItem): Promise<MpOperationOutcome> {
+    const body = this.serializeWorkflowPayload(wf);
+    const resp = await this.putJson(['workflow', String(wf.id)], body);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    return {
+      ok,
+      message: ok ? `已保存工作流「${wf.name.trim()}」` : (strVal(rec, 'message') || '保存工作流失败')
+    };
+  }
+
+  /** 手动立即执行工作流（`POST /api/v1/workflow/{id}/run?from_begin=...`）。 */
+  async runWorkflow(workflowId: number, fromBegin: boolean = true): Promise<boolean> {
+    const q: Record<string, string> = {};
+    q['from_begin'] = fromBegin ? 'true' : 'false';
+    const resp = await this.postJsonQuery(['workflow', String(workflowId), 'run'], q, '{}');
     return resp.status >= 200 && resp.status < 300;
+  }
+
+  /** 重置工作流状态（`POST /api/v1/workflow/{id}/reset`）。 */
+  async resetWorkflow(workflowId: number): Promise<MpOperationOutcome> {
+    const resp = await this.postJson(['workflow', String(workflowId), 'reset'], '{}');
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    return {
+      ok,
+      message: ok ? '工作流状态已重置' : (strVal(rec, 'message') || '重置工作流失败')
+    };
+  }
+
+  /** 分享工作流到社区（`POST /api/v1/workflow/share`）。 */
+  async shareWorkflow(wf: MpWorkflowItem): Promise<MpOperationOutcome> {
+    const body: Record<string, Object> = {};
+    body['workflow_id'] = wf.id;
+    body['share_title'] = wf.name;
+    body['share_comment'] = wf.description;
+    const resp = await this.postJson(['workflow', 'share'], JSON.stringify(body));
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    return {
+      ok,
+      message: ok ? `已分享「${wf.name}」到社区` : (strVal(rec, 'message') || '分享失败')
+    };
   }
 
   /** 启用工作流（`POST /api/v1/workflow/{id}/start`）。 */
@@ -4561,16 +4765,107 @@ export class MoviePilotRepository {
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
       if (!r) { continue; }
+      const perms = asRec(r['permissions']);
+      const rawAvatar = strVal(r, 'avatar');
       out.push({
         id: numVal(r, 'id'),
         name: strVal(r, 'name'),
         email: strVal(r, 'email'),
         isActive: boolVal(r, 'is_active', true),
         isSuperuser: boolVal(r, 'is_superuser', false),
-        avatar: strVal(r, 'avatar')
+        avatar: rawAvatar.startsWith('data:') ? rawAvatar : this.resolveImageUrl(rawAvatar),
+        isOtp: boolVal(r, 'is_otp', false),
+        permDiscovery: boolVal(perms, 'discovery', true),
+        permSearch: boolVal(perms, 'search', true),
+        permSubscribe: boolVal(perms, 'subscribe', true),
+        permManage: boolVal(perms, 'manage', false),
+        rawJson: JSON.stringify(r)
       });
     }
     return out;
+  }
+
+  private buildMergedUserPayload(payload: MpUserSavePayload, originalRawJson: string): string {
+    const merged: Record<string, Object | null> = {};
+    const orig = originalRawJson.length > 0 ? asRec(parseJsonSafe(originalRawJson)) : null;
+    if (orig) {
+      const keys = Object.keys(orig);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === 'password' && payload.password.length === 0) {
+          continue;
+        }
+        const v = orig[k];
+        merged[k] = v === undefined ? null : v;
+      }
+    }
+    const mergedPerms: Record<string, Object | null> = {};
+    const origPerms = orig ? asRec(orig['permissions']) : null;
+    if (origPerms) {
+      const pKeys = Object.keys(origPerms);
+      for (let i = 0; i < pKeys.length; i++) {
+        const pk = pKeys[i];
+        const pv = origPerms[pk];
+        mergedPerms[pk] = pv === undefined ? null : pv;
+      }
+    }
+    mergedPerms['discovery'] = payload.isSuperuser || payload.permDiscovery;
+    mergedPerms['search'] = payload.isSuperuser || payload.permSearch;
+    mergedPerms['subscribe'] = payload.isSuperuser || payload.permSubscribe;
+    mergedPerms['manage'] = payload.isSuperuser || payload.permManage;
+
+    const trimmedName = payload.name.trim();
+    const trimmedEmail = payload.email.trim();
+    merged['name'] = trimmedName;
+    merged['email'] = trimmedEmail.length > 0 ? trimmedEmail : null;
+    merged['is_active'] = payload.isActive;
+    merged['is_superuser'] = payload.isSuperuser;
+    merged['permissions'] = mergedPerms;
+    if (payload.id !== undefined && payload.id > 0) {
+      merged['id'] = payload.id;
+    }
+    if (payload.password.length > 0) {
+      merged['password'] = payload.password;
+    }
+    return JSON.stringify(merged);
+  }
+
+  /** 新增用户（`POST /api/v1/user/`，对齐 iOS `NativeUsersPage`）。 */
+  async createUser(payload: MpUserSavePayload): Promise<MpOperationOutcome> {
+    const body = this.buildMergedUserPayload(payload, '');
+    const resp = await this.postJson(['user'], body, true);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
+    return {
+      ok,
+      message: ok ? `已新增用户「${payload.name.trim()}」` : (msg || '新增用户失败，请检查用户名是否重复后重试')
+    };
+  }
+
+  /** 更新用户资料与权限（`PUT /api/v1/user/`，合并原始快照以保留服务端细粒度字段）。 */
+  async updateUser(payload: MpUserSavePayload, originalRawJson: string = ''): Promise<MpOperationOutcome> {
+    const body = this.buildMergedUserPayload(payload, originalRawJson);
+    const resp = await this.putJson(['user'], body, true);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
+    return {
+      ok,
+      message: ok ? `已更新用户「${payload.name.trim()}」` : (msg || '保存用户失败，请检查用户名是否重复后重试')
+    };
+  }
+
+  /** 删除普通用户（`DELETE /api/v1/user/id/{id}`，与 iOS 一致）。 */
+  async deleteUser(userId: number): Promise<MpOperationOutcome> {
+    const resp = await this.deleteReq(['user', 'id', String(userId)]);
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
+    return {
+      ok,
+      message: ok ? '已删除用户' : (msg || '删除用户失败，请稍后重试')
+    };
   }
 
   /** 拉取消息中心通知列表（严格使用 V3 `count=25` 参数）。 */

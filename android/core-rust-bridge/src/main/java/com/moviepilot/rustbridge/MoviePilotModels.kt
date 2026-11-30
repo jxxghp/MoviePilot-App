@@ -332,12 +332,26 @@ data class WorkflowActionDto(
     val x: Float = 0f,
     val y: Float = 0f,
     val paramCount: Int = 0,
+    val dataJson: String = "{}",
+    val timeout: Int? = null,
+    val failPolicy: String? = null,
 )
 
 @Serializable
 data class WorkflowFlowEdgeDto(
+    val id: String = "",
     val source: String = "",
     val target: String = "",
+    val animated: Boolean = true,
+    val condition: String? = null,
+)
+
+@Serializable
+data class WorkflowActionCatalogDto(
+    val type: String = "",
+    val name: String = "",
+    val description: String = "",
+    val dataJson: String = "{}",
 )
 
 @Serializable
@@ -346,7 +360,10 @@ data class WorkflowItemDto(
     val name: String = "",
     val description: String = "",
     val timer: String = "",
+    @SerialName("trigger_type") val triggerType: String = "timer",
+    @SerialName("event_type") val eventType: String = "",
     val state: String = "P",
+    val result: String = "",
     @SerialName("run_count") val runCount: Int = 0,
     val actions: List<WorkflowActionDto> = emptyList(),
     val flows: List<WorkflowFlowEdgeDto> = emptyList(),

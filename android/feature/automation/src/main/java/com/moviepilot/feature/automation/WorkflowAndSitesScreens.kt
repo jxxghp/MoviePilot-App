@@ -6,7 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,20 +38,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,18 +129,52 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.SiteUserDataPointDto
+import com.moviepilot.rustbridge.WorkflowActionCatalogDto
 import com.moviepilot.rustbridge.WorkflowActionDto
+import com.moviepilot.rustbridge.WorkflowFlowEdgeDto
 import com.moviepilot.rustbridge.WorkflowItemDto
 import com.moviepilot.rustbridge.WorkflowShareDto
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private val workflowJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+private fun workflowStateMeta(state: String): Pair<String, String> = when (state.uppercase()) {
+    "R" -> "运行中" to "info"
+    "S" -> "已完成" to "success"
+    "F" -> "失败" to "danger"
+    "P" -> "已停用" to "warning"
+    else -> "待触发" to "accent"
+}
+
+private fun workflowTriggerSummary(wf: WorkflowItemDto): String = when (wf.triggerType.lowercase()) {
+    "event" -> "事件 · ${wf.eventType.ifBlank { "未设置" }}"
+    "manual" -> "手动触发"
+    else -> if (wf.timer.isBlank()) "手动触发" else RustCoreBridge.analyzeCron(wf.timer).descriptionZh
+}
+
+private fun parseActionDataMap(dataJson: String): Map<String, JsonElement> {
+    if (dataJson.isBlank()) return emptyMap()
+    return runCatching { workflowJson.parseToJsonElement(dataJson).jsonObject.toMap() }.getOrDefault(emptyMap())
+}
 
 /**
- * Android Material 3 工作流中心：
- * - 彻底移除假样本数据兜底，真实展示 `/api/v1/workflow/` 工作流列表与空态提示；
- * - 真实对接 `POST /api/v1/workflow/{id}/{run,start,pause}`、`DELETE /api/v1/workflow/{id}` 与社区 `POST /api/v1/workflow/fork` 一键复用。
+ * Android Material 3 工作流中心（全面对齐 iOS `NativeWorkflowsPage`）：
+ * - 支持新增/编辑工作流（名称、描述、定时/事件/手动触发）、完整五态徽章、从头/继续运行、启停、分享到社区、重置状态、删除与社区一键复用。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -151,6 +196,9 @@ fun WorkflowsScreen(
     var isLoadingMy by remember { mutableStateOf(true) }
     var isLoadingShares by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var editingWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
+    var confirmResetWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var confirmDeleteWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var forkedShareIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var forkingShareId by remember { mutableStateOf<Int?>(null) }
@@ -179,6 +227,13 @@ fun WorkflowsScreen(
     ExpressiveTintedScaffold(
         title = "工作流",
         onBack = onBack,
+        actions = {
+            ExpressiveHeaderActionButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "新增工作流",
+                onClick = { showCreateSheet = true },
+            )
+        },
         headerExtra = {
             ExpressivePillTabRow(
                 tabs = listOf(myTabTitle, sharesTabTitle),
@@ -226,20 +281,34 @@ fun WorkflowsScreen(
                                             Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(38.dp))
                                             Text("当前暂无自动化工作流", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                             Text(
-                                                "可切换至「社区分享」页签一键复用热门自动化模板，或在网页端编排后下拉刷新同步。",
+                                                "点击右上角「+」新建自动化工作流，或切换至「社区分享」一键复用热门模板。",
                                                 color = colors.textSecondary,
                                                 fontSize = 13.sp,
                                                 textAlign = TextAlign.Center,
+                                            )
+                                            NativeAdaptivePill(
+                                                title = "新建工作流",
+                                                selected = true,
+                                                icon = Icons.Rounded.Add,
+                                                onClick = { showCreateSheet = true },
                                             )
                                         }
                                     }
                                 }
                             } else {
                                 items(workflows, key = { it.id }) { wf ->
-                                    val cronDesc = remember(wf.timer) {
-                                        if (wf.timer.isBlank()) "手动触发" else RustCoreBridge.analyzeCron(wf.timer).descriptionZh
+                                    val triggerDesc = remember(wf.triggerType, wf.timer, wf.eventType) {
+                                        workflowTriggerSummary(wf)
                                     }
-                                    val isRunningState = wf.state == "W" || wf.state == "R"
+                                    val (stateLabel, stateTone) = workflowStateMeta(wf.state)
+                                    val stateColor = when (stateTone) {
+                                        "info" -> colors.info
+                                        "success" -> colors.success
+                                        "danger" -> colors.danger
+                                        "warning" -> colors.warning
+                                        else -> colors.accent
+                                    }
+                                    val isPaused = wf.state.equals("P", ignoreCase = true)
                                     var rowMenuOpen by remember { mutableStateOf(false) }
 
                                     CinematicPanel(
@@ -268,41 +337,86 @@ fun WorkflowsScreen(
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 Spacer(Modifier.width(8.dp))
-                                                NativeAdaptiveBadge(
-                                                    text = if (isRunningState) "启用中" else "已暂停",
-                                                    tint = if (isRunningState) colors.success else colors.warning,
-                                                )
+                                                NativeAdaptiveBadge(text = stateLabel, tint = stateColor)
                                                 Box {
                                                     IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(30.dp)) {
                                                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                     }
                                                     DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                                         DropdownMenuItem(
-                                                            text = { Text("立即运行一次") },
+                                                            text = { Text("编排画布") },
+                                                            leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                onOpenCanvas(wf)
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("编辑工作流") },
+                                                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                editingWorkflow = wf
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("从头运行") },
                                                             leadingIcon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
                                                                 scope.launch {
-                                                                    val (ok, msg) = repository.runWorkflow(wf.id)
+                                                                    val (ok, msg) = repository.runWorkflow(wf.id, fromBegin = true)
                                                                     if (ok) loadPage(0)
                                                                     snackbar?.showSnackbar(msg)
                                                                 }
                                                             },
                                                         )
                                                         DropdownMenuItem(
-                                                            text = { Text(if (isRunningState) "暂停工作流" else "启用工作流") },
-                                                            leadingIcon = { Icon(if (isRunningState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null) },
+                                                            text = { Text("继续运行") },
+                                                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
                                                                 scope.launch {
-                                                                    val (ok, msg) = if (isRunningState) {
-                                                                        repository.pauseWorkflow(wf.id)
-                                                                    } else {
+                                                                    val (ok, msg) = repository.runWorkflow(wf.id, fromBegin = false)
+                                                                    if (ok) loadPage(0)
+                                                                    snackbar?.showSnackbar(msg)
+                                                                }
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text(if (isPaused) "启用工作流" else "停用工作流") },
+                                                            leadingIcon = { Icon(if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                scope.launch {
+                                                                    val (ok, msg) = if (isPaused) {
                                                                         repository.startWorkflow(wf.id)
+                                                                    } else {
+                                                                        repository.pauseWorkflow(wf.id)
                                                                     }
                                                                     if (ok) loadPage(0)
                                                                     snackbar?.showSnackbar(msg)
                                                                 }
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("分享到社区") },
+                                                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                scope.launch {
+                                                                    val (ok, msg) = repository.shareWorkflow(wf)
+                                                                    if (ok) loadPage(1)
+                                                                    snackbar?.showSnackbar(msg)
+                                                                }
+                                                            },
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("重置状态") },
+                                                            leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
+                                                            onClick = {
+                                                                rowMenuOpen = false
+                                                                confirmResetWorkflow = wf
                                                             },
                                                         )
                                                         DropdownMenuItem(
@@ -319,15 +433,26 @@ fun WorkflowsScreen(
                                             if (wf.description.isNotBlank()) {
                                                 Text(wf.description, color = colors.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             }
+                                            if (wf.result.isNotBlank()) {
+                                                Text(
+                                                    text = "最近结果：${wf.result}",
+                                                    color = if (wf.state.equals("F", ignoreCase = true)) colors.danger else colors.textMuted,
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    text = "${wf.actions.size} 节点 · 已执行 ${wf.runCount} 次 · $cronDesc",
+                                                    text = "${wf.actions.size} 节点 · 已执行 ${wf.runCount} 次 · $triggerDesc",
                                                     color = colors.textMuted,
                                                     fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 Spacer(Modifier.width(8.dp))
@@ -338,7 +463,7 @@ fun WorkflowsScreen(
                                                         icon = Icons.Rounded.PlayArrow,
                                                         onClick = {
                                                             scope.launch {
-                                                                val (ok, msg) = repository.runWorkflow(wf.id)
+                                                                val (ok, msg) = repository.runWorkflow(wf.id, fromBegin = true)
                                                                 if (ok) loadPage(0)
                                                                 snackbar?.showSnackbar(msg)
                                                             }
@@ -439,6 +564,64 @@ fun WorkflowsScreen(
         }
     }
 
+    if (showCreateSheet || editingWorkflow != null) {
+        WorkflowEditorSheet(
+            existing = editingWorkflow,
+            onDismiss = {
+                showCreateSheet = false
+                editingWorkflow = null
+            },
+            onSave = { name, desc, triggerType, timer, eventType ->
+                val target = editingWorkflow
+                scope.launch {
+                    val (ok, msg) = if (target == null) {
+                        repository.createWorkflow(name, desc, triggerType, timer, eventType)
+                    } else {
+                        repository.updateWorkflow(
+                            target.copy(
+                                name = name,
+                                description = desc,
+                                triggerType = triggerType,
+                                timer = if (triggerType == "timer") timer else "",
+                                eventType = if (triggerType == "event") eventType else "",
+                            ),
+                        )
+                    }
+                    if (ok) {
+                        showCreateSheet = false
+                        editingWorkflow = null
+                        loadPage(0)
+                    }
+                    snackbar?.showSnackbar(msg)
+                }
+            },
+        )
+    }
+
+    confirmResetWorkflow?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmResetWorkflow = null },
+            title = { Text("重置工作流状态") },
+            text = { Text("确定要重置工作流「${target.name}」的运行状态和上下文进度吗？") },
+            dismissButton = {
+                TextButton(onClick = { confirmResetWorkflow = null }) { Text("取消") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val resetting = target
+                    confirmResetWorkflow = null
+                    scope.launch {
+                        val (ok, msg) = repository.resetWorkflow(resetting.id)
+                        if (ok) loadPage(0)
+                        snackbar?.showSnackbar(msg)
+                    }
+                }) {
+                    Text("确认重置", color = colors.warning)
+                }
+            },
+        )
+    }
+
     confirmDeleteWorkflow?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeleteWorkflow = null },
@@ -466,10 +649,127 @@ fun WorkflowsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkflowEditorSheet(
+    existing: WorkflowItemDto?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, description: String, triggerType: String, timer: String, eventType: String) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
+    var description by remember(existing) { mutableStateOf(existing?.description ?: "") }
+    var triggerType by remember(existing) { mutableStateOf(existing?.triggerType?.ifBlank { "timer" } ?: "timer") }
+    var timer by remember(existing) { mutableStateOf(existing?.timer?.ifBlank { "0 */6 * * *" } ?: "0 */6 * * *") }
+    var eventType by remember(existing) { mutableStateOf(existing?.eventType ?: "") }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.borderSubtle,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+    )
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (existing == null) "新增工作流" else "编辑工作流",
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("工作流名称 *") },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("描述（可选）") },
+                maxLines = 3,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("触发方式", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("timer" to "定时调度", "event" to "事件触发", "manual" to "仅手动").forEach { (id, label) ->
+                        NativeAdaptivePill(
+                            title = label,
+                            selected = triggerType == id,
+                            onClick = { triggerType = id },
+                        )
+                    }
+                }
+            }
+
+            if (triggerType == "timer") {
+                OutlinedTextField(
+                    value = timer,
+                    onValueChange = { timer = it },
+                    label = { Text("Cron 定时表达式") },
+                    placeholder = { Text("0 */6 * * *") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (timer.isNotBlank()) {
+                    Text(
+                        text = RustCoreBridge.analyzeCron(timer).descriptionZh,
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+            } else if (triggerType == "event") {
+                OutlinedTextField(
+                    value = eventType,
+                    onValueChange = { eventType = it },
+                    label = { Text("事件标识") },
+                    placeholder = { Text("例如：transfer.complete") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Button(
+                onClick = { onSave(name.trim(), description.trim(), triggerType, timer.trim(), eventType.trim()) },
+                enabled = name.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+                Text(if (existing == null) "创建工作流" else "保存修改", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
 /**
- * 纯 Compose 原生工作流节点画布（升级为统一 `ExpressiveTintedScaffold` 并支持直接运行/启停工作流）：
- * 支持双指缩放和平移、点阵背景、纵/横智能贝塞尔连线、玻璃节点卡片与底部实时节点属性检视浮卡。
+ * 纯 Compose 原生可编辑工作流画布（全面对齐 iOS `NativeWorkflowCanvasPage`）：
+ * - 加载最新 `/api/v1/workflow/{id}` 详情与 `/api/v1/workflow/actions` 动作目录；
+ * - 支持双指缩放平移、单节点拖拽重排、带方向箭头贝塞尔连线、添加/删除节点、动态节点参数编辑、连线管理与保存回写 `PUT /api/v1/workflow/{id}`。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkflowCanvasScreen(
     workflow: WorkflowItemDto,
@@ -483,50 +783,98 @@ fun WorkflowCanvasScreen(
     val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val nodeWidthDp = 172f
-    val nodeHeightDp = 90f
+    val nodeWidthDp = 176f
+    val nodeHeightDp = 92f
     val nodeWidthPx = with(density) { nodeWidthDp.dp.toPx() }
     val nodeHeightPx = with(density) { nodeHeightDp.dp.toPx() }
-    val resolvedActions = remember(workflow.actions) { resolveNonOverlappingNodes(workflow.actions) }
 
-    var currentState by remember(workflow.id) { mutableStateOf(workflow.state) }
+    var activeWorkflow by remember(workflow.id) { mutableStateOf(workflow) }
+    var nodes by remember(workflow.id) { mutableStateOf(resolveNonOverlappingNodes(workflow.actions)) }
+    var edges by remember(workflow.id) { mutableStateOf(workflow.flows) }
+    var actionCatalog by remember { mutableStateOf<List<WorkflowActionCatalogDto>>(emptyList()) }
+    var isLoadingDetail by remember(workflow.id) { mutableStateOf(repository != null && workflow.id > 0) }
+    var isSaving by remember { mutableStateOf(false) }
+    var hasUnsavedChanges by remember(workflow.id) { mutableStateOf(false) }
+
     var scale by remember { mutableFloatStateOf(0.86f) }
     var panX by remember { mutableFloatStateOf(with(density) { 18.dp.toPx() }) }
     var panY by remember { mutableFloatStateOf(with(density) { (if (compactHeight) 18.dp else 42.dp).toPx() }) }
-    var selectedNode by remember { mutableStateOf(resolvedActions.firstOrNull()) }
+    var selectedNodeId by remember(workflow.id) { mutableStateOf<String?>(null) }
 
-    val isRunningState = currentState == "W" || currentState == "R"
+    var showAddNodeSheet by remember { mutableStateOf(false) }
+    var showNodeEditorSheet by remember { mutableStateOf(false) }
+    var showLinkSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(workflow.id) {
+        if (repository != null && workflow.id > 0) {
+            coroutineScope {
+                launch {
+                    val detail = repository.fetchWorkflowDetail(workflow.id)
+                    if (detail != null) {
+                        activeWorkflow = detail
+                        nodes = resolveNonOverlappingNodes(detail.actions)
+                        edges = detail.flows
+                        hasUnsavedChanges = false
+                    }
+                    isLoadingDetail = false
+                }
+                launch {
+                    actionCatalog = repository.fetchWorkflowActionCatalog()
+                }
+            }
+        }
+    }
+
+    val selectedNode = nodes.firstOrNull { it.id == selectedNodeId }
+    val (stateLabel, stateTone) = workflowStateMeta(activeWorkflow.state)
+    val stateColor = when (stateTone) {
+        "info" -> colors.info
+        "success" -> colors.success
+        "danger" -> colors.danger
+        "warning" -> colors.warning
+        else -> colors.accent
+    }
+    val isPaused = activeWorkflow.state.equals("P", ignoreCase = true)
+
+    fun saveCanvas() {
+        val repo = repository ?: return
+        if (activeWorkflow.id <= 0 || isSaving) return
+        isSaving = true
+        scope.launch {
+            val payload = activeWorkflow.copy(actions = nodes, flows = edges)
+            val (ok, msg) = repo.updateWorkflow(payload)
+            isSaving = false
+            if (ok) {
+                activeWorkflow = payload
+                hasUnsavedChanges = false
+            }
+            snackbar?.showSnackbar(msg)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         ExpressiveTintedScaffold(
-            title = workflow.name,
-            subtitle = "${resolvedActions.size} 节点 · ${workflow.flows.size} 连线",
+            title = activeWorkflow.name,
+            subtitle = "${nodes.size} 节点 · ${edges.size} 连线",
             onBack = onBack,
             actions = {
-                if (repository != null && workflow.id > 0) {
+                if (repository != null && activeWorkflow.id > 0) {
                     ExpressiveHeaderActionButton(
-                        icon = if (isRunningState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isRunningState) "暂停工作流" else "启用工作流",
-                        onClick = {
-                            scope.launch {
-                                val (ok, msg) = if (isRunningState) {
-                                    repository.pauseWorkflow(workflow.id)
-                                } else {
-                                    repository.startWorkflow(workflow.id)
-                                }
-                                if (ok) {
-                                    currentState = if (isRunningState) "P" else "W"
-                                }
-                                snackbar?.showSnackbar(msg)
-                            }
-                        },
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "添加动作节点",
+                        onClick = { showAddNodeSheet = true },
+                    )
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.Save,
+                        contentDescription = "保存画布",
+                        onClick = { saveCanvas() },
                     )
                     ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.PlayCircle,
-                        contentDescription = "立即运行",
+                        contentDescription = "从头运行",
                         onClick = {
                             scope.launch {
-                                val (_, msg) = repository.runWorkflow(workflow.id)
+                                val (_, msg) = repository.runWorkflow(activeWorkflow.id, fromBegin = true)
                                 snackbar?.showSnackbar(msg)
                             }
                         },
@@ -536,23 +884,50 @@ fun WorkflowCanvasScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = if (compactHeight) 4.dp else 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compactHeight) 4.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                        NativeAdaptiveBadge(
-                            text = if (isRunningState) "调度已启用" else "调度已暂停",
-                            tint = if (isRunningState) colors.success else colors.warning,
-                        )
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(onClick = { scale = (scale - 0.12f).coerceAtLeast(0.45f) }, modifier = Modifier.size(32.dp)) {
+                        NativeAdaptiveBadge(text = stateLabel, tint = stateColor)
+                        if (hasUnsavedChanges) {
+                            NativeAdaptiveBadge(text = "未保存", tint = colors.warning)
+                        }
+                        if (repository != null && activeWorkflow.id > 0) {
+                            NativeAdaptivePill(
+                                title = if (isPaused) "启用" else "停用",
+                                selected = false,
+                                icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                onClick = {
+                                    scope.launch {
+                                        val (ok, msg) = if (isPaused) {
+                                            repository.startWorkflow(activeWorkflow.id)
+                                        } else {
+                                            repository.pauseWorkflow(activeWorkflow.id)
+                                        }
+                                        if (ok) {
+                                            activeWorkflow = activeWorkflow.copy(state = if (isPaused) "W" else "P")
+                                        }
+                                        snackbar?.showSnackbar(msg)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(onClick = { scale = (scale - 0.12f).coerceAtLeast(0.45f) }, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Rounded.ZoomOut, contentDescription = "缩小", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                         }
-                        NativeAdaptiveBadge("${(scale * 100).roundToInt()}%")
-                        IconButton(onClick = { scale = (scale + 0.12f).coerceAtMost(1.8f) }, modifier = Modifier.size(32.dp)) {
+                        Box(
+                            modifier = Modifier.clickable {
+                                scale = 0.86f
+                                panX = with(density) { 18.dp.toPx() }
+                                panY = with(density) { (if (compactHeight) 18.dp else 42.dp).toPx() }
+                            },
+                        ) {
+                            NativeAdaptiveBadge("${(scale * 100).roundToInt()}%")
+                        }
+                        IconButton(onClick = { scale = (scale + 0.12f).coerceAtMost(1.8f) }, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Rounded.ZoomIn, contentDescription = "放大", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -562,6 +937,9 @@ fun WorkflowCanvasScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { selectedNodeId = null })
+                        }
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 scale = (scale * zoom).coerceIn(0.45f, 1.8f)
@@ -585,45 +963,105 @@ fun WorkflowCanvasScreen(
                             }
                         }
 
-                        val nodeMap = resolvedActions.associateBy { it.id }
-                        workflow.flows.forEach { edge ->
+                        val nodeMap = nodes.associateBy { it.id }
+                        edges.forEach { edge ->
                             val src = nodeMap[edge.source] ?: return@forEach
                             val dst = nodeMap[edge.target] ?: return@forEach
-                            val isHorizontal = dst.x > src.x + nodeWidthDp * 0.65f
+                            val isHighlighted = selectedNodeId != null && (edge.source == selectedNodeId || edge.target == selectedNodeId)
+                            val isHorizontal = dst.x > src.x + nodeWidthDp * 0.55f
                             val sx: Float
                             val sy: Float
                             val ex: Float
                             val ey: Float
-                            val path = Path()
+                            val c1x: Float
+                            val c1y: Float
+                            val c2x: Float
+                            val c2y: Float
                             if (isHorizontal) {
                                 sx = (src.x.dp.toPx() + nodeWidthPx) * scale + panX
                                 sy = (src.y.dp.toPx() + nodeHeightPx * 0.48f) * scale + panY
                                 ex = dst.x.dp.toPx() * scale + panX
                                 ey = (dst.y.dp.toPx() + nodeHeightPx * 0.48f) * scale + panY
                                 val ctrlSpan = ((ex - sx) * 0.48f).coerceAtLeast(48.dp.toPx() * scale)
-                                path.moveTo(sx, sy)
-                                path.cubicTo(sx + ctrlSpan, sy, ex - ctrlSpan, ey, ex, ey)
+                                c1x = sx + ctrlSpan; c1y = sy
+                                c2x = ex - ctrlSpan; c2y = ey
                             } else {
                                 sx = (src.x.dp.toPx() + nodeWidthPx * 0.5f) * scale + panX
                                 sy = (src.y.dp.toPx() + nodeHeightPx * 0.94f) * scale + panY
                                 ex = (dst.x.dp.toPx() + nodeWidthPx * 0.5f) * scale + panX
                                 ey = dst.y.dp.toPx() * scale + panY
                                 val ctrlSpan = ((ey - sy) * 0.52f).coerceAtLeast(36.dp.toPx() * scale)
-                                path.moveTo(sx, sy)
-                                path.cubicTo(sx, sy + ctrlSpan, ex, ey - ctrlSpan, ex, ey)
+                                c1x = sx; c1y = sy + ctrlSpan
+                                c2x = ex; c2y = ey - ctrlSpan
+                            }
+                            val path = Path().apply {
+                                moveTo(sx, sy)
+                                cubicTo(c1x, c1y, c2x, c2y, ex, ey)
+                            }
+                            val edgeBrush = if (isHighlighted || selectedNodeId == null) {
+                                Brush.linearGradient(listOf(colors.accent, colors.pink), start = Offset(sx, sy), end = Offset(ex, ey))
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(colors.textMuted.copy(alpha = 0.45f), colors.textMuted.copy(alpha = 0.45f)),
+                                    start = Offset(sx, sy),
+                                    end = Offset(ex, ey),
+                                )
                             }
                             drawPath(
                                 path = path,
-                                brush = Brush.linearGradient(listOf(colors.accent, colors.pink), start = Offset(sx, sy), end = Offset(ex, ey)),
-                                style = Stroke(width = 3.dp.toPx() * scale, cap = StrokeCap.Round),
+                                brush = edgeBrush,
+                                style = Stroke(width = (if (isHighlighted) 3.4f else 2.6f).dp.toPx() * scale, cap = StrokeCap.Round),
                             )
-                            drawCircle(colors.accent, radius = 4.5.dp.toPx() * scale, center = Offset(sx, sy))
-                            drawCircle(colors.pink, radius = 4.5.dp.toPx() * scale, center = Offset(ex, ey))
+                            val angle = atan2((ey - c2y).toDouble(), (ex - c2x).toDouble())
+                            val arrowLen = 9.dp.toPx() * scale
+                            val arrowSpread = 0.45
+                            val ax1 = ex - (arrowLen * cos(angle - arrowSpread)).toFloat()
+                            val ay1 = ey - (arrowLen * sin(angle - arrowSpread)).toFloat()
+                            val ax2 = ex - (arrowLen * cos(angle + arrowSpread)).toFloat()
+                            val ay2 = ey - (arrowLen * sin(angle + arrowSpread)).toFloat()
+                            val arrowColor = if (isHighlighted || selectedNodeId == null) colors.pink else colors.textMuted.copy(alpha = 0.55f)
+                            drawLine(arrowColor, Offset(ex, ey), Offset(ax1, ay1), strokeWidth = 2.4.dp.toPx() * scale, cap = StrokeCap.Round)
+                            drawLine(arrowColor, Offset(ex, ey), Offset(ax2, ay2), strokeWidth = 2.4.dp.toPx() * scale, cap = StrokeCap.Round)
+                            drawCircle(colors.accent, radius = 4.dp.toPx() * scale, center = Offset(sx, sy))
                         }
                     }
 
-                    resolvedActions.forEach { node ->
-                        val isSelected = selectedNode?.id == node.id
+                    if (isLoadingDetail && nodes.isEmpty()) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    } else if (nodes.isEmpty()) {
+                        CinematicPanel(
+                            padding = 24.dp,
+                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
+                                Text("当前工作流还没有节点", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "点击右上角「+」添加动作节点并自动编排连线，拖动节点即可调整布局。",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (repository != null) {
+                                    NativeAdaptivePill(
+                                        title = "添加动作节点",
+                                        selected = true,
+                                        icon = Icons.Rounded.Add,
+                                        onClick = { showAddNodeSheet = true },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    nodes.forEach { node ->
+                        val isSelected = selectedNodeId == node.id
                         Box(
                             modifier = Modifier
                                 .offset {
@@ -641,27 +1079,41 @@ fun WorkflowCanvasScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     if (isSelected) {
-                                        colors.accent.copy(alpha = if (colors.isDark) 0.36f else 0.20f)
+                                        colors.accent.copy(alpha = if (colors.isDark) 0.34f else 0.18f)
                                     } else {
-                                        if (colors.isDark) Color(0xCC282236) else Color(0xEEFFFFFF)
+                                        if (colors.isDark) Color(0xDD222736) else Color(0xF5FFFFFF)
                                     },
                                 )
                                 .border(
-                                    width = if (isSelected) 1.5.dp else 0.85.dp,
-                                    color = if (isSelected) colors.accent else colors.borderSubtle.copy(alpha = 0.55f),
+                                    width = if (isSelected) 1.6.dp else 0.9.dp,
+                                    color = if (isSelected) colors.accent else colors.borderSubtle.copy(alpha = 0.65f),
                                     shape = RoundedCornerShape(16.dp),
                                 )
-                                .clickable { selectedNode = node }
+                                .pointerInput(node.id, scale) {
+                                    detectDragGestures(
+                                        onDragStart = { selectedNodeId = node.id },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val dxDp = with(density) { (dragAmount.x / scale).toDp().value }
+                                            val dyDp = with(density) { (dragAmount.y / scale).toDp().value }
+                                            nodes = nodes.map { cur ->
+                                                if (cur.id == node.id) cur.copy(x = cur.x + dxDp, y = cur.y + dyDp) else cur
+                                            }
+                                            hasUnsavedChanges = true
+                                        },
+                                    )
+                                }
+                                .clickable { selectedNodeId = node.id }
                                 .padding(12.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(7.dp).clip(CircleShape).background(if (isSelected) colors.accent else colors.success))
-                                    Text(node.name, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(node.name, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Text(node.type, color = colors.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                Text(node.type, color = colors.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (node.description.isNotBlank()) {
-                                    Text(node.description, color = colors.textMuted, fontSize = 11.sp, maxLines = 2)
+                                    Text(node.description, color = colors.textMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -670,32 +1122,417 @@ fun WorkflowCanvasScreen(
             }
         }
 
-        selectedNode?.let { node ->
+        if (selectedNode != null) {
             CinematicPanel(
-                padding = if (compactHeight) 12.dp else 16.dp,
+                padding = if (compactHeight) 12.dp else 15.dp,
                 elevatedBlur = true,
                 modifier = Modifier
                     .align(if (isWideCanvas) Alignment.BottomEnd else Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(
-                        start = 18.dp,
-                        end = 18.dp,
-                        bottom = (if (compactHeight) 12.dp else 24.dp) + bottomOverlayInset,
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = (if (compactHeight) 10.dp else 18.dp) + bottomOverlayInset,
                     )
-                    .then(if (isWideCanvas) Modifier.widthIn(max = 340.dp) else Modifier.fillMaxWidth()),
+                    .then(if (isWideCanvas) Modifier.widthIn(max = 380.dp) else Modifier.fillMaxWidth()),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(if (compactHeight) 5.dp else 8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compactHeight) 6.dp else 10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(node.name, color = colors.textPrimary, fontSize = if (compactHeight) 15.sp else 16.sp, fontWeight = FontWeight.Bold)
-                            Text("${node.type} · 参数 ${node.paramCount} 项", color = colors.textSecondary, fontSize = 12.sp)
+                            Text(selectedNode.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${selectedNode.type} · 参数 ${selectedNode.paramCount} 项", color = colors.textSecondary, fontSize = 12.sp)
                         }
-                        IconButton(onClick = { selectedNode = null }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = colors.textMuted)
+                        IconButton(onClick = { selectedNodeId = null }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "取消选中", tint = colors.textMuted)
                         }
                     }
-                    if (node.description.isNotBlank()) {
-                        Text(node.description, color = colors.textSecondary, fontSize = 13.sp, maxLines = if (compactHeight) 2 else 4, overflow = TextOverflow.Ellipsis)
+                    if (selectedNode.description.isNotBlank()) {
+                        Text(selectedNode.description, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        NativeAdaptivePill(
+                            title = "编辑参数",
+                            selected = true,
+                            icon = Icons.Rounded.Tune,
+                            onClick = { showNodeEditorSheet = true },
+                        )
+                        NativeAdaptivePill(
+                            title = "连线",
+                            selected = false,
+                            icon = Icons.Rounded.Link,
+                            onClick = { showLinkSheet = true },
+                        )
+                        NativeAdaptivePill(
+                            title = "删除",
+                            selected = false,
+                            icon = Icons.Rounded.Delete,
+                            onClick = {
+                                val removingId = selectedNode.id
+                                nodes = nodes.filterNot { it.id == removingId }
+                                edges = edges.filterNot { it.source == removingId || it.target == removingId }
+                                selectedNodeId = null
+                                hasUnsavedChanges = true
+                            },
+                        )
+                    }
+                }
+            }
+        } else if (nodes.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = (if (compactHeight) 8.dp else 14.dp) + bottomOverlayInset)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                nodes.forEach { n ->
+                    NativeAdaptivePill(
+                        title = n.name,
+                        selected = false,
+                        onClick = { selectedNodeId = n.id },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddNodeSheet) {
+        WorkflowAddNodeSheet(
+            catalog = actionCatalog,
+            onDismiss = { showAddNodeSheet = false },
+            onSelect = { def ->
+                val anchor = selectedNode ?: nodes.lastOrNull()
+                val newId = "node_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+                val newX = if (anchor != null) anchor.x + 240f else 48f
+                val newY = anchor?.y ?: 80f
+                val parsedData = parseActionDataMap(def.dataJson)
+                val newNode = WorkflowActionDto(
+                    id = newId,
+                    type = def.type,
+                    name = def.name.ifBlank { def.type },
+                    description = def.description,
+                    x = newX,
+                    y = newY,
+                    paramCount = parsedData.size,
+                    dataJson = def.dataJson.ifBlank { "{}" },
+                )
+                nodes = nodes + newNode
+                if (anchor != null) {
+                    edges = edges + WorkflowFlowEdgeDto(
+                        id = "edge_${anchor.id}_$newId",
+                        source = anchor.id,
+                        target = newId,
+                        animated = true,
+                    )
+                }
+                selectedNodeId = newId
+                hasUnsavedChanges = true
+                showAddNodeSheet = false
+            },
+        )
+    }
+
+    if (showNodeEditorSheet && selectedNode != null) {
+        WorkflowNodeEditorSheet(
+            node = selectedNode,
+            onDismiss = { showNodeEditorSheet = false },
+            onApply = { updated ->
+                nodes = nodes.map { if (it.id == updated.id) updated else it }
+                hasUnsavedChanges = true
+                showNodeEditorSheet = false
+            },
+        )
+    }
+
+    if (showLinkSheet && selectedNode != null) {
+        WorkflowNodeLinkSheet(
+            sourceNode = selectedNode,
+            allNodes = nodes,
+            edges = edges,
+            onDismiss = { showLinkSheet = false },
+            onToggleEdge = { targetId, enabled ->
+                edges = if (enabled) {
+                    if (edges.any { it.source == selectedNode.id && it.target == targetId }) edges
+                    else edges + WorkflowFlowEdgeDto(
+                        id = "edge_${selectedNode.id}_$targetId",
+                        source = selectedNode.id,
+                        target = targetId,
+                        animated = true,
+                    )
+                } else {
+                    edges.filterNot { it.source == selectedNode.id && it.target == targetId }
+                }
+                hasUnsavedChanges = true
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkflowAddNodeSheet(
+    catalog: List<WorkflowActionCatalogDto>,
+    onDismiss: () -> Unit,
+    onSelect: (WorkflowActionCatalogDto) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(catalog, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) catalog
+        else catalog.filter {
+            it.name.lowercase().contains(q) || it.type.lowercase().contains(q) || it.description.lowercase().contains(q)
+        }
+    }
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("添加动作节点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索动作名称或类型") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (filtered.isEmpty()) {
+                Text("暂无匹配的动作节点", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(360.dp),
+                ) {
+                    items(filtered, key = { it.type }) { def ->
+                        CinematicPanel(
+                            padding = 14.dp,
+                            modifier = Modifier.clickable { onSelect(def) },
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(def.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(def.type, color = colors.accent, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                if (def.description.isNotBlank()) {
+                                    Text(def.description, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkflowNodeEditorSheet(
+    node: WorkflowActionDto,
+    onDismiss: () -> Unit,
+    onApply: (WorkflowActionDto) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    var name by remember(node.id) { mutableStateOf(node.name) }
+    var description by remember(node.id) { mutableStateOf(node.description) }
+    var timeoutText by remember(node.id) { mutableStateOf(node.timeout?.toString() ?: "") }
+
+    val initialMap = remember(node.id, node.dataJson) { parseActionDataMap(node.dataJson) }
+    val boolParams = remember(node.id) {
+        mutableStateMapOf<String, Boolean>().apply {
+            initialMap.forEach { (k, v) ->
+                (v as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull?.let { put(k, it) }
+            }
+        }
+    }
+    val textParams = remember(node.id) {
+        mutableStateMapOf<String, String>().apply {
+            initialMap.forEach { (k, v) ->
+                val prim = v as? JsonPrimitive
+                val isBool = prim != null && !prim.isString && prim.booleanOrNull != null
+                if (!isBool) {
+                    put(k, if (prim != null && prim.isString) prim.content else v.toString())
+                }
+            }
+        }
+    }
+    val numericKeys = remember(node.id) {
+        initialMap.filter { (_, v) ->
+            val p = v as? JsonPrimitive
+            p != null && !p.isString && p.booleanOrNull == null && (p.longOrNull != null || p.doubleOrNull != null)
+        }.keys
+    }
+    var newParamKey by remember { mutableStateOf("") }
+    var newParamVal by remember { mutableStateOf("") }
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("节点参数配置", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(node.type, color = colors.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("节点名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("节点说明") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = timeoutText, onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } }, label = { Text("超时时间（秒，可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+            if (boolParams.isNotEmpty() || textParams.isNotEmpty()) {
+                HorizontalDivider(color = colors.borderSubtle)
+                Text("动作参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            boolParams.keys.sorted().forEach { key ->
+                val checked = boolParams[key] ?: false
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(key, color = colors.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = { boolParams[key] = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                    )
+                }
+            }
+
+            textParams.keys.sorted().forEach { key ->
+                OutlinedTextField(
+                    value = textParams[key] ?: "",
+                    onValueChange = { textParams[key] = it },
+                    label = { Text(key) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            HorizontalDivider(color = colors.borderSubtle)
+            Text("新增自定义参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = newParamKey, onValueChange = { newParamKey = it }, label = { Text("参数键") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = newParamVal, onValueChange = { newParamVal = it }, label = { Text("参数值") }, singleLine = true, modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        val k = newParamKey.trim()
+                        if (k.isNotEmpty()) {
+                            textParams[k] = newParamVal.trim()
+                            newParamKey = ""
+                            newParamVal = ""
+                        }
+                    },
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "添加参数", tint = colors.accent)
+                }
+            }
+
+            Button(
+                onClick = {
+                    val rebuilt = buildMap<String, JsonElement> {
+                        boolParams.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+                        textParams.forEach { (k, v) ->
+                            val elem: JsonElement = when {
+                                k in numericKeys && v.toLongOrNull() != null -> JsonPrimitive(v.toLong())
+                                k in numericKeys && v.toDoubleOrNull() != null -> JsonPrimitive(v.toDouble())
+                                v.startsWith("{") || v.startsWith("[") -> runCatching { workflowJson.parseToJsonElement(v) }.getOrElse { JsonPrimitive(v) }
+                                else -> JsonPrimitive(v)
+                            }
+                            put(k, elem)
+                        }
+                    }
+                    onApply(
+                        node.copy(
+                            name = name.trim().ifBlank { node.name },
+                            description = description.trim(),
+                            timeout = timeoutText.toIntOrNull(),
+                            paramCount = rebuilt.size,
+                            dataJson = JsonObject(rebuilt).toString(),
+                        ),
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("应用参数（记得点右上角保存）", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkflowNodeLinkSheet(
+    sourceNode: WorkflowActionDto,
+    allNodes: List<WorkflowActionDto>,
+    edges: List<WorkflowFlowEdgeDto>,
+    onDismiss: () -> Unit,
+    onToggleEdge: (targetId: String, enabled: Boolean) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val targets = allNodes.filter { it.id != sourceNode.id }
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("连线管理", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("从「${sourceNode.name}」指向下游节点", color = colors.textSecondary, fontSize = 12.5.sp)
+                }
+                TextButton(onClick = onDismiss) { Text("完成") }
+            }
+            if (targets.isEmpty()) {
+                Text("画布中暂无其他节点可建立连线，请先添加更多动作节点。", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(320.dp),
+                ) {
+                    items(targets, key = { it.id }) { target ->
+                        val connected = edges.any { it.source == sourceNode.id && it.target == target.id }
+                        CinematicPanel(padding = 14.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(target.name, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(target.type, color = colors.textSecondary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                }
+                                Switch(
+                                    checked = connected,
+                                    onCheckedChange = { onToggleEdge(target.id, it) },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                                )
+                            }
+                        }
                     }
                 }
             }

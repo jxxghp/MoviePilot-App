@@ -29,7 +29,6 @@ export const MORE_TOOL_ITEMS: MoreToolItem[] = [
   { id: 'downloads', title: '下载管理', subtitle: '实时速率与任务控制', symbolName: 'sys.symbol.arrow_down_circle', tintHex: '#38B2AC', group: 0 },
   { id: 'files', title: '文件管理', subtitle: '多存储浏览与整理播放', symbolName: 'sys.symbol.folder', tintHex: '#5AC8FA', group: 0 },
   { id: 'history', title: '整理历史', subtitle: '入库记录与手动重整理', symbolName: 'sys.symbol.clock', tintHex: '#64A2FF', group: 0 },
-  { id: 'media_library', title: '媒体库', subtitle: 'Emby / Jellyfin / Plex', symbolName: 'sys.symbol.film', tintHex: '#47A3FA', group: 0 },
   // 1. 插件与工作流（品牌紫青收束）
   { id: 'plugins', title: '插件中心', subtitle: '已安装与市场扩展', symbolName: 'sys.symbol.puzzle', tintHex: '#8E7BFF', group: 1 },
   { id: 'workflows', title: '工作流', subtitle: '自动化流程与节点画布', symbolName: 'sys.symbol.share', tintHex: '#7A68F0', group: 1 },
@@ -784,24 +783,24 @@ export struct HarmonyBottomNavBar {
               } else {
                 SymbolGlyph($r(this.tabSymbol(tab, this.selectedTab === tab)))
                   .fontSize(20)
-                  .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
+                  .fontColor([this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827')])
               }
               Text(this.tabLabel(tab))
                 .fontSize(10.5)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
-                .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
+                .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
             }
             .layoutWeight(1)
             .height(this.isCompact() ? 44 : 50)
             .justifyContent(FlexAlign.Center)
             .borderRadius(this.isCompact() ? 22 : 25)
             .backgroundColor(this.selectedTab === tab
-              ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '34' : '1E')
+              ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3A' : '1E')
               : Color.Transparent)
             .border(this.selectedTab === tab
               ? {
-                width: 0.6,
-                color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '50' : '2E'),
+                width: 0.75,
+                color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '5A' : '32'),
                 radius: this.isCompact() ? 22 : 25
               }
               : { width: 0, color: Color.Transparent, radius: this.isCompact() ? 22 : 25 })
@@ -829,7 +828,7 @@ export struct HarmonyBottomNavBar {
         Stack({ alignContent: Alignment.Center }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(this.isCompact() ? 19 : 22)
-            .fontColor([mpPrimaryText(this.isDark)])
+            .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
         }
         .width(this.barHeightVp())
         .height(this.barHeightVp())

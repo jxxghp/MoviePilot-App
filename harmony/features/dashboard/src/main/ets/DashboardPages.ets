@@ -988,7 +988,7 @@ export struct HarmonyDashboardPage {
       .layoutWeight(1)
 
       Blank().width(0).height(0).bindSheet($$this.showMessagesSheet, this.messagesSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -996,7 +996,7 @@ export struct HarmonyDashboardPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showModulesSheet, this.modulesSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,

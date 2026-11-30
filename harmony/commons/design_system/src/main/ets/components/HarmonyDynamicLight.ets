@@ -63,7 +63,7 @@ export class HarmonyThemeColors {
   }
 
   static barFallback(isDark: boolean): string {
-    return isDark ? '#E6171D28' : '#ECF9FBFE';
+    return isDark ? '#8C0D121C' : '#B4FFFFFF';
   }
 
   static overlayFallback(isDark: boolean): string {
@@ -293,7 +293,7 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
 
   private resolveImmersiveStyle(): uiMaterial.ImmersiveStyle {
     if (this.role === 'bar') {
-      return uiMaterial.ImmersiveStyle.THICK;
+      return uiMaterial.ImmersiveStyle.REGULAR;
     }
     if (this.role === 'overlay') {
       return uiMaterial.ImmersiveStyle.THICK;
@@ -306,7 +306,7 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
 
   private resolveImmersiveTint(): ResourceColor {
     if (this.role === 'bar') {
-      return this.isDark ? '#E0171D28' : '#EBF9FBFE';
+      return this.isDark ? '#96101622' : '#B8FFFFFF';
     }
     if (this.role === 'pill') {
       return this.isDark ? '#CC1E2635' : '#E8FFFFFF';
@@ -320,19 +320,19 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
   private applyFallbackSurface(instance: CommonAttribute): void {
     if (this.role === 'bar') {
       instance.backgroundColor(HarmonyThemeColors.barFallback(this.isDark));
-      instance.backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THICK, {
+      instance.backgroundBlurStyle(BlurStyle.COMPONENT_REGULAR, {
         colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT,
         adaptiveColor: AdaptiveColor.DEFAULT
       });
       instance.border({
-        width: 0.8,
-        color: this.isDark ? '#2BFFFFFF' : '#22000000',
+        width: 0.9,
+        color: this.isDark ? '#38FFFFFF' : '#CCFFFFFF',
         radius: this.cornerRadius
       });
       instance.shadow({
-        radius: this.isDark ? 20 : 16,
-        color: this.isDark ? '#55000000' : '#1E000000',
-        offsetY: 6
+        radius: this.isDark ? 24 : 18,
+        color: this.isDark ? '#66000000' : '#200F172A',
+        offsetY: 8
       });
       return;
     }

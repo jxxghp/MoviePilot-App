@@ -7,6 +7,7 @@ import {
   NativeHuksStore,
   MpDashboardStats,
   MpUserItem,
+  MpUserSavePayload,
   MpPluginItem,
   MpCommunityState,
   MpCommunityMedal,
@@ -1684,7 +1685,7 @@ export struct HarmonyPluginsPage {
         }
 
         Blank().width(0).height(0).bindSheet($$this.showPluginActionSheet, this.pluginActionSheetBuilder(), {
-          detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+          detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
@@ -1702,7 +1703,7 @@ export struct HarmonyPluginsPage {
         })
 
         Blank().width(0).height(0).bindSheet($$this.showMarketDetailSheet, this.marketDetailSheetBuilder(), {
-          detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+          detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
@@ -1829,6 +1830,24 @@ export struct HarmonySettingsHubPage {
   // 弹层开关
   @State private showAppearanceSheet: boolean = false;
   @State private showUsersSheet: boolean = false;
+  @State private showUserEditorSheet: boolean = false;
+  @State private userSearchText: string = '';
+  @State private userFeedback: string = '';
+  @State private userFeedbackErr: boolean = false;
+  @State private userEditorCreate: boolean = true;
+  @State private userEditorId: number = 0;
+  @State private userEditorRawJson: string = '';
+  @State private userEditorName: string = '';
+  @State private userEditorEmail: string = '';
+  @State private userEditorPassword: string = '';
+  @State private userEditorActive: boolean = true;
+  @State private userEditorSuperuser: boolean = false;
+  @State private userEditorPermDiscovery: boolean = true;
+  @State private userEditorPermSearch: boolean = true;
+  @State private userEditorPermSubscribe: boolean = true;
+  @State private userEditorPermManage: boolean = false;
+  @State private userEditorSaving: boolean = false;
+  @State private userEditorError: string = '';
   @State private showAuthorizationSheet: boolean = false;
   @State private showMediaSourcesSheet: boolean = false;
   @State private showSubscribeSearchSheet: boolean = false;
@@ -2118,6 +2137,138 @@ export struct HarmonySettingsHubPage {
     this.dirScraping = item ? item.scraping : true;
     this.dirNotify = item ? item.notify : true;
     this.showCrudEditor = true;
+  }
+
+  private canDeleteUser(u: MpUserItem): boolean {
+    return !u.isSuperuser && u.name.trim().toLowerCase() !== this.userName.trim().toLowerCase();
+  }
+
+  private filteredUsers(): MpUserItem[] {
+    const q = this.userSearchText.trim().toLowerCase();
+    if (q.length === 0) {
+      return this.users;
+    }
+    return this.users.filter((u: MpUserItem) => {
+      return u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+    });
+  }
+
+  private filteredAdmins(): MpUserItem[] {
+    return this.filteredUsers().filter((u: MpUserItem) => u.isSuperuser);
+  }
+
+  private filteredMembers(): MpUserItem[] {
+    return this.filteredUsers().filter((u: MpUserItem) => !u.isSuperuser);
+  }
+
+  private currentEditingUser(): MpUserItem | null {
+    if (this.userEditorCreate || this.userEditorId <= 0) {
+      return null;
+    }
+    for (let i = 0; i < this.users.length; i++) {
+      if (this.users[i].id === this.userEditorId) {
+        return this.users[i];
+      }
+    }
+    return null;
+  }
+
+  private userPermissionSummary(u: MpUserItem): string {
+    if (u.isSuperuser) {
+      return '全部管理权限';
+    }
+    const labels: string[] = [];
+    if (u.permDiscovery !== false) { labels.push('发现'); }
+    if (u.permSearch !== false) { labels.push('搜索'); }
+    if (u.permSubscribe !== false) { labels.push('订阅'); }
+    if (u.permManage === true) { labels.push('管理'); }
+    return labels.length > 0 ? labels.join(' · ') : (u.isActive ? '账号已启用' : '账号已停用');
+  }
+
+  private openUserEditor(existing: MpUserItem | null): void {
+    this.userEditorCreate = existing === null;
+    this.userEditorId = existing ? existing.id : 0;
+    this.userEditorRawJson = existing?.rawJson ?? '';
+    this.userEditorName = existing ? existing.name : '';
+    this.userEditorEmail = existing ? existing.email : '';
+    this.userEditorPassword = '';
+    this.userEditorActive = existing ? existing.isActive : true;
+    this.userEditorSuperuser = existing ? existing.isSuperuser : false;
+    this.userEditorPermDiscovery = existing ? (existing.permDiscovery !== false) : true;
+    this.userEditorPermSearch = existing ? (existing.permSearch !== false) : true;
+    this.userEditorPermSubscribe = existing ? (existing.permSubscribe !== false) : true;
+    this.userEditorPermManage = existing ? (existing.permManage === true) : false;
+    this.userEditorError = '';
+    this.userEditorSaving = false;
+    this.showUsersSheet = false;
+    this.showUserEditorSheet = true;
+  }
+
+  private canSubmitUserForm(): boolean {
+    if (this.userEditorSaving) { return false; }
+    if (this.userEditorName.trim().length === 0) { return false; }
+    if (this.userEditorCreate && this.userEditorPassword.length === 0) { return false; }
+    return true;
+  }
+
+  private async saveUserForm(): Promise<void> {
+    if (!this.canSubmitUserForm()) { return; }
+    this.userEditorSaving = true;
+    this.userEditorError = '';
+    const payload: MpUserSavePayload = {
+      id: this.userEditorCreate ? undefined : this.userEditorId,
+      name: this.userEditorName.trim(),
+      email: this.userEditorEmail.trim(),
+      password: this.userEditorPassword,
+      isActive: this.userEditorActive,
+      isSuperuser: this.userEditorSuperuser,
+      permDiscovery: this.userEditorPermDiscovery,
+      permSearch: this.userEditorPermSearch,
+      permSubscribe: this.userEditorPermSubscribe,
+      permManage: this.userEditorPermManage
+    };
+    const res = this.userEditorCreate
+      ? await MoviePilotRepository.shared().createUser(payload)
+      : await MoviePilotRepository.shared().updateUser(payload, this.userEditorRawJson);
+    this.userEditorSaving = false;
+    this.userEditorPassword = '';
+    if (!res.ok) {
+      this.userEditorError = res.message;
+      return;
+    }
+    this.showUserEditorSheet = false;
+    this.userFeedback = res.message;
+    this.userFeedbackErr = false;
+    this.notice = res.message;
+    await this.loadSettingsSummary();
+    this.showUsersSheet = true;
+  }
+
+  private confirmDeleteUser(u: MpUserItem): void {
+    if (!this.canDeleteUser(u)) { return; }
+    this.getUIContext().showAlertDialog({
+      title: '删除用户',
+      message: `确认删除普通用户「${u.name}」吗？删除后该账号将立即失效。`,
+      autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '删除用户',
+        fontColor: '#E84855',
+        action: () => {
+          MoviePilotRepository.shared().deleteUser(u.id).then(async (res) => {
+            this.showUserEditorSheet = false;
+            this.userFeedbackErr = !res.ok;
+            this.userFeedback = res.ok ? `已删除用户「${u.name}」` : res.message;
+            this.notice = this.userFeedback;
+            if (res.ok) {
+              this.users = this.users.filter((item: MpUserItem) => item.id !== u.id);
+              await this.loadSettingsSummary();
+            }
+            this.showUsersSheet = true;
+          });
+        }
+      }
+    });
   }
 
   private openNotifEditor(item: MpSimpleSettingItem | null): void {
@@ -3255,6 +3406,71 @@ export struct HarmonySettingsHubPage {
   }
 
   @Builder
+  userRowBuilder(u: MpUserItem) {
+    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+      Row({ space: 12 }) {
+        if (u.avatar.length > 0) {
+          MpRemoteImage({
+            src: u.avatar,
+            imgWidth: 40,
+            imgHeight: 40,
+            imgRadius: 20,
+            placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+          })
+        } else {
+          HarmonyEntityLogo({
+            kind: 'avatar',
+            value: u.name,
+            logoSize: 40,
+            cornerRadius: 20
+          })
+        }
+        Column({ space: 3 }) {
+          Row({ space: 6 }) {
+            Text(u.name)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (u.name.trim().toLowerCase() === this.userName.trim().toLowerCase()) {
+              NativeAdaptiveBadge({ text: '当前', tintHex: '#317AF7' })
+            }
+            if (u.isOtp === true) {
+              NativeAdaptiveBadge({ text: '2FA', tintHex: '#32ADE6' })
+            }
+          }
+          Text(u.email.length > 0 ? u.email : this.userPermissionSummary(u))
+            .fontSize(12)
+            .fontColor(mpSecondaryText(this.isDark))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        .onClick(() => this.openUserEditor(u))
+
+        NativeAdaptiveBadge({
+          text: u.isActive ? '正常' : '已停用',
+          tintHex: u.isActive ? '#34C759' : '#F29B38'
+        })
+        if (this.canDeleteUser(u)) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
+          }
+          .width(30)
+          .height(30)
+          .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+          .onClick(() => this.confirmDeleteUser(u))
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => this.openUserEditor(u))
+    }
+  }
+
+  @Builder
   usersSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
@@ -3262,10 +3478,56 @@ export struct HarmonySettingsHubPage {
           ? '用户管理'
           : `用户管理 (${this.users.length})`,
         cancelText: '关闭',
-        onCancel: () => { this.showUsersSheet = false; }
+        actionText: '新增',
+        onCancel: () => { this.showUsersSheet = false; },
+        onAction: () => { this.openUserEditor(null); }
       })
+
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(15)
+          .fontColor([mpSecondaryText(this.isDark)])
+        TextInput({ placeholder: '按用户名或邮箱筛选', text: this.userSearchText })
+          .layoutWeight(1)
+          .height(36)
+          .fontSize(14)
+          .fontColor(mpPrimaryText(this.isDark))
+          .placeholderColor(mpSecondaryText(this.isDark))
+          .backgroundColor(Color.Transparent)
+          .onChange((v: string) => { this.userSearchText = v; })
+        if (this.userSearchText.length > 0) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize(12).fontColor([mpSecondaryText(this.isDark)])
+          }
+          .width(24)
+          .height(24)
+          .backgroundColor(Color.Transparent)
+          .onClick(() => { this.userSearchText = ''; })
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 8, top: 2, bottom: 2 })
+      .borderRadius(12)
+      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+
+      if (this.userFeedback.length > 0) {
+        CinematicPanel({ panelPadding: 11, cornerRadius: 12 }) {
+          Row({ space: 8 }) {
+            SymbolGlyph(this.userFeedbackErr
+              ? $r('sys.symbol.xmark')
+              : $r('sys.symbol.checkmark_circle_fill'))
+              .fontSize(15)
+              .fontColor([this.userFeedbackErr ? '#F59E0B' : '#34C759'])
+            Text(this.userFeedback)
+              .fontSize(12.5)
+              .fontColor(mpPrimaryText(this.isDark))
+              .layoutWeight(1)
+          }.width('100%')
+        }
+      }
+
       Scroll() {
-        Column({ space: 10 }) {
+        Column({ space: 12 }) {
           if (this.loadingSummary && this.users.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'service',
@@ -3274,38 +3536,215 @@ export struct HarmonySettingsHubPage {
               horizontalPadding: 0,
               bottomPadding: 8
             })
-          } else {
-            ForEach(this.users, (u: MpUserItem) => {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Row({ space: 12 }) {
-                  if (u.avatar.length > 0) {
-                    MpRemoteImage({
-                      src: u.avatar,
-                      imgWidth: 42,
-                      imgHeight: 42,
-                      imgRadius: 21,
-                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                    })
-                  } else {
-                    HarmonyEntityLogo({
-                      kind: 'avatar',
-                      value: u.name,
-                      logoSize: 42,
-                      cornerRadius: 21
-                    })
-                  }
-                  Column({ space: 3 }) {
-                    Row({ space: 6 }) {
-                      Text(u.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-                      NativeAdaptiveBadge({ text: u.isSuperuser ? '超管' : '成员', tintHex: u.isSuperuser ? this.accentHex : '#5AC8FA' })
-                    }
-                    Text(u.email || (u.isActive ? '账号已启用' : '账号已停用')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                }.width('100%')
+          } else if (this.filteredUsers().length === 0) {
+            CinematicPanel({ panelPadding: 24, cornerRadius: 16 }) {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.person_2'))
+                  .fontSize(32)
+                  .fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无匹配的用户')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(mpSecondaryText(this.isDark))
               }
-            }, (u: MpUserItem) => String(u.id))
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+            }
+          } else {
+            if (this.filteredAdmins().length > 0) {
+              Text(`管理员 (${this.filteredAdmins().length})`)
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpSecondaryText(this.isDark))
+                .width('100%')
+                .padding({ left: 4 })
+              ForEach(this.filteredAdmins(), (u: MpUserItem) => {
+                this.userRowBuilder(u)
+              }, (u: MpUserItem) => `adm_${u.id}_${u.name}_${u.isActive}_${u.isSuperuser}`)
+            }
+
+            if (this.filteredMembers().length > 0) {
+              Text(`普通成员 (${this.filteredMembers().length})`)
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpSecondaryText(this.isDark))
+                .width('100%')
+                .padding({ left: 4, top: 4 })
+              ForEach(this.filteredMembers(), (u: MpUserItem) => {
+                this.userRowBuilder(u)
+              }, (u: MpUserItem) => `mem_${u.id}_${u.name}_${u.isActive}_${u.isSuperuser}`)
+            }
           }
-        }
+        }.padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+    }.padding(20).width('100%').height('100%')
+  }
+
+  @Builder
+  userEditorSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: this.userEditorCreate ? '新增用户' : '编辑用户',
+        cancelText: '取消',
+        actionText: this.userEditorSaving ? '保存中' : '保存',
+        actionEnabled: this.canSubmitUserForm(),
+        onCancel: () => {
+          this.showUserEditorSheet = false;
+          this.showUsersSheet = true;
+        },
+        onAction: () => { this.saveUserForm(); }
+      })
+
+      Scroll() {
+        Column({ space: 14 }) {
+          if (this.userEditorError.length > 0) {
+            CinematicPanel({ panelPadding: 11, cornerRadius: 12 }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(15)
+                  .fontColor(['#E84855'])
+                Text(this.userEditorError)
+                  .fontSize(12.5)
+                  .fontColor('#E84855')
+                  .layoutWeight(1)
+              }.width('100%')
+            }
+          }
+
+          Text('账号资料').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 12 }) {
+              Row({ space: 10 }) {
+                Text('用户名').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width(74)
+                TextInput({ placeholder: '必填', text: this.userEditorName })
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.End)
+                  .fontSize(14)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(10)
+                  .onChange((v: string) => { this.userEditorName = v; })
+              }.width('100%')
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row({ space: 10 }) {
+                Text('邮箱').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width(74)
+                TextInput({ placeholder: '可选', text: this.userEditorEmail })
+                  .type(InputType.Email)
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.End)
+                  .fontSize(14)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(10)
+                  .onChange((v: string) => { this.userEditorEmail = v; })
+              }.width('100%')
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row({ space: 10 }) {
+                Text(this.userEditorCreate ? '密码' : '重置密码')
+                  .fontSize(14)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .width(74)
+                TextInput({
+                  placeholder: this.userEditorCreate ? '输入初始密码' : '留空不修改',
+                  text: this.userEditorPassword
+                })
+                  .type(InputType.Password)
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.End)
+                  .fontSize(14)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(10)
+                  .onChange((v: string) => { this.userEditorPassword = v; })
+              }.width('100%')
+            }.width('100%')
+          }
+
+          Text('状态与角色').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 12 }) {
+              Row() {
+                Text('启用账号').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.userEditorActive })
+                  .selectedColor(this.accentHex)
+                  .onChange((v: boolean) => { this.userEditorActive = v; })
+              }.width('100%')
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row() {
+                Text('超级管理员').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.userEditorSuperuser })
+                  .selectedColor(this.accentHex)
+                  .onChange((v: boolean) => { this.userEditorSuperuser = v; })
+              }.width('100%')
+            }.width('100%')
+          }
+
+          if (!this.userEditorSuperuser) {
+            Text('功能权限').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Column({ space: 12 }) {
+                Row() {
+                  Text('发现与媒体浏览').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermDiscovery })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => { this.userEditorPermDiscovery = v; })
+                }.width('100%')
+
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+                Row() {
+                  Text('站点资源搜索').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermSearch })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => { this.userEditorPermSearch = v; })
+                }.width('100%')
+
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+                Row() {
+                  Text('订阅管理').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermSubscribe })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => { this.userEditorPermSubscribe = v; })
+                }.width('100%')
+
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+                Row() {
+                  Text('下载与整理管理').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermManage })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => { this.userEditorPermManage = v; })
+                }.width('100%')
+              }.width('100%')
+            }
+          }
+
+          if (!this.userEditorCreate && this.currentEditingUser() !== null && this.canDeleteUser(this.currentEditingUser()!)) {
+            Button('删除此用户')
+              .width('100%')
+              .height(44)
+              .borderRadius(22)
+              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+              .fontColor('#E84855')
+              .fontWeight(FontWeight.Bold)
+              .onClick(() => {
+                const target = this.currentEditingUser();
+                if (target) {
+                  this.confirmDeleteUser(target);
+                }
+              })
+          }
+        }.padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
     }.padding(20).width('100%').height('100%')
   }
@@ -4955,7 +5394,15 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showUsersSheet, this.usersSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showUserEditorSheet, this.userEditorSheetBuilder(), {
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -4963,7 +5410,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showAuthorizationSheet, this.authorizationSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -4979,7 +5426,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showSubscribeSearchSheet, this.subscribeSearchSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -4987,7 +5434,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showDownloadersSheet, this.downloadersSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -4995,7 +5442,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showMediaServersSheet, this.mediaServersSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -5011,7 +5458,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showNotificationsSheet, this.notificationsSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -5027,7 +5474,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showPlaybackSheet, this.playbackSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -5035,7 +5482,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showMediaServerBindingsSheet, this.mediaServerBindingsSheetBuilder(), {
-        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
@@ -5043,7 +5490,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showAccountBindSheet, this.accountBindSheetBuilder(), {
-        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,

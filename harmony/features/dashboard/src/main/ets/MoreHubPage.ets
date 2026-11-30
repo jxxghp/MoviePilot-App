@@ -14,10 +14,10 @@ import {
 } from '@moviepilot/design_system';
 
 /**
- * 鸿蒙「更多」工作台一级主页面（按 3 大清晰业务域归类，右上角承载系统设置入口，站点管理归属设置页，追剧日历与订阅广场归属订阅页）：
- * 1. 资源与媒体流转（站点资源 / 下载管理 / 文件管理 / 整理历史 / 媒体库）
+ * 鸿蒙「更多」工作台一级主页面（按 3 大清晰业务域归类，右上角承载系统设置入口，站点管理归属设置页，追剧日历与订阅广场归属订阅页，媒体库入口归属发现页）：
+ * 1. 资源与媒体流转（站点资源 / 下载管理 / 文件管理 / 整理历史）
  * 2. 插件与工作流（插件中心 / 工作流）
- * 3. 快捷工具与系统诊断（系统检查 / 定时服务 / 实时日志 / 词表管理 / 名称识别 / 网络测试，点击直达单功能页）
+ * 3. 快捷工具与系统诊断（系统检查 / 定时服务 / 实时日志 / 词表管理 / 识别和规则 / 网络测试，点击直达单功能页）
  */
 @Component
 export struct HarmonyMoreHubPage {
@@ -26,7 +26,6 @@ export struct HarmonyMoreHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_BREAKPOINT) breakpoint: string = 'sm';
   @State private activeDownloads: number = 0;
   @State private installedPlugins: number = 0;
-  @State private librariesCount: number = 0;
   @State private workflowsCount: number = 0;
   @State private loadingSummary: boolean = true;
   onSelectRoute: (routeId: string) => void = () => {};
@@ -42,14 +41,12 @@ export struct HarmonyMoreHubPage {
       const res = await Promise.all([
         repo.fetchDownloads(),
         repo.fetchPlugins('installed'),
-        repo.fetchMediaServerLibraries(),
         repo.fetchWorkflows()
       ]);
       const tasks: MpDownloadTask[] = res[0];
       this.activeDownloads = tasks.length;
       this.installedPlugins = res[1].length;
-      this.librariesCount = res[2].length;
-      this.workflowsCount = res[3].length;
+      this.workflowsCount = res[2].length;
     } catch {
       // keep existing state
     }
@@ -59,7 +56,6 @@ export struct HarmonyMoreHubPage {
   private liveSubtitle(item: MoreToolItem): string {
     if (this.loadingSummary) { return item.subtitle; }
     if (item.id === 'downloads') { return `${this.activeDownloads} 个任务`; }
-    if (item.id === 'media_library' && this.librariesCount > 0) { return `${this.librariesCount} 个媒体库浏览`; }
     if (item.id === 'plugins' && this.installedPlugins > 0) { return `已装 ${this.installedPlugins} 款`; }
     if (item.id === 'workflows' && this.workflowsCount > 0) { return `${this.workflowsCount} 个自动化编排`; }
     return item.subtitle;

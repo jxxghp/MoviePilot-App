@@ -1137,9 +1137,10 @@ export struct HarmonyDiscoverPage {
                             [HarmonyThemeColors.canvas(true, this.paletteId), 1]
                           ]
                           : [
-                            ['#30000000', 0],
-                            ['#08000000', 0.38],
-                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), 'C8'), 0.80],
+                            ['#18000000', 0],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '00'), 0.34],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '99'), 0.58],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), 'EB'), 0.80],
                             [HarmonyThemeColors.canvas(false, this.paletteId), 1]
                           ]
                       })
@@ -1153,23 +1154,26 @@ export struct HarmonyDiscoverPage {
                           fit: ImageFit.Contain,
                           placeholderColor: Color.Transparent
                         })
+                          .shadow(this.isDark ? undefined : { radius: 10, color: '#45000000', offsetX: 0, offsetY: 1 })
                       } else {
                         Text(hero.title)
                           .fontSize(this.isShortLandscape() ? 20 : 26)
                           .fontWeight(FontWeight.Bold)
-                          .fontColor(Color.White)
+                          .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
                           .textAlign(TextAlign.Center)
                           .maxLines(this.isShortLandscape() ? 1 : 2)
                       }
                       Text([hero.type, hero.year, hero.subtitle].filter((s: string) => s.length > 0).join(' · '))
                         .fontSize(this.isShortLandscape() ? 12 : 13)
-                        .fontColor('#E6FFFFFF')
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.isDark ? '#E6FFFFFF' : mpPrimaryText(false))
+                        .opacity(this.isDark ? 1 : 0.82)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (hero.overview.length > 0) {
                         Text(hero.overview)
                           .fontSize(12)
-                          .fontColor('#CCFFFFFF')
+                          .fontColor(this.isDark ? '#CCFFFFFF' : mpSecondaryText(false))
                           .maxLines(this.isShortLandscape() ? 1 : 2)
                           .textAlign(TextAlign.Center)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1179,14 +1183,14 @@ export struct HarmonyDiscoverPage {
                         if ((this.heroRatings[hero.id] ?? MoviePilotRepository.shared().seedRatingsForItem(hero)).length > 0) {
                           HarmonyMultiRatingsRow({
                             badges: this.heroRatings[hero.id] ?? MoviePilotRepository.shared().seedRatingsForItem(hero),
-                            forceLightText: true,
+                            forceLightText: this.isDark,
                             compact: this.isShortLandscape()
                           })
                         } else {
                           Text('查看详情 ›')
                             .fontSize(13)
                             .fontWeight(FontWeight.Medium)
-                            .fontColor(Color.White)
+                            .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
                         }
                       }
                       .margin({ top: this.isShortLandscape() ? 2 : 4 })
@@ -1205,7 +1209,7 @@ export struct HarmonyDiscoverPage {
               .width('100%')
               .autoPlay(true)
               .interval(5500)
-              .indicator(Indicator.dot().selectedColor(this.accentHex).color('#55FFFFFF'))
+              .indicator(Indicator.dot().selectedColor(this.accentHex).color(this.isDark ? '#55FFFFFF' : '#3D000000'))
             } else {
               Column({ space: 10 }) {
                 SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
@@ -1244,7 +1248,7 @@ export struct HarmonyDiscoverPage {
           }
 
           Blank().width(0).height(0).bindSheet($$this.showModulesSheet, this.modulesSheetBuilder(), {
-            detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+            detents: [SheetSize.LARGE],
             preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
             blurStyle: BlurStyle.COMPONENT_THIN,
             dragBar: true,

@@ -4042,41 +4042,177 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 工作流 / 插件 / 消息 / Agent ====================
 
+    private fun parseWorkflowObject(obj: JsonObject): WorkflowItemDto? {
+        val name = obj.str("name") ?: return null
+        val actions = obj["actions"].asArr()?.mapIndexedNotNull { idx, a ->
+            val ao = a.asObj() ?: return@mapIndexedNotNull null
+            val pos = ao["position"].asObj()
+            val dataObj = ao["data"].asObj()
+            WorkflowActionDto(
+                id = ao.str("id") ?: "act-$idx",
+                type = ao.str("type") ?: "Action",
+                name = ao.str("name") ?: "动作节点",
+                description = ao.str("description") ?: "",
+                x = pos?.dbl("x")?.toFloat() ?: (idx * 240f + 40f),
+                y = pos?.dbl("y")?.toFloat() ?: (idx * 120f + 60f),
+                paramCount = dataObj?.size ?: 0,
+                dataJson = dataObj?.toString() ?: "{}",
+                timeout = ao.int("timeout"),
+                failPolicy = ao.str("fail_policy"),
+            )
+        } ?: emptyList()
+        val flows = obj["flows"].asArr()?.mapIndexedNotNull { idx, f ->
+            val fo = f.asObj() ?: return@mapIndexedNotNull null
+            val src = fo.str("source") ?: return@mapIndexedNotNull null
+            val dst = fo.str("target") ?: return@mapIndexedNotNull null
+            WorkflowFlowEdgeDto(
+                id = fo.str("id") ?: "edge-$src-$dst-$idx",
+                source = src,
+                target = dst,
+                animated = fo.bool("animated") ?: true,
+                condition = fo.str("condition"),
+            )
+        } ?: emptyList()
+        return WorkflowItemDto(
+            id = obj.int("id") ?: 0,
+            name = name,
+            description = obj.str("description") ?: "",
+            timer = obj.str("timer") ?: "",
+            triggerType = obj.str("trigger_type") ?: if ((obj.str("event_type") ?: "").isNotBlank()) "event" else "timer",
+            eventType = obj.str("event_type") ?: "",
+            state = obj.str("state") ?: "P",
+            result = obj.str("result") ?: "",
+            runCount = obj.int("run_count") ?: 0,
+            actions = actions,
+            flows = flows,
+        )
+    }
+
+    private fun serializeWorkflowBody(workflow: WorkflowItemDto): String {
+        val actionsArr = JsonArray(
+            workflow.actions.map { act ->
+                val dataObj = runCatching {
+                    json.parseToJsonElement(act.dataJson.ifBlank { "{}" }).asObj()
+                }.getOrNull() ?: JsonObject(emptyMap())
+                buildMap<String, JsonElement> {
+                    put("id", JsonPrimitive(act.id))
+                    put("type", JsonPrimitive(act.type))
+                    put("name", JsonPrimitive(act.name))
+                    put("description", JsonPrimitive(act.description))
+                    put(
+                        "position",
+                        JsonObject(
+                            mapOf(
+                                "x" to JsonPrimitive(act.x.toDouble()),
+                                "y" to JsonPrimitive(act.y.toDouble()),
+                            ),
+                        ),
+                    )
+                    put("data", dataObj)
+                    act.timeout?.let { put("timeout", JsonPrimitive(it)) }
+                    act.failPolicy?.takeIf { it.isNotBlank() }?.let { put("fail_policy", JsonPrimitive(it)) }
+                }.let(::JsonObject)
+            },
+        )
+        val flowsArr = JsonArray(
+            workflow.flows.map { edge ->
+                buildMap<String, JsonElement> {
+                    put("id", JsonPrimitive(edge.id.ifBlank { "edge_${edge.source}_${edge.target}" }))
+                    put("source", JsonPrimitive(edge.source))
+                    put("target", JsonPrimitive(edge.target))
+                    put("animated", JsonPrimitive(edge.animated))
+                    edge.condition?.takeIf { it.isNotBlank() }?.let { put("condition", JsonPrimitive(it)) }
+                }.let(::JsonObject)
+            },
+        )
+        return buildMap<String, JsonElement> {
+            if (workflow.id > 0) put("id", JsonPrimitive(workflow.id))
+            put("name", JsonPrimitive(workflow.name.trim()))
+            put("description", JsonPrimitive(workflow.description.trim()))
+            put("timer", JsonPrimitive(workflow.timer.trim()))
+            put("trigger_type", JsonPrimitive(workflow.triggerType.ifBlank { "timer" }))
+            put("event_type", JsonPrimitive(workflow.eventType.trim()))
+            put("state", JsonPrimitive(workflow.state.ifBlank { "W" }))
+            put("actions", actionsArr)
+            put("flows", flowsArr)
+        }.let(::JsonObject).toString()
+    }
+
     suspend fun fetchWorkflows(): List<WorkflowItemDto> {
         val resp = authedRequest(listOf("workflow"), trailingSlash = true).getOrNull()
         return extractArray(resp?.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
-            val actions = obj["actions"].asArr()?.mapIndexedNotNull { idx, a ->
-                val ao = a.asObj() ?: return@mapIndexedNotNull null
-                val pos = ao["position"].asObj()
-                WorkflowActionDto(
-                    id = ao.str("id") ?: "act-$idx",
-                    type = ao.str("type") ?: "Action",
-                    name = ao.str("name") ?: "动作节点",
-                    description = ao.str("description") ?: "",
-                    x = pos?.dbl("x")?.toFloat() ?: (idx * 240f + 40f),
-                    y = pos?.dbl("y")?.toFloat() ?: (idx * 120f + 60f),
-                    paramCount = ao["data"].asObj()?.size ?: 0,
-                )
-            } ?: emptyList()
-            val flows = obj["flows"].asArr()?.mapNotNull { f ->
-                val fo = f.asObj() ?: return@mapNotNull null
-                WorkflowFlowEdgeDto(
-                    source = fo.str("source") ?: return@mapNotNull null,
-                    target = fo.str("target") ?: return@mapNotNull null,
-                )
-            } ?: emptyList()
-            WorkflowItemDto(
-                id = obj.int("id") ?: 0,
-                name = obj.str("name") ?: return@mapNotNull null,
+            parseWorkflowObject(obj)
+        }
+    }
+
+    /** 拉取单个工作流详情（`GET /api/v1/workflow/{id}`），含完整节点参数与连线。 */
+    suspend fun fetchWorkflowDetail(workflowId: Int): WorkflowItemDto? {
+        val resp = authedRequest(listOf("workflow", workflowId.toString())).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return null
+        val obj = root.asObj()?.get("data").asObj() ?: root.asObj() ?: return null
+        return parseWorkflowObject(obj)
+    }
+
+    /** 拉取可用工作流动作节点目录（`GET /api/v1/workflow/actions`）。 */
+    suspend fun fetchWorkflowActionCatalog(): List<WorkflowActionCatalogDto> {
+        val resp = authedRequest(listOf("workflow", "actions")).getOrNull()
+        return extractArray(resp?.body).mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val type = obj.str("type") ?: return@mapNotNull null
+            val dataObj = obj["data"].asObj()
+            WorkflowActionCatalogDto(
+                type = type,
+                name = obj.str("name") ?: type,
                 description = obj.str("description") ?: "",
-                timer = obj.str("timer") ?: "",
-                state = obj.str("state") ?: "P",
-                runCount = obj.int("run_count") ?: 0,
-                actions = actions,
-                flows = flows,
+                dataJson = dataObj?.toString() ?: "{}",
             )
         }
+    }
+
+    /** 新增工作流（`POST /api/v1/workflow/`，与 iOS `NativeWorkflowsPage` 一致）。 */
+    suspend fun createWorkflow(
+        name: String,
+        description: String,
+        triggerType: String,
+        timer: String,
+        eventType: String,
+    ): Pair<Boolean, String> {
+        val body = JsonObject(
+            mapOf(
+                "name" to JsonPrimitive(name.trim()),
+                "description" to JsonPrimitive(description.trim()),
+                "trigger_type" to JsonPrimitive(triggerType.ifBlank { "timer" }),
+                "timer" to JsonPrimitive(if (triggerType == "timer") timer.trim() else ""),
+                "event_type" to JsonPrimitive(if (triggerType == "event") eventType.trim() else ""),
+                "state" to JsonPrimitive("W"),
+                "actions" to JsonArray(emptyList()),
+                "flows" to JsonArray(emptyList()),
+            ),
+        ).toString()
+        val resp = authedRequest(
+            segments = listOf("workflow"),
+            method = "POST",
+            body = body,
+            trailingSlash = true,
+        ).getOrNull() ?: return false to "请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已创建工作流「${name.trim()}」" else "创建失败（HTTP ${resp.status}）")
+    }
+
+    /** 保存/更新工作流定义、节点与连线（`PUT /api/v1/workflow/{id}`）。 */
+    suspend fun updateWorkflow(workflow: WorkflowItemDto): Pair<Boolean, String> {
+        val body = serializeWorkflowBody(workflow)
+        val resp = authedRequest(
+            segments = listOf("workflow", workflow.id.toString()),
+            method = "PUT",
+            body = body,
+        ).getOrNull() ?: return false to "请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已保存工作流「${workflow.name.trim()}」" else "保存失败（HTTP ${resp.status}）")
     }
 
     suspend fun fetchWorkflowShares(page: Int = 1): List<WorkflowShareDto> {
@@ -4097,13 +4233,45 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    /** 立即执行指定工作流（`POST /api/v1/workflow/{id}/run`）。 */
-    suspend fun runWorkflow(workflowId: Int): Pair<Boolean, String> {
-        val resp = authedRequest(listOf("workflow", workflowId.toString(), "run"), method = "POST").getOrNull()
+    /** 立即执行指定工作流（`POST /api/v1/workflow/{id}/run?from_begin=...`）。 */
+    suspend fun runWorkflow(workflowId: Int, fromBegin: Boolean = true): Pair<Boolean, String> {
+        val resp = authedRequest(
+            segments = listOf("workflow", workflowId.toString(), "run"),
+            method = "POST",
+            query = listOf("from_begin" to fromBegin.toString()),
+        ).getOrNull() ?: return false to "请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        val fallback = if (fromBegin) "已开始从头执行工作流" else "已开始继续执行工作流"
+        return ok to (obj?.str("message") ?: if (ok) fallback else "触发失败（HTTP ${resp.status}）")
+    }
+
+    /** 重置指定工作流执行状态（`POST /api/v1/workflow/{id}/reset`）。 */
+    suspend fun resetWorkflow(workflowId: Int): Pair<Boolean, String> {
+        val resp = authedRequest(listOf("workflow", workflowId.toString(), "reset"), method = "POST").getOrNull()
             ?: return false to "请求失败"
         val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        return ok to (obj?.str("message") ?: if (ok) "工作流已触发执行" else "触发失败（HTTP ${resp.status}）")
+        return ok to (obj?.str("message") ?: if (ok) "工作流状态已重置" else "重置失败（HTTP ${resp.status}）")
+    }
+
+    /** 分享工作流到社区广场（`POST /api/v1/workflow/share`）。 */
+    suspend fun shareWorkflow(workflow: WorkflowItemDto): Pair<Boolean, String> {
+        val body = JsonObject(
+            mapOf(
+                "workflow_id" to JsonPrimitive(workflow.id),
+                "share_title" to JsonPrimitive(workflow.name),
+                "share_comment" to JsonPrimitive(workflow.description),
+            ),
+        ).toString()
+        val resp = authedRequest(
+            segments = listOf("workflow", "share"),
+            method = "POST",
+            body = body,
+        ).getOrNull() ?: return false to "请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已分享工作流「${workflow.name}」到社区" else "分享失败（HTTP ${resp.status}）")
     }
 
     /** 启用指定工作流调度（`POST /api/v1/workflow/{id}/start`）。 */

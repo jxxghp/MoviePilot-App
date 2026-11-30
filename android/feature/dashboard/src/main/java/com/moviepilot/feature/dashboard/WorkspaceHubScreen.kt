@@ -116,7 +116,6 @@ fun WorkspaceHubScreen(
     var activeDownloads by remember { mutableIntStateOf(initialCache?.activeDownloads?.size ?: 0) }
     var pluginsCount by remember { mutableIntStateOf(initialCache?.pluginsCount ?: 0) }
     var workflowsCount by remember { mutableIntStateOf(initialCache?.workflows?.size ?: 0) }
-    var libraries by remember { mutableStateOf(initialCache?.libraries ?: emptyList()) }
     var isInitialLoading by remember { mutableStateOf(initialCache == null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -125,22 +124,19 @@ fun WorkspaceHubScreen(
             val dlDef = async { if (canManage) repository.fetchDownloads() else emptyList() }
             val plugDef = async { if (isAdmin) repository.fetchPlugins(installedOnly = true) else emptyList() }
             val wfDef = async { if (isAdmin) repository.fetchWorkflows() else emptyList() }
-            val libDef = async { repository.fetchMediaServerLibraries() }
             val loadedDls = dlDef.await()
             val loadedPlugins = plugDef.await()
             val loadedWorkflows = wfDef.await()
-            val loadedLibs = libDef.await()
 
             activeDownloads = loadedDls.size
             pluginsCount = loadedPlugins.size
             workflowsCount = loadedWorkflows.size
-            libraries = loadedLibs
             repository.cachedWorkspace = WorkspaceSessionSnapshot(
                 activeDownloads = loadedDls,
                 sites = initialCache?.sites ?: emptyList(),
                 pluginsCount = loadedPlugins.size,
                 workflows = loadedWorkflows,
-                libraries = loadedLibs,
+                libraries = initialCache?.libraries ?: emptyList(),
             )
             isInitialLoading = false
             isRefreshing = false
@@ -228,18 +224,6 @@ fun WorkspaceHubScreen(
                                     icon = Icons.Rounded.History,
                                     accentTint = colors.cyan,
                                     onClick = onOpenHistory,
-                                    modifier = mod,
-                                )
-                            }
-                        }
-                        if (libraries.isNotEmpty()) {
-                            add { mod ->
-                                WorkspaceTileCard(
-                                    title = "媒体库",
-                                    subtitle = "${libraries.size} 个媒体库浏览",
-                                    icon = Icons.Rounded.Folder,
-                                    accentTint = colors.info,
-                                    onClick = { onOpenMediaLibrary(libraries.first()) },
                                     modifier = mod,
                                 )
                             }
