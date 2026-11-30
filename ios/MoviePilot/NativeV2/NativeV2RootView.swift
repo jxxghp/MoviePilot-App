@@ -633,14 +633,55 @@ struct NativeV2RootView: View {
         : L10n.text("若服务部署在 Cloudflare Access 网关后，可先完成 OAuth 授权；不影响 MoviePilot 账号令牌。")
     ) {
       CinematicFormRow(symbol: "shield.lefthalf.filled") {
-        HStack(spacing: 10) {
-          Text(model.hasActiveCloudflareSession
-            ? L10n.text("Cloudflare Access 已授权")
-            : L10n.text("检测到 Cloudflare Access 验证要求"))
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
-          Spacer(minLength: 8)
-          if model.cloudflareAuthenticating { ProgressView() }
+        if model.form == .login {
+          HStack(spacing: 10) {
+            Text(model.hasActiveCloudflareSession
+              ? L10n.text("Cloudflare Access 已授权")
+              : L10n.text("检测到 Cloudflare Access 验证要求"))
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
+            Spacer(minLength: 8)
+            if model.cloudflareAuthenticating { ProgressView() }
+          }
+        } else {
+          Button {
+            model.authenticateCloudflareAccess()
+          } label: {
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(
+                  model.cloudflareAuthenticating
+                    ? L10n.text("正在进行 Cloudflare Access 认证…")
+                    : (model.hasActiveCloudflareSession
+                      ? L10n.text("重新进行 Cloudflare Access 认证")
+                      : L10n.text("通过 Cloudflare Access 认证"))
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(
+                  model.cloudflareChallengeDetected ? appearance.accentColor : .primary)
+                if model.hasActiveCloudflareSession {
+                  Text(L10n.text("已获取 Cloudflare Access 网关凭据"))
+                    .font(.caption2)
+                    .foregroundStyle(NativeTheme.success)
+                }
+              }
+              Spacer(minLength: 8)
+              if model.cloudflareAuthenticating {
+                ProgressView()
+              } else {
+                Image(systemName: "arrow.up.forward.app")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(appearance.accentColor)
+              }
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(
+            model.busy || model.cloudflareAuthenticating
+              || model.resolvedCloudflareTargetAddress == nil
+          )
+          .accessibilityIdentifier("native-v2-cf-access-auth")
         }
       }
       if model.hasActiveCloudflareSession {

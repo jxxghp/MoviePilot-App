@@ -3828,7 +3828,7 @@ final class NativeV2EntryTests: XCTestCase {
     for (profile, enabled) in [("a", true), ("b", false)] {
       try await configure(profile, mode: enabled ? "native-passkey" : "ready", reset: true)
       let app = try cleanPicker()
-      connect(profile, app: app)
+      connect(profile, app: app, checkGatewayEntry: enabled)
       let primary = app.buttons["native-v2-login"]
       let cloudflare = app.buttons["native-v2-cf-access-auth"]
       reveal(cloudflare, app: app)
@@ -4214,15 +4214,27 @@ final class NativeV2EntryTests: XCTestCase {
     }
   }
 
-  /// 输入完整部署子路径，回车只发送初始化探测，不直接发送账号密码。
-  private func connect(_ name: String, app: XCUIApplication, wait: Bool = true) {
+  /// 输入完整部署子路径；可选验收连接前的网关入口，提交只探测实例而不发送账号密码。
+  private func connect(
+    _ name: String, app: XCUIApplication, wait: Bool = true, checkGatewayEntry: Bool = false
+  ) {
     let field = app.textFields["native-v2-address"]
     focusTextField(field, app: app)
     if app.buttons["native-v2-clear-address"].exists {
       app.buttons["native-v2-clear-address"].tap()
       focusTextField(field, app: app)
     }
-    field.typeText(base + name + "/\n")
+    if checkGatewayEntry {
+      field.typeText(base + name + "/")
+      dismissKeyboard(app)
+      let gateway = app.buttons["native-v2-cf-access-auth"]
+      reveal(gateway, app: app)
+      XCTAssertTrue(gateway.waitForExistence(timeout: 10))
+      XCTAssertTrue(gateway.isEnabled)
+      tap(app.buttons["native-v2-connect"], app: app)
+    } else {
+      field.typeText(base + name + "/\n")
+    }
     if wait {
       reveal(app.textFields["native-v2-username"], app: app)
       reveal(app.secureTextFields["native-v2-password"], app: app)
