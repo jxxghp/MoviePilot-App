@@ -65,7 +65,7 @@ struct NativeMoreHubPage: View {
           title: "插件中心",
           subtitle: "已安装 · 市场",
           symbol: "puzzlepiece.extension.fill",
-          tint: NativeTheme.brand
+          tint: appearance.accentColor
         ) { onNavigate(.pluginMarket) }
       )
     }
@@ -206,19 +206,17 @@ struct NativeMoreHubPage: View {
 
   @ViewBuilder
   private var mediaBentoSection: some View {
-    if canManageDownloads {
+    if canSearchResources && canManageDownloads {
       VStack(spacing: 12) {
         if dynamicTypeSize.isAccessibilitySize {
-          downloadsHeroCard(minHeight: 112)
-          if canSearchResources {
-            compactHorizontalBentoCard(
-              id: "native-workspace-resources",
-              title: "站点资源",
-              symbol: "magnifyingglass",
-              tint: NativeTheme.info,
-              height: 64
-            ) { onNavigate(.resources) }
-          }
+          resourcesHeroCard(minHeight: 112)
+          compactHorizontalBentoCard(
+            id: "native-workspace-downloads",
+            title: "下载管理",
+            symbol: "arrow.down.circle.fill",
+            tint: NativeTheme.info,
+            height: 64
+          ) { onNavigate(.downloads) }
           compactHorizontalBentoCard(
             id: "native-workspace-files",
             title: "文件管理",
@@ -228,65 +226,71 @@ struct NativeMoreHubPage: View {
           ) { onNavigate(.files) }
         } else {
           HStack(alignment: .top, spacing: 12) {
-            downloadsHeroCard(minHeight: 148)
+            resourcesHeroCard(minHeight: 148)
               .frame(maxWidth: .infinity)
 
-            if canSearchResources {
-              VStack(spacing: 12) {
-                compactHorizontalBentoCard(
-                  id: "native-workspace-resources",
-                  title: "站点资源",
-                  symbol: "magnifyingglass",
-                  tint: NativeTheme.info,
-                  height: 68
-                ) { onNavigate(.resources) }
+            VStack(spacing: 12) {
+              compactHorizontalBentoCard(
+                id: "native-workspace-downloads",
+                title: "下载管理",
+                symbol: "arrow.down.circle.fill",
+                tint: NativeTheme.info,
+                height: 68
+              ) { onNavigate(.downloads) }
 
-                compactHorizontalBentoCard(
-                  id: "native-workspace-files",
-                  title: "文件管理",
-                  symbol: "folder.fill",
-                  tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-                  height: 68
-                ) { onNavigate(.files) }
-              }
-              .frame(maxWidth: .infinity)
-            } else {
               compactHorizontalBentoCard(
                 id: "native-workspace-files",
                 title: "文件管理",
                 symbol: "folder.fill",
                 tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-                height: 148
+                height: 68
               ) { onNavigate(.files) }
-              .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity)
           }
         }
 
         historyStripCard
       }
+    } else if canManageDownloads {
+      VStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
+          compactHorizontalBentoCard(
+            id: "native-workspace-downloads",
+            title: "下载管理",
+            symbol: "arrow.down.circle.fill",
+            tint: NativeTheme.info,
+            height: 68
+          ) { onNavigate(.downloads) }
+          .frame(maxWidth: .infinity)
+
+          compactHorizontalBentoCard(
+            id: "native-workspace-files",
+            title: "文件管理",
+            symbol: "folder.fill",
+            tint: Color(red: 0.36, green: 0.72, blue: 0.98),
+            height: 68
+          ) { onNavigate(.files) }
+          .frame(maxWidth: .infinity)
+        }
+        historyStripCard
+      }
     } else if canSearchResources {
-      compactHorizontalBentoCard(
-        id: "native-workspace-resources",
-        title: "站点资源",
-        symbol: "magnifyingglass",
-        tint: NativeTheme.info,
-        height: 64
-      ) { onNavigate(.resources) }
+      resourcesHeroCard(minHeight: 112)
     }
   }
 
-  /// 左侧双高主卡：下载管理（青蓝平涂渐染 + 右下角低对比装饰水印）。
-  private func downloadsHeroCard(minHeight: CGFloat) -> some View {
+  /// 左侧双高主卡：站点资源（严格跟随当前主题强调色平涂渐染 + 右下角低对比搜索水印）。
+  private func resourcesHeroCard(minHeight: CGFloat) -> some View {
     let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-    let cyanTint = NativeTheme.cyan
+    let heroAccent = appearance.accentColor
     return Button {
-      onNavigate(.downloads)
+      onNavigate(.resources)
     } label: {
       ZStack(alignment: .bottomTrailing) {
-        Image(systemName: "arrow.down.to.line")
+        Image(systemName: "magnifyingglass")
           .font(.system(size: 56, weight: .regular))
-          .foregroundStyle(cyanTint.opacity(isDark ? 0.16 : 0.12))
+          .foregroundStyle(heroAccent.opacity(isDark ? 0.16 : 0.11))
           .offset(x: -6, y: -4)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
@@ -294,10 +298,10 @@ struct NativeMoreHubPage: View {
         VStack(alignment: .leading, spacing: 0) {
           ZStack {
             Circle()
-              .fill(cyanTint.opacity(isDark ? 0.88 : 0.16))
-            Image(systemName: "arrow.down.to.line")
+              .fill(heroAccent.opacity(isDark ? 0.88 : 0.16))
+            Image(systemName: "magnifyingglass")
               .font(.system(size: 18, weight: .bold))
-              .foregroundStyle(isDark ? Color(red: 0.05, green: 0.12, blue: 0.16) : cyanTint)
+              .foregroundStyle(isDark ? Color.white : heroAccent)
           }
           .frame(width: 42, height: 42)
           .accessibilityHidden(true)
@@ -305,15 +309,15 @@ struct NativeMoreHubPage: View {
           Spacer(minLength: 16)
 
           VStack(alignment: .leading, spacing: 3) {
-            Text(t("下载管理"))
+            Text(t("站点资源"))
               .font(.headline.weight(.semibold))
               .foregroundStyle(.primary)
               .lineLimit(1)
               .minimumScaleFactor(0.86)
 
-            Text(t("下载队列"))
+            Text(t("多站检索"))
               .font(.caption.weight(.medium))
-              .foregroundStyle(cyanTint.opacity(isDark ? 0.88 : 0.92))
+              .foregroundStyle(heroAccent.opacity(isDark ? 0.92 : 0.92))
               .lineLimit(1)
           }
         }
@@ -321,12 +325,12 @@ struct NativeMoreHubPage: View {
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
       }
       .background {
-        bentoCardSurface(shape: shape, tint: cyanTint, tintStrength: isDark ? 0.24 : 0.13)
+        bentoCardSurface(shape: shape, tint: heroAccent, tintStrength: isDark ? 0.24 : 0.12)
       }
       .clipShape(shape)
       .overlay {
         shape.strokeBorder(
-          cyanTint.opacity(isDark ? 0.26 : 0.22),
+          heroAccent.opacity(isDark ? 0.30 : 0.22),
           lineWidth: 0.75
         )
         .allowsHitTesting(false)
@@ -335,8 +339,8 @@ struct NativeMoreHubPage: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(t("下载管理"))，\(t("下载队列"))")
-    .accessibilityIdentifier("native-workspace-downloads")
+    .accessibilityLabel("\(t("站点资源"))，\(t("多站检索"))")
+    .accessibilityIdentifier("native-workspace-resources")
   }
 
   /// 右侧双叠紧凑横卡（站点资源 / 文件管理）。
@@ -394,14 +398,14 @@ struct NativeMoreHubPage: View {
   /// 整理历史全宽轻横条。
   private var historyStripCard: some View {
     let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-    let tealTint = NativeTheme.cyan
+    let stripTint = NativeTheme.info
     return Button {
       onNavigate(.history)
     } label: {
       HStack(spacing: 12) {
         Image(systemName: "clock.arrow.circlepath")
           .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(tealTint)
+          .foregroundStyle(stripTint)
           .frame(width: 28, height: 28)
           .accessibilityHidden(true)
 
@@ -425,7 +429,8 @@ struct NativeMoreHubPage: View {
       .padding(.horizontal, 16)
       .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
       .background {
-        bentoCardSurface(shape: shape, tint: tealTint, tintStrength: isDark ? 0.08 : 0.05)
+        bentoCardSurface(
+          shape: shape, tint: appearance.accentColor, tintStrength: isDark ? 0.06 : 0.04)
       }
       .clipShape(shape)
       .overlay {

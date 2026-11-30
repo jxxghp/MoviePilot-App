@@ -48,38 +48,38 @@ export struct HarmonyMoreHubPage {
     return this.breakpoint === 'lg' ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
   }
 
-  /** 左侧双高 Bento 主卡：下载管理 */
+  /** 左侧双高 Bento 主卡：站点资源（严格跟随当前主题强调色） */
   @Builder
-  private downloadsHeroBentoCard() {
+  private resourcesHeroBentoCard() {
     Stack({ alignContent: Alignment.BottomEnd }) {
-      SymbolGlyph($r('sys.symbol.arrow_down_circle'))
+      SymbolGlyph($r('sys.symbol.magnifyingglass'))
         .fontSize(58)
-        .fontColor([HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '24' : '1C')])
+        .fontColor([HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '1C')])
         .margin({ right: 8, bottom: 6 })
 
       Column() {
         Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.arrow_down_circle'))
-            .fontSize(22)
-            .fontColor([this.isDark ? '#0B1E26' : '#38B2AC'])
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(20)
+            .fontColor([this.isDark ? Color.White : this.accentHex])
         }
         .width(42)
         .height(42)
         .borderRadius(21)
-        .backgroundColor(this.isDark ? '#E04DD0E1' : '#2638B2AC')
+        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? 'E0' : '26'))
 
         Blank()
 
         Column({ space: 3 }) {
-          Text('下载管理')
+          Text('站点资源')
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .maxLines(1)
-          Text('下载队列')
+          Text('多站检索')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.isDark ? '#E04DD0E1' : '#289E98')
+            .fontColor(HarmonyAppearanceStore.withAlpha(this.accentHex, 'EB'))
             .maxLines(1)
         }
         .alignItems(HorizontalAlign.Start)
@@ -98,18 +98,18 @@ export struct HarmonyMoreHubPage {
     .linearGradient({
       angle: 135,
       colors: [
-        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '3C' : '22'), 0.0],
-        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '0F' : '08'), 1.0]
+        [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3C' : '20'), 0.0],
+        [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '0F' : '08'), 1.0]
       ]
     })
     .border({
       width: 0.75,
-      color: HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '44' : '36'),
+      color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '4D' : '38'),
       radius: 22
     })
     .hoverEffect(HoverEffect.Highlight)
-    .accessibilityText('下载管理，下载队列')
-    .onClick(() => this.onSelectRoute('downloads'))
+    .accessibilityText('站点资源，多站检索')
+    .onClick(() => this.onSelectRoute('resources'))
   }
 
   /** 右侧双叠紧凑横卡（站点资源 / 文件管理） */
@@ -147,7 +147,7 @@ export struct HarmonyMoreHubPage {
     Row({ space: 12 }) {
       SymbolGlyph($r('sys.symbol.clock'))
         .fontSize(20)
-        .fontColor(['#4DD0E1'])
+        .fontColor(['#5B8DF9'])
       Text('整理历史')
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
@@ -171,8 +171,8 @@ export struct HarmonyMoreHubPage {
     .linearGradient({
       angle: 135,
       colors: [
-        [HarmonyAppearanceStore.withAlpha('#4DD0E1', this.isDark ? '16' : '0E'), 0.0],
-        [HarmonyAppearanceStore.withAlpha('#4DD0E1', '00'), 1.0]
+        [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '12' : '0B'), 0.0],
+        [HarmonyAppearanceStore.withAlpha(this.accentHex, '00'), 1.0]
       ]
     })
     .border({ width: 0.75, color: this.neutralBorderColor(), radius: 20 })
@@ -250,13 +250,13 @@ export struct HarmonyMoreHubPage {
 
       Scroll() {
         Column({ space: 14 }) {
-          // 1. 顶部非对称 Bento 拼图（下载管理双高主卡 + 站点资源/文件管理双叠 + 整理历史横条）
+          // 1. 顶部非对称 Bento 拼图（站点资源双高主卡 + 下载管理/文件管理双叠 + 整理历史横条）
           Column({ space: 12 }) {
             Row({ space: 12 }) {
-              this.downloadsHeroBentoCard()
+              this.resourcesHeroBentoCard()
 
               Column({ space: 12 }) {
-                this.compactHorizontalBentoCard('resources', '站点资源', 'sys.symbol.magnifyingglass', '#5B8DF9')
+                this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
                 this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
               }
               .layoutWeight(1)
@@ -267,9 +267,9 @@ export struct HarmonyMoreHubPage {
           }
           .width('100%')
 
-          // 2. 中段品牌紫扩展双卡（插件中心 + 工作流）
+          // 2. 中段主题强调色扩展双卡（插件中心 + 工作流）
           Row({ space: 12 }) {
-            this.featureAccentBentoCard('plugins', '插件中心', '已安装 · 市场', 'sys.symbol.puzzle', '#9478FF')
+            this.featureAccentBentoCard('plugins', '插件中心', '已安装 · 市场', 'sys.symbol.puzzle', this.accentHex)
             this.featureAccentBentoCard('workflows', '工作流', '节点自动化', 'sys.symbol.share', '#6E75F5')
           }
           .width('100%')

@@ -120,7 +120,7 @@ fun WorkspaceHubScreen(
                     title = "插件中心",
                     subtitle = "已安装 · 市场",
                     icon = Icons.Rounded.Extension,
-                    tint = colors.brand,
+                    tint = colors.accent,
                     onClick = onOpenPlugins,
                 ),
             )
@@ -174,45 +174,35 @@ fun WorkspaceHubScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. 顶部非对称 Bento 拼图（下载主卡 + 站点资源/文件管理双叠 + 整理历史横条）
-            if (canManage) {
+            // 1. 顶部非对称 Bento 拼图（站点资源主卡 + 下载管理/文件管理双叠 + 整理历史横条）
+            if (canSearch && canManage) {
                 item(key = "bento_media_hero") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            DownloadsHeroBentoCard(
-                                onClick = onOpenDownloads,
+                            ResourcesHeroBentoCard(
+                                onClick = onOpenResources,
                                 modifier = Modifier.weight(1f).height(148.dp),
                             )
-                            if (canSearch) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CompactHorizontalBentoCard(
-                                        title = "站点资源",
-                                        icon = Icons.Rounded.TravelExplore,
-                                        tint = colors.info,
-                                        onClick = onOpenResources,
-                                        modifier = Modifier.fillMaxWidth().height(68.dp),
-                                    )
-                                    CompactHorizontalBentoCard(
-                                        title = "文件管理",
-                                        icon = Icons.Rounded.Folder,
-                                        tint = Color(0xFF5CB8FA),
-                                        onClick = onOpenFiles,
-                                        modifier = Modifier.fillMaxWidth().height(68.dp),
-                                    )
-                                }
-                            } else {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CompactHorizontalBentoCard(
+                                    title = "下载管理",
+                                    icon = Icons.Rounded.Download,
+                                    tint = colors.info,
+                                    onClick = onOpenDownloads,
+                                    modifier = Modifier.fillMaxWidth().height(68.dp),
+                                )
                                 CompactHorizontalBentoCard(
                                     title = "文件管理",
                                     icon = Icons.Rounded.Folder,
                                     tint = Color(0xFF5CB8FA),
                                     onClick = onOpenFiles,
-                                    modifier = Modifier.weight(1f).height(148.dp),
+                                    modifier = Modifier.fillMaxWidth().height(68.dp),
                                 )
                             }
                         }
@@ -223,14 +213,39 @@ fun WorkspaceHubScreen(
                         )
                     }
                 }
+            } else if (canManage) {
+                item(key = "bento_manage_only") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CompactHorizontalBentoCard(
+                                title = "下载管理",
+                                icon = Icons.Rounded.Download,
+                                tint = colors.info,
+                                onClick = onOpenDownloads,
+                                modifier = Modifier.weight(1f).height(68.dp),
+                            )
+                            CompactHorizontalBentoCard(
+                                title = "文件管理",
+                                icon = Icons.Rounded.Folder,
+                                tint = Color(0xFF5CB8FA),
+                                onClick = onOpenFiles,
+                                modifier = Modifier.weight(1f).height(68.dp),
+                            )
+                        }
+                        HistoryStripBentoCard(
+                            onClick = onOpenHistory,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             } else if (canSearch) {
                 item(key = "bento_resources_only") {
-                    CompactHorizontalBentoCard(
-                        title = "站点资源",
-                        icon = Icons.Rounded.TravelExplore,
-                        tint = colors.info,
+                    ResourcesHeroBentoCard(
                         onClick = onOpenResources,
-                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                        modifier = Modifier.fillMaxWidth().height(116.dp),
                     )
                 }
             }
@@ -353,24 +368,24 @@ private fun BentoFlatContainer(
 }
 
 @Composable
-private fun DownloadsHeroBentoCard(
+private fun ResourcesHeroBentoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
-    val cyan = colors.cyan
+    val heroAccent = colors.accent
     BentoFlatContainer(
         cornerRadius = 22.dp,
-        borderColor = cyan.copy(alpha = if (colors.isDark) 0.28f else 0.22f),
-        tint = cyan,
-        tintStrength = if (colors.isDark) 0.24f else 0.13f,
+        borderColor = heroAccent.copy(alpha = if (colors.isDark) 0.30f else 0.22f),
+        tint = heroAccent,
+        tintStrength = if (colors.isDark) 0.24f else 0.12f,
         onClick = onClick,
         modifier = modifier,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Download,
+            imageVector = Icons.Rounded.TravelExplore,
             contentDescription = null,
-            tint = cyan.copy(alpha = if (colors.isDark) 0.16f else 0.12f),
+            tint = heroAccent.copy(alpha = if (colors.isDark) 0.16f else 0.11f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = (-6).dp, y = (-4).dp)
@@ -386,19 +401,19 @@ private fun DownloadsHeroBentoCard(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(cyan.copy(alpha = if (colors.isDark) 0.88f else 0.16f)),
+                    .background(heroAccent.copy(alpha = if (colors.isDark) 0.88f else 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = "下载管理",
-                    tint = if (colors.isDark) Color(0xFF0C1E26) else cyan,
+                    imageVector = Icons.Rounded.TravelExplore,
+                    contentDescription = "站点资源",
+                    tint = if (colors.isDark) Color.White else heroAccent,
                     modifier = Modifier.size(22.dp),
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "下载管理",
+                    text = "站点资源",
                     color = colors.textPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -406,8 +421,8 @@ private fun DownloadsHeroBentoCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "下载队列",
-                    color = cyan.copy(alpha = if (colors.isDark) 0.88f else 0.92f),
+                    text = "多站检索",
+                    color = heroAccent.copy(alpha = 0.92f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -470,12 +485,11 @@ private fun HistoryStripBentoCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
-    val teal = colors.cyan
     BentoFlatContainer(
         cornerRadius = 20.dp,
         borderColor = if (colors.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.06f),
-        tint = teal,
-        tintStrength = if (colors.isDark) 0.08f else 0.05f,
+        tint = colors.accent,
+        tintStrength = if (colors.isDark) 0.06f else 0.04f,
         onClick = onClick,
         modifier = modifier.height(56.dp),
     ) {
@@ -489,7 +503,7 @@ private fun HistoryStripBentoCard(
             Icon(
                 imageVector = Icons.Rounded.History,
                 contentDescription = "整理历史",
-                tint = teal,
+                tint = colors.info,
                 modifier = Modifier.size(22.dp),
             )
             Text(
