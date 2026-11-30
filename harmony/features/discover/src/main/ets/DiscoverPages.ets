@@ -9,6 +9,9 @@ import {
   MpCastMember,
   MpMediaServerLibrary,
   MpMediaServerBrowsePage,
+  MpMediaServerDetail,
+  MpMediaServerEpisode,
+  MpVideoStreamInfo,
   MpMusicAlbum,
   MpRecommendSource,
   MpRemoteImage,
@@ -472,14 +475,64 @@ export struct HarmonyDiscoverPage {
 
   private async playContinueItem(entry: MpMediaItem): Promise<void> {
     try {
+      const repo = MoviePilotRepository.shared();
       const targetId = entry.serverItemId && entry.serverItemId.length > 0 ? entry.serverItemId : entry.id;
-      const manifest = await MoviePilotRepository.shared().fetchVideoStreamInfo(targetId, entry.serverName);
+      const manifestPromise: Promise<MpVideoStreamInfo | null> = repo.fetchVideoStreamInfo(targetId, entry.serverName);
+      const detailPromise: Promise<MpMediaServerDetail | null> = repo.fetchMediaServerDetail(targetId, entry.serverName)
+        .catch((): MpMediaServerDetail | null => null);
+      const manifest = await manifestPromise;
+      const detail = await detailPromise;
       if (manifest && manifest.contentUrl.length > 0) {
+        let queue: HarmonyQueueItem[] | undefined = undefined;
+        let queueIndex: number | undefined = undefined;
+        if (
+          manifest.mediaType !== 'audio' &&
+          detail &&
+          detail.itemType.toLowerCase() === 'episode' &&
+          detail.seriesId.length > 0
+        ) {
+          const activeSrv = detail.server || manifest.server || entry.serverName;
+          const siblingEps: MpMediaServerEpisode[] = await repo.fetchMediaServerSeasonEpisodes(
+            detail.seriesId,
+            activeSrv,
+            detail.seasonId,
+            detail.seasonNumber >= 0 ? detail.seasonNumber : undefined
+          ).catch((): MpMediaServerEpisode[] => []);
+          const currentId = detail.itemId || manifest.itemId || targetId;
+          const matchedIdx = siblingEps.findIndex(
+            (ep: MpMediaServerEpisode) => ep.itemId === currentId || ep.itemId === targetId
+          );
+          if (siblingEps.length > 1 && matchedIdx >= 0) {
+            const builtQueue: HarmonyQueueItem[] = [];
+            for (let i = 0; i < siblingEps.length; i++) {
+              const ep = siblingEps[i];
+              const epNumPrefix = ep.episodeNumber > 0
+                ? `E${String(ep.episodeNumber).padStart(2, '0')} · `
+                : '';
+              builtQueue.push({
+                itemId: ep.itemId,
+                title: `${epNumPrefix}${ep.title}`,
+                subtitle: detail.seriesName || entry.title || activeSrv,
+                server: ep.server || activeSrv,
+                artworkUrl: ep.thumbUrl || ep.posterUrl || detail.posterUrl || entry.posterUrl || entry.backdropUrl,
+                trackNumber: ep.episodeNumber > 0 ? ep.episodeNumber : (i + 1),
+                durationMs: ep.durationMs,
+                resumePositionMs: ep.resumePositionMs
+              });
+            }
+            queue = builtQueue;
+            queueIndex = matchedIdx;
+          }
+        }
         this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
           manifest,
           entry.title,
           entry.subtitle || entry.serverName,
-          { overrideArtworkUrl: entry.posterUrl || entry.backdropUrl }
+          {
+            overrideArtworkUrl: entry.posterUrl || entry.backdropUrl,
+            queue: queue,
+            queueIndex: queueIndex
+          }
         ));
         return;
       }

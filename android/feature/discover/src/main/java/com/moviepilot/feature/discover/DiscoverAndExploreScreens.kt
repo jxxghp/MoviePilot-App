@@ -775,10 +775,57 @@ fun DiscoverScreen(
                                                         .width(238.dp)
                                                         .clickable {
                                                             scope.launch {
-                                                                val manifest = cw.id.takeIf { it.isNotBlank() }?.let { id ->
-                                                                    repository.fetchVideoStreamInfo(id, cw.server)
+                                                                val targetId = cw.id.takeIf { it.isNotBlank() }
+                                                                val (manifest, siblingBundle) = if (targetId != null) {
+                                                                    coroutineScope {
+                                                                        val manifestDeferred = async {
+                                                                            repository.fetchVideoStreamInfo(targetId, cw.server)
+                                                                        }
+                                                                        val siblingDeferred = async {
+                                                                            runCatching {
+                                                                                repository.fetchSiblingEpisodesForPlayback(targetId, cw.server)
+                                                                            }.getOrNull()
+                                                                        }
+                                                                        manifestDeferred.await() to siblingDeferred.await()
+                                                                    }
+                                                                } else {
+                                                                    null to null
                                                                 }
                                                                 if (manifest != null) {
+                                                                    val activeServer = manifest.server.ifBlank { cw.server }
+                                                                    val activeServerType = manifest.serverType.ifBlank { cw.serverType }
+                                                                    val episodeQueue = if (manifest.mediaType != "audio" && siblingBundle != null) {
+                                                                        val (epDetail, siblingEps, _) = siblingBundle
+                                                                        val seriesPrefix = epDetail.seriesName.ifBlank { cw.title }
+                                                                        siblingEps.mapIndexed { idx, ep ->
+                                                                            val epNum = ep.episodeNumber ?: (idx + 1)
+                                                                            val epSrv = ep.server.ifBlank { epDetail.server.ifBlank { activeServer } }
+                                                                            val epTitle = "$seriesPrefix E%02d · ${ep.title.ifBlank { "第 $epNum 集" }}".format(epNum)
+                                                                            MediaPlaybackRequest(
+                                                                                url = "",
+                                                                                title = epTitle,
+                                                                                subtitle = epSrv,
+                                                                                artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: epDetail.poster ?: cw.image,
+                                                                                isAudio = false,
+                                                                                itemId = ep.itemId,
+                                                                                server = epSrv,
+                                                                                serverType = epDetail.serverType.ifBlank { activeServerType },
+                                                                                resumePositionMs = ep.resumePositionMs,
+                                                                                queueIndex = idx,
+                                                                                lazySpec = QueueTrackSpec.MediaServerItem(
+                                                                                    itemId = ep.itemId,
+                                                                                    server = epSrv,
+                                                                                ),
+                                                                            )
+                                                                        }
+                                                                    } else {
+                                                                        emptyList()
+                                                                    }
+                                                                    val episodeQueueIndex = if (episodeQueue.isNotEmpty() && siblingBundle != null) {
+                                                                        siblingBundle.third
+                                                                    } else {
+                                                                        0
+                                                                    }
                                                                     onPlayMedia(
                                                                         MediaPlaybackRequest(
                                                                             url = manifest.contentUrl,
@@ -794,8 +841,8 @@ fun DiscoverScreen(
                                                                             fallbackRoutes = manifest.fallbackRoutes,
                                                                             originUrl = manifest.originUrl,
                                                                             itemId = manifest.itemId,
-                                                                            server = manifest.server.ifBlank { cw.server },
-                                                                            serverType = manifest.serverType.ifBlank { cw.serverType },
+                                                                            server = activeServer,
+                                                                            serverType = activeServerType,
                                                                             mediaSourceId = manifest.mediaSourceId.orEmpty(),
                                                                             playSessionId = manifest.playSessionId,
                                                                             progressSyncMode = manifest.progressSyncMode,
@@ -804,6 +851,8 @@ fun DiscoverScreen(
                                                                             subtitles = manifest.subtitles.map {
                                                                                 SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                                                                             },
+                                                                            queue = episodeQueue,
+                                                                            queueIndex = episodeQueueIndex,
                                                                             danmakuEnabled = manifest.danmakuEnabled,
                                                                             seriesName = manifest.seriesName,
                                                                             seasonNumber = manifest.seasonNumber,

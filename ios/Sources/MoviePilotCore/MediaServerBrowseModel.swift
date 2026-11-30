@@ -1106,3 +1106,62 @@ public enum MediaServerNavigationTarget: Hashable, Sendable {
     fallbackPoster: String?
   )
 }
+
+/// 媒体服务器分集队列解析器：用于「继续观看」等单集直播入口补全同季分集列表与当前索引。
+public enum MediaServerEpisodeQueueResolver {
+  /// 单集对应的同季分集查询参数；非单集或缺少剧集 ID 时返回 nil。
+  public struct SeasonQuery: Equatable, Sendable {
+    public let seriesID: String
+    public let server: String?
+    public let seasonID: String?
+    public let seasonNumber: Int?
+  }
+
+  /// 从单集详情推导同季分集查询条件。
+  public static func seasonQuery(
+    for detail: MediaServerItemDetailDTO,
+    fallbackServer: String?
+  ) -> SeasonQuery? {
+    guard detail.kind == .episode,
+      let seriesID = detail.seriesId?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !seriesID.isEmpty
+    else {
+      return nil
+    }
+    let resolvedServer =
+      detail.server?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank
+      ?? fallbackServer?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank
+    let resolvedSeasonID = detail.seasonId?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .nilIfBlank
+    return SeasonQuery(
+      seriesID: seriesID,
+      server: resolvedServer,
+      seasonID: resolvedSeasonID,
+      seasonNumber: detail.seasonNumber
+    )
+  }
+
+  /// 在同季分集列表中定位当前条目索引；列表不足两集或未命中当前条目时返回 nil。
+  public static func matchedIndex(
+    in episodes: [MediaServerBrowseItemDTO],
+    itemIDs: [String]
+  ) -> Int? {
+    guard episodes.count > 1 else { return nil }
+    let normalizedTargets = Set(
+      itemIDs
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    )
+    guard !normalizedTargets.isEmpty else { return nil }
+    return episodes.firstIndex { ep in
+      normalizedTargets.contains(ep.itemId.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+  }
+}
+
+extension String {
+  fileprivate var nilIfBlank: String? {
+    isEmpty ? nil : self
+  }
+}

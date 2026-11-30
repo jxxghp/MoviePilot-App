@@ -48,6 +48,17 @@ class SyncToolsTests(unittest.TestCase):
         ]:
             self.assertTrue((ROOT / rel).is_file(), f"缺少 plugin-shell 资产：{rel}")
 
+    def test_plugin_shell_preserves_agent_pet_autonomous_movement_settings(self):
+        shell_assets = sorted((ROOT / "shared/plugin-shell/assets").glob("plugin-shell-*.js"))
+        self.assertTrue(shell_assets, "缺少 shared/plugin-shell 主脚本资产")
+        for bundle in shell_assets:
+            content = bundle.read_text(encoding="utf-8")
+            self.assertNotIn(
+                'roam:"free",movement:"fixed"',
+                content,
+                "plugin-shell 不得劫持 AgentPets /settings 将自主活动覆盖为 fixed",
+            )
+
     def test_screenshot_gallery_links_match_files_on_disk(self):
         import re
 

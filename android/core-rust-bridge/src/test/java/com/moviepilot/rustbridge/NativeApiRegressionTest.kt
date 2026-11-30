@@ -1120,6 +1120,65 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 继续观看单集入口补全同季分集队列并命中当前集索引；电影与单集季不返回队列。 */
+    @Test fun continueWatchingSiblingEpisodesResolveSeasonQueueForEpisodesOnly() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "continue-queue")
+            var seasonRequests = 0
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                val query = exchange.requestURI.rawQuery.orEmpty()
+                when {
+                    path.endsWith("/mediaserver/detail") && query.contains("itemid=ep-2") -> exchange.reply(
+                        200,
+                        """{"item_id":"ep-2","server":"Home","server_type":"emby","item_type":"Episode","media_type":"电视剧","title":"第二集","series_id":"series-9","series_name":"测试剧","season_id":"season-1","season_number":1,"episode_number":2}""",
+                    )
+                    path.endsWith("/mediaserver/detail") && query.contains("itemid=movie-1") -> exchange.reply(
+                        200,
+                        """{"item_id":"movie-1","server":"Home","server_type":"emby","item_type":"Movie","media_type":"电影","title":"测试电影"}""",
+                    )
+                    path.endsWith("/mediaserver/detail") && query.contains("itemid=solo-ep") -> exchange.reply(
+                        200,
+                        """{"item_id":"solo-ep","server":"Home","server_type":"emby","item_type":"Episode","media_type":"电视剧","title":"仅一集","series_id":"series-solo","season_id":"season-solo","season_number":1,"episode_number":1}""",
+                    )
+                    path.endsWith("/mediaserver/season-episodes") && query.contains("itemid=series-9") -> {
+                        seasonRequests++
+                        exchange.reply(
+                            200,
+                            """[
+                                {"item_id":"ep-1","server":"Home","item_type":"Episode","title":"第一集","season_number":1,"episode_number":1},
+                                {"item_id":"ep-2","server":"Home","item_type":"Episode","title":"第二集","season_number":1,"episode_number":2},
+                                {"item_id":"ep-3","server":"Home","item_type":"Episode","title":"第三集","season_number":1,"episode_number":3}
+                            ]""",
+                        )
+                    }
+                    path.endsWith("/mediaserver/season-episodes") && query.contains("itemid=series-solo") -> {
+                        seasonRequests++
+                        exchange.reply(
+                            200,
+                            """[{"item_id":"solo-ep","server":"Home","item_type":"Episode","title":"仅一集","season_number":1,"episode_number":1}]""",
+                        )
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+
+            val resolved = repo.fetchSiblingEpisodesForPlayback("ep-2", "Home")
+            assertNotNull(resolved)
+            assertEquals("series-9", resolved!!.first.seriesId)
+            assertEquals(3, resolved.second.size)
+            assertEquals(1, resolved.third)
+            assertEquals(1, seasonRequests)
+
+            assertEquals(null, repo.fetchSiblingEpisodesForPlayback("movie-1", "Home"))
+            assertEquals(1, seasonRequests)
+
+            assertEquals(null, repo.fetchSiblingEpisodesForPlayback("solo-ep", "Home"))
+            assertEquals(2, seasonRequests)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

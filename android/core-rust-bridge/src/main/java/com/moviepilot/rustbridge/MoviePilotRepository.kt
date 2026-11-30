@@ -5256,6 +5256,30 @@ class MoviePilotRepository(context: Context) {
         return extractArray(resp.body).mapNotNull { parseMediaServerBrowseItem(it, defaultServer = server) }
     }
 
+    /** 为继续观看等单集播放入口补全同季分集列表与当前条目索引；非单集或不足两集返回 null。 */
+    suspend fun fetchSiblingEpisodesForPlayback(
+        itemId: String,
+        server: String?,
+    ): Triple<MediaServerItemDetailDto, List<MediaServerBrowseItemDto>, Int>? {
+        val cleanId = itemId.trim()
+        if (cleanId.isEmpty()) return null
+        val detail = fetchMediaServerItemDetail(cleanId, server.orEmpty(), enrichMetadata = false) ?: return null
+        if (!detail.itemType.equals("Episode", ignoreCase = true)) return null
+        val seriesId = detail.seriesId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val resolvedServer = detail.server.ifBlank { server.orEmpty() }
+        val episodes = fetchMediaServerSeasonEpisodes(
+            seriesId = seriesId,
+            server = resolvedServer,
+            seasonId = detail.seasonId,
+            seasonNumber = detail.seasonNumber,
+        )
+        if (episodes.size <= 1) return null
+        val targetIds = setOf(detail.itemId.trim(), cleanId).filter { it.isNotEmpty() }.toSet()
+        val matchedIndex = episodes.indexOfFirst { it.itemId.trim() in targetIds }
+        if (matchedIndex < 0) return null
+        return Triple(detail, episodes, matchedIndex)
+    }
+
     /**
      * 拉取媒体服务器条目的「类似作品」列表：
      * 按 `/tmdb/similar` -> `/tmdb/recommend` -> `/douban/recommend` -> `/mediaserver/browse` 同风格回退顺序聚合。

@@ -126,12 +126,34 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
         address: auth.address, accessToken: auth.accessToken, accountID: session.user.id)
-      let manifest = try await client.loadManifest(
+      let shouldResolveSiblingQueue = queue.isEmpty
+      async let manifestTask = client.loadManifest(
         itemId: itemID, server: server, mediaSourceId: trackSelection?.mediaSourceID)
+      async let detailTask: MediaServerItemDetailDTO? =
+        shouldResolveSiblingQueue
+        ? Self.fetchMediaServerDetail(session: session, itemID: itemID, server: server)
+        : nil
+      let manifest = try await manifestTask
+      let detail = await detailTask
+
+      var resolvedQueue = queue
+      var resolvedQueueIndex = queueIndex
+      if resolvedQueue.isEmpty, manifest.mediaType != "audio", let detail {
+        if let resolved = await Self.resolveSiblingEpisodeQueue(
+          session: session,
+          detail: detail,
+          fallbackItemID: itemID,
+          fallbackServer: manifest.server ?? server
+        ) {
+          resolvedQueue = resolved.queue
+          resolvedQueueIndex = resolved.index
+        }
+      }
       return present(
         manifest: manifest, client: client, instanceID: session.instance.id,
         itemID: itemID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
-        queue: queue, queueIndex: queueIndex, initialTrackSelection: trackSelection,
+        queue: resolvedQueue, queueIndex: resolvedQueueIndex,
+        initialTrackSelection: trackSelection,
         resumeAutomatically: resumeAutomatically)
     } catch MediaPlaybackError.unauthorized {
       session.handleExternalUnauthorized()
@@ -139,6 +161,72 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     } catch {
       return "无法读取媒体服务器播放流，请确认影片仍在媒体库中并检查后台连接。"
     }
+  }
+
+  /// 拉取单条媒体服务器详情以判断是否为连续剧单集，失败时静默返回 nil 不影响正常起播。
+  private static func fetchMediaServerDetail(
+    session: NativeSession,
+    itemID: String,
+    server: String?
+  ) async -> MediaServerItemDetailDTO? {
+    let trimmedID = itemID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedID.isEmpty else { return nil }
+    var query = [URLQueryItem(name: "itemid", value: trimmedID)]
+    if let server = server?.trimmingCharacters(in: .whitespacesAndNewlines), !server.isEmpty {
+      query.append(URLQueryItem(name: "server", value: server))
+    }
+    guard let endpoint = try? APIEndpoint(path: ["mediaserver", "detail"], query: query) else {
+      return nil
+    }
+    return try? await session.request(
+      endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
+    ).value
+  }
+
+  /// 为单集条目补全同季分集队列（如从「继续观看」直接起播），使播完自动连播与切集与媒体库入口一致。
+  private static func resolveSiblingEpisodeQueue(
+    session: NativeSession,
+    detail: MediaServerItemDetailDTO,
+    fallbackItemID: String,
+    fallbackServer: String?
+  ) async -> (queue: [MediaPlaybackQueueItem], index: Int)? {
+    guard
+      let seasonQuery = MediaServerEpisodeQueueResolver.seasonQuery(
+        for: detail, fallbackServer: fallbackServer)
+    else {
+      return nil
+    }
+    var query = [URLQueryItem(name: "itemid", value: seasonQuery.seriesID)]
+    if let srv = seasonQuery.server, !srv.isEmpty {
+      query.append(URLQueryItem(name: "server", value: srv))
+    }
+    if let seasonID = seasonQuery.seasonID, !seasonID.isEmpty {
+      query.append(URLQueryItem(name: "season_id", value: seasonID))
+    } else if let seasonNumber = seasonQuery.seasonNumber {
+      query.append(URLQueryItem(name: "season", value: String(seasonNumber)))
+    }
+    guard
+      let endpoint = try? APIEndpoint(path: ["mediaserver", "season-episodes"], query: query),
+      let episodes = try? await session.request(
+        endpoint, as: [MediaServerBrowseItemDTO].self, requiring: .init(category: .discovery)
+      ).value,
+      let matchedIndex = MediaServerEpisodeQueueResolver.matchedIndex(
+        in: episodes, itemIDs: [detail.itemId, fallbackItemID])
+    else {
+      return nil
+    }
+    let queue = episodes.map { ep in
+      MediaPlaybackQueueItem(
+        itemId: ep.itemId,
+        title: ep.title,
+        server: ep.server ?? seasonQuery.server,
+        artworkURL: proxiedArtworkURL(
+          session: session, raw: ep.thumb ?? ep.poster ?? detail.poster
+        )?.absoluteString,
+        subtitle: ep.episodeCode
+      )
+    }
+    return (queue, matchedIndex)
   }
 
   /// 播放音乐单曲，直连 `POST /api/v1/mediaserver/stream-info/music`，可选携带专辑队列支持切歌。

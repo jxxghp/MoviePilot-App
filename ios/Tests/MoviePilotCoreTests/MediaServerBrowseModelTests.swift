@@ -234,4 +234,61 @@ struct MediaServerBrowseModelTests {
     #expect(audio.isDefault == true)
     #expect(audio.isExternal == false)
   }
+
+  /// 继续观看等单集入口应能按单集详情推导同季查询参数并定位当前集索引，电影与单集季不生成队列。
+  @Test func episodeQueueResolverExtractsSeasonQueryAndMatchesCurrentEpisode() throws {
+    let epJSON = """
+      {
+        "item_id": "ep-2",
+        "server": "",
+        "item_type": "Episode",
+        "media_type": "电视剧",
+        "title": "第二集",
+        "series_id": "series-42",
+        "season_id": "season-1",
+        "season_number": 1,
+        "episode_number": 2
+      }
+      """
+    let epDetail = try JSONDecoder().decode(
+      MediaServerItemDetailDTO.self, from: Data(epJSON.utf8))
+    let query = try #require(
+      MediaServerEpisodeQueueResolver.seasonQuery(for: epDetail, fallbackServer: "Emby"))
+    #expect(query.seriesID == "series-42")
+    #expect(query.server == "Emby")
+    #expect(query.seasonID == "season-1")
+    #expect(query.seasonNumber == 1)
+
+    let episodes = [
+      MediaServerBrowseItemDTO(
+        itemId: "ep-1", server: "Emby", itemType: "Episode", mediaType: "电视剧", title: "第一集",
+        seasonNumber: 1, episodeNumber: 1),
+      MediaServerBrowseItemDTO(
+        itemId: "ep-2", server: "Emby", itemType: "Episode", mediaType: "电视剧", title: "第二集",
+        seasonNumber: 1, episodeNumber: 2),
+      MediaServerBrowseItemDTO(
+        itemId: "ep-3", server: "Emby", itemType: "Episode", mediaType: "电视剧", title: "第三集",
+        seasonNumber: 1, episodeNumber: 3),
+    ]
+    #expect(
+      MediaServerEpisodeQueueResolver.matchedIndex(in: episodes, itemIDs: ["ep-2"]) == 1)
+    #expect(
+      MediaServerEpisodeQueueResolver.matchedIndex(in: episodes, itemIDs: ["missing"]) == nil)
+    #expect(
+      MediaServerEpisodeQueueResolver.matchedIndex(in: [episodes[0]], itemIDs: ["ep-1"]) == nil)
+
+    let movieJSON = """
+      {
+        "item_id": "movie-1",
+        "server": "Emby",
+        "item_type": "Movie",
+        "media_type": "电影",
+        "title": "测试电影"
+      }
+      """
+    let movieDetail = try JSONDecoder().decode(
+      MediaServerItemDetailDTO.self, from: Data(movieJSON.utf8))
+    #expect(
+      MediaServerEpisodeQueueResolver.seasonQuery(for: movieDetail, fallbackServer: "Emby") == nil)
+  }
 }

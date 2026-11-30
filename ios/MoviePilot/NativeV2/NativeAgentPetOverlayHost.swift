@@ -945,6 +945,7 @@ private struct NativeAgentPetWindowRootView: View {
           dockVisible: dockVisible,
           thinking: thinking,
           motionActive: effectiveVisible && windowState.isSceneActive && !reduceMotion,
+          reducedMotion: reduceMotion,
           hardwareSafeArea: windowState.hardwareSafeArea,
           onOpenAgent: onOpenAgent,
           onCloseAgent: onCloseAgent,
@@ -999,6 +1000,7 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
   let dockVisible: Bool
   let thinking: Bool
   let motionActive: Bool
+  let reducedMotion: Bool
   let hardwareSafeArea: EdgeInsets
   let onOpenAgent: (_ draft: String?) -> Void
   let onCloseAgent: () -> Void
@@ -1057,7 +1059,7 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
       "phase": thinking ? "thinking" : "idle",
       "pageVisible": isVisible && !panelOpen,
       "motionAllowed": motionActive,
-      "reducedMotion": !motionActive,
+      "reducedMotion": reducedMotion,
       "theme": preferDark ? "dark" : "light",
       "isMobile": size.width < 960,
       "dock": buildDockPayload(size: size, safeArea: safeArea),
