@@ -16,6 +16,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -677,6 +679,105 @@ class NativeApiRegressionTest {
             assertEquals(2, repo.fetchMediaServerLatest().first().unplayedEpisodeCount)
             assertNull(MediaCardItem(serverItemType = "Movie", unplayedCount = 8).unplayedEpisodeCount)
             assertFalse(MediaCardItem(inLibrary = true).showsWatchedBadge)
+        }
+    }
+
+    /** 三类优先级分别读取和写回；默认可清空，重新读取保留选择，失败不能假成功或清空。 */
+    @Test fun subscribeSearchRuleGroupsRoundTripIndependently() = runBlocking {
+        ApiFixture().use { api ->
+            val values = mutableMapOf(
+                "RssSites" to "[3]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "SubscribeFilterRuleGroups" to "[\"已有规则\"]", "BestVersionFilterRuleGroups" to "null",
+                "SearchFilterRuleGroups" to "[\"搜索规则\"]",
+            )
+            var reject = false
+            var readFails = false
+            var writes = 0
+            api.route = { exchange ->
+                val path = exchange.requestURI.path.removePrefix("/a/api/v1/")
+                if (path == "rule/groups") {
+                    assertEquals("include_usage=false", exchange.requestURI.rawQuery)
+                    exchange.reply(200, """{"success":true,"data":{"rule_groups":[{"name":"已有规则"},{"name":"洗版规则"},{"name":"搜索规则"}]}}""")
+                } else {
+                    val key = path.removePrefix("system/setting/")
+                    assertTrue(values.containsKey(key))
+                    if (exchange.requestMethod == "POST") {
+                        writes++
+                        val body = exchange.requestBody.bufferedReader().readText()
+                        if (!reject) values[key] = body
+                        exchange.reply(200, if (reject) """{"success":false}""" else """{"success":true}""")
+                    } else if (readFails && key == "SearchFilterRuleGroups") exchange.reply(503, "{}")
+                    else exchange.reply(200, """{"success":true,"data":{"value":${values[key]}}}""")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val loaded = repo.fetchSubscribeSearchSettings()
+            assertTrue(loaded.ruleGroupsLoaded)
+            assertEquals(listOf("已有规则", "洗版规则", "搜索规则"), loaded.filterRuleGroups.map { it.name })
+            assertEquals(listOf("已有规则"), loaded.subscribeRuleGroups)
+            assertTrue(loaded.bestVersionRuleGroups.isEmpty())
+            assertEquals(listOf("搜索规则"), loaded.searchRuleGroups)
+            assertEquals(0, writes)
+            val draft = loaded.copy(subscribeRuleGroups = listOf("已有规则", "搜索规则"), bestVersionRuleGroups = listOf("洗版规则"), searchRuleGroups = emptyList())
+            assertTrue(repo.saveSubscribeSearchSettings(draft))
+            val reloaded = repo.fetchSubscribeSearchSettings()
+            assertEquals(draft, reloaded)
+            assertEquals("[]", values["SearchFilterRuleGroups"])
+            reject = true
+            assertFalse(repo.saveSubscribeSearchSettings(draft))
+            readFails = true
+            val failed = repo.fetchSubscribeSearchSettings()
+            assertFalse(failed.ruleGroupsLoaded)
+            val before = writes
+            assertFalse(repo.saveSubscribeSearchSettings(failed))
+            assertEquals(before, writes)
+        }
+    }
+
+    /** 媒体库入口先读当前缺失信息和默认规则，草稿打开/取消不产生订阅，确认才提交洗版字段。 */
+    @Test fun mediaLibrarySubscriptionDraftDoesNotCreateUntilConfirmed() = runBlocking {
+        ApiFixture().use { api ->
+            var created = 0
+            val posts = mutableListOf<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                when (exchange.requestURI.path.removePrefix("/a")) {
+                    "/api/v1/mediaserver/notexists" -> {
+                        val payload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        assertEquals("0", payload["season"].toString())
+                        assertEquals("101", payload["media_id"]?.jsonPrimitive?.content)
+                        exchange.reply(200, "[]")
+                    }
+                    "/api/v1/system/setting/public/DefaultTvSubscribeConfig" ->
+                        exchange.reply(200, """{"value":{"quality":"Remux","resolution":"4K","sites":[3],"filter_groups":["priority"],"keyword":"default"}}""")
+                    "/api/v1/subscribe/" -> {
+                        created++
+                        posts += kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        exchange.reply(200, """{"success":true,"data":{"id":701}}""")
+                    }
+                    else -> error("Unexpected synthetic endpoint: ${exchange.requestURI.path}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val item = MediaCardItem(title = "合成剧集", type = "电视剧", source = "themoviedb", mediaId = "101", year = "2026")
+            val complete = repo.fetchMediaLibraryComplete(item, 0)
+            assertEquals(true, complete)
+            val draft = repo.prepareMediaLibrarySubscription(item, 0, complete)!!
+            assertEquals(0, created)
+            assertTrue(draft.bestVersion)
+            assertTrue(draft.bestVersionFull)
+            assertEquals("Remux", draft.quality)
+            assertEquals(listOf(3), draft.sites)
+            assertEquals(listOf("priority"), draft.filterGroups)
+            for ((best, full) in listOf(false to false, true to false, true to true, false to true)) {
+                assertTrue(repo.createOrUpdateSubscriptionFull(draft.copy(bestVersion = best, bestVersionFull = full)).first)
+                val payload = posts.last()
+                assertEquals(if (best) "1" else "0", payload["best_version"].toString())
+                assertEquals(if (best && full) "1" else "0", payload["best_version_full"].toString())
+                assertEquals("0", payload["season"].toString())
+                assertEquals("101", payload["media_id"]?.jsonPrimitive?.content)
+                assertEquals("4K|2160p|x2160", payload["resolution"]?.jsonPrimitive?.content)
+            }
+            assertFalse(repo.prepareMediaLibrarySubscription(item, 0, null)!!.bestVersion)
         }
     }
 

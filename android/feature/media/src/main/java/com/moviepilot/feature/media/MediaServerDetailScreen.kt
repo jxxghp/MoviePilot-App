@@ -116,6 +116,7 @@ import com.moviepilot.designsystem.NativeTopStatusBarProgressiveBlur
 import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.feature.subscribe.SubscribeFilesSheet
+import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.media.ChineseSubtitleMatcher
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.MediaPlaybackRequest
@@ -135,7 +136,16 @@ import java.util.Locale
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
+/** 将新增订阅草稿收拢为一个页面状态，避免大型 Compose 详情方法产生超限的 DEX 寄存器。 */
+private class MediaLibrarySubscriptionState {
+    var draft by mutableStateOf<SubscribeItemDto?>(null)
+    var complete by mutableStateOf<Boolean?>(null)
+    var preparing by mutableStateOf(false)
+}
+
+/** 外部媒体站点入口的标题和地址。 */
 private data class ExternalLinkChipItem(
     val title: String,
     val url: String,
@@ -258,6 +268,7 @@ fun MediaServerDetailScreen(
     var showUnsubscribeDialog by remember(screenKey) { mutableStateOf(false) }
     var activeSubscribeFilesId by remember(screenKey) { mutableStateOf<Int?>(null) }
     var isMutatingSubscribe by remember(screenKey) { mutableStateOf(false) }
+    val subscriptionState = remember(screenKey) { MediaLibrarySubscriptionState() }
 
     fun toCardSeed(d: MediaServerItemDetailDto): MediaCardItem {
         val isTvItem = MoviePilotRepository.isTvType(d.mediaType.ifBlank { d.itemType })
@@ -602,9 +613,16 @@ fun MediaServerDetailScreen(
     val effectiveMovieSubscribed = userMovieOverride ?: subscribedMovie
     val currentSeasonNum = selectedSeasonNum ?: d?.seasonNumber ?: 1
     val isCurrentSubscribed = if (isTv) {
-        currentSeasonNum in effectiveSubscribedSeasons || effectiveSubscribedSeasons.isNotEmpty()
+        currentSeasonNum in effectiveSubscribedSeasons
     } else {
         effectiveMovieSubscribed
+    }
+    LaunchedEffect(screenKey, d?.itemId, currentSeasonNum) {
+        subscriptionState.complete = null
+        val current = d ?: return@LaunchedEffect
+        val complete = repository.fetchMediaLibraryComplete(toCardSeed(current), if (isTv) currentSeasonNum else null)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        subscriptionState.complete = complete
     }
     val subscribedEmeraldBg = Color(0xFF1F9D55)
     val subscribedEmeraldBorder = if (colors.isDark) Color(0xFF34C759) else Color(0xFF1F9D55)
@@ -683,34 +701,18 @@ fun MediaServerDetailScreen(
         }
     }
 
-    suspend fun handleSubscribeCurrent() {
-        val cur = detail ?: return
+    /** 只在用户确认完整表单后创建订阅，取消弹层不会产生写请求。 */
+    suspend fun handleSubscribeCurrent(draft: SubscribeItemDto) {
         if (isMutatingSubscribe) return
         isMutatingSubscribe = true
-        val seed = toCardSeed(cur)
-        val identity = MoviePilotRepository.normalizeCanonicalMediaIdentity(
-            source = seed.source,
-            mediaId = seed.mediaId,
-            tmdbId = seed.tmdbId,
-            doubanId = seed.doubanId,
-            imdbId = seed.imdbId,
-            tvdbId = seed.tvdbId,
-        )
-        val sNum = if (isTv) currentSeasonNum else null
-        val epCnt = if (isTv) (episodes.size.takeIf { it > 0 } ?: cur.episodeCount ?: 0) else 0
-        val (ok, msg, createdId) = repository.createOrUpdateSubscriptionFull(
-            SubscribeItemDto(
-                name = cur.seriesName.ifBlank { cur.title },
-                year = cur.year,
-                type = if (isTv) "电视剧" else "电影",
-                season = sNum,
-                totalEpisode = epCnt,
-                mediaSource = identity?.first ?: "themoviedb",
-                mediaId = identity?.second.orEmpty(),
-            ),
-        )
-        isMutatingSubscribe = false
+        val sNum = draft.season
+        val (ok, msg, createdId) = try {
+            repository.createOrUpdateSubscriptionFull(draft)
+        } finally {
+            isMutatingSubscribe = false
+        }
         if (ok) {
+            subscriptionState.draft = null
             if (isTv && sNum != null) {
                 userSeasonOverrides[sNum] = true
                 subscribedSeasons = subscribedSeasons + sNum
@@ -1137,10 +1139,22 @@ fun MediaServerDetailScreen(
                                                 if (isCurrentSubscribed) {
                                                     showUnsubscribeDialog = true
                                                 } else {
-                                                    scope.launch { handleSubscribeCurrent() }
+                                                    scope.launch {
+                                                        subscriptionState.preparing = true
+                                                        try {
+                                                            val seed = toCardSeed(d)
+                                                            val season = if (isTv) currentSeasonNum else null
+                                                            val complete = subscriptionState.complete ?: repository.fetchMediaLibraryComplete(seed, season)
+                                                            subscriptionState.draft = repository.prepareMediaLibrarySubscription(seed, season, complete)
+                                                            if (subscriptionState.draft == null) {
+                                                                feedbackIsError = true
+                                                                feedback = "缺少可用媒体标识，暂不能添加订阅"
+                                                            }
+                                                        } finally { subscriptionState.preparing = false }
+                                                    }
                                                 }
                                             },
-                                            enabled = !isMutatingSubscribe,
+                                            enabled = !isMutatingSubscribe && !subscriptionState.preparing,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = if (isCurrentSubscribed) subscribedEmeraldBg else colors.surfaceContainerHigh,
                                                 contentColor = if (isCurrentSubscribed) Color.White else colors.textPrimary,
@@ -1170,6 +1184,9 @@ fun MediaServerDetailScreen(
                                                     isCurrentSubscribed && isTv ->
                                                         "第 ${if (currentSeasonNum in effectiveSubscribedSeasons) currentSeasonNum else (effectiveSubscribedSeasons.firstOrNull() ?: currentSeasonNum)} 季已订阅"
                                                     isCurrentSubscribed -> "已订阅"
+                                                    subscriptionState.preparing -> "准备中…"
+                                                    subscriptionState.complete == true && isTv -> "洗版第 $currentSeasonNum 季"
+                                                    subscriptionState.complete == true -> "洗版"
                                                     isTv -> "订阅第 $currentSeasonNum 季"
                                                     else -> "添加订阅"
                                                 },
@@ -1980,6 +1997,16 @@ fun MediaServerDetailScreen(
     }
 
     // 取消订阅或查看关联订阅文件详情弹窗
+    subscriptionState.draft?.let { draft ->
+        SubscribeEditorSheet(
+            item = draft,
+            repository = repository,
+            onDismiss = { if (!isMutatingSubscribe) subscriptionState.draft = null },
+            isSaving = isMutatingSubscribe,
+            onSave = { edited -> scope.launch { handleSubscribeCurrent(edited) } },
+        )
+    }
+
     if (showUnsubscribeDialog && d != null) {
         val targetSeason = if (isTv) {
             if (currentSeasonNum in effectiveSubscribedSeasons) currentSeasonNum else effectiveSubscribedSeasons.minOrNull()

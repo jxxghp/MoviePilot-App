@@ -687,12 +687,13 @@ fun SubscriptionsScreen(
 /** 全量订阅编辑弹窗（1:1 对齐 iOS：基础集数 / 画质洗版 / 下载保存 / 多选站点与规则组 / 过滤识别规则）。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun SubscribeEditorSheet(
+fun SubscribeEditorSheet(
     item: SubscribeItemDto,
     repository: MoviePilotRepository,
     onDismiss: () -> Unit,
     onOpenFiles: (() -> Unit)? = null,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    isSaving: Boolean = false,
     onSave: (SubscribeItemDto) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -756,7 +757,7 @@ private fun SubscribeEditorSheet(
         }
     }
 
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -773,7 +774,7 @@ private fun SubscribeEditorSheet(
             ) {
                 NativeAdaptivePill("取消", selected = false, onClick = onDismiss)
                 Text(
-                    text = "编辑订阅 · ${item.name}",
+                    text = "${if (item.id > 0) "编辑订阅" else if (item.bestVersion) "洗版订阅" else "添加订阅"} · ${item.name}",
                     color = colors.textPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -783,10 +784,10 @@ private fun SubscribeEditorSheet(
                     textAlign = TextAlign.Center,
                 )
                 NativeAdaptivePill(
-                    title = "保存",
+                    title = if (isSaving) "保存中…" else if (item.id > 0) "保存" else "确认添加",
                     selected = true,
                     onClick = {
-                        onSave(
+                        if (!isSaving) onSave(
                             item.copy(
                                 season = seasonText.trim().toIntOrNull(),
                                 totalEpisode = totalEpText.trim().toIntOrNull() ?: 0,
@@ -1097,7 +1098,7 @@ private fun SubscribeEditorSheet(
                 }
             }
 
-            Button(
+            if (onDelete != null) Button(
                 onClick = onDelete,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
                 shape = CircleShape,

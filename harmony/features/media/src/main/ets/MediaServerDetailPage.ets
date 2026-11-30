@@ -2,6 +2,7 @@ import { common, Want } from '@kit.AbilityKit';
 import {
   MoviePilotRepository,
   MpMediaItem,
+  MpSubscribeCreateOptions,
   MpMediaRatingBadge,
   MpCastMember,
   MpMediaServerDetail,
@@ -16,6 +17,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  HarmonySheetHeader,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   NativeTopStatusBarBlur,
@@ -107,6 +109,16 @@ export struct HarmonyMediaServerDetailPage {
   @State private subscribed: boolean = false;
   @State private subscribedSeasons: number[] = [];
   @State private mutatingSubscribe: boolean = false;
+  @State private libraryComplete: boolean | undefined = undefined;
+  @State private showSubscribeOptions: boolean = false;
+  @State private subscribeMode: number = 0;
+  @State private subscribeQuality: string = '';
+  @State private subscribeResolution: string = '';
+  @State private subscribeEffect: string = '';
+  @State private subscribeKeyword: string = '';
+  private coverageSeq: number = 0;
+  private subscribeTarget: MpMediaItem | null = null;
+  private subscribeSeason: number | undefined = undefined;
   @State private statusMsg: string = '';
   @State private statusIsError: boolean = false;
   private userMutatedSubscribe: boolean = false;
@@ -119,12 +131,17 @@ export struct HarmonyMediaServerDetailPage {
   onOpenPerson: (person: MpCastMember) => void = () => {};
   onSearchResource: (kw: string) => void = () => {};
 
+  /** 进入详情后读取当前库内条目与订阅状态。 */
   aboutToAppear(): void {
     this.loadAll();
   }
 
+  /** 切换作品时重置草稿与完整性判断，忽略前一作品的响应。 */
   onItemChanged(): void {
     this.detail = null;
+    this.libraryComplete = undefined;
+    this.coverageSeq++;
+    this.showSubscribeOptions = false;
     this.multiRatings = [];
     this.seasons = [];
     this.activeSeasonIdx = 0;
@@ -244,7 +261,7 @@ export struct HarmonyMediaServerDetailPage {
 
   private isPrimarySubscribed(): boolean {
     const sn = this.currentSeasonNumber();
-    if (sn !== undefined && this.seasons.length > 0) {
+    if (sn !== undefined) {
       return this.subscribedSeasons.includes(sn) || (this.subscribed && this.subscribedSeasons.length === 0);
     }
     return this.subscribed || this.subscribedSeasons.length > 0;
@@ -374,6 +391,7 @@ export struct HarmonyMediaServerDetailPage {
         canPlay: fetched.canPlay
       };
 
+      this.refreshLibraryCoverage();
       const subProxy = this.buildSubscribeProxyItem(this.detail);
       if (!this.isMusicAlbum(this.detail)) {
         this.multiRatings = repo.seedRatingsForItem(
@@ -660,6 +678,27 @@ export struct HarmonyMediaServerDetailPage {
     }
   }
 
+  /** 查询当前季的完整性；切季、离页或换片后的旧响应不更新按钮。 */
+  private async refreshLibraryCoverage(): Promise<void> {
+    const generation = ++this.coverageSeq;
+    this.libraryComplete = undefined;
+    const detail = this.detail;
+    if (!detail) { return; }
+    try {
+      const complete = await MoviePilotRepository.shared().fetchMediaLibraryComplete(
+        this.buildSubscribeProxyItem(detail), this.currentSeasonNumber());
+      if (generation === this.coverageSeq) { this.libraryComplete = complete; }
+    } catch { /* 保持未知，不推断洗版。 */ }
+  }
+
+  /** 离页时废弃完整性查询与尚未提交的表单。 */
+  aboutToDisappear(): void {
+    this.coverageSeq++;
+    this.loadSeq++;
+    this.showSubscribeOptions = false;
+  }
+
+  /** 已订阅保留取消确认；未订阅只打开草稿，不直接发送创建请求。 */
   private async handleToggleSubscribe(): Promise<void> {
     if (this.mutatingSubscribe) { return; }
     const proxy = this.buildSubscribeProxyItem(this.detail);
@@ -700,24 +739,55 @@ export struct HarmonyMediaServerDetailPage {
       return;
     }
 
+    this.subscribeTarget = proxy;
+    this.subscribeSeason = sn;
+    this.subscribeMode = this.libraryComplete === true ? (sn !== undefined ? 2 : 1) : 0;
+    this.subscribeQuality = '';
+    this.subscribeResolution = '';
+    this.subscribeEffect = '';
+    this.subscribeKeyword = '';
+    this.showSubscribeOptions = true;
+  }
+
+  /** 用户确认后才提交固定作品与季号；失败保留所选模式以便重试。 */
+  private async confirmSubscribe(): Promise<void> {
+    const proxy = this.subscribeTarget;
+    const sn = this.subscribeSeason;
+    if (!proxy || this.mutatingSubscribe) { return; }
+    const seq = this.loadSeq;
     this.mutatingSubscribe = true;
     this.userMutatedSubscribe = true;
-    const res = await MoviePilotRepository.shared().addSubscribeWithMessage(proxy, sn);
-    this.mutatingSubscribe = false;
-    if (res.ok) {
-      this.subscribed = true;
-      if (sn !== undefined && !this.subscribedSeasons.includes(sn)) {
-        const next = [...this.subscribedSeasons, sn];
-        next.sort((a: number, b: number) => a - b);
-        this.subscribedSeasons = next;
+    const options: MpSubscribeCreateOptions = {
+      bestVersion: this.subscribeMode > 0, bestVersionFull: this.subscribeMode === 2,
+      quality: this.subscribeQuality, resolution: this.subscribeResolution,
+      effect: this.subscribeEffect, keyword: this.subscribeKeyword
+    };
+    try {
+      const res = await MoviePilotRepository.shared().addSubscribeWithMessage(proxy, sn, options);
+      if (seq !== this.loadSeq) { return; }
+      if (res.ok) {
+        this.showSubscribeOptions = false;
+        this.subscribed = true;
+        if (sn !== undefined && !this.subscribedSeasons.includes(sn)) {
+          const next = [...this.subscribedSeasons, sn];
+          next.sort((a: number, b: number) => a - b);
+          this.subscribedSeasons = next;
+        }
+        this.statusIsError = false;
+        this.statusMsg = res.message || '已添加至订阅队列';
+        this.showToastSafe(this.statusMsg);
+      } else {
+        this.statusIsError = true;
+        this.statusMsg = res.message || '添加订阅失败';
+        this.showToastSafe(this.statusMsg);
       }
-      this.statusIsError = false;
-      this.statusMsg = res.message || '已添加至订阅队列';
-      this.showToastSafe(this.statusMsg);
-    } else {
-      this.statusIsError = true;
-      this.statusMsg = res.message || '添加订阅失败';
-      this.showToastSafe(this.statusMsg);
+    } catch {
+      if (seq === this.loadSeq) {
+        this.statusIsError = true;
+        this.statusMsg = '订阅添加失败，请稍后重试';
+      }
+    } finally {
+      if (seq === this.loadSeq) { this.mutatingSubscribe = false; }
     }
   }
 
@@ -865,6 +935,43 @@ export struct HarmonyMediaServerDetailPage {
     return this.detail ? this.detail.posterUrl : this.item.backdropUrl;
   }
 
+  /** 复用原生半模态表单选择订阅模式及常用过滤规则。 */
+  @Builder
+  subscribeOptionsBuilder() {
+    Column({ space: 16 }) {
+      HarmonySheetHeader({
+        title: this.subscribeMode > 0 ? '洗版订阅' : '添加订阅',
+        actionText: this.mutatingSubscribe ? '提交中…' : '确认添加',
+        actionEnabled: !this.mutatingSubscribe,
+        onCancel: () => { if (!this.mutatingSubscribe) { this.showSubscribeOptions = false; } },
+        onAction: () => { this.confirmSubscribe(); }
+      })
+      Scroll() {
+        Column({ space: 14 }) {
+          Text(this.subscribeTarget?.title ?? '').fontSize(17).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+          if (this.subscribeSeason !== undefined) {
+            Text(`第 ${this.subscribeSeason} 季`).fontColor(mpSecondaryText(this.isDark))
+          }
+          Row({ space: 8 }) {
+            NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
+            NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
+            if (this.subscribeSeason !== undefined) {
+              NativeAdaptivePill({ title: '全集洗版', selected: this.subscribeMode === 2, onTap: () => { this.subscribeMode = 2; } })
+            }
+          }
+          Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+          TextInput({ placeholder: '搜索关键词（留空跟随默认规则）', text: this.subscribeKeyword }).onChange((value: string) => { this.subscribeKeyword = value; })
+          TextInput({ placeholder: '质量，如 WEB-DL、Remux 或正则', text: this.subscribeQuality }).onChange((value: string) => { this.subscribeQuality = value; })
+          TextInput({ placeholder: '分辨率，如 4K、1080p 或正则', text: this.subscribeResolution }).onChange((value: string) => { this.subscribeResolution = value; })
+          TextInput({ placeholder: '特效，如 HDR、杜比视界或正则', text: this.subscribeEffect }).onChange((value: string) => { this.subscribeEffect = value; })
+          if (this.statusIsError && this.statusMsg.length > 0) {
+            Text(this.statusMsg).fontSize(13).fontColor('#E84855')
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
+      }.layoutWeight(1)
+    }.width('100%').height('100%')
+  }
+
   @Builder
   musicAlbumTracksSectionBuilder() {
     if (this.isMusicAlbum(this.detail) && (this.episodes.length > 0 || this.loadingEpisodes)) {
@@ -967,6 +1074,7 @@ export struct HarmonyMediaServerDetailPage {
                   onTap: () => {
                     if (this.activeSeasonIdx === idx) { return; }
                     this.activeSeasonIdx = idx;
+                    this.refreshLibraryCoverage();
                     if (this.detail) {
                       this.loadSeasonEpisodes(
                         this.detail.itemId,
@@ -1589,7 +1697,7 @@ export struct HarmonyMediaServerDetailPage {
                     SymbolGlyph($r('sys.symbol.bookmark_fill'))
                       .fontSize(16)
                       .fontColor([mpPrimaryText(this.isDark)])
-                    Text(this.mutatingSubscribe ? '处理中…' : '添加订阅')
+                    Text(this.mutatingSubscribe ? '处理中…' : (this.libraryComplete === true ? '洗版' : '添加订阅'))
                       .fontSize(14.5)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
@@ -1792,5 +1900,6 @@ export struct HarmonyMediaServerDetailPage {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.showSubscribeOptions, this.subscribeOptionsBuilder(), { height: '80%', dragBar: true })
   }
 }

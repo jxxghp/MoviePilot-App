@@ -443,6 +443,8 @@ fun SubscribeSearchSettingsScreen(
     val scope = rememberCoroutineScope()
 
     var settings by remember { mutableStateOf(SubscribeSearchSettingsDto()) }
+    var isSaving by remember { mutableStateOf(false) }
+    var rulePickerTarget by remember { mutableStateOf<String?>(null) }
     var allSites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     val siteIcons = remember { mutableStateMapOf<Int, String>() }
@@ -471,12 +473,15 @@ fun SubscribeSearchSettingsScreen(
             Surface(
                 onClick = {
                     scope.launch {
-                        repository.saveSettingValue("RssSites", settings.rssSiteIds.joinToString(",", "[", "]"))
-                        repository.saveSettingValue("IndexerSites", settings.indexerSiteIds.joinToString(",", "[", "]"))
-                        repository.saveSettingValue("SUBSCRIBE_MODE", "\"${settings.subscribeMode}\"")
-                        savedNotice = "已保存站点范围与订阅刷新配置"
+                        isSaving = true
+                        try {
+                            savedNotice = if (repository.saveSubscribeSearchSettings(settings)) "已保存订阅与搜索设置" else "部分设置保存失败，请重试"
+                        } finally {
+                            isSaving = false
+                        }
                     }
                 },
+                enabled = !isLoading && !isSaving && settings.ruleGroupsLoaded,
                 shape = CircleShape,
                 color = colors.accent,
                 contentColor = colors.primaryButtonFg,
@@ -536,11 +541,11 @@ fun SubscribeSearchSettingsScreen(
                             Text("优先级规则组", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
                             CinematicPanel(padding = 0.dp, showsShadow = false) {
                                 Column {
-                                    SimpleSettingRow("订阅优先级规则", "默认") {}
+                                    SimpleSettingRow("订阅优先级规则", if (settings.subscribeRuleGroups.isEmpty()) "默认" else "已选 ${settings.subscribeRuleGroups.size} 组") { rulePickerTarget = "subscribe" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("洗版优先级规则", "默认") {}
+                                    SimpleSettingRow("洗版优先级规则", if (settings.bestVersionRuleGroups.isEmpty()) "默认" else "已选 ${settings.bestVersionRuleGroups.size} 组") { rulePickerTarget = "best" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("搜索优先级规则", "${settings.filterRuleGroups.size.coerceAtLeast(1)} 组") {}
+                                    SimpleSettingRow("搜索优先级规则", if (settings.searchRuleGroups.isEmpty()) "默认" else "已选 ${settings.searchRuleGroups.size} 组") { rulePickerTarget = "search" }
                                 }
                             }
                         }
@@ -572,6 +577,39 @@ fun SubscribeSearchSettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    rulePickerTarget?.let { target ->
+        val selected = when (target) {
+            "subscribe" -> settings.subscribeRuleGroups
+            "best" -> settings.bestVersionRuleGroups
+            else -> settings.searchRuleGroups
+        }
+        NativeGlassSheet(onDismissRequest = { rulePickerTarget = null }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(when (target) { "subscribe" -> "订阅优先级规则"; "best" -> "洗版优先级规则"; else -> "搜索优先级规则" }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                if (!settings.ruleGroupsLoaded) {
+                    Text("规则组加载失败，请重试", color = colors.textSecondary)
+                    TextButton(onClick = { scope.launch { settings = repository.fetchSubscribeSearchSettings() } }) { Text("重新加载") }
+                } else {
+                    val options = (settings.filterRuleGroups.map { it.name } + selected).distinct()
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        items(listOf("") + options, key = { it }) { group ->
+                            val checked = if (group.isEmpty()) selected.isEmpty() else group in selected
+                            SimpleSettingRow(if (group.isEmpty()) "默认" else group, if (checked) "已选" else "") {
+                                val next = if (group.isEmpty()) emptyList() else if (checked) selected - group else selected + group
+                                settings = when (target) {
+                                    "subscribe" -> settings.copy(subscribeRuleGroups = next)
+                                    "best" -> settings.copy(bestVersionRuleGroups = next)
+                                    else -> settings.copy(searchRuleGroups = next)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { rulePickerTarget = null }, modifier = Modifier.align(Alignment.End)) { Text("完成") }
                 }
             }
         }

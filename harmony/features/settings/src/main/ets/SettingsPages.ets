@@ -19,6 +19,7 @@ import {
   MpDanmakuConfigTestResult,
   MpDanmakuCacheClearResult,
   MpRemoteImage,
+  MpSubscribeRuleSettings,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
 import {
@@ -1454,6 +1455,15 @@ export struct HarmonySettingsHubPage {
   @State private subscribeSearchNow: boolean = false;
   @State private searchMultipleName: boolean = true;
   @State private savingSubSearch: boolean = false;
+  @State private loadingSubRules: boolean = false;
+  @State private subRulesLoaded: boolean = false;
+  @State private rulePickerTarget: string = '';
+  @State private allRuleGroups: string[] = [];
+  @State private subscribeRuleGroups: string[] = [];
+  @State private bestVersionRuleGroups: string[] = [];
+  @State private searchRuleGroups: string[] = [];
+  @State private subRulesNotice: string = '';
+  private subRulesLoadSeq: number = 0;
 
   // 通知渠道编辑状态
   @State private notifCreate: boolean = true;
@@ -1724,19 +1734,75 @@ export struct HarmonySettingsHubPage {
     this.notice = (res[0] || res[1]) ? '已保存媒体数据源配置' : '保存媒体数据源失败';
   }
 
+  /** 每次进入重新读取已保存规则；取消只关闭草稿，不发起写请求。 */
+  private async openSubscribeSearchSettings(): Promise<void> {
+    const sequence = ++this.subRulesLoadSeq;
+    this.showSubscribeSearchSheet = true;
+    this.loadingSubRules = true;
+    this.subRulesLoaded = false;
+    this.subRulesNotice = '';
+    this.rulePickerTarget = '';
+    try {
+      const rules = await MoviePilotRepository.shared().fetchSubscribeRuleSettings();
+      if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
+      if (rules) {
+        this.allRuleGroups = rules.options;
+        this.subscribeRuleGroups = rules.subscribeGroups;
+        this.bestVersionRuleGroups = rules.bestVersionGroups;
+        this.searchRuleGroups = rules.searchGroups;
+        this.subRulesLoaded = true;
+      } else {
+        this.subRulesNotice = '规则组加载失败，请重试';
+      }
+    } catch {
+      if (sequence === this.subRulesLoadSeq) { this.subRulesNotice = '规则组加载失败，请重试'; }
+    } finally {
+      if (sequence === this.subRulesLoadSeq) { this.loadingSubRules = false; }
+    }
+  }
+
+  /** 当前展开用途的独立选择，保留已选但暂未出现在列表中的规则名称。 */
+  private selectedRuleGroups(target: string): string[] {
+    if (target === 'subscribe') { return this.subscribeRuleGroups; }
+    if (target === 'best') { return this.bestVersionRuleGroups; }
+    return this.searchRuleGroups;
+  }
+
+  /** 默认清空当前用途；多选只修改本地草稿，保存按钮统一提交。 */
+  private toggleRuleGroup(target: string, group: string): void {
+    const current = this.selectedRuleGroups(target);
+    const next = group.length === 0 ? [] : current.includes(group) ? current.filter((name: string) => name !== group) : [...current, group];
+    if (target === 'subscribe') { this.subscribeRuleGroups = next; }
+    else if (target === 'best') { this.bestVersionRuleGroups = next; }
+    else { this.searchRuleGroups = next; }
+  }
+
+  /** 全部设置成功才关闭；失败保留草稿并恢复按钮，便于原地重试。 */
   private async saveSubscribeSearchSettings(): Promise<void> {
-    if (this.savingSubSearch) { return; }
+    if (this.savingSubSearch || !this.subRulesLoaded || this.loadingSubRules) { return; }
     this.savingSubSearch = true;
     const repo = MoviePilotRepository.shared();
-    const res = await Promise.all([
-      repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(this.searchSource)),
-      repo.saveSystemSettingScalar('SUBSCRIBE_MODE', JSON.stringify(this.subscribeMode)),
-      repo.saveSystemSettingScalar('SUBSCRIBE_SEARCH', this.subscribeSearchNow ? 'true' : 'false'),
-      repo.saveSystemSettingScalar('SEARCH_MULTIPLE_NAME', this.searchMultipleName ? 'true' : 'false')
-    ]);
-    this.savingSubSearch = false;
-    this.showSubscribeSearchSheet = false;
-    this.notice = (res[0] || res[1]) ? '已保存订阅与搜索设置' : '保存订阅与搜索设置失败';
+    try {
+      const rules: MpSubscribeRuleSettings = { options: this.allRuleGroups,
+        subscribeGroups: this.subscribeRuleGroups, bestVersionGroups: this.bestVersionRuleGroups, searchGroups: this.searchRuleGroups };
+      const res = await Promise.all([
+        repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(this.searchSource)),
+        repo.saveSystemSettingScalar('SUBSCRIBE_MODE', JSON.stringify(this.subscribeMode)),
+        repo.saveSystemSettingScalar('SUBSCRIBE_SEARCH', this.subscribeSearchNow ? 'true' : 'false'),
+        repo.saveSystemSettingScalar('SEARCH_MULTIPLE_NAME', this.searchMultipleName ? 'true' : 'false'),
+        repo.saveSubscribeRuleSettings(rules)
+      ]);
+      const ok = res.every((saved: boolean) => saved);
+      this.subRulesNotice = ok ? '' : '部分设置保存失败，请重试';
+      if (ok) {
+        this.showSubscribeSearchSheet = false;
+        this.notice = '已保存订阅与搜索设置';
+      }
+    } catch {
+      this.subRulesNotice = '部分设置保存失败，请重试';
+    } finally {
+      this.savingSubSearch = false;
+    }
   }
 
   private async saveCrud(): Promise<void> {
@@ -2074,6 +2140,29 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 原生展开式多选保持三类用途隔离，默认项可清空当前选择。 */
+  @Builder
+  subscribeRulePickerBuilder(title: string, target: string) {
+    Column({ space: 10 }) {
+      Row() {
+        Text(title).fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+        Text(this.selectedRuleGroups(target).length === 0 ? '默认 ›' : `已选 ${this.selectedRuleGroups(target).length} 组 ›`)
+          .fontSize(13).fontColor(this.accentHex)
+      }.width('100%').onClick(() => { this.rulePickerTarget = this.rulePickerTarget === target ? '' : target; })
+      if (this.rulePickerTarget === target && this.subRulesLoaded) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+          NativeAdaptivePill({ title: '默认', selected: this.selectedRuleGroups(target).length === 0,
+            onTap: () => { this.toggleRuleGroup(target, ''); } })
+          ForEach(Array.from(new Set([...this.allRuleGroups, ...this.selectedRuleGroups(target)])), (name: string) => {
+            NativeAdaptivePill({ title: name, selected: this.selectedRuleGroups(target).includes(name),
+              onTap: () => { this.toggleRuleGroup(target, name); } })
+          }, (name: string) => `${target}_${name}`)
+        }.width('100%')
+      }
+    }.width('100%')
+  }
+
+  /** 订阅与搜索配置使用同一原生弹层，并在提交前展示加载和失败状态。 */
   @Builder
   subscribeSearchSheetBuilder() {
     Column({ space: 12 }) {
@@ -2081,8 +2170,8 @@ export struct HarmonySettingsHubPage {
         title: '订阅与搜索',
         cancelText: '取消',
         actionText: this.savingSubSearch ? '保存中' : '保存',
-        actionEnabled: !this.savingSubSearch,
-        onCancel: () => { this.showSubscribeSearchSheet = false; },
+        actionEnabled: !this.savingSubSearch && this.subRulesLoaded && !this.loadingSubRules,
+        onCancel: () => { this.subRulesLoadSeq++; this.showSubscribeSearchSheet = false; },
         onAction: () => { this.saveSubscribeSearchSettings(); }
       })
 
@@ -2112,6 +2201,27 @@ export struct HarmonySettingsHubPage {
                 onTap: () => { this.searchSource = 'musicbrainz'; }
               })
             }.width('100%')
+          }
+
+          Text('优先级规则组').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          if (this.loadingSubRules) {
+            Text('正在加载规则组…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+          } else if (this.subRulesNotice.length > 0) {
+            Text(this.subRulesNotice).fontSize(13).fontColor('#E84855')
+            if (!this.subRulesLoaded) {
+              NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openSubscribeSearchSettings(); } })
+            }
+          }
+          if (this.subRulesLoaded) {
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Column({ space: 14 }) {
+                this.subscribeRulePickerBuilder('订阅优先级规则', 'subscribe')
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                this.subscribeRulePickerBuilder('洗版优先级规则', 'best')
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                this.subscribeRulePickerBuilder('搜索优先级规则', 'search')
+              }
+            }
           }
 
           Text('订阅运行模式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -4254,7 +4364,7 @@ export struct HarmonySettingsHubPage {
                     loadingSub: this.loadingSummary,
                     symbolName: 'sys.symbol.bookmark',
                     symbolTint: '#26B8A8',
-                    onTap: () => { this.showSubscribeSearchSheet = true; }
+                    onTap: () => { this.openSubscribeSearchSettings(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
