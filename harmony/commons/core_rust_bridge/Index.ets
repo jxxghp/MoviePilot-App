@@ -93,6 +93,8 @@ export {
   MpUserItem,
   MpMessageItem,
   MpMediaServerLibrary,
+  MpMediaServerBrowsePage,
+  mediaServerLibraryItemType,
   MpSubscribeShareItem,
   MpPersonDetail,
   MpSchedulerItem,

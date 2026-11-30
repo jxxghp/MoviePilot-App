@@ -1,4 +1,4 @@
-/** 编译执行实际鸿蒙数据仓库，验证媒体图片鉴权、观看状态及刷新隔离，不访问真实账号。 */
+/** 编译执行实际鸿蒙数据仓库与媒体库页面逻辑，验证分页、图片鉴权和观看状态，不访问真实账号。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -31,8 +31,206 @@ function harness() {
   vm.runInNewContext(compiled.outputText, { exports, require: () => ({}) })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
-  return { repo, count: exports.mediaServerUnplayedEpisodeCount, watched: exports.mediaServerShowsWatchedBadge }
+  return { repo, count: exports.mediaServerUnplayedEpisodeCount, watched: exports.mediaServerShowsWatchedBadge,
+    itemType: exports.mediaServerLibraryItemType }
 }
+
+const pageSource = fs.readFileSync(path.join(root,
+  'harmony/features/discover/src/main/ets/DiscoverPages.ets'), 'utf8')
+const componentSource = pageSource.slice(pageSource.indexOf('export struct HarmonyMediaServerLibraryPage {'))
+// 只剥离 ArkUI 装饰器和声明式 build，实际执行页面的生命周期、刷新与触底方法。
+const pageLogic = componentSource.slice(0, componentSource.indexOf('  build() {'))
+  .replace('export struct HarmonyMediaServerLibraryPage', 'export class HarmonyMediaServerLibraryPage')
+  .replace(/@(StorageLink|StorageProp|Watch)\([^)]*\)\s*/g, '')
+  .replace(/@(Prop|State)\s*/g, '') + '}\n'
+const compiledPage = ts.transpileModule(pageLogic, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  reportDiagnostics: true,
+})
+assert.equal(compiledPage.diagnostics?.length ?? 0, 0)
+
+/** 页面仅替换仓库单例；刷新、去重、并发和旧响应隔离均执行真实页面方法。 */
+function libraryPage(repo, libraries = [{ id: 'tv', name: '合成剧集库', type: '电视剧', serverName: 'Home' }]) {
+  const exports = {}
+  vm.runInNewContext(compiledPage.outputText, {
+    exports, MoviePilotRepository: { shared: () => repo },
+  })
+  const page = new exports.HarmonyMediaServerLibraryPage()
+  page.libraries = libraries
+  return page
+}
+
+/** 构造带服务端真实总数和原始偏移的合成 API 响应。 */
+function libraryResponse(query, total = 300) {
+  const start = Number(query.start_index)
+  const end = Math.min(start + Number(query.limit), total)
+  return { status: 200, body: JSON.stringify({ data: {
+    items: Array.from({ length: end - start }, (_, index) => ({
+      item_id: `${query.library_id}-${start + index}`, title: `合成 ${start + index}`, item_type: query.item_type,
+    })), total_count: total, start_index: start, has_more: end < total,
+  } }) }
+}
+
+test('各类分库显式隔离合集，所有分页保持搜索、风格、排序和原始偏移', async () => {
+  const { repo, itemType } = harness()
+  for (const [type, expected] of [
+    ['电影', 'Movie'], ['movies', 'Movie'], ['电视剧', 'Series'], ['tvshows', 'Series'],
+    ['音乐', 'MusicAlbum'], ['合集', 'BoxSet'], [' Collection ', 'BoxSet'],
+    ['', 'Movie,Series,MusicAlbum'], ['mixed', 'Movie,Series,MusicAlbum'],
+  ]) assert.equal(itemType(type), expected)
+  const requests = []
+  repo.get = async (segments, query) => {
+    requests.push({ ...query })
+    assert.equal(segments.join('/'), 'mediaserver/browse')
+    return libraryResponse(query, 5)
+  }
+  for (const type of ['电影', '合集']) {
+    for (const start of [0, 2, 4]) {
+      const page = await repo.fetchMediaServerLibraryPage('Home', 'library', type, ' 合成 ', 'SortName', '剧情', start, 2)
+      assert.equal(page.totalCount, 5)
+      assert.equal(page.nextStartIndex, Math.min(start + 2, 5))
+      assert.equal(page.hasMore, start < 4)
+      assert.equal(page.items.length, start < 4 ? 2 : 1)
+      assert.deepEqual(requests.at(-1), {
+        server: 'Home', library_id: 'library', keyword: '合成', sort_by: 'name', sort_order: 'asc',
+        item_type: type === '电影' ? 'Movie' : 'BoxSet', genre: '剧情', start_index: String(start), limit: '2',
+      })
+    }
+  }
+  for (const [sort, expected] of [['DateCreated', 'date_created'], ['PremiereDate', 'premiere_date'], ['CommunityRating', 'rating']]) {
+    await repo.fetchMediaServerLibraryPage('Home', 'library', '电影', '', sort)
+    assert.equal(requests.at(-1).sort_by, expected)
+    assert.equal(requests.at(-1).sort_order, 'desc')
+  }
+})
+
+test('真实媒体库页面触底连续加载全部 300 项，数量取本次筛选结果而非入口缓存', async () => {
+  const { repo } = harness()
+  const offsets = []
+  repo.get = async (segments, query) => {
+    assert.equal(query.item_type, 'Series')
+    offsets.push(Number(query.start_index))
+    return libraryResponse(query)
+  }
+  const page = libraryPage(repo)
+  page.libraries[0].itemCount = 999
+  await page.loadActiveLibrary()
+  while (page.hasMore) await page.loadNextPage()
+  assert.deepEqual(offsets, [0, 48, 96, 144, 192, 240, 288])
+  assert.equal(page.items.length, 300)
+  assert.equal(page.totalCount, 300)
+  assert.equal(new Set(Array.from(page.items, item => item.id)).size, 300)
+  assert.equal(page.loadingMore, false)
+  assert.match(componentSource.slice(0, componentSource.indexOf('export struct HarmonyExplorePage')),
+    /\.onReachEnd\(\(\) => \{ this\.loadNextPage\(\); \}\)/)
+})
+
+test('触底请求串行，切换分库后旧续页响应不能混入新库或覆盖加载状态', async () => {
+  const { repo } = harness()
+  const requests = []
+  let releaseOld
+  repo.get = async (segments, query) => {
+    requests.push({ ...query })
+    if (query.library_id === 'old' && query.start_index === '48') {
+      return new Promise(resolve => { releaseOld = () => resolve(libraryResponse(query)) })
+    }
+    return libraryResponse(query)
+  }
+  const page = libraryPage(repo, [
+    { id: 'old', name: '旧库', type: '电视剧', serverName: 'Home' },
+    { id: 'new', name: '新库', type: '电影', serverName: 'Other' },
+  ])
+  await page.loadActiveLibrary()
+  const loading = page.loadNextPage()
+  await page.loadNextPage()
+  assert.equal(requests.length, 2)
+  page.activeIdx = 1
+  await page.loadActiveLibrary()
+  releaseOld()
+  await loading
+  assert.equal(page.items.length, 48)
+  assert.ok(Array.from(page.items, item => item.id).every(id => id.startsWith('new-')))
+  assert.equal(page.loading, false)
+  assert.equal(page.loadingMore, false)
+  assert.equal(page.nextStartIndex, 48)
+  assert.equal(requests.at(-1).item_type, 'Movie')
+  assert.equal(requests.at(-1).server, 'Other')
+})
+
+test('续页失败保留海报和偏移，显式重试后继续；未提交搜索词不改变续页条件', async () => {
+  const { repo } = harness()
+  const offsets = []
+  let fail = true
+  repo.get = async (segments, query) => {
+    offsets.push(Number(query.start_index))
+    assert.equal(query.keyword, '合成')
+    if (query.start_index === '48' && fail) { fail = false; return { status: 503, body: '{}' } }
+    return libraryResponse(query)
+  }
+  const page = libraryPage(repo)
+  page.keyword = '合成'
+  await page.loadActiveLibrary()
+  page.keyword = '尚未提交的新词'
+  await page.loadNextPage()
+  assert.equal(page.loadMoreFailed, true)
+  assert.equal(page.items.length, 48)
+  assert.equal(page.nextStartIndex, 48)
+  assert.equal(page.loadingMore, false)
+  await page.loadNextPage()
+  assert.deepEqual(offsets, [0, 48])
+  await page.loadNextPage(true)
+  assert.equal(page.items.length, 96)
+  assert.equal(page.loadMoreFailed, false)
+  assert.deepEqual(offsets, [0, 48, 48])
+})
+
+test('切换页面后忽略未完成首屏，相同库编号按实际服务器定位', async () => {
+  const { repo } = harness()
+  repo.fetchMediaServerLibraries = async () => [
+    { id: 'same', name: 'Home 库', type: '电视剧', serverName: 'Home' },
+    { id: 'same', name: 'Other 库', type: '电影', serverName: 'Other' },
+  ]
+  const requests = []
+  let release
+  repo.get = async (segments, query) => {
+    requests.push({ ...query })
+    return new Promise(resolve => { release = () => resolve(libraryResponse(query)) })
+  }
+  const page = libraryPage(repo)
+  page.initialLibraryId = 'same'
+  page.initialServerName = 'Other'
+  const loading = page.initLibraries()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests[0].server, 'Other')
+  assert.equal(requests[0].item_type, 'Movie')
+  page.aboutToDisappear()
+  release()
+  await loading
+  assert.equal(page.items.length, 0)
+})
+
+test('重复条目按原始响应长度推进偏移，重复页后仍可继续读取；裸分页和信封均保留元数据', async () => {
+  const { repo } = harness()
+  for (const wrapped of [false, true]) {
+    const offsets = []
+    repo.get = async (segments, query) => {
+      const start = Number(query.start_index)
+      offsets.push(start)
+      const payload = {
+        items: start === 0 ? [{ item_id: 'one' }, { item_id: 'one' }] :
+          start === 2 ? [{ item_id: 'one' }] : [{ item_id: 'two' }],
+        total_count: 4, has_more: start < 3,
+      }
+      return { status: 200, body: JSON.stringify(wrapped ? { success: true, data: payload } : payload) }
+    }
+    const page = libraryPage(repo)
+    await page.loadActiveLibrary()
+    while (page.hasMore) await page.loadNextPage()
+    assert.deepEqual(offsets, [0, 2, 3])
+    assert.deepEqual(Array.from(page.items, item => item.id), ['one', 'two'])
+    assert.equal(page.totalCount, 4)
+  }
+})
 
 test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {
   const { repo } = harness()

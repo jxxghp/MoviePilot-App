@@ -8,6 +8,7 @@ import {
   MpMediaSearchSource,
   MpCastMember,
   MpMediaServerLibrary,
+  MpMediaServerBrowsePage,
   MpMusicAlbum,
   MpRecommendSource,
   MpRemoteImage,
@@ -1306,6 +1307,13 @@ export struct HarmonyMediaServerLibraryPage {
   @State private items: MpMediaItem[] = [];
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
+  @State private totalCount: number = 0;
+  @State private hasMore: boolean = false;
+  @State private loadingMore: boolean = false;
+  @State private loadMoreFailed: boolean = false;
+  private nextStartIndex: number = 0;
+  private queryGeneration: number = 0;
+  private committedKeyword: string = '';
   @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackRevisionChanged') playbackSyncRevision: number = 0;
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
@@ -1325,26 +1333,41 @@ export struct HarmonyMediaServerLibraryPage {
     this.initLibraries();
   }
 
+  /** 页面离开后忽略仍在返回的旧请求，不恢复其他页面或分库的数据。 */
+  aboutToDisappear(): void {
+    this.queryGeneration++;
+  }
+
   /** 读取可见媒体库并恢复当前选择，不复用其他库的观看数据。 */
   private async initLibraries(): Promise<void> {
+    const generation = ++this.queryGeneration;
     this.loading = true;
     try {
       const libs = await MoviePilotRepository.shared().fetchMediaServerLibraries();
+      if (generation !== this.queryGeneration) { return; }
       this.libraries = libs;
       if (this.initialLibraryId.length > 0) {
-        const found = libs.findIndex((l: MpMediaServerLibrary) => l.id === this.initialLibraryId);
+        const found = libs.findIndex((l: MpMediaServerLibrary) => l.id === this.initialLibraryId &&
+          (this.initialServerName.length === 0 || l.serverName === this.initialServerName));
         this.activeIdx = found >= 0 ? found : 0;
       }
       await this.loadActiveLibrary();
     } catch {
-      this.loading = false;
+      if (generation === this.queryGeneration) { this.loading = false; }
     }
   }
 
   /** 重新加载当前条目快照，未看计数随服务端刷新而替换。 */
   private async loadActiveLibrary(): Promise<void> {
+    const generation = ++this.queryGeneration;
+    this.loadingMore = false;
+    this.loadMoreFailed = false;
+    this.hasMore = false;
+    this.nextStartIndex = 0;
+    this.totalCount = 0;
+    this.items = [];
+    this.committedKeyword = this.keyword.trim();
     if (this.libraries.length === 0) {
-      this.items = [];
       this.loading = false;
       this.refreshing = false;
       return;
@@ -1352,19 +1375,61 @@ export struct HarmonyMediaServerLibraryPage {
     const lib = this.libraries[Math.min(this.activeIdx, this.libraries.length - 1)];
     this.loading = true;
     try {
-      this.items = await MoviePilotRepository.shared().fetchMediaServerBrowseFiltered(
+      const page = await MoviePilotRepository.shared().fetchMediaServerLibraryPage(
         lib.serverName,
         lib.id,
-        this.keyword,
+        lib.type,
+        this.committedKeyword,
         this.activeSort,
         this.activeGenre,
-        1
+        0
       );
+      if (generation !== this.queryGeneration) { return; }
+      this.applyBrowsePage(page, 0, false);
     } catch {
-      this.items = [];
+      if (generation === this.queryGeneration) { this.items = []; }
+    } finally {
+      if (generation === this.queryGeneration) {
+        this.loading = false;
+        this.refreshing = false;
+      }
     }
-    this.loading = false;
-    this.refreshing = false;
+  }
+
+  /** 网格触底后串行加载续页，切换分库、筛选或刷新后丢弃旧响应。 */
+  private async loadNextPage(retry: boolean = false): Promise<void> {
+    if (this.loading || this.loadingMore || !this.hasMore || (this.loadMoreFailed && !retry)) { return; }
+    const lib = this.activeLib();
+    if (!lib) { return; }
+    const generation = this.queryGeneration;
+    const start = this.nextStartIndex;
+    this.loadingMore = true;
+    this.loadMoreFailed = false;
+    try {
+      const page = await MoviePilotRepository.shared().fetchMediaServerLibraryPage(
+        lib.serverName, lib.id, lib.type, this.committedKeyword, this.activeSort, this.activeGenre, start
+      );
+      if (generation !== this.queryGeneration) { return; }
+      this.applyBrowsePage(page, start, true);
+    } catch {
+      if (generation === this.queryGeneration) { this.loadMoreFailed = true; }
+    } finally {
+      if (generation === this.queryGeneration) { this.loadingMore = false; }
+    }
+  }
+
+  /** 海报按条目编号去重，但总数和续页偏移仍取服务端原始分页数据。 */
+  private applyBrowsePage(page: MpMediaServerBrowsePage, start: number, append: boolean): void {
+    const merged: MpMediaItem[] = append ? this.items.slice() : [];
+    const seen = new Set<string>(merged.map((item: MpMediaItem) => item.id));
+    for (let i = 0; i < page.items.length; i++) {
+      const item = page.items[i];
+      if (!seen.has(item.id)) { merged.push(item); seen.add(item.id); }
+    }
+    this.items = merged;
+    this.totalCount = page.totalCount;
+    this.nextStartIndex = page.nextStartIndex;
+    this.hasMore = page.hasMore && page.nextStartIndex > start;
   }
 
   /** 播放状态写回后重新查询库内海报，使计数随当前用户的观看变化更新。 */
@@ -1388,6 +1453,7 @@ export struct HarmonyMediaServerLibraryPage {
     return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
   }
 
+  /** 渲染原生媒体库网格，并由触底事件继续加载完整分页。 */
   build() {
     Column({ space: 8 }) {
       NativeBackHeader({
@@ -1492,7 +1558,7 @@ export struct HarmonyMediaServerLibraryPage {
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
                 } else {
-                  Text(`共 ${(this.keyword.trim().length > 0 || this.activeGenre.length > 0) ? this.items.length : (this.activeLib()?.itemCount ?? this.items.length)} 项${this.activeLib()?.serverName ? ' · ' + this.activeLib()!.serverName : ''}`)
+                  Text(`共 ${this.totalCount} 项${this.activeLib()?.serverName ? ' · ' + this.activeLib()!.serverName : ''}`)
                     .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                     .layoutWeight(1)
@@ -1571,12 +1637,27 @@ export struct HarmonyMediaServerLibraryPage {
               }
             }, (it: MpMediaItem) => it.id)
           }
+          if (this.loadingMore || this.loadMoreFailed) {
+            GridItem() {
+              if (this.loadingMore) {
+                LoadingProgress().width(24).height(24).color(this.accentHex)
+              } else {
+                Text('加载失败，点击重试')
+                  .fontSize(13)
+                  .fontColor(this.accentHex)
+                  .onClick(() => { this.loadNextPage(true); })
+              }
+            }
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          }
         }
         .columnsTemplate(this.gridColumnsTemplate())
         .columnsGap(10)
         .rowsGap(14)
         .padding({ left: 16, right: 16, bottom: 40 })
         .scrollBar(BarState.Off)
+        .onReachEnd(() => { this.loadNextPage(); })
       }
       .onRefreshing(() => { this.loadActiveLibrary(); })
       .layoutWeight(1)

@@ -819,15 +819,12 @@ struct NativeMediaServerLibraryPage: View {
     if let activeLibraryID, !activeLibraryID.isEmpty {
       query.append(URLQueryItem(name: "library_id", value: activeLibraryID))
     }
-    let normalizedLibType = (activeLibraryType ?? "").trimmingCharacters(
-      in: .whitespacesAndNewlines
+    query.append(
+      URLQueryItem(
+        name: "item_type",
+        value: MediaServerItemKind.libraryBrowseItemType(for: activeLibraryType)
+      )
     )
-    .lowercased()
-    if normalizedLibType == "合集" || normalizedLibType == "boxsets"
-      || normalizedLibType == "boxset" || normalizedLibType == "collections"
-    {
-      query.append(URLQueryItem(name: "item_type", value: "BoxSet"))
-    }
     if !selectedGenre.isEmpty {
       query.append(URLQueryItem(name: "genre", value: selectedGenre))
     }

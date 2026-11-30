@@ -72,6 +72,17 @@ public enum MediaServerItemKind: Hashable, Sendable {
     }
   }
 
+  /// 媒体库首屏和续页显式限定内容类型，普通分库不混入合集卡片。
+  public static func libraryBrowseItemType(for rawLibraryType: String?) -> String {
+    switch (rawLibraryType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "movie", "movies", "电影": "Movie"
+    case "tv", "tvshows", "series", "show", "电视剧": "Series"
+    case "music", "audio", "musicalbum", "音乐": "MusicAlbum"
+    case "boxset", "boxsets", "collection", "collections", "合集", "系列": "BoxSet"
+    default: "Movie,Series,MusicAlbum"
+    }
+  }
+
   /// 该维度是否可直接发起播放（而非仅作为目录或合集容器）。
   public var isDirectlyPlayable: Bool {
     switch self {

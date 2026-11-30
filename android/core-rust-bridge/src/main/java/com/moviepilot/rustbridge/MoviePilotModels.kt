@@ -825,6 +825,8 @@ data class MediaServerBrowsePageDto(
     val items: List<MediaServerBrowseItemDto> = emptyList(),
     val totalCount: Int = 0,
     val hasMore: Boolean = false,
+    /** 服务端原始条目推进后的偏移，不以过滤或去重后的可见条目数计算。 */
+    val nextStartIndex: Int = items.size,
 )
 
 /** 原生播放器外挂字幕项。 */

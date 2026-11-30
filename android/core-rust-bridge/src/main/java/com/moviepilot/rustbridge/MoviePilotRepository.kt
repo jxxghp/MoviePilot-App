@@ -4529,7 +4529,12 @@ class MoviePilotRepository(context: Context) {
         val total = root.int("total_count") ?: root.int("total") ?: rawItems.size
         val hasMore = root.bool("has_more") ?: (startIndex + rawItems.size < total)
         val items = rawItems.mapNotNull { el -> parseMediaServerBrowseItem(el, defaultServer = server) }
-        return MediaServerBrowsePageDto(items = items, totalCount = total, hasMore = hasMore)
+        return MediaServerBrowsePageDto(
+            items = items,
+            totalCount = total,
+            hasMore = hasMore,
+            nextStartIndex = startIndex + rawItems.size,
+        )
     }
 
     /** 浏览、季和分集列表共用解析；观看数据仅取当前返回条目，不用库存推算。 */
