@@ -37,19 +37,61 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -73,6 +115,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -158,15 +201,499 @@ private fun vuetifyProgressColor(value: String?, fallback: Color): Color {
     val colors = LocalMoviePilotColors.current
     val normalized = value.orEmpty().trim().lowercase()
     return when (normalized) {
+        "transparent" -> Color.Transparent
         "success" -> colors.success
         "error", "danger" -> colors.danger
         "warning" -> colors.warning
         "info" -> colors.info
+        "secondary", "grey", "gray", "surface-variant" -> colors.textSecondary
         "primary", "" -> fallback
         else -> runCatching {
             Color(android.graphics.Color.parseColor(normalized))
         }.getOrDefault(fallback)
     }
+}
+
+/** 圆角配置：兼容 Vuetify 语义圆角名、数值 dp 与圆形/胶囊态。 */
+internal data class NativePluginRoundedSpec(
+    val cornerRadiusDp: Float,
+    val isCircle: Boolean = false,
+)
+
+/** `VImg` 节点解析后的尺寸、比例、裁剪模式与圆角规格。 */
+internal data class NativePluginImageSpec(
+    val widthDp: Float?,
+    val heightDp: Float?,
+    val maxWidthDp: Float?,
+    val maxHeightDp: Float?,
+    val aspectRatio: Float?,
+    val cover: Boolean,
+    val rounded: NativePluginRoundedSpec,
+)
+
+/** `VAvatar` 节点解析后的尺寸、圆角、主图与兜底图标规格。 */
+internal data class NativePluginAvatarSpec(
+    val sizeDp: Float,
+    val rounded: NativePluginRoundedSpec,
+    val color: String?,
+    val imageSrc: String?,
+    val iconName: String?,
+    val iconColor: String?,
+    val iconSizeDp: Float?,
+)
+
+/** `VIcon` 节点解析后的图标名称、尺寸与颜色规格。 */
+internal data class NativePluginIconSpec(
+    val iconName: String,
+    val sizeDp: Float,
+    val color: String?,
+)
+
+/** `VCol` 列宽策略：区分自适应列、弹性列、固定 12 栅格跨度列与整行独占列。 */
+internal sealed interface NativePluginColWidth {
+    data object Auto : NativePluginColWidth
+    data object Flex : NativePluginColWidth
+    data object Full : NativePluginColWidth
+    data class Span(val cols: Int) : NativePluginColWidth
+}
+
+/** `VRow` 排版后的单列槽位：`weight == null` 表示按内容自适应宽度。 */
+internal data class NativePluginRowSlot(
+    val node: JsonObject,
+    val weight: Float?,
+)
+
+/** `VRow` 按 12 栅格折行后的单行排版计划。 */
+internal data class NativePluginGridRow(
+    val slots: List<NativePluginRowSlot>,
+    val fullWidthSingle: Boolean = false,
+)
+
+/** 读取节点子节点列表，兼容 MoviePilot 标准 `content` 与部分文档示例使用的 `children`。 */
+private fun JsonObject.vuetifyChildren(): JsonArray =
+    this["content"].safeArr() ?: this["children"].safeArr() ?: JsonArray(emptyList())
+
+/** 解析正数像素/dp 尺寸，显式忽略百分比（如 `100%`）与 `auto`。 */
+internal fun parseVuetifyDimensionDp(raw: String?): Float? {
+    val trimmed = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    if (trimmed == "auto" || trimmed.endsWith("%") || trimmed.endsWith("rem") || trimmed.endsWith("em") ||
+        trimmed.endsWith("vw") || trimmed.endsWith("vh")
+    ) {
+        return null
+    }
+    val numeric = trimmed.removeSuffix("px").removeSuffix("dp").trim().toFloatOrNull() ?: return null
+    return numeric.takeIf { it.isFinite() && it > 0f }
+}
+
+/** 解析 `aspect-ratio`（支持 `"2/3"`、`"16 / 9"` 与浮点数值）。 */
+internal fun parseVuetifyAspectRatio(raw: String?): Float? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if ('/' in trimmed) {
+        val parts = trimmed.split('/', limit = 2)
+        val num = parts.getOrNull(0)?.trim()?.toFloatOrNull() ?: return null
+        val den = parts.getOrNull(1)?.trim()?.toFloatOrNull() ?: return null
+        if (!num.isFinite() || !den.isFinite() || num <= 0f || den <= 0f) return null
+        val ratio = num / den
+        return ratio.takeIf { it.isFinite() && it > 0f }
+    }
+    val numeric = trimmed.toFloatOrNull() ?: return null
+    return numeric.takeIf { it.isFinite() && it > 0f }
+}
+
+/** 解析 Vuetify `rounded` 属性、工具类或内联 `border-radius` 为圆角规格。 */
+internal fun parseVuetifyRounded(
+    props: JsonObject,
+    defaultRadiusDp: Float,
+    defaultCircle: Boolean = false,
+): NativePluginRoundedSpec {
+    val propElement = props["rounded"]
+    if (propElement != null && propElement !is kotlinx.serialization.json.JsonNull) {
+        val prim = propElement.safePrim()
+        val raw = prim?.content?.trim()?.lowercase()
+        val boolVal = prim?.booleanOrNull
+        if (boolVal == false || raw in setOf("false", "0", "none")) {
+            return NativePluginRoundedSpec(cornerRadiusDp = 0f, isCircle = false)
+        }
+        if (raw in setOf("circle", "pill")) {
+            return NativePluginRoundedSpec(cornerRadiusDp = 0f, isCircle = true)
+        }
+        return when (raw) {
+            "xs" -> NativePluginRoundedSpec(2f)
+            "sm" -> NativePluginRoundedSpec(4f)
+            "true", "", "md" -> NativePluginRoundedSpec(8f)
+            "lg" -> NativePluginRoundedSpec(12f)
+            "xl" -> NativePluginRoundedSpec(16f)
+            else -> {
+                val numeric = raw?.removeSuffix("px")?.removeSuffix("dp")?.trim()?.toFloatOrNull()
+                if (numeric != null && numeric.isFinite() && numeric >= 0f) {
+                    NativePluginRoundedSpec(numeric)
+                } else if (boolVal == true) {
+                    NativePluginRoundedSpec(8f)
+                } else {
+                    NativePluginRoundedSpec(defaultRadiusDp, defaultCircle)
+                }
+            }
+        }
+    }
+
+    val cssTokens = props.safeStr("class").orEmpty().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    for (token in cssTokens) {
+        when (token) {
+            "rounded-0" -> return NativePluginRoundedSpec(0f)
+            "rounded-xs" -> return NativePluginRoundedSpec(2f)
+            "rounded-sm" -> return NativePluginRoundedSpec(4f)
+            "rounded", "rounded-md" -> return NativePluginRoundedSpec(8f)
+            "rounded-lg" -> return NativePluginRoundedSpec(12f)
+            "rounded-xl" -> return NativePluginRoundedSpec(16f)
+            "rounded-pill", "rounded-circle" -> return NativePluginRoundedSpec(0f, isCircle = true)
+        }
+    }
+
+    val styleRadius = inlineStyleValue(props.safeStr("style").orEmpty(), "border-radius")?.trim()?.lowercase()
+    if (!styleRadius.isNullOrEmpty()) {
+        if (styleRadius == "50%" || styleRadius == "9999px") {
+            return NativePluginRoundedSpec(0f, isCircle = true)
+        }
+        val numeric = styleRadius.removeSuffix("px").removeSuffix("dp").trim().toFloatOrNull()
+        if (numeric != null && numeric.isFinite() && numeric >= 0f) {
+            return NativePluginRoundedSpec(numeric)
+        }
+    }
+
+    return NativePluginRoundedSpec(defaultRadiusDp, defaultCircle)
+}
+
+/** 解析 `VImg` 尺寸、宽高比、裁剪方式与圆角，无尺寸属性时保留原有兜底表现。 */
+internal fun parseVuetifyImage(props: JsonObject): NativePluginImageSpec {
+    val style = props.safeStr("style").orEmpty()
+    val widthDp = parseVuetifyDimensionDp(props.safeStr("width"))
+        ?: parseVuetifyDimensionDp(inlineStyleValue(style, "width"))
+    val heightDp = parseVuetifyDimensionDp(props.safeStr("height"))
+        ?: parseVuetifyDimensionDp(inlineStyleValue(style, "height"))
+    val maxWidthDp = parseVuetifyDimensionDp(props.safeStr("max-width") ?: props.safeStr("maxWidth"))
+        ?: parseVuetifyDimensionDp(inlineStyleValue(style, "max-width"))
+    val maxHeightDp = parseVuetifyDimensionDp(props.safeStr("max-height") ?: props.safeStr("maxHeight"))
+        ?: parseVuetifyDimensionDp(inlineStyleValue(style, "max-height"))
+    val aspectRatio = parseVuetifyAspectRatio(props.safeStr("aspect-ratio") ?: props.safeStr("aspectRatio"))
+        ?: parseVuetifyAspectRatio(inlineStyleValue(style, "aspect-ratio"))
+
+    val coverElement = props["cover"]
+    val cover = when {
+        coverElement != null && coverElement !is kotlinx.serialization.json.JsonNull -> {
+            val prim = coverElement.safePrim()
+            val boolVal = prim?.booleanOrNull
+            if (boolVal != null) {
+                boolVal
+            } else {
+                prim?.content?.trim()?.lowercase() !in setOf("false", "0")
+            }
+        }
+        props["contain"] != null && props["contain"] !is kotlinx.serialization.json.JsonNull -> {
+            val prim = props["contain"].safePrim()
+            val contain = prim?.booleanOrNull ?: (prim?.content?.trim()?.lowercase() !in setOf("false", "0"))
+            !contain
+        }
+        else -> true
+    }
+
+    return NativePluginImageSpec(
+        widthDp = widthDp,
+        heightDp = heightDp,
+        maxWidthDp = maxWidthDp,
+        maxHeightDp = maxHeightDp,
+        aspectRatio = aspectRatio,
+        cover = cover,
+        rounded = parseVuetifyRounded(props, defaultRadiusDp = 14f, defaultCircle = false),
+    )
+}
+
+/** 解析 `VAvatar` 尺寸、圆角、图片源与兜底 `VIcon` 信息。 */
+internal fun parseVuetifyAvatar(props: JsonObject, children: JsonArray): NativePluginAvatarSpec {
+    val style = props.safeStr("style").orEmpty()
+    val rawSize = props.safeStr("size")?.trim()?.lowercase()
+    val sizeDp = when (rawSize) {
+        "x-small" -> 24f
+        "small" -> 32f
+        "default" -> 38f
+        "large" -> 48f
+        "x-large" -> 56f
+        else -> parseVuetifyDimensionDp(rawSize)
+            ?: parseVuetifyDimensionDp(inlineStyleValue(style, "width"))
+            ?: parseVuetifyDimensionDp(inlineStyleValue(style, "height"))
+            ?: 38f
+    }
+
+    val vImgChild = children.mapNotNull { it.safeObj() }
+        .firstOrNull { it.safeStr("component").equals("VImg", ignoreCase = true) }
+    val imageSrc = props.safeStr("image")
+        ?: vImgChild?.get("props")?.safeObj()?.safeStr("src")
+        ?: children.firstOrNull()?.safeObj()?.get("props")?.safeObj()?.safeStr("src")
+
+    val vIconChild = children.mapNotNull { it.safeObj() }
+        .firstOrNull {
+            val c = it.safeStr("component").orEmpty()
+            c.equals("VIcon", ignoreCase = true) || c.equals("v-icon", ignoreCase = true)
+        }
+    val iconChildProps = vIconChild?.get("props")?.safeObj() ?: JsonObject(emptyMap())
+    val iconName = props.safeStr("icon")
+        ?: iconChildProps.safeStr("icon")
+        ?: vIconChild?.safeStr("text")
+        ?: iconChildProps.safeStr("text")
+        ?: vIconChild?.vuetifyChildren()?.let { collectAllText(it).takeIf(String::isNotBlank) }
+    val iconColor = iconChildProps.safeStr("color")
+    val iconSizeDp = parseVuetifyIconSizeDp(iconChildProps.safeStr("size"))
+
+    return NativePluginAvatarSpec(
+        sizeDp = sizeDp,
+        rounded = parseVuetifyRounded(props, defaultRadiusDp = 0f, defaultCircle = true),
+        color = props.safeStr("color"),
+        imageSrc = imageSrc,
+        iconName = iconName?.takeIf { it.isNotBlank() },
+        iconColor = iconColor,
+        iconSizeDp = iconSizeDp,
+    )
+}
+
+/** 解析 `VIcon` 语义尺寸或像素尺寸，不合法时返回 `null`。 */
+internal fun parseVuetifyIconSizeDp(raw: String?): Float? {
+    val normalized = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (normalized) {
+        "x-small" -> 14f
+        "small" -> 16f
+        "default" -> 20f
+        "large" -> 24f
+        "x-large" -> 30f
+        else -> parseVuetifyDimensionDp(normalized)
+    }
+}
+
+/** 解析独立 `VIcon` 节点的名称、尺寸与颜色。 */
+internal fun parseVuetifyIcon(node: JsonObject, defaultSizeDp: Float = 20f): NativePluginIconSpec? {
+    val props = node["props"].safeObj() ?: JsonObject(emptyMap())
+    val children = node.vuetifyChildren()
+    val name = (props.safeStr("icon")
+        ?: node.safeStr("text")
+        ?: props.safeStr("text")
+        ?: collectAllText(children))
+        .trim()
+    if (name.isEmpty()) return null
+    return NativePluginIconSpec(
+        iconName = name,
+        sizeDp = parseVuetifyIconSizeDp(props.safeStr("size")) ?: defaultSizeDp,
+        color = props.safeStr("color"),
+    )
+}
+
+/** 解析 `VCol` 列宽策略：支持 `"auto"`、1..11 比例列、整行列以及空 `props` 弹性列。 */
+internal fun parseVuetifyColWidth(colNode: JsonObject): NativePluginColWidth {
+    val raw = colNode.toString()
+    if (raw.contains("\"VApexChart\"") || raw.contains("\"VChart\"") || raw.contains("\"VTable\"")) {
+        return NativePluginColWidth.Full
+    }
+    val props = colNode["props"].safeObj() ?: JsonObject(emptyMap())
+    val rawCols = props.safeStr("cols")?.trim()
+    if (rawCols != null) {
+        if (rawCols.equals("auto", ignoreCase = true)) {
+            return NativePluginColWidth.Auto
+        }
+        val parsed = rawCols.toIntOrNull()
+        return when {
+            parsed == null -> NativePluginColWidth.Full
+            parsed >= 12 -> NativePluginColWidth.Full
+            parsed in 1..11 -> NativePluginColWidth.Span(parsed)
+            else -> NativePluginColWidth.Auto
+        }
+    }
+    val hasResponsiveBreakpoint = listOf("sm", "md", "lg", "xl", "xxl").any { key ->
+        val value = props[key]
+        value != null && value !is kotlinx.serialization.json.JsonNull &&
+            value.safePrim()?.content?.trim()?.lowercase() != "false"
+    }
+    return if (hasResponsiveBreakpoint) NativePluginColWidth.Full else NativePluginColWidth.Flex
+}
+
+/** 按 Vuetify 12 栅格规则将 `VRow` 内的列分组为多行，保留 `auto` 自适应列与比例权重。 */
+internal fun planVuetifyRowGroups(nodes: List<JsonObject>): List<NativePluginGridRow> {
+    if (nodes.isEmpty()) return emptyList()
+    val rows = mutableListOf<NativePluginGridRow>()
+    val current = mutableListOf<Pair<JsonObject, NativePluginColWidth>>()
+    var currentSpan = 0
+
+    fun flush() {
+        if (current.isEmpty()) return
+        if (current.size == 1) {
+            val (onlyNode, onlyWidth) = current[0]
+            rows += NativePluginGridRow(
+                slots = listOf(NativePluginRowSlot(onlyNode, weight = null)),
+                fullWidthSingle = onlyWidth != NativePluginColWidth.Auto,
+            )
+        } else {
+            val explicitSpanSum = current.sumOf { (_, w) -> (w as? NativePluginColWidth.Span)?.cols ?: 0 }
+            val flexCount = current.count { (_, w) -> w == NativePluginColWidth.Flex }
+            val flexWeight = if (flexCount > 0) {
+                (12 - explicitSpanSum).coerceAtLeast(flexCount).toFloat() / flexCount.toFloat()
+            } else {
+                0f
+            }
+            val slots = current.map { (node, width) ->
+                when (width) {
+                    NativePluginColWidth.Auto -> NativePluginRowSlot(node, weight = null)
+                    is NativePluginColWidth.Span -> NativePluginRowSlot(node, weight = width.cols.toFloat())
+                    NativePluginColWidth.Flex -> NativePluginRowSlot(node, weight = flexWeight)
+                    NativePluginColWidth.Full -> NativePluginRowSlot(node, weight = 12f)
+                }
+            }
+            rows += NativePluginGridRow(slots = slots, fullWidthSingle = false)
+        }
+        current.clear()
+        currentSpan = 0
+    }
+
+    for (node in nodes) {
+        val width = if (node.safeStr("component").equals("VCol", ignoreCase = true)) {
+            parseVuetifyColWidth(node)
+        } else {
+            NativePluginColWidth.Full
+        }
+        when (width) {
+            NativePluginColWidth.Full -> {
+                flush()
+                rows += NativePluginGridRow(
+                    slots = listOf(NativePluginRowSlot(node, weight = null)),
+                    fullWidthSingle = true,
+                )
+            }
+            is NativePluginColWidth.Span -> {
+                if (current.isNotEmpty() && currentSpan + width.cols > 12) {
+                    flush()
+                }
+                current += node to width
+                currentSpan += width.cols
+                if (currentSpan >= 12) {
+                    flush()
+                }
+            }
+            NativePluginColWidth.Auto, NativePluginColWidth.Flex -> {
+                if (current.isNotEmpty() && currentSpan >= 12) {
+                    flush()
+                }
+                current += node to width
+            }
+        }
+    }
+    flush()
+    return rows
+}
+
+/** 解析 `VRow` 纵向对齐方式（兼容 `align` 属性与 `align-*` 工具类）。 */
+internal fun parseVuetifyRowVerticalAlignment(props: JsonObject): Alignment.Vertical {
+    val align = props.safeStr("align")?.trim()?.lowercase()
+    val css = props.safeStr("class").orEmpty().lowercase()
+    return when {
+        align == "center" || css.contains("align-center") -> Alignment.CenterVertically
+        align == "end" || align == "bottom" || css.contains("align-end") -> Alignment.Bottom
+        else -> Alignment.Top
+    }
+}
+
+/** 将常见 MDI 图标名称映射为原生 Material 矢量图标，供 `VIcon` 与 `VAvatar` 占位使用。 */
+private fun vuetifyMdiIconVector(rawName: String): ImageVector {
+    val icon = rawName.trim().lowercase()
+    return when {
+        icon.contains("movie") || icon.contains("film") -> Icons.Rounded.Movie
+        icon.contains("television") || icon.contains("tv") -> Icons.Rounded.Tv
+        icon.contains("image") || icon.contains("poster") || icon.contains("photo") -> Icons.Rounded.Image
+        icon.contains("music") || icon.contains("audio") -> Icons.Rounded.MusicNote
+        icon.contains("calendar") -> Icons.Rounded.CalendarMonth
+        icon.contains("clock") || icon.contains("time") || icon.contains("history") -> Icons.Rounded.Schedule
+        icon.contains("check") -> Icons.Rounded.CheckCircle
+        icon.contains("alert") || icon.contains("warning") -> Icons.Rounded.Warning
+        icon.contains("close") || icon.contains("cancel") -> Icons.Rounded.Close
+        icon.contains("delete") || icon.contains("trash") -> Icons.Rounded.Delete
+        icon.contains("refresh") || icon.contains("reload") || icon.contains("sync") -> Icons.Rounded.Refresh
+        icon.contains("download") -> Icons.Rounded.Download
+        icon.contains("upload") -> Icons.Rounded.Upload
+        icon.contains("play") -> Icons.Rounded.PlayArrow
+        icon.contains("pause") -> Icons.Rounded.Pause
+        icon.contains("stop") -> Icons.Rounded.Stop
+        icon.contains("cog") || icon.contains("setting") || icon.contains("tune") -> Icons.Rounded.Settings
+        icon.contains("star") -> Icons.Rounded.Star
+        icon.contains("heart") -> Icons.Rounded.Favorite
+        icon.contains("folder") -> Icons.Rounded.Folder
+        icon.contains("file") || icon.contains("doc") -> Icons.Rounded.Description
+        icon.contains("link") || icon.contains("open") -> Icons.Rounded.Link
+        icon.contains("search") || icon.contains("magnify") -> Icons.Rounded.Search
+        icon.contains("qrcode") -> Icons.Rounded.QrCode
+        icon.contains("send") -> Icons.AutoMirrored.Rounded.Send
+        icon.contains("plus") || icon.contains("add") -> Icons.Rounded.Add
+        icon.contains("minus") -> Icons.Rounded.Remove
+        icon.contains("bell") || icon.contains("notif") -> Icons.Rounded.Notifications
+        icon.contains("bookmark") -> Icons.Rounded.Bookmark
+        icon.contains("eye") -> Icons.Rounded.Visibility
+        icon.contains("chevron-down") -> Icons.Rounded.ExpandMore
+        icon.contains("chevron-right") -> Icons.Rounded.ChevronRight
+        icon.contains("pencil") || icon.contains("edit") -> Icons.Rounded.Edit
+        icon.contains("help") -> Icons.AutoMirrored.Rounded.HelpOutline
+        icon.contains("information") || icon.contains("info") -> Icons.Rounded.Info
+        icon.contains("account") || icon.contains("person") || icon.contains("user") || icon.contains("login") -> Icons.Rounded.Person
+        else -> Icons.Rounded.Widgets
+    }
+}
+
+/** 构造 `VImg` 尺寸与圆角修饰器：优先尊重显式宽高与宽高比，缺失尺寸时保持默认 148dp 兜底。 */
+private fun vuetifyImageModifier(spec: NativePluginImageSpec): Modifier {
+    val shape = if (spec.rounded.isCircle) CircleShape else RoundedCornerShape(spec.rounded.cornerRadiusDp.dp)
+    val sizedModifier = when {
+        spec.widthDp != null && spec.heightDp != null -> {
+            Modifier.size(spec.widthDp.dp, spec.heightDp.dp)
+        }
+        spec.widthDp != null -> {
+            if (spec.aspectRatio != null) {
+                Modifier.width(spec.widthDp.dp).aspectRatio(spec.aspectRatio, matchHeightConstraintsFirst = false)
+            } else {
+                Modifier.width(spec.widthDp.dp).height((spec.maxHeightDp ?: 148f).dp)
+            }
+        }
+        spec.heightDp != null -> {
+            if (spec.aspectRatio != null) {
+                Modifier.height(spec.heightDp.dp).aspectRatio(spec.aspectRatio, matchHeightConstraintsFirst = true)
+            } else {
+                val base = if (spec.maxWidthDp != null) Modifier.widthIn(max = spec.maxWidthDp.dp) else Modifier
+                base.fillMaxWidth().height(spec.heightDp.dp)
+            }
+        }
+        spec.aspectRatio != null -> {
+            val cappedWidth = when {
+                spec.maxWidthDp != null && spec.maxHeightDp != null ->
+                    minOf(spec.maxWidthDp, spec.maxHeightDp * spec.aspectRatio)
+                spec.maxWidthDp != null -> spec.maxWidthDp
+                spec.maxHeightDp != null -> spec.maxHeightDp * spec.aspectRatio
+                else -> null
+            }
+            val base = if (cappedWidth != null && cappedWidth.isFinite() && cappedWidth > 0f) {
+                Modifier.widthIn(max = cappedWidth.dp)
+            } else {
+                Modifier
+            }
+            base.fillMaxWidth().aspectRatio(spec.aspectRatio, matchHeightConstraintsFirst = false)
+        }
+        else -> {
+            val base = if (spec.maxWidthDp != null) Modifier.widthIn(max = spec.maxWidthDp.dp) else Modifier
+            val fallbackHeight = spec.maxHeightDp?.coerceAtMost(148f) ?: 148f
+            base.fillMaxWidth().height(fallbackHeight.dp)
+        }
+    }
+    return sizedModifier.clip(shape)
+}
+
+/** 校验 `VImg` / `VAvatar` 原始图片地址协议，拦截非安全方案同时放行同源 API 与内联图片。 */
+internal fun isAllowedVuetifyImageSource(rawSrc: String?): Boolean {
+    val trimmed = rawSrc?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("/api/") ||
+        trimmed.startsWith("data:image/", ignoreCase = true)
 }
 
 /**
@@ -714,13 +1241,18 @@ private fun RenderVuetifyNode(
     onInvokeApi: (api: String, method: String, paramsJson: String?) -> Unit = { _, _, _ -> },
 ) {
     val colors = LocalMoviePilotColors.current
+    val primText = element.safePrim()?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
+    if (primText != null) {
+        Text(primText, color = colors.textPrimary, fontSize = 14.sp)
+        return
+    }
     val obj = element.safeObj() ?: return
     val comp = obj.safeStr("component") ?: return
     val compLower = comp.lowercase()
     if (compLower in setOf("style", "script", "link", "meta", "vdialogclosebtn")) return
     val props = obj["props"].safeObj() ?: JsonObject(emptyMap())
     val events = obj["events"].safeObj()
-    val children = obj["content"].safeArr() ?: JsonArray(emptyList())
+    val children = obj.vuetifyChildren()
     val ownText = obj.safeStr("text") ?: props.safeStr("text") ?: props.safeStr("title")
 
     when (comp) {
@@ -758,34 +1290,47 @@ private fun RenderVuetifyNode(
         }
 
         "VRow" -> {
-            val colChildren = children.mapNotNull { it.safeObj() }.filter { it.safeStr("component") == "VCol" }
-            if (colChildren.isEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val visibleNodes = children.mapNotNull { it.safeObj() }.filter { child ->
+                val c = child.safeStr("component")?.lowercase().orEmpty()
+                c.isNotEmpty() && c !in setOf("style", "script", "link", "meta", "vdialogclosebtn")
+            }
+            val hasColChild = visibleNodes.any { it.safeStr("component").equals("VCol", ignoreCase = true) }
+            val noGutters = props["no-gutters"]?.safePrim()?.booleanOrNull == true ||
+                props["noGutters"]?.safePrim()?.booleanOrNull == true
+            val dense = props["dense"]?.safePrim()?.booleanOrNull == true
+            val spacing = when {
+                noGutters -> 0.dp
+                dense -> 6.dp
+                else -> 10.dp
+            }
+            if (!hasColChild) {
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
                     children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    var i = 0
-                    while (i < colChildren.size) {
-                        val cur = colChildren[i]
-                        val curRaw = cur.toString()
-                        val curCols = cur["props"].safeObj()?.get("cols")?.safePrim()?.intOrNull ?: 12
-                        val isFullWidth = curCols >= 12 || curRaw.contains("\"VApexChart\"") || curRaw.contains("\"VChart\"") || curRaw.contains("\"VTable\"")
-                        val next = colChildren.getOrNull(i + 1)
-                        val nextFull = next == null || run {
-                            val nr = next.toString()
-                            val nc = next["props"].safeObj()?.get("cols")?.safePrim()?.intOrNull ?: 12
-                            nc >= 12 || nr.contains("\"VApexChart\"") || nr.contains("\"VChart\"") || nr.contains("\"VTable\"")
-                        }
-                        if (!isFullWidth && !nextFull) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(modifier = Modifier.weight(1f)) { RenderVuetifyNode(cur, resolveImageUrl, onInvokeApi) }
-                                Box(modifier = Modifier.weight(1f)) { RenderVuetifyNode(next!!, resolveImageUrl, onInvokeApi) }
-                            }
-                            i += 2
+                val verticalAlignment = parseVuetifyRowVerticalAlignment(props)
+                val gridRows = planVuetifyRowGroups(visibleNodes)
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    gridRows.forEach { gridRow ->
+                        if (gridRow.fullWidthSingle && gridRow.slots.size == 1) {
+                            RenderVuetifyNode(gridRow.slots[0].node, resolveImageUrl, onInvokeApi)
                         } else {
-                            RenderVuetifyNode(cur, resolveImageUrl, onInvokeApi)
-                            i += 1
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(spacing),
+                                verticalAlignment = verticalAlignment,
+                            ) {
+                                gridRow.slots.forEach { slot ->
+                                    val slotModifier = if (slot.weight != null) {
+                                        Modifier.weight(slot.weight)
+                                    } else {
+                                        Modifier.wrapContentWidth()
+                                    }
+                                    Box(modifier = slotModifier) {
+                                        RenderVuetifyNode(slot.node, resolveImageUrl, onInvokeApi)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -895,26 +1440,82 @@ private fun RenderVuetifyNode(
         "VImg" -> {
             val rawSrc = props.safeStr("src")
             val resolved = resolveImageUrl(rawSrc)
-            if (!resolved.isNullOrBlank() && (rawSrc.orEmpty().startsWith("http://") || rawSrc.orEmpty().startsWith("https://"))) {
+            if (!resolved.isNullOrBlank() && isAllowedVuetifyImageSource(rawSrc)) {
+                val imageSpec = parseVuetifyImage(props)
                 AsyncImage(
                     model = resolved,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(148.dp).clip(RoundedCornerShape(14.dp)),
+                    contentDescription = props.safeStr("alt"),
+                    contentScale = if (imageSpec.cover) ContentScale.Crop else ContentScale.Fit,
+                    modifier = vuetifyImageModifier(imageSpec),
                 )
             }
         }
 
         "VAvatar" -> {
-            val imgSrc = children.firstOrNull()?.safeObj()?.get("props")?.safeObj()?.safeStr("src")
+            val avatarSpec = parseVuetifyAvatar(props, children)
+            val shape = if (avatarSpec.rounded.isCircle) {
+                CircleShape
+            } else {
+                RoundedCornerShape(avatarSpec.rounded.cornerRadiusDp.dp)
+            }
+            val bgColor = when {
+                avatarSpec.color.isNullOrBlank() -> colors.chipFill
+                avatarSpec.color.equals("transparent", ignoreCase = true) -> Color.Transparent
+                else -> vuetifyProgressColor(avatarSpec.color, colors.chipFill).copy(alpha = 0.22f)
+            }
             Box(
-                modifier = Modifier.size(38.dp).clip(CircleShape).background(colors.chipFill),
+                modifier = Modifier.size(avatarSpec.sizeDp.dp).clip(shape).background(bgColor),
                 contentAlignment = Alignment.Center,
             ) {
-                val resolved = resolveImageUrl(imgSrc)
-                if (!resolved.isNullOrBlank()) {
-                    AsyncImage(model = resolved, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                val resolved = if (isAllowedVuetifyImageSource(avatarSpec.imageSrc)) {
+                    resolveImageUrl(avatarSpec.imageSrc)
+                } else {
+                    resolveImageUrl(avatarSpec.imageSrc)?.takeIf {
+                        it.startsWith("http://", ignoreCase = true) ||
+                            it.startsWith("https://", ignoreCase = true) ||
+                            it.startsWith("data:image/", ignoreCase = true)
+                    }
                 }
+                if (!resolved.isNullOrBlank()) {
+                    AsyncImage(
+                        model = resolved,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (!avatarSpec.iconName.isNullOrBlank()) {
+                    val iconSize = avatarSpec.iconSizeDp ?: (avatarSpec.sizeDp * 0.56f).coerceIn(14f, 36f)
+                    val iconTint = vuetifyProgressColor(avatarSpec.iconColor ?: avatarSpec.color, colors.textSecondary)
+                    Icon(
+                        imageVector = vuetifyMdiIconVector(avatarSpec.iconName),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(iconSize.dp),
+                    )
+                } else if (children.isNotEmpty()) {
+                    children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
+                } else if (!ownText.isNullOrBlank()) {
+                    Text(
+                        text = ownText,
+                        color = colors.textPrimary,
+                        fontSize = (avatarSpec.sizeDp * 0.36f).coerceIn(11f, 20f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        "VIcon", "v-icon" -> {
+            val iconSpec = parseVuetifyIcon(obj)
+            if (iconSpec != null) {
+                val tint = vuetifyProgressColor(iconSpec.color, colors.textSecondary)
+                Icon(
+                    imageVector = vuetifyMdiIconVector(iconSpec.iconName),
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(iconSpec.sizeDp.dp),
+                )
             }
         }
 
@@ -1224,11 +1825,16 @@ private fun RenderVuetifyTable(children: JsonArray) {
 private fun collectAllText(arr: JsonArray): String {
     val parts = mutableListOf<String>()
     arr.forEach { el ->
+        val prim = el.safePrim()?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
+        if (prim != null) {
+            parts += prim
+            return@forEach
+        }
         val o = el.safeObj() ?: return@forEach
         val compLower = o.safeStr("component")?.lowercase().orEmpty()
-        if (compLower in setOf("style", "script", "link", "meta")) return@forEach
+        if (compLower in setOf("style", "script", "link", "meta", "vicon", "v-icon")) return@forEach
         o.safeStr("text")?.takeIf { it.isNotBlank() }?.let { parts += it }
-        o["content"].safeArr()?.let {
+        o.vuetifyChildren().takeIf { it.isNotEmpty() }?.let {
             val nested = collectAllText(it)
             if (nested.isNotBlank()) parts += nested
         }
