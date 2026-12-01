@@ -12,7 +12,14 @@ from pathlib import Path
 MAX_RUST_SO_BYTES = 6 * 1024 * 1024
 
 
+def verify_native_passkey_abc(bytecode: bytes) -> None:
+    """拒绝仍直接输出 SDK clientDataJson、未包含 WebAuthn 标准字段的旧字节码。"""
+    if b"clientDataJSON" not in bytecode:
+        raise ValueError("ArkTS 字节码缺少标准 WebAuthn clientDataJSON 字段，请重新编译原生通行密钥适配器")
+
+
 def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
+    """校验实际 HAP 的身份、资源、原生库及已编译的通行密钥字段。"""
     if not hap_path.is_file():
         raise ValueError(f"HAP 不存在：{hap_path}")
     with zipfile.ZipFile(hap_path, "r") as zf:
@@ -21,6 +28,7 @@ def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
             raise ValueError("HAP 缺少 module.json")
         if "ets/modules.abc" not in names:
             raise ValueError("HAP 缺少编译后的 ArkTS 字节码 ets/modules.abc")
+        verify_native_passkey_abc(zf.read("ets/modules.abc"))
 
         rust_libs = sorted(n for n in names if n.endswith("/libmoviepilot_core_ohos.so"))
         if not rust_libs:
@@ -58,6 +66,7 @@ def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """校验调用方指定的安装包并返回可供 CI 判定的退出码。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hap", type=Path)
     parser.add_argument("--version", default=None)

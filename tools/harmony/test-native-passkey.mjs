@@ -170,6 +170,7 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
     } },
     './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => manager } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: protocol },
+    './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: load('NativePasskeyAuthenticator', {}) },
     '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '' }) } },
   } })
   return { repo: new repository(), paths }
@@ -219,6 +220,7 @@ test('passkey management rejects a stale modal session before every operation', 
     paths.length = 0
     let systemCalls = 0
     await assert.rejects(repo.nativePasskeyRegistrationAvailable(generation), /session_changed/)
+    await assert.rejects(repo.confirmNativePasskeyInstance(generation), /session_changed/)
     await assert.rejects(repo.fetchPasskeys(generation), /session_changed/)
     await assert.rejects(repo.registerNativePasskey('synthetic', async () => {
       systemCalls += 1
@@ -228,6 +230,15 @@ test('passkey management rejects a stale modal session before every operation', 
     assert.equal(systemCalls, 0)
     assert.equal(paths.length, 0)
   }
+})
+
+test('system diagnostics provide fixed instructions without exposing raw provider messages', () => {
+  const adapter = load('NativePasskeyAuthenticator', {})
+  assert.match(adapter.errorMessage('unsupported'), /HarmonyOS 6.0/)
+  assert.match(adapter.errorMessage('expired'), /过期/)
+  assert.match(adapter.errorMessage('invalid'), /实例/)
+  assert.match(adapter.errorMessage('private-provider-response'), /域名关联/)
+  assert.ok(!adapter.errorMessage('private-provider-response').includes('private-provider-response'))
 })
 
 /** 原生通行密钥探测携带当前实例地址，并区分缺域名、地址不匹配与旧后端 404 原因。 */
@@ -259,4 +270,27 @@ test('nativePasskeyRegistrationStatus maps backend reasons and 404 outdated stat
   const outdated = await repo.nativePasskeyRegistrationStatus(generation)
   assert.equal(outdated.available, false)
   assert.equal(outdated.reason, 'backend_outdated')
+})
+
+/** 管理入口只能提交当前会话原地址，普通用户和迟到响应均不得跨会话生效。 */
+test('instance confirmation requires current administrator and serializes the original address', async () => {
+  const { repo } = repositoryHarness()
+  repo.configure(instance, 'synthetic-account', 'member', false)
+  let calls = 0
+  repo.postJson = async (segments, payload) => {
+    calls += 1
+    assert.equal(segments.join('/'), 'mfa/passkey/native/instance')
+    assert.deepEqual(JSON.parse(payload), { platform: 'harmony', instance_url: instance })
+    return { status: 200, body: '{"success":true,"data":{"available":true}}' }
+  }
+  await assert.rejects(repo.confirmNativePasskeyInstance(repo.nativePasskeySession()), /forbidden/)
+  assert.equal(calls, 0)
+  repo.configure(instance, 'synthetic-admin', 'admin', true)
+  await repo.confirmNativePasskeyInstance(repo.nativePasskeySession())
+  assert.equal(calls, 1)
+  repo.postJson = async () => {
+    repo.configure('https://other.example', 'synthetic-next', 'admin', true)
+    return { status: 200, body: '{"success":true,"data":{"available":true}}' }
+  }
+  await assert.rejects(repo.confirmNativePasskeyInstance(repo.nativePasskeySession()), /session_changed/)
 })

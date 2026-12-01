@@ -104,7 +104,7 @@ final class NativePasskeyAuthenticator: NSObject, ASAuthorizationControllerDeleg
   private var started = false
   private var expectsRegistration = false
 
-  /// 个人重签发行包不声明域名关联能力，不能展示或调用原生凭据入口。
+  /// 正式发行默认声明原生能力，最终签名与域名关联由发行包校验和系统认证器共同核验。
   static var isAvailable: Bool {
     NativePasskeyBuildPolicy.isEnabled(info: Bundle.main.infoDictionary)
   }

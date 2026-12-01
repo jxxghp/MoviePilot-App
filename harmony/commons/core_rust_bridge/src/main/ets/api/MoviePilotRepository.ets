@@ -1,3 +1,4 @@
+import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
 import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
@@ -2027,6 +2028,7 @@ export class MoviePilotRepository {
       await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
       const query: Record<string, string> = {};
       query['platform'] = 'harmony';
+      query['instance_url'] = cleanUrl;
       const url = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'native', 'status'], query);
       const response = await this.transport.execute(url, 'GET', '');
       const root = asRec(parseJsonSafe(response.body));
@@ -2084,6 +2086,7 @@ export class MoviePilotRepository {
       credentialJson = await authenticate(nativeRequest.optionsJson);
     } catch (error) {
       if ((error as Error).message === 'canceled' || !isActive()) { return canceled; }
+      failure.message = NativePasskeyAuthenticator.errorMessage((error as Error).message);
       return failure;
     }
     if (!isActive()) { return canceled; }
@@ -2141,6 +2144,17 @@ export class MoviePilotRepository {
     }
     const reason = strVal(data, 'reason');
     return { available: false, reason: reason ? reason : 'unknown' };
+  }
+
+  /** 管理员明确确认后启用当前地址，配置请求与响应均受原会话代次约束。 */
+  async confirmNativePasskeyInstance(expectedGeneration: number): Promise<void> {
+    this.checkNativePasskeySession(expectedGeneration);
+    if (!this.isSuperuser) { throw new Error('forbidden'); }
+    const response = await this.postJson(['mfa', 'passkey', 'native', 'instance'], JSON.stringify({
+      platform: 'harmony', instance_url: this.baseUrl
+    }));
+    this.checkNativePasskeySession(expectedGeneration);
+    this.checkedNativePasskeyResponse(response);
   }
 
   /** 注册允许以 available 为准，实例尚未添加第一把密钥时不能被登录 enabled 状态阻止。 */

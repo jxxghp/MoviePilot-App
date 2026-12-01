@@ -58,4 +58,17 @@ class NativePasskeyProtocolTest {
         NativePasskeyProtocol.parse(fixture(registration = true), instance, registration = true)
         assertThrows(IllegalArgumentException::class.java) { NativePasskeyProtocol.parse(fixture(registration = true), instance) }
     }
+    /** 缺少系统提供方和缺少账号密钥分别给出操作指引，不显示外部异常原文。 */
+    @org.junit.Test
+    fun systemProviderFailuresHaveActionableMessages() {
+        org.junit.Assert.assertTrue(NativePasskeyAuthenticator.systemFailureMessage(
+            androidx.credentials.exceptions.NoCredentialException()
+        ).contains("密码登录"))
+        org.junit.Assert.assertTrue(NativePasskeyAuthenticator.systemFailureMessage(
+            androidx.credentials.exceptions.GetCredentialProviderConfigurationException()
+        ).contains("密码管理器"))
+        org.junit.Assert.assertFalse(NativePasskeyAuthenticator.systemFailureMessage(
+            Exception("private response must not escape")
+        ).contains("private response"))
+    }
 }

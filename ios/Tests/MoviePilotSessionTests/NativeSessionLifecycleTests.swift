@@ -1,5 +1,6 @@
 import Foundation
 import MoviePilotAPI
+import MoviePilotCore
 import Testing
 
 @testable import MoviePilotSession
@@ -137,6 +138,9 @@ struct NativeSessionLifecycleTests {
       await #expect(throws: NativeSessionFailure.invalidated) {
         try await NativePasskeyManagement.delete(session: old, id: 1, password: "synthetic-only")
       }
+      await #expect(throws: NativeSessionFailure.invalidated) {
+        try await NativePasskeyManagement.confirmInstance(session: old, platform: "ios")
+      }
       var systemCalls = 0
       await #expect(throws: NativeSessionFailure.invalidated) {
         try await NativePasskeyManagement.register(session: old, platform: "ios", name: "synthetic") { _ in
@@ -145,6 +149,36 @@ struct NativeSessionLifecycleTests {
         }
       }
       #expect(systemCalls == 0 && LifecycleHTTPProtocol.state.requests().isEmpty)
+    }
+  }
+
+  /// 入口确认只由当前管理员提交，且使用会话原地址而非任意客户端地址。
+  @Test func passkeyInstanceConfirmationRequiresAdministrator() async throws {
+    for administrator in [false, true] {
+      let instance = try SessionLifecycleTestData.instance()
+      let auth = try ControlledAuthentication(instance: instance)
+      auth.configure(.success(try SessionIdentity(
+        address: instance.address,
+        user: SessionUser(id: 3, name: "synthetic", isSuperuser: administrator),
+        accessToken: "synthetic.session")))
+      let manager = SessionLifecycleTestData.manager(tokens: SessionTestTokenStore(), clients: [auth])
+      let session = try await manager.login(
+        to: instance, username: "synthetic", password: "synthetic-only", remember: false)
+      LifecycleHTTPProtocol.state.prepare(body: Data(#"{"success":true,"message":"","data":{"available":true}}"#.utf8))
+      if administrator {
+        try await NativePasskeyManagement.confirmInstance(session: session, platform: "ios")
+        let captured = try #require(LifecycleHTTPProtocol.state.requests().last)
+        #expect(captured.request.httpMethod == "POST")
+        #expect(captured.request.url?.path.hasSuffix("/mfa/passkey/native/instance") == true)
+        let body = try #require(JSONSerialization.jsonObject(with: captured.body) as? [String: String])
+        #expect(body["platform"] == "ios")
+        #expect(body["instance_url"] == instance.address.url.absoluteString)
+      } else {
+        await #expect(throws: PasskeyFailure.invalid) {
+          try await NativePasskeyManagement.confirmInstance(session: session, platform: "ios")
+        }
+        #expect(LifecycleHTTPProtocol.state.requests().isEmpty)
+      }
     }
   }
 

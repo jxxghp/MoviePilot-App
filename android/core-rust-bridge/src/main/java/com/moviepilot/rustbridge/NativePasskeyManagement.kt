@@ -39,6 +39,24 @@ class NativePasskeyManagement(private val repository: MoviePilotRepository) {
     val isCurrent: Boolean
         get() = originalSession != null && repository.session.value === originalSession
 
+    /** 入口设置只对打开弹窗时已认证的当前管理员开放。 */
+    val canConfigureInstance: Boolean
+        get() = isCurrent && originalSession?.identity?.isSuperuser == true
+
+    /** 管理员确认后原子追加当前入口，异步返回后仍核对原会话。 */
+    suspend fun confirmInstance() {
+        val auth = current()
+        check(canConfigureInstance)
+        val body = buildJsonObject {
+            put("platform", "android"); put("instance_url", auth.serverUrl)
+        }.toString()
+        val response = repository.authedRequest(
+            listOf("mfa", "passkey", "native", "instance"), "POST", body = body, expectedSession = auth,
+        ).getOrThrow()
+        verify(auth)
+        checked(response)
+    }
+
     /** 查询当前实例和连接地址是否具备原生注册条件，并返回不可用原因。 */
     suspend fun availability(): NativePasskeyAvailability = try {
         val auth = current()

@@ -104,4 +104,18 @@ struct ServerAddressTests {
       #expect(server.recoveryURL(currentDocument: document, confirmedRoute: route) == document)
     }
   }
+  /// 共享向量固定三端与后台的完整地址编码，避免有效实例被 MPN1 误拒绝。
+  @Test func nativeInstanceAddressGoldenVectors() throws {
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("shared/core-rust/fixtures/native-passkey-addresses.json"))
+    let vectors = try JSONDecoder().decode([[String: String]].self, from: data)
+    for vector in vectors {
+      let input = try #require(vector["input"])
+      let expected = try #require(vector["expected"])
+      let address = try ServerAddress(input)
+      #expect(address.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == expected)
+    }
+  }
 }

@@ -153,7 +153,7 @@ final class NativeHTTPProtocol: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 
   /// 捕获 Foundation 可能转换为输入流的表单体；只消费测试内存数据。
-  private static func body(_ request: URLRequest) -> Data {
+  static func body(_ request: URLRequest) -> Data {
     if let data = request.httpBody { return data }
     guard let stream = request.httpBodyStream else { return Data() }
     stream.open()

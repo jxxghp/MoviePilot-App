@@ -27,6 +27,7 @@ public struct NativePasskeyAvailability: Equatable, Sendable {
   public let available: Bool
   public let reason: NativePasskeyUnavailableReason?
 
+  /// 保存单次探测结果，缺少原因时不臆测服务端配置。
   public init(available: Bool, reason: NativePasskeyUnavailableReason? = nil) {
     self.available = available
     self.reason = reason
@@ -77,6 +78,17 @@ public enum NativePasskeyManagement {
   /// 允许先注册第一把原生密钥，不能以登录 enabled 状态作为注册前提。
   public static func available(session: NativeSession, platform: String) async -> Bool {
     await availability(session: session, platform: platform).available
+  }
+
+  /// 管理员明确确认后添加当前实例入口；会话切换或过期时不向新实例写配置。
+  public static func confirmInstance(session: NativeSession, platform: String) async throws {
+    try session.checkActive()
+    guard session.user.isSuperuser else { throw PasskeyFailure.invalid }
+    let body = try JSONSerialization.data(withJSONObject: [
+      "platform": platform, "instance_url": session.instance.address.url.absoluteString,
+    ])
+    try await session.perform(
+      APIEndpoint(path: ["mfa", "passkey", "native", "instance"], method: .post, body: body))
   }
 
   /// 注册事务在当前会话中开始和完成，取消、退出或切换实例后不提交旧系统结果。

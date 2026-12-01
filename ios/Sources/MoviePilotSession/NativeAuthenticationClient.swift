@@ -211,7 +211,9 @@ public final class NativeAuthenticationClient: NativeAuthenticating {
     guard ["ios", "android", "harmony"].contains(platform) else { return false }
     guard
       let (data, response) = try? await request(
-        .nativePasskeyStatus, query: ["platform": platform]), response.statusCode == 200,
+        .nativePasskeyStatus,
+        query: ["platform": platform, "instance_url": address.url.absoluteString]
+      ), response.statusCode == 200,
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
       let success = root["success"] as? Bool, success,
       let payload = root["data"] as? [String: Any]

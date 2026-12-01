@@ -200,7 +200,7 @@ final class LifecycleHTTPProtocol: URLProtocol, @unchecked Sendable {
 
   /// 可挂起真正 URLSession 请求，以覆盖权限刷新或实例切换发生在网络返回之前。
   override func startLoading() {
-    let reply = Self.state.answer(request, body: request.httpBody ?? Data())
+    let reply = Self.state.answer(request, body: NativeHTTPProtocol.body(request))
     if reply.hold {
       Self.held.insert(self)
     } else {

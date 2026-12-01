@@ -48,6 +48,7 @@ class NativeApiRegressionTest {
                 assertFalse(management.isCurrent)
                 assertFalse(management.available())
                 assertTrue(runCatching { management.list() }.isFailure)
+                assertTrue(runCatching { management.confirmInstance() }.isFailure)
                 assertTrue(runCatching { management.delete(1, "synthetic-only") }.isFailure)
                 assertTrue(runCatching {
                     management.register("synthetic") { systemCalls += 1; "{}" }
@@ -55,6 +56,27 @@ class NativeApiRegressionTest {
                 assertEquals(0, systemCalls)
                 assertTrue(passkeyRequests.isEmpty())
             }
+        }
+    }
+
+    /** 管理员启用当前入口只提交打开管理器时的已认证实例地址。 */
+    @Test fun nativePasskeyInstanceConfirmationUsesAuthenticatedInstance() = runBlocking {
+        ApiFixture().use { api ->
+            val bodies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/instance")) {
+                    assertEquals("POST", exchange.requestMethod)
+                    bodies += exchange.requestBody.bufferedReader().readText()
+                    exchange.reply(200, """{"success":true,"data":{"available":true}}""")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val management = NativePasskeyManagement(repo)
+            assertTrue(management.canConfigureInstance)
+            management.confirmInstance()
+            val body = kotlinx.serialization.json.Json.parseToJsonElement(bodies.single()).jsonObject
+            assertEquals("android", body["platform"]?.jsonPrimitive?.content)
+            assertEquals("${api.base}/a", body["instance_url"]?.jsonPrimitive?.content)
         }
     }
 

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativePasskeyAuthenticator
+import com.moviepilot.rustbridge.NativePasskeyException
 import com.moviepilot.rustbridge.NativePasskeyInfo
 import com.moviepilot.rustbridge.NativePasskeyManagement
 import com.moviepilot.rustbridge.NativePasskeyUnavailableReason
@@ -50,6 +51,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var keys by remember { mutableStateOf(emptyList<NativePasskeyInfo>()) }
+    var confirmingInstance by remember { mutableStateOf(false) }
     var available by remember { mutableStateOf(false) }
     var unavailableReason by remember { mutableStateOf<NativePasskeyUnavailableReason?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -106,6 +108,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                                 reload()
                             } catch (error: CancellationException) { throw error }
                             catch (error: PasskeyCanceledException) { }
+                            catch (error: NativePasskeyException) { message = error.message }
                             catch (error: Exception) { message = "添加失败，请检查实例配置和 App 的域名关联后重试。" }
                             finally { busy = false }
                         }
@@ -113,13 +116,19 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                         Icon(Icons.Outlined.Key, contentDescription = null)
                         Text("添加通行密钥")
                     }
+                    if (!loading && !available && manager.canConfigureInstance &&
+                        (unavailableReason == NativePasskeyUnavailableReason.INSTANCE_URL_NOT_CONFIGURED ||
+                            unavailableReason == NativePasskeyUnavailableReason.INSTANCE_URL_MISMATCH)
+                    ) {
+                        TextButton(enabled = !busy, onClick = { confirmingInstance = true }) { Text("启用当前地址") }
+                    }
                     if (!loading && !available) {
                         Text(
                             when (unavailableReason) {
                                 NativePasskeyUnavailableReason.INSTANCE_URL_NOT_CONFIGURED ->
-                                    "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。"
+                                    "请管理员在此确认当前地址，启用本实例的原生通行密钥。"
                                 NativePasskeyUnavailableReason.INSTANCE_URL_MISMATCH ->
-                                    "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。"
+                                    "当前地址尚未启用，请管理员确认，或切换到已启用的实例地址。"
                                 NativePasskeyUnavailableReason.PLATFORM_NOT_CONFIGURED ->
                                     "当前服务端暂未开启此平台的原生通行密钥支持。"
                                 NativePasskeyUnavailableReason.BACKEND_OUTDATED ->
@@ -145,6 +154,27 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
             if (!loading && keys.isEmpty()) item { Text("尚未添加通行密钥") }
             item { Spacer(Modifier.padding(bottom = 24.dp)) }
         }
+    }
+    if (confirmingInstance) {
+        AlertDialog(
+            onDismissRequest = { confirmingInstance = false },
+            title = { Text("启用当前地址") },
+            text = { Text("确认允许通过以下地址使用通行密钥登录当前实例：\n${(repository.session.value as? com.moviepilot.rustbridge.SessionState.Authenticated)?.serverUrl.orEmpty()}") },
+            dismissButton = { TextButton(onClick = { confirmingInstance = false }) { Text("取消") } },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    confirmingInstance = false
+                    scope.launch {
+                        busy = true
+                        message = null
+                        try { manager.confirmInstance(); reload() }
+                        catch (error: CancellationException) { throw error }
+                        catch (error: Exception) { message = "启用失败，请确认管理员权限并更新服务端后重试。" }
+                        finally { busy = false }
+                    }
+                }) { Text("启用") }
+            },
+        )
     }
     deleting?.let { key ->
         AlertDialog(

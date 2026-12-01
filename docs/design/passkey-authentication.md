@@ -6,7 +6,7 @@
 
 固定 RP 为 `movie-pilot.org`，用于三端正式签名 App 的域名关联；不要求任意自部署实例域名预先写进安装包。账号、凭据公钥、一次性挑战和登录令牌仍保存在用户所选实例，没有中央账号登录服务。
 
-原生 challenge 使用 `MPN1\0` + `SHA-256(规范化完整实例入口)` + 32 字节随机数。三端在调起系统认证器前校验标记、RP 和当前入口摘要；服务器的 `instance_url` 必须属于管理员声明的 `APP_DOMAIN` 或 `PASSKEY_NATIVE_INSTANCE_URLS`。完整入口包含反代子路径和非默认端口，不能只比较域名。此约束阻止固定 RP 下恶意实例中继其它实例挑战。
+原生 challenge 使用 `MPN1\0` + `SHA-256(规范化完整实例入口)` + 32 字节随机数。三端在调起系统认证器前校验标记、RP 和当前入口摘要；服务器的 `instance_url` 必须属于管理员通过 App 确认的入口、`APP_DOMAIN` 或 `PASSKEY_NATIVE_INSTANCE_URLS`。完整入口包含反代子路径和非默认端口，不能只比较域名。此约束阻止固定 RP 下恶意实例中继其它实例挑战。
 
 登录只提供当前实例的凭据允许列表，不能省略列表后查询整个 RP 的其它实例账号。注册使用当前实例当前用户的随机 32 字节 user handle，不按用户名、数字 ID 或 localhost 配置确定性派生。服务端继续验证真实 WebAuthn 签名、RP hash、精确 Origin、挑战、用户验证和签名计数；不能由 App 传入来源扩大信任。
 
@@ -22,7 +22,7 @@
 
 iOS 公开 unsigned IPA 默认启用原生通行密钥，并保留 `webcredentials:movie-pilot.org` 的 Associated Domains 声明；正式重签后需核验有效描述文件与 AASA 中的最终 App ID。免费 Personal Team 不支持 Associated Domains，不能完成原生通行密钥认证。只有单独测试其它功能时，才显式设置 `MOVIEPILOT_IOS_NATIVE_PASSKEYS=0` 构建关闭入口及域名权限的临时兼容包；默认发布与默认校验均要求通行密钥启用。开关不绕过平台签名、域名关联或 WebAuthn 校验。
 
-未签名 IPA/HAP 和任意个人重签不能假设继承官方域名关联。Android 调试证书不能当作生产身份。HarmonyOS Origin 未实际核验前，后端默认空配置关闭该平台；不能照搬 iOS Origin 后宣称已通过。iOS 后端默认 Origin 并不表示最终签名或网站关联已经完成。
+未签名 IPA/HAP 和任意个人重签不能假设继承官方域名关联。Android 调试证书不能当作生产身份。后端默认启用三端的正式来源契约；默认值不表示最终签名、系统域名关联或真机认证已经完成。管理员可显式清空对应平台 Origin 停用；不得为通过测试而放宽来源检查。
 
 `available` 仅表示实例配置，`enabled` 还要求实例已有原生凭据；它们不证明系统能力、正式签名或域名部署成功。未配置或老后端没有原生接口时隐藏原生登录按钮，保留密码登录。系统不支持、关联失败或用户取消时均不自动打开浏览器。
 
@@ -58,7 +58,7 @@ python3 tools/native-passkey-associations.py \
 
 ## 老用户迁移
 
-先用原有密码/OTP 登录，再在“设置 → 通行密钥”添加 App 密钥。管理页区分 `App` 与 `网页`，删除继续要求当前用户登录密码；删除服务器记录不自动删除系统密码管理器中的私钥。
+先用原有密码/OTP 登录，再在“设置 → 通行密钥”添加 App 密钥。新实例未声明入口时，管理员点击“启用当前地址”，核对完整地址并确认即可，不必手工编辑环境变量。普通用户需等待管理员先启用。三端登录探测均携带当前入口，首次注册后才显示通行密钥登录按钮。管理页区分 `App` 与 `网页`，删除继续要求当前用户登录密码；删除服务器记录不自动删除系统密码管理器中的私钥。
 
 旧网页密钥绑定原实例 RP，不能通过改数据库 RP 标记直接迁移。后端保留旧网页注册/认证协议，原生与网页凭据互不混用；新版 App 不把旧网页流程当作原生登录的自动降级。数据库升级保留原记录，降级前须删除原生凭据，避免误分类。
 
@@ -66,8 +66,10 @@ python3 tools/native-passkey-associations.py \
 
 ## 验收要求
 
+重签后运行 `python3 tools/ios/verify-native-passkey-signing.py /path/to/MoviePilot.app`，核验实际签名证书、描述文件有效期、官方 `ZJTN8M3KZB.com.moviepilot.app` 身份及 Associated Domains 权限；公开 unsigned IPA 的结构校验不能代替此项。HarmonyOS 发行校验直接检查 HAP 的 ArkTS 字节码中存在标准 `clientDataJSON` 字段，商店编译另核验 `com.moviepilot.client` 与固定 RP 的域名验证声明，避免源码已修复而发布旧包。
+
 本地协议测试使用合成数据验证实例摘要、反代路径、RP、允许列表、取消和会话切换；后端另用真实 P-256 签名与 CBOR 注册响应验证密码学边界。编译、模拟器布局和 mock 测试分别记录，均不替代正式签名包在真机上的系统认证。
 
-每端真机至少覆盖首次注册、重复注册、已有/同步密钥登录、无浏览器窗口、取消/超时、切换实例和账号、同名账号、同本地 ID 的不同实例、子路径和备用入口、来源撤销、旧网页密钥并存与独立删除。不支持的系统保持密码入口；没有完成的平台保留关闭状态。
+每端真机至少覆盖首次注册、重复注册、已有/同步密钥登录、无浏览器窗口、取消/超时、切换实例和账号、同名账号、同本地 ID 的不同实例、子路径和备用入口、来源撤销、旧网页密钥并存与独立删除。不支持的系统保持密码入口；系统调用失败时提示检查系统版本、密码管理器和域名关联，不自动打开浏览器。
 
 参考：[Apple 支持能力与会员要求](https://developer.apple.com/help/account/reference/supported-capabilities-ios)、[Apple passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys/)、[Android Credential Manager 前置条件](https://developer.android.com/identity/credential-manager/prerequisites)、[Huawei FIDO2 API](https://developer.huawei.com/consumer/en/doc/harmonyos-references/onlineauthentication-passkey-api/)、[Huawei App Linking](https://developer.huawei.com/consumer/en/doc/doccenter-capabilities/app-linking-startupapp)。

@@ -19,6 +19,25 @@ pub enum ServerAddressError {
     InvalidFormat(String),
 }
 
+/// 保留 URI 路径分隔语义，只统一有效百分号转义的大小写与末尾斜线。
+fn normalize_encoded_path(path: &str) -> Result<String, ServerAddressError> {
+    let mut output = String::new();
+    let mut characters = path.trim_end_matches('/').chars();
+    while let Some(character) = characters.next() {
+        output.push(character);
+        if character == '%' {
+            for _ in 0..2 {
+                let hex = characters
+                    .next()
+                    .filter(char::is_ascii_hexdigit)
+                    .ok_or_else(|| ServerAddressError::InvalidFormat("无效路径转义".to_string()))?;
+                output.push(hex.to_ascii_uppercase());
+            }
+        }
+    }
+    Ok(output)
+}
+
 /// 经过严格规范化的 MoviePilot 实例根地址（无尾斜杠，保留部署子路径）。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ServerAddress {
@@ -54,7 +73,7 @@ impl ServerAddress {
         }
         parsed.set_query(None);
         parsed.set_fragment(None);
-        let clean_path = parsed.path().trim_end_matches('/').to_string();
+        let clean_path = normalize_encoded_path(parsed.path())?;
         parsed.set_path(&clean_path);
         let origin = parsed.origin().ascii_serialization();
         let normalized = parsed.as_str().trim_end_matches('/').to_string();
@@ -229,5 +248,24 @@ mod tests {
             subpath_addr.rebase_instance_api_url("/api/v1/mediaserver/stream?itemid=9"),
             Some("https://nas.example.test/mp/api/v1/mediaserver/stream?itemid=9".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod native_passkey_vectors {
+    use super::ServerAddress;
+
+    /// 与后台和 Swift 使用同一组输入，保证地址白名单与挑战摘要的字节身份一致。
+    #[test]
+    fn native_instance_address_contract() {
+        let vectors: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../fixtures/native-passkey-addresses.json"
+        ))
+        .expect("测试向量必须是有效 JSON");
+        for vector in vectors {
+            let input = vector["input"].as_str().expect("缺少输入");
+            let expected = vector["expected"].as_str().expect("缺少期望地址");
+            assert_eq!(ServerAddress::parse(input).unwrap().as_str(), expected);
+        }
     }
 }

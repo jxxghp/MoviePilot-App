@@ -40,6 +40,14 @@ export class NativePasskeyAuthenticator {
     return canIUse('SystemCapability.Security.FIDO2');
   }
 
+  /** 将系统适配层稳定错误码映射为操作指引，不透出原始系统响应或凭据。 */
+  static errorMessage(code: string): string {
+    if (code === 'unsupported') { return '当前设备不支持原生通行密钥，请使用 HarmonyOS 6.0 及以上系统。'; }
+    if (code === 'expired') { return '通行密钥验证已过期，请重新尝试。'; }
+    if (code === 'invalid') { return '实例认证选项无效，请检查实例入口配置。'; }
+    return '系统通行密钥验证失败，请检查 App 域名关联和系统密码管理器后重试。';
+  }
+
   /** 把当前实例的一次性选项交给系统认证器，并返回标准 WebAuthn JSON。 */
   static async authenticate(context: common.UIAbilityContext, requestOptionsJson: string): Promise<string> {
     if (!NativePasskeyAuthenticator.isSupported()) { throw new Error('unsupported'); }

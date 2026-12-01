@@ -485,7 +485,7 @@ class MoviePilotRepository(context: Context) {
             RustCoreBridge.buildEndpointUrl(
                 cleanUrl,
                 listOf("mfa", "passkey", "native", "status"),
-                listOf("platform" to "android"),
+                listOf("platform" to "android", "instance_url" to cleanUrl),
             )
         }.getOrNull() ?: return false
         val resp = runCatching { transport.execute(url = url, method = "GET", token = null) }.getOrNull()
@@ -661,6 +661,8 @@ class MoviePilotRepository(context: Context) {
             return LoginOutcome.Failure("", canceled = true)
         } catch (error: CancellationException) {
             throw error
+        } catch (error: NativePasskeyException) {
+            return LoginOutcome.Failure(error.message.orEmpty())
         } catch (error: Exception) {
             return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
         }

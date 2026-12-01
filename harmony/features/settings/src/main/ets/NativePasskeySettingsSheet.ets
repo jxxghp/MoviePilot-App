@@ -52,9 +52,9 @@ export struct NativePasskeySettingsSheet {
       case 'unsupported_device':
         return '当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。';
       case 'instance_url_not_configured':
-        return '服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。';
+        return '请管理员在此确认当前地址，启用本实例的原生通行密钥。';
       case 'instance_url_mismatch':
-        return '当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。';
+        return '当前地址尚未启用，请管理员确认，或切换到已启用的实例地址。';
       case 'platform_not_configured':
         return '当前服务端暂未开启此平台的原生通行密钥支持。';
       case 'backend_outdated':
@@ -88,6 +88,38 @@ export struct NativePasskeySettingsSheet {
     }
   }
 
+  /** 缺失入口时只向当前已认证管理员提供显式确认操作。 */
+  private canConfirmInstance(): boolean {
+    return MoviePilotRepository.shared().isSuperuser
+      && (this.unavailableReason === 'instance_url_not_configured' || this.unavailableReason === 'instance_url_mismatch');
+  }
+
+  /** 系统确认框中展示真实地址，用户确认前不向后台写入允许列表。 */
+  private confirmInstance(): void {
+    if (!this.isCurrentSession() || this.busy || !this.canConfirmInstance()) { return; }
+    this.getUIContext().showAlertDialog({
+      title: '启用当前地址',
+      message: '确认允许通过以下地址使用通行密钥登录当前实例：\n' + MoviePilotRepository.shared().baseUrl,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '启用', action: () => { this.enableInstance(); } }
+    });
+  }
+
+  /** 异步设置不跨实例，确认返回后重新探测第一把密钥的注册条件。 */
+  private async enableInstance(): Promise<void> {
+    if (!this.isCurrentSession() || this.busy || !this.canConfirmInstance()) { return; }
+    this.busy = true;
+    this.message = '';
+    try {
+      await MoviePilotRepository.shared().confirmNativePasskeyInstance(this.sessionGeneration);
+      if (this.isCurrentSession()) { await this.reload(); }
+    } catch {
+      if (this.isCurrentSession()) { this.message = '启用失败，请确认管理员权限并更新服务端后重试。'; }
+    } finally {
+      if (this.isCurrentSession()) { this.busy = false; }
+    }
+  }
+
   /** 用户点击后只创建一次系统注册，失败或取消不回退浏览器。 */
   private async register(): Promise<void> {
     if (!this.isCurrentSession() || this.busy || !this.available) { return; }
@@ -100,7 +132,7 @@ export struct NativePasskeySettingsSheet {
       if (this.isCurrentSession()) { this.message = '通行密钥已添加。'; await this.reload(); }
     } catch (error) {
       if (this.isCurrentSession() && (error as Error).message !== 'canceled') {
-        this.message = '添加失败，请检查实例配置和 App 的域名关联后重试。';
+        this.message = NativePasskeyAuthenticator.errorMessage((error as Error).message);
       }
     } finally {
       if (this.isCurrentSession()) { this.busy = false; }
@@ -154,6 +186,9 @@ export struct NativePasskeySettingsSheet {
                 .opacity(this.available && !this.busy ? 1 : 0.5)
               if (!this.loading && !this.available) {
                 Text(this.unavailableHint()).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                if (this.canConfirmInstance()) {
+                  NativeAdaptivePill({ title: '启用当前地址', onTap: () => { this.confirmInstance(); } }).opacity(this.busy ? 0.5 : 1)
+                }
               }
             }
           }

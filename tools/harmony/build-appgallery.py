@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,28 @@ import time
 import zipfile
 
 BUNDLE = 'com.moviepilot.client'
+
+
+def verify_market_payload(package: Path, version: str) -> None:
+    """在签名前校验实际商店 HAP 的身份、App Linking 声明和 WebAuthn 适配字节码。"""
+    spec = importlib.util.spec_from_file_location('verify_hap', Path(__file__).with_name('verify-hap.py'))
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    with zipfile.ZipFile(package) as archive:
+        haps = [name for name in archive.namelist() if name.endswith('.hap')]
+        if len(haps) != 1:
+            raise ValueError('商店 APP 必须包含唯一入口 HAP')
+        with zipfile.ZipFile(io.BytesIO(archive.read(haps[0]))) as hap:
+            meta = json.loads(hap.read('module.json'))
+            if meta['app']['bundleName'] != BUNDLE or meta['app']['versionName'] != version:
+                raise ValueError('商店入口 HAP 身份或版本不匹配')
+            skills = [skill for ability in meta['module'].get('abilities', [])
+                      for skill in ability.get('skills', [])]
+            if not any(skill.get('domainVerify') is True
+                       and any(uri.get('scheme') == 'https' and uri.get('host') == 'movie-pilot.org'
+                               for uri in skill.get('uris', [])) for skill in skills):
+                raise ValueError('商店入口 HAP 缺少固定 RP 的域名验证声明')
+            verifier.verify_native_passkey_abc(hap.read('ets/modules.abc'))
 
 
 def verify_release_hap(hap: Path, checksums: Path, version: str) -> bytes:
@@ -126,6 +150,7 @@ def main() -> None:
             info = json.loads(archive.read('pack.info'))['summary']['app']
             if info['bundleName'] != BUNDLE or info['version']['name'] != version:
                 raise ValueError('商店 APP 身份或版本不匹配')
+        verify_market_payload(unsigned, version)
         output = out/f'MoviePilot-{version}-harmony-appgallery.app'
         # 临时文件必须放在调用方的外置盘或 CI runner.temp 中，绝不使用系统 /tmp。
         private_base = Path(os.environ.get('RUNNER_TEMP') or os.environ.get('TMPDIR') or out)
