@@ -16,6 +16,21 @@ import kotlinx.serialization.json.put
 /** 当前用户的凭据摘要，网页旧记录保留原类别，不包含凭据公钥或系统私钥。 */
 data class NativePasskeyInfo(val id: Int, val name: String, val native: Boolean)
 
+/** 原生通行密钥注册不可用时的诊断原因，用于向用户展示明确指引。 */
+enum class NativePasskeyUnavailableReason {
+    PLATFORM_NOT_CONFIGURED,
+    INSTANCE_URL_NOT_CONFIGURED,
+    INSTANCE_URL_MISMATCH,
+    BACKEND_OUTDATED,
+    UNKNOWN,
+}
+
+/** 服务端返回的原生通行密钥可用状态与不可用原因。 */
+data class NativePasskeyAvailability(
+    val available: Boolean,
+    val reason: NativePasskeyUnavailableReason? = null,
+)
+
 /** 已登录账号的通行密钥管理；所有系统交互前后均核对原会话对象。 */
 class NativePasskeyManagement(private val repository: MoviePilotRepository) {
     private val originalSession = repository.session.value as? SessionState.Authenticated
@@ -24,22 +39,44 @@ class NativePasskeyManagement(private val repository: MoviePilotRepository) {
     val isCurrent: Boolean
         get() = originalSession != null && repository.session.value === originalSession
 
-    /** 老后端与未配置平台保持可登录，只禁用原生注册。 */
-    suspend fun available(): Boolean = try {
+    /** 查询当前实例和连接地址是否具备原生注册条件，并返回不可用原因。 */
+    suspend fun availability(): NativePasskeyAvailability = try {
         val auth = current()
         val response = repository.authedRequest(
-            listOf("mfa", "passkey", "native", "status"), query = listOf("platform" to "android"), expectedSession = auth,
+            listOf("mfa", "passkey", "native", "status"),
+            query = listOf("platform" to "android", "instance_url" to auth.serverUrl),
+            expectedSession = auth,
         ).getOrThrow()
         verify(auth)
-        val root = Json.parseToJsonElement(response.body) as JsonObject
-        val data = root["data"] as? JsonObject
-        response.status == 200 && root["success"]?.jsonPrimitive?.booleanOrNull == true &&
-            data?.get("available")?.jsonPrimitive?.booleanOrNull == true
+        when {
+            response.status == 404 -> NativePasskeyAvailability(false, NativePasskeyUnavailableReason.BACKEND_OUTDATED)
+            response.status == 200 -> {
+                val root = Json.parseToJsonElement(response.body) as JsonObject
+                val data = root["data"] as? JsonObject
+                if (root["success"]?.jsonPrimitive?.booleanOrNull == true &&
+                    data?.get("available")?.jsonPrimitive?.booleanOrNull == true
+                ) {
+                    NativePasskeyAvailability(true, null)
+                } else {
+                    val reason = when (data?.get("reason")?.jsonPrimitive?.contentOrNull) {
+                        "platform_not_configured" -> NativePasskeyUnavailableReason.PLATFORM_NOT_CONFIGURED
+                        "instance_url_not_configured" -> NativePasskeyUnavailableReason.INSTANCE_URL_NOT_CONFIGURED
+                        "instance_url_mismatch" -> NativePasskeyUnavailableReason.INSTANCE_URL_MISMATCH
+                        else -> NativePasskeyUnavailableReason.UNKNOWN
+                    }
+                    NativePasskeyAvailability(false, reason)
+                }
+            }
+            else -> NativePasskeyAvailability(false, NativePasskeyUnavailableReason.UNKNOWN)
+        }
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
-        false
+        NativePasskeyAvailability(false, NativePasskeyUnavailableReason.UNKNOWN)
     }
+
+    /** 老后端与未配置平台保持可登录，只禁用原生注册。 */
+    suspend fun available(): Boolean = availability().available
 
     /** 展示当前实例当前用户的全部密钥，旧网页凭据可以独立删除。 */
     suspend fun list(): List<NativePasskeyInfo> {

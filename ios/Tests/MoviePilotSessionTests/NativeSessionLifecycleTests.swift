@@ -148,6 +148,37 @@ struct NativeSessionLifecycleTests {
     }
   }
 
+  /// 原生通行密钥探测携带当前实例地址，并准确映射缺域名、地址不匹配与旧后端 404 原因。
+  @Test func passkeyAvailabilityMapsServerDiagnosticReasons() async throws {
+    let instance = try SessionLifecycleTestData.instance()
+    let store = SessionTestTokenStore()
+    let client = try ControlledAuthentication(instance: instance)
+    let manager = SessionLifecycleTestData.manager(tokens: store, clients: [client])
+    let session = try await manager.login(
+      to: instance, username: "member", password: "synthetic-only", remember: false)
+
+    LifecycleHTTPProtocol.state.prepare(
+      body: Data(
+        #"{"success":true,"message":"","data":{"available":false,"enabled":false,"reason":"instance_url_not_configured"}}"#
+          .utf8))
+    let missing = await NativePasskeyManagement.availability(session: session, platform: "ios")
+    #expect(missing == NativePasskeyAvailability(available: false, reason: .instanceURLNotConfigured))
+    let query = LifecycleHTTPProtocol.state.requests().last?.request.url?.query ?? ""
+    #expect(query.contains("platform=ios"))
+    #expect(query.contains("instance_url="))
+
+    LifecycleHTTPProtocol.state.prepare(
+      body: Data(
+        #"{"success":true,"message":"","data":{"available":false,"enabled":false,"reason":"instance_url_mismatch"}}"#
+          .utf8))
+    let mismatch = await NativePasskeyManagement.availability(session: session, platform: "ios")
+    #expect(mismatch == NativePasskeyAvailability(available: false, reason: .instanceURLMismatch))
+
+    LifecycleHTTPProtocol.state.prepare(status: 404, body: Data("{}".utf8))
+    let outdated = await NativePasskeyManagement.availability(session: session, platform: "ios")
+    #expect(outdated == NativePasskeyAvailability(available: false, reason: .backendOutdated))
+  }
+
   /// A→B→A 全部恢复后，保存记录独立且旧会话句柄与确认无法复用。
   @Test func switchesBetweenInstancesWithNewGenerations() async throws {
     let a = try SessionLifecycleTestData.instance()

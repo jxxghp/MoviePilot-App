@@ -151,6 +151,7 @@
     <string name="mp_42c3af09" formatted="false">启用弹幕代理服务</string>
     <string name="mp_4304c8d4" formatted="false">执行时间以服务器和插件的时区为准。</string>
     <string name="mp_43f6c2de" formatted="false">启用后可在系统小组件中选择此服务。</string>
+    <string name="mp_44da0872" formatted="false">当前服务端暂未开启此平台的原生通行密钥支持。</string>
     <string name="mp_4562024d" formatted="false">应用</string>
     <string name="mp_45b9874b" formatted="false">总入库</string>
     <string name="mp_46fb4a2a" formatted="false">站点资源</string>
@@ -356,6 +357,8 @@
     <string name="mp_app_be9e79c6" formatted="false">数据已过期，请打开 App 刷新</string>
     <string name="mp_app_c23bf8cd" formatted="false">网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。</string>
     <string name="mp_app_d95c0e1d" formatted="false">添加失败，请检查实例配置和 App 的域名关联后重试。</string>
+    <string name="mp_app_domain_passkey_nativ_96754db6" formatted="false">服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。</string>
+    <string name="mp_app_domain_passkey_nativ_c00fdf2b" formatted="false">当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。</string>
     <string name="mp_app_e726a7ad" formatted="false">App 导航连接已中断。请确认实例前端已更新，再重新打开。</string>
     <string name="mp_app_fa2776e2" formatted="false">请更新实例的前端资源后，再使用 App 通行密钥登录。</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。</string>
@@ -553,6 +556,7 @@
     <string name="mp_ff8cad73" formatted="false">用户名、密码或验证码不正确。</string>
     <string name="mp_ffbc3e9f" formatted="false">创建管理员</string>
     <string name="mp_ffd10865" formatted="false">夜间模式 / 人声增强</string>
+    <string name="mp_harmonyos_6_0_d857c546" formatted="false">当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。</string>
     <string name="mp_http_https_5ce090ea" formatted="false">支持 HTTP 和 HTTPS。登录信息按服务分别保存。</string>
     <string name="mp_http_https_774a69d0" formatted="false">请输入包含 http:// 或 https:// 的完整服务地址。</string>
     <string name="mp_https_27dd23e2" formatted="false">当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。</string>
@@ -569,6 +573,7 @@
     <string name="mp_moviepilot_00c24418" formatted="false">MoviePilot 小组件</string>
     <string name="mp_moviepilot_0d734971" formatted="false">通知服务未返回账号身份，请更新 MoviePilot 后端后重试。</string>
     <string name="mp_moviepilot_1313e380" formatted="false">当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。</string>
+    <string name="mp_moviepilot_19ecc094" formatted="false">当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。</string>
     <string name="mp_moviepilot_44bc8971" formatted="false">打开 MoviePilot</string>
     <string name="mp_moviepilot_4d98d7a3" formatted="false">正在打开 MoviePilot</string>
     <string name="mp_moviepilot_548882e2" formatted="false">请确认影片仍在媒体库中，并检查 MoviePilot 与网盘连接。</string>

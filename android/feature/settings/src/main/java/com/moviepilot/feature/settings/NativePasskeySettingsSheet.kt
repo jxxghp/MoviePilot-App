@@ -36,6 +36,7 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativePasskeyAuthenticator
 import com.moviepilot.rustbridge.NativePasskeyInfo
 import com.moviepilot.rustbridge.NativePasskeyManagement
+import com.moviepilot.rustbridge.NativePasskeyUnavailableReason
 import com.moviepilot.rustbridge.PasskeyCanceledException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -50,6 +51,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
     val scope = rememberCoroutineScope()
     var keys by remember { mutableStateOf(emptyList<NativePasskeyInfo>()) }
     var available by remember { mutableStateOf(false) }
+    var unavailableReason by remember { mutableStateOf<NativePasskeyUnavailableReason?>(null) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -61,7 +63,9 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
     suspend fun reload() {
         loading = true
         try {
-            available = manager.available()
+            val status = manager.availability()
+            available = status.available
+            unavailableReason = status.reason
             keys = manager.list()
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) { message = "读取通行密钥失败，请稍后重试。" }
@@ -109,7 +113,22 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                         Icon(Icons.Outlined.Key, contentDescription = null)
                         Text("添加通行密钥")
                     }
-                    if (!loading && !available) Text("当前实例尚未启用原生通行密钥。")
+                    if (!loading && !available) {
+                        Text(
+                            when (unavailableReason) {
+                                NativePasskeyUnavailableReason.INSTANCE_URL_NOT_CONFIGURED ->
+                                    "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。"
+                                NativePasskeyUnavailableReason.INSTANCE_URL_MISMATCH ->
+                                    "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。"
+                                NativePasskeyUnavailableReason.PLATFORM_NOT_CONFIGURED ->
+                                    "当前服务端暂未开启此平台的原生通行密钥支持。"
+                                NativePasskeyUnavailableReason.BACKEND_OUTDATED ->
+                                    "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。"
+                                NativePasskeyUnavailableReason.UNKNOWN, null ->
+                                    "当前实例尚未启用原生通行密钥。"
+                            }
+                        )
+                    }
                 }
             }
             items(keys, key = { it.id }) { key ->

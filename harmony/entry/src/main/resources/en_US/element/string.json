@@ -601,6 +601,10 @@
       "value": "Enable to select this server in system widgets."
     },
     {
+      "name": "mp_44da0872",
+      "value": "Native passkeys are not yet enabled on this server for this platform."
+    },
+    {
       "name": "mp_4562024d",
       "value": "Apps"
     },
@@ -1421,6 +1425,14 @@
       "value": "Could not add the passkey. Check instance settings and the app domain association."
     },
     {
+      "name": "mp_app_domain_passkey_nativ_96754db6",
+      "value": "Configure APP_DOMAIN in server System Settings -> Basic, or add allowed addresses via PASSKEY_NATIVE_INSTANCE_URLS."
+    },
+    {
+      "name": "mp_app_domain_passkey_nativ_c00fdf2b",
+      "value": "Current server URL does not match the server APP_DOMAIN or PASSKEY_NATIVE_INSTANCE_URLS allowlist."
+    },
+    {
       "name": "mp_app_e726a7ad",
       "value": "The App navigation connection was interrupted. Update the instance frontend, then reopen."
     },
@@ -2209,6 +2221,10 @@
       "value": "Night Mode / Vocal Boost"
     },
     {
+      "name": "mp_harmonyos_6_0_d857c546",
+      "value": "This device OS does not support native passkeys (requires HarmonyOS 6.0 or later)."
+    },
+    {
       "name": "mp_http_https_5ce090ea",
       "value": "HTTP and HTTPS are supported. Sign-in information is saved separately for each server."
     },
@@ -2271,6 +2287,10 @@
     {
       "name": "mp_moviepilot_1313e380",
       "value": "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings."
+    },
+    {
+      "name": "mp_moviepilot_19ecc094",
+      "value": "This server version does not support native passkeys. Upgrade MoviePilot to the latest version."
     },
     {
       "name": "mp_moviepilot_44bc8971",

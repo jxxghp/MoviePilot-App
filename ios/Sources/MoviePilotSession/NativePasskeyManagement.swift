@@ -13,6 +13,26 @@ public struct NativePasskeyInfo: Decodable, Identifiable, Sendable {
   public var isNative: Bool { client == "native" }
 }
 
+/// 原生通行密钥注册不可用时的诊断原因，用于向用户展示明确指引。
+public enum NativePasskeyUnavailableReason: String, Equatable, Sendable {
+  case platformNotConfigured = "platform_not_configured"
+  case instanceURLNotConfigured = "instance_url_not_configured"
+  case instanceURLMismatch = "instance_url_mismatch"
+  case backendOutdated = "backend_outdated"
+  case unknown = "unknown"
+}
+
+/// 服务端返回的原生通行密钥可用状态与不可用原因。
+public struct NativePasskeyAvailability: Equatable, Sendable {
+  public let available: Bool
+  public let reason: NativePasskeyUnavailableReason?
+
+  public init(available: Bool, reason: NativePasskeyUnavailableReason? = nil) {
+    self.available = available
+    self.reason = reason
+  }
+}
+
 /// 已登录会话内的原生通行密钥管理；每次系统交互后重新检查会话代次。
 @MainActor
 public enum NativePasskeyManagement {
@@ -23,17 +43,40 @@ public enum NativePasskeyManagement {
     ).value
   }
 
-  /// 允许先注册第一把原生密钥，不能以登录 enabled 状态作为注册前提。
-  public static func available(session: NativeSession, platform: String) async -> Bool {
+  /// 查询当前实例和连接地址是否具备原生注册条件，并返回不可用原因。
+  public static func availability(
+    session: NativeSession, platform: String
+  ) async -> NativePasskeyAvailability {
     /// 后端平台配置探测不等同于最终安装包的系统能力验收。
-    struct Status: Decodable, Sendable { let available: Bool }
-    return
-      (try? await session.request(
+    struct Status: Decodable, Sendable {
+      let available: Bool
+      let reason: String?
+    }
+    do {
+      let status = try await session.request(
         APIEndpoint(
           path: ["mfa", "passkey", "native", "status"],
-          query: [URLQueryItem(name: "platform", value: platform)]
+          query: [
+            URLQueryItem(name: "platform", value: platform),
+            URLQueryItem(name: "instance_url", value: session.instance.address.url.absoluteString),
+          ]
         ), as: Status.self
-      ).value.available) == true
+      ).value
+      if status.available {
+        return NativePasskeyAvailability(available: true, reason: nil)
+      }
+      let reason = status.reason.flatMap(NativePasskeyUnavailableReason.init(rawValue:)) ?? .unknown
+      return NativePasskeyAvailability(available: false, reason: reason)
+    } catch APIError.notFound {
+      return NativePasskeyAvailability(available: false, reason: .backendOutdated)
+    } catch {
+      return NativePasskeyAvailability(available: false, reason: .unknown)
+    }
+  }
+
+  /// 允许先注册第一把原生密钥，不能以登录 enabled 状态作为注册前提。
+  public static func available(session: NativeSession, platform: String) async -> Bool {
+    await availability(session: session, platform: platform).available
   }
 
   /// 注册事务在当前会话中开始和完成，取消、退出或切换实例后不提交旧系统结果。

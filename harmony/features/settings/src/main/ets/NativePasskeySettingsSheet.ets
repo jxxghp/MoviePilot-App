@@ -12,6 +12,7 @@ export struct NativePasskeySettingsSheet {
   @State private password: string = '';
   @State private deletingID: number = 0;
   @State private available: boolean = false;
+  @State private unavailableReason: string | null = null;
   @State private loading: boolean = true;
   @State private busy: boolean = false;
   @State private message: string = '';
@@ -45,16 +46,40 @@ export struct NativePasskeySettingsSheet {
     return false;
   }
 
+  /** 根据设备能力与服务端探测原因给出可直接操作的提示。 */
+  private unavailableHint(): string {
+    switch (this.unavailableReason) {
+      case 'unsupported_device':
+        return '当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。';
+      case 'instance_url_not_configured':
+        return '服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。';
+      case 'instance_url_mismatch':
+        return '当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。';
+      case 'platform_not_configured':
+        return '当前服务端暂未开启此平台的原生通行密钥支持。';
+      case 'backend_outdated':
+        return '当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。';
+      default:
+        return '当前实例尚未启用原生通行密钥。';
+    }
+  }
+
   /** 读取可注册状态与当前用户凭据，旧后端缺少能力时仍保留旧记录。 */
   private async reload(): Promise<void> {
     if (!this.isCurrentSession()) { return; }
     this.loading = true;
     try {
       const repository = MoviePilotRepository.shared();
-      const available = await repository.nativePasskeyRegistrationAvailable(this.sessionGeneration);
+      const status = await repository.nativePasskeyRegistrationStatus(this.sessionGeneration);
       const keys = await repository.fetchPasskeys(this.sessionGeneration);
       if (!this.isCurrentSession()) { return; }
-      this.available = NativePasskeyAuthenticator.isSupported() && available;
+      if (!NativePasskeyAuthenticator.isSupported()) {
+        this.available = false;
+        this.unavailableReason = 'unsupported_device';
+      } else {
+        this.available = status.available;
+        this.unavailableReason = status.reason;
+      }
       this.keys = keys;
     } catch {
       if (this.isCurrentSession()) { this.message = '读取通行密钥失败，请稍后重试。'; }
@@ -128,7 +153,7 @@ export struct NativePasskeySettingsSheet {
                 onTap: () => { if (!this.loading) { this.register(); } } })
                 .opacity(this.available && !this.busy ? 1 : 0.5)
               if (!this.loading && !this.available) {
-                Text('当前实例尚未启用原生通行密钥。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                Text(this.unavailableHint()).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
               }
             }
           }

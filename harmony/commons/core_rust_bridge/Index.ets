@@ -182,4 +182,4 @@ export {
 } from './src/main/ets/api/HarmonyPlaybackProgressReporter';
 
 export { NativePasskeyAuthenticator } from './src/main/ets/api/NativePasskeyAuthenticator';
-export { NativePasskeyProtocol, NativePasskeyInfo } from './src/main/ets/api/NativePasskeyProtocol';
+export { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './src/main/ets/api/NativePasskeyProtocol';

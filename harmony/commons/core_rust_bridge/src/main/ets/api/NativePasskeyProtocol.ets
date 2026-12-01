@@ -26,6 +26,8 @@ interface NativePasskeyStartEnvelope { success: boolean; data: NativePasskeyStar
 export interface NativePasskeyRequest { optionsJson: string; transactionToken: string; }
 /** 当前用户的可管理凭据摘要，不包含公钥或系统凭据。 */
 export interface NativePasskeyInfo { id: number; name: string; native: boolean; }
+/** 服务端返回的原生通行密钥可用状态与不可用原因。 */
+export interface NativePasskeyAvailability { available: boolean; reason: string | null; }
 
 /** 在 FIDO2 系统 UI 前校验当前实例绑定，拒绝固定 RP 下的跨实例挑战中继。 */
 export class NativePasskeyProtocol {

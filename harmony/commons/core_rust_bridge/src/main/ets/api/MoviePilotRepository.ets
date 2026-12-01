@@ -1,4 +1,4 @@
-import { NativePasskeyProtocol, NativePasskeyInfo } from './NativePasskeyProtocol';
+import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
@@ -2120,16 +2120,32 @@ export class MoviePilotRepository {
     return this.token ? this.nativePasskeySessionGeneration : -1;
   }
 
-  /** 注册允许以 available 为准，实例尚未添加第一把密钥时不能被登录 enabled 状态阻止。 */
-  async nativePasskeyRegistrationAvailable(expectedGeneration: number): Promise<boolean> {
+  /** 查询当前实例和连接地址是否具备原生注册条件，并返回不可用原因。 */
+  async nativePasskeyRegistrationStatus(expectedGeneration: number): Promise<NativePasskeyAvailability> {
     const generation = expectedGeneration;
     this.checkNativePasskeySession(generation);
     const query: Record<string, string> = {};
     query['platform'] = 'harmony';
+    query['instance_url'] = this.baseUrl;
     const response = await this.get(['mfa', 'passkey', 'native', 'status'], query);
-    if (generation !== this.nativePasskeySessionGeneration || !this.token) { return false; }
+    if (generation !== this.nativePasskeySessionGeneration || !this.token) {
+      return { available: false, reason: 'unknown' };
+    }
+    if (response.status === 404) {
+      return { available: false, reason: 'backend_outdated' };
+    }
     const root = asRec(parseJsonSafe(response.body));
-    return response.status === 200 && boolVal(root, 'success') && boolVal(asRec(root?.['data']), 'available');
+    const data = asRec(root?.['data']);
+    if (response.status === 200 && boolVal(root, 'success') && boolVal(data, 'available')) {
+      return { available: true, reason: null };
+    }
+    const reason = strVal(data, 'reason');
+    return { available: false, reason: reason ? reason : 'unknown' };
+  }
+
+  /** 注册允许以 available 为准，实例尚未添加第一把密钥时不能被登录 enabled 状态阻止。 */
+  async nativePasskeyRegistrationAvailable(expectedGeneration: number): Promise<boolean> {
+    return (await this.nativePasskeyRegistrationStatus(expectedGeneration)).available;
   }
 
   /** 读取当前账号的全部通行密钥，网页旧凭据继续保留明确的类别标记。 */

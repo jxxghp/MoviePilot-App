@@ -91,15 +91,37 @@ test('native adapter converts byte arrays and returns standard WebAuthn JSON wit
   const fido2 = {
     PublicKeyCredentialType: { PUBLIC_KEY: 'public-key' }, UserVerificationRequirement: { REQUIRED: 'required' },
     CredentialMediationRequirement: { REQUIRED: 'required' }, Algorithm: { ES256: -7 },
-    authenticate: async (context, options) => { calls.push(options); return { authenticationResponseJson: { type: 'public-key', id: 'local' } } },
-    register: async (context, options) => { calls.push(options); return { registrationResponseJson: { type: 'public-key', id: 'new' } } },
+    authenticate: async (context, options) => {
+      calls.push(options)
+      return {
+        authenticationResponseJson: {
+          type: 'public-key', id: 'local', rawId: 'local',
+          response: { clientDataJson: 'e30', authenticatorData: 'YQ', signature: 'Yg', userHandle: 'Yw' },
+        },
+      }
+    },
+    register: async (context, options) => {
+      calls.push(options)
+      return {
+        registrationResponseJson: {
+          type: 'public-key', id: 'new', rawId: 'new',
+          response: { clientDataJson: 'e30', attestationObject: 'oA', transports: ['internal'] },
+        },
+      }
+    },
   }
   const adapter = load('NativePasskeyAuthenticator', { fido2 })
   const options = JSON.parse(fixture()).data.options
-  assert.equal(JSON.parse(await adapter.authenticate({}, JSON.stringify(options))).id, 'local')
+  const authResult = JSON.parse(await adapter.authenticate({}, JSON.stringify(options)))
+  assert.equal(authResult.id, 'local')
+  assert.equal(authResult.response.clientDataJSON, 'e30')
+  assert.equal(authResult.response.clientDataJson, undefined)
   assert.ok(calls[0].publicKey.challenge instanceof Uint8Array)
   assert.equal(calls[0].publicKey.userVerification, 'required')
-  assert.equal(JSON.parse(await adapter.register({}, JSON.stringify(options))).id, 'new')
+  const regResult = JSON.parse(await adapter.register({}, JSON.stringify(options)))
+  assert.equal(regResult.id, 'new')
+  assert.equal(regResult.response.clientDataJSON, 'e30')
+  assert.equal(regResult.response.clientDataJson, undefined)
   assert.equal(calls[1].publicKey.authenticatorSelection.userVerification, 'required')
   assert.equal(calls[1].publicKey.user.id.length, 32)
 })
@@ -206,4 +228,35 @@ test('passkey management rejects a stale modal session before every operation', 
     assert.equal(systemCalls, 0)
     assert.equal(paths.length, 0)
   }
+})
+
+/** 原生通行密钥探测携带当前实例地址，并区分缺域名、地址不匹配与旧后端 404 原因。 */
+test('nativePasskeyRegistrationStatus maps backend reasons and 404 outdated status', async () => {
+  const { repo, paths } = repositoryHarness()
+  repo.configure(instance, 'synthetic-account', 'member', false)
+  const generation = repo.nativePasskeySession()
+
+  let reply = { status: 200, body: '{"success":true,"data":{"available":false,"enabled":false,"reason":"instance_url_not_configured"}}' }
+  let lastQuery = null
+  repo.get = async (segments, query) => {
+    paths.push('/' + segments.join('/'))
+    lastQuery = query
+    return reply
+  }
+
+  const missing = await repo.nativePasskeyRegistrationStatus(generation)
+  assert.equal(missing.available, false)
+  assert.equal(missing.reason, 'instance_url_not_configured')
+  assert.equal(lastQuery.platform, 'harmony')
+  assert.equal(lastQuery.instance_url, instance)
+
+  reply = { status: 200, body: '{"success":true,"data":{"available":false,"enabled":false,"reason":"instance_url_mismatch"}}' }
+  const mismatch = await repo.nativePasskeyRegistrationStatus(generation)
+  assert.equal(mismatch.available, false)
+  assert.equal(mismatch.reason, 'instance_url_mismatch')
+
+  reply = { status: 404, body: '{}' }
+  const outdated = await repo.nativePasskeyRegistrationStatus(generation)
+  assert.equal(outdated.available, false)
+  assert.equal(outdated.reason, 'backend_outdated')
 })

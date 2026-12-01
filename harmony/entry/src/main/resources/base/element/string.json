@@ -601,6 +601,10 @@
       "value": "启用后可在系统小组件中选择此服务。"
     },
     {
+      "name": "mp_44da0872",
+      "value": "当前服务端暂未开启此平台的原生通行密钥支持。"
+    },
+    {
       "name": "mp_4562024d",
       "value": "应用"
     },
@@ -1421,6 +1425,14 @@
       "value": "添加失败，请检查实例配置和 App 的域名关联后重试。"
     },
     {
+      "name": "mp_app_domain_passkey_nativ_96754db6",
+      "value": "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。"
+    },
+    {
+      "name": "mp_app_domain_passkey_nativ_c00fdf2b",
+      "value": "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。"
+    },
+    {
       "name": "mp_app_e726a7ad",
       "value": "App 导航连接已中断。请确认实例前端已更新，再重新打开。"
     },
@@ -2209,6 +2221,10 @@
       "value": "夜间模式 / 人声增强"
     },
     {
+      "name": "mp_harmonyos_6_0_d857c546",
+      "value": "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。"
+    },
+    {
       "name": "mp_http_https_5ce090ea",
       "value": "支持 HTTP 和 HTTPS。登录信息按服务分别保存。"
     },
@@ -2271,6 +2287,10 @@
     {
       "name": "mp_moviepilot_1313e380",
       "value": "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。"
+    },
+    {
+      "name": "mp_moviepilot_19ecc094",
+      "value": "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。"
     },
     {
       "name": "mp_moviepilot_44bc8971",

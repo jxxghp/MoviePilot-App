@@ -58,6 +58,37 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 原生通行密钥探测携带当前实例地址，并准确映射缺域名、地址不匹配与旧后端 404 原因。 */
+    @Test fun nativePasskeyAvailabilityMapsDiagnosticReasons() = runBlocking {
+        ApiFixture().use { api ->
+            var statusCode = 200
+            var payload = """{"success":true,"data":{"available":false,"enabled":false,"reason":"instance_url_not_configured"}}"""
+            var capturedQuery: String? = null
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/status")) {
+                    capturedQuery = exchange.requestURI.query
+                    exchange.reply(statusCode, payload)
+                } else {
+                    exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val management = NativePasskeyManagement(repo)
+
+            val missing = management.availability()
+            assertEquals(NativePasskeyAvailability(false, NativePasskeyUnavailableReason.INSTANCE_URL_NOT_CONFIGURED), missing)
+            assertTrue(capturedQuery.orEmpty().contains("platform=android"))
+            assertTrue(capturedQuery.orEmpty().contains("instance_url="))
+
+            payload = """{"success":true,"data":{"available":false,"enabled":false,"reason":"instance_url_mismatch"}}"""
+            assertEquals(NativePasskeyAvailability(false, NativePasskeyUnavailableReason.INSTANCE_URL_MISMATCH), management.availability())
+
+            statusCode = 404
+            payload = "{}"
+            assertEquals(NativePasskeyAvailability(false, NativePasskeyUnavailableReason.BACKEND_OUTDATED), management.availability())
+        }
+    }
+
     /** 原生登录直接提交当前实例，current 验证成功后才激活会话。 */
     @Test fun nativePasskeyLoginActivatesOnlyVerifiedIdentity() = runBlocking {
         ApiFixture().use { api ->

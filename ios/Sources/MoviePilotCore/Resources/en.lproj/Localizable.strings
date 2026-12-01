@@ -526,6 +526,10 @@
 "密钥名称" = "Passkey name";
 "添加通行密钥" = "Add passkey";
 "当前实例尚未启用原生通行密钥。" = "Native passkeys are not enabled for this instance.";
+"服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。" = "Configure APP_DOMAIN in server System Settings -> Basic, or add allowed addresses via PASSKEY_NATIVE_INSTANCE_URLS.";
+"当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。" = "Current server URL does not match the server APP_DOMAIN or PASSKEY_NATIVE_INSTANCE_URLS allowlist.";
+"当前服务端暂未开启此平台的原生通行密钥支持。" = "Native passkeys are not yet enabled on this server for this platform.";
+"当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。" = "This server version does not support native passkeys. Upgrade MoviePilot to the latest version.";
 "删除通行密钥" = "Delete passkey";
 "网页" = "Web";
 "尚未添加通行密钥" = "No passkeys yet";

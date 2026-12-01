@@ -151,6 +151,7 @@
     <string name="mp_42c3af09" formatted="false">Enable Danmaku Proxy</string>
     <string name="mp_4304c8d4" formatted="false">Execution uses the server and plugin time zones.</string>
     <string name="mp_43f6c2de" formatted="false">Enable to select this server in system widgets.</string>
+    <string name="mp_44da0872" formatted="false">Native passkeys are not yet enabled on this server for this platform.</string>
     <string name="mp_4562024d" formatted="false">Apps</string>
     <string name="mp_45b9874b" formatted="false">Total imports</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
@@ -356,6 +357,8 @@
     <string name="mp_app_be9e79c6" formatted="false">Data has expired. Open the App to refresh</string>
     <string name="mp_app_c23bf8cd" formatted="false">Existing web passkeys stay available. Add an app passkey to sign in directly to this instance.</string>
     <string name="mp_app_d95c0e1d" formatted="false">Could not add the passkey. Check instance settings and the app domain association.</string>
+    <string name="mp_app_domain_passkey_nativ_96754db6" formatted="false">Configure APP_DOMAIN in server System Settings -&gt; Basic, or add allowed addresses via PASSKEY_NATIVE_INSTANCE_URLS.</string>
+    <string name="mp_app_domain_passkey_nativ_c00fdf2b" formatted="false">Current server URL does not match the server APP_DOMAIN or PASSKEY_NATIVE_INSTANCE_URLS allowlist.</string>
     <string name="mp_app_e726a7ad" formatted="false">The App navigation connection was interrupted. Update the instance frontend, then reopen.</string>
     <string name="mp_app_fa2776e2" formatted="false">Update the instance\'s frontend before signing in with a passkey in the App.</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">Free Apple personal signing does not support APNs. Home Screen notifications use the same private Server and need no developer account.</string>
@@ -553,6 +556,7 @@
     <string name="mp_ff8cad73" formatted="false">Incorrect username, password or verification code.</string>
     <string name="mp_ffbc3e9f" formatted="false">Create Administrator</string>
     <string name="mp_ffd10865" formatted="false">Night Mode / Vocal Boost</string>
+    <string name="mp_harmonyos_6_0_d857c546" formatted="false">This device OS does not support native passkeys (requires HarmonyOS 6.0 or later).</string>
     <string name="mp_http_https_5ce090ea" formatted="false">HTTP and HTTPS are supported. Sign-in information is saved separately for each server.</string>
     <string name="mp_http_https_774a69d0" formatted="false">Enter the full server address, including http:// or https://.</string>
     <string name="mp_https_27dd23e2" formatted="false">Passkeys are unavailable on this connection or system. Use HTTPS and a supported system.</string>
@@ -569,6 +573,7 @@
     <string name="mp_moviepilot_00c24418" formatted="false">MoviePilot widgets</string>
     <string name="mp_moviepilot_0d734971" formatted="false">The notification server returned no account identity. Update the MoviePilot backend and retry.</string>
     <string name="mp_moviepilot_1313e380" formatted="false">The network is unavailable. For local servers, check MoviePilot\'s Local Network permission in Settings.</string>
+    <string name="mp_moviepilot_19ecc094" formatted="false">This server version does not support native passkeys. Upgrade MoviePilot to the latest version.</string>
     <string name="mp_moviepilot_44bc8971" formatted="false">Open MoviePilot</string>
     <string name="mp_moviepilot_4d98d7a3" formatted="false">Opening MoviePilot</string>
     <string name="mp_moviepilot_548882e2" formatted="false">Check that the item is still in the library and that MoviePilot and cloud storage are connected.</string>

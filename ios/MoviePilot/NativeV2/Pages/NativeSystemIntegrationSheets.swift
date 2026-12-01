@@ -568,6 +568,7 @@ struct NativePasskeySettingsSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var keys: [NativePasskeyInfo] = []
   @State private var available = false
+  @State private var unavailableReason: NativePasskeyUnavailableReason?
   @State private var loading = true
   @State private var busy = false
   @State private var name = ""
@@ -603,8 +604,9 @@ struct NativePasskeySettingsSheet: View {
                 .disabled(!available || busy || loading)
                 .accessibilityIdentifier("native-passkey-register")
                 if !loading && !available {
-                  Text(L10n.text("当前实例尚未启用原生通行密钥。"))
+                  Text(L10n.text(unavailableHint))
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
               }
             }
@@ -643,11 +645,29 @@ struct NativePasskeySettingsSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 根据服务端探测原因给出可直接操作的配置或升级提示。
+  private var unavailableHint: String {
+    switch unavailableReason {
+    case .instanceURLNotConfigured:
+      return "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。"
+    case .instanceURLMismatch:
+      return "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。"
+    case .platformNotConfigured:
+      return "当前服务端暂未开启此平台的原生通行密钥支持。"
+    case .backendOutdated:
+      return "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。"
+    case .unknown, .none:
+      return "当前实例尚未启用原生通行密钥。"
+    }
+  }
+
   /// 只读取当前账号摘要；旧后端缺少原生接口时仍展示已有网页密钥。
   private func reload() async {
     loading = true
     defer { loading = false }
-    available = await NativePasskeyManagement.available(session: session, platform: "ios")
+    let status = await NativePasskeyManagement.availability(session: session, platform: "ios")
+    available = status.available
+    unavailableReason = status.reason
     do { keys = try await NativePasskeyManagement.list(session: session) }
     catch { message = "读取通行密钥失败，请稍后重试。" }
   }

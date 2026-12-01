@@ -65,7 +65,7 @@ export class NativePasskeyAuthenticator {
     };
     try {
       const credential = await fido2.authenticate(context, options);
-      return JSON.stringify(credential.authenticationResponseJson);
+      return NativePasskeyAuthenticator.serializeAssertionResponse(credential.authenticationResponseJson);
     } catch (error) {
       const code = (error as BusinessError).code;
       if (code === 1021300004 || code === 1021300010) { throw new Error('canceled'); }
@@ -108,13 +108,48 @@ export class NativePasskeyAuthenticator {
     };
     try {
       const credential = await fido2.register(context, options);
-      return JSON.stringify(credential.registrationResponseJson);
+      return NativePasskeyAuthenticator.serializeRegistrationResponse(credential.registrationResponseJson);
     } catch (error) {
       const code = (error as BusinessError).code;
       if (code === 1021300004 || code === 1021300010) { throw new Error('canceled'); }
       if (code === 1021300005) { throw new Error('expired'); }
       throw new Error('failed');
     }
+  }
+
+  /** 将 HarmonyOS SDK 返回的 clientDataJson 规范化为标准 WebAuthn clientDataJSON。 */
+  private static serializeRegistrationResponse(raw: fido2.RegistrationResponseJson): string {
+    const responsePayload: Record<string, Object> = {
+      'clientDataJSON': raw.response.clientDataJson,
+      'attestationObject': raw.response.attestationObject,
+      'transports': raw.response.transports ?? ['internal']
+    };
+    const payload: Record<string, Object> = {
+      'id': raw.id,
+      'rawId': raw.rawId || raw.id,
+      'type': raw.type || 'public-key',
+      'response': responsePayload
+    };
+    return JSON.stringify(payload);
+  }
+
+  /** 将 HarmonyOS SDK 断言响应中的 clientDataJson 规范化为标准 WebAuthn clientDataJSON。 */
+  private static serializeAssertionResponse(raw: fido2.AuthenticationResponseJson): string {
+    const responsePayload: Record<string, Object> = {
+      'clientDataJSON': raw.response.clientDataJson,
+      'authenticatorData': raw.response.authenticatorData,
+      'signature': raw.response.signature
+    };
+    if (raw.response.userHandle !== undefined && raw.response.userHandle !== null && raw.response.userHandle !== '') {
+      responsePayload['userHandle'] = raw.response.userHandle;
+    }
+    const payload: Record<string, Object> = {
+      'id': raw.id,
+      'rawId': raw.rawId || raw.id,
+      'type': raw.type || 'public-key',
+      'response': responsePayload
+    };
+    return JSON.stringify(payload);
   }
 
   /** 将 WebAuthn Base64URL 字段严格解码为系统 FIDO2 使用的字节数组。 */
