@@ -124,6 +124,7 @@ import com.moviepilot.feature.settings.NotificationsSettingsScreen
 import com.moviepilot.feature.settings.PlaybackPreferencesScreen
 import com.moviepilot.feature.settings.PluginDetailScreen
 import com.moviepilot.feature.settings.PluginsCenterScreen
+import com.moviepilot.feature.settings.ServerUpdateScreen
 import com.moviepilot.feature.settings.SettingsHubScreen
 import com.moviepilot.feature.settings.SubscribeSearchSettingsScreen
 import com.moviepilot.feature.settings.UsersManagementScreen
@@ -227,6 +228,7 @@ sealed interface AppRoute {
     data object NotificationsSettings : AppRoute
     data object ChannelAuthorization : AppRoute
     data object PlaybackSettings : AppRoute
+    data object ServerUpdate : AppRoute
     data class Plugins(val installedOnly: Boolean = true) : AppRoute
     data class PluginDetail(val plugin: PluginItemDto, val openConfigFirst: Boolean = false) : AppRoute
     data class Diagnostics(val tab: String = "词表") : AppRoute
@@ -1639,6 +1641,7 @@ fun MoviePilotRootShell(
                                                                         onOpenMediaServerBindings = { pushRoute(AppRoute.MediaServerAccountBindings) },
                                                                         onOpenDirectories = { pushRoute(AppRoute.DirectoriesSettings) },
                                                                         onOpenPlayback = { pushRoute(AppRoute.PlaybackSettings) },
+                                                                        onOpenServerUpdate = { pushRoute(AppRoute.ServerUpdate) },
                                                                         onOpenNotifications = { pushRoute(AppRoute.NotificationsSettings) },
                                                                         onOpenAppearance = { pushRoute(AppRoute.Appearance) },
                                                                         onOpenPlugins = { pushRoute(AppRoute.Plugins(installedOnly = true)) },
@@ -1811,6 +1814,10 @@ fun MoviePilotRootShell(
                                                                         onBack = ::popRoute,
                                                                     )
                                                                     AppRoute.PlaybackSettings -> PlaybackPreferencesScreen(
+                                                                        repository = repository,
+                                                                        onBack = ::popRoute,
+                                                                    )
+                                                                    AppRoute.ServerUpdate -> ServerUpdateScreen(
                                                                         repository = repository,
                                                                         onBack = ::popRoute,
                                                                     )

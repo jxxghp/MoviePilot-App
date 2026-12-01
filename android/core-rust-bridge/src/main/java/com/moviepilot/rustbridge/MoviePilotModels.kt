@@ -1537,3 +1537,62 @@ data class EngineResolutionPlanDto(
     val fallback: String? = null,
     val reason: String = "auto_native_default",
 )
+
+/** 单类服务器更新状态（主程序或站点资源），由服务端后台检查维护。 */
+@Serializable
+data class SystemUpdateItemDto(
+    val type: String = "",
+    val state: String = "idle",
+    val currentVersion: String? = null,
+    val version: String? = null,
+    val frontendVersion: String? = null,
+    val currentAuthVersion: String? = null,
+    val authVersion: String? = null,
+    val currentIndexerVersion: String? = null,
+    val indexerVersion: String? = null,
+    val releaseName: String? = null,
+    val releaseNotes: String? = null,
+    val publishedAt: String? = null,
+    val checkedAt: String? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val progress: Int = 0,
+    val error: String? = null,
+    val canUpdate: Boolean = false,
+    val canInstall: Boolean = false,
+)
+
+/** 服务器后台更新聚合状态，App 只读取服务端状态，不自行判断版本。 */
+@Serializable
+data class SystemUpdateStatusDto(
+    val supportsBatchUpdate: Boolean = false,
+    val autoUpdate: Boolean = false,
+    val autoUpdateResource: Boolean = true,
+    val state: String = "idle",
+    val currentVersion: String = "",
+    val version: String? = null,
+    val frontendVersion: String? = null,
+    val releaseName: String? = null,
+    val releaseNotes: String? = null,
+    val publishedAt: String? = null,
+    val checkedAt: String? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val progress: Int = 0,
+    val error: String? = null,
+    val canUpdate: Boolean = false,
+    val canInstall: Boolean = false,
+    val updates: List<SystemUpdateItemDto> = emptyList(),
+) {
+    /** 服务端确认存在可下载或待安装的更新。 */
+    val hasPendingUpdate: Boolean
+        get() = state == "available" || state == "downloading" || state == "ready" || state == "installing"
+
+    /** 主程序更新项，缺失时回退到聚合状态。 */
+    val applicationUpdate: SystemUpdateItemDto?
+        get() = updates.firstOrNull { it.type == "application" }
+
+    /** 站点资源更新项。 */
+    val resourcesUpdate: SystemUpdateItemDto?
+        get() = updates.firstOrNull { it.type == "resources" }
+}
