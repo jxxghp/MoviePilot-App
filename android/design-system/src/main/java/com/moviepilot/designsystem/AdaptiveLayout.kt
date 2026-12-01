@@ -88,6 +88,18 @@ object AdaptiveDeviceLayout {
         }
     }
 
+    /** 按有效内容宽度计算发现页 16:9 横版封面统一宽度（dp），供「我的媒体库」「继续观看」「本周趋势」及骨架共享。 */
+    fun discoverLandscapeCardWidthDp(effectiveWidthDp: Int): Int = when {
+        effectiveWidthDp >= 960 -> 316
+        effectiveWidthDp >= 680 -> 288
+        else -> 238
+    }
+
+    /** 发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库及骨架共用，随窗口宽度自适应）。 */
+    @Composable
+    fun discoverLandscapeCardWidth(): Dp =
+        discoverLandscapeCardWidthDp(effectiveContentWidthDp()).dp
+
     /** 发现页首屏主视觉高度（手机横屏紧凑限高以露出首排货架，平板与竖屏保持沉浸比例）。 */
     @Composable
     fun discoverHeroHeight(): Dp {

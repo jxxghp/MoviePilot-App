@@ -51,7 +51,9 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @State private var subscriptionsPath: [NativeWorkspaceDestination] = []
   @State private var minePath: [NativeWorkspaceDestination] = []
   @State private var morePath: [NativeWorkspaceDestination] = []
-  @State private var searchPath: [NativeMediaIdentity] = []
+  @State private var searchPath: [NativeSearchMediaRoute] = []
+  @Namespace private var discoverZoomNamespace
+  @Namespace private var searchZoomNamespace
   private struct DeepLinkPluginTarget: Identifiable {
     let id = UUID()
     let pluginID: String
@@ -1206,9 +1208,20 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         session: session,
         externalSearchQuery: $pendingSearchQuery,
         externalSearchKind: $pendingSearchKind,
+        zoomNamespace: searchZoomNamespace,
         onSelect: { source, id, type in
           guard let id, let type else { return }
-          searchPath.append(NativeMediaIdentity(source: source, mediaID: id, type: type))
+          searchPath.append(
+            NativeSearchMediaRoute(
+              identity: NativeMediaIdentity(source: source, mediaID: id, type: type),
+              zoomSourceID: nil
+            )
+          )
+        },
+        onSelectMedia: { identity, zoomSourceID in
+          searchPath.append(
+            NativeSearchMediaRoute(identity: identity, zoomSourceID: zoomSourceID)
+          )
         }
       )
       .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
@@ -1218,9 +1231,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           duoSideOperationToolbar
         }
       }
-      .navigationDestination(for: NativeMediaIdentity.self) { identity in
-        NativeMediaDetailPage(session: session, identity: identity)
+      .navigationDestination(for: NativeSearchMediaRoute.self) { route in
+        NativeMediaDetailPage(session: session, identity: route.identity)
           .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
+          .nativeMediaZoomDestination(sourceID: route.zoomSourceID, in: searchZoomNamespace)
       }
     }
     .modifier(
@@ -1253,13 +1267,13 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         onSubscribeMedia: { media in
           Task { await quickSubscribeFromDiscover(media) }
         },
-        onOpenMedia: { id in
+        onOpenMedia: { id, zoomSourceID in
           if let msTarget = mediaServerItems[id] {
-            discoverPath.append(.mediaServer(msTarget))
+            discoverPath.append(.mediaServer(msTarget, zoomSourceID: zoomSourceID))
           } else if let seed = musicSeeds[id] {
             discoverPath.append(.music(seed))
           } else if let identity = mediaIdentities[id] {
-            discoverPath.append(.media(identity))
+            discoverPath.append(.media(identity, zoomSourceID: zoomSourceID))
           }
         },
         onOpenRail: { id in
@@ -1296,7 +1310,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         onPlayContinueWatching: { item in
           guard let itemID = item.itemID else {
             if let identity = mediaIdentities[item.media.id] {
-              discoverPath.append(.media(identity))
+              discoverPath.append(.media(identity, zoomSourceID: "discover-cw|\(item.id)"))
             }
             return
           }
@@ -1313,7 +1327,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             )
           }
         },
-        onOpenContinueWatchingDetail: { item in
+        onOpenContinueWatchingDetail: { item, zoomSourceID in
           if let itemID = item.itemID, !itemID.isEmpty {
             discoverPath.append(
               .mediaServer(
@@ -1323,11 +1337,12 @@ struct NativeV2MainShell<PluginDestination: View>: View {
                   fallbackTitle: item.media.title,
                   fallbackItemType: item.media.mediaServerItemType,
                   fallbackPoster: item.media.posterReference
-                )
+                ),
+                zoomSourceID: zoomSourceID
               )
             )
           } else if let identity = mediaIdentities[item.media.id] {
-            discoverPath.append(.media(identity))
+            discoverPath.append(.media(identity, zoomSourceID: zoomSourceID))
           }
         },
         onManageModules: { showsModuleSheet = true },
@@ -1335,6 +1350,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           Task { await loadMoreDiscoverRail(railID) }
         },
         loadingRailIDs: loadingRailIDs,
+        zoomNamespace: discoverZoomNamespace,
         onRefresh: { await loadDiscovery(forceRefresh: true) },
         onRetry: { discoveryAttempt += 1 }
       )
@@ -1349,7 +1365,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       .navigationDestination(for: NativeMediaDestination.self) { destination in
         Group {
           switch destination {
-          case .media(let identity):
+          case .media(let identity, _):
             NativeMediaDetailPage(session: session, identity: identity)
           case .music(let seed):
             NativeMusicAlbumDetailPage(session: session, seed: seed)
@@ -1374,7 +1390,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               }
           case .explore(let source):
             NativeExplorePage(session: session, initialSource: source)
-          case .mediaServer(let target):
+          case .mediaServer(let target, _):
             switch target {
             case .library(
               let server, let serverType, let libraryID, let libraryName, let libraryType,
@@ -1403,6 +1419,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           }
         }
         .modifier(NativeLegacyHideSystemTabBarModifier(isHidden: usesLegacyFloatingTabBar))
+        .nativeMediaZoomDestination(sourceID: destination.zoomSourceID, in: discoverZoomNamespace)
       }
     }
     .modifier(
@@ -3080,23 +3097,42 @@ enum NativeWorkspaceDestination: Hashable {
 }
 
 /// 发现导航栈只接收已加载的分区、可验证媒体身份、媒体服务器目标或受控业务页面。
+/// 搜索页媒体详情路由载荷：携带海报卡片缩放转场源标识。
+private struct NativeSearchMediaRoute: Hashable {
+  let identity: NativeMediaIdentity
+  let zoomSourceID: String?
+}
+
 private enum NativeMediaDestination: Identifiable, Hashable {
   case rail(NativeDiscoverRail)
-  case media(NativeMediaIdentity)
+  case media(NativeMediaIdentity, zoomSourceID: String? = nil)
   case music(NativeMusicCardItem)
   case explore(NativeExploreSourceKind)
   case workspace(NativeWorkspaceDestination)
-  case mediaServer(MediaServerNavigationTarget)
+  case mediaServer(MediaServerNavigationTarget, zoomSourceID: String? = nil)
+
+  /// 仅当点击海报/媒体卡片打开详情页时携带对应的缩放源标识。
+  var zoomSourceID: String? {
+    switch self {
+    case .media(_, let zoomSourceID):
+      return zoomSourceID
+    case .mediaServer(let target, let zoomSourceID):
+      if case .detail = target { return zoomSourceID }
+      return nil
+    default:
+      return nil
+    }
+  }
 
   /// 区分分区网格、详情、媒体服务器浏览与工作台页面路由。
   var id: String {
     switch self {
     case .rail(let rail): "rail:" + rail.id
-    case .media(let identity): "media:" + identity.id
+    case .media(let identity, _): "media:" + identity.id
     case .music(let seed): "music:" + seed.id
     case .explore(let source): "explore:" + source.rawValue
     case .workspace(let dest): "workspace:\(dest.hashValue)"
-    case .mediaServer(let target): "mediaserver:\(target.hashValue)"
+    case .mediaServer(let target, _): "mediaserver:\(target.hashValue)"
     }
   }
 }

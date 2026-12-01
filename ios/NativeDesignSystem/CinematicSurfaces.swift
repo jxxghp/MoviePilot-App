@@ -468,6 +468,45 @@ struct NativeHeroNavigationBarModifier: ViewModifier {
   }
 }
 
+/// 为海报/封面卡片绑定 iOS 18+ 系统原生缩放转场源锚点（匹配系统相册式卡片放大与收起动效）。
+/// 在 iOS 18 以下或开启“减弱动态效果”时自动退回默认导航转场。
+@MainActor
+private struct NativeMediaZoomSourceModifier<ID: Hashable>: ViewModifier {
+  let id: ID?
+  let namespace: Namespace.ID?
+  let cornerRadius: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if #available(iOS 18.0, *), !reduceMotion, let id, let namespace {
+      content.matchedTransitionSource(id: id, in: namespace) { source in
+        source.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+      }
+    } else {
+      content
+    }
+  }
+}
+
+/// 为媒体与媒体库详情页启用 iOS 18+ 系统原生缩放转场：
+/// 打开时由海报卡片平滑放大至全屏，快速下滑、边缘右滑或双指合并时交互式缩小回原海报卡片。
+@MainActor
+private struct NativeMediaZoomDestinationModifier<ID: Hashable>: ViewModifier {
+  let sourceID: ID?
+  let namespace: Namespace.ID?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if #available(iOS 18.0, *), !reduceMotion, let sourceID, let namespace {
+      content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+    } else {
+      content
+    }
+  }
+}
+
 extension View {
   /// 为普通滚动页配置跨版本自适应顶部导航栏（首屏全透，iOS 26 以下上滚自动浮现毛玻璃）。
   func nativeTopNavigationBar() -> some View {
@@ -479,6 +518,24 @@ extension View {
     modifier(
       NativeHeroNavigationBarModifier(
         scrollProgress: scrollProgress, scrolledTitle: scrolledTitle))
+  }
+
+  /// 将当前海报/封面视图注册为 iOS 18+ 原生缩放转场源卡片。
+  func nativeMediaZoomSource<ID: Hashable>(
+    id: ID?,
+    in namespace: Namespace.ID?,
+    cornerRadius: CGFloat = 13
+  ) -> some View {
+    modifier(
+      NativeMediaZoomSourceModifier(id: id, namespace: namespace, cornerRadius: cornerRadius))
+  }
+
+  /// 为当前详情页绑定对应的 iOS 18+ 原生缩放转场源标识。
+  func nativeMediaZoomDestination<ID: Hashable>(
+    sourceID: ID?,
+    in namespace: Namespace.ID?
+  ) -> some View {
+    modifier(NativeMediaZoomDestinationModifier(sourceID: sourceID, namespace: namespace))
   }
 }
 

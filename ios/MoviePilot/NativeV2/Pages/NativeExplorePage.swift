@@ -43,8 +43,10 @@ struct NativeExplorePage: View {
   @State private var queryGeneration = UUID()
   @State private var reloadToken = 0
   @State private var contextDetailIdentity: NativeMediaIdentity?
+  @State private var contextDetailZoomSourceID: String?
   @State private var contextResourceItem: NativeExploreItem?
   @State private var containerWidth: CGFloat = 0
+  @Namespace private var detailZoomNamespace
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -144,10 +146,16 @@ struct NativeExplorePage: View {
     .navigationDestination(
       isPresented: Binding(
         get: { contextDetailIdentity != nil },
-        set: { if !$0 { contextDetailIdentity = nil } })
+        set: {
+          if !$0 {
+            contextDetailIdentity = nil
+            contextDetailZoomSourceID = nil
+          }
+        })
     ) {
       if let id = contextDetailIdentity {
         NativeMediaDetailPage(session: session, identity: id)
+          .nativeMediaZoomDestination(sourceID: contextDetailZoomSourceID, in: detailZoomNamespace)
       }
     }
     .navigationDestination(
@@ -458,15 +466,21 @@ struct NativeExplorePage: View {
   private var posterGrid: some View {
     LazyVGrid(columns: columns, spacing: 16) {
       ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+        let zoomSourceID = "explore|\(item.id)"
         NavigationLink {
           NativeMediaDetailPage(session: session, identity: item.identity)
+            .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
         } label: {
-          NativeExplorePosterTile(session: session, item: item)
-            .contentShape(Rectangle())
+          NativeExplorePosterTile(
+            session: session, item: item,
+            zoomSourceID: zoomSourceID, zoomNamespace: detailZoomNamespace
+          )
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
           Button {
+            contextDetailZoomSourceID = zoomSourceID
             contextDetailIdentity = item.identity
           } label: {
             Label("查看详情", systemImage: "info.circle")
@@ -896,6 +910,8 @@ private struct NativeExploreMediaSourceInfo: Decodable, Sendable {
 private struct NativeExplorePosterTile: View {
   let session: NativeSession
   let item: NativeExploreItem
+  let zoomSourceID: String?
+  let zoomNamespace: Namespace.ID?
 
   @State private var existsInLibrary = false
 
@@ -940,6 +956,7 @@ private struct NativeExplorePosterTile: View {
               .padding(6)
           }
         }
+        .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 13)
       Text(item.title)
         .font(.footnote.weight(.medium))
         .foregroundStyle(.primary.opacity(0.95))

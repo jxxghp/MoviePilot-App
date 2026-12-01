@@ -300,6 +300,7 @@ fun DiscoverScreen(
     val categoryCols = if (AdaptiveDeviceLayout.effectiveContentWidthDp() >= 640) 3 else 2
     val heroHeight = AdaptiveDeviceLayout.discoverHeroHeight()
     val posterWidth = AdaptiveDeviceLayout.discoverPosterWidth()
+    val landscapeCardWidth = AdaptiveDeviceLayout.discoverLandscapeCardWidth()
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
     val scope = rememberCoroutineScope()
@@ -864,7 +865,7 @@ fun DiscoverScreen(
                                             items(continueItems, key = { "cw_${it.server}_${it.id}_${it.title}" }, contentType = { "continue_card" }) { cw ->
                                                 Column(
                                                     modifier = Modifier
-                                                        .width(238.dp)
+                                                        .width(landscapeCardWidth)
                                                         .clickable {
                                                             scope.launch {
                                                                 val targetId = cw.id.takeIf { it.isNotBlank() }
@@ -1123,7 +1124,7 @@ fun DiscoverScreen(
                                             items(trending, key = { "tr_${it.resolvedId}" }) { item ->
                                                 Column(
                                                     modifier = Modifier
-                                                        .width(238.dp)
+                                                        .width(landscapeCardWidth)
                                                         .clickable { onOpenMedia(item) },
                                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
@@ -1334,14 +1335,14 @@ fun DiscoverScreen(
                                         )
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             items(mediaLibraries, key = { "${it.server}_${it.id}" }) { lib ->
                                                 var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
-                                                // 纯净封面呈现（不叠标题遮罩避免挡住封面自带文字），左上角展示服务器品牌图标，右上角展示入库数量
+                                                // 纯净封面呈现（不叠标题遮罩避免挡住封面自带文字），左上角展示服务器品牌图标，右上角展示入库数量；与继续观看/本周趋势共用 16:9 尺寸。
                                                 Box(
                                                     modifier = Modifier
-                                                        .width(204.dp)
+                                                        .width(landscapeCardWidth)
                                                         .aspectRatio(16f / 9f)
                                                         .clip(RoundedCornerShape(18.dp))
                                                         .background(colors.surfaceContainerHigh)

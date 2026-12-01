@@ -412,9 +412,12 @@ private enum NativeMediaSearchResultKind: String, CaseIterable, Sendable {
 @MainActor
 struct NativeMediaSearchPage: View {
   let session: NativeSession
+  let zoomNamespace: Namespace.ID?
   let onSelect: (String, String?, String?) -> Void
+  let onSelectMedia: ((NativeMediaIdentity, String) -> Void)?
   @Binding var externalSearchQuery: String?
   @Binding var externalSearchKind: String?
+  @Namespace private var libraryZoomNamespace
   @State private var query: String
   @State private var kind: NativeMediaSearchType = .media
   @State private var sources: [NativeMediaSourceOption] = []
@@ -449,12 +452,16 @@ struct NativeMediaSearchPage: View {
     session: NativeSession, initialQuery: String = "",
     externalSearchQuery: Binding<String?> = .constant(nil),
     externalSearchKind: Binding<String?> = .constant(nil),
-    onSelect: @escaping (String, String?, String?) -> Void = { _, _, _ in }
+    zoomNamespace: Namespace.ID? = nil,
+    onSelect: @escaping (String, String?, String?) -> Void = { _, _, _ in },
+    onSelectMedia: ((NativeMediaIdentity, String) -> Void)? = nil
   ) {
     self.session = session
+    self.zoomNamespace = zoomNamespace
     _externalSearchQuery = externalSearchQuery
     _externalSearchKind = externalSearchKind
     self.onSelect = onSelect
+    self.onSelectMedia = onSelectMedia
     _query = State(initialValue: initialQuery)
     _recentQueries = State(initialValue: Self.loadRecentQueries(for: session))
   }
@@ -948,6 +955,7 @@ struct NativeMediaSearchPage: View {
   private var libraryResultsSection: some View {
     Section {
       ForEach(libraryResults) { item in
+        let zoomSourceID = "search-lib|\(item.id)"
         NavigationLink {
           NativeMediaServerDetailPage(
             session: session,
@@ -957,27 +965,30 @@ struct NativeMediaSearchPage: View {
             fallbackItemType: item.type,
             fallbackPoster: item.resolvedImageReference(baseURL: session.instance.address.url)
           )
+          .nativeMediaZoomDestination(sourceID: zoomSourceID, in: libraryZoomNamespace)
         } label: {
           CinematicPanel(padding: 9) {
             HStack(alignment: .center, spacing: 12) {
-              let shape = RoundedRectangle(cornerRadius: item.isMusic ? 12 : 11, style: .continuous)
+              let cornerRadius: CGFloat = item.isMusic ? 12 : 11
+              let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
               let thumbSize =
                 item.isMusic ? CGSize(width: 60, height: 60) : CGSize(width: 64, height: 92)
-              if let ref = item.resolvedImageReference(baseURL: session.instance.address.url) {
-                NativeMediaArtwork(
-                  session: session, reference: ref, role: .poster,
-                  maximumWidth: Int(thumbSize.width * 2)
-                )
-                .frame(width: thumbSize.width, height: thumbSize.height)
-                .clipShape(shape)
-                .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
-              } else {
-                Rectangle()
-                  .fill(Color.primary.opacity(0.05))
-                  .frame(width: thumbSize.width, height: thumbSize.height)
-                  .clipShape(shape)
-                  .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+              Group {
+                if let ref = item.resolvedImageReference(baseURL: session.instance.address.url) {
+                  NativeMediaArtwork(
+                    session: session, reference: ref, role: .poster,
+                    maximumWidth: Int(thumbSize.width * 2)
+                  )
+                } else {
+                  Rectangle()
+                    .fill(Color.primary.opacity(0.05))
+                }
               }
+              .frame(width: thumbSize.width, height: thumbSize.height)
+              .clipShape(shape)
+              .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+              .nativeMediaZoomSource(
+                id: zoomSourceID, in: libraryZoomNamespace, cornerRadius: cornerRadius)
 
               VStack(alignment: .leading, spacing: 5) {
                 Text(item.displayTitle)
@@ -1133,9 +1144,11 @@ struct NativeMediaSearchPage: View {
             .scrollIndicators(.hidden)
           } else {
             ForEach(matching) { item in
+              let zoomSourceID = item.detailIdentity != nil ? "search-row|\(item.id)" : nil
               NativeMediaSearchRow(
                 item: item, sourceNames: sourceNames, session: session,
-                onSelect: selectionAction(for: item)
+                zoomSourceID: zoomSourceID, zoomNamespace: zoomNamespace,
+                onSelect: selectionAction(for: item, zoomSourceID: zoomSourceID)
               )
               .onAppear { requestNextPageIfNeeded(afterShowing: item.id) }
             }
@@ -1149,9 +1162,26 @@ struct NativeMediaSearchPage: View {
   }
 
   /// 根据条目类型分发点击动作：影视进入作品详情，合集进入合集作品列表，音乐专辑/单曲进入音乐专辑详情，艺人进入音乐人详情。
-  private func selectionAction(for item: NativeMediaSearchItem) -> (() -> Void)? {
+  private func selectionAction(for item: NativeMediaSearchItem, zoomSourceID: String?)
+    -> (() -> Void)?
+  {
     if let identity = item.detailIdentity {
-      return { onSelect(identity.source, identity.id, identity.type) }
+      return {
+        if let onSelectMedia, let zoomSourceID {
+          onSelectMedia(
+            NativeMediaIdentity(
+              source: identity.source,
+              mediaID: identity.id,
+              type: identity.type,
+              seedTitle: item.displayTitle,
+              seedPoster: item.artworkReference
+            ),
+            zoomSourceID
+          )
+        } else {
+          onSelect(identity.source, identity.id, identity.type)
+        }
+      }
     }
     if let collection = item.collectionDetailSeed {
       return { selectedCollection = collection }
@@ -1596,6 +1626,8 @@ private struct NativeMediaSearchRow: View {
   let item: NativeMediaSearchItem
   let sourceNames: [String: String]
   let session: NativeSession
+  let zoomSourceID: String?
+  let zoomNamespace: Namespace.ID?
   let onSelect: (() -> Void)?
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -1668,29 +1700,14 @@ private struct NativeMediaSearchRow: View {
 
   /// 电影/剧集使用 2:3 海报，人物使用圆角头像，音乐采用方形封面比例。
   @ViewBuilder private var artwork: some View {
-    let shape = RoundedRectangle(
-      cornerRadius: item.resultKind == .person ? 35 : 12, style: .continuous)
-    if let reference = item.artworkReference {
-      NativeMediaArtwork(
-        session: session, reference: reference, role: .poster,
-        maximumWidth: Int(artworkSize.width * 2)
-      )
-      .frame(width: artworkSize.width, height: artworkSize.height)
-      .clipShape(shape)
-      .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
-      .nativeMediaExistsOverlay(
-        session: session,
-        source: item.detailIdentity?.source ?? item.mediaSource,
-        mediaID: item.detailIdentity?.id ?? item.mediaID,
-        title: item.displayTitle,
-        year: item.displayYear,
-        type: item.type?.value,
-        enabled: item.resultKind == .media,
-        badgeSize: 18,
-        inset: 4
-      )
-    } else {
-      artworkPlaceholder(symbol: symbol)
+    let cornerRadius: CGFloat = item.resultKind == .person ? 35 : 12
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    Group {
+      if let reference = item.artworkReference {
+        NativeMediaArtwork(
+          session: session, reference: reference, role: .poster,
+          maximumWidth: Int(artworkSize.width * 2)
+        )
         .frame(width: artworkSize.width, height: artworkSize.height)
         .clipShape(shape)
         .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
@@ -1705,8 +1722,26 @@ private struct NativeMediaSearchRow: View {
           badgeSize: 18,
           inset: 4
         )
-        .accessibilityHidden(true)
+      } else {
+        artworkPlaceholder(symbol: symbol)
+          .frame(width: artworkSize.width, height: artworkSize.height)
+          .clipShape(shape)
+          .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+          .nativeMediaExistsOverlay(
+            session: session,
+            source: item.detailIdentity?.source ?? item.mediaSource,
+            mediaID: item.detailIdentity?.id ?? item.mediaID,
+            title: item.displayTitle,
+            year: item.displayYear,
+            type: item.type?.value,
+            enabled: item.resultKind == .media,
+            badgeSize: 18,
+            inset: 4
+          )
+          .accessibilityHidden(true)
+      }
     }
+    .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: cornerRadius)
   }
 
   /// 极简空白占位框，海报加载前不显示额外背景图与图标。
@@ -1970,6 +2005,7 @@ struct NativeMediaCollectionDetailPage: View {
   @State private var isLoadingMore = false
   @State private var loadFailed = false
   @State private var containerWidth: CGFloat = 0
+  @Namespace private var detailZoomNamespace
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -2031,10 +2067,12 @@ struct NativeMediaCollectionDetailPage: View {
             LazyVGrid(columns: gridColumns, spacing: 16) {
               ForEach(items) { item in
                 if let identity = resolvedIdentity(for: item) {
+                  let zoomSourceID = "collection-item|\(identity.id)"
                   NavigationLink {
                     NativeMediaDetailPage(session: session, identity: identity)
+                      .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
                   } label: {
-                    collectionWorkCard(item, identity: identity)
+                    collectionWorkCard(item, identity: identity, zoomSourceID: zoomSourceID)
                   }
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-collection-item-\(identity.id)")
@@ -2044,7 +2082,7 @@ struct NativeMediaCollectionDetailPage: View {
                     }
                   }
                 } else {
-                  collectionWorkCard(item, identity: nil)
+                  collectionWorkCard(item, identity: nil, zoomSourceID: nil)
                 }
               }
             }
@@ -2133,7 +2171,8 @@ struct NativeMediaCollectionDetailPage: View {
 
   private func collectionWorkCard(
     _ item: MediaSummaryItem,
-    identity: NativeMediaIdentity?
+    identity: NativeMediaIdentity?,
+    zoomSourceID: String?
   ) -> some View {
     let source = identity?.source ?? item.mediaSource ?? "themoviedb"
     let posterRef = NativeMediaDetailPage.resolveArtwork(
@@ -2178,6 +2217,7 @@ struct NativeMediaCollectionDetailPage: View {
           RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(.white.opacity(colorScheme == .light ? 0.20 : 0.12), lineWidth: 0.6)
         }
+        .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
       Text(titleText)
         .font(.caption.weight(.semibold))

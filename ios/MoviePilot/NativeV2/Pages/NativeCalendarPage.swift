@@ -17,6 +17,7 @@ struct NativeCalendarPage: View {
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var attempt = 0
+  @Namespace private var detailZoomNamespace
 
   /// 默认定位到包含今天的自然周（周日至周六），支持独立页面与「订阅」主页内嵌双模式。
   init(
@@ -290,20 +291,24 @@ struct NativeCalendarPage: View {
   @ViewBuilder
   private func calendarEntryCard(_ entry: NativeCalendarEntry) -> some View {
     if let identity = entry.detailIdentity {
+      let zoomSourceID = "calendar|\(entry.id)"
       NavigationLink {
         NativeMediaDetailPage(session: session, identity: identity)
+          .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
       } label: {
-        calendarEntryCardBody(entry, showChevron: true)
+        calendarEntryCardBody(entry, showChevron: true, zoomSourceID: zoomSourceID)
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("native-calendar-entry-\(entry.id)")
     } else {
-      calendarEntryCardBody(entry, showChevron: false)
+      calendarEntryCardBody(entry, showChevron: false, zoomSourceID: nil)
         .accessibilityIdentifier("native-calendar-entry-\(entry.id)")
     }
   }
 
-  private func calendarEntryCardBody(_ entry: NativeCalendarEntry, showChevron: Bool) -> some View {
+  private func calendarEntryCardBody(
+    _ entry: NativeCalendarEntry, showChevron: Bool, zoomSourceID: String?
+  ) -> some View {
     let poster = NativeMediaDetailPage.resolveArtwork(
       entry.subscribe?.poster, source: entry.subscribe?.mediaSource ?? "themoviedb")
     return CinematicPanel(padding: 12) {
@@ -315,6 +320,7 @@ struct NativeCalendarPage: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
               .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
           }
+          .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 10)
         VStack(alignment: .leading, spacing: 5) {
           HStack {
             Text(entry.displayTitle)

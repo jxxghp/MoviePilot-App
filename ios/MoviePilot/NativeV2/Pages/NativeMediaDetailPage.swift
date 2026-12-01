@@ -501,6 +501,7 @@ struct NativeMediaDetailPage: View {
   @State private var actionFeedback: NativeDetailActionFeedback?
   @State private var scrollOffset: CGFloat = 0
   @State private var heroFadeColor: Color?
+  @Namespace private var detailZoomNamespace
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -770,6 +771,8 @@ struct NativeMediaDetailPage: View {
     if let seedRef {
       let scrollUp = max(-scrollOffset, 0)
       let parallax = reduceMotion ? 0 : -min(scrollUp, height) * 0.08
+      let heroScale = MediaDetailHeroMotion.scrollUpScale(
+        scrollOffset: scrollOffset, heroHeight: height, reduceMotion: reduceMotion)
       let visibility = max(0, 1 - Double(eased) * 0.96)
       let isLight = colorScheme == .light
       let fadeBase =
@@ -790,6 +793,7 @@ struct NativeMediaDetailPage: View {
           }
         )
         .frame(width: width, height: backdropHeight)
+        .scaleEffect(heroScale, anchor: UnitPoint(x: 0.5, y: 0.38))
         .clipped()
         LinearGradient(
           stops: isLight
@@ -848,6 +852,8 @@ struct NativeMediaDetailPage: View {
     let pullDown = max(scrollOffset, 0)
     let backdropHeight = height * 1.06 + pullDown
     let parallax = reduceMotion ? 0 : -min(scrollUp, height) * 0.08
+    let heroScale = MediaDetailHeroMotion.scrollUpScale(
+      scrollOffset: scrollOffset, heroHeight: height, reduceMotion: reduceMotion)
     let visibility = max(0, 1 - Double(eased) * 0.96)
     let isLight = colorScheme == .light
     let fadeBase =
@@ -870,6 +876,7 @@ struct NativeMediaDetailPage: View {
         }
       )
       .frame(width: width, height: backdropHeight)
+      .scaleEffect(heroScale, anchor: UnitPoint(x: 0.5, y: 0.38))
       .clipped()
       // 仅底部平滑丝绒融底托起 Logo 与信息区，提前中下段承托曲线以杜绝与海报印字重影，顶部保持 100% 纯净无遮挡。
       LinearGradient(
@@ -1688,15 +1695,18 @@ struct NativeMediaDetailPage: View {
                 seedTitle: item.title,
                 seedPoster: item.posterPath
               )
+              let zoomSourceID = "detail-rec|\(nextIdentity.id)"
               NavigationLink {
                 NativeMediaDetailPage(session: session, identity: nextIdentity)
+                  .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
-                recommendationCard(item, fallbackSource: fallbackSource)
+                recommendationCard(
+                  item, fallbackSource: fallbackSource, zoomSourceID: zoomSourceID)
               }
               .buttonStyle(.plain)
               .accessibilityIdentifier("native-media-detail-recommend-\(nextIdentity.id)")
             } else {
-              recommendationCard(item, fallbackSource: fallbackSource)
+              recommendationCard(item, fallbackSource: fallbackSource, zoomSourceID: nil)
             }
           }
         }
@@ -1707,7 +1717,9 @@ struct NativeMediaDetailPage: View {
   }
 
   /// 与发现页一致的 2:3 居中海报推荐卡片。
-  private func recommendationCard(_ item: MediaSummaryItem, fallbackSource: String) -> some View {
+  private func recommendationCard(
+    _ item: MediaSummaryItem, fallbackSource: String, zoomSourceID: String?
+  ) -> some View {
     let resolved = item.resolvedIdentity(fallbackSource: fallbackSource)
     let poster = Self.resolveArtwork(
       item.posterPath, source: resolved?.source ?? item.mediaSource ?? fallbackSource)
@@ -1727,6 +1739,7 @@ struct NativeMediaDetailPage: View {
           year: item.year,
           type: resolved?.type ?? item.type
         )
+        .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 13)
       Text(item.title ?? "未命名作品")
         .font(.footnote.weight(.medium))
         .foregroundStyle(.primary)
@@ -3793,6 +3806,7 @@ struct NativePersonDetailPage: View {
   @State private var containerWidth: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .body) private var tileWidth = 104.0
+  @Namespace private var detailZoomNamespace
 
   init(
     session: NativeSession,
@@ -3885,15 +3899,18 @@ struct NativePersonDetailPage: View {
                         seedTitle: item.title,
                         seedPoster: item.posterPath
                       )
+                      let zoomSourceID = "person-work|\(nextIdentity.id)"
                       NavigationLink {
                         NativeMediaDetailPage(session: session, identity: nextIdentity)
+                          .nativeMediaZoomDestination(
+                            sourceID: zoomSourceID, in: detailZoomNamespace)
                       } label: {
-                        workTile(item)
+                        workTile(item, zoomSourceID: zoomSourceID)
                       }
                       .buttonStyle(.plain)
                       .accessibilityIdentifier("native-person-work-\(nextIdentity.id)")
                     } else {
-                      workTile(item)
+                      workTile(item, zoomSourceID: nil)
                     }
                   }
                 }
@@ -3977,7 +3994,7 @@ struct NativePersonDetailPage: View {
   }
 
   /// 人物参演作品的 2:3 居中海报单元格。
-  private func workTile(_ item: MediaSummaryItem) -> some View {
+  private func workTile(_ item: MediaSummaryItem, zoomSourceID: String?) -> some View {
     let poster = NativeMediaDetailPage.resolveArtwork(
       item.posterPath, source: item.mediaSource ?? source)
     return VStack(spacing: 6) {
@@ -3990,6 +4007,7 @@ struct NativePersonDetailPage: View {
           RoundedRectangle(cornerRadius: 13, style: .continuous)
             .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
         }
+        .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 13)
       Text(item.title ?? "未命名作品").font(.footnote.weight(.medium)).lineLimit(2)
       if let year = item.year, !year.isEmpty {
         Text(year).font(.caption).foregroundStyle(.primary.opacity(0.56))

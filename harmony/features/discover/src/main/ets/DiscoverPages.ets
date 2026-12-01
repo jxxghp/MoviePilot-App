@@ -341,6 +341,16 @@ export struct HarmonyDiscoverPage {
     this.loadData();
   }
 
+  /** 返回当前窗口宽度下发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库共用）。 */
+  private landscapeCardWidth(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(this.windowWidthVp);
+  }
+
+  /** 返回当前窗口宽度下发现页横向 16:9 封面卡统一高度。 */
+  private landscapeCardHeight(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
+  }
+
   private onPlaybackSyncRevisionChanged(): void {
     if (this.playbackSyncRevision <= 0) {
       return;
@@ -745,8 +755,8 @@ export struct HarmonyDiscoverPage {
                 Stack({ alignContent: Alignment.TopEnd }) {
                   MpRemoteImage({
                     src: it.backdropUrl || it.posterUrl,
-                    imgWidth: 228,
-                    imgHeight: 128,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
                     imgRadius: 16,
                     placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
                   })
@@ -767,11 +777,11 @@ export struct HarmonyDiscoverPage {
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width(228)
+                  .width(this.landscapeCardWidth())
                 Text(`${it.year ? it.year + ' · ' : ''}${it.type}`)
                   .fontSize(11.5)
                   .fontColor(mpSecondaryText(this.isDark))
-                  .width(228)
+                  .width(this.landscapeCardWidth())
               }
               .alignItems(HorizontalAlign.Start)
               .onClick(() => this.onOpenMedia(it))
@@ -888,8 +898,8 @@ export struct HarmonyDiscoverPage {
                 if (lib.imageUrl.length > 0) {
                   MpRemoteImage({
                     src: lib.imageUrl,
-                    imgWidth: 196,
-                    imgHeight: 112,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
                     imgRadius: 16,
                     placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
                   })
@@ -908,8 +918,8 @@ export struct HarmonyDiscoverPage {
                         .fontColor(mpPrimaryText(this.isDark))
                     }
                   }
-                  .width(196)
-                  .height(112)
+                  .width(this.landscapeCardWidth())
+                  .height(this.landscapeCardHeight())
                   .borderRadius(16)
                   .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
                 }
@@ -1042,13 +1052,13 @@ export struct HarmonyDiscoverPage {
                 Stack({ alignContent: Alignment.BottomStart }) {
                   MpRemoteImage({
                     src: entry.backdropUrl || entry.posterUrl,
-                    imgWidth: 238,
-                    imgHeight: 134,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
                     imgRadius: 16,
                     placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
                   })
                   Column()
-                    .width(238)
+                    .width(this.landscapeCardWidth())
                     .height(52)
                     .borderRadius({ bottomLeft: 16, bottomRight: 16 })
                     .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#C8000000', 1]] })
@@ -1073,13 +1083,13 @@ export struct HarmonyDiscoverPage {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
-                  .width(238)
+                  .width(this.landscapeCardWidth())
                 if (entry.subtitle.length > 0) {
                   Text(entry.subtitle)
                     .fontSize(11.5)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(1)
-                    .width(238)
+                    .width(this.landscapeCardWidth())
                 }
               }
               .alignItems(HorizontalAlign.Start)

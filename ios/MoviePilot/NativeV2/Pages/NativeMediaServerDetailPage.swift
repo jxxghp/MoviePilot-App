@@ -43,6 +43,7 @@ struct NativeMediaServerDetailPage: View {
   @State private var synopsisExpanded = false
   @State private var feedbackMessage: (text: String, isError: Bool)?
   @State private var scrollOffset: CGFloat = 0
+  @Namespace private var detailZoomNamespace
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -371,6 +372,8 @@ struct NativeMediaServerDetailPage: View {
     if let fallbackPoster, !fallbackPoster.isEmpty {
       let scrollUp = max(-scrollOffset, 0)
       let parallax = reduceMotion ? 0 : -min(scrollUp, height) * 0.08
+      let heroScale = MediaDetailHeroMotion.scrollUpScale(
+        scrollOffset: scrollOffset, heroHeight: height, reduceMotion: reduceMotion)
       let visibility = max(0, 1 - Double(eased) * 0.96)
       let isLight = colorScheme == .light
       let fadeBase =
@@ -382,6 +385,7 @@ struct NativeMediaServerDetailPage: View {
           session: session, reference: fallbackPoster, role: .backdrop, maximumWidth: 1280
         )
         .frame(width: width, height: backdropHeight)
+        .scaleEffect(heroScale, anchor: UnitPoint(x: 0.5, y: 0.38))
         .clipped()
 
         LinearGradient(
@@ -444,6 +448,8 @@ struct NativeMediaServerDetailPage: View {
     let pullDown = max(scrollOffset, 0)
     let backdropHeight = height * 1.06 + pullDown
     let parallax = reduceMotion ? 0 : -min(scrollUp, height) * 0.08
+    let heroScale = MediaDetailHeroMotion.scrollUpScale(
+      scrollOffset: scrollOffset, heroHeight: height, reduceMotion: reduceMotion)
     let visibility = max(0, 1 - Double(eased) * 0.96)
     let isLight = colorScheme == .light
     let fadeBase =
@@ -454,6 +460,7 @@ struct NativeMediaServerDetailPage: View {
     return ZStack(alignment: .bottom) {
       NativeMediaArtwork(session: session, reference: ref, role: .backdrop, maximumWidth: 1280)
         .frame(width: width, height: backdropHeight)
+        .scaleEffect(heroScale, anchor: UnitPoint(x: 0.5, y: 0.38))
         .clipped()
 
       // 仅底部平滑融底托起 Logo 与信息区，顶部保持 100% 纯净无遮挡。
@@ -1109,6 +1116,7 @@ struct NativeMediaServerDetailPage: View {
 
       LazyVGrid(columns: collectionGridColumns(for: containerWidth), spacing: 16) {
         ForEach(collectionItems) { child in
+          let zoomSourceID = "ms-collection|\(child.itemId)"
           NavigationLink {
             NativeMediaServerDetailPage(
               session: session,
@@ -1118,6 +1126,7 @@ struct NativeMediaServerDetailPage: View {
               fallbackItemType: child.itemType,
               fallbackPoster: child.poster ?? child.thumb
             )
+            .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
           } label: {
             VStack(alignment: .leading, spacing: 6) {
               Color.clear
@@ -1152,6 +1161,7 @@ struct NativeMediaServerDetailPage: View {
                   RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
                 }
+                .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
               Text(child.title)
                 .font(.caption.weight(.semibold))
@@ -1193,6 +1203,7 @@ struct NativeMediaServerDetailPage: View {
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 12) {
           ForEach(seasons) { season in
+            let zoomSourceID = "ms-season|\(season.itemId)"
             NavigationLink {
               NativeMediaServerDetailPage(
                 session: session,
@@ -1202,8 +1213,9 @@ struct NativeMediaServerDetailPage: View {
                 fallbackItemType: "Season",
                 fallbackPoster: season.poster ?? detail.poster
               )
+              .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
             } label: {
-              seasonCard(season, fallbackPoster: detail.poster)
+              seasonCard(season, fallbackPoster: detail.poster, zoomSourceID: zoomSourceID)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-mediaserver-season-\(season.itemId)")
@@ -1215,8 +1227,9 @@ struct NativeMediaServerDetailPage: View {
   }
 
   /// 季级海报只展示本季的未看集数，与媒体库和最新入库共用观看状态规则。
-  private func seasonCard(_ season: MediaServerBrowseItemDTO, fallbackPoster: String?) -> some View
-  {
+  private func seasonCard(
+    _ season: MediaServerBrowseItemDTO, fallbackPoster: String?, zoomSourceID: String
+  ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       NativeMediaArtwork(
         session: session,
@@ -1246,6 +1259,7 @@ struct NativeMediaServerDetailPage: View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
       }
+      .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
       Text(season.title)
         .font(.caption.weight(.semibold))
@@ -1367,6 +1381,7 @@ struct NativeMediaServerDetailPage: View {
   ) -> some View {
     let artworkRef = ep.thumb ?? ep.backdrop ?? parentDetail.backdrop ?? ep.poster
     let codeLabel = ep.episodeCode ?? String(format: "E%02d", ep.episodeNumber ?? (index + 1))
+    let zoomSourceID = "ms-episode|\(ep.itemId)"
 
     return ZStack(alignment: .topLeading) {
       VStack(alignment: .leading, spacing: 7) {
@@ -1379,6 +1394,7 @@ struct NativeMediaServerDetailPage: View {
             fallbackItemType: ep.itemType,
             fallbackPoster: artworkRef
           )
+          .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
         } label: {
           VStack(alignment: .leading, spacing: 7) {
             ZStack(alignment: .bottom) {
@@ -1437,6 +1453,7 @@ struct NativeMediaServerDetailPage: View {
               RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
             }
+            .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 13)
 
             Text(ep.title)
               .font(.subheadline.weight(.semibold))
@@ -1576,6 +1593,7 @@ struct NativeMediaServerDetailPage: View {
           ForEach(episodes) { ep in
             let isCurrent = ep.itemId == detail.itemId
             let epArtwork = ep.thumb ?? ep.backdrop ?? detail.backdrop ?? ep.poster
+            let zoomSourceID = "ms-adjacent-ep|\(ep.itemId)"
             NavigationLink {
               NativeMediaServerDetailPage(
                 session: session,
@@ -1585,6 +1603,7 @@ struct NativeMediaServerDetailPage: View {
                 fallbackItemType: "Episode",
                 fallbackPoster: epArtwork
               )
+              .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
             } label: {
               VStack(alignment: .leading, spacing: 5) {
                 NativeMediaArtwork(
@@ -1602,6 +1621,8 @@ struct NativeMediaServerDetailPage: View {
                       lineWidth: isCurrent ? 2 : 0.6
                     )
                 }
+                .nativeMediaZoomSource(
+                  id: isCurrent ? nil : zoomSourceID, in: detailZoomNamespace, cornerRadius: 10)
                 Text(ep.episodeCode.map { "\($0) · \(ep.title)" } ?? ep.title)
                   .font(.caption.weight(isCurrent ? .bold : .medium))
                   .foregroundStyle(isCurrent ? appearance.accentColor : .primary)
@@ -1737,12 +1758,14 @@ struct NativeMediaServerDetailPage: View {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(alignment: .top, spacing: 12) {
           ForEach(similarItems.prefix(16)) { item in
+            let zoomSourceID = "ms-similar|\(item.id)"
             switch item.destination {
             case .externalMedia(let identity):
               NavigationLink {
                 NativeMediaDetailPage(session: session, identity: identity)
+                  .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
-                similarWorkPosterTile(item)
+                similarWorkPosterTile(item, zoomSourceID: zoomSourceID)
               }
               .buttonStyle(.plain)
               .accessibilityIdentifier("native-mediaserver-similar-\(item.id)")
@@ -1757,14 +1780,15 @@ struct NativeMediaServerDetailPage: View {
                   fallbackItemType: itemType,
                   fallbackPoster: item.poster
                 )
+                .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
-                similarWorkPosterTile(item)
+                similarWorkPosterTile(item, zoomSourceID: zoomSourceID)
               }
               .buttonStyle(.plain)
               .accessibilityIdentifier("native-mediaserver-similar-\(item.id)")
 
             case .none:
-              similarWorkPosterTile(item)
+              similarWorkPosterTile(item, zoomSourceID: nil)
             }
           }
         }
@@ -1773,7 +1797,9 @@ struct NativeMediaServerDetailPage: View {
     .accessibilityIdentifier("native-mediaserver-similar-section")
   }
 
-  private func similarWorkPosterTile(_ item: MediaServerSimilarCardItem) -> some View {
+  private func similarWorkPosterTile(
+    _ item: MediaServerSimilarCardItem, zoomSourceID: String?
+  ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       NativeMediaArtwork(
         session: session,
@@ -1798,6 +1824,7 @@ struct NativeMediaServerDetailPage: View {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
           .strokeBorder(.white.opacity(0.12), lineWidth: 0.6)
       }
+      .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 13)
 
       Text(item.title)
         .font(.footnote.weight(.semibold))

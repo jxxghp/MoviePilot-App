@@ -39,6 +39,7 @@ struct NativeDownloadsPage: View {
   @State private var feedback: NativeDownloadFeedback?
   @State private var containerWidth: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Namespace private var detailZoomNamespace
 
   /// 连续紫玫瑰渐变背景、下载器筛选胶囊、16:9 缩略图进度玻璃卡与原生刷新工具栏。
   var body: some View {
@@ -226,6 +227,7 @@ struct NativeDownloadsPage: View {
       source: task.media?.mediaSource ?? "themoviedb")
     let isMutating = mutatingHash == task.hash
     let progressTint: Color = task.isPaused ? NativeTheme.badgeMutedText : appearance.accentColor
+    let zoomSourceID = "download|\(task.id)"
     return CinematicPanel(padding: 13) {
       VStack(alignment: .leading, spacing: 11) {
         HStack(alignment: .top, spacing: 12) {
@@ -233,8 +235,11 @@ struct NativeDownloadsPage: View {
             if let identity = task.detailIdentity {
               NavigationLink {
                 NativeMediaDetailPage(session: session, identity: identity)
+                  .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
                 thumbnail(url: artworkURL, isPaused: task.isPaused)
+                  .nativeMediaZoomSource(
+                    id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 11)
               }
               .buttonStyle(.plain)
             } else {
@@ -245,6 +250,7 @@ struct NativeDownloadsPage: View {
             if let identity = task.detailIdentity {
               NavigationLink {
                 NativeMediaDetailPage(session: session, identity: identity)
+                  .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
                 Text(task.displayTitle)
                   .font(.headline)

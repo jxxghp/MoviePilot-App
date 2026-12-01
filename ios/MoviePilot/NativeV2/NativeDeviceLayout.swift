@@ -184,6 +184,11 @@ enum NativeDeviceLayout {
     return 238
   }
 
+  /// 发现页横向 16:9 封面卡统一高度（继续观看、本周趋势、我的媒体库及骨架共用）。
+  static func discoverCardHeight(for width: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
+    discoverCardWidth(for: width, isAccessibilitySize: isAccessibilitySize) * 9.0 / 16.0
+  }
+
   /// 发现页「分类浏览」每行列数。
   static func discoverCategoryColumns(for width: CGFloat, isAccessibilitySize: Bool) -> Int {
     if isAccessibilitySize { return 1 }

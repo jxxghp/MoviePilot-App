@@ -69,6 +69,22 @@ export class HarmonyAdaptiveLayout {
     return parts.join(' ');
   }
 
+  /** 发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库及骨架共用，随窗口宽度自适应）。 */
+  static discoverLandscapeCardWidthVp(widthVp: number): number {
+    if (widthVp >= 960) {
+      return 316;
+    }
+    if (widthVp >= 680) {
+      return 288;
+    }
+    return 238;
+  }
+
+  /** 发现页横向 16:9 封面卡统一高度（按统一宽度严格推导 16:9 比例）。 */
+  static discoverLandscapeCardHeightVp(widthVp: number): number {
+    return Math.round(HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(widthVp) * 9 / 16);
+  }
+
   /** 发现页顶部沉浸 Hero 响应式高度（兼容竖屏、平板宽屏与矮横屏）。 */
   static discoverHeroHeightVp(widthVp: number, heightVp: number): number {
     if (HarmonyAdaptiveLayout.isShortLandscape(widthVp, heightVp)) {

@@ -34,6 +34,7 @@ struct NativeSubscribeCommunityPage: View {
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var containerWidth: CGFloat = 0
+  @Namespace private var detailZoomNamespace
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -271,16 +272,18 @@ struct NativeSubscribeCommunityPage: View {
     } else {
       LazyVGrid(columns: columns, spacing: 16) {
         ForEach(items) { item in
+          let zoomSourceID = "community-popular|\(item.id)"
           Group {
             if let identity = item.identity {
               NavigationLink {
                 NativeMediaDetailPage(session: session, identity: identity)
+                  .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
-                popularPosterCard(item)
+                popularPosterCard(item, zoomSourceID: zoomSourceID)
               }
               .buttonStyle(.plain)
             } else {
-              popularPosterCard(item)
+              popularPosterCard(item, zoomSourceID: nil)
             }
           }
           .accessibilityIdentifier("native-community-popular-\(item.id)")
@@ -290,7 +293,9 @@ struct NativeSubscribeCommunityPage: View {
   }
 
   /// 单张热门订阅海报卡。
-  private func popularPosterCard(_ item: NativePopularSubscribeItem) -> some View {
+  private func popularPosterCard(_ item: NativePopularSubscribeItem, zoomSourceID: String?)
+    -> some View
+  {
     VStack(alignment: .center, spacing: 6) {
       Color.clear
         .aspectRatio(2.0 / 3.0, contentMode: .fit)
@@ -328,6 +333,7 @@ struct NativeSubscribeCommunityPage: View {
           badgeSize: 18,
           inset: 5
         )
+        .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 13)
       Text(item.title)
         .font(.footnote.weight(.medium))
         .foregroundStyle(.primary.opacity(0.95))

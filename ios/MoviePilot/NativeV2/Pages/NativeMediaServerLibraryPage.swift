@@ -63,6 +63,7 @@ struct NativeMediaServerLibraryPage: View {
   @State private var sortOrder: String = MediaServerBrowseSort.dateCreated.defaultOrder
   @State private var selectedGenre: String = ""
   @State private var selectedYear: Int?
+  @Namespace private var detailZoomNamespace
   @State private var playedFilter: MediaServerPlayedFilter = .all
   @State private var searchText: String = ""
   @State private var committedSearch: String = ""
@@ -511,6 +512,7 @@ struct NativeMediaServerLibraryPage: View {
     } else {
       LazyVGrid(columns: gridColumns, spacing: 16) {
         ForEach(items) { item in
+          let zoomSourceID = "ms-library|\(item.id)"
           NavigationLink {
             NativeMediaServerDetailPage(
               session: session,
@@ -520,8 +522,9 @@ struct NativeMediaServerLibraryPage: View {
               fallbackItemType: item.itemType,
               fallbackPoster: item.poster ?? item.thumb
             )
+            .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
           } label: {
-            browseCard(item)
+            browseCard(item, zoomSourceID: zoomSourceID)
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("native-mediaserver-item-\(item.itemId)")
@@ -544,7 +547,7 @@ struct NativeMediaServerLibraryPage: View {
   }
 
   /// 单张媒体库浏览卡片，优先展示当前用户的未看数字或明确已看状态。
-  private func browseCard(_ item: MediaServerBrowseItemDTO) -> some View {
+  private func browseCard(_ item: MediaServerBrowseItemDTO, zoomSourceID: String) -> some View {
     let aspectRatio: CGFloat =
       isMusicLibrary || item.kind == .musicAlbum || item.kind == .audio ? 1.0 : (2.0 / 3.0)
     return VStack(alignment: .leading, spacing: 6) {
@@ -615,6 +618,7 @@ struct NativeMediaServerLibraryPage: View {
           RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(.white.opacity(colorScheme == .light ? 0.20 : 0.12), lineWidth: 0.6)
         }
+        .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 12)
 
       Text(item.title)
         .font(.caption.weight(.semibold))

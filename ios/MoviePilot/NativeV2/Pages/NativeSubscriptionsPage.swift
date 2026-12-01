@@ -56,9 +56,11 @@ struct NativeSubscriptionsPage: View {
   @State private var mutatingID: Int?
   @State private var viewingFilesItem: NativeSubscribeItem?
   @State private var detailDestination: NativeMediaIdentity?
+  @State private var detailZoomSourceID: String?
   @State private var editingItem: NativeSubscribeItem?
   @State private var pendingDelete: NativeSubscribeItem?
   @State private var feedback: NativeSubscribeFeedback?
+  @Namespace private var detailZoomNamespace
 
   /// 初始化订阅主页面，支持作为主标签挂载或按指定初始分类推入，并响应外部深链切换请求。
   init(
@@ -150,11 +152,17 @@ struct NativeSubscriptionsPage: View {
     .navigationDestination(
       isPresented: Binding(
         get: { detailDestination != nil },
-        set: { if !$0 { detailDestination = nil } }
+        set: {
+          if !$0 {
+            detailDestination = nil
+            detailZoomSourceID = nil
+          }
+        }
       )
     ) {
       if let identity = detailDestination {
         NativeMediaDetailPage(session: session, identity: identity)
+          .nativeMediaZoomDestination(sourceID: detailZoomSourceID, in: detailZoomNamespace)
       }
     }
     .sheet(item: $viewingFilesItem) { item in
@@ -576,6 +584,9 @@ struct NativeSubscriptionsPage: View {
     return CinematicPanel(padding: 13, cornerRadius: 20, style: .subtle) {
       HStack(alignment: .top, spacing: 13) {
         posterView(poster, vote: item.vote)
+          .nativeMediaZoomSource(
+            id: item.detailIdentity != nil ? "sub-card|\(item.id)" : nil,
+            in: detailZoomNamespace, cornerRadius: 12)
 
         VStack(alignment: .leading, spacing: 7) {
           HStack(alignment: .top, spacing: 8) {
@@ -704,6 +715,7 @@ struct NativeSubscriptionsPage: View {
     }
     if let identity = item.detailIdentity {
       Button {
+        detailZoomSourceID = "sub-card|\(item.id)"
         detailDestination = identity
       } label: {
         Label("媒体详情", systemImage: "film")
@@ -1369,7 +1381,9 @@ struct NativeSubscribeHistoryPage: View {
   @State private var deletingID: Int?
   @State private var pendingDelete: NativeSubscribeHistoryItem?
   @State private var detailDestination: NativeMediaIdentity?
+  @State private var detailZoomSourceID: String?
   @State private var feedback: NativeSubscribeFeedback?
+  @Namespace private var detailZoomNamespace
 
   private let pageSize = 30
 
@@ -1451,11 +1465,17 @@ struct NativeSubscribeHistoryPage: View {
     .navigationDestination(
       isPresented: Binding(
         get: { detailDestination != nil },
-        set: { if !$0 { detailDestination = nil } }
+        set: {
+          if !$0 {
+            detailDestination = nil
+            detailZoomSourceID = nil
+          }
+        }
       )
     ) {
       if let identity = detailDestination {
         NativeMediaDetailPage(session: session, identity: identity)
+          .nativeMediaZoomDestination(sourceID: detailZoomSourceID, in: detailZoomNamespace)
       }
     }
     .alert(
@@ -1525,6 +1545,9 @@ struct NativeSubscribeHistoryPage: View {
     return CinematicPanel(padding: 13) {
       HStack(alignment: .top, spacing: 13) {
         historyArtwork(poster, isMusic: item.isMusic, vote: item.vote)
+          .nativeMediaZoomSource(
+            id: item.detailIdentity != nil ? "sub-history|\(item.id)" : nil,
+            in: detailZoomNamespace, cornerRadius: 11)
 
         VStack(alignment: .leading, spacing: 6) {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1606,6 +1629,7 @@ struct NativeSubscribeHistoryPage: View {
       .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
       .onTapGesture {
         if let identity = item.detailIdentity {
+          detailZoomSourceID = "sub-history|\(item.id)"
           detailDestination = identity
         }
       }

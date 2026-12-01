@@ -38,6 +38,7 @@ struct NativeDashboardPage: View {
   @State private var failedSections: [String] = []
   @State private var isPageVisible = false
   @State private var containerWidth: CGFloat = 0
+  @Namespace private var detailZoomNamespace
 
   /// 优先从会话级缓存同步恢复数据，避免切换标签时闪烁加载态。
   init(
@@ -510,14 +511,16 @@ struct NativeDashboardPage: View {
               if index > 0 { CinematicFormDivider() }
               Group {
                 if let identity = item.mediaIdentity {
+                  let zoomSourceID = "dashboard-import|\(item.id)"
                   NavigationLink {
                     NativeMediaDetailPage(session: session, identity: identity)
+                      .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
                   } label: {
-                    recentImportRow(item, showChevron: true)
+                    recentImportRow(item, showChevron: true, zoomSourceID: zoomSourceID)
                   }
                   .buttonStyle(.plain)
                 } else {
-                  recentImportRow(item, showChevron: false)
+                  recentImportRow(item, showChevron: false, zoomSourceID: nil)
                 }
               }
             }
@@ -528,14 +531,16 @@ struct NativeDashboardPage: View {
     .accessibilityIdentifier("native-dashboard-recent-imports")
   }
 
-  private func recentImportRow(_ item: NativeDashboardRecentImport, showChevron: Bool) -> some View
-  {
+  private func recentImportRow(
+    _ item: NativeDashboardRecentImport, showChevron: Bool, zoomSourceID: String?
+  ) -> some View {
     HStack(spacing: 12) {
       NativeMediaArtwork(
         session: session, reference: item.image, role: .poster, maximumWidth: 160
       )
       .frame(width: 36, height: 50)
       .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .nativeMediaZoomSource(id: zoomSourceID, in: detailZoomNamespace, cornerRadius: 7)
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 6) {
           Text(item.displayTitle)

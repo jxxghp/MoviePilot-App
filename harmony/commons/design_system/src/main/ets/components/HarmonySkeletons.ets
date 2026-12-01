@@ -427,7 +427,7 @@ export struct HarmonyEpisodeStripSkeleton {
 }
 
 /**
- * 发现页完整首屏骨架（Hero + 16:9 继续观看 238×134 + 双层 2:3 海报架 116×172 + 16:9 媒体库架 196×112）：
+ * 发现页完整首屏骨架（Hero + 统一 16:9 继续观看横卡 + 双层 2:3 海报架 116×172 + 统一 16:9 我的媒体库封面架）：
  * 彻底阻断底部静态分类模块在推荐流返回前顶到首屏并跳变 1200vp 的问题。
  */
 @Component
@@ -439,12 +439,20 @@ export struct HarmonyDiscoverSkeleton {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
+  private landscapeCardWidth(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(this.windowWidthVp);
+  }
+
+  private landscapeCardHeight(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
+  }
+
   build() {
     HarmonySkeletonHost({ loadingLabel: '正在加载发现推荐内容' }) {
       Column({ space: this.isShortLandscape() ? 16 : 22 }) {
         HarmonyHeroSkeleton({ mode: 'discover' })
 
-        // 16:9 继续观看横滑栏 (238x134)
+        // 16:9 继续观看横滑栏（统一横卡尺寸）
         Column({ space: 12 }) {
           Row() {
             HarmonySkeletonBlock({ blockWidth: 92, blockHeight: 20, cornerRadius: 7 })
@@ -457,15 +465,15 @@ export struct HarmonyDiscoverSkeleton {
             ForEach(skeletonIndices(3), (idx: number) => {
               Column({ space: 6 }) {
                 HarmonySkeletonBlock({
-                  blockWidth: 238,
-                  blockHeight: 134,
+                  blockWidth: this.landscapeCardWidth(),
+                  blockHeight: this.landscapeCardHeight(),
                   cornerRadius: 16,
                   shimmerSweep: true
                 })
                 HarmonySkeletonBlock({ blockWidth: 158, blockHeight: 14, cornerRadius: 5 })
                 HarmonySkeletonBlock({ blockWidth: 96, blockHeight: 11, cornerRadius: 5, tone: 'subtle' })
               }
-              .width(238)
+              .width(this.landscapeCardWidth())
               .alignItems(HorizontalAlign.Start)
             }, (idx: number) => `disc_cont_${idx}`)
           }
@@ -479,7 +487,7 @@ export struct HarmonyDiscoverSkeleton {
         HarmonyPosterShelfSkeleton({ cardWidth: 116, cardHeight: 172, itemCount: 5 })
         HarmonyPosterShelfSkeleton({ cardWidth: 116, cardHeight: 172, itemCount: 5 })
 
-        // 16:9 我的媒体库封面架 (196x112)
+        // 16:9 我的媒体库封面架（与继续观看 / 本周趋势同宽同高）
         Column({ space: 12 }) {
           Row() {
             HarmonySkeletonBlock({ blockWidth: 108, blockHeight: 20, cornerRadius: 7 })
@@ -492,8 +500,8 @@ export struct HarmonyDiscoverSkeleton {
           Row({ space: 12 }) {
             ForEach(skeletonIndices(3), (idx: number) => {
               HarmonySkeletonBlock({
-                blockWidth: 196,
-                blockHeight: 112,
+                blockWidth: this.landscapeCardWidth(),
+                blockHeight: this.landscapeCardHeight(),
                 cornerRadius: 16,
                 shimmerSweep: true
               })
