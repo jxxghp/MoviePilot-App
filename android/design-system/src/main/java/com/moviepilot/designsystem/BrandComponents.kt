@@ -1018,7 +1018,13 @@ fun NativePosterCard(
     val haptic = LocalHapticFeedback.current
     val isPureBlack = LocalAppearanceStore.current.pureBlackDark
     val skelPalette = remember(colors, isPureBlack) { resolveSkeletonPalette(colors, isPureBlack) }
-    val shape = remember(colors.cardRadiusDp) { RoundedCornerShape((colors.cardRadiusDp - 4).coerceIn(12, 20).dp) }
+    val shapeRadiusDp = (colors.cardRadiusDp - 4).coerceIn(12, 20).dp
+    val shape = remember(colors.cardRadiusDp) { RoundedCornerShape(shapeRadiusDp) }
+    val (zoomTrackModifier, captureZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = shapeRadiusDp)
+    val handleCardClick = {
+        captureZoomSource()
+        onClick()
+    }
     var imageFailed by remember(posterUrl) { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     val hasLongPress = contextMenuContent != null || onLongClick != null
@@ -1053,11 +1059,11 @@ fun NativePosterCard(
                 .then(
                     if (hasLongPress) {
                         Modifier.combinedClickable(
-                            onClick = onClick,
+                            onClick = handleCardClick,
                             onLongClick = openContextMenu,
                         )
                     } else {
-                        Modifier.clickable(onClick = onClick)
+                        Modifier.clickable(onClick = handleCardClick)
                     },
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1066,6 +1072,7 @@ fun NativePosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
+                .then(zoomTrackModifier)
                 .clip(shape)
                 .background(
                     if (posterRequest != null && !imageFailed) {

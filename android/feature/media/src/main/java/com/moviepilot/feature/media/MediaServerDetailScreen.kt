@@ -80,6 +80,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import com.moviepilot.designsystem.MediaDetailHeroMotion
+import com.moviepilot.designsystem.rememberMediaZoomSourceTracker
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -842,20 +846,35 @@ fun MediaServerDetailScreen(
                     }
                     var artIdx by remember(artCandidates) { mutableIntStateOf(0) }
                     val resolvedArt = artCandidates.getOrNull(artIdx)
-                    if (!resolvedArt.isNullOrBlank()) {
-                        AsyncImage(
-                            model = resolvedArt,
-                            contentDescription = d?.title ?: fallbackTitle,
-                            contentScale = ContentScale.Crop,
-                            onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.42f), Color(0xFF231C35)))),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer {
+                                val heroScale = MediaDetailHeroMotion.scrollUpScale(
+                                    scrollUpPx = scrollUpPxProvider(),
+                                    heroHeightPx = heroHeightPx,
+                                )
+                                scaleX = heroScale
+                                scaleY = heroScale
+                                transformOrigin = TransformOrigin(0.5f, 0.38f)
+                            },
+                    ) {
+                        if (!resolvedArt.isNullOrBlank()) {
+                            AsyncImage(
+                                model = resolvedArt,
+                                contentDescription = d?.title ?: fallbackTitle,
+                                contentScale = ContentScale.Crop,
+                                onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.42f), Color(0xFF231C35)))),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -1729,10 +1748,12 @@ fun MediaServerDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         items(similarItems, key = { "sim_${it.resolvedId}_${it.title}" }) { sim ->
+                                            val (simZoomTrackModifier, captureSimZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 13.dp)
                                             Column(
                                                 modifier = Modifier
                                                     .width(118.dp)
                                                     .clickable {
+                                                        captureSimZoomSource()
                                                         if (!sim.serverItemId.isNullOrBlank() && !sim.serverName.isNullOrBlank()) {
                                                             onOpenServerDetail(sim.serverItemId!!, sim.serverName!!, sim.title, sim.posterPath)
                                                         } else {
@@ -1745,6 +1766,7 @@ fun MediaServerDetailScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .aspectRatio(2f / 3f)
+                                                        .then(simZoomTrackModifier)
                                                         .clip(RoundedCornerShape(13.dp))
                                                         .background(colors.surfaceContainerHigh)
                                                         .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp)),

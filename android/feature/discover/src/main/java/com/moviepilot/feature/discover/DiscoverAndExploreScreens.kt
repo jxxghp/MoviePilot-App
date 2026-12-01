@@ -92,6 +92,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import com.moviepilot.designsystem.MediaDetailHeroMotion
+import com.moviepilot.designsystem.rememberMediaZoomSourceTracker
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -646,24 +650,39 @@ fun DiscoverScreen(
                             )
                         },
                 ) {
-                    Crossfade(
-                        targetState = currentHero.backdropPath ?: currentHero.posterPath,
-                        animationSpec = tween(durationMillis = 320),
-                        label = "discoverHeroBackdrop",
-                    ) { backdropUrl ->
-                        if (!backdropUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = backdropUrl,
-                                contentDescription = currentHero.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Brush.verticalGradient(listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34)))),
-                            )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer {
+                                val heroScale = MediaDetailHeroMotion.scrollUpScale(
+                                    scrollUpPx = scrollUpPxProvider(),
+                                    heroHeightPx = heroHeightPx,
+                                )
+                                scaleX = heroScale
+                                scaleY = heroScale
+                                transformOrigin = TransformOrigin(0.5f, 0.38f)
+                            },
+                    ) {
+                        Crossfade(
+                            targetState = currentHero.backdropPath ?: currentHero.posterPath,
+                            animationSpec = tween(durationMillis = 320),
+                            label = "discoverHeroBackdrop",
+                        ) { backdropUrl ->
+                            if (!backdropUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = backdropUrl,
+                                    contentDescription = currentHero.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.verticalGradient(listOf(Color(0xFF4B3D6B), Color(0xFF2F2342), Color(0xFF241D34)))),
+                                )
+                            }
                         }
                     }
                     // 底部多段平滑融底：首屏顶部保持 100% 清透无遮挡
@@ -724,10 +743,15 @@ fun DiscoverScreen(
                                 HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
                                     val item = heroItems[idx]
                                     val logoUrl = item.logoPath ?: heroLogos[item.resolvedId]
+                                    val (heroZoomTrackModifier, captureHeroZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 0.dp)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clickable { onOpenMedia(item) },
+                                            .then(heroZoomTrackModifier)
+                                            .clickable {
+                                                captureHeroZoomSource()
+                                                onOpenMedia(item)
+                                            },
                                     ) {
                                         Column(
                                             modifier = Modifier
@@ -863,10 +887,12 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             items(continueItems, key = { "cw_${it.server}_${it.id}_${it.title}" }, contentType = { "continue_card" }) { cw ->
+                                                val (cwZoomTrackModifier, captureCwZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 16.dp)
                                                 Column(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
                                                         .clickable {
+                                                            captureCwZoomSource()
                                                             scope.launch {
                                                                 val targetId = cw.id.takeIf { it.isNotBlank() }
                                                                 val (manifest, siblingBundle) = if (targetId != null) {
@@ -957,6 +983,7 @@ fun DiscoverScreen(
                                                                         ),
                                                                     )
                                                                 } else {
+                                                                    captureCwZoomSource()
                                                                     onOpenMedia(
                                                                         MediaCardItem(
                                                                             title = cw.title,
@@ -977,6 +1004,7 @@ fun DiscoverScreen(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .aspectRatio(16f / 9f)
+                                                            .then(cwZoomTrackModifier)
                                                             .clip(RoundedCornerShape(16.dp))
                                                             .background(Brush.linearGradient(listOf(Color(0xFF473766), Color(0xFF282038))))
                                                             .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp)),
@@ -1122,16 +1150,21 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             items(trending, key = { "tr_${it.resolvedId}" }) { item ->
+                                                val (trZoomTrackModifier, captureTrZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 16.dp)
                                                 Column(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
-                                                        .clickable { onOpenMedia(item) },
+                                                        .clickable {
+                                                            captureTrZoomSource()
+                                                            onOpenMedia(item)
+                                                        },
                                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .aspectRatio(16f / 9f)
+                                                            .then(trZoomTrackModifier)
                                                             .clip(RoundedCornerShape(16.dp))
                                                             .background(colors.surfaceContainerHigh)
                                                             .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),

@@ -27,6 +27,8 @@ import {
   HarmonyThemeColors,
   HarmonyEntityLogo,
   HarmonyMultiRatingsRow,
+  HarmonyHeroMotion,
+  HarmonyMediaZoomStore,
   HarmonySkeletonHost,
   HarmonyEpisodeStripSkeleton,
   HarmonyMediaDetailBodySkeleton,
@@ -1284,6 +1286,7 @@ export struct HarmonyMediaServerDetailPage {
                       .margin(6)
                   }
                 }
+                .id(`mp_zoom_sim_${sim.id}_${sim.mediaId}`)
                 .shadow({ radius: 10, color: this.isDark ? '#34000000' : '#14000000', offsetY: 4 })
 
                 Text(sim.title)
@@ -1305,7 +1308,10 @@ export struct HarmonyMediaServerDetailPage {
               .width(118)
               .alignItems(HorizontalAlign.Start)
               .hoverEffect(HoverEffect.Highlight)
-              .onClick(() => this.onOpenMedia(sim))
+              .onClick(() => {
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_sim_${sim.id}_${sim.mediaId}`, 13);
+                this.onOpenMedia(sim);
+              })
             }, (sim: MpMediaItem) => `sim_${sim.id}_${sim.mediaId}`)
           }
           .alignItems(VerticalAlign.Top)
@@ -1480,19 +1486,29 @@ export struct HarmonyMediaServerDetailPage {
         Column({ space: this.isShortLandscape() ? 14 : 20 }) {
           // 1. 顶部响应式 Hero 背景
           Stack({ alignContent: Alignment.BottomStart }) {
-            if ((this.detail && (this.detail.backdropUrl || this.detail.posterUrl)) || this.item.backdropUrl || this.item.posterUrl) {
-              MpRemoteImage({
-                src: (this.detail ? (this.detail.backdropUrl || this.detail.posterUrl) : '') || this.item.backdropUrl || this.item.posterUrl,
-                imgWidth: '100%',
-                imgHeight: this.heroHeightVp(),
-                placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
-              })
-            } else {
-              Column()
-                .width('100%')
-                .height(this.heroHeightVp())
-                .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+            Stack() {
+              if ((this.detail && (this.detail.backdropUrl || this.detail.posterUrl)) || this.item.backdropUrl || this.item.posterUrl) {
+                MpRemoteImage({
+                  src: (this.detail ? (this.detail.backdropUrl || this.detail.posterUrl) : '') || this.item.backdropUrl || this.item.posterUrl,
+                  imgWidth: '100%',
+                  imgHeight: this.heroHeightVp(),
+                  placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
+                })
+              } else {
+                Column()
+                  .width('100%')
+                  .height(this.heroHeightVp())
+                  .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+              }
             }
+            .width('100%')
+            .height(this.heroHeightVp())
+            .scale({
+              x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+              y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+              centerX: '50%',
+              centerY: '38%'
+            })
 
             Column()
               .width('100%')
@@ -1587,6 +1603,7 @@ export struct HarmonyMediaServerDetailPage {
             .alignItems(HorizontalAlign.Start)
             .padding(this.isShortLandscape() ? 14 : 20)
           }
+          .clip(true)
 
           // 2. 主播放与订阅/搜索动作条
           Column({ space: 10 }) {
@@ -1874,6 +1891,7 @@ export struct HarmonyMediaServerDetailPage {
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         this.scrollOffsetY = off ? off.yOffset : 0;
+        HarmonyMediaZoomStore.setDetailAtTop(this.scrollOffsetY <= 1);
       })
       .width('100%')
       .height('100%')

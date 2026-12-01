@@ -10,6 +10,8 @@ import {
   HarmonyMainTab,
   HarmonySkeletonHost,
   HarmonySkeletonBlock,
+  HarmonyMediaZoomOverlay,
+  HarmonyMediaZoomStore,
   PlaybackPreferencesStore,
   mpPrimaryText,
   clearEntityLogoCache
@@ -105,6 +107,8 @@ struct Index {
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
   @State private routeStack: string[] = [];
+  @State private routeZoomKeys: string[] = [];
+  private mediaZoomSeq: number = 0;
   @State private exploreSource: string = 'tmdb_movies';
   @State private activeLibraryId: string = '';
   @State private activeLibraryServer: string = '';
@@ -438,12 +442,36 @@ struct Index {
     return idx >= 0 ? idx : 0;
   }
 
+  private currentZoomKey(): string {
+    if (this.routeZoomKeys.length === this.routeStack.length && this.routeZoomKeys.length > 0) {
+      return this.routeZoomKeys[this.routeZoomKeys.length - 1];
+    }
+    return '';
+  }
+
   private pushRoute(route: string): void {
+    const key = `zoom_${++this.mediaZoomSeq}`;
+    if (route === 'detail' || route === 'mediaserver_detail') {
+      HarmonyMediaZoomStore.bindPendingToRoute(key);
+    }
+    const baseKeys = this.routeZoomKeys.length === this.routeStack.length
+      ? this.routeZoomKeys
+      : this.routeStack.map(() => '');
+    this.routeZoomKeys = [...baseKeys, key];
     this.routeStack = [...this.routeStack, route];
   }
 
   private popRoute(): void {
     if (this.routeStack.length > 0) {
+      if (this.routeZoomKeys.length === this.routeStack.length) {
+        const poppedKey = this.routeZoomKeys[this.routeZoomKeys.length - 1];
+        if (poppedKey.length > 0) {
+          HarmonyMediaZoomStore.releaseRoute(poppedKey);
+        }
+        this.routeZoomKeys = this.routeZoomKeys.slice(0, this.routeZoomKeys.length - 1);
+      } else {
+        this.routeZoomKeys = [];
+      }
       this.routeStack = this.routeStack.slice(0, this.routeStack.length - 1);
     }
   }
@@ -451,6 +479,8 @@ struct Index {
   private switchTab(tab: HarmonyMainTab): void {
     this.selectedTab = tab;
     this.routeStack = [];
+    this.routeZoomKeys = [];
+    HarmonyMediaZoomStore.clear();
     const idx = MAIN_TAB_ORDER.indexOf(tab);
     if (idx >= 0) {
       this.tabsController.changeIndex(idx);
@@ -717,6 +747,12 @@ struct Index {
         AppStorage.setOrCreate('mp_file_navigate_up_req', curNav + 1);
         return true;
       }
+      if (
+        (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
+        && HarmonyMediaZoomStore.triggerActiveDismiss()
+      ) {
+        return true;
+      }
       if (this.routeStack.length > 0) {
         this.popRoute();
         return true;
@@ -847,41 +883,61 @@ struct Index {
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
       } else if (this.currentRoute() === 'mediaserver_detail' && this.selectedMedia) {
-        HarmonyMediaServerDetailPage({
-          item: this.selectedMedia,
-          onBack: () => this.popRoute(),
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req),
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onOpenPerson: (person: MpCastMember) => {
-            this.selectedPerson = person;
-            this.pushRoute('person');
-          },
-          onSearchResource: (kw: string) => {
-            this.resourceSearchKeyword = kw;
-            this.pushRoute('resources');
-          }
-        })
+        HarmonyMediaZoomOverlay({
+          routeKey: this.currentZoomKey(),
+          containerBgColor: HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack),
+          onDismiss: () => this.popRoute()
+        }) {
+          HarmonyMediaServerDetailPage({
+            item: this.selectedMedia!,
+            onBack: () => {
+              if (!HarmonyMediaZoomStore.triggerActiveDismiss()) {
+                this.popRoute();
+              }
+            },
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req),
+            onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+            onOpenPerson: (person: MpCastMember) => {
+              this.selectedPerson = person;
+              this.pushRoute('person');
+            },
+            onSearchResource: (kw: string) => {
+              this.resourceSearchKeyword = kw;
+              this.pushRoute('resources');
+            }
+          })
+        }
       } else if (this.currentRoute() === 'detail' && this.selectedMedia) {
-        HarmonyMediaDetailPage({
-          item: this.selectedMedia,
-          onBack: () => this.popRoute(),
-          onSearchResource: (kw: string) => {
-            this.resourceSearchKeyword = kw;
-            this.pushRoute('resources');
-          },
-          onOpenPerson: (person: MpCastMember) => {
-            this.selectedPerson = person;
-            this.pushRoute('person');
-          },
-          onOpenSeasonDetail: (series: MpMediaItem, season: MpSeasonInfo, seriesItemId: string, srv: string) => {
-            this.selectedSeasonSeries = series;
-            this.selectedSeasonInfo = season;
-            this.selectedSeasonSeriesItemId = seriesItemId;
-            this.selectedSeasonServer = srv;
-            this.pushRoute('season_detail');
-          },
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
-        })
+        HarmonyMediaZoomOverlay({
+          routeKey: this.currentZoomKey(),
+          containerBgColor: HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack),
+          onDismiss: () => this.popRoute()
+        }) {
+          HarmonyMediaDetailPage({
+            item: this.selectedMedia!,
+            onBack: () => {
+              if (!HarmonyMediaZoomStore.triggerActiveDismiss()) {
+                this.popRoute();
+              }
+            },
+            onSearchResource: (kw: string) => {
+              this.resourceSearchKeyword = kw;
+              this.pushRoute('resources');
+            },
+            onOpenPerson: (person: MpCastMember) => {
+              this.selectedPerson = person;
+              this.pushRoute('person');
+            },
+            onOpenSeasonDetail: (series: MpMediaItem, season: MpSeasonInfo, seriesItemId: string, srv: string) => {
+              this.selectedSeasonSeries = series;
+              this.selectedSeasonInfo = season;
+              this.selectedSeasonSeriesItemId = seriesItemId;
+              this.selectedSeasonServer = srv;
+              this.pushRoute('season_detail');
+            },
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+          })
+        }
       } else if (this.currentRoute() === 'season_detail' && this.selectedSeasonSeries) {
         HarmonyMediaSeasonDetailPage({
           seriesItem: this.selectedSeasonSeries,
@@ -976,7 +1032,11 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack))
+    .backgroundColor(
+      (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
+        ? Color.Transparent
+        : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+    )
   }
 
   build() {

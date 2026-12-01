@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,9 +82,12 @@ import com.moviepilot.designsystem.FloatingNavigationRail
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalHazeState
+import com.moviepilot.designsystem.LocalMediaZoomController
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.LocalSnackbarHostState
 import com.moviepilot.designsystem.MainTab
+import com.moviepilot.designsystem.MediaZoomDismissContainer
+import com.moviepilot.designsystem.MediaZoomTransitionController
 import com.moviepilot.designsystem.MoviePilotBottomNavigationBar
 import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
@@ -347,7 +352,9 @@ fun MoviePilotRootShell(
         )
     }
 
-    val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas() || rememberIsTelevision()
+    val isTelevision = rememberIsTelevision()
+    val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas() || isTelevision
+    val mediaZoomController = remember { MediaZoomTransitionController() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var bgAudioRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var bgAudioPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
@@ -421,6 +428,7 @@ fun MoviePilotRootShell(
     fun clearTabStack(tab: MainTab) {
         tabStacks[tab].orEmpty().forEach { entry ->
             saveableStateHolder.removeState(entry.stateKey)
+            mediaZoomController.releaseRoute(entry.stateKey)
         }
         tabStacks[tab] = emptyList()
     }
@@ -430,6 +438,7 @@ fun MoviePilotRootShell(
             clearTabStack(tab)
             saveableStateHolder.removeState("tab_root_${tab.id}")
         }
+        mediaZoomController.clear()
         visitedTabs.clear()
         visitedTabs.add(MainTab.Discover)
         selectedTabId = MainTab.Discover.id
@@ -467,6 +476,9 @@ fun MoviePilotRootShell(
             stateKey = "sub_${targetTab.id}_${nextEntrySeq++}",
             route = route,
         )
+        if (!isTelevision && (route is AppRoute.MediaDetail || route is AppRoute.MediaServerDetail)) {
+            mediaZoomController.bindPendingToRoute(entry.stateKey)
+        }
         tabStacks[targetTab] = currentList + entry
     }
 
@@ -1406,6 +1418,7 @@ fun MoviePilotRootShell(
     CompositionLocalProvider(
         LocalSnackbarHostState provides snackbarHostState,
         LocalBottomOverlayInset provides bottomOverlayInset,
+        LocalMediaZoomController provides mediaZoomController,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -1592,9 +1605,16 @@ fun MoviePilotRootShell(
                                         AnimatedContent(
                                             targetState = Pair(currentRoute, currentStateKey),
                                             transitionSpec = {
+                                                val targetZoomed = !isTelevision &&
+                                                    (targetState.first is AppRoute.MediaDetail || targetState.first is AppRoute.MediaServerDetail) &&
+                                                    mediaZoomController.sourceForRoute(targetState.second) != null
+                                                val initialZoomed = !isTelevision &&
+                                                    (initialState.first is AppRoute.MediaDetail || initialState.first is AppRoute.MediaServerDetail) &&
+                                                    mediaZoomController.sourceForRoute(initialState.second) != null
                                                 val enteringSub = targetState.first != AppRoute.TabRoot && initialState.first == AppRoute.TabRoot
                                                 val returningRoot = targetState.first == AppRoute.TabRoot && initialState.first != AppRoute.TabRoot
                                                 when {
+                                                    targetZoomed || initialZoomed -> EnterTransition.None togetherWith ExitTransition.None
                                                     enteringSub -> (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(180)))
                                                         .togetherWith(fadeOut(tween(120)))
                                                     returningRoot -> fadeIn(tween(140))
@@ -1607,6 +1627,18 @@ fun MoviePilotRootShell(
                                             if (route == AppRoute.TabRoot) {
                                                 Spacer(Modifier.fillMaxSize())
                                             } else {
+                                                val zoomSource = if (!isTelevision &&
+                                                    (route is AppRoute.MediaDetail || route is AppRoute.MediaServerDetail)
+                                                ) {
+                                                    mediaZoomController.sourceForRoute(stateKey)
+                                                } else {
+                                                    null
+                                                }
+                                                MediaZoomDismissContainer(
+                                                    sourceBounds = zoomSource,
+                                                    enabled = zoomSource != null,
+                                                    onDismiss = ::popRoute,
+                                                ) { requestRouteBack ->
                                                     CinematicAmbientGradient()
                                                     saveableStateHolder.SaveableStateProvider(stateKey) {
                                                         Box(
@@ -1673,7 +1705,7 @@ fun MoviePilotRootShell(
                                                                     is AppRoute.MediaDetail -> MediaDetailScreen(
                                                                         item = route.item,
                                                                         repository = repository,
-                                                                        onBack = ::popRoute,
+                                                                        onBack = requestRouteBack,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
                                                                         onPlayMedia = ::startPlayback,
                                                                         onOpenPerson = { p -> pushRoute(AppRoute.PersonDetail(p)) },
@@ -1701,7 +1733,7 @@ fun MoviePilotRootShell(
                                                                         fallbackTitle = route.fallbackTitle,
                                                                         fallbackPoster = route.fallbackPoster,
                                                                         repository = repository,
-                                                                        onBack = ::popRoute,
+                                                                        onBack = requestRouteBack,
                                                                         onPlayMedia = ::startPlayback,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
                                                                         onOpenMedia = ::openMediaSmart,
@@ -1850,6 +1882,7 @@ fun MoviePilotRootShell(
                                                                         }
                                                         }
                                                     }
+                                                }
                                             }
                                         }
                                     }

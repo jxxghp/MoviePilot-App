@@ -75,6 +75,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import com.moviepilot.designsystem.MediaDetailHeroMotion
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -443,20 +446,35 @@ fun MediaDetailScreen(
                     }
                     var artIdx by remember(artCandidates) { mutableStateOf(0) }
                     val resolvedHeroArt = artCandidates.getOrNull(artIdx)
-                    if (!resolvedHeroArt.isNullOrBlank()) {
-                        AsyncImage(
-                            model = resolvedHeroArt,
-                            contentDescription = detail.title,
-                            contentScale = ContentScale.Crop,
-                            onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.45f), Color(0xFF231C35)))),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer {
+                                val heroScale = MediaDetailHeroMotion.scrollUpScale(
+                                    scrollUpPx = scrollUpPxProvider(),
+                                    heroHeightPx = heroHeightPx,
+                                )
+                                scaleX = heroScale
+                                scaleY = heroScale
+                                transformOrigin = TransformOrigin(0.5f, 0.38f)
+                            },
+                    ) {
+                        if (!resolvedHeroArt.isNullOrBlank()) {
+                            AsyncImage(
+                                model = resolvedHeroArt,
+                                contentDescription = detail.title,
+                                contentScale = ContentScale.Crop,
+                                onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.45f), Color(0xFF231C35)))),
+                            )
+                        }
                     }
                     // 仅底部平滑融底托起 Logo 与信息区，提前中下段承托曲线防海报画面与白字打架，顶部首屏保持 100% 清透无遮挡
                     Box(

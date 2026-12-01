@@ -33,6 +33,8 @@ import {
   HarmonyEntityLogo,
   HarmonyEntityLogoPill,
   HarmonyMultiRatingsRow,
+  HarmonyHeroMotion,
+  HarmonyMediaZoomStore,
   HarmonySkeletonHost,
   HarmonySkeletonBlock,
   HarmonyDiscoverSkeleton,
@@ -162,6 +164,7 @@ struct PosterCard {
   @Prop showPlayBadge: boolean = false;
   @Prop showWatchState: boolean = false;
   onTap: () => void = () => {};
+  private readonly zoomAnchorId: string = HarmonyMediaZoomStore.nextAnchorId('poster');
 
   /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
   private unplayedEpisodeCount(): number | undefined {
@@ -177,7 +180,10 @@ struct PosterCard {
   private posterContextMenuBuilder() {
     Menu() {
       MenuItem({ content: '查看影视详情' })
-        .onClick(() => { this.onTap(); })
+        .onClick(() => {
+          HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
+          this.onTap();
+        })
       if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
         MenuItem({ content: '快捷添加订阅' })
           .onClick(async () => {
@@ -270,6 +276,7 @@ struct PosterCard {
             .margin(6)
         }
       }
+      .id(this.zoomAnchorId)
       .shadow({ radius: 10, color: this.isDark ? '#30000000' : '#14000000', offsetY: 4 })
 
       Text(this.item.title)
@@ -291,7 +298,10 @@ struct PosterCard {
     }
     .alignItems(HorizontalAlign.Start)
     .hoverEffect(HoverEffect.Highlight)
-    .onClick(() => this.onTap())
+    .onClick(() => {
+      HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
+      this.onTap();
+    })
     .bindContextMenu(this.posterContextMenuBuilder(), ResponseType.LongPress)
   }
 }
@@ -771,6 +781,7 @@ export struct HarmonyDiscoverPage {
                       .margin(8)
                   }
                 }
+                .id(`mp_zoom_tr_${it.id}`)
                 Text(it.title)
                   .fontSize(14)
                   .fontWeight(FontWeight.Bold)
@@ -784,7 +795,10 @@ export struct HarmonyDiscoverPage {
                   .width(this.landscapeCardWidth())
               }
               .alignItems(HorizontalAlign.Start)
-              .onClick(() => this.onOpenMedia(it))
+              .onClick(() => {
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_tr_${it.id}`, 16);
+                this.onOpenMedia(it);
+              })
             }, (it: MpMediaItem) => `tr_${it.id}`)
           }
           .padding({ left: 16, right: 16 })
@@ -1076,6 +1090,7 @@ export struct HarmonyDiscoverPage {
                   .alignItems(HorizontalAlign.Start)
                   .padding({ left: 10, right: 10, bottom: 10 })
                 }
+                .id(`mp_zoom_cw_${entry.id}`)
                 .shadow({ radius: 10, color: '#30000000', offsetY: 4 })
 
                 Text(entry.title)
@@ -1093,7 +1108,10 @@ export struct HarmonyDiscoverPage {
                 }
               }
               .alignItems(HorizontalAlign.Start)
-              .onClick(() => this.playContinueItem(entry))
+              .onClick(() => {
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${entry.id}`, 16);
+                this.playContinueItem(entry);
+              })
             }, (entry: MpMediaItem) => entry.id)
           }
           .padding({ left: 16, right: 16 })
@@ -1173,19 +1191,29 @@ export struct HarmonyDiscoverPage {
               Swiper() {
                 ForEach(this.heroItems, (hero: MpMediaItem) => {
                   Stack({ alignContent: Alignment.Bottom }) {
-                    if (hero.backdropUrl.length > 0) {
-                      MpRemoteImage({
-                        src: hero.backdropUrl,
-                        imgWidth: '100%',
-                        imgHeight: this.heroHeightVp(),
-                        placeholderColor: HarmonyThemeColors.card(this.isDark)
-                      })
-                    } else {
-                      Column()
-                        .width('100%')
-                        .height(this.heroHeightVp())
-                        .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                    Stack() {
+                      if (hero.backdropUrl.length > 0) {
+                        MpRemoteImage({
+                          src: hero.backdropUrl,
+                          imgWidth: '100%',
+                          imgHeight: this.heroHeightVp(),
+                          placeholderColor: HarmonyThemeColors.card(this.isDark)
+                        })
+                      } else {
+                        Column()
+                          .width('100%')
+                          .height(this.heroHeightVp())
+                          .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                      }
                     }
+                    .width('100%')
+                    .height(this.heroHeightVp())
+                    .scale({
+                      x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+                      y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+                      centerX: '50%',
+                      centerY: '38%'
+                    })
 
                     Column()
                       .width('100%')
@@ -1265,7 +1293,12 @@ export struct HarmonyDiscoverPage {
                     })
                     .alignItems(HorizontalAlign.Center)
                   }
-                  .onClick(() => this.onOpenMedia(hero))
+                  .id(`mp_zoom_hero_${hero.id}`)
+                  .clip(true)
+                  .onClick(() => {
+                    HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_hero_${hero.id}`, 0);
+                    this.onOpenMedia(hero);
+                  })
                 }, (hero: MpMediaItem) => hero.id)
               }
               .height(this.heroHeightVp())
@@ -1332,11 +1365,11 @@ export struct HarmonyDiscoverPage {
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         const rawY = off ? off.yOffset : 0;
-        const clamped = Math.min(160, Math.max(0, rawY));
+        const clamped = Math.min(480, Math.max(0, rawY));
         if (
           Math.abs(clamped - this.scrollOffsetY) >= 2
           || (clamped === 0 && this.scrollOffsetY !== 0)
-          || (clamped === 160 && this.scrollOffsetY !== 160)
+          || (clamped === 480 && this.scrollOffsetY !== 480)
         ) {
           this.scrollOffsetY = clamped;
         }

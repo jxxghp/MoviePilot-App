@@ -20,6 +20,8 @@ import {
   HarmonyThemeColors,
   HarmonyEntityLogo,
   HarmonyMultiRatingsRow,
+  HarmonyHeroMotion,
+  HarmonyMediaZoomStore,
   HarmonySkeletonHost,
   HarmonySkeletonBlock,
   HarmonyEpisodeStripSkeleton,
@@ -845,19 +847,29 @@ export struct HarmonyMediaDetailPage {
         Column({ space: this.isShortLandscape() ? 14 : 18 }) {
           // 全幅主视觉
           Stack({ alignContent: Alignment.BottomStart }) {
-            if (this.activeMedia().backdropUrl || this.activeMedia().posterUrl) {
-              MpRemoteImage({
-                src: this.activeMedia().backdropUrl || this.activeMedia().posterUrl,
-                imgWidth: '100%',
-                imgHeight: this.heroHeightVp(),
-                placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
-              })
-            } else {
-              Column()
-                .width('100%')
-                .height(this.heroHeightVp())
-                .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+            Stack() {
+              if (this.activeMedia().backdropUrl || this.activeMedia().posterUrl) {
+                MpRemoteImage({
+                  src: this.activeMedia().backdropUrl || this.activeMedia().posterUrl,
+                  imgWidth: '100%',
+                  imgHeight: this.heroHeightVp(),
+                  placeholderColor: HarmonyThemeColors.card(this.isDark, this.paletteId)
+                })
+              } else {
+                Column()
+                  .width('100%')
+                  .height(this.heroHeightVp())
+                  .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+              }
             }
+            .width('100%')
+            .height(this.heroHeightVp())
+            .scale({
+              x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+              y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+              centerX: '50%',
+              centerY: '38%'
+            })
 
             Column()
               .width('100%')
@@ -948,6 +960,7 @@ export struct HarmonyMediaDetailPage {
             .alignItems(HorizontalAlign.Start)
             .padding(this.isShortLandscape() ? 14 : 20)
           }
+          .clip(true)
 
           // 操作按钮（带清晰语义图标与静态 $r 符号重绘保障）
           Column({ space: 10 }) {
@@ -1171,6 +1184,7 @@ export struct HarmonyMediaDetailPage {
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         this.scrollOffsetY = off ? off.yOffset : 0;
+        HarmonyMediaZoomStore.setDetailAtTop(this.scrollOffsetY <= 1);
       })
       .width('100%')
       .height('100%')
