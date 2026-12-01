@@ -3926,7 +3926,7 @@ export struct HarmonySettingsHubPage {
 
   /** 下载中才轮询，离开页面或下载结束后自动停止。 */
   private syncServerUpdatePolling(): void {
-    const snapshot = this.serverUpdateStatus;
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
     const downloading = snapshot !== null && (snapshot.state === 'downloading' ||
       snapshot.updates.some((item: MpSystemUpdateItem) => item.state === 'downloading'));
     if (!downloading) {
@@ -4004,7 +4004,7 @@ export struct HarmonySettingsHubPage {
 
   /** 入口副标题与服务端状态保持一致，不做客户端本地判断。 */
   private serverUpdateSummaryText(): string {
-    const snapshot = this.serverUpdateStatus;
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
     if (snapshot === null) {
       return '检查服务端版本与更新';
     }
@@ -4122,7 +4122,7 @@ export struct HarmonySettingsHubPage {
 
   /** 批量下载或批量安装。 */
   private handleServerUpdateBatch(): void {
-    const snapshot = this.serverUpdateStatus;
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
     if (snapshot === null) {
       return;
     }
@@ -4218,7 +4218,7 @@ export struct HarmonySettingsHubPage {
 
   /** 主程序或站点资源任一下载中时展示底部总进度。 */
   private isServerUpdateDownloading(): boolean {
-    const snapshot = this.serverUpdateStatus;
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
     return snapshot !== null && (snapshot.state === 'downloading' ||
       snapshot.updates.some((item: MpSystemUpdateItem) => item.state === 'downloading'));
   }

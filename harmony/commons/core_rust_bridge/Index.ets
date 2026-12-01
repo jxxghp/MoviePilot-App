@@ -72,6 +72,8 @@ export {
   MpSeasonInfo,
   MpMediaDetailBundle,
   MpDashboardStats,
+  MpSystemUpdateStatus,
+  MpSystemUpdateItem,
   MpCommunityMedal,
   MpCommunityState,
   MpCalendarEpisodeItem,

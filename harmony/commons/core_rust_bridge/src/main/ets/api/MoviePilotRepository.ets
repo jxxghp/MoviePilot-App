@@ -114,6 +114,11 @@ export interface MpSystemUpdateItem {
   canInstall: boolean;
 }
 
+/** 服务器更新动作的请求体。 */
+interface MpSystemUpdateTargetPayload {
+  target: string;
+}
+
 /** 服务器后台更新聚合状态，App 只读取服务端状态，不自行判断版本。 */
 export interface MpSystemUpdateStatus {
   supportsBatchUpdate: boolean;
@@ -8165,9 +8170,10 @@ export class MoviePilotRepository {
 
   /** 请求服务端后台下载指定类型更新，返回最新状态快照。 */
   async downloadSystemUpdate(target: string = 'application'): Promise<MpSystemUpdateStatus> {
+    const payload: MpSystemUpdateTargetPayload = { target: target };
     const resp = await this.postJson(
       ['system', 'update', 'download'],
-      JSON.stringify({ target: target } as Record<string, string>)
+      JSON.stringify(payload)
     );
     const data = unwrapObject(parseJsonSafe(resp.body));
     if (resp.status < 200 || resp.status >= 300 || !data) {
@@ -8179,9 +8185,10 @@ export class MoviePilotRepository {
 
   /** 确认安装并触发服务端重启；返回服务端提示文案。 */
   async installSystemUpdate(target: string = 'application'): Promise<string> {
+    const payload: MpSystemUpdateTargetPayload = { target: target };
     const resp = await this.postJson(
       ['system', 'update', 'install'],
-      JSON.stringify({ target: target } as Record<string, string>)
+      JSON.stringify(payload)
     );
     const data = unwrapObject(parseJsonSafe(resp.body));
     const ok = resp.status >= 200 && resp.status < 300 && boolVal(data, 'success', true);

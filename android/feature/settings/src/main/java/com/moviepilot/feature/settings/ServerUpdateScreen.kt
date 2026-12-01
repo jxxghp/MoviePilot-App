@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -372,8 +373,9 @@ private fun SummaryCard(
                         fontSize = 12.sp,
                     )
                 }
-                if (!status.error.isNullOrBlank()) {
-                    Text(status.error, color = colors.danger, fontSize = 12.sp)
+                val statusError = status.error
+                if (!statusError.isNullOrBlank()) {
+                    Text(statusError, color = colors.danger, fontSize = 12.sp)
                 }
             }
             if (loadError != null) {
