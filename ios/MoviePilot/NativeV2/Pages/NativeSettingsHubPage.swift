@@ -30,9 +30,12 @@ struct NativeSettingsHubPage: View {
   @State private var showsNotificationSettings = false
   @State private var showsWidgetSettings = false
   @State private var showsPasskeySettings = false
+  @State private var showsServerUpdate = false
+  @State private var serverUpdateStatus: NativeSystemUpdateStatus?
   @State private var showsClearCacheConfirm = false
   @State private var showsLogoutConfirm = false
   @State private var cacheClearedNotice = false
+  @Environment(\.scenePhase) private var scenePhase
   @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
   @AppStorage("nativeV2.playback.aspectFill") private var playbackAspectFill = false
   @AppStorage("nativeV2.playback.defaultRate") private var playbackDefaultRate = 1.0
@@ -92,6 +95,7 @@ struct NativeSettingsHubPage: View {
             }
             adminTopStatusGrid
             coreWorkflowSection
+            serverMaintenanceSection
           } else {
             memberAccountBindingSection
             memberPlaybackSection
@@ -109,7 +113,10 @@ struct NativeSettingsHubPage: View {
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
-      .refreshable { await loadOverview(forceRefresh: true) }
+      .refreshable {
+        await loadOverview(forceRefresh: true)
+        await loadServerUpdateStatus()
+      }
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-settings-scroll")
     }
@@ -125,6 +132,13 @@ struct NativeSettingsHubPage: View {
     }
     .sheet(isPresented: $showsWidgetSettings) {
       NativeWidgetSettingsSheet(session: session)
+        .nativeAdaptiveSheetSizing()
+    }
+    .sheet(
+      isPresented: $showsServerUpdate,
+      onDismiss: { Task { await loadServerUpdateStatus() } }
+    ) {
+      NativeServerUpdateSheet(session: session)
         .nativeAdaptiveSheetSizing()
     }
     .alert(t("清理本地缓存"), isPresented: $showsClearCacheConfirm) {
@@ -149,6 +163,12 @@ struct NativeSettingsHubPage: View {
     }
     .task(id: snapshot.scope) {
       await loadOverview(forceRefresh: false)
+      await loadServerUpdateStatus(resetBeforeLoad: true)
+    }
+    .onChange(of: scenePhase) { phase in
+      if phase == .active {
+        Task { await loadServerUpdateStatus() }
+      }
     }
     .onAppear {
       Task {
@@ -374,6 +394,38 @@ struct NativeSettingsHubPage: View {
     let fill = playbackAspectFill ? t("铺满") : t("自适应")
     let rate = playbackDefaultRate == 1.0 ? "1.0x" : String(format: "%.2gx", playbackDefaultRate)
     return "\(fill) · \(rate)"
+  }
+
+  // MARK: - 2.5 分组：服务器维护（管理员专属）
+
+  /// 管理员专属「服务器维护」入口，与 Android / 鸿蒙设置主页对齐，展示服务端版本与更新状态并拉起更新面板。
+  private var serverMaintenanceSection: some View {
+    settingsGroup(t("服务器维护")) {
+      navRow(
+        title: t("服务器更新"),
+        subtitle: serverUpdateStatus?.entrySummary ?? t("检查服务端版本与更新"),
+        symbol: "arrow.clockwise.circle",
+        id: "native-settings-hub-server-update"
+      ) { showsServerUpdate = true }
+    }
+  }
+
+  /// 仅在管理员会话下静默读取服务端更新状态，切换会话时清空旧值；失败或旧服务端 404 时保留入口可点击查看原因。
+  private func loadServerUpdateStatus(resetBeforeLoad: Bool = false) async {
+    guard snapshot.user.isSuperuser else {
+      serverUpdateStatus = nil
+      return
+    }
+    if resetBeforeLoad {
+      serverUpdateStatus = nil
+    }
+    do {
+      serverUpdateStatus = try await NativeSystemUpdateAPI.status(session: session)
+    } catch is CancellationError {
+      return
+    } catch {
+      return
+    }
   }
 
   // MARK: - 3. 分组二：通知与智能

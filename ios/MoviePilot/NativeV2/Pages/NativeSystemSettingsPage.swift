@@ -581,21 +581,7 @@ struct NativeSystemSettingsPage: View {
 
   /// 服务器更新入口副标题，完全跟随服务端状态，不在客户端本地判断版本。
   private var serverUpdateSubtitle: String {
-    guard let status = serverUpdateStatus else { return "检查服务端版本与更新" }
-    switch status.state {
-    case "available":
-      return "v\(status.currentVersion) · 有可用更新"
-    case "downloading":
-      return "正在下载更新 \(status.progress ?? 0)%"
-    case "ready":
-      return "待安装 · v\(status.version ?? "--")"
-    case "installing":
-      return "正在安装更新…"
-    case "failed":
-      return "更新失败 · 点击查看"
-    default:
-      return "v\(status.currentVersion) · 已是最新"
-    }
+    serverUpdateStatus?.entrySummary ?? "检查服务端版本与更新"
   }
 
   /// 自动读取服务端后台检查结果；读取失败时保持静默，入口仍可打开查看原因。
@@ -943,7 +929,7 @@ private struct NativeSystemEnvSnapshot: Equatable {
 }
 
 /// 服务端单类更新状态（主程序或站点资源），由服务端后台检查维护。
-private struct NativeSystemUpdateItem: Decodable, Sendable {
+struct NativeSystemUpdateItem: Decodable, Sendable {
   let type: String
   let state: String
   let currentVersion: String?
@@ -984,7 +970,7 @@ private struct NativeSystemUpdateItem: Decodable, Sendable {
 }
 
 /// 服务器后台更新聚合状态，App 只读取服务端状态，不自行判断版本。
-private struct NativeSystemUpdateStatus: Decodable, Sendable {
+struct NativeSystemUpdateStatus: Decodable, Sendable {
   let supportsBatchUpdate: Bool?
   let autoUpdate: Bool?
   let autoUpdateResource: Bool?
@@ -1030,6 +1016,26 @@ private struct NativeSystemUpdateStatus: Decodable, Sendable {
   var resourcesUpdate: NativeSystemUpdateItem? {
     (updates ?? []).first { $0.type == "resources" }
   }
+
+  /// 设置入口统一展示的状态摘要，完全依据服务端返回的聚合状态生成。
+  var entrySummary: String {
+    let ver = currentVersion.isEmpty ? "--" : currentVersion
+    switch state {
+    case "available":
+      return "v\(ver) · 有可用更新"
+    case "downloading":
+      return "正在下载更新 \(progress ?? 0)%"
+    case "ready":
+      let target = (version?.isEmpty == false) ? version! : "--"
+      return "待安装 · v\(target)"
+    case "installing":
+      return "正在安装更新…"
+    case "failed":
+      return "更新失败 · 点击查看"
+    default:
+      return "v\(ver) · 已是最新"
+    }
+  }
 }
 
 /// 服务端统一响应包装，更新动作需要保留顶层 message。
@@ -1052,7 +1058,7 @@ private enum NativeSystemUpdateError: LocalizedError {
 }
 
 /// 服务器更新接口：检查、下载与安装全部由服务端执行，客户端不直接访问 GitHub。
-private enum NativeSystemUpdateAPI {
+enum NativeSystemUpdateAPI {
   static func status(session: NativeSession) async throws -> NativeSystemUpdateStatus {
     try await request(
       session: session,
@@ -1130,7 +1136,7 @@ private enum NativeSystemUpdateAPI {
 
 /// 服务器更新半屏面板：主程序（后端 + 前端）与站点资源两张卡，操作全部转交服务端。
 @MainActor
-private struct NativeServerUpdateSheet: View {
+struct NativeServerUpdateSheet: View {
   let session: NativeSession
 
   @Environment(\.dismiss) private var dismiss
