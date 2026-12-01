@@ -4,7 +4,7 @@
     "type": "entry",
     "description": "MoviePilot HarmonyOS NEXT 主入口 HAP",
     "mainElement": "EntryAbility",
-    "deviceTypes": ["phone", "tablet", "2in1"],
+    "deviceTypes": ["phone"],
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",

@@ -11,6 +11,11 @@ on:
         required: true
         default: v2.0.18
         type: string
+      source_ref:
+        description: '可选：直接构建 v2 或指定 40 位提交；填写后不依赖或修改 GitHub Release'
+        required: false
+        default: ''
+        type: string
       action:
         description: 'check 只鉴权；build 只签名构建；upload 同步草稿；submit 提交审核'
         required: true
@@ -40,6 +45,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       REQUESTED_TAG: ${{ inputs.release_tag }}
       REQUESTED_ACTION: ${{ inputs.action }}
+      REQUESTED_SOURCE: ${{ inputs.source_ref }}
       RELEASE_SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
       AUTO_SUBMIT: ${{ vars.HUAWEI_AUTO_SUBMIT }}
       EVENT_NAME: ${{ github.event_name }}
@@ -49,7 +55,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .appgallery-ci
           persist-credentials: false
-      - name: Validate published Release and exact source revision
+      - name: Resolve exact source or published Release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,6 +65,16 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           TAG="$REQUESTED_TAG"
           MODE="$REQUESTED_ACTION"
+          if [[ "$EVENT_NAME" == workflow_dispatch && -n "$REQUESTED_SOURCE" ]]; then
+            [[ "$REQUESTED_SOURCE" == v2 || "$REQUESTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            case "$MODE" in check|build|upload|submit) ;; *) exit 1 ;; esac
+            SHA="$(gh api "repos/$GH_REPO/commits/$REQUESTED_SOURCE" --jq .sha)"
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+            echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+            echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+            echo "source_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$EVENT_NAME" == workflow_run ]]; then
             [[ "$RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
             VERSION="$(gh api "repos/$GH_REPO/contents/VERSION?ref=$RELEASE_SOURCE_SHA" --jq .content | base64 --decode | tr -d '[:space:]')"
@@ -78,6 +94,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "source_build=false" >> "$GITHUB_OUTPUT"
       - name: Test publishing protocol and validate service account
         env:
           HUAWEI_APP_ID: ${{ secrets.HUAWEI_APP_ID }}
@@ -91,20 +108,23 @@ jobs:
           ref: ${{ steps.release.outputs.sha }}
           path: source
           persist-credentials: false
-      - name: Download same-source Harmony Release asset
+      - name: Read exact-source Harmony version
         if: steps.release.outputs.mode != 'check'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
           VERSION_FILE=source/VERSION_HARMONY
           if [[ ! -f "$VERSION_FILE" ]]; then VERSION_FILE=source/VERSION; fi
           VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           mkdir -p original artifacts
-          gh release download "$RELEASE_TAG" --pattern "MoviePilot-$VERSION-harmony-unsigned.hap" --pattern SHA256SUMS --dir original
           echo "HARMONY_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Download same-source Harmony Release asset
+        if: steps.release.outputs.mode != 'check' && steps.release.outputs.source_build != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: gh release download "$RELEASE_TAG" --pattern "MoviePilot-$HARMONY_VERSION-harmony-unsigned.hap" --pattern SHA256SUMS --dir original
       - uses: actions/setup-java@v5
         if: steps.release.outputs.mode != 'check'
         with:
@@ -115,6 +135,27 @@ jobs:
         with:
           version: '26.0.0.821'
           cache: 'true'
+      - name: Install native previewer runtime
+        if: steps.release.outputs.mode != 'check'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+      - name: Cache exact-source Rust HarmonyOS build
+        if: steps.release.outputs.mode != 'check' && steps.release.outputs.source_build == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source/shared/core-rust
+          shared-key: rust-harmony
+          cache-on-failure: true
+      - name: Build and verify fresh exact-source Harmony HAP
+        if: steps.release.outputs.mode != 'check' && steps.release.outputs.source_build == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/source/shared/core-rust/target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-unknown-linux-ohos
+          bash source/tools/harmony/build-harmony.sh original
+          cd original
+          sha256sum "MoviePilot-$HARMONY_VERSION-harmony-unsigned.hap" > SHA256SUMS
       - name: Build and verify signed AppGallery APP
         if: steps.release.outputs.mode != 'check'
         env:
@@ -124,7 +165,6 @@ jobs:
           HARMONY_RELEASE_CERTIFICATE_BASE64: ${{ secrets.HARMONY_RELEASE_CERTIFICATE_BASE64 }}
           HARMONY_RELEASE_PROFILE_BASE64: ${{ secrets.HARMONY_RELEASE_PROFILE_BASE64 }}
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
           python3 .appgallery-ci/tools/harmony/build-appgallery.py --source source \
             --hap "original/MoviePilot-$HARMONY_VERSION-harmony-unsigned.hap" \
             --checksums original/SHA256SUMS --out artifacts
@@ -136,7 +176,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Attach store package to GitHub Release
-        if: contains(fromJSON('["upload", "submit"]'), steps.release.outputs.mode)
+        if: steps.release.outputs.source_build != 'true' && contains(fromJSON('["upload", "submit"]'), steps.release.outputs.mode)
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}

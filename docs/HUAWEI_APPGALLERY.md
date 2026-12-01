@@ -2,6 +2,8 @@
 
 商店版固定使用 `com.moviepilot.client`，GitHub 原有 HAP 保持 `com.moviepilot.app`，两个应用分别安装，不能跨包名覆盖升级。
 
+鸿蒙版本号由 `VERSION_HARMONY` 单独维护；当前入口 HAP 仅声明 `phone`，商店包校验会拒绝重新引入平板或 PC/2in1 的介质。
+
 `.app` 是商店发布文件，不能作为用户可直接安装的文件。`app_gallery` 类型的正式 Profile 也不允许普通真机通过 bm 直接安装。因此保留 GitHub 的 unsigned HAP 供自行签名调试，同时额外生成签名的 `harmony-appgallery.app` 用于商店分发；不要把它宣传成通用侧载安装包。
 
 ## GitHub 配置
@@ -33,6 +35,8 @@
 2. `build`：编译、签名并验签，将商店包保存为工作流 Artifact，不上传商店或改动 GitHub Release。
 3. `upload`：附加商店包与独立校验文件到该 GitHub Release，并同步华为草稿。
 4. `submit`：完成上传、等待解析，再提交审核。调用前需确认草稿资料已齐备。
+
+若需要直接打包最新源码而不发布三端 GitHub Release，可填写 `source_ref=v2` 或同仓库的完整提交 SHA。工作流先解析并固定源码提交，重新编译该提交的 Rust 内核和 HAP，再构建正式签名 APP；此模式不创建或修改 GitHub Release。为了便于复核，正式提审优先传入完整 SHA。原有 `release_tag` 在此模式下不使用，`build`、`upload`、`submit` 的职责保持不变。
 
 自动流程验证 Release 标签解析后的 SHA 与触发构建 SHA 一致，复用该 Release HAP 中已通过校验和验证的 arm64 Rust 动态库，仅重新编译商店包名对应的 ArkTS/资源，避免重复构建 Rust。商店 APP 外层单独签名并验签；HAP 的最终分发签名由华为处理。
 

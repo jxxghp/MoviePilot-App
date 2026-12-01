@@ -13,6 +13,7 @@ ROOT = TOOLS_DIR.parent
 
 
 def _load(name: str, filename: str):
+    """加载单一事实源同步器，供统一入口复用。"""
     spec = importlib.util.spec_from_file_location(name, TOOLS_DIR / filename)
     module = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
@@ -21,6 +22,7 @@ def _load(name: str, filename: str):
 
 
 def sync_all(root: Path = ROOT, check: bool = False) -> list[str]:
+    """依次同步共享资源与版本，并统一收集未同步的产物路径。"""
     drifted: list[str] = []
     drifted.extend(_load("sync_tokens", "sync-tokens.py").sync_tokens(root, check=check))
     drifted.extend(_load("sync_l10n", "sync-l10n.py").sync_l10n(root, check=check))
@@ -33,6 +35,7 @@ def sync_all(root: Path = ROOT, check: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """解析同步或只读校验模式，并返回 CI 可判定的退出码。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="仅检查所有 SSOT 产物是否同步")
     args = parser.parse_args(argv)

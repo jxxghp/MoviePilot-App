@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从已发布标签的同源 HAP 复用 Rust，编译独立商店包并通过 PTY 完成签名。"""
+"""从同源 HAP 复用 Rust，编译独立商店包并通过 PTY 完成签名。"""
 from __future__ import annotations
 
 import argparse
@@ -23,7 +23,7 @@ BUNDLE = 'com.moviepilot.client'
 
 
 def verify_market_payload(package: Path, version: str) -> None:
-    """在签名前校验实际商店 HAP 的身份、App Linking 声明和 WebAuthn 适配字节码。"""
+    """在签名前校验商店 HAP 的手机范围、身份、App Linking 与 WebAuthn 字节码。"""
     spec = importlib.util.spec_from_file_location('verify_hap', Path(__file__).with_name('verify-hap.py'))
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
@@ -35,6 +35,8 @@ def verify_market_payload(package: Path, version: str) -> None:
             meta = json.loads(hap.read('module.json'))
             if meta['app']['bundleName'] != BUNDLE or meta['app']['versionName'] != version:
                 raise ValueError('商店入口 HAP 身份或版本不匹配')
+            if meta['module'].get('deviceTypes') != ['phone']:
+                raise ValueError('商店入口 HAP 必须仅声明手机设备')
             skills = [skill for ability in meta['module'].get('abilities', [])
                       for skill in ability.get('skills', [])]
             if not any(skill.get('domainVerify') is True

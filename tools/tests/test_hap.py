@@ -31,26 +31,28 @@ class HarmonyPayloadTests(unittest.TestCase):
             VERIFY.verify_native_passkey_abc(b'bytecode\x00clientDataJson\x00')
 
     def test_market_identity_domain_and_protocol_are_checked_together(self):
-        """商店变体仍须拥有独立包名、固定域名验证与修复后的嵌套 HAP。"""
+        """商店变体须限定手机，并保留独立身份、域名验证与已修复的嵌套 HAP。"""
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / 'market.app'
-            for bundle, domain, bytecode, valid in [
-                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', True),
-                ('com.moviepilot.app', 'movie-pilot.org', b'clientDataJSON', False),
-                ('com.moviepilot.client', 'other.example', b'clientDataJSON', False),
-                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJson', False),
+            for bundle, domain, bytecode, devices, valid in [
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone'], True),
+                ('com.moviepilot.app', 'movie-pilot.org', b'clientDataJSON', ['phone'], False),
+                ('com.moviepilot.client', 'other.example', b'clientDataJSON', ['phone'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJson', ['phone'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', 'tablet'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', '2in1'], False),
             ]:
                 hap_bytes = io.BytesIO()
                 with zipfile.ZipFile(hap_bytes, 'w') as hap:
                     hap.writestr('module.json', json.dumps({
                         'app': {'bundleName': bundle, 'versionName': '2.0.18'},
-                        'module': {'abilities': [{'skills': [{'domainVerify': True, 'uris': [
+                        'module': {'deviceTypes': devices, 'abilities': [{'skills': [{'domainVerify': True, 'uris': [
                             {'scheme': 'https', 'host': domain}]}]}]},
                     }))
                     hap.writestr('ets/modules.abc', bytecode)
                 with zipfile.ZipFile(package, 'w') as app:
                     app.writestr('entry.hap', hap_bytes.getvalue())
-                with self.subTest(bundle=bundle, domain=domain, valid=valid):
+                with self.subTest(bundle=bundle, domain=domain, devices=devices, valid=valid):
                     if valid:
                         MARKET.verify_market_payload(package, '2.0.18')
                     else:
