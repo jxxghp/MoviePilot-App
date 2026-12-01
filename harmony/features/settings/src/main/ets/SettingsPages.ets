@@ -4714,7 +4714,8 @@ export struct HarmonySettingsHubPage {
 
   private submitMediaServerBind(): void {
     if (this.bindSubmitting) { return; }
-    const isPlexToken = this.bindTargetServerType.toLowerCase() === 'plex' && this.bindAuthMode === 1;
+    const isPlex = this.bindTargetServerType.toLowerCase() === 'plex';
+    const isPlexToken = isPlex && this.bindAuthMode === 1;
     const submittedUser = this.bindUsername.trim();
     const submittedPass = this.bindPassword;
     const submittedTok = this.bindPlexToken.trim();
@@ -4722,7 +4723,11 @@ export struct HarmonySettingsHubPage {
       this.bindError = '请粘贴您的 Plex 访问令牌（X-Plex-Token）';
       return;
     }
-    if (!isPlexToken && (submittedUser.length === 0 || submittedPass.length === 0)) {
+    if (!isPlexToken && submittedUser.length === 0) {
+      this.bindError = '请填写媒体服务器用户名';
+      return;
+    }
+    if (isPlex && !isPlexToken && submittedPass.length === 0) {
       this.bindError = '请填写媒体服务器用户名和密码';
       return;
     }

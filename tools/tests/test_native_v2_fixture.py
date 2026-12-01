@@ -427,3 +427,22 @@ class NativeFixtureTests(unittest.TestCase):
             token="synthetic-native-b",
         )
         self.assertFalse(after["data"][0]["bound"])
+
+        # Emby 无密码账号仅提供用户名即可完成绑定；缺少用户名仍返回 422
+        missing_user_status, _ = self.request(
+            "/b/api/v1/mediaserver/account-bindings",
+            body=json.dumps({"server": "Emby", "username": "", "password": ""}).encode(),
+            token="synthetic-native-b",
+            method="POST",
+        )
+        self.assertEqual(missing_user_status, 422)
+
+        nopwd_status, nopwd_bound = self.request(
+            "/b/api/v1/mediaserver/account-bindings",
+            body=json.dumps({"server": "Emby", "username": "guest-emby"}).encode(),
+            token="synthetic-native-b",
+            method="POST",
+        )
+        self.assertEqual(nopwd_status, 200)
+        self.assertTrue(nopwd_bound["data"]["bound"])
+        self.assertEqual(nopwd_bound["data"]["remote_username"], "guest-emby")

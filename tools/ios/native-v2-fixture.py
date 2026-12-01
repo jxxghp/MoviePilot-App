@@ -2640,8 +2640,8 @@ export async function get(moduleName) {
         if server != "Emby":
             self.reply(404, {"detail": "未找到对应的已启用媒体服务器"})
             return
-        if not token and (not username or not password):
-            self.reply(422, {"detail": "请填写媒体服务器用户名和密码"})
+        if not token and not username:
+            self.reply(422, {"detail": "请填写媒体服务器用户名"})
             return
         remote_user = username or f"native-{name}"
         with self.server.lock:

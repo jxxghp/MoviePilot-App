@@ -3565,7 +3565,8 @@ private struct NativeMediaServerAccountBindSheet: View {
     if isPlex && usePlexToken {
       return !plexToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    return !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    let hasUsername = !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return isPlex ? (hasUsername && !password.isEmpty) : hasUsername
   }
 
   var body: some View {

@@ -3839,8 +3839,10 @@ private fun MediaServerAccountBindSheet(
 
     val canSubmit = !submitting && if (isPlex && usePlexToken) {
         plexToken.trim().isNotEmpty()
-    } else {
+    } else if (isPlex) {
         username.trim().isNotEmpty() && password.isNotEmpty()
+    } else {
+        username.trim().isNotEmpty()
     }
 
     NativeGlassSheet(onDismissRequest = { if (!submitting) onDismiss() }) {
