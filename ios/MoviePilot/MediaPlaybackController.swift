@@ -14,6 +14,8 @@ import os
 struct PlaybackChapter: Decodable, Sendable, Equatable {
   let startMs: Int
   let title: String
+  /// 服务端代理的同源章节缩略图地址；旧服务端或未生成章节图时为空。
+  let imageUrl: URL?
 }
 
 /// 保留原生拖动与辅助功能的章节进度条；章节按钮具有独立的点击区域。
@@ -282,6 +284,12 @@ struct MediaPlaybackManifest: Decodable, Sendable {
         url: address.rebasingInstanceAPIURL($0.url)
       )
     }
+    let rebasedChapters = chapters.map { chapter in
+      PlaybackChapter(
+        startMs: chapter.startMs,
+        title: chapter.title,
+        imageUrl: chapter.imageUrl.map { address.rebasingInstanceAPIURL($0) })
+    }
     let rebasedLyrics = lyricsUrl.map { address.rebasingInstanceAPIURL($0) }
     let rebasedRoutes = playbackRoutes.map { route -> PlaybackRouteCandidate in
       guard route.kind == .mpProxy, let rawURL = URL(string: route.url) else { return route }
@@ -306,7 +314,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
       artist: artist,
       album: album,
       subtitles: rebasedSubtitles,
-      chapters: chapters,
+      chapters: rebasedChapters,
       lyricsUrl: rebasedLyrics,
       mediaSourceId: mediaSourceId,
       playSessionId: playSessionId,
@@ -471,6 +479,30 @@ final class MediaPlaybackClient {
       throw MediaPlaybackError.unavailable
     }
     return await resolvePlaybackRoutes(for: manifest)
+  }
+
+  /// 使用流清单返回的同源资源 Cookie 拉取章节缩略图，避免把访问令牌写入图片 URL。
+  func loadChapterImage(_ url: URL) async -> UIImage? {
+    guard address.contains(url) else { return nil }
+    var request = URLRequest(url: url)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    if let cookie = resourceCookie {
+      let baseCookie = "\(cookie.name)=\(cookie.value)"
+      let merged =
+        CloudflareAccessCredentialRegistry.shared.mergedCookieHeader(
+          existing: baseCookie, for: address) ?? baseCookie
+      request.setValue(merged, forHTTPHeaderField: "Cookie")
+    }
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    guard let (data, response) = try? await session.data(for: request),
+      let http = response as? HTTPURLResponse,
+      http.statusCode == 200,
+      data.count > 16,
+      data.count <= 2 * 1024 * 1024,
+      let image = UIImage(data: data)
+    else { return nil }
+    return image
   }
 
   /// 将当前播放位置、会话生命周期及轨道上下文异步回传给媒体服务器，返回 HTTP 2xx 是否成功。
@@ -1319,6 +1351,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var danmakuShiftMs: Int = 0
   private var danmakuMatch: DanmakuMatchResponseDTO?
   private var danmakuMatchedCount: Int = 0
+  /// 章节缩略图内存缓存，避免重复打开面板时重复请求同源图片。
+  private let chapterImageCache = NSCache<NSURL, UIImage>()
 
   // MARK: - Music Surfaces & Stages
   private let musicAmbientGradient = CAGradientLayer()
@@ -2349,16 +2383,31 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       $0.startMs >= 0 && (lastObservedDurationMs <= 0 || $0.startMs < lastObservedDurationMs)
     }
     if !chapters.isEmpty {
-      let items = chapters.enumerated().map { index, chapter in
-        UIAction(
-          title: chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title,
-          subtitle: Self.format(milliseconds: chapter.startMs)
-        ) { [weak self] _ in self?.seekToChapter(chapter) }
+      if chapters.contains(where: { $0.imageUrl != nil }) {
+        let currentMs = engine?.currentTimeMs ?? lastObservedPositionMs
+        let currentIndex = chapters.lastIndex { $0.startMs <= currentMs }
+        let subtitle: String? = currentIndex.map { index in
+          let chapter = chapters[index]
+          let name = chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title
+          return "\(name) · \(index + 1)/\(chapters.count)"
+        }
+        elements.insert(
+          UIAction(
+            title: L10n.text("章节"), subtitle: subtitle,
+            image: UIImage(systemName: "list.bullet.rectangle")
+          ) { [weak self] _ in self?.presentChapterSheet() }, at: 0)
+      } else {
+        let items = chapters.enumerated().map { index, chapter in
+          UIAction(
+            title: chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title,
+            subtitle: Self.format(milliseconds: chapter.startMs)
+          ) { [weak self] _ in self?.seekToChapter(chapter) }
+        }
+        elements.insert(
+          UIMenu(
+            title: L10n.text("章节"), image: UIImage(systemName: "list.bullet.rectangle"),
+            children: items), at: 0)
       }
-      elements.insert(
-        UIMenu(
-          title: L10n.text("章节"), image: UIImage(systemName: "list.bullet.rectangle"),
-          children: items), at: 0)
     }
     if queue.count > 1 {
       elements.append(
@@ -2887,6 +2936,34 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return manifest.chapters.filter {
       $0.startMs >= 0 && (duration <= 0 || $0.startMs < duration)
     }
+  }
+
+  /// 以自定义半屏面板展示带 16:9 缩略图的章节列表，系统菜单无法承载图片预览。
+  private func presentChapterSheet() {
+    guard !isAudioPlayback else { return }
+    let chapters = validVideoChapters()
+    guard !chapters.isEmpty else { return }
+    let currentMs = max(0, engine?.currentTimeMs ?? lastObservedPositionMs)
+    let sheet = PlaybackChapterSheetView(
+      chapters: chapters,
+      currentStartMs: currentMs,
+      loadImage: { [weak self] url in
+        guard let self, let client = self.client else { return nil }
+        if let cached = self.chapterImageCache.object(forKey: url as NSURL) { return cached }
+        guard let image = await client.loadChapterImage(url) else { return nil }
+        self.chapterImageCache.setObject(image, forKey: url as NSURL)
+        return image
+      },
+      onSelect: { [weak self] chapter in
+        self?.seekToChapter(chapter)
+      }
+    )
+    let host = UIHostingController(rootView: sheet)
+    if let presentation = host.sheetPresentationController {
+      presentation.detents = [.medium(), .large()]
+      presentation.prefersGrabberVisible = true
+    }
+    present(host, animated: true)
   }
 
   /// 计算中央左侧按钮的目标上一章节；无章节或已过第一章节前则回退到上一集。
@@ -6325,4 +6402,116 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 private struct MediaPlaybackEnvelope<Value: Decodable>: Decodable {
   let success: Bool
   let data: Value?
+}
+
+/// 视频章节缩略图面板：按 16:9 预览列出章节，支持点选跳转并高亮当前章节。
+@MainActor
+struct PlaybackChapterSheetView: View {
+  let chapters: [PlaybackChapter]
+  let currentStartMs: Int
+  let loadImage: (URL) async -> UIImage?
+  let onSelect: (PlaybackChapter) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var images: [URL: UIImage] = [:]
+
+  /// 当前播放位置命中的章节索引，用于高亮与初始滚动。
+  private var currentIndex: Int? {
+    chapters.lastIndex { $0.startMs <= currentStartMs }
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollViewReader { proxy in
+        List {
+          ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+            row(index: index, chapter: chapter)
+              .id(index)
+              .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+          }
+        }
+        .listStyle(.plain)
+        .onAppear {
+          guard let currentIndex else { return }
+          proxy.scrollTo(currentIndex, anchor: .center)
+        }
+      }
+      .navigationTitle(L10n.text("章节"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(L10n.text("完成")) { dismiss() }
+        }
+      }
+    }
+  }
+
+  /// 单行章节：缩略图、标题与起点时间，当前章节使用强调色和播放图标标记。
+  private func row(index: Int, chapter: PlaybackChapter) -> some View {
+    Button {
+      dismiss()
+      onSelect(chapter)
+    } label: {
+      HStack(spacing: 12) {
+        thumbnail(chapter)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title)
+            .font(.subheadline.weight(index == currentIndex ? .semibold : .regular))
+            .foregroundStyle(index == currentIndex ? Color.accentColor : Color.primary)
+            .lineLimit(2)
+          Text(Self.format(milliseconds: chapter.startMs))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+        if index == currentIndex {
+          Image(systemName: "play.fill")
+            .font(.caption)
+            .foregroundStyle(Color.accentColor)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
+    .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
+  }
+
+  /// 固定 16:9 缩略图；缺图或加载失败时保留暗色占位。
+  @ViewBuilder
+  private func thumbnail(_ chapter: PlaybackChapter) -> some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .fill(Color.white.opacity(0.08))
+      if let url = chapter.imageUrl, let image = images[url] {
+        Image(uiImage: image)
+          .resizable()
+          .scaledToFill()
+      } else {
+        Image(systemName: "film")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: 96, height: 54)
+    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+  }
+
+  /// 按章节 URL 懒加载缩略图并缓存到当前面板状态。
+  private func loadThumbnail(_ chapter: PlaybackChapter) async {
+    guard let url = chapter.imageUrl, images[url] == nil else { return }
+    guard let image = await loadImage(url), !Task.isCancelled else { return }
+    images[url] = image
+  }
+
+  /// 按毫秒格式化章节起点。
+  private static func format(milliseconds: Int) -> String {
+    let seconds = max(0, milliseconds / 1000)
+    let hours = seconds / 3600
+    let minutes = seconds / 60 % 60
+    let remainder = seconds % 60
+    return hours > 0
+      ? String(format: "%d:%02d:%02d", hours, minutes, remainder)
+      : String(format: "%02d:%02d", minutes, remainder)
+  }
 }
