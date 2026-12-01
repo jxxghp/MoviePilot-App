@@ -1562,10 +1562,6 @@ private struct NativeServerUpdateSheet: View {
     }
   }
 
-  private func itemState(_ item: NativeSystemUpdateItem?, fallback: String) -> String {
-    item?.state ?? fallback
-  }
-
   private func targetOf(_ item: NativeSystemUpdateItem?) -> String {
     item?.type == "resources" ? "resources" : "application"
   }
