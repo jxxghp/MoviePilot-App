@@ -116,6 +116,10 @@ class MoviePilotRepository(context: Context) {
     val cachedExplore = ConcurrentHashMap<String, ExploreSessionSnapshot>()
     @Volatile
     var cachedSubscriptions: List<SubscribeItemDto>? = null
+    /** 订阅列表最近一次成功读取服务器数据的时刻（毫秒），用于判断切回 Tab 时是否需要静默重拉。 */
+    @Volatile
+    var cachedSubscriptionsAtMs: Long = 0L
+        private set
     @Volatile
     var cachedDashboard: DashboardSessionSnapshot? = null
     @Volatile
@@ -129,9 +133,10 @@ class MoviePilotRepository(context: Context) {
 
     /** 清空当前会话内存数据缓存（在登出、切换实例或遗忘实例时调用）。 */
     fun clearSessionCaches() {
+        contentScopeKey?.let(ContentInvalidationTracker::clear)
         cachedDiscover = null
         cachedExplore.clear()
-        cachedSubscriptions = null
+        invalidateSubscriptionCache()
         cachedDashboard = null
         cachedWorkspace = null
         cachedSettingsSummary = null
@@ -141,6 +146,36 @@ class MoviePilotRepository(context: Context) {
         mediaLogoCache.clear()
         multiRatingsCache.clear()
         resourceRawCache.clear()
+    }
+
+    /**
+     * 当前「实例 + 账号」对应的内容失效作用域键；未登录时为 null。
+     * 与服务端通知水位使用同一作用域，避免多实例互相触发刷新。
+     */
+    val contentScopeKey: String?
+        get() = (_session.value as? SessionState.Authenticated)?.let {
+            ContentInvalidationTracker.scopeKey(it.serverUrl, it.identity.name)
+        }
+
+    /** 服务端通知驱动的内容失效信号（页面处于前台时可立即静默刷新）。 */
+    val contentInvalidationEvents get() = ContentInvalidationTracker.invalidationSignals
+
+    /**
+     * 读取当前会话中该页面尚未处理的失效域，并推进页面自己的游标（不会替其他页面消费信号）。
+     *
+     * @param consumerId 页面级稳定标识，如 `discover`、`media-library`、`subscriptions`。
+     */
+    fun consumeContentInvalidations(
+        consumerId: String,
+        requested: Set<InvalidatedContentKind>,
+    ): Set<InvalidatedContentKind> = contentScopeKey?.let {
+        ContentInvalidationTracker.consume(it, consumerId, requested)
+    }.orEmpty()
+
+    /** 丢弃订阅内存缓存及其新鲜度（订阅增删改后立即调用，确保下次进入页面重拉）。 */
+    fun invalidateSubscriptionCache() {
+        cachedSubscriptions = null
+        cachedSubscriptionsAtMs = 0L
     }
 
     init {
@@ -2068,6 +2103,7 @@ class MoviePilotRepository(context: Context) {
             el.asObj()?.let(::parseSubscribeItem)
         }
         cachedSubscriptions = parsed
+        cachedSubscriptionsAtMs = System.currentTimeMillis()
         return parsed
     }
 
@@ -2210,7 +2246,7 @@ class MoviePilotRepository(context: Context) {
         ).getOrNull() ?: return false to "网络请求失败"
         val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val ok = resp.status in 200..299 && rootObj?.bool("success") == true
-        if (ok) cachedSubscriptions = null
+        if (ok) invalidateSubscriptionCache()
         val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
             ?: if (ok) "已重新订阅「${item.name}」" else "重新订阅失败（HTTP ${resp.status}）"
         return ok to msg
@@ -2287,7 +2323,7 @@ class MoviePilotRepository(context: Context) {
         ).getOrNull() ?: return false to "网络请求失败"
         val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        if (ok) cachedSubscriptions = null
+        if (ok) invalidateSubscriptionCache()
         val msg = obj?.str("message") ?: if (ok) "已复用订阅《${share.title}》" else "复用订阅失败（HTTP ${resp.status}）"
         return ok to msg
     }
@@ -2530,7 +2566,7 @@ class MoviePilotRepository(context: Context) {
         ).getOrNull()
         val ok = resp != null && resp.status in 200..299 &&
             (runCatching { json.parseToJsonElement(resp.body).asObj()?.bool("success") }.getOrNull() != false)
-        if (ok) cachedSubscriptions = null
+        if (ok) invalidateSubscriptionCache()
         return ok
     }
 
@@ -2551,7 +2587,7 @@ class MoviePilotRepository(context: Context) {
         val queuedCount = dataObj?.int("queued_count")
         val ongoingCount = dataObj?.int("ongoing_count") ?: 0
         val alreadyRunning = queuedCount == 0 && ongoingCount > 0
-        cachedSubscriptions = null
+        invalidateSubscriptionCache()
         val displayName = name.ifBlank { "订阅 #$id" }
         val message = if (alreadyRunning) {
             "$displayName 已经在搜索中，请稍候"
@@ -2679,7 +2715,7 @@ class MoviePilotRepository(context: Context) {
         val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val ok = resp.status in 200..299 && rootObj?.bool("success") == true
         val createdId = rootObj?.get("data").asObj()?.int("id") ?: item.id.takeIf { it > 0 }
-        if (ok) cachedSubscriptions = null
+        if (ok) invalidateSubscriptionCache()
         val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
             ?: if (ok) (if (isUpdate) "订阅已保存" else "已添加到我的订阅") else "订阅操作失败（HTTP ${resp.status}）"
         return Triple(ok, msg, createdId)
@@ -2718,7 +2754,7 @@ class MoviePilotRepository(context: Context) {
             ).getOrNull() ?: return false to "网络请求失败"
             val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
             val ok = resp.status in 200..299 && rootObj?.bool("success") == true
-            if (ok) cachedSubscriptions = null
+            if (ok) invalidateSubscriptionCache()
             val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
                 ?: if (ok) "已取消订阅" else "取消订阅失败（HTTP ${resp.status}）"
             return ok to msg
@@ -2737,7 +2773,7 @@ class MoviePilotRepository(context: Context) {
         val resp = authedRequest(listOf("subscribe", id.toString()), method = "DELETE").getOrNull()
         val ok = resp != null && resp.status in 200..299 &&
             (runCatching { json.parseToJsonElement(resp.body).asObj()?.bool("success") }.getOrNull() != false)
-        if (ok) cachedSubscriptions = null
+        if (ok) invalidateSubscriptionCache()
         return ok
     }
 

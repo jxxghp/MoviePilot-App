@@ -142,12 +142,25 @@ import com.moviepilot.rustbridge.SubscribeEpisodeFileGroupDto
 import com.moviepilot.rustbridge.SubscribeFilesInfoDto
 import com.moviepilot.rustbridge.SubscribeItemDto
 import com.moviepilot.rustbridge.SubscribeLibraryFileDto
+import androidx.compose.runtime.mutableLongStateOf
+import com.moviepilot.designsystem.rememberForegroundRevision
+import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.rustbridge.InvalidatedContentKind
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+
+/** 服务端通知涉及的订阅内容域，订阅页与追剧日历共用同一失效标记。 */
+private val SUBSCRIPTION_INVALIDATIONS = setOf(InvalidatedContentKind.Subscriptions, InvalidatedContentKind.Library)
+
+/** 订阅列表超过该时长未成功读取，回到前台时静默补拉。 */
+private const val SUBSCRIPTIONS_STALE_MS = 5 * 60_000L
+/** subscriptions 页面在内容失效登记表中的消费方标识。 */
+private const val SUBSCRIPTIONS_CONTENT_CONSUMER = "subscriptions"
+
 
 /**
  * Android Material 3 我的订阅页面：
@@ -183,10 +196,15 @@ fun SubscriptionsScreen(
     }
 
     val initialCached = remember { repository.cachedSubscriptions }
+    val initialCachedAtMs = remember { repository.cachedSubscriptionsAtMs }
+    val foregroundRevision = rememberForegroundRevision()
+    val isResumed = rememberIsResumed()
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
     var items by remember { mutableStateOf(initialCached.orEmpty()) }
     var isLoading by remember { mutableStateOf(initialCached == null) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var lastLoadedAtMs by remember { mutableLongStateOf(initialCachedAtMs) }
+    var isAutoReloading by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
@@ -195,12 +213,41 @@ fun SubscriptionsScreen(
 
     suspend fun loadSubs(forceRefresh: Boolean = true) {
         items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
+        lastLoadedAtMs = System.currentTimeMillis()
         isLoading = false
         isRefreshing = false
     }
 
+    /** 通知标记或回到前台时的一次性补拉：仅前台消费标记，且不与手动下拉、并发信号重复请求。 */
+    suspend fun autoReloadIfNeeded() {
+        if (!isResumed || isAutoReloading) return
+        val invalidated = repository.consumeContentInvalidations(SUBSCRIPTIONS_CONTENT_CONSUMER, SUBSCRIPTION_INVALIDATIONS).isNotEmpty()
+        val stale = System.currentTimeMillis() - lastLoadedAtMs > SUBSCRIPTIONS_STALE_MS
+        if (!invalidated && !stale) return
+        isAutoReloading = true
+        try {
+            loadSubs(forceRefresh = true)
+        } finally {
+            isAutoReloading = false
+        }
+    }
+
     LaunchedEffect(Unit) {
-        loadSubs(forceRefresh = items.isEmpty())
+        if (items.isEmpty()) {
+            loadSubs(forceRefresh = true)
+        } else {
+            autoReloadIfNeeded()
+        }
+    }
+
+    // 通知同步标记订阅/入库变化后立即补拉；页面不可见时保留标记，等回前台再处理。
+    LaunchedEffect(repository, isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        repository.contentInvalidationEvents.collect { autoReloadIfNeeded() }
+    }
+
+    LaunchedEffect(foregroundRevision) {
+        if (foregroundRevision > 0) autoReloadIfNeeded()
     }
 
     fun triggerSubSearch(sub: SubscribeItemDto) {

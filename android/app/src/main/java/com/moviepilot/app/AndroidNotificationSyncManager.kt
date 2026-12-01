@@ -1,14 +1,10 @@
 package com.moviepilot.app
 
-import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -17,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
+import com.moviepilot.rustbridge.ContentInvalidationTracker
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SentNotificationItemDto
 import com.moviepilot.rustbridge.SessionState
@@ -29,6 +26,7 @@ import kotlin.math.abs
  * Android 原生系统通知栏同步协调器：
  * - 支持前台活跃会话实时增量拉取（30s）与后台 `WorkManager` 周期拉取（15m，零 GMS/FCM 依赖，全兼容国产 ROM）；
  * - 将 MoviePilot 系统消息（订阅、入库、下载、站点等）与插件 `post_message` 通知投递至手机系统状态栏；
+ * - 同步到新内容消息时记录跨会话失效标记，供发现页、订阅页和媒体库在可见或回前台时按需刷新；
  * - 点击通知自动携带同源实例校验参数拉起 `MainActivity` 并路由至目标页面或消息中心。
  */
 object AndroidNotificationSyncManager {
@@ -37,14 +35,7 @@ object AndroidNotificationSyncManager {
     private val syncMutex = Mutex()
 
     /** 检查当前设备是否具备在系统通知栏展示通知的权限与开关。 */
-    fun canPostNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return false
-        }
-        return NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
+    fun canPostNotifications(context: Context): Boolean = AndroidPushProvider.canPostNotifications(context)
 
     /** 根据用户偏好与登录态注册或取消后台周期同步任务。 */
     fun syncBackgroundWork(context: Context, enabled: Boolean) {
@@ -67,20 +58,19 @@ object AndroidNotificationSyncManager {
         )
     }
 
-    /** 执行一次增量通知同步并投递到 Android 状态栏（前台协程与后台 Worker 共用互斥锁防重）。 */
+    /** 执行一次增量同步：投递状态栏通知，并把新消息所属内容域登记为待刷新；返回实际投递条数。 */
     suspend fun pollAndPostOnce(context: Context, repository: MoviePilotRepository): Int = syncMutex.withLock {
         val appContext = context.applicationContext
+        if (!AndroidPushProvider.canReadNotifications(appContext)) return 0
         val prefs = SystemNotificationPreferencesStore(appContext)
-        if (!prefs.systemBarNotificationsEnabled) return 0
-        if (!prefs.includePluginNotifications && !prefs.includeSystemNotifications) return 0
-        if (!canPostNotifications(appContext)) return 0
 
         val auth = repository.session.value as? SessionState.Authenticated ?: return 0
         val normalizedOrigin = AndroidPushProvider.normalizeOrigin(auth.serverUrl) ?: auth.serverUrl.trim()
         if (normalizedOrigin.isEmpty()) return 0
 
         val fetched = repository.fetchSentNotifications(count = 20) ?: return 0
-        val scopeKey = "${normalizedOrigin}|${auth.identity.name.lowercase()}"
+        val scopeKey = ContentInvalidationTracker.scopeKey(auth.serverUrl, auth.identity.name)
+            ?: "$normalizedOrigin|${auth.identity.name.lowercase()}"
         val currentWatermark = readWatermark(appContext, scopeKey)
         val batch = AndroidPushProvider.computeIncrementalNotifications(
             fetchedNewestFirst = fetched,
@@ -89,9 +79,12 @@ object AndroidNotificationSyncManager {
             includePlugin = prefs.includePluginNotifications,
             includeSystem = prefs.includeSystemNotifications,
         )
+        val contentKinds = batch.contentKinds
+        if (contentKinds.isNotEmpty()) ContentInvalidationTracker.mark(scopeKey, contentKinds)
         saveWatermark(appContext, scopeKey, batch.nextWatermark)
         if (batch.toDeliver.isEmpty()) return 0
 
+        if (!AndroidPushProvider.canPostNotifications(appContext)) return 0
         AndroidPushProvider.ensureChannels(appContext)
         batch.toDeliver.forEach { item ->
             postToStatusBar(appContext, normalizedOrigin, item)
@@ -187,8 +180,7 @@ class MoviePilotNotificationWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val prefs = SystemNotificationPreferencesStore(applicationContext)
-        if (!prefs.systemBarNotificationsEnabled || !AndroidNotificationSyncManager.canPostNotifications(applicationContext)) {
+        if (!AndroidPushProvider.canReadNotifications(applicationContext)) {
             return Result.success()
         }
         val repository = MoviePilotRepository(applicationContext)
