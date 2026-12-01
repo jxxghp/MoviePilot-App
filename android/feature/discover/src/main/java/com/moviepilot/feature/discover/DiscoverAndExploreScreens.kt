@@ -150,6 +150,10 @@ import com.moviepilot.rustbridge.SubscribeItemDto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.mutableLongStateOf
+import com.moviepilot.designsystem.rememberForegroundRevision
+import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.rustbridge.InvalidatedContentKind
 
 /** 发现页可编排模块项（覆盖内置 10 大发现模块 + 插件通过 `RecommendSource` 动态注册的推荐榜单）。 */
 data class DiscoverModuleToggle(
@@ -164,6 +168,15 @@ data class DiscoverModuleToggle(
 }
 
 private const val PLUGIN_RECOMMEND_PREFIX = "plugin_recommend:"
+
+/** 发现页需重拉「最新入库 / 我的媒体库」的内容失效域。 */
+private val MEDIA_LIBRARY_INVALIDATIONS = setOf(InvalidatedContentKind.Library)
+
+/** 媒体内容超过该时长即视为过期，回到前台时静默补拉一次。 */
+private const val MEDIA_CONTENT_STALE_MS = 5 * 60_000L
+/** discover 页面在内容失效登记表中的消费方标识。 */
+private const val DISCOVER_CONTENT_CONSUMER = "discover"
+
 
 private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
     DiscoverModuleToggle("continue", "继续观看", true),
@@ -318,6 +331,10 @@ fun DiscoverScreen(
     var showModulesSheet by remember { mutableStateOf(false) }
     var isInitialLoading by remember { mutableStateOf(initialSnapshot == null) }
     var isRefreshing by remember { mutableStateOf(false) }
+    val foregroundRevision = rememberForegroundRevision()
+    val isResumed = rememberIsResumed()
+    var mediaSyncedAtMs by remember { mutableLongStateOf(initialSnapshot?.mediaSyncedAtMs ?: 0L) }
+    var isSyncingMediaContent by remember { mutableStateOf(false) }
 
     val modules = remember {
         mutableStateListOf<DiscoverModuleToggle>().apply {
@@ -340,6 +357,7 @@ fun DiscoverScreen(
             heroRatings = heroRatings.toMap(),
             extraSources = extraRecommendSources,
             extraRails = pluginRailItems.toMap(),
+            mediaSyncedAtMs = mediaSyncedAtMs,
         )
     }
 
@@ -408,6 +426,7 @@ fun DiscoverScreen(
             }
             isInitialLoading = false
             isRefreshing = false
+            mediaSyncedAtMs = System.currentTimeMillis()
             syncDiscoverCache()
 
             // 异步并发补拉前 6 条 Hero 的透明片名 Logo 与免配置多元评分
@@ -430,9 +449,36 @@ fun DiscoverScreen(
         }
     }
 
+    /**
+     * 静默补拉媒体服务器内容（「最新入库」+「我的媒体库」），不重拉豆瓣、热门与插件推荐栏，
+     * 也不改动滚动位置。空响应保留旧数据：接口层无法区分「库内确实为空」与「网络/服务器失败」，
+     * 直接覆盖会让整栏消失（比旧内容更糟）。
+     */
+    suspend fun syncMediaContent() {
+        if (isSyncingMediaContent) return
+        isSyncingMediaContent = true
+        try {
+            coroutineScope {
+                val latestDef = async { repository.fetchMediaServerLatest() }
+                val libsDef = async { repository.fetchMediaServerLibraries() }
+                val loadedLatest = latestDef.await()
+                val loadedLibraries = libsDef.await()
+                if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
+                if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
+                mediaSyncedAtMs = System.currentTimeMillis()
+                syncDiscoverCache()
+            }
+        } finally {
+            isSyncingMediaContent = false
+        }
+    }
+
     LaunchedEffect(Unit) {
+        val invalidated = repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isNotEmpty()
         if (trending.isEmpty()) {
             loadAll()
+        } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
+            syncMediaContent()
         }
     }
 
@@ -441,6 +487,26 @@ fun DiscoverScreen(
             val refreshed = repository.fetchContinueWatching()
             continueItems = refreshed
             syncDiscoverCache()
+        }
+    }
+
+    // 通知同步（前台活跃轮询或后台 WorkManager）读到入库/订阅消息后立即刷新；
+    // 页面不在前台时不消费标记，留到回到前台的 foregroundRevision 分支处理，避免锁屏后台请求。
+    LaunchedEffect(repository, isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        repository.contentInvalidationEvents.collect {
+            if (repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isEmpty()) return@collect
+            if (trending.isEmpty()) loadAll() else syncMediaContent()
+        }
+    }
+
+    LaunchedEffect(foregroundRevision) {
+        if (foregroundRevision == 0) return@LaunchedEffect
+        val invalidated = repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isNotEmpty()
+        if (trending.isEmpty()) {
+            loadAll()
+        } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
+            syncMediaContent()
         }
     }
 

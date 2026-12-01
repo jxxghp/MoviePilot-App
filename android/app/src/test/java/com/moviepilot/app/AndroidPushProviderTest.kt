@@ -1,8 +1,10 @@
 package com.moviepilot.app
 
+import com.moviepilot.rustbridge.InvalidatedContentKind
 import com.moviepilot.rustbridge.SentNotificationItemDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +55,73 @@ class AndroidPushProviderTest {
         assertEquals(AndroidPushProvider.CHANNEL_ID_GENERAL, AndroidPushProvider.selectChannelForNotification(secondBatch.toDeliver[0]))
         assertEquals(AndroidPushProvider.CHANNEL_ID_PLUGIN, AndroidPushProvider.selectChannelForNotification(secondBatch.toDeliver[1]))
         assertEquals(15L, secondBatch.nextWatermark.maxNumericId)
+    }
+
+    @Test
+    fun mediaLibraryAndSubscriptionMessagesMapToContentKinds() {
+        // 后端 MessageType 精确匹配优先
+        assertEquals(
+            InvalidatedContentKind.Library,
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "《某电影》", text = "已完成整理", category = "整理入库")
+            ),
+        )
+        assertEquals(
+            InvalidatedContentKind.Subscriptions,
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "订阅完成", text = "已找到目标资源", category = "订阅")
+            ),
+        )
+        // 已知非内容业务类型即使正文带同名字样也不触发刷新
+        assertNull(
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "《某剧集》已入库", text = "下载任务完成", category = "资源下载")
+            ),
+        )
+        assertEquals(
+            InvalidatedContentKind.Library,
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "整理完成", text = "《某电影》已入库", category = "媒体入库")
+            ),
+        )
+        assertEquals(
+            InvalidatedContentKind.Library,
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "Transfer finished", text = "organized to library", category = "Transfer")
+            ),
+        )
+        assertNull(
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "下载完成", text = "任务已结束", category = "下载")
+            )
+        )
+        assertNull(
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "站点签到", text = "全部站点完成", category = "站点")
+            )
+        )
+        assertNull(
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "插件播报", text = "自定义消息", category = "插件")
+            )
+        )
+        assertNull(
+            AndroidPushProvider.contentKindForNotification(
+                SentNotificationItemDto(title = "站点签到", text = "自定义结果", category = "插件", source = "plugin:checker")
+            )
+        )
+    }
+
+    @Test
+    fun contentKindsAggregateOnlyRelevantPages() {
+        val kinds = AndroidPushProvider.contentKindsForNotifications(
+            listOf(
+                SentNotificationItemDto(title = "《某电影》", text = "已完成整理", category = "整理入库"),
+                SentNotificationItemDto(title = "下载完成", text = "任务结束", category = "资源下载"),
+                SentNotificationItemDto(title = "订阅完成", text = "已找到目标资源", category = "订阅"),
+                SentNotificationItemDto(title = "插件播报", text = "自定义消息", category = "插件"),
+            )
+        )
+        assertEquals(setOf(InvalidatedContentKind.Library, InvalidatedContentKind.Subscriptions), kinds)
     }
 }

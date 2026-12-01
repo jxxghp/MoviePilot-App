@@ -21,6 +21,7 @@ dependencies {
     implementation(project(":design-system"))
     implementation(project(":core-rust-bridge"))
     implementation(project(":core-media"))
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     testImplementation(libs.junit)
 }

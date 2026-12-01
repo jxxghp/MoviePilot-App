@@ -1072,6 +1072,8 @@ fun MoviePilotRootShell(
             (systemNotifPrefs.includePluginNotifications || systemNotifPrefs.includeSystemNotifications)
         AndroidNotificationSyncManager.syncBackgroundWork(context, enabled = shouldSync)
         if (!shouldSync) return@LaunchedEffect
+        // 前台会话保持 30s 增量同步；进程被系统冻结期间由 WorkManager 继续轮询，
+        // 读取到的入库/订阅消息会登记内容失效，页面回到前台后按需补拉。
         while (true) {
             runCatching {
                 AndroidNotificationSyncManager.pollAndPostOnce(context, repository)

@@ -1477,6 +1477,8 @@ data class DiscoverSessionSnapshot(
     val heroRatings: Map<String, List<MediaRatingBadgeDto>> = emptyList<Pair<String, List<MediaRatingBadgeDto>>>().toMap(),
     val extraSources: List<RecommendSourceDto> = emptyList(),
     val extraRails: Map<String, List<MediaCardItem>> = emptyMap(),
+    /** 最近一次成功读取媒体服务器内容（最新入库 / 我的媒体库 / 继续观看）的时刻，毫秒。 */
+    val mediaSyncedAtMs: Long = 0L,
 )
 
 /** 探索页筛选维度内存快照。 */

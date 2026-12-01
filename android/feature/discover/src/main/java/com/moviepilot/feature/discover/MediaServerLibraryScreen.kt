@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +73,9 @@ import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeUnplayedCountBadge
+import com.moviepilot.designsystem.rememberForegroundRevision
+import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.rustbridge.InvalidatedContentKind
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
@@ -93,6 +97,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+/** `media-library` 页面在内容失效登记表中的消费方标识。 */
+private const val MEDIA_LIBRARY_CONTENT_CONSUMER = "media-library"
+
+/** 媒体库内容超过该时长未成功读取，回到前台时静默补拉。 */
+private const val MEDIA_LIBRARY_STALE_MS = 5 * 60_000L
 
 /**
  * 原生媒体服务器浏览页（1:1 对齐 iOS `NativeMediaServerLibraryPage.swift`）：
@@ -117,6 +127,10 @@ fun MediaServerLibraryScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
+    val foregroundRevision = rememberForegroundRevision()
+    val isResumed = rememberIsResumed()
+    var isAutoReloading by remember { mutableStateOf(false) }
+    var lastReloadAtMs by remember { mutableLongStateOf(0L) }
 
     var activeServer by remember(initialLibrary) { mutableStateOf(initialLibrary.server) }
     var activeServerType by remember(initialLibrary) { mutableStateOf(initialLibrary.serverType) }
@@ -165,6 +179,7 @@ fun MediaServerLibraryScreen(
     suspend fun reload(showSpinner: Boolean = true) {
         try {
             pager.reload(showSpinner)
+            lastReloadAtMs = System.currentTimeMillis()
         } finally {
             isRefreshing = false
         }
@@ -174,6 +189,31 @@ fun MediaServerLibraryScreen(
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             reload(showSpinner = false)
         }
+    }
+
+    /** 通知事件或回前台后的一次性媒体库补拉；游标按页面独立推进，不影响其他页面接收同一信号。 */
+    suspend fun reloadIfContentInvalidated() {
+        if (!isResumed || isAutoReloading) return
+        val invalidated = repository
+            .consumeContentInvalidations(MEDIA_LIBRARY_CONTENT_CONSUMER, setOf(InvalidatedContentKind.Library))
+            .isNotEmpty()
+        val stale = System.currentTimeMillis() - lastReloadAtMs > MEDIA_LIBRARY_STALE_MS
+        if (!invalidated && !stale) return
+        isAutoReloading = true
+        try {
+            reload(showSpinner = false)
+        } finally {
+            isAutoReloading = false
+        }
+    }
+
+    LaunchedEffect(repository, isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        repository.contentInvalidationEvents.collect { reloadIfContentInvalidated() }
+    }
+
+    LaunchedEffect(foregroundRevision) {
+        if (foregroundRevision > 0) reloadIfContentInvalidated()
     }
 
     LaunchedEffect(repository) {
