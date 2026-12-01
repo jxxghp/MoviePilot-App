@@ -313,13 +313,15 @@ final class NativeDiscoverHeroPager: ObservableObject {
   }
 }
 
-/// 主视觉背景条带：按轮播连续翻页位置横向平移相邻背景图，与前景标题同步滑动。
+/// 主视觉背景条带：按轮播连续翻页位置横向平移相邻背景图，上滑时同步跟随放大，并作为点击头图进详情的原生缩放源。
 private struct NativeDiscoverHeroBackdropStrip: View {
   @ObservedObject var pager: NativeDiscoverHeroPager
   let items: [NativeDiscoverFeature]
   let fallbackIndex: Int
   let width: CGFloat
   let height: CGFloat
+  let scale: CGFloat
+  let zoomNamespace: Namespace.ID?
   let artwork: (String?, NativeDiscoverArtworkRole, Bool) -> AnyView
 
   /// 只渲染当前页及左右相邻页：既保证滑动中两张图无缝衔接，也让下一张背景提前就绪；首尾回弹时背景保持不动。
@@ -332,7 +334,10 @@ private struct NativeDiscoverHeroBackdropStrip: View {
         if abs(index - center) <= 1 {
           artwork(item.backdropReference, .backdrop, false)
             .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: 0.38))
             .clipped()
+            .nativeMediaZoomSource(
+              id: "discover-hero|\(index)|\(item.id)", in: zoomNamespace, cornerRadius: 0)
             .offset(x: (CGFloat(index) - position) * width)
         }
       }
@@ -689,7 +694,7 @@ struct NativeDiscoverPage: View {
     min(max(-scrollOffset / max(height * 0.62, 1), 0), 1)
   }
 
-  /// 主视觉固定于滚动层后方，上滚时轻视差 + 渐进柔焦 + 多段软边溶解，下拉时自然延展；横滑轮播时背景图随页同步平移。
+  /// 主视觉固定于滚动层后方，上滚时轻视差 + 轻微放大 + 渐进柔焦 + 多段软边溶解，下拉时自然延展；横滑轮播时背景图随页同步平移。
   private func featureBackground(
     width: CGFloat, height: CGFloat,
     progress: CGFloat, eased: CGFloat
@@ -698,6 +703,8 @@ struct NativeDiscoverPage: View {
     let pullDown = max(scrollOffset, 0)
     let backdropHeight = height * 1.08 + pullDown
     let parallax = reduceMotion ? 0 : -min(scrollUp, height) * 0.07
+    let heroScale = MediaDetailHeroMotion.scrollUpScale(
+      scrollOffset: scrollOffset, heroHeight: height, reduceMotion: reduceMotion)
     let blurRadius: CGFloat = (reduceMotion || reduceTransparency) ? 0 : eased * 18
     let visibility = max(0, 1 - Double(eased) * 0.94)
     let isLight = colorScheme == .light
@@ -709,7 +716,8 @@ struct NativeDiscoverPage: View {
     return ZStack(alignment: .bottom) {
       NativeDiscoverHeroBackdropStrip(
         pager: heroPager, items: content.featuredItems, fallbackIndex: selectedFeatureIndex,
-        width: width, height: backdropHeight, artwork: artwork
+        width: width, height: backdropHeight, scale: heroScale,
+        zoomNamespace: zoomNamespace, artwork: artwork
       )
       .blur(radius: blurRadius, opaque: false)
       // 仅底部多段平滑融底：默认首屏顶部保持 100% 无遮挡，中下段适度提前承托确保片名与海报画面层次清晰。
@@ -818,7 +826,7 @@ struct NativeDiscoverPage: View {
         TabView(selection: $selectedFeatureIndex) {
           ForEach(Array(content.featuredItems.enumerated()), id: \.element.id) { index, item in
             featureForeground(
-              item, height: pageHeight, isCompactLandscape: isCompactLandscape
+              item, index: index, height: pageHeight, isCompactLandscape: isCompactLandscape
             )
             .background {
               // 每页上报相对轮播容器的横向偏移，驱动固定背景层随横滑同步平移。
@@ -837,7 +845,7 @@ struct NativeDiscoverPage: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: selectedFeatureIndex)
         carouselIndicators
       } else if let item = content.featuredItems.first {
-        featureForeground(item, height: height, isCompactLandscape: isCompactLandscape)
+        featureForeground(item, index: 0, height: height, isCompactLandscape: isCompactLandscape)
       }
     }
     .frame(maxWidth: .infinity)
@@ -864,10 +872,11 @@ struct NativeDiscoverPage: View {
 
   /// 标题、评分与简介浮于独立背景上方，随列表正常上移，深浅色自适应高对比前景。
   private func featureForeground(
-    _ item: NativeDiscoverFeature, height: CGFloat, isCompactLandscape: Bool = false
+    _ item: NativeDiscoverFeature, index: Int, height: CGFloat, isCompactLandscape: Bool = false
   ) -> some View {
-    Button {
-      onOpenMedia(item.id, nil)
+    let zoomSourceID = "discover-hero|\(index)|\(item.id)"
+    return Button {
+      onOpenMedia(item.id, zoomSourceID)
     } label: {
       VStack(spacing: 0) {
         Spacer(minLength: isCompactLandscape ? 36 : 0)
