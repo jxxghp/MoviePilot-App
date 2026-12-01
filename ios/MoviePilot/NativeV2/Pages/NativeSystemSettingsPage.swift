@@ -1017,23 +1017,31 @@ struct NativeSystemUpdateStatus: Decodable, Sendable {
     (updates ?? []).first { $0.type == "resources" }
   }
 
+  /// 规范化服务端版本号前缀：已带 `v`/`V` 时不再重复拼接，空值返回 `--`。
+  static func formattedVersion(_ raw: String?) -> String {
+    let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "--" }
+    if trimmed.hasPrefix("v") { return trimmed }
+    if trimmed.hasPrefix("V") { return "v" + trimmed.dropFirst() }
+    return "v\(trimmed)"
+  }
+
   /// 设置入口统一展示的状态摘要，完全依据服务端返回的聚合状态生成。
   var entrySummary: String {
-    let ver = currentVersion.isEmpty ? "--" : currentVersion
+    let ver = Self.formattedVersion(currentVersion)
     switch state {
     case "available":
-      return "v\(ver) · 有可用更新"
+      return "\(ver) · 有可用更新"
     case "downloading":
       return "正在下载更新 \(progress ?? 0)%"
     case "ready":
-      let target = (version?.isEmpty == false) ? version! : "--"
-      return "待安装 · v\(target)"
+      return "待安装 · \(Self.formattedVersion(version))"
     case "installing":
       return "正在安装更新…"
     case "failed":
       return "更新失败 · 点击查看"
     default:
-      return "v\(ver) · 已是最新"
+      return "\(ver) · 已是最新"
     }
   }
 }
@@ -1288,7 +1296,7 @@ struct NativeServerUpdateSheet: View {
           .disabled(busyLabel != nil)
           .accessibilityIdentifier("native-server-update-refresh")
         }
-        Text("v\(status.currentVersion.isEmpty ? "--" : status.currentVersion)")
+        Text(NativeSystemUpdateStatus.formattedVersion(status.currentVersion))
           .font(.title2.weight(.bold))
           .monospacedDigit()
         HStack {

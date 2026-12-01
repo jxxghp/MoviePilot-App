@@ -4002,6 +4002,21 @@ export struct HarmonySettingsHubPage {
     });
   }
 
+  /** 规范化服务端版本号前缀：已带 `v`/`V` 时不重复拼接，空值返回 `--`。 */
+  private formatServerVersionLabel(raw: string): string {
+    const trimmed = (raw || '').trim();
+    if (trimmed.length === 0) {
+      return '--';
+    }
+    if (trimmed.startsWith('v')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('V')) {
+      return `v${trimmed.slice(1)}`;
+    }
+    return `v${trimmed}`;
+  }
+
   /** 入口副标题与服务端状态保持一致，不做客户端本地判断。 */
   private serverUpdateSummaryText(): string {
     const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
@@ -4009,13 +4024,13 @@ export struct HarmonySettingsHubPage {
       return '检查服务端版本与更新';
     }
     if (snapshot.state === 'available') {
-      return `v${snapshot.currentVersion} · 有可用更新`;
+      return `${this.formatServerVersionLabel(snapshot.currentVersion)} · 有可用更新`;
     }
     if (snapshot.state === 'downloading') {
       return `正在下载更新 ${snapshot.progress}%`;
     }
     if (snapshot.state === 'ready') {
-      return `待安装 · v${snapshot.version}`;
+      return `待安装 · ${this.formatServerVersionLabel(snapshot.version)}`;
     }
     if (snapshot.state === 'installing') {
       return '正在安装更新…';
@@ -4023,7 +4038,7 @@ export struct HarmonySettingsHubPage {
     if (snapshot.state === 'failed') {
       return '更新失败 · 点击查看';
     }
-    return `v${snapshot.currentVersion} · 已是最新`;
+    return `${this.formatServerVersionLabel(snapshot.currentVersion)} · 已是最新`;
   }
 
   /** 主程序更新项。 */
@@ -4288,7 +4303,7 @@ export struct HarmonySettingsHubPage {
         }
         .width('100%')
 
-        Text(`v${snapshot.currentVersion.length > 0 ? snapshot.currentVersion : '--'}`)
+        Text(this.formatServerVersionLabel(snapshot.currentVersion))
           .fontSize(24)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))

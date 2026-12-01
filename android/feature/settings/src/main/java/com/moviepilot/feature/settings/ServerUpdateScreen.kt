@@ -353,7 +353,7 @@ private fun SummaryCard(
                 Text(loadError, color = colors.danger, fontSize = 13.sp)
             } else if (status != null) {
                 Text(
-                    "v${status.currentVersion.ifBlank { "--" }}",
+                    formatServerVersionLabel(status.currentVersion),
                     color = colors.textPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -594,6 +594,15 @@ private fun versionArrow(current: String?, target: String?): String {
 private fun formatServerTime(raw: String?): String {
     if (raw.isNullOrBlank()) return "--"
     return raw.replace('T', ' ').take(16)
+}
+
+/** 规范化服务端版本号前缀：已带 `v`/`V` 时不重复拼接，空值返回 `--`。 */
+internal fun formatServerVersionLabel(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return "--"
+    if (trimmed.startsWith("v")) return trimmed
+    if (trimmed.startsWith("V")) return "v${trimmed.drop(1)}"
+    return "v$trimmed"
 }
 
 /** 下载大小后缀，仅在有总量时展示。 */

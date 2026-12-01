@@ -305,12 +305,12 @@ fun SettingsHubScreen(
     val updateSnapshot = serverUpdate
     val serverUpdateSummary = when {
         updateSnapshot == null -> "检查服务端版本与更新"
-        updateSnapshot.state == "available" -> "v${updateSnapshot.currentVersion.ifBlank { "--" }} · 有可用更新"
+        updateSnapshot.state == "available" -> "${formatServerVersionLabel(updateSnapshot.currentVersion)} · 有可用更新"
         updateSnapshot.state == "downloading" -> "正在下载更新 ${updateSnapshot.progress}%"
-        updateSnapshot.state == "ready" -> "待安装 · v${updateSnapshot.version?.takeIf { it.isNotBlank() } ?: "--"}"
+        updateSnapshot.state == "ready" -> "待安装 · ${formatServerVersionLabel(updateSnapshot.version)}"
         updateSnapshot.state == "installing" -> "正在安装更新…"
         updateSnapshot.state == "failed" -> "更新失败 · 点击查看"
-        else -> "v${updateSnapshot.currentVersion.ifBlank { "--" }} · 已是最新"
+        else -> "${formatServerVersionLabel(updateSnapshot.currentVersion)} · 已是最新"
     }
     val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.02f, 1f) else 0f
     val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
