@@ -1948,12 +1948,7 @@ fun MediaSeasonDetailScreen(
 
                 if (isLoading && episodes.isEmpty()) {
                     item(key = "episodes_skeleton") {
-                        NativeCardListSkeleton(
-                            style = SkeletonCardStyle.PosterRow,
-                            count = 4,
-                            columns = cardCols,
-                            contentPadding = PaddingValues(0.dp),
-                        )
+                        SeasonEpisodeListSkeleton(columns = cardCols)
                     }
                 } else if (episodes.isEmpty()) {
                     item(key = "episodes_empty") {
@@ -2044,6 +2039,18 @@ fun MediaSeasonDetailScreen(
             onPlayMedia = onPlayMedia,
         )
     }
+}
+
+/** 分季列表内的加载占位：使用静态行列，避免嵌套纵向懒加载容器的无限高度测量。 */
+@Composable
+internal fun SeasonEpisodeListSkeleton(columns: Int) {
+    NativeCardListSkeleton(
+        style = SkeletonCardStyle.PosterRow,
+        count = 4,
+        columns = columns,
+        contentPadding = PaddingValues(0.dp),
+        scrollable = false,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
