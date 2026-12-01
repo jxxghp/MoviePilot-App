@@ -661,27 +661,6 @@ struct NativeSubscriptionsPage: View {
             }
 
             Spacer(minLength: 0)
-
-            Menu {
-              cardMenuActions(for: item)
-            } label: {
-              Image(systemName: "ellipsis")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary.opacity(0.76))
-                .frame(width: 32, height: 32)
-                .background {
-                  Circle()
-                    .fill(
-                      colorScheme == .light
-                        ? Color.black.opacity(0.045)
-                        : Color.white.opacity(0.065)
-                    )
-                }
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("更多订阅操作")
-            .accessibilityIdentifier("native-subscribe-more-\(item.id)")
           }
           .padding(.top, 2)
         }
@@ -698,7 +677,7 @@ struct NativeSubscriptionsPage: View {
     .accessibilityIdentifier("native-subscribe-card-\(item.id)")
   }
 
-  /// 订阅卡片长按菜单与「更多」按钮共用的操作项（对齐 Web `SubscribeCard.vue`）。
+  /// 订阅卡片长按菜单操作项（对齐 Web `SubscribeCard.vue`）。
   @ViewBuilder
   private func cardMenuActions(for item: NativeSubscribeItem) -> some View {
     Button {
