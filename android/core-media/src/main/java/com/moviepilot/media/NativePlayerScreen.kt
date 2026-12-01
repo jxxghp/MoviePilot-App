@@ -4337,13 +4337,30 @@ private fun VideoTopBarOverlay(
                     val chapters = request.chapters.filter { it.startMs >= 0 && (session.durationMs <= 0 || it.startMs < session.durationMs) }
                     val current = chapters.lastOrNull { it.startMs <= session.positionMs }
                     chapters.forEachIndexed { index, chapter ->
-                        DropdownMenuItem(text = {
-                            Text("${if (current == chapter) "✓ " else ""}${chapter.title.ifBlank { "章节 ${index + 1}" }}  ${formatDurationMs(chapter.startMs)}")
-                        }, onClick = {
-                            controller.activeSeekTo(chapter.startMs)
-                            ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
-                            ui.hudMessage = chapter.title.ifBlank { "章节 ${index + 1}" }
-                        })
+                        DropdownMenuItem(
+                            leadingIcon = if (!chapter.imageUrl.isNullOrBlank()) {
+                                {
+                                    AsyncImage(
+                                        model = chapter.imageUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 58.dp, height = 33.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            text = {
+                                Text("${if (current == chapter) "✓ " else ""}${chapter.title.ifBlank { "章节 ${index + 1}" }}  ${formatDurationMs(chapter.startMs)}")
+                            },
+                            onClick = {
+                                controller.activeSeekTo(chapter.startMs)
+                                ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
+                                ui.hudMessage = chapter.title.ifBlank { "章节 ${index + 1}" }
+                            },
+                        )
                     }
                 } else {
                     if (!isLandscape) {
