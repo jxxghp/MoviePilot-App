@@ -338,6 +338,7 @@ fun MoviePilotBottomNavigationBar(
                             .then(
                                 if (active) Modifier.border(0.75.dp, activePillBorder, CircleShape) else Modifier,
                             )
+                            .remoteFocusHighlight(CircleShape)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = ripple(bounded = true, color = scheme.primary),
@@ -386,6 +387,7 @@ fun MoviePilotBottomNavigationBar(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
+                    .remoteFocusHighlight(CircleShape)
                     .clickable(
                         interactionSource = searchInteraction,
                         indication = ripple(bounded = true, color = scheme.primary),
@@ -459,7 +461,8 @@ fun FloatingNavigationRail(
                     color = scheme.primary,
                     contentColor = scheme.onPrimary,
                     shadowElevation = 2.dp,
-                    modifier = Modifier.size(if (compactHeight) 42.dp else 52.dp),
+                    modifier = Modifier.size(if (compactHeight) 42.dp else 52.dp)
+                        .remoteFocusHighlight(CircleShape),
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
@@ -489,6 +492,7 @@ fun FloatingNavigationRail(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
+                            .remoteFocusHighlight(CircleShape)
                             .clickable(
                                 interactionSource = interaction,
                                 indication = ripple(bounded = true, color = scheme.primary),

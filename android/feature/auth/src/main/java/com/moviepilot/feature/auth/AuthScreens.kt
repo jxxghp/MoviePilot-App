@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -81,6 +82,9 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeBrandDrawable
+import com.moviepilot.designsystem.rememberIsTelevision
+import com.moviepilot.designsystem.remoteFocusHighlight
+import com.moviepilot.designsystem.remoteInitialFocus
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativePasskeyAuthenticator
@@ -109,6 +113,7 @@ fun ServerConnectionScreen(
 ) {
     val colors = LocalMoviePilotColors.current
     val cfg = LocalConfiguration.current
+    val isTelevision = rememberIsTelevision()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
@@ -121,7 +126,7 @@ fun ServerConnectionScreen(
     @Composable
     fun ServerFormColumn() {
         Column(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().remoteInitialFocus(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CinematicPanel(padding = 16.dp) {
@@ -142,7 +147,7 @@ fun ServerConnectionScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
                             )
                         }
                     }
@@ -181,6 +186,7 @@ fun ServerConnectionScreen(
                             checked = allowSelfSignedTls,
                             onCheckedChange = onToggleSelfSignedTls,
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                            modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )
                     }
                 }
@@ -255,7 +261,7 @@ fun ServerConnectionScreen(
                     savedServers.forEach { entry ->
                         CinematicPanel(
                             padding = 14.dp,
-                            modifier = Modifier.clickable { onSelectSaved(entry) },
+                            modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(20.dp)).clickable { onSelectSaved(entry) },
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -292,7 +298,7 @@ fun ServerConnectionScreen(
                                 }
                                 IconButton(
                                     onClick = { onDeleteSaved(entry.url) },
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier.size(34.dp).remoteFocusHighlight(CircleShape),
                                 ) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
@@ -331,6 +337,7 @@ fun ServerConnectionScreen(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         onClick = onBack,
+                        modifier = Modifier.remoteFocusHighlight(CircleShape),
                         size = 38.dp,
                     )
                 } else {
@@ -343,6 +350,8 @@ fun ServerConnectionScreen(
                     icon = Icons.Outlined.Language,
                     contentDescription = "语言",
                     onClick = {},
+                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
+                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
                     size = 38.dp,
                 )
             }
@@ -390,6 +399,7 @@ fun ServerConnectionScreen(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         onClick = onBack,
+                        modifier = Modifier.remoteFocusHighlight(CircleShape),
                     )
                 } else {
                     Spacer(Modifier.size(44.dp))
@@ -401,6 +411,8 @@ fun ServerConnectionScreen(
                     icon = Icons.Outlined.Language,
                     contentDescription = "语言",
                     onClick = {},
+                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
+                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
                 )
             }
 
@@ -427,6 +439,7 @@ fun LoginScreen(
 ) {
     val colors = LocalMoviePilotColors.current
     val cfg = LocalConfiguration.current
+    val isTelevision = rememberIsTelevision()
     val context = LocalContext.current
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
     val scope = rememberCoroutineScope()
@@ -471,6 +484,7 @@ fun LoginScreen(
                 .clip(CircleShape)
                 .background(colors.chipFill)
                 .border(0.7.dp, colors.chipBorder, CircleShape)
+                .remoteFocusHighlight(CircleShape)
                 .clickable(onClick = onSwitchServer)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -485,7 +499,7 @@ fun LoginScreen(
     @Composable
     fun LoginFormColumn() {
         Column(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().remoteInitialFocus(serverUrl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CinematicPanel(padding = 16.dp) {
@@ -504,7 +518,7 @@ fun LoginScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
                             )
                         }
                     }
@@ -524,10 +538,10 @@ fun LoginScreen(
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
                             )
                         }
-                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape)) {
                             Icon(
                                 if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = "显示密码",
@@ -552,7 +566,7 @@ fun LoginScreen(
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                     cursorBrush = SolidColor(colors.accent),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
                                 )
                             }
                         }
@@ -574,6 +588,7 @@ fun LoginScreen(
                             checked = keepLogin,
                             onCheckedChange = { keepLogin = it; repository.secretStore.keepLogin = it },
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                            modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )
                     }
                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 6.dp))
@@ -587,6 +602,7 @@ fun LoginScreen(
                             checked = rememberCreds,
                             onCheckedChange = { rememberCreds = it; repository.secretStore.rememberCredentials = it },
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                            modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )
                     }
                 }
@@ -751,6 +767,7 @@ fun LoginScreen(
                     icon = Icons.Outlined.Dns,
                     contentDescription = "切换服务",
                     onClick = onSwitchServer,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
                     size = 38.dp,
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -760,6 +777,8 @@ fun LoginScreen(
                     icon = Icons.Outlined.Language,
                     contentDescription = "语言",
                     onClick = {},
+                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
+                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
                     size = 38.dp,
                 )
             }
@@ -806,6 +825,7 @@ fun LoginScreen(
                     icon = Icons.Outlined.Dns,
                     contentDescription = "切换服务",
                     onClick = onSwitchServer,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text("登录", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -814,6 +834,8 @@ fun LoginScreen(
                     icon = Icons.Outlined.Language,
                     contentDescription = "语言",
                     onClick = {},
+                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
+                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
                 )
             }
 
@@ -843,6 +865,7 @@ private fun CloudflareAccessCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .remoteFocusHighlight()
                     .clickable(enabled = showAuthenticate && !busy, onClick = onAuthenticate),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -895,6 +918,7 @@ private fun CloudflareAccessCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .remoteFocusHighlight()
                         .clickable(onClick = onClear)
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -975,6 +999,7 @@ private fun GlassPrimaryPillButton(
             .clip(CircleShape)
             .background(bgBrush)
             .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.16f), CircleShape)
+            .remoteFocusHighlight(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1033,6 +1058,7 @@ private fun SecondaryAuthPillButton(
     Box(
         modifier = modifier
             .height(48.dp)
+            .remoteFocusHighlight(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 2.dp)
             .clip(CircleShape)

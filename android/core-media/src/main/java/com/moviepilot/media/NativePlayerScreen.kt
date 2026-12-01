@@ -40,6 +40,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -148,6 +150,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
@@ -201,6 +207,8 @@ import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.rememberIsTelevision
+import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.danmaku.DanmakuManualMatchBottomSheet
 import com.moviepilot.media.danmaku.DanmakuOverlayView
 import com.moviepilot.media.danmaku.DanmakuPreferencesStore
@@ -1896,6 +1904,7 @@ private fun PlayerBackAndCommonTimersEffect(
     val ui = controller.ui
     val session = controller.session
     val request = controller.request
+    val isTelevision = rememberIsTelevision()
 
     BackHandler(enabled = ui.isLocked) {
         ui.controlsVisible = true
@@ -1903,7 +1912,14 @@ private fun PlayerBackAndCommonTimersEffect(
         ui.hudMessage = "屏幕已锁定，请点击左下角锁图标解锁"
     }
     BackHandler(enabled = !ui.isLocked) {
-        if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet)) {
+        if (!request.isAudio && isTelevision && ui.anySheetOpen) {
+            // 独立窗口弹层先由自身处理返回；同窗口抽屉在这里关闭，绝不直接退出。
+            ui.dismissSheetsOnPipEnter()
+            ui.bumpInteraction()
+        } else if (!request.isAudio && isTelevision && ui.controlsVisible) {
+            ui.controlsVisible = false
+            ui.bumpInteraction()
+        } else if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet)) {
             ui.showQueueSheet = false
             ui.showSubtitleSheet = false
             ui.showAudioTrackSheet = false
@@ -3712,6 +3728,54 @@ private fun NativeVideoPlayerStage(
     val isVideoLoading = !session.videoReadyForControls && !session.playbackLoadFailed
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    val isTelevision = rememberIsTelevision()
+    val remoteKeys = remember(ui) { RemotePlaybackKeys() }
+    val videoFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    val unlockFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isTelevision, ui.controlsVisible, ui.anySheetOpen, ui.isLocked, ui.isInPipMode, isVideoLoading) {
+        if (!isTelevision || ui.isInPipMode || ui.anySheetOpen) return@LaunchedEffect
+        // 等控件挂载/移除后再定向归还焦点，避免自动隐藏后落到顶部“返回”。
+        androidx.compose.runtime.withFrameNanos { }
+        val target = when {
+            !ui.controlsVisible || isVideoLoading -> videoFocus
+            ui.isLocked -> unlockFocus
+            else -> playFocus
+        }
+        target.requestFocus()
+    }
+
+    val remoteModifier = if (isTelevision) Modifier.onPreviewKeyEvent { keyEvent ->
+        val event = keyEvent.nativeKeyEvent
+        val result = remoteKeys.handle(
+            RemotePlaybackKeyEvent(event.keyCode, event.action, event.repeatCount, event.downTime,
+                event.deviceId, event.isCanceled),
+            RemotePlaybackKeyContext(
+                isTelevision = true,
+                controlsVisible = ui.controlsVisible,
+                menuOpen = ui.anySheetOpen,
+                isLocked = ui.isLocked,
+                inPictureInPicture = ui.isInPipMode,
+                isPlaying = controller.activeIsPlaying(),
+                positionMs = controller.activeCurrentPositionMs(),
+                durationMs = controller.activeDurationMs(),
+                canSeek = controller.isMpvActive || controller.exoPlayer?.isCurrentMediaItemSeekable == true,
+            ),
+        )
+        if (result.interaction) ui.bumpInteraction()
+        when (val action = result.action) {
+            RemotePlaybackAction.ShowControls -> ui.controlsVisible = true
+            RemotePlaybackAction.Play -> controller.activePlay()
+            RemotePlaybackAction.Pause -> controller.activePause()
+            is RemotePlaybackAction.SeekTo -> {
+                controller.activeSeekTo(action.positionMs)
+                ui.hudMessage = "跳转至 ${formatDurationMs(action.positionMs)}"
+            }
+            null -> Unit
+        }
+        result.consumed
+    }.focusGroup() else Modifier
 
     val prefetchedSnapshot = session.prefetchedSubtitles.toMap()
     val subtitleChoices = remember(
@@ -3757,6 +3821,7 @@ private fun NativeVideoPlayerStage(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .then(remoteModifier)
             .pointerInput(ui.isLocked, controller.speedIndex) {
                 detectTapGestures(
                     onPress = {
@@ -3879,6 +3944,11 @@ private fun NativeVideoPlayerStage(
                 },
             ),
     ) {
+        // 独立的画面焦点落点只在隐藏/加载时可聚焦；可见控件始终使用各自的节点。
+        Box(Modifier.fillMaxSize().then(if (isTelevision) Modifier
+            .focusRequester(videoFocus)
+            .focusProperties { canFocus = (!ui.controlsVisible || isVideoLoading) && !ui.anySheetOpen && !ui.isInPipMode }
+            .focusable() else Modifier))
         VideoSurfaceCanvas(controller = controller)
 
         if (request.danmakuEnabled && !ui.isInPipMode) {
@@ -3972,6 +4042,7 @@ private fun NativeVideoPlayerStage(
                     }
                 },
                 modifier = Modifier.align(Alignment.BottomStart)
+                    .then(if (isTelevision) Modifier.focusRequester(unlockFocus) else Modifier)
                     .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(start = 20.dp, bottom = 10.dp),
             )
@@ -3994,6 +4065,7 @@ private fun NativeVideoPlayerStage(
             VideoCenterTransportOverlay(
                 controller = controller,
                 compactVideoHeight = compactVideoHeight,
+                playModifier = if (isTelevision) Modifier.focusRequester(playFocus) else Modifier,
                 modifier = Modifier.align(Alignment.Center),
             )
 
@@ -4093,6 +4165,10 @@ private fun NativeVideoPlayerStage(
 private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
     val ui = controller.ui
     val session = controller.session
+    val isTelevision = rememberIsTelevision()
+    val surfaceModifier = Modifier.fillMaxSize().then(
+        if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier,
+    )
     if (controller.isMpvActive) {
         val activeMpv = session.mpvEngineHolder
         if (activeMpv != null) {
@@ -4100,6 +4176,10 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
+                            if (isTelevision) {
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                            }
                             keepScreenOn = true
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4113,7 +4193,7 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                         activeMpv.attachExistingSurfaceIfReady(sv.holder)
                         activeMpv.setResizeMode(ui.resizeModeIndex)
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = surfaceModifier,
                 )
             }
         }
@@ -4124,6 +4204,11 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                 val layoutId = if (useTexture) R.layout.mp_player_view_texture else R.layout.mp_player_view_surface
                 (LayoutInflater.from(ctx).inflate(layoutId, null) as PlayerView).apply {
                     useController = false
+                    if (isTelevision) {
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    }
                     keepScreenOn = true
                     player = controller.exoPlayer
                     subtitleView?.setFractionalTextSize(
@@ -4142,7 +4227,7 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                     SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * controller.playbackPrefs.subtitleScale,
                 )
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = surfaceModifier,
         )
     }
 }
@@ -4179,7 +4264,7 @@ private fun VideoIconButton(
     enabled: Boolean = true,
     tint: Color = Color.White,
 ) {
-    IconButton(onClick = onClick, modifier = modifier.size(44.dp), enabled = enabled) {
+    IconButton(onClick = onClick, modifier = modifier.size(44.dp).remoteFocusHighlight(CircleShape), enabled = enabled) {
         Icon(icon, contentDescription = label, tint = tint.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(18.dp))
     }
 }
@@ -4309,7 +4394,12 @@ private fun VideoTopBarOverlay(
 
 /** 中央左右键统一采用上一项/下一项图标：优先定位章节，无章节时直接切换上一集/下一集（快进快退由左右双击承担）。 */
 @Composable
-private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, compactVideoHeight: Boolean, modifier: Modifier = Modifier) {
+private fun VideoCenterTransportOverlay(
+    controller: PlayerRuntimeController,
+    compactVideoHeight: Boolean,
+    modifier: Modifier = Modifier,
+    playModifier: Modifier = Modifier,
+) {
     val ui = controller.ui
     val session = controller.session
     val duration = session.durationMs
@@ -4345,7 +4435,7 @@ private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, com
             ui.bumpInteraction()
         }
         VideoTransportButton(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (controller.isPlaying) "暂停" else "播放", true) {
+            if (controller.isPlaying) "暂停" else "播放", true, modifier = playModifier) {
             if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
             ui.bumpInteraction()
         }
@@ -4369,9 +4459,17 @@ private fun VideoCenterTransportOverlay(controller: PlayerRuntimeController, com
 
 /** 中央三键统一使用轻边线和半透明圆底。 */
 @Composable
-private fun VideoTransportButton(icon: ImageVector, label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun VideoTransportButton(
+    icon: ImageVector,
+    label: String,
+    primary: Boolean,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = Color.Black.copy(alpha = 0.28f),
-        border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.10f)), modifier = Modifier.size(if (primary) 68.dp else 54.dp)) {
+        border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.10f)), modifier = modifier
+            .size(if (primary) 68.dp else 54.dp).remoteFocusHighlight(CircleShape)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = if (enabled) 1f else 0.42f), modifier = Modifier.size(if (primary) 26.dp else 22.dp))
         }
@@ -4568,6 +4666,7 @@ private fun VideoUpNextCardOverlay(
 }
 
 /** 视频播放器右侧小巧半透明滑出抽屉（横竖屏均紧凑贴边，不遮挡半屏画面）。 */
+@kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun VideoRightSideDrawer(
     visible: Boolean,
@@ -4584,6 +4683,8 @@ private fun VideoRightSideDrawer(
         (cfg.screenWidthDp * 0.74f).dp.coerceIn(232.dp, 296.dp)
     }
     val maxPanelHeight = (cfg.screenHeightDp - 28).coerceAtLeast(180).dp
+    val isTelevision = rememberIsTelevision()
+    val closeFocus = remember { FocusRequester() }
 
     AnimatedVisibility(
         visible = visible,
@@ -4591,10 +4692,17 @@ private fun VideoRightSideDrawer(
         exit = fadeOut(tween(150)),
         modifier = Modifier.fillMaxSize(),
     ) {
+        LaunchedEffect(visible, isTelevision) {
+            if (visible && isTelevision) {
+                androidx.compose.runtime.withFrameNanos { }
+                closeFocus.requestFocus()
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.28f))
+                .then(if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier)
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
@@ -4616,6 +4724,7 @@ private fun VideoRightSideDrawer(
                         .padding(end = 10.dp, top = 10.dp, bottom = 10.dp)
                         .width(panelWidth)
                         .heightIn(max = maxPanelHeight)
+                        .then(if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier)
                         .clickable(
                             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                             indication = null,
@@ -4623,7 +4732,11 @@ private fun VideoRightSideDrawer(
                         ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            .then(if (isTelevision) Modifier.focusProperties {
+                                // 关闭动画期间放行退出，使播放器能重新接管焦点。
+                                exit = { if (visible) FocusRequester.Cancel else FocusRequester.Default }
+                            }.focusGroup() else Modifier),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
@@ -4637,7 +4750,9 @@ private fun VideoRightSideDrawer(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)
+                                .then(if (isTelevision) Modifier.focusRequester(closeFocus) else Modifier)
+                                .remoteFocusHighlight(CircleShape)) {
                                 Icon(
                                     Icons.Rounded.Close,
                                     contentDescription = "关闭",
@@ -4680,6 +4795,7 @@ private fun VideoQueueRightDrawer(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(11.dp))
                         .background(if (current) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                        .remoteFocusHighlight(RoundedCornerShape(11.dp))
                         .clickable { onSelectEpisode(idx) }
                         .padding(horizontal = 11.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -4737,6 +4853,7 @@ private fun VideoSubtitleRightDrawer(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(11.dp))
                         .background(if (choice.selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
+                        .remoteFocusHighlight(RoundedCornerShape(11.dp))
                         .clickable { onSelectChoice(choice) }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,

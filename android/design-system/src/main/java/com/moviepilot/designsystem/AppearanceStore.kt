@@ -1166,7 +1166,9 @@ fun MoviePilotTheme(
         colorScheme = materialScheme,
         typography = MoviePilotTypography,
     ) {
+        val remoteIndication = rememberRemoteFocusIndication()
         CompositionLocalProvider(
+            androidx.compose.foundation.LocalIndication provides remoteIndication,
             LocalAppearanceStore provides appearanceStore,
             LocalMoviePilotColors provides colors,
             content = content,

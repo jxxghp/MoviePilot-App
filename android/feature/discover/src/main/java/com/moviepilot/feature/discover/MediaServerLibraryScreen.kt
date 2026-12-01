@@ -31,7 +31,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +83,8 @@ import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.rememberIsTelevision
+import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
@@ -124,6 +128,7 @@ fun MediaServerLibraryScreen(
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
+    val isTelevision = rememberIsTelevision()
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
@@ -271,12 +276,31 @@ fun MediaServerLibraryScreen(
         }
     }
 
+    val refreshLibrary: () -> Unit = {
+        if (!isRefreshing && !isLoading && !isLoadingLibraries) {
+            isRefreshing = true
+            scope.launch { reload(showSpinner = false) }
+        }
+    }
+
     val activeLibIdx = libraries.indexOfFirst { it.id == activeLibraryId }.coerceAtLeast(0)
 
     ExpressiveTintedScaffold(
         title = activeLibraryName,
         subtitle = activeServer.takeIf { it.isNotBlank() },
         onBack = onBack,
+        actions = if (isTelevision) {
+            {
+                Button(
+                    onClick = refreshLibrary,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isRefreshing || isLoading || isLoadingLibraries) "刷新中…" else "刷新")
+                }
+            }
+        } else null,
         headerExtra = if (libraries.isNotEmpty()) {
             {
                 ExpressivePillTabRow(
@@ -310,10 +334,7 @@ fun MediaServerLibraryScreen(
     ) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
-            onRefresh = {
-                isRefreshing = true
-                scope.launch { reload(showSpinner = false) }
-            },
+            onRefresh = refreshLibrary,
             modifier = Modifier.fillMaxSize(),
         ) {
             ProvideSkeletonShimmer {
@@ -396,11 +417,11 @@ fun MediaServerLibraryScreen(
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                                     cursorBrush = SolidColor(colors.accent),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
                                 )
                             }
                             if (searchText.isNotEmpty()) {
-                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp)) {
+                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp).remoteFocusHighlight(CircleShape)) {
                                     Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
