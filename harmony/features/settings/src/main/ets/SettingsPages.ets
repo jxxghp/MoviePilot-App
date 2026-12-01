@@ -4299,7 +4299,7 @@ export struct HarmonySettingsHubPage {
             .fontSize(12)
             .fontColor(mpSecondaryText(this.isDark))
           Blank()
-          Text(snapshot.autoUpdate ? '自动检查已开启' : '自动检查未开启')
+          Text(snapshot.autoUpdate ? '服务端自动检查已开启' : '服务端自动检查未开启')
             .fontSize(12)
             .fontColor(snapshot.autoUpdate ? this.accentHex : mpSecondaryText(this.isDark))
         }

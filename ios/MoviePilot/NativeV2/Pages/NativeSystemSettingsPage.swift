@@ -1290,7 +1290,7 @@ private struct NativeServerUpdateSheet: View {
             .font(.caption)
             .foregroundStyle(.secondary)
           Spacer(minLength: 0)
-          Text(status.autoUpdate == true ? "自动检查已开启" : "自动检查未开启")
+          Text(status.autoUpdate == true ? "服务端自动检查已开启" : "服务端自动检查未开启")
             .font(.caption)
             .foregroundStyle(status.autoUpdate == true ? Color.accentColor : .secondary)
         }

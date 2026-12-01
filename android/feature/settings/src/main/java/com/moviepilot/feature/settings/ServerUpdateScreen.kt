@@ -367,7 +367,7 @@ private fun SummaryCard(
                         fontSize = 12.sp,
                     )
                     Text(
-                        if (status.autoUpdate) "自动检查已开启" else "自动检查未开启",
+                        if (status.autoUpdate) "服务端自动检查已开启" else "服务端自动检查未开启",
                         color = if (status.autoUpdate) colors.accent else colors.textMuted,
                         fontSize = 12.sp,
                     )
