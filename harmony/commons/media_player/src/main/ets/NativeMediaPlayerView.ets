@@ -2272,7 +2272,7 @@ export struct NativeMediaPlayerView {
           .clip(true)
       } else {
         SymbolGlyph($r('sys.symbol.music'))
-          .fontSize(Math.round(sizeVp * 0.34))
+          .fontSize(Math.max(12, Math.round(sizeVp * 0.34)))
           .fontColor(['#317AF7'])
       }
     }
@@ -2828,7 +2828,7 @@ export struct NativeMediaPlayerView {
         if (this.durationMs > 0) {
           ForEach(this.videoChapters(), (chapter: MpPlaybackChapter, index: number) => {
             Button({ type: ButtonType.Circle }) {
-              Circle().width(6).height(6)
+              Circle().width(8).height(8)
                 .fill(this.positionMs >= chapter.startMs &&
                   (index + 1 >= this.videoChapters().length || this.positionMs < this.videoChapters()[index + 1].startMs)
                   ? '#00FFFF' : Color.White)
@@ -2871,7 +2871,7 @@ export struct NativeMediaPlayerView {
     Row({ space: 12 }) {
       SymbolGlyph(symbol).fontSize(20).fontColor([Color.White])
       Text(title).fontSize(15).fontColor(Color.White).layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor(['#99FFFFFF'])
+      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor(['#99FFFFFF'])
     }
     .width('100%').padding(14).borderRadius(14).backgroundColor('#18FFFFFF')
     .onClick(onTap)
@@ -4084,7 +4084,7 @@ export struct NativeMediaPlayerView {
           Column() {
             // 横屏在右上角外露画面比例、小窗、投屏与更多；竖屏将辅助图标统一折进更多菜单。
             Row({ space: 8 }) {
-              this.videoControlIcon($r('sys.symbol.chevron_left'), '返回', false, () => this.onClose())
+              this.videoControlIcon($r('sys.symbol.chevron_backward'), '返回', false, () => this.onClose())
               Text(this.displayTitle).fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               if (this.videoReadyForControls) {
@@ -4098,14 +4098,7 @@ export struct NativeMediaPlayerView {
                   this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported && this.activeEngineKind === 'native')
                   this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
                 }
-                Button({ type: ButtonType.Circle }) {
-                  Row({ space: 3 }) {
-                    Circle().width(3).height(3).fill(Color.White)
-                    Circle().width(3).height(3).fill(Color.White)
-                    Circle().width(3).height(3).fill(Color.White)
-                  }
-                }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-                  .accessibilityText('更多播放选项').onClick(() => this.openSheet('more'))
+                this.videoControlIcon($r('sys.symbol.dot_grid_1x2'), '更多播放选项', false, () => this.openSheet('more'))
               }
             }
             .width('100%')

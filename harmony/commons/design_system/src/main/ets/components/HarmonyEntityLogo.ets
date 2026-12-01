@@ -338,7 +338,7 @@ export struct HarmonyMultiRatingsRow {
               .backgroundColor('#02A9FF')
             } else if (b.source === 'community') {
               Text('★')
-                .fontSize(this.compact ? 11 : 12.5)
+                .fontSize(this.compact ? 12 : 12.5)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#FFE27A')
             } else {

@@ -1086,7 +1086,7 @@ export struct HarmonyLibraryPage {
               .fontWeight(FontWeight.Medium)
               .fontColor(mpPrimaryText(this.isDark))
             SymbolGlyph($r('sys.symbol.chevron_down'))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor([mpSecondaryText(this.isDark)])
           }
           .padding({ left: 10, right: 9, top: 5, bottom: 5 })

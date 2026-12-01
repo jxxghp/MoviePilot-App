@@ -610,7 +610,7 @@ export struct HarmonyMediaDetailPage {
                 if (this.isSeasonSubscribed(s.seasonNumber)) {
                   Row({ space: 3 }) {
                     SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(10)
+                      .fontSize(12)
                       .fontColor([Color.White])
                     Text('已订')
                       .fontSize(10)
@@ -653,8 +653,8 @@ export struct HarmonyMediaDetailPage {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(11)
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(12)
                   .fontColor([mpSecondaryText(this.isDark)])
               }
               .width(112)
@@ -928,7 +928,7 @@ export struct HarmonyMediaDetailPage {
                   if (this.activeMedia().inLibrary) {
                     Row({ space: 4 }) {
                       SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(['#5CE08A'])
                       Text('已入库')
                         .fontSize(11)
@@ -1178,7 +1178,7 @@ export struct HarmonyMediaDetailPage {
       NativeTopStatusBarBlur({ visibilityProgress: Math.min(1, Math.max(0, this.scrollOffsetY / 150)) })
 
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(this.isShortLandscape() ? 18 : 20).fontColor([Color.White])
+        SymbolGlyph($r('sys.symbol.chevron_backward')).fontSize(this.isShortLandscape() ? 18 : 20).fontColor([Color.White])
       }
       .width(this.isShortLandscape() ? 36 : 40)
       .height(this.isShortLandscape() ? 36 : 40)

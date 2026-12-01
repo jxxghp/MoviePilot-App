@@ -1881,7 +1881,7 @@ export struct HarmonyMediaServerDetailPage {
       NativeTopStatusBarBlur({ visibilityProgress: Math.min(1, Math.max(0, this.scrollOffsetY / 150)) })
 
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(this.isShortLandscape() ? 18 : 20).fontColor([Color.White])
+        SymbolGlyph($r('sys.symbol.chevron_backward')).fontSize(this.isShortLandscape() ? 18 : 20).fontColor([Color.White])
       }
       .width(this.isShortLandscape() ? 36 : 40)
       .height(this.isShortLandscape() ? 36 : 40)

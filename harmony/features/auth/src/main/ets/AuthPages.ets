@@ -230,7 +230,7 @@ export struct HarmonyServerConnectionPage {
               if (this.cfBusy) {
                 LoadingProgress().width(18).height(18).color(this.accentHex)
               } else {
-                SymbolGlyph($r('sys.symbol.chevron_right'))
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
                   .fontSize(14)
                   .fontColor([mpSecondaryText(this.isDark)])
               }
@@ -297,7 +297,7 @@ export struct HarmonyServerConnectionPage {
               .accessibilityText(`删除服务 ${entry.name}`)
               .onClick(() => this.onDeleteSaved(entry))
 
-              SymbolGlyph($r('sys.symbol.chevron_right'))
+              SymbolGlyph($r('sys.symbol.chevron_forward'))
                 .fontSize(15)
                 .fontColor([mpSecondaryText(this.isDark)])
                 .onClick(() => {
@@ -322,7 +322,7 @@ export struct HarmonyServerConnectionPage {
       Row() {
         if (this.canGoBack) {
           Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
               .fontSize(14)
               .fontColor([mpPrimaryText(this.isDark)])
             Text(this.locale === 'en-US' ? 'Back' : (this.locale === 'zh-TW' ? '返回' : '返回'))
@@ -1000,7 +1000,7 @@ export struct HarmonyLoginPage {
       // 固定贴顶导航栏（动态避让顶部状态栏与左右摄像头挖孔）
       Row() {
         Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
+          SymbolGlyph($r('sys.symbol.chevron_backward'))
             .fontSize(14)
             .fontColor([mpPrimaryText(this.isDark)])
           Text(this.locale === 'en-US' ? 'Switch' : '切换')

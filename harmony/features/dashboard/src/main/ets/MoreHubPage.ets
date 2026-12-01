@@ -126,7 +126,7 @@ export struct HarmonyMoreHubPage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
+      SymbolGlyph($r('sys.symbol.chevron_forward'))
         .fontSize(14)
         .fontColor([this.isDark ? '#80FFFFFF' : '#73000000'])
     }
@@ -158,7 +158,7 @@ export struct HarmonyMoreHubPage {
         .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
         .maxLines(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
+      SymbolGlyph($r('sys.symbol.chevron_forward'))
         .fontSize(14)
         .fontColor([this.isDark ? '#80FFFFFF' : '#73000000'])
     }

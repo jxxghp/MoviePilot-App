@@ -823,7 +823,7 @@ export struct HarmonySubscriptionsPage {
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                  SymbolGlyph($r('sys.symbol.chevron_forward'))
                     .fontSize(14)
                     .fontColor([mpSecondaryText(this.isDark)])
                 }
@@ -2445,7 +2445,7 @@ export struct HarmonySubscriptionsPage {
                             if (sh.count > 0) {
                               Row({ space: 3 }) {
                                 SymbolGlyph($r('sys.symbol.flame'))
-                                  .fontSize(11)
+                                  .fontSize(12)
                                   .fontColor(['#F29B38'])
                                 Text(`${sh.count}`)
                                   .fontSize(11)

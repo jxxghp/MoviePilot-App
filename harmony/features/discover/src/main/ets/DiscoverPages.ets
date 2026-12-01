@@ -89,7 +89,7 @@ struct DiscoverMediaShelf {
           if (this.exploreKey.length > 0) {
             Row({ space: 2 }) {
               Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
             }
             .onClick(() => this.onOpenExplore(this.exploreKey))
           }
@@ -250,7 +250,7 @@ struct PosterCard {
             .accessibilityText(`还有 ${this.unplayedEpisodeCount()} 集未看`)
         } else if (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary) {
           Stack() {
-            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(11).fontColor([Color.White])
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(12).fontColor([Color.White])
           }
           .width(22)
           .height(22)
@@ -693,7 +693,7 @@ export struct HarmonyDiscoverPage {
           if (exploreKey.length > 0) {
             Row({ space: 2 }) {
               Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
-              SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
             }
             .onClick(() => this.onOpenExplore(exploreKey))
           }
@@ -731,7 +731,7 @@ export struct HarmonyDiscoverPage {
             .layoutWeight(1)
           Row({ space: 2 }) {
             Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
           }
           .onClick(() => this.onOpenExplore('tmdb_movies'))
         }
@@ -797,7 +797,7 @@ export struct HarmonyDiscoverPage {
             .layoutWeight(1)
           Row({ space: 2 }) {
             Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
           }
           .onClick(() => this.onOpenExplore('music'))
         }
@@ -873,7 +873,7 @@ export struct HarmonyDiscoverPage {
               .fontSize(13)
               .fontColor(this.accentHex)
               .fontWeight(FontWeight.Medium)
-            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
           }
           .onClick(() => this.onOpenLibrary(this.libraries[0].id, this.libraries[0].serverName))
         }
@@ -963,7 +963,7 @@ export struct HarmonyDiscoverPage {
           .layoutWeight(1)
         Row({ space: 2 }) {
           Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
-          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.accentHex])
+          SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
         }
         .accessibilityText('查看全部分类探索')
         .onClick(() => this.onOpenExplore('tmdb_movies'))
@@ -2474,7 +2474,7 @@ export struct HarmonyGlobalSearchPage {
                 if ((this.scopeIndex === 1 || it.inLibrary) && it.serverName.length > 0 && this.scopeIndex !== 2) {
                   Row({ space: 4 }) {
                     SymbolGlyph($r('sys.symbol.play_fill'))
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor([Color.White])
                     Text(this.isSeriesMediaItem(it) ? '选集播放' : '立即播放')
                       .fontSize(11)

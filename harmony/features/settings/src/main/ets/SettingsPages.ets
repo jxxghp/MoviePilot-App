@@ -1757,7 +1757,7 @@ struct HarmonySettingsRow {
       } else {
         Text(this.sub).fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
       }
-      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 14, bottom: 14 })
@@ -4221,7 +4221,7 @@ export struct HarmonySettingsHubPage {
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.chevron_right'))
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
                   .fontSize(14)
                   .fontColor([mpSecondaryText(this.isDark)])
               }
@@ -5366,7 +5366,7 @@ export struct HarmonySettingsHubPage {
                   .fontSize(12.5)
                   .fontColor(mpSecondaryText(this.isDark))
                   .maxLines(1)
-                SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
               }
               .width('100%')
               .padding({ left: 16, right: 16, top: 14, bottom: 14 })

@@ -240,7 +240,7 @@ export struct NativeBackHeader {
   build() {
     Row({ space: 10 }) {
       Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
+        SymbolGlyph($r('sys.symbol.chevron_backward'))
           .fontSize(this.isCompact() ? 18 : 20)
           .fontColor([mpPrimaryText(this.isDark)])
       }

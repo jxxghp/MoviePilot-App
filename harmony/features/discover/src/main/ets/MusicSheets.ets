@@ -331,7 +331,7 @@ export struct MusicAlbumArtistSheetHost {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               if (this.albumDetail.artistId.length > 0) {
-                SymbolGlyph($r('sys.symbol.chevron_right'))
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
                   .fontSize(12)
                   .fontColor([this.accentHex])
               }
@@ -638,7 +638,7 @@ export struct MusicAlbumArtistSheetHost {
       Row({ space: 8 }) {
         if (this.mode === 'artist') {
           Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
               .fontSize(16)
               .fontColor([this.accentHex])
             Text('专辑')

@@ -814,10 +814,10 @@ export struct HarmonyPluginFloatingCapsule {
 
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor([mpSecondaryText(this.isDark)])
           }
-          .width(23)
+          .width(25)
           .height(25)
           .backgroundColor(Color.Transparent)
           .accessibilityText('关闭插件胶囊')
