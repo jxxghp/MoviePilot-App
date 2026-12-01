@@ -902,6 +902,7 @@ data class PlaybackRoutePlanDto(
 data class PlaybackChapterDto(
     @SerialName("start_ms") val startMs: Long = 0L,
     val title: String = "",
+    @SerialName("image_url") val imageUrl: String? = null,
 )
 
 /** 媒体服务器/音乐播放流清单（对应 `GET /api/v1/mediaserver/stream-info` 与 `/stream-info/music`）。 */

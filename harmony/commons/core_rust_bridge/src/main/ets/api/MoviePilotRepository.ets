@@ -636,6 +636,8 @@ export interface MpExternalSubtitle {
 export interface MpPlaybackChapter {
   startMs: number;
   title: string;
+  /** 章节缩略图地址；旧后端不返回时为空，界面回退为纯文字行。 */
+  imageUrl?: string;
 }
 
 /** 媒体播放流与鉴权头清单（严禁在 `contentUrl` 拼接 `?token=`，统一经 `headers` 同源携带 `Cookie` + `Authorization`）。 */
@@ -5786,7 +5788,12 @@ export class MoviePilotRepository {
       if (!chapter) { continue; }
       const start = numVal(chapter, 'start_ms', -1);
       if (!Number.isFinite(start) || start < 0 || chapters.some((value: MpPlaybackChapter) => value.startMs === start)) { continue; }
-      chapters.push({ startMs: Math.floor(start), title: strVal(chapter, 'title') });
+      const chapterImage = strVal(chapter, 'image_url');
+      chapters.push({
+        startMs: Math.floor(start),
+        title: strVal(chapter, 'title'),
+        imageUrl: chapterImage.length > 0 ? this.resolveTrustedSameOriginUrl(chapterImage) : undefined
+      });
     }
     chapters.sort((a: MpPlaybackChapter, b: MpPlaybackChapter) => a.startMs - b.startMs);
     const rawLyrics = strVal(r, 'lyrics_url');

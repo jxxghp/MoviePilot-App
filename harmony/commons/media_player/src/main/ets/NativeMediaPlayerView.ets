@@ -2971,8 +2971,20 @@ export struct NativeMediaPlayerView {
           ForEach(this.videoChapters(), (chapter: MpPlaybackChapter, index: number) => {
             ListItem() {
               Row({ space: 12 }) {
-                Text(chapter.title || `章节 ${index + 1}`).fontSize(15).fontColor(Color.White).layoutWeight(1)
-                Text(formatMediaDurationMs(chapter.startMs)).fontSize(12).fontColor('#B3FFFFFF')
+                if (chapter.imageUrl && chapter.imageUrl.length > 0) {
+                  MpRemoteImage({
+                    src: chapter.imageUrl,
+                    imgWidth: 58,
+                    imgHeight: 33,
+                    imgRadius: 4,
+                    fit: ImageFit.Cover,
+                    placeholderColor: '#22FFFFFF'
+                  })
+                }
+                Column({ space: 2 }) {
+                  Text(chapter.title || `章节 ${index + 1}`).fontSize(15).fontColor(Color.White)
+                  Text(formatMediaDurationMs(chapter.startMs)).fontSize(12).fontColor('#B3FFFFFF')
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               }.width('100%').padding(14).borderRadius(14).backgroundColor('#18FFFFFF')
                 .onClick(() => { this.jumpToChapter(chapter); this.showPlayerSheet = false; })
             }
