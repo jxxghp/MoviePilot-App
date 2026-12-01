@@ -110,6 +110,7 @@ fun ExpressiveHeaderActionButton(
         color = containerColor,
         contentColor = contentColor,
         modifier = modifier
+            .remoteFocusHighlight(CircleShape)
             .minimumInteractiveComponentSize()
             .size(size),
     ) {
@@ -484,7 +485,7 @@ fun ExpressiveActionPill(
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier.heightIn(min = 42.dp),
+        modifier = modifier.remoteFocusHighlight(CircleShape).heightIn(min = 42.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
