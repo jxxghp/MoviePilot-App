@@ -3857,6 +3857,104 @@ class MoviePilotRepository(context: Context) {
         return ok to msg
     }
 
+    // ==================== 服务器更新 ====================
+
+    /** 读取服务端后台更新状态；状态由服务端自动检查维护，客户端只做展示。 */
+    suspend fun fetchSystemUpdateStatus(): Result<SystemUpdateStatusDto> = runCatching {
+        val resp = authedRequest(listOf("system", "update", "status")).getOrThrow()
+        if (resp.status !in 200..299) error("读取更新状态失败（HTTP ${resp.status}）")
+        parseSystemUpdateStatus(extractObject(resp.body) ?: error("更新状态为空"))
+    }
+
+    /** 请求服务端立即检查更新，客户端不直接访问 GitHub。 */
+    suspend fun checkSystemUpdate(): Result<SystemUpdateStatusDto> = runCatching {
+        val resp = authedRequest(
+            segments = listOf("system", "update", "check"),
+            method = "POST",
+            body = "{}",
+        ).getOrThrow()
+        if (resp.status !in 200..299) error("检查更新失败（HTTP ${resp.status}）")
+        parseSystemUpdateStatus(extractObject(resp.body) ?: error("更新状态为空"))
+    }
+
+    /** 请求服务端后台下载指定类型更新，返回最新状态快照。 */
+    suspend fun downloadSystemUpdate(target: String = "application"): Result<SystemUpdateStatusDto> = runCatching {
+        val body = buildJsonObject { put("target", target) }.toString()
+        val resp = authedRequest(
+            segments = listOf("system", "update", "download"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        val obj = extractObject(resp.body)
+        if (resp.status !in 200..299) {
+            error(obj?.str("message")?.takeIf { it.isNotBlank() } ?: "启动下载失败（HTTP ${resp.status}）")
+        }
+        parseSystemUpdateStatus(obj ?: error("更新状态为空"))
+    }
+
+    /** 确认安装并触发服务端重启；返回服务端提示文案。 */
+    suspend fun installSystemUpdate(target: String = "application"): Result<String> = runCatching {
+        val body = buildJsonObject { put("target", target) }.toString()
+        val resp = authedRequest(
+            segments = listOf("system", "update", "install"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        val obj = extractObject(resp.body)
+        val ok = resp.status in 200..299 && obj?.bool("success") != false
+        val message = obj?.str("message")?.takeIf { it.isNotBlank() }
+        if (!ok) error(message ?: "安装失败（HTTP ${resp.status}）")
+        message ?: "已触发重启安装"
+    }
+
+    /** 宽松解析服务端更新聚合状态，字段缺失时保留安全默认值。 */
+    private fun parseSystemUpdateStatus(obj: JsonObject): SystemUpdateStatusDto {
+        val updates = obj["updates"].asArr()?.mapNotNull { el -> el.asObj()?.let(::parseSystemUpdateItem) }.orEmpty()
+        return SystemUpdateStatusDto(
+            supportsBatchUpdate = obj.bool("supports_batch_update") ?: false,
+            autoUpdate = obj.bool("auto_update") ?: false,
+            autoUpdateResource = obj.bool("auto_update_resource") ?: true,
+            state = obj.str("state") ?: "idle",
+            currentVersion = obj.str("current_version").orEmpty(),
+            version = obj.str("version"),
+            frontendVersion = obj.str("frontend_version"),
+            releaseName = obj.str("release_name"),
+            releaseNotes = obj.str("release_notes"),
+            publishedAt = obj.str("published_at"),
+            checkedAt = obj.str("checked_at"),
+            downloadedBytes = obj.lng("downloaded_bytes") ?: 0L,
+            totalBytes = obj.lng("total_bytes") ?: 0L,
+            progress = obj.int("progress") ?: 0,
+            error = obj.str("error"),
+            canUpdate = obj.bool("can_update") ?: false,
+            canInstall = obj.bool("can_install") ?: false,
+            updates = updates,
+        )
+    }
+
+    /** 解析单类更新项，保留服务端版本与进度。 */
+    private fun parseSystemUpdateItem(obj: JsonObject): SystemUpdateItemDto = SystemUpdateItemDto(
+        type = obj.str("type") ?: "",
+        state = obj.str("state") ?: "idle",
+        currentVersion = obj.str("current_version"),
+        version = obj.str("version"),
+        frontendVersion = obj.str("frontend_version"),
+        currentAuthVersion = obj.str("current_auth_version"),
+        authVersion = obj.str("auth_version"),
+        currentIndexerVersion = obj.str("current_indexer_version"),
+        indexerVersion = obj.str("indexer_version"),
+        releaseName = obj.str("release_name"),
+        releaseNotes = obj.str("release_notes"),
+        publishedAt = obj.str("published_at"),
+        checkedAt = obj.str("checked_at"),
+        downloadedBytes = obj.lng("downloaded_bytes") ?: 0L,
+        totalBytes = obj.lng("total_bytes") ?: 0L,
+        progress = obj.int("progress") ?: 0,
+        error = obj.str("error"),
+        canUpdate = obj.bool("can_update") ?: false,
+        canInstall = obj.bool("can_install") ?: false,
+    )
+
     // ==================== 全量系统设置模块 ====================
 
     /** 读取后端系统设置的 value，保留对象类型配置的兼容响应。 */

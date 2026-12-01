@@ -91,6 +91,56 @@ export interface MpMediaDetailBundle {
   seasons: MpSeasonInfo[];
 }
 
+/** 单类服务器更新状态（主程序或站点资源），由服务端后台检查维护。 */
+export interface MpSystemUpdateItem {
+  type: string;
+  state: string;
+  currentVersion: string;
+  version: string;
+  frontendVersion: string;
+  currentAuthVersion: string;
+  authVersion: string;
+  currentIndexerVersion: string;
+  indexerVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt: string;
+  checkedAt: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number;
+  error: string;
+  canUpdate: boolean;
+  canInstall: boolean;
+}
+
+/** 服务器更新动作的请求体。 */
+interface MpSystemUpdateTargetPayload {
+  target: string;
+}
+
+/** 服务器后台更新聚合状态，App 只读取服务端状态，不自行判断版本。 */
+export interface MpSystemUpdateStatus {
+  supportsBatchUpdate: boolean;
+  autoUpdate: boolean;
+  autoUpdateResource: boolean;
+  state: string;
+  currentVersion: string;
+  version: string;
+  frontendVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt: string;
+  checkedAt: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  progress: number;
+  error: string;
+  canUpdate: boolean;
+  canInstall: boolean;
+  updates: MpSystemUpdateItem[];
+}
+
 export interface MpDashboardStats {
   movieCount: number;
   tvCount: number;
@@ -8096,6 +8146,114 @@ export class MoviePilotRepository {
   /** 通过当前成员状态更新契约批准申请。 */
   async approveAuthorization(idOrCode: string): Promise<boolean> {
     return this.updateAuthorizationStatus(idOrCode, 'approved');
+  }
+
+  /** 读取服务端后台更新状态；状态由服务端自动检查维护，客户端只做展示。 */
+  async fetchSystemUpdateStatus(): Promise<MpSystemUpdateStatus> {
+    const resp = await this.get(['system', 'update', 'status']);
+    const data = unwrapObject(parseJsonSafe(resp.body));
+    if (resp.status < 200 || resp.status >= 300 || !data) {
+      throw new Error(`读取更新状态失败（HTTP ${resp.status}）`);
+    }
+    return this.parseSystemUpdateStatus(data);
+  }
+
+  /** 请求服务端立即检查更新，客户端不直接访问 GitHub。 */
+  async checkSystemUpdate(): Promise<MpSystemUpdateStatus> {
+    const resp = await this.postJson(['system', 'update', 'check'], '{}');
+    const data = unwrapObject(parseJsonSafe(resp.body));
+    if (resp.status < 200 || resp.status >= 300 || !data) {
+      throw new Error(`检查更新失败（HTTP ${resp.status}）`);
+    }
+    return this.parseSystemUpdateStatus(data);
+  }
+
+  /** 请求服务端后台下载指定类型更新，返回最新状态快照。 */
+  async downloadSystemUpdate(target: string = 'application'): Promise<MpSystemUpdateStatus> {
+    const payload: MpSystemUpdateTargetPayload = { target: target };
+    const resp = await this.postJson(
+      ['system', 'update', 'download'],
+      JSON.stringify(payload)
+    );
+    const data = unwrapObject(parseJsonSafe(resp.body));
+    if (resp.status < 200 || resp.status >= 300 || !data) {
+      const message = strVal(data, 'message', '');
+      throw new Error(message.length > 0 ? message : `启动下载失败（HTTP ${resp.status}）`);
+    }
+    return this.parseSystemUpdateStatus(data);
+  }
+
+  /** 确认安装并触发服务端重启；返回服务端提示文案。 */
+  async installSystemUpdate(target: string = 'application'): Promise<string> {
+    const payload: MpSystemUpdateTargetPayload = { target: target };
+    const resp = await this.postJson(
+      ['system', 'update', 'install'],
+      JSON.stringify(payload)
+    );
+    const data = unwrapObject(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && boolVal(data, 'success', true);
+    const message = strVal(data, 'message', '');
+    if (!ok) {
+      throw new Error(message.length > 0 ? message : `安装失败（HTTP ${resp.status}）`);
+    }
+    return message.length > 0 ? message : '已触发重启安装';
+  }
+
+  /** 宽松解析服务端更新聚合状态，字段缺失时保留安全默认值。 */
+  private parseSystemUpdateStatus(data: Record<string, Object>): MpSystemUpdateStatus {
+    const rawItems = asArr(data['updates']);
+    const updates: MpSystemUpdateItem[] = [];
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = asRec(rawItems[i]);
+      if (item) {
+        updates.push(this.parseSystemUpdateItem(item));
+      }
+    }
+    return {
+      supportsBatchUpdate: boolVal(data, 'supports_batch_update', false),
+      autoUpdate: boolVal(data, 'auto_update', false),
+      autoUpdateResource: boolVal(data, 'auto_update_resource', true),
+      state: strVal(data, 'state', 'idle'),
+      currentVersion: strVal(data, 'current_version', ''),
+      version: strVal(data, 'version', ''),
+      frontendVersion: strVal(data, 'frontend_version', ''),
+      releaseName: strVal(data, 'release_name', ''),
+      releaseNotes: strVal(data, 'release_notes', ''),
+      publishedAt: strVal(data, 'published_at', ''),
+      checkedAt: strVal(data, 'checked_at', ''),
+      downloadedBytes: numVal(data, 'downloaded_bytes', 0),
+      totalBytes: numVal(data, 'total_bytes', 0),
+      progress: numVal(data, 'progress', 0),
+      error: strVal(data, 'error', ''),
+      canUpdate: boolVal(data, 'can_update', false),
+      canInstall: boolVal(data, 'can_install', false),
+      updates: updates
+    };
+  }
+
+  /** 解析单类更新项，保留服务端版本与进度。 */
+  private parseSystemUpdateItem(data: Record<string, Object>): MpSystemUpdateItem {
+    return {
+      type: strVal(data, 'type', ''),
+      state: strVal(data, 'state', 'idle'),
+      currentVersion: strVal(data, 'current_version', ''),
+      version: strVal(data, 'version', ''),
+      frontendVersion: strVal(data, 'frontend_version', ''),
+      currentAuthVersion: strVal(data, 'current_auth_version', ''),
+      authVersion: strVal(data, 'auth_version', ''),
+      currentIndexerVersion: strVal(data, 'current_indexer_version', ''),
+      indexerVersion: strVal(data, 'indexer_version', ''),
+      releaseName: strVal(data, 'release_name', ''),
+      releaseNotes: strVal(data, 'release_notes', ''),
+      publishedAt: strVal(data, 'published_at', ''),
+      checkedAt: strVal(data, 'checked_at', ''),
+      downloadedBytes: numVal(data, 'downloaded_bytes', 0),
+      totalBytes: numVal(data, 'total_bytes', 0),
+      progress: numVal(data, 'progress', 0),
+      error: strVal(data, 'error', ''),
+      canUpdate: boolVal(data, 'can_update', false),
+      canInstall: boolVal(data, 'can_install', false)
+    };
   }
 
   /** 读取当前实例的匿名版本统计开关与统计服务地址（`GET /api/v1/system/env`）。 */

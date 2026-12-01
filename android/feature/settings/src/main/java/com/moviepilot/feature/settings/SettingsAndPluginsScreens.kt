@@ -166,6 +166,7 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
+import com.moviepilot.rustbridge.SystemUpdateStatusDto
 import com.moviepilot.rustcore.PermissionsFfi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -195,6 +196,7 @@ fun SettingsHubScreen(
     onOpenNotifications: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenPlugins: () -> Unit,
+    onOpenServerUpdate: () -> Unit = {},
     onLogout: () -> Unit,
     onSwitchServer: (() -> Unit)? = null,
     onOpenChannelAuth: () -> Unit = {},
@@ -257,6 +259,7 @@ fun SettingsHubScreen(
     var authorizedCount by remember { mutableIntStateOf(initialSummary?.authorizedCount ?: 0) }
     var isLoading by remember { mutableStateOf(initialSummary == null) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var serverUpdate by remember { mutableStateOf<SystemUpdateStatusDto?>(null) }
 
     suspend fun loadAll() {
         if (isAdmin) {
@@ -292,8 +295,23 @@ fun SettingsHubScreen(
             loadAll()
         }
     }
+    LaunchedEffect(isAdmin) {
+        if (isAdmin) {
+            repository.fetchSystemUpdateStatus().onSuccess { serverUpdate = it }
+        }
+    }
 
     val showInlineShimmer = isLoading && !isRefreshing
+    val updateSnapshot = serverUpdate
+    val serverUpdateSummary = when {
+        updateSnapshot == null -> "检查服务端版本与更新"
+        updateSnapshot.state == "available" -> "v${updateSnapshot.currentVersion.ifBlank { "--" }} · 有可用更新"
+        updateSnapshot.state == "downloading" -> "正在下载更新 ${updateSnapshot.progress}%"
+        updateSnapshot.state == "ready" -> "待安装 · v${updateSnapshot.version?.takeIf { it.isNotBlank() } ?: "--"}"
+        updateSnapshot.state == "installing" -> "正在安装更新…"
+        updateSnapshot.state == "failed" -> "更新失败 · 点击查看"
+        else -> "v${updateSnapshot.currentVersion.ifBlank { "--" }} · 已是最新"
+    }
     val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.02f, 1f) else 0f
     val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
 
@@ -443,6 +461,20 @@ fun SettingsHubScreen(
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(start = 6.dp, top = 2.dp),
                             )
+                        }
+                    }
+                }
+
+                if (isAdmin) {
+                    // 3.1 服务器维护：状态由服务端自动检查维护，入口直接展示更新结果
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("服务器维护", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                Column {
+                                    SettingsRow(Icons.Rounded.Refresh, "服务器更新", serverUpdateSummary, onOpenServerUpdate)
+                                }
+                            }
                         }
                     }
                 }
