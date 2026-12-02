@@ -799,6 +799,17 @@ export struct HarmonySubscriptionsPage {
         cancelText: '取消',
         actionText: this.savingEditor ? '保存中' : '保存',
         actionEnabled: !this.savingEditor,
+        showDelete: this.editingSub != null,
+        onDelete: () => {
+          const target = this.editingSub;
+          this.showEditor = false;
+          if (target) {
+            setTimeout(() => {
+              this.confirmDeleteSub = target;
+              this.showDeleteConfirm = true;
+            }, 140);
+          }
+        },
         onCancel: () => { this.showEditor = false; },
         onAction: () => { this.saveEditorChanges(); }
       })
@@ -1039,7 +1050,7 @@ export struct HarmonySubscriptionsPage {
             Column({ space: 10 }) {
               Row() {
                 Text('订阅站点').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Text(this.edSites.length === 0 ? '跟随系统设置 ›' : `已选 ${this.edSites.length} 站 ›`)
+                Text((this.edSites.length === 0 ? '跟随系统设置' : `已选 ${this.edSites.length} 站`) + (this.showSitePicker ? ' ⌄' : ' ›'))
                   .fontSize(13).fontColor(this.accentHex)
               }
               .width('100%')
@@ -1069,7 +1080,7 @@ export struct HarmonySubscriptionsPage {
 
               Row() {
                 Text('优先级规则组').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Text(this.edFilterGroups.length === 0 ? '跟随系统设置 ›' : `已选 ${this.edFilterGroups.length} 组 ›`)
+                Text((this.edFilterGroups.length === 0 ? '跟随系统设置' : `已选 ${this.edFilterGroups.length} 组`) + (this.showGroupPicker ? ' ⌄' : ' ›'))
                   .fontSize(13).fontColor(this.accentHex)
               }
               .width('100%')

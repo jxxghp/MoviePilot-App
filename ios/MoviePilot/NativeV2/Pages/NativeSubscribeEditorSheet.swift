@@ -216,9 +216,6 @@ struct NativeSubscribeEditorSheet: View {
               }
               scopeAndDeliverySection
               advancedRulesSection
-              if subscribeID != nil {
-                deleteSection
-              }
             }
           }
           .frame(maxWidth: 680)
@@ -242,14 +239,34 @@ struct NativeSubscribeEditorSheet: View {
           .accessibilityIdentifier("native-subscribe-editor-cancel")
         }
         ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            Task { await save() }
-          } label: {
-            Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
+          HStack(spacing: 14) {
+            if subscribeID != nil {
+              Button {
+                showsDeleteConfirm = true
+              } label: {
+                Image(systemName: "trash")
+                  .font(.system(size: 13, weight: .semibold))
+                  .foregroundStyle(NativeTheme.danger)
+                  .frame(width: 38, height: 30)
+                  .background(NativeTheme.danger.opacity(0.13), in: Capsule())
+                  .overlay(
+                    Capsule().strokeBorder(NativeTheme.danger.opacity(0.26), lineWidth: 0.5)
+                  )
+              }
+              .buttonStyle(.plain)
+              .disabled(isDeleting)
+              .accessibilityLabel("删除此订阅")
+              .accessibilityIdentifier("native-subscribe-editor-delete")
+            }
+            Button {
+              Task { await save() }
+            } label: {
+              Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
+            }
+            .tint(.primary)
+            .disabled(isSaving || loaded == nil || !hasChanges || !isSearchIntervalValid)
+            .accessibilityIdentifier("native-subscribe-editor-save")
           }
-          .tint(.primary)
-          .disabled(isSaving || loaded == nil || !hasChanges || !isSearchIntervalValid)
-          .accessibilityIdentifier("native-subscribe-editor-save")
         }
       }
       .alert("取消订阅", isPresented: $showsDeleteConfirm) {
@@ -849,25 +866,6 @@ struct NativeSubscribeEditorSheet: View {
       .accessibilityIdentifier("native-subscribe-editor-custom-words")
     }
     .padding(.horizontal, 16).padding(.vertical, 12)
-  }
-
-  private var deleteSection: some View {
-    CinematicPanel(padding: 0) {
-      Button(role: .destructive) {
-        showsDeleteConfirm = true
-      } label: {
-        HStack(spacing: 6) {
-          if isDeleting { ProgressView().controlSize(.small).tint(NativeTheme.danger) }
-          Text("取消此订阅")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(NativeTheme.danger)
-        }
-        .frame(maxWidth: .infinity, minHeight: 46)
-      }
-      .buttonStyle(.plain)
-      .disabled(isDeleting)
-      .accessibilityIdentifier("native-subscribe-editor-delete")
-    }
   }
 
   // MARK: - 通用高对比分组表单控件
