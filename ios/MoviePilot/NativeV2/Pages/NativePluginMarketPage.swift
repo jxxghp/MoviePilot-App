@@ -1060,6 +1060,10 @@ private struct NativePluginStorePage: View {
   @State private var marketHasMore = true
   @State private var isLoadingMore = false
   @State private var searchText = ""
+  @State private var selectedAuthors: Set<String> = []
+  @State private var selectedLabels: Set<String> = []
+  @State private var selectedRepositories: Set<String> = []
+  @State private var activeSessionScope: NativeSessionScope?
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var reloadToken = 0
@@ -1092,6 +1096,9 @@ private struct NativePluginStorePage: View {
               }
             }
           }
+          if !marketPlugins.isEmpty {
+            facetFilters
+          }
           if isLoading && marketPlugins.isEmpty {
             NativeCardListSkeletonView(count: 5, style: .pluginCard)
               .transition(.opacity)
@@ -1109,7 +1116,14 @@ private struct NativePluginStorePage: View {
                 Image(systemName: "storefront")
                   .font(.largeTitle)
                   .foregroundStyle(.secondary)
-                Text("暂无匹配的市场插件").font(.headline)
+                Text(hasSelectedFacets ? "没有符合所选筛选条件的插件" : "暂无匹配的市场插件")
+                  .font(.headline)
+                if hasSelectedFacets {
+                  Button("清除全部筛选", action: clearAllFacets)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(NativeTheme.brand)
+                }
               }
               .frame(maxWidth: .infinity, minHeight: 160)
             }
@@ -1258,24 +1272,155 @@ private struct NativePluginStorePage: View {
       }
     }
     .task(id: reloadToken) {
+      resetFacetsForSessionIfNeeded()
       await load(forceMarket: false, forceRefresh: reloadToken > 0)
     }
+    .onChange(of: session.scope) { _ in
+      resetFacetsForSessionIfNeeded()
+    }
+  }
+
+  /// 作者、标签与仓库选项来自完整市场快照，避免受当前筛选列表影响。
+  private var facetItems: [PluginMarketFacetItem] {
+    marketPlugins.map {
+      PluginMarketFacetItem(
+        id: $0.id, author: $0.author, labels: $0.labels, repositoryURL: $0.repoURL)
+    }
+  }
+
+  private var facetOptions: PluginMarketFacetOptions {
+    PluginMarketFacetOptions.make(from: facetItems)
+  }
+
+  private var facetMatchedIndices: Set<Int> {
+    PluginMarketFacetOptions.matchingIndices(
+      in: facetItems, authors: selectedAuthors, labels: selectedLabels,
+      repositories: selectedRepositories)
+  }
+
+  /// 筛选胶囊只出现在市场页，已安装插件页不复用此视图。
+  private var facetFilters: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        facetMenu(title: "作者", values: facetOptions.authors, selection: $selectedAuthors)
+        facetMenu(title: "标签", values: facetOptions.labels, selection: $selectedLabels)
+        facetMenu(
+          title: "仓库", values: facetOptions.repositories, selection: $selectedRepositories,
+          displayValue: PluginMarketFacetOptions.repositoryTitle(for:))
+        if hasSelectedFacets {
+          Button("全部清除") { clearAllFacets() }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(NativeTheme.brand)
+            .accessibilityLabel("清除全部市场筛选")
+        }
+      }
+      .padding(.vertical, 2)
+    }
+    .scrollIndicators(.hidden)
+    .accessibilityIdentifier("native-market-facet-filters")
+  }
+
+  /// 单个多选筛选胶囊，菜单选项使用原生 Toggle。
+  private func facetMenu(
+    title: String,
+    values: [String],
+    selection: Binding<Set<String>>,
+    displayValue: @escaping (String) -> String = { $0 }
+  ) -> some View {
+    let selectedCount = selection.wrappedValue.count
+    return Menu {
+      Section(title) {
+        ForEach(values, id: \.self) { value in
+          facetToggle(value: value, selection: selection, displayValue: displayValue)
+        }
+      }
+      if selectedCount > 0 {
+        Button {
+          selection.wrappedValue.removeAll()
+        } label: {
+          Label("清除\(title)筛选", systemImage: "xmark.circle")
+        }
+      }
+    } label: {
+      HStack(spacing: 5) {
+        Text(selectedCount == 0 ? title : "\(title) \(selectedCount)")
+        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+      }
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(selectedCount == 0 ? Color.primary : NativeTheme.brand)
+      .padding(.horizontal, 12)
+      .frame(minHeight: 34)
+      .background(
+        selectedCount == 0 ? Color.primary.opacity(0.055) : NativeTheme.brand.opacity(0.13),
+        in: Capsule())
+      .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("\(title)筛选，已选\(selectedCount)项")
+  }
+
+  /// 新系统保持菜单展开连续多选，iOS 16.0–16.3 保留默认菜单行为。
+  @ViewBuilder
+  private func facetToggle(
+    value: String, selection: Binding<Set<String>>, displayValue: @escaping (String) -> String
+  ) -> some View {
+    let toggle = Toggle(isOn: Binding(
+      get: { selection.wrappedValue.contains(value) },
+      set: { isSelected in
+        if isSelected { selection.wrappedValue.insert(value) }
+        else { selection.wrappedValue.remove(value) }
+      }
+    )) { Text(displayValue(value)) }
+    if #available(iOS 16.4, *) {
+      toggle.menuActionDismissBehavior(.disabled)
+    } else {
+      toggle
+    }
+  }
+
+  private var hasSelectedFacets: Bool {
+    !selectedAuthors.isEmpty || !selectedLabels.isEmpty || !selectedRepositories.isEmpty
+  }
+
+  private func clearAllFacets() {
+    selectedAuthors.removeAll()
+    selectedLabels.removeAll()
+    selectedRepositories.removeAll()
+  }
+
+  private func reconcileFacetSelections() {
+    let retained = facetOptions.retainingSelections(
+      authors: selectedAuthors, labels: selectedLabels, repositories: selectedRepositories)
+    selectedAuthors = retained.authors
+    selectedLabels = retained.labels
+    selectedRepositories = retained.repositories
+  }
+
+  private func resetFacetsForSessionIfNeeded() {
+    guard activeSessionScope != session.scope else { return }
+    activeSessionScope = session.scope
+    clearAllFacets()
   }
 
   private var filteredItems: [NativeMarketPluginRecord] {
     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let matched = marketPlugins.filter { plugin in
+    let matchedFacetIndices = facetMatchedIndices
+    let matched = marketPlugins.enumerated().compactMap { index, plugin -> NativeMarketPluginRecord? in
+      guard matchedFacetIndices.contains(index) else { return nil }
       switch marketFilter {
       case .all: break
-      case .updatable: guard plugin.hasUpdate else { return false }
-      case .notInstalled: guard !plugin.installed else { return false }
+      case .updatable: guard plugin.hasUpdate else { return nil }
+      case .notInstalled: guard !plugin.installed else { return nil }
       }
-      guard !trimmed.isEmpty else { return true }
-      return plugin.displayName.lowercased().contains(trimmed)
+      guard !trimmed.isEmpty else { return plugin }
+      guard plugin.displayName.lowercased().contains(trimmed)
         || plugin.id.lowercased().contains(trimmed)
         || plugin.summary.lowercased().contains(trimmed)
         || plugin.author.lowercased().contains(trimmed)
         || plugin.labels.contains(where: { $0.lowercased().contains(trimmed) })
+      else { return nil }
+      return plugin
     }
     switch sortMode {
     case .defaultOrder: return matched
@@ -1323,6 +1468,7 @@ private struct NativePluginStorePage: View {
         cacheKey, session: session)
     {
       marketPlugins = cached
+      reconcileFacetSelections()
       marketHasMore = false
       isLoading = false
       loadFailed = false
@@ -1351,6 +1497,7 @@ private struct NativePluginStorePage: View {
       ).value
       let valid = loaded.filter { !$0.id.isEmpty }
       marketPlugins = valid
+      reconcileFacetSelections()
       marketHasMore = false
       NativePageDataCache.shared.set(valid, for: cacheKey, session: session)
       Task { await loadStatsAndRatings(ids: valid.map(\.id)) }

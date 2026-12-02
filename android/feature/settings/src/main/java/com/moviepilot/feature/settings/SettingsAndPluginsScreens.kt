@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -69,6 +71,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreVert
@@ -95,12 +98,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1186,10 +1192,23 @@ fun PluginsCenterScreen(
     val initialMarketCache = remember { repository.cachedMarketPlugins }
     var installedPlugins by remember { mutableStateOf(initialInstalledCache.orEmpty()) }
     var marketPlugins by remember { mutableStateOf(initialMarketCache.orEmpty()) }
+    // 尚未取得快照不等于市场为空；失败请求不能清掉恢复的筛选选择。
+    var hasMarketSnapshot by remember { mutableStateOf(initialMarketCache != null) }
     var isLoadingInstalled by remember { mutableStateOf(initialInstalledCache == null) }
     var isLoadingMarket by remember { mutableStateOf(initialMarketCache == null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val facetSession by repository.session.collectAsState()
+    val facetScope = (facetSession as? SessionState.Authenticated)?.let {
+        Triple(it.serverUrl, it.identity.id, it.identity.name)
+    }
+    val facetSelectionSaver = remember {
+        listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+    }
+    var selectedMarketAuthors by rememberSaveable(facetScope, stateSaver = facetSelectionSaver) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedMarketLabels by rememberSaveable(facetScope, stateSaver = facetSelectionSaver) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedMarketRepositories by rememberSaveable(facetScope, stateSaver = facetSelectionSaver) { mutableStateOf<Set<String>>(emptySet()) }
+    var openMarketFacetMenu by remember(facetScope) { mutableStateOf<String?>(null) }
     var sortMode by remember { mutableStateOf("default") } // default, latest, installs, rating, name
     var showSortMenu by remember { mutableStateOf(false) }
     val installingIds = remember { mutableStateMapOf<String, Boolean>() }
@@ -1229,6 +1248,7 @@ fun PluginsCenterScreen(
             val loadedMarket = repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh)
             if (loadedMarket != null) {
                 marketPlugins = loadedMarket
+                hasMarketSnapshot = true
                 installedPlugins = mergeMarketUpdates(installed = installedPlugins, freshMarket = loadedMarket)
                 repository.cachedInstalledPlugins = installedPlugins
             }
@@ -1269,6 +1289,7 @@ fun PluginsCenterScreen(
         }
         if (loadedMarket != null) {
             marketPlugins = loadedMarket
+            hasMarketSnapshot = true
         }
         val nextInstalledBase = loadedInstalled ?: previousInstalled
         installedPlugins = mergeMarketUpdates(
@@ -1295,6 +1316,20 @@ fun PluginsCenterScreen(
         }
     }
 
+    val marketAuthors = remember(marketPlugins) { pluginMarketAuthorOptions(marketPlugins) }
+    val marketLabels = remember(marketPlugins) { pluginMarketLabelOptions(marketPlugins) }
+    val marketRepositories = remember(marketPlugins) { pluginMarketRepositoryOptions(marketPlugins) }
+    val hasMarketFacetFilters = selectedMarketAuthors.isNotEmpty() ||
+        selectedMarketLabels.isNotEmpty() || selectedMarketRepositories.isNotEmpty()
+
+    LaunchedEffect(hasMarketSnapshot, marketAuthors, marketLabels, marketRepositories) {
+        if (hasMarketSnapshot) {
+            selectedMarketAuthors = selectedMarketAuthors intersect marketAuthors.toSet()
+            selectedMarketLabels = selectedMarketLabels intersect marketLabels.toSet()
+            selectedMarketRepositories = selectedMarketRepositories intersect marketRepositories.map { it.key }.toSet()
+        }
+    }
+
     val installedTabTitle = if (isLoadingInstalled && installedPlugins.isEmpty()) "已安装" else "已安装 (${installedPlugins.size})"
     val marketTabTitle = if (isLoadingMarket && marketPlugins.isEmpty()) "插件市场" else "插件市场 (${marketPlugins.size})"
 
@@ -1306,6 +1341,62 @@ fun PluginsCenterScreen(
             "rating" to "评分最高",
             "name" to "名称排序",
         )
+    }
+
+    @Composable
+    fun MarketFacetPill(
+        key: String,
+        title: String,
+        options: List<Pair<String, String>>,
+        selection: Set<String>,
+        onSelectionChange: (Set<String>) -> Unit,
+    ) {
+        val expanded = openMarketFacetMenu == key
+        val active = selection.isNotEmpty()
+        Box {
+            NativeAdaptivePill(
+                title = if (active) "$title ${selection.size}" else title,
+                selected = active || expanded,
+                icon = Icons.Rounded.KeyboardArrowDown,
+                onClick = { openMarketFacetMenu = if (expanded) null else key },
+            )
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { if (openMarketFacetMenu == key) openMarketFacetMenu = null },
+                modifier = Modifier.heightIn(max = 360.dp),
+            ) {
+                if (options.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("暂无可选项", color = colors.textMuted) },
+                        enabled = false,
+                        onClick = {},
+                    )
+                } else {
+                    options.forEach { (value, label) ->
+                        val selected = value in selection
+                        DropdownMenuItem(
+                            text = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
+                            trailingIcon = if (selected) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(17.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectionChange(if (selected) selection - value else selection + value)
+                            },
+                        )
+                    }
+                    if (active) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("清空$title", color = colors.danger) },
+                            onClick = {
+                                onSelectionChange(emptySet())
+                                openMarketFacetMenu = null
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     ExpressiveTintedScaffold(
@@ -1375,9 +1466,48 @@ fun PluginsCenterScreen(
 
             Spacer(Modifier.height(12.dp))
 
+            if (pagerState.currentPage == 1) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = margin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item {
+                        MarketFacetPill("author", "作者", marketAuthors.map { it to it }, selectedMarketAuthors) {
+                            selectedMarketAuthors = it
+                        }
+                    }
+                    item {
+                        MarketFacetPill("label", "标签", marketLabels.map { it to it }, selectedMarketLabels) {
+                            selectedMarketLabels = it
+                        }
+                    }
+                    item {
+                        MarketFacetPill("repository", "仓库", marketRepositories.map { it.key to it.label }, selectedMarketRepositories) {
+                            selectedMarketRepositories = it
+                        }
+                    }
+                    if (hasMarketFacetFilters) {
+                        item {
+                            NativeAdaptivePill(
+                                title = "清除筛选",
+                                selected = false,
+                                icon = Icons.Rounded.Close,
+                                onClick = {
+                                    selectedMarketAuthors = emptySet()
+                                    selectedMarketLabels = emptySet()
+                                    selectedMarketRepositories = emptySet()
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { pageIdx ->
                 val raw = if (pageIdx == 0) installedPlugins else marketPlugins
-                val filtered = remember(raw, searchQuery, sortMode) {
+                val filtered = remember(raw, searchQuery, sortMode, selectedMarketAuthors, selectedMarketLabels, selectedMarketRepositories) {
                     val q = searchQuery.trim().lowercase()
                     val searched = if (q.isEmpty()) raw else raw.filter { p ->
                         p.name.lowercase().contains(q) ||
@@ -1385,8 +1515,16 @@ fun PluginsCenterScreen(
                             p.author.lowercase().contains(q) ||
                             p.labels.any { it.lowercase().contains(q) }
                     }
+                    val faceted = if (pageIdx == 1) {
+                        filterPluginMarketItems(
+                            items = searched,
+                            authors = selectedMarketAuthors,
+                            labels = selectedMarketLabels,
+                            repositories = selectedMarketRepositories,
+                        )
+                    } else searched
                     when (sortMode) {
-                        "latest" -> searched.sortedWith { a, b ->
+                        "latest" -> faceted.sortedWith { a, b ->
                             when {
                                 a.addTime > 0 && b.addTime > 0 && a.addTime != b.addTime -> a.addTime.compareTo(b.addTime)
                                 a.addTime > 0 && b.addTime <= 0 -> -1
@@ -1394,10 +1532,10 @@ fun PluginsCenterScreen(
                                 else -> a.name.compareTo(b.name, ignoreCase = true)
                             }
                         }
-                        "installs" -> searched.sortedByDescending { it.installCount }
-                        "rating" -> searched.sortedByDescending { it.averageRating }
-                        "name" -> searched.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                        else -> searched
+                        "installs" -> faceted.sortedByDescending { it.installCount }
+                        "rating" -> faceted.sortedByDescending { it.averageRating }
+                        "name" -> faceted.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                        else -> faceted
                     }
                 }
                 PullToRefreshBox(
@@ -1435,13 +1573,13 @@ fun PluginsCenterScreen(
                                         ) {
                                             Icon(Icons.Rounded.Extension, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
                                             Text(
-                                                text = if (searchQuery.isNotBlank()) "未找到匹配的插件" else if (pageIdx == 0) "暂未安装插件" else "暂无可用市场插件",
+                                                text = if (searchQuery.isNotBlank() || (pageIdx == 1 && hasMarketFacetFilters)) "未找到匹配的插件" else if (pageIdx == 0) "暂未安装插件" else "暂无可用市场插件",
                                                 color = colors.textPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
+                                                text = if (pageIdx == 1 && hasMarketFacetFilters) "可调整作者、标签或仓库条件，或清除筛选后重试。" else if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
                                                 color = colors.textSecondary,
                                                 fontSize = 12.5.sp,
                                             )

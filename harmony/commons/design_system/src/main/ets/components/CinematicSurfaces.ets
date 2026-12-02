@@ -1730,13 +1730,21 @@ export struct NativeAdaptivePill {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop title: string = '';
   @Prop selected: boolean = false;
+  @Prop trailingSymbol: string = '';
   onTap: () => void = () => {};
 
   build() {
-    Text(this.title)
-      .fontSize(13)
-      .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-      .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+    Row({ space: 4 }) {
+      Text(this.title)
+        .fontSize(13)
+        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+      if (this.trailingSymbol.length > 0) {
+        SymbolGlyph($r(this.trailingSymbol))
+          .fontSize(11)
+          .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+      }
+    }
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .borderRadius(16)
       .backgroundColor(this.selected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
