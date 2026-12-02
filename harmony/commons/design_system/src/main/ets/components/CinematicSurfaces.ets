@@ -1741,7 +1741,7 @@ export struct NativeAdaptivePill {
         .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
       if (this.trailingSymbol.length > 0) {
         SymbolGlyph($r(this.trailingSymbol))
-          .fontSize(11)
+          .fontSize(12)
           .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
       }
     }
