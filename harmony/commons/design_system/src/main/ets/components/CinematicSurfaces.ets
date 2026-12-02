@@ -1742,7 +1742,7 @@ export struct NativeAdaptivePill {
       if (this.trailingSymbol.length > 0) {
         SymbolGlyph($r(this.trailingSymbol))
           .fontSize(12)
-          .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+          .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
       }
     }
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
