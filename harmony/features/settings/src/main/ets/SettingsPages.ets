@@ -29,6 +29,10 @@ import {
   MpServiceConfig,
   MpDirectoryConfig,
   MpStorageConfig,
+  storageReference,
+  findStorage,
+  resolveStorage,
+  storageAllowsLinks,
   MpAuthorizationItem,
   MpMediaServerAccountBinding,
   MpDanmakuConfig,
@@ -2383,9 +2387,10 @@ export struct HarmonySettingsHubPage {
     return 'mediaserver';
   }
 
+  /** 概览品牌由提供方类型决定，不将实例 ID 当作图标类型。 */
   private primaryStorageType(): string {
     if (this.directories.length > 0 && this.directories[0].storage.length > 0) {
-      return this.directories[0].storage;
+      return this.storageProvider(this.directories[0].storage);
     }
     if (this.storages.length > 0) {
       return this.storages[0].type;
@@ -2417,24 +2422,50 @@ export struct HarmonySettingsHubPage {
     this.showCrudEditor = true;
   }
 
+  /** 打开副本时固定旧类型首项，未知引用保留；选项不可用时禁止创建含糊配置。 */
   private openDirectoryCrud(item: MpDirectoryConfig | null): void {
+    if (this.storages.length === 0) { this.notice = '无法加载存储选项，请刷新后重试'; return; }
     this.crudKind = 'directory';
     this.crudCreate = item === null;
     this.crudOrigName = item ? item.name : '';
     this.crudRawJson = item ? item.rawJson : '';
     this.crudName = item ? item.name : '';
     this.dirPriority = item ? String(item.priority) : String(this.directories.length + 1);
-    const defaultSt = this.storages.length > 0 ? this.storages[0].type : 'local';
-    this.dirStorage = item ? item.storage : defaultSt;
+    const defaultSt = storageReference(this.storages[0]);
+    this.dirStorage = resolveStorage(this.storages, item ? item.storage : defaultSt);
     this.dirDlPath = item ? item.downloadPath : '';
-    this.dirLibStorage = item ? item.libraryStorage : defaultSt;
+    this.dirLibStorage = resolveStorage(this.storages, item ? item.libraryStorage : defaultSt);
     this.dirLibPath = item ? item.libraryPath : '';
     this.dirTransferType = item ? item.transferType : 'link';
     this.dirMonitorType = item ? item.monitorType : 'downloader';
     this.dirRenaming = item ? item.renaming : true;
     this.dirScraping = item ? item.scraping : true;
     this.dirNotify = item ? item.notify : true;
+    this.reconcileDirectoryTransferMode();
     this.showCrudEditor = true;
+  }
+
+  /** 实例名称只用于展示，失联或未知账号仍显示原始引用。 */
+  private storageTitle(reference: string): string {
+    return findStorage(this.storages, reference)?.name || reference;
+  }
+
+  /** 目录与概览图标继续使用存储提供方。 */
+  private storageProvider(reference: string): string {
+    return findStorage(this.storages, reference)?.type || reference;
+  }
+
+  /** 跨账号配置不允许硬链接、软链接或写时复制，切换账号时恢复复制方式。 */
+  private reconcileDirectoryTransferMode(): void {
+    if (!storageAllowsLinks(this.storages, this.dirStorage, this.dirLibStorage)
+      && ['link', 'softlink', 'reflink'].indexOf(this.dirTransferType) >= 0) { this.dirTransferType = 'copy'; }
+  }
+
+  /** 整理方式候选按两个精确实例的身份过滤。 */
+  private directoryTransferModes(): string[][] {
+    return [['link', '硬链接'], ['softlink', '软链接'], ['copy', '复制'], ['move', '移动']]
+      .filter((mode: string[]) => ['link', 'softlink', 'reflink'].indexOf(mode[0]) < 0
+        || storageAllowsLinks(this.storages, this.dirStorage, this.dirLibStorage));
   }
 
   private canDeleteUser(u: MpUserItem): boolean {
@@ -2698,35 +2729,41 @@ export struct HarmonySettingsHubPage {
     }
   }
 
+  /** 保存当前配置副本，目录在提交边界再次执行跨实例链接限制。 */
   private async saveCrud(): Promise<void> {
     if (this.crudSaving || this.crudName.trim().length === 0) { return; }
     this.crudSaving = true;
     const repo = MoviePilotRepository.shared();
     let ok = false;
-    if (this.crudKind === 'downloader') {
-      ok = await repo.saveDownloader({
-        name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
-        username: this.crudUser.trim(), password: this.crudPass, apikey: '', playHost: '',
-        enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson
-      }, this.crudCreate ? null : this.crudOrigName);
-    } else if (this.crudKind === 'mediaserver') {
-      ok = await repo.saveMediaServer({
-        name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
-        username: '', password: '', apikey: this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
-        enabled: this.crudEnabled, isDefault: false, rawJson: this.crudRawJson
-      }, this.crudCreate ? null : this.crudOrigName);
-    } else {
-      ok = await repo.saveDirectory({
-        name: this.crudName.trim(), priority: Number(this.dirPriority) || 1,
-        storage: this.dirStorage, downloadPath: this.dirDlPath.trim(),
-        libraryStorage: this.dirLibStorage, libraryPath: this.dirLibPath.trim(),
-        transferType: this.dirTransferType, monitorType: this.dirMonitorType,
-        renaming: this.dirRenaming, scraping: this.dirScraping, notify: this.dirNotify,
-        rawJson: this.crudRawJson
-      }, this.crudCreate ? null : this.crudOrigName);
+    try {
+      if (this.crudKind === 'downloader') {
+        ok = await repo.saveDownloader({
+          name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
+          username: this.crudUser.trim(), password: this.crudPass, apikey: '', playHost: '',
+          enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson
+        }, this.crudCreate ? null : this.crudOrigName);
+      } else if (this.crudKind === 'mediaserver') {
+        ok = await repo.saveMediaServer({
+          name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
+          username: '', password: '', apikey: this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
+          enabled: this.crudEnabled, isDefault: false, rawJson: this.crudRawJson
+        }, this.crudCreate ? null : this.crudOrigName);
+      } else {
+        this.reconcileDirectoryTransferMode();
+        ok = await repo.saveDirectory({
+          name: this.crudName.trim(), priority: Number(this.dirPriority) || 1,
+          storage: this.dirStorage, downloadPath: this.dirDlPath.trim(),
+          libraryStorage: this.dirLibStorage, libraryPath: this.dirLibPath.trim(),
+          transferType: this.dirTransferType, monitorType: this.dirMonitorType,
+          renaming: this.dirRenaming, scraping: this.dirScraping, notify: this.dirNotify,
+          rawJson: this.crudRawJson
+        }, this.crudCreate ? null : this.crudOrigName);
+      }
+    } catch {
+      ok = false;
     }
     this.crudSaving = false;
-    this.showCrudEditor = false;
+    if (ok) { this.showCrudEditor = false; }
     this.notice = ok ? `已保存「${this.crudName.trim()}」` : '保存失败，请检查配置';
     await this.loadSettingsSummary();
   }
@@ -2748,6 +2785,7 @@ export struct HarmonySettingsHubPage {
     });
   }
 
+  /** 目录读取失败时保留现有配置，并反馈失败而不是以空列表继续删除。 */
   private async executeDeleteItem(kind: string, name: string): Promise<void> {
     const repo = MoviePilotRepository.shared();
     let ok = false;
@@ -2756,7 +2794,7 @@ export struct HarmonySettingsHubPage {
     } else if (kind === 'mediaserver') {
       ok = await repo.deleteMediaServer(name);
     } else {
-      ok = await repo.deleteDirectory(name);
+      try { ok = await repo.deleteDirectory(name); } catch { ok = false; }
     }
     this.showCrudEditor = false;
     this.notice = ok ? `已删除「${name}」` : '删除失败';
@@ -3487,7 +3525,7 @@ export struct HarmonySettingsHubPage {
                 Row({ space: 8 }) {
                   HarmonyEntityLogo({
                     kind: 'storage',
-                    value: d.libraryStorage || d.storage || 'local',
+                    value: this.storageProvider(d.libraryStorage || d.storage || 'local'),
                     logoSize: 22,
                     cornerRadius: 6
                   })
@@ -3510,14 +3548,14 @@ export struct HarmonySettingsHubPage {
                 Column({ space: 4 }) {
                   if (d.downloadPath.length > 0) {
                     Row({ space: 5 }) {
-                      HarmonyEntityLogo({ kind: 'storage', value: d.storage, logoSize: 14, cornerRadius: 3 })
-                      Text(`源 (${d.storage})：${d.downloadPath}`).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1).layoutWeight(1)
+                      HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(d.storage), logoSize: 14, cornerRadius: 3 })
+                      Text(`源 (${this.storageTitle(d.storage)})：${d.downloadPath}`).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1).layoutWeight(1)
                     }.width('100%')
                   }
                   if (d.libraryPath.length > 0) {
                     Row({ space: 5 }) {
-                      HarmonyEntityLogo({ kind: 'storage', value: d.libraryStorage, logoSize: 14, cornerRadius: 3 })
-                      Text(`库 (${d.libraryStorage})：${d.libraryPath}`).fontSize(12).fontColor(this.accentHex).maxLines(1).layoutWeight(1)
+                      HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(d.libraryStorage), logoSize: 14, cornerRadius: 3 })
+                      Text(`库 (${this.storageTitle(d.libraryStorage)})：${d.libraryPath}`).fontSize(12).fontColor(this.accentHex).maxLines(1).layoutWeight(1)
                     }.width('100%')
                   }
                 }
@@ -3540,7 +3578,7 @@ export struct HarmonySettingsHubPage {
                     Text(st.name).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                     NativeAdaptiveBadge({ text: st.type, tintHex: '#34C759' })
                   }.width('100%')
-                }, (st: MpStorageConfig) => st.type)
+                }, (st: MpStorageConfig) => storageReference(st))
               }
             }
           }
@@ -3642,10 +3680,10 @@ export struct HarmonySettingsHubPage {
                   kind: 'storage',
                   value: st.type,
                   title: st.name || st.type,
-                  selected: this.dirStorage === st.type,
-                  onTap: () => { this.dirStorage = st.type; }
+                  selected: this.dirStorage === storageReference(st),
+                  onTap: () => { this.dirStorage = storageReference(st); this.reconcileDirectoryTransferMode(); }
                 })
-              }, (st: MpStorageConfig) => `ds_${st.type}`)
+              }, (st: MpStorageConfig) => `ds_${storageReference(st)}`)
             }.width('100%')
             TextInput({ placeholder: '下载目录路径', text: this.dirDlPath }).fontColor(mpPrimaryText(this.isDark))
               .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
@@ -3657,17 +3695,17 @@ export struct HarmonySettingsHubPage {
                   kind: 'storage',
                   value: st.type,
                   title: st.name || st.type,
-                  selected: this.dirLibStorage === st.type,
-                  onTap: () => { this.dirLibStorage = st.type; }
+                  selected: this.dirLibStorage === storageReference(st),
+                  onTap: () => { this.dirLibStorage = storageReference(st); this.reconcileDirectoryTransferMode(); }
                 })
-              }, (st: MpStorageConfig) => `ls_${st.type}`)
+              }, (st: MpStorageConfig) => `ls_${storageReference(st)}`)
             }.width('100%')
             TextInput({ placeholder: '媒体库路径', text: this.dirLibPath }).fontColor(mpPrimaryText(this.isDark))
               .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
               .onChange((v: string) => { this.dirLibPath = v; })
             Text('整理方式').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
             Row({ space: 6 }) {
-              ForEach([['link', '硬链接'], ['softlink', '软链接'], ['copy', '复制'], ['move', '移动']], (t: string[]) => {
+              ForEach(this.directoryTransferModes(), (t: string[]) => {
                 NativeAdaptivePill({ title: t[1], selected: this.dirTransferType === t[0], onTap: () => { this.dirTransferType = t[0]; } })
               }, (t: string[]) => t[0])
             }.width('100%')

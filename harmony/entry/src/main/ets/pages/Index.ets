@@ -35,6 +35,8 @@ import {
   MpCastMember,
   MpSeasonInfo,
   MoviePilotRepository,
+  resolveStorage,
+  findStorage,
   HarmonyUsageReporter
 } from '@moviepilot/core_rust_bridge';
 import { HarmonyServerConnectionPage, HarmonyLoginPage } from '@moviepilot/auth';
@@ -108,6 +110,8 @@ struct Index {
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
   @State private routeStack: string[] = [];
+  @State private fileOpenRequest: string = '';
+  private fileOpenSequence: number = 0;
   @State private routeZoomKeys: string[] = [];
   private mediaZoomSeq: number = 0;
   @State private exploreSource: string = 'tmdb_movies';
@@ -302,6 +306,7 @@ struct Index {
     this.applyDeepLinkJson(rawDl);
   }
 
+  /** 原生深链保留文件实例与路径，并通过代次支持相同入口重复打开。 */
   private applyDeepLinkJson(rawJson: string): void {
     try {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
@@ -336,6 +341,11 @@ struct Index {
       } else if (kind === 'downloads') {
         this.routeStack = ['downloads'];
       } else if (kind === 'files') {
+        this.fileOpenRequest = JSON.stringify({
+          storage: typeof obj['storage'] === 'string' ? String(obj['storage']) : 'local',
+          path: typeof obj['path'] === 'string' ? String(obj['path']) : '/',
+          revision: ++this.fileOpenSequence
+        });
         this.routeStack = ['files'];
       } else if (kind === 'history') {
         this.routeStack = ['history'];
@@ -453,7 +463,11 @@ struct Index {
     return '';
   }
 
+  /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
   private pushRoute(route: string): void {
+    if (route === 'files') {
+      this.fileOpenRequest = JSON.stringify({ storage: 'local', path: '/', revision: ++this.fileOpenSequence });
+    }
     const key = `zoom_${++this.mediaZoomSeq}`;
     if (route === 'detail' || route === 'mediaserver_detail') {
       HarmonyMediaZoomStore.bindPendingToRoute(key);
@@ -564,9 +578,9 @@ struct Index {
     }
   }
 
+  /** 原生播放在请求入口固定旧类型首项，票据与 STRM 下载复用同一实例。 */
   private async playStorageFileByPath(storage: string, filePath: string, fallbackTitle: string): Promise<void> {
     const cleanPath = filePath.trim();
-    const cleanStorage = (storage || 'local').trim();
     if (!cleanPath) {
       return;
     }
@@ -576,6 +590,10 @@ struct Index {
     const repo = MoviePilotRepository.shared();
 
     try {
+      const catalog = await repo.fetchStorages();
+      if (catalog.length === 0) { return; }
+      const cleanStorage = resolveStorage(catalog, (storage || 'local').trim());
+      const storageTitle = findStorage(catalog, cleanStorage)?.name || cleanStorage;
       const isStrm = RustCoreBridge.isStrmPath(fileName) || RustCoreBridge.isStrmPath(cleanPath);
       const shouldTryTicket = cleanStorage === 'local' || !isStrm;
       if (shouldTryTicket) {
@@ -583,7 +601,7 @@ struct Index {
         if (ticketId.length > 0) {
           const stream = await repo.fetchVideoStreamInfo(ticketId, '');
           if (stream && stream.contentUrl.length > 0) {
-            this.playMedia(buildPlaybackRequestFromStreamInfo(stream, displayTitle, cleanStorage));
+            this.playMedia(buildPlaybackRequestFromStreamInfo(stream, displayTitle, storageTitle));
             return;
           }
         }
@@ -609,7 +627,7 @@ struct Index {
             url: strmSpec.url,
             headers: strmSpec.headers,
             title: displayTitle.replace(/\.strm$/i, '') || displayTitle,
-            subtitle: cleanStorage,
+            subtitle: storageTitle,
             isAudio: strmSpec.mediaKind === 'audio',
             isSessionBound: false
           });
@@ -994,6 +1012,7 @@ struct Index {
       } else if (this.currentRoute() === 'files' || this.currentRoute() === 'history') {
         HarmonyLibraryPage({
           initialMode: this.currentRoute(),
+          initialFileRequest: this.fileOpenRequest,
           onBack: () => this.popRoute(),
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })

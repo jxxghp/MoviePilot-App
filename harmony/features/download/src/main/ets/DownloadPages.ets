@@ -6,6 +6,9 @@ import {
   MpSiteItem,
   MpServiceConfig,
   MpDirectoryConfig,
+  MpStorageConfig,
+  findStorage,
+  storageDirectoryUri,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
 import {
@@ -111,17 +114,20 @@ export struct HarmonyResourceSearchPage {
   @State private selectedVariantKeys: string[] = [];
   @State private downloaders: MpServiceConfig[] = [];
   @State private directories: MpDirectoryConfig[] = [];
+  @State private storages: MpStorageConfig[] = [];
   @State private selectedDownloader: string = '';
   @State private savePath: string = '';
   @State private pushing: boolean = false;
 
   onBack: () => void = () => {};
 
+  /** 初始化资源与下载目标选项。 */
   aboutToAppear(): void {
     this.keyword = this.initialKeyword;
     this.initData();
   }
 
+  /** 下载目录与公开实例目录同时加载，提交预设保留账号身份。 */
   private async initData(): Promise<void> {
     this.loading = true;
     const repo = MoviePilotRepository.shared();
@@ -132,13 +138,16 @@ export struct HarmonyResourceSearchPage {
         repo.fetchDirectories(),
         this.keyword.trim().length > 0
           ? repo.searchSiteResources(this.keyword, [])
-          : repo.fetchCachedResources()
+          : repo.fetchCachedResources(),
+        repo.fetchStorages()
       ]);
       this.sites = res[0].filter((s: MpSiteItem) => s.isActive);
       this.downloaders = res[1].filter((d: MpServiceConfig) => d.enabled);
       this.directories = res[2].filter((dir: MpDirectoryConfig) =>
         dir.downloadPath.trim().length > 0 || dir.libraryPath.trim().length > 0
       );
+      this.storages = res[4];
+      if (this.storages.length === 0) { this.directories = []; }
       if (this.downloaders.length > 0) {
         const def = this.downloaders.find((d: MpServiceConfig) => d.isDefault);
         this.selectedDownloader = def ? def.name : this.downloaders[0].name;
@@ -674,8 +683,25 @@ export struct HarmonyResourceSearchPage {
     .padding(6)
   }
 
+  /** 预设值固定实例，避免相同路径跨账号混选，库目录回退使用对应目标存储。 */
   private directoryTargetPath(dir: MpDirectoryConfig): string {
-    return dir.downloadPath.trim().length > 0 ? dir.downloadPath.trim() : dir.libraryPath.trim();
+    const hasDownload = dir.downloadPath.trim().length > 0;
+    return storageDirectoryUri(this.storages, hasDownload ? dir.storage : dir.libraryStorage,
+      hasDownload ? dir.downloadPath.trim() : dir.libraryPath.trim());
+  }
+
+  /** 下载预设图标取实际路径所属的提供方类型。 */
+  private directoryProvider(dir: MpDirectoryConfig): string {
+    const reference = dir.downloadPath.trim().length > 0 ? dir.storage : dir.libraryStorage;
+    return findStorage(this.storages, reference)?.type || reference;
+  }
+
+  /** 预设显示账号名和原始目录，内部提交 URI 不作为面向用户的长 ID 标签。 */
+  private directoryTitle(dir: MpDirectoryConfig): string {
+    const hasDownload = dir.downloadPath.trim().length > 0;
+    const reference = hasDownload ? dir.storage : dir.libraryStorage;
+    const name = findStorage(this.storages, reference)?.name || reference;
+    return `${dir.name || '目录'} · ${name} (${hasDownload ? dir.downloadPath : dir.libraryPath})`;
   }
 
   @Builder
@@ -1009,8 +1035,8 @@ export struct HarmonyResourceSearchPage {
             ForEach(this.directories, (dir: MpDirectoryConfig, idx: number) => {
               HarmonyEntityLogoPill({
                 kind: 'storage',
-                value: dir.storage || 'local',
-                title: `${dir.name || '目录'} (${this.directoryTargetPath(dir)})`,
+                value: this.directoryProvider(dir),
+                title: this.directoryTitle(dir),
                 selected: this.savePath === this.directoryTargetPath(dir),
                 onTap: () => { this.savePath = this.directoryTargetPath(dir); }
               })

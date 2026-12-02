@@ -142,13 +142,18 @@ import com.moviepilot.rustbridge.SubscribeEpisodeFileGroupDto
 import com.moviepilot.rustbridge.SubscribeFilesInfoDto
 import com.moviepilot.rustbridge.SubscribeItemDto
 import com.moviepilot.rustbridge.SubscribeLibraryFileDto
+import com.moviepilot.rustbridge.StorageConfigDto
+import com.moviepilot.rustbridge.StorageIdentity
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
 import com.moviepilot.rustbridge.InvalidatedContentKind
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -1996,15 +2001,31 @@ fun SubscribeFilesSheet(
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
 
     var filesInfo by remember(subscribeId) { mutableStateOf<SubscribeFilesInfoDto?>(null) }
+    var fileStorages by remember(subscribeId) { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
     var loading by remember(subscribeId) { mutableStateOf(true) }
     var modeTab by rememberSaveable(subscribeId) { mutableIntStateOf(0) } // 0: 下载文件, 1: 媒体库文件
     var statusFilter by rememberSaveable(subscribeId) { mutableStateOf("all") } // all | library | downloaded | missing
     var inlineFeedback by remember { mutableStateOf<String?>(null) }
 
+    var filesGeneration by remember(subscribeId) { mutableLongStateOf(0L) }
+    /** 文件详情同时读取公开实例名称，代次阻止重复刷新回执逆序覆盖。 */
     suspend fun reloadFiles() {
+        val generation = ++filesGeneration
         loading = true
-        filesInfo = repository.fetchSubscribeFilesInfo(subscribeId)
-        loading = false
+        try {
+            coroutineScope {
+                val files = async { repository.fetchSubscribeFilesInfo(subscribeId) }
+                val catalog = async { repository.fetchStorages() }
+                val result = files.await()
+                val storages = catalog.await()
+                if (generation == filesGeneration) {
+                    filesInfo = result
+                    fileStorages = storages
+                }
+            }
+        } finally {
+            if (generation == filesGeneration) loading = false
+        }
     }
 
     LaunchedEffect(subscribeId) {
@@ -2411,21 +2432,24 @@ fun SubscribeFilesSheet(
                                 } else {
                                     group.library.forEachIndexed { idx, lib ->
                                         if (idx > 0) HorizontalDivider(color = colors.divider)
-                                        LibraryFileEntryCard(
-                                            lib = lib,
-                                            fallbackTitle = epTitle,
-                                            artworkUrl = group.backdrop ?: sub?.poster,
-                                            repository = repository,
-                                            onCopyPath = ::copyPathToClipboard,
-                                            onOpenBrowser = { url ->
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                }
-                                            },
-                                            onPlayMedia = onPlayMedia,
-                                            onOpenServerItem = onOpenServerItem,
-                                            onFeedback = { inlineFeedback = it },
-                                        )
+                                        key(lib.storage, lib.filePath, lib.itemid) {
+                                            LibraryFileEntryCard(
+                                                lib = lib,
+                                                fallbackTitle = epTitle,
+                                                artworkUrl = group.backdrop ?: sub?.poster,
+                                                repository = repository,
+                                                storages = fileStorages,
+                                                onCopyPath = ::copyPathToClipboard,
+                                                onOpenBrowser = { url ->
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }
+                                                },
+                                                onPlayMedia = onPlayMedia,
+                                                onOpenServerItem = onOpenServerItem,
+                                                onFeedback = { inlineFeedback = it },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2581,6 +2605,7 @@ private fun DownloadFileEntryCard(
 }
 
 
+/** 订阅文件卡片以实例名称展示，播放请求继续传递完整的不透明引用。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryFileEntryCard(
@@ -2588,6 +2613,7 @@ private fun LibraryFileEntryCard(
     fallbackTitle: String,
     artworkUrl: String?,
     repository: MoviePilotRepository,
+    storages: List<StorageConfigDto>,
     onCopyPath: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)?,
@@ -2597,12 +2623,13 @@ private fun LibraryFileEntryCard(
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isDownloadingStorage by remember(lib.filePath) { mutableStateOf(false) }
+    var isDownloadingStorage by remember(lib.storage, lib.filePath) { mutableStateOf(false) }
     val resBadge = remember(lib.filePath) { detectResolutionBadge(lib.filePath) }
     val isServerBacked = !lib.server.isNullOrBlank()
     val entityKind = if (isServerBacked) "mediaserver" else "storage"
-    val entityVal = if (isServerBacked) (lib.serverType ?: lib.server!!) else lib.storage
-    val entityTitle = lib.server ?: lib.storage.ifBlank { "local" }
+    val storageOption = StorageIdentity.find(storages, lib.storage.ifBlank { "local" })
+    val entityVal = if (isServerBacked) (lib.serverType ?: lib.server!!) else storageOption?.type ?: lib.storage
+    val entityTitle = lib.server ?: storageOption?.name ?: lib.storage.ifBlank { "local" }
     val isHttpUrl = lib.filePath.startsWith("http://", ignoreCase = true) ||
         lib.filePath.startsWith("https://", ignoreCase = true)
     val storagePlayableKind = remember(lib.filePath, isHttpUrl) {
@@ -2754,16 +2781,18 @@ private fun LibraryFileEntryCard(
                                 val fileName = lib.filePath.substringAfterLast('/').ifBlank { fallbackTitle }
                                 val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
                                 val cacheDir = java.io.File(context.cacheDir, "mp_storage_playback").apply { mkdirs() }
-                                val destFile = java.io.File(cacheDir, "${lib.filePath.hashCode()}_$safeName")
+                                val destFile = java.io.File(cacheDir, "${java.util.UUID.randomUUID()}_$safeName")
                                 val resolved = repository.resolveStoragePlayback(
                                     storage = targetStorage,
                                     path = lib.filePath,
                                     destFile = destFile,
                                     fallbackKind = storagePlayableKind,
                                 )
+                                currentCoroutineContext().ensureActive()
                                 isDownloadingStorage = false
                                 if (resolved != null) {
                                     val lrc = resolved.lyricsUrl?.let { repository.downloadSameOriginText(it) }
+                                    currentCoroutineContext().ensureActive()
                                     onPlayMedia(
                                         MediaPlaybackRequest(
                                             url = resolved.url,

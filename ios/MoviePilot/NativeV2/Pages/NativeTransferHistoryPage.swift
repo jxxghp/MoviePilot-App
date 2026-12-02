@@ -642,11 +642,16 @@ struct NativeTransferHistoryPage: View {
     }
   }
 
+  /// 精确实例显示账号名称，旧类型只登记配置首项且不改写历史。
   private func loadStorageNames() async {
     guard let endpoint = try? APIEndpoint(path: ["storage", "options"]),
       let loaded = try? await session.request(endpoint, as: [NativeStorageOption].self).value
     else { return }
-    storageNames = Dictionary(uniqueKeysWithValues: loaded.map { ($0.value, $0.title) })
+    guard !Task.isCancelled else { return }
+    var names: [String: String] = [:]
+    for option in loaded { names[option.value] = option.title }
+    for option in loaded where names[option.type] == nil { names[option.type] = option.title }
+    storageNames = names
   }
 
   /// 从第一页重新拉取整理历史；命中页面缓存时静默复用，下拉刷新强制重拉。

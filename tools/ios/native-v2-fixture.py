@@ -275,7 +275,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
-                    "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork",
+                    "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -283,6 +283,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             with self.server.lock:
                 profile = self.server.profiles[name]
+                if config.get("reset"):
+                    profile.pop("storage_files", None)
                 profile["mode"] = mode
                 if config.get("reset"):
                     profile["counts"].clear()
@@ -485,6 +487,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "api/v1/system/nettest/targets", "api/v1/system/nettest",
                 "api/v1/system/modulelist", "api/v1/system/ruletest",
                 "api/v1/system/runscheduler",
+                "api/v1/system/update/status",
                 "api/v1/system/global/user",
                 "api/v1/media/recognize",
             } or re.fullmatch(r"api/v1/system/(?:setting|moduletest)/[A-Za-z0-9_]+", endpoint):
@@ -894,7 +897,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "availableContents": ["overview", "downloads", "imports", "subscriptions"],
             }
         elif endpoint == "api/v1/storage/options":
-            value = [{"type": "local", "name": "本地"}, {"type": "smb", "name": "SMB网络共享"}]
+            value = self.storage_options(mode)
         elif endpoint == "api/v1/workflow":
             with self.server.lock:
                 value = list(self.server.profiles[name]["workflows"])
@@ -1300,8 +1303,13 @@ class NativeHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             self.reply(422, {"success": False})
             return
+        if mode == "storage-instances":
+            self.storage_instance_endpoint(name, endpoint, payload)
+            return
         if endpoint == "api/v1/storage/list":
             path_val = payload.get("path", "/")
+            with self.server.lock:
+                self.server.profiles[name]["counts"][f"STORAGE PATH {payload.get('storage', 'local')} {path_val}"] += 1
             if path_val == "/media/":
                 items = [{"storage": payload.get("storage", "local"), "type": "file", "path": "/media/clip.mkv", "name": "clip.mkv", "extension": "mkv", "size": 524_288_000}]
             else:
@@ -1323,6 +1331,44 @@ class NativeHandler(BaseHTTPRequestHandler):
                     item for item in self.server.profiles[name]["files"] if item["path"] != target_path
                 ]
             self.reply(200, {"success": True, "message": "", "data": None})
+
+    @staticmethod
+    def storage_options(mode):
+        """双 SMB 的身份仅大小写不同，配置首项故意放在家庭账号以检查旧别名。"""
+        if mode == "storage-instances":
+            return [
+                {"id": "local", "type": "local", "name": "本地"},
+                {"id": "account-SMB-a", "type": "smb", "name": "家庭 SMB"},
+                {"id": "account-SMB-A", "type": "smb", "name": "工作 SMB"},
+            ]
+        return [{"type": "local", "name": "本地"}, {"type": "smb", "name": "SMB网络共享"}]
+
+    def storage_instance_endpoint(self, name, endpoint, payload):
+        """按实例隔离同路径与同 fileid；未知 ID 拒绝，不帮客户端选择另一个账号。"""
+        reference = payload.get("storage", "local")
+        reference = "account-SMB-a" if reference == "smb" else reference
+        if reference not in {"local", "account-SMB-a", "account-SMB-A"}:
+            self.reply(422, {"success": False, "message": "未知存储实例"})
+            return
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"][f"STORAGE {endpoint} {reference}"] += 1
+            if endpoint == "api/v1/storage/list":
+                profile["counts"][f"STORAGE PATH {reference} {payload.get('path', '/')}"] += 1
+            files = profile.setdefault("storage_files", {}).setdefault(reference, [
+                {"storage": reference, "type": "dir", "path": "/media/", "name": "media", "fileid": "shared-folder"},
+                {"storage": reference, "type": "file", "path": "/sample.mkv", "name": "sample.mkv", "fileid": "shared-file", "extension": "mkv", "size": 1024},
+            ])
+            if endpoint == "api/v1/storage/list":
+                data = [{"storage": reference, "type": "file", "path": "/media/clip.mkv", "name": "clip.mkv", "fileid": "shared-child", "extension": "mkv"}] if payload.get("path") == "/media/" else list(files)
+            elif endpoint == "api/v1/storage/delete":
+                files[:] = [item for item in files if item["path"] != payload.get("path")]
+                data = None
+            else:
+                folder = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+                files.append({"storage": reference, "type": "dir", "path": f"/{folder}/", "name": folder})
+                data = None
+        self.reply(200, {"success": True, "message": "", "data": data})
 
     def workflow_action_endpoint(self, name, endpoint):
         """单次响应工作流运行、启停与重置请求。"""
@@ -1506,6 +1552,13 @@ class NativeHandler(BaseHTTPRequestHandler):
         if name != "a":
             self.reply(403, {"success": False})
             return
+        if endpoint == "api/v1/system/update/status":
+            self.reply(200, {
+                "success": True, "message": "",
+                "data": {"state": "idle", "current_version": "v3.0.0", "can_update": False,
+                         "can_install": False, "updates": []},
+            })
+            return
         if endpoint == "api/v1/system/nettest/targets":
             targets = [
                 {"id": "tmdb", "name": "TMDB API", "address": "api.themoviedb.org"},
@@ -1568,7 +1621,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "transfer_type": "link", "monitor_type": "downloader",
                 }
             ],
-            "Storages": [{"name": "本地存储", "type": "local"}],
+            "Storages": self.storage_options(mode) if mode == "storage-instances" else [{"name": "本地存储", "type": "local"}],
             "Downloaders": [{"name": "Qbittorrent", "type": "qbittorrent", "enabled": True, "default": True}],
             "MediaServers": [{"name": "Emby 主库", "type": "emby", "enabled": True, "default": True}],
             "Notifications": [{"name": "合成推送", "type": "wechat", "enabled": True, "switchs": ["整理入库", "订阅通知"]}],
@@ -1593,10 +1646,15 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(403, {"success": False})
             return
         try:
-            json.loads(body)
+            value = json.loads(body)
         except (ValueError, TypeError):
             self.reply(422, {"success": False})
             return
+        if mode == "storage-instances" and endpoint.endswith("/Directories") and isinstance(value, list):
+            with self.server.lock:
+                for row in value:
+                    key = f"DIRECTORY {row.get('storage')}|{row.get('library_storage')}|{row.get('transfer_type')}"
+                    self.server.profiles[name]["counts"][key] += 1
         self.reply(200, {"success": True, "message": "", "data": None})
 
     def user_mutate_endpoint(self, name, method, body):

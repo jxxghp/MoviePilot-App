@@ -44,6 +44,7 @@ struct NativeFileManagerPage: View {
     NativeStorageOption(value: "local", title: "本地")
   ]
   @State private var activeStorage: String
+  @State private var storageOptionsReady = false
   @State private var pathStack: [NativeFileItem]
   @State private var items: [NativeFileItem] = []
   @State private var fileFilter: FileFilter = .all
@@ -165,8 +166,9 @@ struct NativeFileManagerPage: View {
         .accessibilityIdentifier("native-files-filter-menu")
       }
     }
-    .task { await loadStorages() }
-    .task(id: "\(activeStorage)|\(currentDirectory.path)|\(attempt)") {
+    .task(id: attempt) { await loadStorages() }
+    .task(id: "\(storageOptionsReady)|\(activeStorage)|\(currentDirectory.path)|\(attempt)") {
+      guard storageOptionsReady else { return }
       await loadCurrentDirectory(forceRefresh: attempt > 0)
     }
     .sheet(item: $pendingTransfer) { item in
@@ -175,12 +177,17 @@ struct NativeFileManagerPage: View {
         fileItem: item,
         initialStorages: storages
       ) { message in
+        guard activeStorage == item.storage else { return }
         feedback = NativeFileFeedback(isError: false, message: message)
         Task { await loadCurrentDirectory(forceRefresh: true) }
       }
     }
     .sheet(item: $pendingRename) { item in
       NativeFileRenameSheet(session: session, item: item) { message in
+        invalidateNativeFileDirectory(
+          storage: item.storage,
+          path: URL(fileURLWithPath: item.path).deletingLastPathComponent().path, session: session)
+        guard activeStorage == item.storage else { return }
         feedback = NativeFileFeedback(isError: false, message: message)
         Task { await loadCurrentDirectory(forceRefresh: true) }
       }
@@ -301,7 +308,10 @@ struct NativeFileManagerPage: View {
               } label: {
                 HStack(spacing: 5) {
                   NativeBrandIcon(
-                    kind: .storage, type: activeStorage, size: 18, cornerRadius: 5)
+                    kind: .storage,
+                    type: storages.first(where: { $0.value == activeStorage })?.type
+                      ?? activeStorage,
+                    size: 18, cornerRadius: 5)
                   Text(activeStorageTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -587,12 +597,14 @@ struct NativeFileManagerPage: View {
     }
   }
 
-  /// 切换存储源并重置面包屑到根目录。
+  /// 切换存储源时重置目录和操作反馈，避免把另一账号的结果显示在当前列表。
   private func switchStorage(to storage: String) {
     guard storage != activeStorage else { return }
     activeStorage = storage
     pathStack = [NativeFileItem(storage: storage, type: "dir", path: "/", name: "根目录")]
     items = []
+    feedback = nil
+    loadFailed = false
   }
 
   /// 读取可用存储选项（`GET /api/v1/storage/options`）。
@@ -600,16 +612,27 @@ struct NativeFileManagerPage: View {
     guard let endpoint = try? APIEndpoint(path: ["storage", "options"]),
       let loaded = try? await session.request(endpoint, as: [NativeStorageOption].self).value,
       !loaded.isEmpty
-    else { return }
-    storages = loaded
-    if !loaded.contains(where: { $0.value == activeStorage }), let first = loaded.first {
-      switchStorage(to: first.value)
+    else {
+      guard !Task.isCancelled else { return }
+      loadFailed = true
+      isLoading = false
+      return
     }
+    guard !Task.isCancelled else { return }
+    storages = loaded
+    let reference = NativeStorageOption.resolve(activeStorage, in: loaded)
+    if reference != activeStorage {
+      activeStorage = reference
+      pathStack = pathStack.map { $0.withStorage(reference) }
+    }
+    storageOptionsReady = true
   }
 
   /// 请求当前目录内容（`POST /api/v1/storage/list`）；命中目录缓存时静默复用，下拉刷新强制重拉。
   private func loadCurrentDirectory(forceRefresh: Bool = false) async {
-    let cacheKey = "files|\(activeStorage)|\(currentDirectory.path)"
+    let directory = currentDirectory
+    let reference = activeStorage
+    let cacheKey = "files|\(reference)|\(directory.path)"
     if !forceRefresh,
       let cached: [NativeFileItem] = NativePageDataCache.shared.get(cacheKey, session: session)
     {
@@ -620,18 +643,25 @@ struct NativeFileManagerPage: View {
     }
     if items.isEmpty { isLoading = true }
     loadFailed = false
-    defer { isLoading = false }
+    defer {
+      if !Task.isCancelled, activeStorage == reference, currentDirectory.id == directory.id {
+        isLoading = false
+      }
+    }
     do {
-      let body = try JSONEncoder().encode(currentDirectory)
+      let body = try JSONEncoder().encode(directory)
       let endpoint = try APIEndpoint(
         path: ["storage", "list"], method: .post, body: body, timeout: 30)
       let loaded = try await session.request(endpoint, as: [NativeFileItem].self).value
       try Task.checkCancellation()
+      guard activeStorage == reference, currentDirectory.id == directory.id else { return }
       items = loaded
       NativePageDataCache.shared.set(loaded, for: cacheKey, session: session)
     } catch is CancellationError {
       return
     } catch {
+      guard !Task.isCancelled, activeStorage == reference, currentDirectory.id == directory.id
+      else { return }
       if items.isEmpty { loadFailed = true }
     }
   }
@@ -639,8 +669,9 @@ struct NativeFileManagerPage: View {
   /// 单次提交创建子目录（`POST /api/v1/storage/mkdir?name=...`）。
   private func createFolder(named name: String) async {
     guard canManage else { return }
+    let directory = currentDirectory
     do {
-      let body = try JSONEncoder().encode(currentDirectory)
+      let body = try JSONEncoder().encode(directory)
       let endpoint = try APIEndpoint(
         path: ["storage", "mkdir"],
         method: .post,
@@ -648,11 +679,17 @@ struct NativeFileManagerPage: View {
         body: body)
       try await session.perform(endpoint)
       try Task.checkCancellation()
+      invalidateNativeFileDirectory(
+        storage: directory.storage, path: directory.path, session: session)
+      guard activeStorage == directory.storage, currentDirectory.id == directory.id else { return }
       feedback = NativeFileFeedback(isError: false, message: "已创建文件夹「\(name)」。")
       await loadCurrentDirectory(forceRefresh: true)
     } catch is CancellationError {
       return
     } catch {
+      guard !Task.isCancelled, activeStorage == directory.storage,
+        currentDirectory.id == directory.id
+      else { return }
       feedback = NativeFileFeedback(isError: true, message: "创建文件夹失败，请检查权限或路径。")
     }
   }
@@ -660,11 +697,17 @@ struct NativeFileManagerPage: View {
   /// 二次确认后单次删除文件或目录（`POST /api/v1/storage/delete`）。
   private func deleteItem(_ item: NativeFileItem) async {
     guard canManage else { return }
+    let directory = currentDirectory
     do {
       let body = try JSONEncoder().encode(item)
       let endpoint = try APIEndpoint(path: ["storage", "delete"], method: .post, body: body)
       try await session.perform(endpoint)
       try Task.checkCancellation()
+      let parent = URL(fileURLWithPath: item.path).deletingLastPathComponent().path
+      invalidateNativeFileDirectory(storage: item.storage, path: parent, session: session)
+      guard activeStorage == item.storage, currentDirectory.id == directory.id,
+        directory.storage == item.storage
+      else { return }
       items.removeAll { $0.id == item.id }
       NativePageDataCache.shared.set(
         items, for: "files|\(activeStorage)|\(currentDirectory.path)", session: session)
@@ -672,6 +715,9 @@ struct NativeFileManagerPage: View {
     } catch is CancellationError {
       return
     } catch {
+      guard !Task.isCancelled, activeStorage == item.storage,
+        currentDirectory.id == directory.id, directory.storage == item.storage
+      else { return }
       feedback = NativeFileFeedback(isError: true, message: "删除失败，请稍后重试。")
     }
   }
@@ -962,6 +1008,7 @@ struct NativeManualTransferSheet: View {
   @State private var showingManualMediaIDAlert = false
   @State private var manualMediaIDDraft = ""
   @State private var isLoadingMetadata = false
+  @State private var storageOptionsReady = false
   @State private var isPreviewing = false
   @State private var isSubmitting = false
   @State private var previewItems: [NativeManualTransferPreviewItem] = []
@@ -1105,6 +1152,11 @@ struct NativeManualTransferSheet: View {
         }
       }
       .task { await bootstrap() }
+      .onChange(of: targetStorage) { _ in
+        if !availableTransferTypes.contains(where: { $0.value == transferType }) {
+          transferType = ""
+        }
+      }
       .alert("手动输入目标目录", isPresented: $showingCustomPathAlert) {
         TextField("留空自动按目录规则匹配", text: $customPathDraft)
           .textInputAutocapitalization(.never)
@@ -1278,7 +1330,9 @@ struct NativeManualTransferSheet: View {
                 ForEach(filteredLibraryDirectories) { dir in
                   Button {
                     targetPath = dir.libraryPath
-                    if let mode = dir.transferType, !mode.isEmpty {
+                    if let mode = dir.transferType, !mode.isEmpty,
+                      availableTransferTypes.contains(where: { $0.value == mode })
+                    {
                       transferType = mode
                     }
                   } label: {
@@ -1335,7 +1389,7 @@ struct NativeManualTransferSheet: View {
           CinematicFormDivider()
 
           Menu {
-            ForEach(transferTypes, id: \.value) { option in
+            ForEach(availableTransferTypes, id: \.value) { option in
               Button {
                 transferType = option.value
               } label: {
@@ -1725,7 +1779,7 @@ struct NativeManualTransferSheet: View {
         }
       }
       .buttonStyle(.plain)
-      .disabled(isPreviewing || isSubmitting)
+      .disabled(!storageOptionsReady || isLoadingMetadata || isPreviewing || isSubmitting)
 
       Button {
         Task { await executeTransfer(preview: false) }
@@ -1748,18 +1802,29 @@ struct NativeManualTransferSheet: View {
         }
       }
       .buttonStyle(.plain)
-      .disabled(isPreviewing || isSubmitting)
+      .disabled(!storageOptionsReady || isLoadingMetadata || isPreviewing || isSubmitting)
     }
     .padding(.top, 4)
   }
 
+  /// 按解析后的实例过滤目录，同路径的兄弟账号不会参与选择。
   private var filteredLibraryDirectories: [NativeTransferDirectoryOption] {
     libraryDirectories.filter { dir in
       guard !dir.libraryPath.isEmpty else { return false }
-      return dir.libraryStorage.isEmpty || dir.libraryStorage == targetStorage
+      return dir.libraryStorage.isEmpty
+        || NativeStorageOption.resolve(dir.libraryStorage, in: storages) == targetStorage
     }
   }
 
+  /// 不同实例之间只允许可跨账号执行的整理方式，链接仍由后端最终校验。
+  private var availableTransferTypes: [(label: String, value: String)] {
+    let source = NativeStorageOption.resolve(fileItem?.storage ?? sourceStorageHint, in: storages)
+    return transferTypes.filter {
+      source == targetStorage || !["link", "softlink", "reflink"].contains($0.value)
+    }
+  }
+
+  /// 构建同层表单区块标题。
   private func sectionHeader(_ text: String) -> some View {
     Text(text)
       .font(.subheadline.weight(.medium))
@@ -1767,7 +1832,7 @@ struct NativeManualTransferSheet: View {
       .padding(.horizontal, 8)
   }
 
-    /// 构建展示文件管理设置名称与当前值的菜单行。
+  /// 构建展示文件管理设置名称与当前值的菜单行。
   private func settingsMenuRowContent(title: String, value: String) -> some View {
     HStack(spacing: 10) {
       Text(title)
@@ -1789,7 +1854,7 @@ struct NativeManualTransferSheet: View {
     .contentShape(Rectangle())
   }
 
-    /// 构建用于清空当前输入值的紧凑按钮。
+  /// 构建用于清空当前输入值的紧凑按钮。
   private func inlineClearButton(action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: "xmark.circle.fill")
@@ -1853,24 +1918,31 @@ struct NativeManualTransferSheet: View {
   private func bootstrap() async {
     isLoadingMetadata = true
     defer { isLoadingMetadata = false }
-    async let storagesTask: Void = loadStoragesIfNeeded()
+    guard await loadStoragesIfNeeded() else {
+      previewError = "存储选项加载失败，请关闭后重试。"
+      return
+    }
+    guard !Task.isCancelled else { return }
+    storageOptionsReady = true
     async let dirsTask: Void = loadLibraryDirectories()
     async let matchTask: Void = matchTargetPath()
     async let historyTask: Void = checkExistingHistory()
-    _ = await (storagesTask, dirsTask, matchTask, historyTask)
+    _ = await (dirsTask, matchTask, historyTask)
   }
 
-  private func loadStoragesIfNeeded() async {
+  /// 先解析旧类型首项，再启动目的路径匹配，未知明确身份保持原样。
+  private func loadStoragesIfNeeded() async -> Bool {
     guard let endpoint = try? APIEndpoint(path: ["storage", "options"]),
       let loaded = try? await session.request(endpoint, as: [NativeStorageOption].self).value,
       !loaded.isEmpty
-    else { return }
+    else { return false }
+    guard !Task.isCancelled else { return false }
     storages = loaded
-    if !loaded.contains(where: { $0.value == targetStorage }), let first = loaded.first {
-      targetStorage = first.value
-    }
+    targetStorage = NativeStorageOption.resolve(targetStorage, in: loaded)
+    return true
   }
 
+  /// 加载目录配置但不在读取时迁移其旧存储字段。
   private func loadLibraryDirectories() async {
     guard
       let endpoint = try? APIEndpoint(
@@ -1880,10 +1952,14 @@ struct NativeManualTransferSheet: View {
         endpoint, as: [NativeTransferDirectoryOption].self
       ).value
     else { return }
+    guard !Task.isCancelled else { return }
     libraryDirectories = loaded
   }
 
+  /// 匹配默认目的路径，并把返回的旧提供方引用固定为当前选项首项。
   private func matchTargetPath() async {
+    let requestedStorage = targetStorage
+    let requestedPath = targetPath
     let payload = buildRequestPayload(preview: false, onlyForMatch: true)
     guard let body = try? JSONEncoder().encode(payload),
       let endpoint = try? APIEndpoint(
@@ -1894,8 +1970,10 @@ struct NativeManualTransferSheet: View {
       ).value,
       let data = resp.data
     else { return }
+    guard !Task.isCancelled else { return }
+    guard targetStorage == requestedStorage, targetPath == requestedPath else { return }
     if let matchedStorage = data.targetStorage, !matchedStorage.isEmpty {
-      targetStorage = matchedStorage
+      targetStorage = NativeStorageOption.resolve(matchedStorage, in: storages)
     }
     if let matchedPath = data.targetPath, !matchedPath.isEmpty {
       matchedTargetHint = matchedPath
@@ -1903,11 +1981,14 @@ struct NativeManualTransferSheet: View {
         targetPath = matchedPath
       }
     }
-    if transferType.isEmpty, let mode = data.transferType, !mode.isEmpty {
+    if transferType.isEmpty, let mode = data.transferType, !mode.isEmpty,
+      availableTransferTypes.contains(where: { $0.value == mode })
+    {
       transferType = mode
     }
   }
 
+  /// 查询本次源文件的已有整理记录。
   private func checkExistingHistory() async {
     guard fileItem != nil else { return }
     let payload = buildRequestPayload(preview: false, onlyForMatch: true)
@@ -1926,6 +2007,7 @@ struct NativeManualTransferSheet: View {
     }
   }
 
+  /// 所有请求均使用本弹窗固定的实例身份，不改写历史或调用方文件项。
   private func buildRequestPayload(preview: Bool, onlyForMatch: Bool = false)
     -> NativeManualTransferPayload
   {
@@ -1940,7 +2022,9 @@ struct NativeManualTransferSheet: View {
     let cleanedGroup = episodeGroup.trimmingCharacters(in: .whitespacesAndNewlines)
 
     return NativeManualTransferPayload(
-      fileitem: fileItem,
+      fileitem: fileItem.map {
+        $0.withStorage(NativeStorageOption.resolve($0.storage, in: storages))
+      },
       logid: historyLogID,
       targetStorage: targetStorage.isEmpty ? nil : targetStorage,
       targetPath: onlyForMatch || trimmedTargetPath.isEmpty ? nil : trimmedTargetPath,
@@ -1950,7 +2034,9 @@ struct NativeManualTransferSheet: View {
       musicTrackMatch: (mediaType == "音乐" && musicType == "album") ? musicTrackMatch : "strict",
       typeName: mediaType.isEmpty ? nil : mediaType,
       season: parsedSeason,
-      transferType: transferType.isEmpty ? nil : transferType,
+      transferType: !transferType.isEmpty
+        && availableTransferTypes.contains(where: { $0.value == transferType })
+        ? transferType : nil,
       episodeFormat: cleanedFormat.isEmpty ? nil : cleanedFormat,
       episodeDetail: cleanedDetail.isEmpty ? nil : cleanedDetail,
       episodePart: cleanedPart.isEmpty ? nil : cleanedPart,
@@ -1968,6 +2054,7 @@ struct NativeManualTransferSheet: View {
 
   /// 执行整理预览或正式整理提交（`POST /api/v1/transfer/manual?background=...`）。
   private func executeTransfer(preview: Bool) async {
+    guard storageOptionsReady, !isLoadingMetadata else { return }
     if preview {
       isPreviewing = true
       previewError = nil
@@ -2013,6 +2100,15 @@ struct NativeManualTransferSheet: View {
           resp.message?.isEmpty == false
           ? resp.message!
           : (runInBackground ? "已提交后台整理任务「\(sourceTitleHint)」。" : "整理已完成「\(sourceTitleHint)」。")
+        if let item = payload.fileitem {
+          invalidateNativeFileDirectory(
+            storage: item.storage,
+            path: URL(fileURLWithPath: item.path).deletingLastPathComponent().path, session: session
+          )
+        }
+        if !targetPath.isEmpty {
+          invalidateNativeFileDirectory(storage: targetStorage, path: targetPath, session: session)
+        }
         onCompleted(message)
         dismiss()
       }
@@ -2292,30 +2388,47 @@ private struct NativeManualTransferMediaPickerSheet: View {
   }
 }
 
+/// 只失效指定实例的目录缓存，兼容后端保留或省略路径尾斜杠的形式。
+@MainActor
+private func invalidateNativeFileDirectory(storage: String, path: String, session: NativeSession) {
+  var directory = path
+  while directory.count > 1 && directory.hasSuffix("/") { directory.removeLast() }
+  NativePageDataCache.shared.remove("files|\(storage)|\(directory)", session: session)
+  if directory != "/" {
+    NativePageDataCache.shared.remove("files|\(storage)|\(directory)/", session: session)
+  }
+}
+
 /// 文件操作提示载体。
 private struct NativeFileFeedback {
   let isError: Bool
   let message: String
 }
 
-/// `GET /api/v1/storage/options` 存储源选项，兼容后端 `type`/`name` 与 `value`/`title` 两种键名。
+/// 存储选项优先使用不可变 ID，兼容旧 type/name 与 value/title，品牌类型独立保留。
 struct NativeStorageOption: Decodable, Sendable, Identifiable {
   let value: String
   let title: String
+  let type: String
 
   var id: String { value }
 
-  init(value: String, title: String) {
+  /// 保留旧调用方两个参数的初始化方式，品牌类型与实例身份独立。
+  init(value: String, title: String, type: String? = nil) {
     self.value = value
     self.title = title
+    self.type = type ?? value
   }
 
+  /// 新响应优先使用 ID，旧响应继续接受 type/name 与 value/title。
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    let resolvedValue =
+    let provider =
       try container.decodeIfPresent(String.self, forKey: .type)
       ?? container.decodeIfPresent(String.self, forKey: .value)
       ?? ""
+    let instance = try container.decodeIfPresent(String.self, forKey: .id)
+    let resolvedValue = instance?.isEmpty == false ? instance! : provider
     let resolvedTitle =
       try container.decodeIfPresent(String.self, forKey: .name)
       ?? container.decodeIfPresent(String.self, forKey: .title)
@@ -2326,10 +2439,19 @@ struct NativeStorageOption: Decodable, Sendable, Identifiable {
     }
     value = resolvedValue
     title = resolvedTitle
+    type = provider.isEmpty ? resolvedValue : provider
   }
 
+  /// 精确实例优先；旧类型按配置顺序取首项；未知身份禁止回退到另一账号。
+  static func resolve(_ reference: String, in options: [NativeStorageOption]) -> String {
+    options.first(where: { $0.value == reference })?.value
+      ?? options.first(where: { $0.type == reference })?.value
+      ?? reference
+  }
+
+  /// 兼容的新旧响应字段名。
   private enum CodingKeys: String, CodingKey {
-    case type, name, value, title
+    case id, type, name, value, title
   }
 }
 
@@ -2346,6 +2468,7 @@ struct NativeFileItem: Codable, Sendable, Identifiable {
   let fileid: String?
   let parentFileid: String?
 
+  /// 创建不丢失远端文件定位字段的原生文件项。
   init(
     storage: String, type: String, path: String, name: String? = nil, basename: String? = nil,
     fileExtension: String? = nil, size: Int64? = nil, modifyTime: Double? = nil,
@@ -2363,6 +2486,7 @@ struct NativeFileItem: Codable, Sendable, Identifiable {
     self.parentFileid = parentFileid
   }
 
+  /// 解码新旧文件响应并保留远端 fileid 与 parent_fileid。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     storage = (try? c.decodeIfPresent(String.self, forKey: .storage)) ?? "local"
@@ -2386,6 +2510,14 @@ struct NativeFileItem: Codable, Sendable, Identifiable {
   }
 
   var id: String { "\(storage)|\(type)|\(fileid ?? path)" }
+
+  /// 固定旧类型引用时只复制存储身份，其余原生文件字段原样保留。
+  func withStorage(_ reference: String) -> NativeFileItem {
+    NativeFileItem(
+      storage: reference, type: type, path: path, name: name, basename: basename,
+      fileExtension: fileExtension, size: size, modifyTime: modifyTime,
+      fileid: fileid, parentFileid: parentFileid)
+  }
 
   var normalizedExtension: String {
     let raw = fileExtension ?? URL(fileURLWithPath: path).pathExtension
@@ -2428,6 +2560,7 @@ struct NativeFileItem: Codable, Sendable, Identifiable {
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 
+  /// 将文件大小转换为列表中的简短容量说明。
   private static func formatBytes(_ bytes: Double) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"]
     var value = bytes

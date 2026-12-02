@@ -348,7 +348,11 @@ await native.media.playNative({
 })
 ```
 
-`storage` 必须是后端实际配置的存储类型，`path` 是后端可访问路径；`server` 用于选择已配置的媒体服务器。返回 `{ launched: true }` 表示已委托播放器，不能当作播放完成回调。这个接口不接收 `apiPath`、Base64 或任意鉴权头；需要播放受鉴权插件音频时选 `native.audio.play({ apiPath })`。
+`storage` 优先传后端已配置账号的精确实例 ID（区分大小写），`path` 是该账号内后端可访问的路径；`local` 仍表示唯一本地存储。旧的 `smb`、`u115` 等类型字符串只指配置顺序中的首实例，不能用来选择第二账号；自定义名称只用于显示，未知 ID 不回落本地。`server` 用于选择已配置的媒体服务器。返回 `{ launched: true }` 表示已委托播放器，不能当作播放完成回调。这个接口不接收 `apiPath`、Base64 或任意鉴权头；需要播放受鉴权插件音频时选 `native.audio.play({ apiPath })`。
+
+存储账号选项来自宿主后端的脱敏目录 `GET /storage/options`（全部 `id/type/name`）；不要读取连接配置或在插件里保存凭据。将选项的 `id` 原样传给播放接口，不能按类型去重或只根据路径缓存。App 申请流票据后继续使用该票据绑定的账号，重排不会把已开始的播放切到新首项；删除、授权或文件不可达仍可能导致播放失败。
+
+Web 插件的 `catalogs.storages({ instances: true })` 和 `files.select({ instances: true })` 属于另一套前端 SDK 合同，不表示 iOS、Android、Harmony 的设备桥自动提供这些接口。先检测实际宿主能力，再选择对应调用。参见 [存储多实例插件开发](https://github.com/jxxghp/MoviePilot-Plugins/blob/main/docs/storage-instances.md)。
 
 <a id="recording"></a>
 

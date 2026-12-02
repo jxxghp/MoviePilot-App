@@ -87,6 +87,7 @@ struct NativeSubscribeFilesSheet: View {
 
   @State private var resolvedSubscribeID: Int?
   @State private var payload: NativeSubscribeFilesPayload?
+  @State private var storageOptions: [NativeStorageOption] = []
   @State private var fileMode: FileMode = .download
   @State private var hasAutoSelectedMode = false
   @State private var episodeFilter: EpisodeFilter = .all
@@ -183,6 +184,7 @@ struct NativeSubscribeFilesSheet: View {
     }
     .nativeGlassSheet()
     .task { await load(force: false) }
+    .task { await loadStorageOptions() }
   }
 
   // MARK: - 派生统计与排序列表
@@ -706,13 +708,18 @@ struct NativeSubscribeFilesSheet: View {
     }
   }
 
+  /// 媒体库文件保持原始引用用于操作，名称和品牌从公开实例选项解析。
   private func libraryEntryView(
     _ item: NativeSubscribeLibraryFileDTO, episodeTitle: String, backdrop: String?
   ) -> some View {
     let resolution = Self.extractResolution(from: [item.filePath])
-    let storageLabel =
+    let reference =
       (item.storage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
       ? item.storage! : "local"
+    let storage =
+      storageOptions.first(where: { $0.value == reference })
+      ?? storageOptions.first(where: { $0.type == reference })
+    let storageLabel = storage?.title ?? reference
     let serverName = item.server?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let itemID = item.itemID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let canDirectPlay = !serverName.isEmpty && !itemID.isEmpty
@@ -742,7 +749,8 @@ struct NativeSubscribeFilesSheet: View {
           .background(NativeTheme.chipFill, in: Capsule())
         }
         HStack(spacing: 4) {
-          NativeBrandIcon(kind: .storage, type: storageLabel, size: 16, cornerRadius: 4)
+          NativeBrandIcon(
+            kind: .storage, type: storage?.type ?? reference, size: 16, cornerRadius: 4)
           Text(storageLabel)
             .font(.caption2.weight(.medium))
             .foregroundStyle(.primary.opacity(0.84))
@@ -914,6 +922,16 @@ struct NativeSubscribeFilesSheet: View {
 
   // MARK: - 网络请求与解析工具
 
+  /// 公开选项仅用于展示，失败时保留原引用，不读取或保存存储凭据。
+  private func loadStorageOptions() async {
+    guard let endpoint = try? APIEndpoint(path: ["storage", "options"]),
+      let loaded = try? await session.request(endpoint, as: [NativeStorageOption].self).value,
+      !Task.isCancelled
+    else { return }
+    storageOptions = loaded
+  }
+
+  /// 刷新订阅文件统计和文件列表，不重写文件保存的存储身份。
   private func load(force: Bool) async {
     if payload == nil || force {
       isLoading = true

@@ -1320,7 +1320,82 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// P5.2 / P5.4：验证原生多存储文件钻取/返回上级/删除确认，以及工作流手动运行与启用控制，零 WebView。
+  /// 同类型双实例通过真实控件切换，旧深链取首项且保留路径，删除不跨大小写不同的账号 ID。
+  func testNativeStorageInstancesAndLegacyDeepLink() async throws {
+    guard #available(iOS 16.4, *) else {
+      throw XCTSkip("URL 自动化入口需要 iOS 16.4；产品文件管理仍支持 iOS 16.0。")
+    }
+    let app = try await signInToNativeBusiness(mode: "storage-instances")
+    defer { app.terminate() }
+    // 与现有深链验收一致，URL 重连时不再注入清空当前服务的启动参数。
+    app.launchArguments = arguments
+    app.open(URL(string: "moviepilot://files?storage=smb&path=/media/")!)
+    XCTAssertTrue(app.buttons["native-file-open-clipmkv"].waitForExistence(timeout: 15))
+    let storageMenu = app.buttons["native-files-storage-menu"]
+    XCTAssertTrue(storageMenu.label.contains("家庭 SMB"))
+    tap(app.buttons["native-files-up"], app: app)
+    XCTAssertTrue(app.buttons["native-file-open-samplemkv"].waitForExistence(timeout: 10))
+    tap(storageMenu, app: app)
+    tap(app.buttons["工作 SMB"], app: app)
+    let sample = app.buttons["native-file-open-samplemkv"]
+    XCTAssertTrue(sample.waitForExistence(timeout: 10))
+    XCTAssertTrue(storageMenu.label.contains("工作 SMB"))
+    sample.press(forDuration: 1)
+    tap(app.buttons["删除"], app: app)
+    tap(app.alerts["删除项目"].buttons["确认删除"], app: app)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-files-feedback"].firstMatch.waitForExistence(
+        timeout: 8))
+    capture("native-storage-work-deleted")
+    tap(storageMenu, app: app)
+    tap(app.buttons["家庭 SMB"], app: app)
+    XCTAssertTrue(sample.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.descendants(matching: .any)["native-files-feedback"].firstMatch.exists)
+    capture("native-storage-home-preserved")
+    XCTAssertEqual(app.webViews.count, 0)
+    let counts = try await stats()
+    XCTAssertGreaterThanOrEqual(counts["a"]?["STORAGE PATH account-SMB-a /media/"] ?? 0, 1)
+    XCTAssertEqual(counts["a"]?["STORAGE api/v1/storage/delete account-SMB-A"], 1)
+    XCTAssertNil(counts["a"]?["STORAGE api/v1/storage/delete account-SMB-a"])
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 原生目录编辑使用精确大小写身份，跨账号时不会继续提交链接方式。
+  func testNativeStorageDirectoryInstances() async throws {
+    let app = try await signInToNativeBusiness(mode: "storage-instances")
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let directories = app.buttons["native-settings-hub-directories"]
+    reveal(directories, app: app)
+    tap(directories, app: app)
+    let add = app.buttons["native-sysmod-directory-add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    tap(add, app: app)
+    let name = app.textFields["例如：电影主目录"]
+    XCTAssertTrue(name.waitForExistence(timeout: 8))
+    tap(name, app: app)
+    name.typeText("Storage instances directory\n")
+    dismissKeyboard(app)
+    tap(app.buttons["native-directory-source-account-SMB-A"], app: app)
+    let target = app.buttons["native-directory-target-account-SMB-a"]
+    let editor = app.scrollViews["native-directory-editor-scroll"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    for _ in 0..<8 {
+      if target.exists && target.isHittable { break }
+      editor.swipeUp()
+    }
+    XCTAssertTrue(target.exists && target.isHittable)
+    tap(target, app: app)
+    capture("native-storage-directory-accounts")
+    tap(app.navigationBars.buttons["保存"], app: app)
+    XCTAssertTrue(app.staticTexts["Storage instances directory"].waitForExistence(timeout: 10))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["DIRECTORY account-SMB-A|account-SMB-a|copy"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 验证原有文件和工作流操作在不带实例 ID 的旧响应下继续可用。
   func testNativeFileManagerAndWorkflowFlows() async throws {
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
@@ -1330,6 +1405,7 @@ final class NativeV2EntryTests: XCTestCase {
     let mediaFolder = app.buttons["native-file-open-media"]
     XCTAssertTrue(mediaFolder.waitForExistence(timeout: 10))
     tap(mediaFolder, app: app)
+    XCTAssertTrue(app.buttons["native-file-open-clipmkv"].waitForExistence(timeout: 10))
     let upBtn = app.buttons["native-files-up"]
     XCTAssertTrue(upBtn.waitForExistence(timeout: 10))
     tap(upBtn, app: app)
@@ -1350,19 +1426,31 @@ final class NativeV2EntryTests: XCTestCase {
 
     openOverflowItem("native-workspace-workflows", viaTab: "发现", app: app)
     XCTAssertTrue(app.scrollViews["native-workflows-scroll"].waitForExistence(timeout: 10))
-    let runBtn = app.buttons["native-workflow-run-31"]
+    // 卡片的标识会继承到子按钮，按真实层级同时限定卡片身份与动作文本。
+    let runBtn = app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "native-workflow-card-31", "运行")
+    ).firstMatch
     XCTAssertTrue(runBtn.waitForExistence(timeout: 10))
     tap(runBtn, app: app)
     XCTAssertTrue(
       app.descendants(matching: .any)["native-workflows-feedback"].firstMatch
         .waitForExistence(timeout: 8))
-    let toggleBtn = app.buttons["native-workflow-toggle-31"]
+    let toggleBtn = app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "native-workflow-card-31", "停用")
+    ).firstMatch
     XCTAssertTrue(toggleBtn.waitForExistence(timeout: 8))
     tap(toggleBtn, app: app)
+    let enableBtn = app.buttons.matching(
+      NSPredicate(format: "identifier == %@ AND label == %@", "native-workflow-card-31", "启用")
+    ).firstMatch
+    XCTAssertTrue(enableBtn.waitForExistence(timeout: 8))
     XCTAssertEqual(app.webViews.count, 0)
 
     let counts = try await stats()
-    XCTAssertGreaterThanOrEqual(counts["a"]?["POST api/v1/storage/list"] ?? 0, 3)
+    // 根目录与子目录各请求一次；返回根目录复用同账号缓存，不要求重复网络请求。
+    XCTAssertEqual(counts["a"]?["POST api/v1/storage/list"], 2)
+    XCTAssertEqual(counts["a"]?["STORAGE PATH local /"], 1)
+    XCTAssertEqual(counts["a"]?["STORAGE PATH local /media/"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/storage/delete"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/workflow/31/run"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/workflow/31/pause"], 1)

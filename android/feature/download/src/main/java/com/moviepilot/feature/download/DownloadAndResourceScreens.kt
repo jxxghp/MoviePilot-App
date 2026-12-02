@@ -114,6 +114,8 @@ import com.moviepilot.rustbridge.ResourceGroupDto
 import com.moviepilot.rustbridge.ResourceItemDto
 import com.moviepilot.rustbridge.ServiceConfigDto
 import com.moviepilot.rustbridge.SiteItemDto
+import com.moviepilot.rustbridge.StorageConfigDto
+import com.moviepilot.rustbridge.StorageIdentity
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -838,6 +840,7 @@ fun ResourceSearchScreen(
     // 真实分组下载确认弹窗（动态读取下载器与保存目录、支持同组多站点种子源多选批量下载 #60、真实提交 POST /api/v1/download/add）
     selectedGroupForDownload?.let { group ->
         val variants = remember(group) { group.items.ifEmpty { listOf(group.primary) } }
+        /** 同规格资源源保留独立身份。 */
         fun variantKey(v: ResourceItemDto, idx: Int): String = "${v.siteName}|${v.id}|${v.enclosure}|$idx"
         var selectedVariantKeys by remember(group) { mutableStateOf(setOf(variantKey(variants.first(), 0))) }
         val selectedVariants = remember(variants, selectedVariantKeys) {
@@ -847,6 +850,7 @@ fun ResourceSearchScreen(
         val leadVariant = selectedVariants.first()
         var configuredDownloaders by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
         var configuredDirs by remember { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
+        var configuredStorages by remember { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
         var isLoadingOptions by remember(group) { mutableStateOf(true) }
         var selectedDownloader by remember { mutableStateOf("默认下载器") }
         var saveDir by remember { mutableStateOf("") }
@@ -863,10 +867,13 @@ fun ResourceSearchScreen(
             coroutineScope {
                 val dlsDeferred = async { repository.fetchDownloaders().filter { it.enabled } }
                 val dirsDeferred = async { repository.fetchDirectories() }
+                val storageDeferred = async { repository.fetchStorages() }
                 val dls = dlsDeferred.await()
                 configuredDownloaders = dls
                 dls.firstOrNull { it.isDefault }?.let { selectedDownloader = it.name }
                 configuredDirs = dirsDeferred.await()
+                configuredStorages = storageDeferred.await()
+                if (configuredStorages.isEmpty()) configuredDirs = emptyList()
             }
             isLoadingOptions = false
         }
@@ -1007,13 +1014,15 @@ fun ResourceSearchScreen(
                             onClick = { saveDir = "" },
                         )
                         configuredDirs.filter { it.downloadPath.isNotBlank() }.forEach { dir ->
+                            val directoryValue = StorageIdentity.directoryUri(configuredStorages, dir.storage, dir.downloadPath.trim())
+                            val account = StorageIdentity.find(configuredStorages, dir.storage)
                             NativeAdaptivePill(
-                                title = "${dir.name} (${dir.downloadPath})",
+                                title = "${dir.name} · ${account?.name ?: dir.storage} (${dir.downloadPath})",
                                 leadingContent = {
-                                    NativeEntityLogo("storage", dir.storage, size = 16.dp, cornerRadius = 4.dp)
+                                    NativeEntityLogo("storage", account?.type ?: dir.storage, size = 16.dp, cornerRadius = 4.dp)
                                 },
-                                selected = saveDir == dir.downloadPath,
-                                onClick = { saveDir = dir.downloadPath },
+                                selected = saveDir == directoryValue,
+                                onClick = { saveDir = directoryValue },
                             )
                         }
                     }

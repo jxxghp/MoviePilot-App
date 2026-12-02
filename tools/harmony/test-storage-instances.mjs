@@ -1,0 +1,471 @@
+/** 编译并执行实际 ArkTS 仓库/页面方法；系统大整数 JSON 与传输边界用合成实现替换。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+    path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+  ]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compiler)
+const repoSource = read('harmony/commons/core_rust_bridge/src/main/ets/api/MoviePilotRepository.ets')
+const librarySource = read('harmony/features/library/src/main/ets/LibraryPages.ets')
+const settingsSource = read('harmony/features/settings/src/main/ets/SettingsPages.ets')
+const entrySource = read('harmony/entry/src/main/ets/pages/Index.ets')
+const downloadSource = read('harmony/features/download/src/main/ets/DownloadPages.ets')
+const subscribeSource = read('harmony/features/subscribe/src/main/ets/SubscribePages.ets')
+const catalog = [
+  { id: 'local', type: 'local', name: '本地存储' },
+  { id: 'account-SMB-a', type: 'smb', name: '家庭' },
+  { id: 'account-SMB-A', type: 'smb', name: '工作' },
+  { id: 'plugin-account', type: 'custom-drive', name: '动态账号' },
+]
+const home = catalog[1].id
+const work = catalog[2].id
+
+/** 从工作树读取实际源文件，测试不维护另一份业务实现。 */
+function read(relative) { return fs.readFileSync(path.join(root, relative), 'utf8') }
+
+/** 以 Node 原始数字源实现系统 JSON 边界；此替身不等同于 Harmony 真机 API 验证。 */
+function parseNative(raw) {
+  return JSON.parse(raw, (_key, value, context) => typeof value === 'number' && Number.isInteger(value)
+    && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source) ? BigInt(context.source) : value)
+}
+
+/** 模拟官方 API 的大整数数字字面量输出，而不是把它改成字符串。 */
+function stringifyNative(value) {
+  return JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? JSON.rawJSON(item.toString()) : item)
+}
+
+/** 仅执行 TypeScript 转译，不绕过最终 HAP 编译中的 ArkTS 类型检查。 */
+function compile(source) {
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics?.length ?? 0, 0)
+  return compiled.outputText
+}
+
+const compiledRepo = compile(repoSource)
+
+/** 仅替换系统模块，执行真实 Repository 及其公开身份工具函数。 */
+function repository() {
+  const exports = {}
+  const rust = { detectPlayableMediaKind: () => 'video', buildV3EndpointUrl: (base, parts) => `${base}/${parts.join('/')}` }
+  vm.runInNewContext(compiledRepo, { exports, Date: { now: () => 1700000000000 }, require: module => {
+    if (module === '@kit.ArkTS') return { JSON: {
+      BigIntMode: { PARSE_AS_BIGINT: 1 },
+      parse(raw, reviver, options) { assert.equal(reviver, undefined); assert.equal(options.bigIntMode, 1); return parseNative(raw) },
+      stringify: stringifyNative,
+    } }
+    if (module.endsWith('/RustCoreBridge')) return { RustCoreBridge: rust }
+    return {}
+  } })
+  const repo = Object.create(exports.MoviePilotRepository.prototype)
+  repo.storagePlaybackSequence = 0
+  return { repo, api: exports }
+}
+
+/** 提取实际完整方法；声明式 ArkUI Builder 交给 HAP 构建校验。 */
+function method(source, name) {
+  const start = source.search(new RegExp(`^  (?:(?:private|public)\\s+)?(?:async\\s+)?${name}\\(`, 'm'))
+  assert.ok(start >= 0, `未找到实际方法 ${name}`)
+  const end = source.indexOf('\n  }', start)
+  assert.ok(end > start, `未找到方法边界 ${name}`)
+  return source.slice(start, end + 4)
+}
+
+/** 从实际组件字段初始化与指定方法生成逻辑类，只剥离 ArkUI 装饰器。 */
+function pageHarness(source, className, names, globals, withFields = false) {
+  const start = source.indexOf(`export struct ${className} {`)
+  const first = source.indexOf('  private async playStorageFileItem(', start)
+  const prefix = withFields ? source.slice(start, first).replace(`export struct ${className}`, `export class ${className}`)
+    : `export class ${className} {\n`
+  const logic = (prefix + names.map(name => method(source, name)).join('\n') + '\n}')
+    .replace(/@(StorageLink|StorageProp|Watch)\([^)]*\)\s*/g, '').replace(/@(Prop|State)\s*/g, '')
+  const exports = {}
+  vm.runInNewContext(compile(logic), { exports, ...globals })
+  return new exports[className]()
+}
+
+const libraryMethods = ['playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
+  'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
+  'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
+  'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'ownsTransfer',
+  'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer']
+
+/** 使用真实文件页状态和方法，网络回执与容器回调由用例控制。 */
+function library(repo) {
+  const { api } = repository()
+  const page = pageHarness(librarySource, 'HarmonyLibraryPage', libraryMethods, {
+    ...api, MoviePilotRepository: { shared: () => repo }, HarmonyAppearanceStore: {}, AppStorage: { setOrCreate() {} },
+    TRANSFER_MODES: [['', '自动'], ['link', '硬链接'], ['softlink', '软链接'], ['reflink', '写时复制'], ['copy', '复制']],
+    RustCoreBridge: { detectPlayableMediaKind: () => 'video', isStrmPath: value => value.endsWith('.strm') },
+    formatByteSize: String, buildPlaybackRequestFromStreamInfo: stream => stream,
+  }, true)
+  page.pageActive = true
+  return page
+}
+
+/** 创建可手动完成的回执，用于真正制造账号切换和关闭竞态。 */
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+/** 等待当前测试的异步回执链，不使用真实网络或长时间休眠。 */
+async function tick() { await new Promise(resolve => setImmediate(resolve)) }
+
+/** 构造具有远端目录定位及未知大整数扩展的真实响应。 */
+function file(storage = home, type = 'dir', path = '/media') {
+  const rawJson = `{"storage":"smb","type":"${type}","path":"${path}","name":"media","fileid":"remote-1","parent_fileid":"root-1","basename":"media","size":1,"extension":"","extra":{"number":9007199254740993}}`
+  return { storage, type, path, name: 'media', sizeBytes: 1, extension: '', fileId: 'remote-1', parentFileId: 'root-1', rawJson }
+}
+
+test('公开实例选项保留顺序、大小写、动态类型；旧 type-only/封装响应兼容且不读取凭据', async () => {
+  const { repo, api } = repository()
+  for (const payload of [catalog, { data: catalog }, [{ name: '旧 SMB', type: 'smb' }]]) {
+    repo.get = async segments => { assert.equal(segments.join('/'), 'storage/options'); return { status: 200, body: JSON.stringify(payload) } }
+    const result = await repo.fetchStorages()
+    assert.equal(result.length, Array.isArray(payload) ? payload.length : catalog.length)
+    assert.equal(api.resolveStorage(result, 'missing-account'), 'missing-account')
+  }
+  assert.equal(api.resolveStorage(catalog, 'smb'), home)
+  assert.equal(api.resolveStorage([catalog[2], catalog[1]], 'smb'), work)
+  assert.equal(api.resolveStorage(catalog, work), work)
+  assert.equal(api.storageAllowsLinks(catalog, home, work), false)
+  repo.get = async () => ({ status: 403, body: '{}' })
+  assert.equal((await repo.fetchStorages()).length, 0)
+})
+
+test('文件列表和子目录/整理请求保留完整远端 FileItem，仅覆盖已固定实例，整数不舍入', async () => {
+  const { repo, api } = repository()
+  const directory = file()
+  const bodies = []
+  repo.postJson = async (segments, body) => {
+    assert.equal(segments.join('/'), 'storage/list'); bodies.push(parseNative(body))
+    return { status: 200, body: `[${directory.rawJson}]` }
+  }
+  const files = await repo.fetchStorageFiles(work, '/media/', directory)
+  assert.equal(bodies[0].storage, work)
+  assert.equal(bodies[0].fileid, 'remote-1')
+  assert.equal(bodies[0].parent_fileid, 'root-1')
+  assert.equal(bodies[0].extra.number, 9007199254740993n)
+  assert.equal(files[0].storage, work)
+  assert.equal(parseNative(files[0].rawJson).extra.number, 9007199254740993n)
+  const copied = parseNative(api.stringifyStorageRequest(api.storageFileRequestItem(files[0], home)))
+  assert.equal(copied.storage, home)
+  assert.equal(copied.extra.number, 9007199254740993n)
+  assert.equal(parseNative(directory.rawJson).storage, 'smb')
+  const legacy = api.storageFileRequestItem({ ...directory, rawJson: undefined }, work)
+  assert.equal(legacy.fileid, 'remote-1')
+  await repo.fetchStorageFiles('smb', '/')
+  assert.equal(bodies[1].storage, 'smb')
+})
+
+test('目录编辑合并最新扩展字段，未编辑兄弟目录和大整数原样保留，删除同样无损', async () => {
+  const { repo } = repository()
+  const raw = '[{"name":"旧目录","storage":"smb","library_storage":"smb","download_path":"/same","library_path":"/same","extra":9007199254740993},{"name":"兄弟","storage":"custom-drive","extra":9007199254740995}]'
+  let current = raw
+  repo.get = async () => ({ status: 200, body: `{"success":true,"data":{"value":${current}}}` })
+  let saved
+  repo.postJson = async (segments, body) => { assert.equal(segments.join('/'), 'system/setting/Directories'); saved = parseNative(body); return { status: 200 } }
+  const directories = await repo.fetchDirectories()
+  assert.equal(directories[0].storage, 'smb')
+  assert.equal(parseNative(directories[0].rawJson).extra, 9007199254740993n)
+  current = raw.replace('9007199254740993', '9007199254740997').replace('"storage":"smb"', '"new_field":true,"storage":"smb"')
+  await repo.saveDirectory({ ...directories[0], storage: home, libraryStorage: work, transferType: 'copy' }, '旧目录')
+  assert.equal(saved[0].extra, 9007199254740997n)
+  assert.equal(saved[0].new_field, true)
+  assert.equal(saved[0].storage, home)
+  assert.equal(saved[1].extra, 9007199254740995n)
+  await repo.deleteDirectory('旧目录')
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].extra, 9007199254740995n)
+})
+
+test('目录读取失败或格式不完整时拒绝保存/删除，不用空数组覆盖其他账号数据', async () => {
+  const { repo } = repository()
+  repo.postJson = async () => { assert.fail('读取失败时不得写回') }
+  for (const response of [{ status: 503, body: '{}' }, { status: 200, body: '{}' }, { status: 200, body: '{' }]) {
+    repo.get = async () => response
+    await assert.rejects(() => repo.saveDirectory({ name: 'new', rawJson: '{}' }, null))
+    await assert.rejects(() => repo.deleteDirectory('old'))
+  }
+})
+
+test('播放临时文件即使同一毫秒下载相同路径，也不会跨账号覆盖', async () => {
+  const { repo } = repository()
+  const requests = []
+  Object.assign(repo, { baseUrl: 'http://synthetic.invalid', token: 'synthetic', transport: {
+    downloadToFile: async (_url, _method, _token, body, destination) => { requests.push([JSON.parse(body), destination]); return true },
+  } })
+  const values = await Promise.all([repo.downloadStorageFileToCache(home, '/same.strm', 'same.strm', 'strm', '/synthetic-cache'),
+    repo.downloadStorageFileToCache(work, '/same.strm', 'same.strm', 'strm', '/synthetic-cache')])
+  assert.notEqual(values[0], values[1])
+  assert.deepEqual(requests.map(item => item[0].storage), [home, work])
+})
+
+test('下载预设固定账号前缀，旧类型按首项解析，Windows 盘符和动态类型不受损', () => {
+  const { api } = repository()
+  assert.equal(api.storageDirectoryUri(catalog, 'smb', '/same'), `${home}:/same`)
+  assert.equal(api.storageDirectoryUri(catalog, work, '/same'), `${work}:/same`)
+  assert.equal(api.storageDirectoryUri(catalog, 'local', 'C:\\video'), 'C:\\video')
+  assert.equal(api.storageDirectoryUri(catalog, 'local', 'Z:relative'), 'Z:relative')
+  assert.equal(api.storageDirectoryUri(catalog, work, 'smb:/same'), `${home}:/same`)
+  assert.equal(api.storageDirectoryUri(catalog, 'custom-drive', '/same'), 'plugin-account:/same')
+})
+
+test('文件入口等待目录选项并保留旧深链路径，未知 ID 不回落本地，元数据失败可重试', async () => {
+  const options = deferred()
+  const calls = []
+  const repo = { fetchStorages: () => options.promise, fetchStorageFiles: async (...args) => { calls.push(args); return [] } }
+  const page = library(repo)
+  page.initialFileRequest = JSON.stringify({ storage: 'smb', path: '/media/', revision: 1 })
+  page.applyInitialFileRequest()
+  const loading = page.initAndLoad()
+  assert.equal(calls.length, 0)
+  options.resolve(catalog)
+  await loading
+  assert.equal(calls[0][0], home)
+  assert.equal(calls[0][1], '/media/')
+  page.initialFileRequest = JSON.stringify({ storage: 'deleted-ID', path: '/same', revision: 2 })
+  page.applyInitialFileRequest()
+  await page.initAndLoad()
+  assert.equal(calls.at(-1)[0], 'deleted-ID')
+  repo.fetchStorages = async () => []
+  page.storageOptionsReady = false
+  const before = calls.length
+  await page.initAndLoad()
+  assert.equal(calls.length, before)
+  assert.equal(page.loading, false)
+  repo.fetchStorages = async () => catalog
+  await page.loadData()
+  assert.equal(calls.length, before + 1)
+})
+
+test('同路径兄弟账号、重复刷新、离页及元数据迟到均不能覆盖当前列表', async () => {
+  const old = deferred()
+  const newer = deferred()
+  let count = 0
+  const page = library({ fetchStorageFiles: async () => ++count === 1 ? old.promise : newer.promise })
+  Object.assign(page, { storages: catalog, storageOptionsReady: true, activeStorage: home })
+  const first = page.loadData()
+  page.switchStorage(work)
+  old.resolve([file(home)])
+  await first
+  assert.equal(page.files.length, 0)
+  assert.equal(page.loading, true)
+  newer.resolve([file(work)])
+  await tick()
+  assert.equal(page.files[0].storage, work)
+  const before = count
+  page.switchStorage(work)
+  assert.equal(count, before)
+  const late = deferred()
+  const disposed = library({ fetchStorages: () => late.promise, fetchStorageFiles: async () => { assert.fail('离页后不能浏览') } })
+  const pending = disposed.initAndLoad()
+  disposed.aboutToDisappear()
+  late.resolve(catalog)
+  await pending
+  assert.equal(disposed.storageOptionsReady, false)
+})
+
+test('目录下钻和返回上级携带账号局部的原始定位项', async () => {
+  const calls = []
+  const page = library({ fetchStorageFiles: async (...args) => { calls.push(args); return [] } })
+  Object.assign(page, { storages: catalog, storageOptionsReady: true, activeStorage: home })
+  const directory = file()
+  page.enterDirectory(directory)
+  await tick()
+  assert.equal(calls[0][2].fileId, 'remote-1')
+  page.enterDirectory({ ...file(), path: '/media/child', fileId: 'child-1' })
+  await tick()
+  page.navigateUpDirectory()
+  await tick()
+  assert.equal(calls.at(-1)[2].fileId, 'remote-1')
+  page.switchStorage(work)
+  await tick()
+  assert.equal(calls.at(-1)[2], undefined)
+})
+
+test('Windows 目录保留分隔符与父目录身份，不改写成 POSIX 根路径', async () => {
+  const calls = []
+  const page = library({ fetchStorageFiles: async (...args) => { calls.push(args); return [] } })
+  Object.assign(page, { storages: catalog, storageOptionsReady: true, activeStorage: home })
+  page.enterDirectory({ ...file(), path: 'C:\\media', fileId: 'windows-parent' })
+  await tick()
+  assert.equal(page.currentPath, 'C:\\media\\')
+  page.enterDirectory({ ...file(), path: 'C:\\media\\child', fileId: 'windows-child' })
+  await tick()
+  page.navigateUpDirectory()
+  await tick()
+  assert.equal(page.currentPath, 'C:\\media\\')
+  assert.equal(calls.at(-1)[2].fileId, 'windows-parent')
+})
+
+test('手动整理固定完整源项、两端 ID，兄弟账号过滤链接和同路径目录', async () => {
+  const repo = { fetchDirectories: async () => [
+    { name: '家庭库', libraryStorage: 'smb', libraryPath: '/same' },
+    { name: '工作库', libraryStorage: work, libraryPath: '/same' },
+  ], matchManualTransferTargetPath: async () => null, matchManualTransferHistory: async () => null }
+  const page = library(repo)
+  Object.assign(page, { storages: catalog, storageOptionsReady: true })
+  await page.openManualTransfer(file('smb', 'file'), null, 'smb', 'media', '/media')
+  assert.equal(page.mtSrcStorage, home)
+  page.mtTransferType = 'link'
+  page.setTransferTarget(work)
+  assert.equal(page.mtTransferType, '')
+  assert.equal(page.availableTransferModes().some(mode => ['link', 'softlink', 'reflink'].includes(mode[0])), false)
+  assert.deepEqual(Array.from(page.availableTransferDirectories(), directory => directory.name), ['工作库'])
+  page.mtTransferType = 'softlink'
+  const body = parseNative(page.buildManualPayload(false))
+  assert.equal(body.fileitem.storage, home)
+  assert.equal(body.fileitem.fileid, 'remote-1')
+  assert.equal(body.fileitem.extra.number, 9007199254740993n)
+  assert.equal(body.target_storage, work)
+  assert.equal(body.transfer_type, undefined)
+})
+
+test('关闭重开和用户改变目标后迟到匹配/预览不覆盖当前整理会话', async () => {
+  const hint = deferred()
+  const preview = deferred()
+  const page = library({ fetchDirectories: async () => [], matchManualTransferTargetPath: () => hint.promise,
+    matchManualTransferHistory: async () => null, executeManualTransfer: () => preview.promise })
+  Object.assign(page, { storages: catalog, storageOptionsReady: true })
+  const open = page.openManualTransfer(file(), null, home, 'media', '/media')
+  await tick()
+  page.setTransferTarget(work)
+  page.mtTargetPath = '/chosen'
+  hint.resolve({ targetStorage: home, targetPath: '/late', transferType: 'link', overwriteMode: 'always' })
+  await open
+  assert.equal(page.mtTargetStorage, work)
+  assert.equal(page.mtTargetPath, '/chosen')
+  const running = page.runManualTransfer(true)
+  page.closeManualTransfer()
+  await page.openManualTransfer(file(), null, home, 'new', '/new')
+  preview.resolve({ success: true, message: 'old', previewItems: [{ dest: '/old' }] })
+  await running
+  assert.equal(page.mtPreviewItems.length, 0)
+  assert.equal(page.mtFeedback, '')
+  page.mtOptionsReady = false
+  await page.runManualTransfer(false)
+  assert.equal(page.mtSubmitting, false)
+})
+
+test('预览过程中修改目标时不展示旧目标结果，失败与重复点击仍正确释放状态', async () => {
+  const result = deferred()
+  let requests = 0
+  const page = library({ executeManualTransfer: () => { requests += 1; return result.promise } })
+  Object.assign(page, { storages: catalog, showTransferSheet: true, mtOptionsReady: true, mtFile: file(), mtSrcStorage: home, mtTargetStorage: home })
+  const pending = page.runManualTransfer(true)
+  await page.runManualTransfer(true)
+  assert.equal(requests, 1)
+  page.setTransferTarget(work)
+  result.resolve({ success: true, message: '旧目标', previewItems: [{ dest: '/old-target' }] })
+  await pending
+  assert.equal(page.mtPreviewItems.length, 0)
+  assert.equal(page.mtPreviewing, false)
+})
+
+test('原生深链不丢账号与路径，相同参数重入有新代次，普通入口恢复默认', () => {
+  const page = pageHarness(entrySource, 'EntryHarness', [], {})
+  // 容器不是 export struct，直接编译真实两个方法并提供最小路由边界。
+  const exports = {}
+  vm.runInNewContext(compile(`export class Entry { ${method(entrySource, 'applyDeepLinkJson')}\n${method(entrySource, 'pushRoute')} }`),
+    { exports, HarmonyMediaZoomStore: {} })
+  Object.assign(page, new exports.Entry(), { fileOpenSequence: 0, mediaZoomSeq: 0, routeStack: [], routeZoomKeys: [] })
+  page.applyDeepLinkJson = exports.Entry.prototype.applyDeepLinkJson
+  page.pushRoute = exports.Entry.prototype.pushRoute
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'files', storage: work, path: '/same' }))
+  const first = JSON.parse(page.fileOpenRequest)
+  assert.equal(first.storage, work)
+  assert.equal(first.path, '/same')
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'files', storage: work, path: '/same' }))
+  assert.ok(JSON.parse(page.fileOpenRequest).revision > first.revision)
+  page.pushRoute('files')
+  assert.equal(JSON.parse(page.fileOpenRequest).storage, 'local')
+  assert.match(entrySource, /initialFileRequest: this\.fileOpenRequest/)
+})
+
+test('目录编辑只在草稿解析旧类型，大小写 ID 独立，保存防御跨账号链接', async () => {
+  const { api } = repository()
+  let saved
+  const page = pageHarness(settingsSource, 'SettingsHarness', [], {})
+  const exports = {}
+  const names = ['openDirectoryCrud', 'storageTitle', 'storageProvider', 'reconcileDirectoryTransferMode', 'directoryTransferModes', 'saveCrud']
+  vm.runInNewContext(compile(`export class Settings { ${names.map(name => method(settingsSource, name)).join('\n')} }`),
+    { exports, ...api, MoviePilotRepository: { shared: () => ({ saveDirectory: async item => { saved = item; return true } }) } })
+  Object.assign(page, { storages: catalog, directories: [], crudSaving: false, loadSettingsSummary: async () => {} })
+  for (const name of names) page[name] = exports.Settings.prototype[name]
+  const original = { name: '旧目录', storage: 'smb', libraryStorage: work, downloadPath: '/same', libraryPath: '/same',
+    priority: 1, transferType: 'link', monitorType: 'downloader', renaming: true, scraping: true, notify: true, rawJson: '{"unknown":true}' }
+  page.openDirectoryCrud(original)
+  assert.equal(page.dirStorage, home)
+  assert.equal(page.dirLibStorage, work)
+  assert.equal(page.dirTransferType, 'copy')
+  assert.equal(original.storage, 'smb')
+  assert.equal(page.storageProvider(work), 'smb')
+  assert.equal(page.storageTitle(work), '工作')
+  page.dirTransferType = 'softlink'
+  await page.saveCrud()
+  assert.equal(saved.transferType, 'copy')
+  assert.equal(saved.storage, home)
+  assert.equal(saved.libraryStorage, work)
+  assert.equal(saved.rawJson, original.rawJson)
+})
+
+test('下载和订阅实际消费者分离账号值与品牌，预设同路径仍有不同请求值', () => {
+  const { api } = repository()
+  const exports = {}
+  vm.runInNewContext(compile(`export class Consumer { ${method(downloadSource, 'directoryTargetPath')}\n${method(downloadSource, 'directoryProvider')}\n${method(downloadSource, 'directoryTitle')}\n${method(subscribeSource, 'fileStorageTitle')}\n${method(subscribeSource, 'fileStorageProvider')} }`),
+    { exports, ...api })
+  const consumer = Object.assign(new exports.Consumer(), { storages: catalog, fileStorages: catalog })
+  assert.equal(consumer.directoryTargetPath({ storage: home, downloadPath: '/same', libraryPath: '' }), `${home}:/same`)
+  assert.equal(consumer.directoryTargetPath({ storage: work, downloadPath: '/same', libraryPath: '' }), `${work}:/same`)
+  assert.equal(consumer.directoryProvider({ storage: work, downloadPath: '/same' }), 'smb')
+  assert.equal(consumer.directoryTitle({ name: '下载目录', storage: work, downloadPath: '/same' }), '下载目录 · 工作 (/same)')
+  assert.equal(consumer.fileStorageTitle('smb'), '家庭')
+  assert.equal(consumer.fileStorageProvider(work), 'smb')
+  assert.equal(consumer.fileStorageTitle('missing'), 'missing')
+})
+
+test('文件页播放切换账号后忽略旧票据；原生公共播放入口固定首项后再发请求', async () => {
+  const ticket = deferred()
+  const repo = { createStorageStreamTicket: () => ticket.promise, fetchVideoStreamInfo: async () => ({ contentUrl: '/stream' }),
+    fetchStorageFiles: async () => [] }
+  const page = library(repo)
+  Object.assign(page, { storages: catalog, storageOptionsReady: true, activeStorage: home })
+  let played = false
+  page.onPlayMedia = () => { played = true }
+  const pending = page.playStorageFileItem(home, '/media.mp4', 'media.mp4', 1)
+  page.switchStorage(work)
+  ticket.resolve('old-ticket')
+  await pending
+  assert.equal(played, false)
+  const { api } = repository()
+  const exports = {}
+  const requests = []
+  const playbackRepo = { fetchStorages: async () => catalog, createStorageStreamTicket: async id => { requests.push(id); return 'ticket' },
+    fetchVideoStreamInfo: async () => ({ contentUrl: '/stream' }) }
+  vm.runInNewContext(compile(`export class Entry { ${method(entrySource, 'playStorageFileByPath')} }`), {
+    exports, ...api, MoviePilotRepository: { shared: () => playbackRepo },
+    RustCoreBridge: { detectPlayableMediaKind: () => 'video', isStrmPath: () => false },
+    buildPlaybackRequestFromStreamInfo: stream => stream,
+  })
+  const entry = new exports.Entry()
+  entry.playMedia = () => {}
+  await entry.playStorageFileByPath('smb', '/media.mp4', '')
+  assert.deepEqual(requests, [home])
+})

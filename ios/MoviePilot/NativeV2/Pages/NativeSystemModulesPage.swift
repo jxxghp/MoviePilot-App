@@ -688,7 +688,10 @@ struct NativeSystemModulesPage: View {
                   if let src = dir.downloadPath, !src.isEmpty {
                     HStack(spacing: 8) {
                       NativeBrandIcon(
-                        kind: .storage, type: dir.storage ?? "local", size: 22, cornerRadius: 6)
+                        kind: .storage,
+                        type: NativeStorageConfig.resolve(dir.storage ?? "local", in: storages)?
+                          .type
+                          ?? dir.storage ?? "local", size: 22, cornerRadius: 6)
                       Text(src)
                         .font(.caption.monospaced())
                         .foregroundStyle(.primary.opacity(0.82))
@@ -699,7 +702,10 @@ struct NativeSystemModulesPage: View {
                   if let dst = dir.libraryPath, !dst.isEmpty {
                     HStack(spacing: 8) {
                       NativeBrandIcon(
-                        kind: .storage, type: dir.libraryStorage ?? "local", size: 22,
+                        kind: .storage,
+                        type: NativeStorageConfig.resolve(
+                          dir.libraryStorage ?? "local", in: storages)?.type
+                          ?? dir.libraryStorage ?? "local", size: 22,
                         cornerRadius: 6)
                       Text(dst)
                         .font(.caption.monospaced())
@@ -1261,6 +1267,7 @@ struct NativeSystemModulesPage: View {
 
   // MARK: - 整理目录 CRUD 持久化
 
+  /// 仅替换明确编辑的目录项，其他配置和账号引用保持原样。
   private func saveDirectory(_ item: NativeDirectoryConfig, replaceAt index: Int?) async {
     var next = directories
     if let index, next.indices.contains(index) {
@@ -1274,6 +1281,7 @@ struct NativeSystemModulesPage: View {
         ? "已新增整理目录「\(item.displayName)」。" : "已保存整理目录「\(item.displayName)」。")
   }
 
+  /// 仅调整目录匹配优先级，不重新解析已保存的实例身份。
   private func moveDirectory(from source: Int, to destination: Int) async {
     guard directories.indices.contains(source), directories.indices.contains(destination) else {
       return
@@ -1379,6 +1387,7 @@ private struct NativeSettingValueWrapper<Value: Decodable & Sendable>: Decodable
   let value: Value?
 }
 
+/// 目录编辑 DTO 保留源、目标的独立存储引用和完整整理开关。
 private struct NativeDirectoryConfig: Codable, Sendable, Identifiable {
   var name: String?
   var priority: Int?
@@ -1401,7 +1410,9 @@ private struct NativeDirectoryConfig: Codable, Sendable, Identifiable {
   var libraryTypeFolder: Bool?
   var libraryCategoryFolder: Bool?
 
-  var id: String { "\(priority ?? 0)|\(name ?? "")|\(downloadPath ?? "")|\(libraryPath ?? "")" }
+  var id: String {
+    "\(priority ?? 0)|\(name ?? "")|\(storage ?? "local")|\(downloadPath ?? "")|\(libraryStorage ?? "local")|\(libraryPath ?? "")"
+  }
   var displayName: String { (name?.isEmpty == false ? name : nil) ?? storage ?? "媒体目录" }
 
   var transferLabel: String {
@@ -1444,18 +1455,30 @@ private struct NativeDirectoryConfig: Codable, Sendable, Identifiable {
   }
 }
 
+/// 原生设置只消费公开存储身份与展示字段，不保存连接凭据。
 private struct NativeStorageConfig: Decodable, Sendable, Identifiable {
   let name: String
   let type: String
-  var id: String { "\(type)-\(name)" }
+  let id: String
 
+  /// 新配置使用不可变 ID，旧配置保留类型引用。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "存储"
     type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? "local"
+    let instance = try? c.decodeIfPresent(String.self, forKey: .id)
+    id = instance?.isEmpty == false ? instance! : type
   }
 
-  private enum CodingKeys: String, CodingKey { case name, type }
+  /// 精确身份优先，旧类型选择首项；未知引用留给调用方保留。
+  static func resolve(_ reference: String, in storages: [NativeStorageConfig])
+    -> NativeStorageConfig?
+  {
+    storages.first(where: { $0.id == reference }) ?? storages.first(where: { $0.type == reference })
+  }
+
+  /// 只解码当前页面需要的身份信息。
+  private enum CodingKeys: String, CodingKey { case id, name, type }
 }
 
 private struct NativeServiceConfig: Decodable, Sendable, Identifiable {
@@ -2063,6 +2086,7 @@ private struct NativeNotificationEditorSheet: View {
 
 // MARK: - 整理目录新增/编辑弹窗
 
+/// 目录编辑保持实例身份与品牌分离，显式保存时才固定旧类型首项。
 @MainActor
 private struct NativeDirectoryEditorSheet: View {
   let initial: NativeDirectoryConfig?
@@ -2092,6 +2116,7 @@ private struct NativeDirectoryEditorSheet: View {
   @State private var scraping: Bool
   @State private var notify: Bool
 
+  /// 以配置首项解析旧目录，不在打开编辑器时发起任何保存。
   init(
     initial: NativeDirectoryConfig?,
     storages: [NativeStorageConfig],
@@ -2103,7 +2128,8 @@ private struct NativeDirectoryEditorSheet: View {
     self.onDelete = onDelete
     self.onSave = onSave
     _name = State(initialValue: initial?.name ?? "")
-    _storage = State(initialValue: initial?.storage ?? "local")
+    let source = initial?.storage ?? "local"
+    _storage = State(initialValue: NativeStorageConfig.resolve(source, in: storages)?.id ?? source)
     _downloadPath = State(initialValue: initial?.downloadPath ?? "")
     _mediaType = State(initialValue: initial?.mediaType ?? "")
     _mediaCategory = State(initialValue: initial?.mediaCategory ?? "")
@@ -2113,7 +2139,9 @@ private struct NativeDirectoryEditorSheet: View {
     _monitorMode = State(initialValue: initial?.monitorMode ?? "fast")
     _transferType = State(initialValue: initial?.transferType ?? "link")
     _overwriteMode = State(initialValue: initial?.overwriteMode ?? "size")
-    _libraryStorage = State(initialValue: initial?.libraryStorage ?? "local")
+    let target = initial?.libraryStorage ?? "local"
+    _libraryStorage = State(
+      initialValue: NativeStorageConfig.resolve(target, in: storages)?.id ?? target)
     _libraryPath = State(initialValue: initial?.libraryPath ?? "")
     _libraryTypeFolder = State(initialValue: initial?.libraryTypeFolder ?? false)
     _libraryCategoryFolder = State(initialValue: initial?.libraryCategoryFolder ?? false)
@@ -2123,19 +2151,42 @@ private struct NativeDirectoryEditorSheet: View {
   }
 
   private var storageChoices: [NativeBrandChoiceItem] {
-    if !storages.isEmpty {
-      return storages.map {
-        NativeBrandChoiceItem(id: $0.type, title: $0.name, iconType: $0.type)
+    var choices: [NativeBrandChoiceItem]
+    if storages.isEmpty {
+      choices = [
+        .init(id: "local", title: "本地存储"),
+        .init(id: "alipan", title: "阿里云盘"),
+        .init(id: "u115", title: "115 网盘"),
+        .init(id: "rclone", title: "Rclone"),
+        .init(id: "alist", title: "Alist"),
+        .init(id: "smb", title: "SMB"),
+      ]
+    } else {
+      choices = storages.map {
+        NativeBrandChoiceItem(id: $0.id, title: $0.name, iconType: $0.type)
       }
     }
-    return [
-      .init(id: "local", title: "本地存储"),
-      .init(id: "alipan", title: "阿里云盘"),
-      .init(id: "u115", title: "115 网盘"),
-      .init(id: "rclone", title: "Rclone"),
-      .init(id: "alist", title: "Alist"),
-      .init(id: "smb", title: "SMB"),
+    for reference in [storage, libraryStorage]
+    where !choices.contains(where: { $0.id == reference }) {
+      choices.append(.init(id: reference, title: reference))
+    }
+    return choices
+  }
+
+  /// 不同实例的目录映射不提供盘内链接选项。
+  private var directoryTransferOptions: [(String, String)] {
+    let options = [
+      ("", "不整理"), ("link", "硬链接"), ("softlink", "软链接"), ("move", "移动"),
+      ("copy", "复制"), ("reflink", "Reflink"),
     ]
+    return options.filter {
+      storage == libraryStorage || !["link", "softlink", "reflink"].contains($0.0)
+    }
+  }
+
+  /// 切换两端账号时及时移除失效链接方式，只修改编辑草稿。
+  private func reconcileTransferType() {
+    if !directoryTransferOptions.contains(where: { $0.0 == transferType }) { transferType = "copy" }
   }
 
   private var canSubmit: Bool {
@@ -2175,10 +2226,14 @@ private struct NativeDirectoryEditorSheet: View {
           .padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
+        .accessibilityIdentifier("native-directory-editor-scroll")
       }
       .navigationTitle(initial == nil ? "新增整理目录" : "编辑整理目录")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
+      .onAppear { reconcileTransferType() }
+      .onChange(of: storage) { _ in reconcileTransferType() }
+      .onChange(of: libraryStorage) { _ in reconcileTransferType() }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("取消") { dismiss() }
@@ -2244,7 +2299,9 @@ private struct NativeDirectoryEditorSheet: View {
         kind: .storage,
         items: storageChoices,
         selection: $storage,
-        columns: 3
+        columns: 3,
+        caseSensitive: true,
+        accessibilityPrefix: "native-directory-source"
       )
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
@@ -2286,7 +2343,8 @@ private struct NativeDirectoryEditorSheet: View {
         VStack(spacing: 0) {
           dirMenuRow(
             title: "监控方式",
-            value: monitorType == "monitor" ? "目录监控" : (monitorType == "downloader" ? "下载器监控" : "不监控"),
+            value: monitorType == "monitor"
+              ? "目录监控" : (monitorType == "downloader" ? "下载器监控" : "不监控"),
             options: [("", "不监控"), ("downloader", "下载器监控"), ("monitor", "目录监控")],
             selection: $monitorType
           )
@@ -2302,21 +2360,17 @@ private struct NativeDirectoryEditorSheet: View {
           CinematicFormDivider()
           dirMenuRow(
             title: "整理方式",
-            value: [("","不整理"),("link","硬链接"),("softlink","软链接"),("move","移动"),("copy","复制"),("reflink","Reflink")].first(where: { $0.0 == transferType })?.1 ?? transferType,
-            options: [
-              ("", "不整理"),
-              ("link", "硬链接"),
-              ("softlink", "软链接"),
-              ("move", "移动"),
-              ("copy", "复制"),
-              ("reflink", "Reflink"),
-            ],
+            value: directoryTransferOptions.first(where: { $0.0 == transferType })?.1
+              ?? transferType,
+            options: directoryTransferOptions,
             selection: $transferType
           )
           CinematicFormDivider()
           dirMenuRow(
             title: "覆盖模式",
-            value: [("never","从不覆盖"),("always","总是覆盖"),("size","按文件大小覆盖"),("latest","仅保留最新版本")].first(where: { $0.0 == overwriteMode })?.1 ?? overwriteMode,
+            value: [
+              ("never", "从不覆盖"), ("always", "总是覆盖"), ("size", "按文件大小覆盖"), ("latest", "仅保留最新版本"),
+            ].first(where: { $0.0 == overwriteMode })?.1 ?? overwriteMode,
             options: [
               ("never", "从不覆盖"),
               ("always", "总是覆盖"),
@@ -2340,7 +2394,9 @@ private struct NativeDirectoryEditorSheet: View {
         kind: .storage,
         items: storageChoices,
         selection: $libraryStorage,
-        columns: 3
+        columns: 3,
+        caseSensitive: true,
+        accessibilityPrefix: "native-directory-target"
       )
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
@@ -2372,7 +2428,7 @@ private struct NativeDirectoryEditorSheet: View {
     }
   }
 
-    /// 构建显示目录路径并提供自定义输入入口的菜单行。
+  /// 构建显示目录路径并提供自定义输入入口的菜单行。
   private func dirMenuRow(
     title: String,
     value: String,
@@ -2437,6 +2493,7 @@ private struct NativeDirectoryEditorSheet: View {
     }
   }
 
+  /// 显式保存目录草稿，独立提交两端实例身份与可用整理方式。
   private func commitSave() {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedDownload = downloadPath.trimmingCharacters(in: .whitespacesAndNewlines)

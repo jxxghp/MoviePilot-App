@@ -12,6 +12,8 @@ import {
   MpCalendarEpisodeItem,
   MpSiteItem,
   MpServiceConfig,
+  MpStorageConfig,
+  findStorage,
   MpFilterRuleGroup,
   MpRemoteImage
 } from '@moviepilot/core_rust_bridge';
@@ -182,6 +184,8 @@ export struct HarmonySubscriptionsPage {
   @State private filesModeIdx: number = 0; // 0: 下载文件, 1: 媒体库文件
   @State private filesStatusFilter: string = '全部'; // '全部' | '已入库' | '已下载' | '待入库'
   @State private searchingSubId: number = -1;
+  @State private fileStorages: MpStorageConfig[] = [];
+  private filesGeneration: number = 0;
 
   onBack: () => void = () => {};
   onOpenCalendar: () => void = () => {};
@@ -427,6 +431,7 @@ export struct HarmonySubscriptionsPage {
     this.onOpenMedia(item);
   }
 
+  /** 每次打开重设文件会话，旧订阅回执不能写入新弹窗。 */
   private async openFilesSheet(sub: MpSubscribeItem): Promise<void> {
     this.filesTargetSub = sub;
     this.filesInfo = null;
@@ -437,10 +442,16 @@ export struct HarmonySubscriptionsPage {
     await this.reloadFilesSheet(sub.id);
   }
 
+  /** 文件与公开实例名称一起加载，不读取管理员凭据设置。 */
   private async reloadFilesSheet(subscribeId: number): Promise<void> {
+    const generation = ++this.filesGeneration;
     this.loadingFiles = true;
     try {
-      const info = await MoviePilotRepository.shared().fetchSubscribeFiles(subscribeId);
+      const repo = MoviePilotRepository.shared();
+      const results = await Promise.all([repo.fetchSubscribeFiles(subscribeId), repo.fetchStorages().catch(() => [])]);
+      if (generation !== this.filesGeneration || !this.showFilesSheet || this.filesTargetSub?.id !== subscribeId) { return; }
+      const info = results[0];
+      this.fileStorages = results[1];
       this.filesInfo = info;
       if (info && info.episodes.length > 0) {
         const hasAnyDl = info.episodes.some((e: MpSubscribeEpisodeFiles) => e.downloads.length > 0);
@@ -450,9 +461,19 @@ export struct HarmonySubscriptionsPage {
         }
       }
     } catch {
-      this.filesInfo = null;
+      if (generation === this.filesGeneration && this.showFilesSheet && this.filesTargetSub?.id === subscribeId) { this.filesInfo = null; }
     }
-    this.loadingFiles = false;
+    if (generation === this.filesGeneration) { this.loadingFiles = false; }
+  }
+
+  /** 库文件展示自定义账号名，未知引用原样保留。 */
+  private fileStorageTitle(reference: string): string {
+    return findStorage(this.fileStorages, reference)?.name || reference;
+  }
+
+  /** 库文件品牌来自提供方，不把实例 ID 交给品牌解析器。 */
+  private fileStorageProvider(reference: string): string {
+    return findStorage(this.fileStorages, reference)?.type || reference;
   }
 
   private copyPathToClipboard(filePath: string): void {
@@ -1295,11 +1316,11 @@ export struct HarmonySubscriptionsPage {
         Row({ space: 5 }) {
           HarmonyEntityLogo({
             kind: lib.server.length > 0 ? 'mediaserver' : 'storage',
-            value: lib.server.length > 0 ? (lib.serverType || lib.server) : lib.storage,
+            value: lib.server.length > 0 ? (lib.serverType || lib.server) : this.fileStorageProvider(lib.storage || 'local'),
             logoSize: 16,
             cornerRadius: 4
           })
-          Text(lib.server.length > 0 ? `${lib.server} · ${lib.storage || 'local'}` : (lib.storage || '本地存储'))
+          Text(lib.server.length > 0 ? `${lib.server} · ${this.fileStorageTitle(lib.storage || 'local')}` : this.fileStorageTitle(lib.storage || 'local'))
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
