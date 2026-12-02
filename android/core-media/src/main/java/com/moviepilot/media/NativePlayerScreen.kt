@@ -167,6 +167,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -780,7 +781,7 @@ private class PlayerUiPersistentState(
     var showEngineSheet by mutableStateOf(false)
     var showCastSheet by mutableStateOf(false)
     var showTopMoreMenu by mutableStateOf(false)
-    var showChapterMenu by mutableStateOf(false)
+    var showChapterSheet by mutableStateOf(false)
     var showDanmakuSettingsSheet by mutableStateOf(false)
     var showDanmakuMatchSheet by mutableStateOf(false)
     var hudMessage by mutableStateOf<String?>(null)
@@ -796,7 +797,7 @@ private class PlayerUiPersistentState(
     val anySheetOpen: Boolean
         get() = showQueueSheet || showSubtitleSheet || showAudioTrackSheet ||
             showSpeedSheet || showEngineSheet || showCastSheet || showTopMoreMenu ||
-            showDanmakuSettingsSheet || showDanmakuMatchSheet
+            showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet
 
     /** 更新交互时间，菜单或拖动期间延后自动隐藏控制栏。 */
     fun bumpInteraction() {
@@ -806,7 +807,7 @@ private class PlayerUiPersistentState(
     /** 进入画中画前关闭当前面板。 */
     fun dismissSheetsOnPipEnter() {
         showTopMoreMenu = false
-        showChapterMenu = false
+        showChapterSheet = false
         showSubtitleSheet = false
         showAudioTrackSheet = false
         showQueueSheet = false
@@ -4103,6 +4104,20 @@ private fun NativeVideoPlayerStage(
         )
 
         val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
+        VideoChapterRightDrawer(
+            visible = ui.showChapterSheet,
+            chapters = request.chapters,
+            positionMs = session.positionMs,
+            durationMs = session.durationMs,
+            safePlayerInsets = safePlayerInsets,
+            onSelectChapter = { chapter ->
+                ui.showChapterSheet = false
+                controller.activeSeekTo(chapter.startMs)
+                ui.hudMessage = chapter.title.ifBlank { formatDurationMs(chapter.startMs) }
+                ui.bumpInteraction()
+            },
+            onDismiss = { ui.showChapterSheet = false },
+        )
         VideoQueueRightDrawer(
             visible = ui.showQueueSheet,
             request = request,
@@ -4327,42 +4342,11 @@ private fun VideoTopBarOverlay(
             }
             Box {
                 VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
-                    ui.bumpInteraction(); ui.showChapterMenu = false; ui.showTopMoreMenu = true
+                    ui.bumpInteraction(); ui.showTopMoreMenu = true
                 })
                 DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
-                    ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
+                    ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
-                if (ui.showChapterMenu) {
-                    VideoMoreItem("返回更多", Icons.AutoMirrored.Rounded.ArrowBack) { ui.showChapterMenu = false }
-                    val chapters = request.chapters.filter { it.startMs >= 0 && (session.durationMs <= 0 || it.startMs < session.durationMs) }
-                    val current = chapters.lastOrNull { it.startMs <= session.positionMs }
-                    chapters.forEachIndexed { index, chapter ->
-                        DropdownMenuItem(
-                            leadingIcon = if (!chapter.imageUrl.isNullOrBlank()) {
-                                {
-                                    AsyncImage(
-                                        model = chapter.imageUrl,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 58.dp, height = 33.dp)
-                                            .clip(RoundedCornerShape(4.dp)),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            text = {
-                                Text("${if (current == chapter) "✓ " else ""}${chapter.title.ifBlank { "章节 ${index + 1}" }}  ${formatDurationMs(chapter.startMs)}")
-                            },
-                            onClick = {
-                                controller.activeSeekTo(chapter.startMs)
-                                ui.showTopMoreMenu = false; ui.showChapterMenu = false; ui.bumpInteraction()
-                                ui.hudMessage = chapter.title.ifBlank { "章节 ${index + 1}" }
-                            },
-                        )
-                    }
-                } else {
                     if (!isLandscape) {
                         VideoMoreItem("画面比例 · $resizeModeLabel", videoResizeModeIcon(ui.resizeModeIndex)) {
                             ui.showTopMoreMenu = false; cycleVideoResizeMode(controller)
@@ -4377,7 +4361,9 @@ private fun VideoTopBarOverlay(
                         }
                     }
                     if (request.chapters.isNotEmpty()) {
-                        VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) { ui.showChapterMenu = true; ui.bumpInteraction() }
+                        VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) {
+                            ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
+                        }
                     }
                     VideoMoreItem("倍速 · $speedLabel", Icons.Rounded.Speed) { ui.showTopMoreMenu = false; ui.showSpeedSheet = true; ui.bumpInteraction() }
                     if (request.danmakuEnabled) {
@@ -4402,7 +4388,6 @@ private fun VideoTopBarOverlay(
                     }
                     val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
                     if (routeSummary != null) DropdownMenuItem(text = { Text("播放方式 · $routeSummary") }, enabled = false, onClick = {})
-                }
                 }
             }
         }
@@ -4690,11 +4675,14 @@ private fun VideoRightSideDrawer(
     title: String,
     safePlayerInsets: WindowInsets,
     onDismiss: () -> Unit,
+    scrimAlpha: Float = 0.28f,
+    widthOverride: Dp? = null,
+    bottomPadding: Dp = 10.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val cfg = LocalConfiguration.current
     val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val panelWidth = if (isLandscape) {
+    val panelWidth = widthOverride ?: if (isLandscape) {
         (cfg.screenWidthDp * 0.36f).dp.coerceIn(236.dp, 296.dp)
     } else {
         (cfg.screenWidthDp * 0.74f).dp.coerceIn(232.dp, 296.dp)
@@ -4718,7 +4706,7 @@ private fun VideoRightSideDrawer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.28f))
+                .background(Color.Black.copy(alpha = scrimAlpha))
                 .then(if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier)
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -4738,7 +4726,7 @@ private fun VideoRightSideDrawer(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
-                        .padding(end = 10.dp, top = 10.dp, bottom = 10.dp)
+                        .padding(end = 10.dp, top = 10.dp, bottom = bottomPadding)
                         .width(panelWidth)
                         .heightIn(max = maxPanelHeight)
                         .then(if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier)
@@ -4779,6 +4767,105 @@ private fun VideoRightSideDrawer(
                             }
                         }
                         content()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 章节右侧抽屉：与 iOS 对齐，横竖屏一屏完整显示 5 个 16:9 章节，更多章节在抽屉内滚动。 */
+@Composable
+private fun VideoChapterRightDrawer(
+    visible: Boolean,
+    chapters: List<PlaybackChapterDto>,
+    positionMs: Long,
+    durationMs: Long,
+    safePlayerInsets: WindowInsets,
+    onSelectChapter: (PlaybackChapterDto) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val visibleChapters = chapters.filter { it.startMs >= 0 && (durationMs <= 0 || it.startMs < durationMs) }
+    val current = visibleChapters.lastOrNull { it.startMs <= positionMs }
+    val currentIndex = current?.let { visibleChapters.indexOf(it) } ?: -1
+    // 顶部保持 34dp；横屏行高 44dp、底部留 33dp，保留标题与「共 N 个 · 当前第 M 个」行。
+    val rowPadding = if (isLandscape) 1.dp else 3.dp
+    VideoRightSideDrawer(
+        visible = visible,
+        title = "章节",
+        safePlayerInsets = safePlayerInsets,
+        onDismiss = onDismiss,
+        scrimAlpha = 0f,
+        widthOverride = if (isLandscape) 252.dp else null,
+        bottomPadding = if (isLandscape) 33.dp else 10.dp,
+    ) {
+        Text(
+            text = if (currentIndex >= 0) "共 ${visibleChapters.size} 个 · 当前第 ${currentIndex + 1} 个" else "共 ${visibleChapters.size} 个",
+            color = Color.White.copy(alpha = 0.55f),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        // 横屏 5×44dp、竖屏 5×48dp：固定一屏 5 个章节，其余在抽屉内滚动。
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = if (isLandscape) 228.dp else 248.dp).weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            itemsIndexed(visibleChapters) { index, chapter ->
+                val isCurrent = chapter == current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (isCurrent) colors.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f))
+                        .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                        .clickable { onSelectChapter(chapter) }
+                        .padding(horizontal = 8.dp, vertical = rowPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 74.dp, height = 42.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!chapter.imageUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = chapter.imageUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = chapter.title.ifBlank { "章节 ${index + 1}" },
+                            color = if (isCurrent) colors.accent else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formatDurationMs(chapter.startMs),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (isCurrent) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
