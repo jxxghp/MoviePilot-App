@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/core_rust_bridge",
-  "version": "3.1.0",
+  "version": "2.1.0",
   "description": "MoviePilot HarmonyOS NEXT core_rust_bridge HAR",
   "main": "Index.ets",
   "dependencies": {
