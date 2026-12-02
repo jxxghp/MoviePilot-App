@@ -109,4 +109,25 @@ struct PlaybackRoutePlannerTests {
       url: plexURL, headers: ["X-Plex-Token": "plex-tok-2"])
     #expect(authedPlex.absoluteString.contains("X-Plex-Token=plex-tok-2"))
   }
+
+  @Test func preflightUserAgentAndCrossOriginSafeHeaders() {
+    let defaultUA = PlaybackRoutePlanner.resolvePreflightUserAgent(
+      headers: ["X-Emby-Token": "secret"], appVersion: "2.1.0")
+    #expect(defaultUA == "MoviePilot/2.1.0 (iOS)")
+
+    let customUA = PlaybackRoutePlanner.resolvePreflightUserAgent(
+      headers: ["user-agent": "CustomPlayer/3.0\r\nX-Injected: 1"], appVersion: "2.1.0")
+    #expect(customUA == "CustomPlayer/3.0X-Injected: 1")
+
+    let safeHeaders = PlaybackRoutePlanner.crossOriginSafeHeaders(
+      from: [
+        "X-Emby-Token": "user-tok-1",
+        "X-Emby-Authorization": "MediaBrowser Client=\"MoviePilot\"",
+        "Authorization": "Bearer jwt",
+        "Cookie": "sid=secret",
+      ],
+      fallbackUserAgent: defaultUA
+    )
+    #expect(safeHeaders == ["User-Agent": "MoviePilot/2.1.0 (iOS)"])
+  }
 }

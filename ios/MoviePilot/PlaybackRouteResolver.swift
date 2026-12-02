@@ -158,12 +158,12 @@ actor PlaybackRouteResolver {
     return PlaybackRoutePlanner.plan(routes: routes, preferences: prefs, probes: probes)
   }
 
-  /// 为即将送入 VLCKit 的单条路由执行安全预检：
+  /// 为即将送入播放器的单条路由执行安全预检：
   /// - `mp_proxy` / `strm_direct` 直接返回原始地址与安全头；
-  /// - `server_lan` / `server_wan` 先携带 `route.headers` 执行无跟随 302 预检：
-  ///   - 若遇到跨源 302（例如 Emby 302 跳转网盘 CDN），直接剥离全部媒体服务器凭据并返回干净直链；
+  /// - `server_lan` / `server_wan` 先使用确定的 `User-Agent` 并携带 `route.headers` 执行无跟随 302 预检：
+  ///   - 若遇到跨源 302（例如 Emby 302 跳转网盘 CDN），彻底剥离媒体服务器凭据但保留同款 `User-Agent`，确保 CDN 签链校验通过；
   ///   - 若返回 401/403，写入负缓存并返回 `nil` 触发无缝降级；
-  ///   - 若为同源直连流，再构造仅驻留内存的 libVLC 认证直连地址。
+  ///   - 若为同源直连流，再构造仅驻留内存的 libVLC 认证直连地址，并透传一致的 `User-Agent`。
   func preparePlayableTarget(
     for route: PlaybackRouteCandidate,
     server: String?
@@ -176,12 +176,24 @@ actor PlaybackRouteResolver {
       return PreparedPlaybackTarget(route: route, url: url, headers: [:])
     }
 
+    let appVersion =
+      (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+    let effectiveUserAgent = PlaybackRoutePlanner.resolvePreflightUserAgent(
+      headers: route.headers,
+      appVersion: appVersion
+    )
+    let safeCrossOriginHeaders = PlaybackRoutePlanner.crossOriginSafeHeaders(
+      from: route.headers,
+      fallbackUserAgent: effectiveUserAgent
+    )
+
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
     for (name, value) in route.headers where !name.isEmpty && !value.isEmpty {
       request.setValue(value, forHTTPHeaderField: name)
     }
+    request.setValue(effectiveUserAgent, forHTTPHeaderField: "User-Agent")
 
     do {
       let (_, response) = try await preflightSession.data(for: request)
@@ -196,12 +208,14 @@ actor PlaybackRouteResolver {
           PlaybackRoutePlanner.isSafeHttpURL(resolvedLocation.absoluteString)
         {
           if !PlaybackRoutePlanner.isSameHttpOrigin(route.url, resolvedLocation.absoluteString) {
-            // 跨源 302（如网盘 CDN）：彻底剥离媒体服务器个人令牌头，直接交由 VLCKit 满速直连。
-            return PreparedPlaybackTarget(route: route, url: resolvedLocation, headers: [:])
+            // 跨源 302（如网盘 CDN）：彻底剥离媒体服务器个人令牌头，仅保留签链一致的 User-Agent 交由播放器直连。
+            return PreparedPlaybackTarget(
+              route: route, url: resolvedLocation, headers: safeCrossOriginHeaders)
           }
           let authedRedirect = PlaybackRoutePlanner.buildVlcDirectURL(
             url: resolvedLocation, headers: route.headers)
-          return PreparedPlaybackTarget(route: route, url: authedRedirect, headers: [:])
+          return PreparedPlaybackTarget(
+            route: route, url: authedRedirect, headers: safeCrossOriginHeaders)
         }
       }
     } catch {
@@ -211,7 +225,7 @@ actor PlaybackRouteResolver {
     }
 
     let authedDirect = PlaybackRoutePlanner.buildVlcDirectURL(url: url, headers: route.headers)
-    return PreparedPlaybackTarget(route: route, url: authedDirect, headers: [:])
+    return PreparedPlaybackTarget(route: route, url: authedDirect, headers: safeCrossOriginHeaders)
   }
 
   private func probeConcurrently(_ urls: [String]) async -> [RouteProbeOutcome] {

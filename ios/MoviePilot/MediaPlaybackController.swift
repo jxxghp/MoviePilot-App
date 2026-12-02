@@ -1147,13 +1147,17 @@ final class MediaPlaybackClient {
     to media: VLCMedia,
     url: URL
   ) {
-    if let ua = headers["User-Agent"], !ua.isEmpty {
+    if let ua = headers.first(where: { $0.key.lowercased() == "user-agent" })?.value, !ua.isEmpty {
       media.addOption(":http-user-agent=\(ua)")
     }
-    if let referer = headers["Referer"], !referer.isEmpty {
+    if let referer = headers.first(where: { $0.key.lowercased() == "referer" })?.value,
+      !referer.isEmpty
+    {
       media.addOption(":http-referrer=\(referer)")
     }
-    if let cookie = headers["Cookie"], !cookie.isEmpty, let host = url.host {
+    if let cookie = headers.first(where: { $0.key.lowercased() == "cookie" })?.value,
+      !cookie.isEmpty, let host = url.host
+    {
       _ = media.storeCookie(cookie, forHost: host, path: "/")
     }
   }

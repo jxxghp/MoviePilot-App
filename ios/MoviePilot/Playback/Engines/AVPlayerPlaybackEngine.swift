@@ -179,6 +179,12 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     }
     if !requestHeaders.isEmpty && !source.url.isFileURL {
       assetOptions["AVURLAssetHTTPHeaderFieldsKey"] = requestHeaders
+      if let customUA = requestHeaders.first(where: { $0.key.lowercased() == "user-agent" })?.value,
+        !customUA.isEmpty
+      {
+        // 同时写入官方 User-Agent 选项，确保 CoreMedia 拉取 302 签链 CDN 时严格沿用同一 UA
+        assetOptions[AVURLAssetHTTPUserAgentKey] = customUA
+      }
     }
     if options.isAudio && !source.url.isFileURL {
       // 网络音频禁用全文件精确时长预扫描，确保收到首片 Range 数据后立即边加载边播放

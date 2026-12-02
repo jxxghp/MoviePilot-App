@@ -254,6 +254,44 @@ public enum PlaybackRoutePlanner {
     return components.url ?? url
   }
 
+  /// 为直连预检与跨源 302 播放计算一致的 `User-Agent`，避免网关签链 UA 与播放器取流 UA 不匹配导致 CDN 403。
+  public static func resolvePreflightUserAgent(
+    headers: [String: String],
+    appVersion: String
+  ) -> String {
+    if let existing = headers.first(where: { $0.key.lowercased() == "user-agent" })?.value {
+      let cleaned = sanitizeHeaderValue(existing)
+      if !cleaned.isEmpty {
+        return cleaned
+      }
+    }
+    let version = sanitizeHeaderValue(appVersion)
+    return version.isEmpty ? "MoviePilot/1.0 (iOS)" : "MoviePilot/\(version) (iOS)"
+  }
+
+  /// 构造跨源 302 重定向后允许交由播放器携带的非敏感请求头，彻底剥离媒体服务器令牌与会话凭据。
+  public static func crossOriginSafeHeaders(
+    from headers: [String: String],
+    fallbackUserAgent: String
+  ) -> [String: String] {
+    let rawUA =
+      headers.first(where: { $0.key.lowercased() == "user-agent" })?.value ?? fallbackUserAgent
+    let cleanedUA = sanitizeHeaderValue(rawUA)
+    if cleanedUA.isEmpty {
+      let fallback = sanitizeHeaderValue(fallbackUserAgent)
+      return fallback.isEmpty ? [:] : ["User-Agent": fallback]
+    }
+    return ["User-Agent": cleanedUA]
+  }
+
+  private static func sanitizeHeaderValue(_ raw: String) -> String {
+    let filtered = raw.unicodeScalars.filter { scalar in
+      scalar.value >= 0x20 && scalar.value != 0x7F
+    }
+    return String(String.UnicodeScalarView(filtered))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
   private static func reachableLatency(
     for route: PlaybackRouteCandidate,
     probes: [RouteProbeOutcome]
