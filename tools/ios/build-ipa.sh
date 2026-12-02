@@ -66,7 +66,7 @@ test -d "$app_path"
 mkdir -p "$build_dir/staging/Payload"
 ditto --norsrc --noextattr "$app_path" "$build_dir/staging/Payload/MoviePilot.app"
 staged_app="$build_dir/staging/Payload/MoviePilot.app"
-# 构建变量需在元数据签名前展开；主包保留 APNs，扩展仅保留共享组。
+# 构建变量需在元数据签名前展开；主包保留 APNs 与头像通知，扩展仅保留共享组。
 cp "$source_root/ios/MoviePilot/Resources/APNs.entitlements" "$build_dir/app.entitlements"
 /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$build_dir/app.entitlements"
 if [[ "$native_passkeys" == 1 ]]; then
@@ -75,11 +75,14 @@ else
   /usr/libexec/PlistBuddy -c 'Set :MoviePilotNativePasskeysEnabled false' "$staged_app/Info.plist"
   /usr/libexec/PlistBuddy -c 'Delete :com.apple.developer.associated-domains' "$build_dir/app.entitlements"
 fi
-if [[ -d "$staged_app/PlugIns/MoviePilotWidgets.appex" ]]; then
-  codesign --force --sign - --timestamp=none --generate-entitlement-der \
-    --entitlements "$source_root/ios/MoviePilotWidgets/Widgets.entitlements" \
-    "$staged_app/PlugIns/MoviePilotWidgets.appex"
-fi
+# 小组件与通知扩展共用同一份只含共享组的声明；通知扩展靠它定位共享目录里的站点图标。
+for extension in MoviePilotWidgets MoviePilotNotificationService; do
+  if [[ -d "$staged_app/PlugIns/$extension.appex" ]]; then
+    codesign --force --sign - --timestamp=none --generate-entitlement-der \
+      --entitlements "$source_root/ios/MoviePilotWidgets/Widgets.entitlements" \
+      "$staged_app/PlugIns/$extension.appex"
+  fi
+done
 codesign --force --sign - --timestamp=none --generate-entitlement-der \
   --entitlements "$build_dir/app.entitlements" "$staged_app"
 codesign --verify --deep --strict "$staged_app"

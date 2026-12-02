@@ -8,6 +8,8 @@
 	<array>
 		<string>group.org.moviepilot.widgets</string>
 	</array>
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>webcredentials:movie-pilot.org</string>

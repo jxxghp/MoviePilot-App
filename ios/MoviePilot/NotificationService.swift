@@ -49,6 +49,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     value.range(of: "^[a-zA-Z0-9_-]{16,64}$", options: .regularExpression) != nil
   }
 
+  /// 删除已保存服务时清理它镜像到共享目录的站点通知图标，其他实例与公开图标缓存不受影响。
+  func clearSharedIcons(for address: ServerAddress) {
+    Task.detached(priority: .utility) {
+      guard let container = NotificationIconStore.sharedContainerURL() else { return }
+      NotificationIconStore.removeSiteIcons(in: container, address: address)
+    }
+  }
+
   /// 删除已保存服务时同步清理该实例关联的本机通知身份与开关记录。
   func clearStoredState(for instanceID: UUID) {
     let defaults = UserDefaults.standard

@@ -299,6 +299,8 @@ struct NativeSiteIconView: View {
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)
     if let cached = NativeEntityIconCache.shared.image(for: key) {
       image = cached
+      NativeNotificationIconMirror.mirrorSiteIcon(
+        cached, session: session, siteID: siteID, overwrite: false)
       return
     }
     if let disk = await NativeEntityIconCache.shared.diskImage(
@@ -306,6 +308,8 @@ struct NativeSiteIconView: View {
     {
       guard !Task.isCancelled else { return }
       image = disk
+      NativeNotificationIconMirror.mirrorSiteIcon(
+        disk, session: session, siteID: siteID, overwrite: false)
       return
     }
     guard let endpoint = try? APIEndpoint(path: ["site", "icon", String(siteID)]) else { return }
@@ -321,6 +325,27 @@ struct NativeSiteIconView: View {
       guard !Task.isCancelled else { return }
       NativeEntityIconCache.shared.store(decoded, for: key, scopeDir: scopeDir)
       image = decoded
+      NativeNotificationIconMirror.mirrorSiteIcon(
+        decoded, session: session, siteID: siteID, overwrite: true)
+    }
+  }
+}
+
+/// 把已加载的站点图标镜像到 App Group，供通知扩展在站点通知左侧显示；扩展不持有登录凭据，只能读这份副本。
+enum NativeNotificationIconMirror {
+  /// 后台写入首帧 PNG；缓存命中时只补缺失文件，重新从服务端取到图标时才覆盖旧副本。
+  @MainActor
+  static func mirrorSiteIcon(
+    _ asset: NativeImageAsset, session: NativeSession, siteID: Int, overwrite: Bool
+  ) {
+    let address = session.instance.address
+    Task.detached(priority: .utility) {
+      guard let container = NotificationIconStore.sharedContainerURL() else { return }
+      let url = NotificationIconStore.siteIconURL(in: container, address: address, siteID: siteID)
+      guard overwrite || !FileManager.default.fileExists(atPath: url.path),
+        let png = asset.firstFrame.pngData()
+      else { return }
+      try? NotificationIconStore.write(png, to: url)
     }
   }
 }
