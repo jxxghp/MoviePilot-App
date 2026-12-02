@@ -622,19 +622,7 @@ fun SubscriptionsScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     actionSheetSub = null
-                                    onOpenMedia(
-                                        MediaCardItem(
-                                            title = target.name,
-                                            year = target.year,
-                                            type = target.type,
-                                            posterPath = target.poster,
-                                            backdropPath = target.backdrop,
-                                            voteAverage = target.vote,
-                                            source = target.mediaSource,
-                                            mediaId = target.mediaId,
-                                            season = target.season,
-                                        ),
-                                    )
+                                    onOpenMedia(target.toDetailMediaCard())
                                 }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -751,6 +739,14 @@ fun SubscriptionsScreen(
                     viewingFilesItem = null
                     cb(itemId, server, fallbackTitle)
                 }
+            },
+            onOpenMediaDetail = if (targetSub.canOpenMediaDetail()) {
+                {
+                    viewingFilesItem = null
+                    onOpenMedia(targetSub.toDetailMediaCard())
+                }
+            } else {
+                null
             },
         )
     }
@@ -1979,6 +1975,8 @@ private fun detectResolutionBadge(raw: String): String? {
 /**
  * 订阅关联文件详情半屏弹窗（对应 `GET /api/v1/subscribe/files/{subscribe_id}`）：
  * 支持竖屏与紧凑横屏自适应滚动，完整呈现汇总统计、下载/媒体库模式页签、分集状态筛选、路径复制与媒体库直放/详情跳转。
+ *
+ * @param onOpenMediaDetail 点击顶部汇总卡进入影片详情页的回调；为 `null` 时汇总卡不可点击（如弹窗本身从影片详情页打开）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1989,6 +1987,7 @@ fun SubscribeFilesSheet(
     onDismiss: () -> Unit,
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
     onOpenServerItem: ((itemId: String, server: String, fallbackTitle: String) -> Unit)? = null,
+    onOpenMediaDetail: (() -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -2120,7 +2119,17 @@ fun SubscribeFilesSheet(
                 CinematicPanel(padding = 14.dp, showsShadow = false) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (onOpenMediaDetail != null) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClickLabel = "查看影视详情", onClick = onOpenMediaDetail)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -2175,6 +2184,14 @@ fun SubscribeFilesSheet(
                                         tint = if (isPaused) colors.warning else Color(0xFF1F9D55),
                                     )
                                 }
+                            }
+                            if (onOpenMediaDetail != null) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
 
@@ -3237,6 +3254,23 @@ private fun SubscribeHistoryItemCard(
 
 private fun SubscribeItemDto.historyDisplayTitle(): String =
     if (type == "电视剧" && (season ?: 0) > 0) "$name 第 $season 季" else name
+
+/** 订阅是否具备进入影片详情页所需的媒体身份（音乐订阅与缺少数据源 ID 的旧订阅不支持）。 */
+private fun SubscribeItemDto.canOpenMediaDetail(): Boolean =
+    type != "音乐" && mediaId.isNotBlank()
+
+/** 把订阅条目转成影片详情页入参，卡片菜单「查看影视详情」与文件详情弹窗汇总卡共用。 */
+private fun SubscribeItemDto.toDetailMediaCard(): MediaCardItem = MediaCardItem(
+    title = name,
+    year = year,
+    type = type,
+    posterPath = poster,
+    backdropPath = backdrop,
+    voteAverage = vote,
+    source = mediaSource,
+    mediaId = mediaId,
+    season = season,
+)
 
 private fun SubscribeItemDto.toHistoryMediaCardOrNull(): MediaCardItem? {
     if (type == "音乐") return null

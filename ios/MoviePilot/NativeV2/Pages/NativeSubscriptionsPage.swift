@@ -55,6 +55,8 @@ struct NativeSubscriptionsPage: View {
   @State private var attempt = 0
   @State private var mutatingID: Int?
   @State private var viewingFilesItem: NativeSubscribeItem?
+  /// 文件详情弹窗内点击摘要卡后待跳转的订阅，等弹窗收起后再推入影片详情页。
+  @State private var pendingFilesDetailItem: NativeSubscribeItem?
   @State private var detailDestination: NativeMediaIdentity?
   @State private var detailZoomSourceID: String?
   @State private var editingItem: NativeSubscribeItem?
@@ -165,9 +167,15 @@ struct NativeSubscriptionsPage: View {
           .nativeMediaZoomDestination(sourceID: detailZoomSourceID, in: detailZoomNamespace)
       }
     }
-    .sheet(item: $viewingFilesItem) { item in
+    .sheet(item: $viewingFilesItem, onDismiss: openPendingFilesDetail) { item in
       NativeSubscribeFilesSheet(
-        session: session, subscribeID: item.id, fallbackTitle: item.displayTitle
+        session: session, subscribeID: item.id, fallbackTitle: item.displayTitle,
+        onOpenMediaDetail: item.detailIdentity == nil
+          ? nil
+          : {
+            pendingFilesDetailItem = item
+            viewingFilesItem = nil
+          }
       )
       .nativeAdaptiveSheetSizing()
     }
@@ -194,6 +202,15 @@ struct NativeSubscriptionsPage: View {
     } message: { item in
       Text("确认删除「\(item.displayTitle)」订阅吗？")
     }
+  }
+
+  /// 文件详情弹窗收起后，推入其摘要卡请求的影片详情页（与卡片菜单「媒体详情」同一路径）。
+  private func openPendingFilesDetail() {
+    guard let item = pendingFilesDetailItem else { return }
+    pendingFilesDetailItem = nil
+    guard let identity = item.detailIdentity else { return }
+    detailZoomSourceID = "sub-card|\(item.id)"
+    detailDestination = identity
   }
 
   /// 消费来自深链或小组件的分类筛选请求。

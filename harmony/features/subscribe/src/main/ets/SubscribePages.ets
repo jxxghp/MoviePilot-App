@@ -501,6 +501,21 @@ export struct HarmonySubscriptionsPage {
     );
   }
 
+  /** 文件详情弹窗当前订阅是否可进入影片详情页（音乐订阅没有影片详情）。 */
+  private canOpenFilesMediaDetail(): boolean {
+    return this.filesTargetSub !== null && this.filesTargetSub.type !== '音乐';
+  }
+
+  /** 从文件详情弹窗顶部摘要卡进入影片详情页：先收起弹窗，再走卡片菜单「查看媒体详情」同一路径。 */
+  private openFilesMediaDetail(): void {
+    const target = this.filesTargetSub;
+    if (!target || !this.canOpenFilesMediaDetail()) { return; }
+    this.showFilesSheet = false;
+    setTimeout(() => {
+      this.openSubMediaDetail(target);
+    }, 120);
+  }
+
   private openLibraryFileDetail(lib: MpSubscribeLibraryFile, fallbackSub: MpSubscribeItem | null): void {
     if (!lib.server || !lib.itemId) { return; }
     const targetItem: MpMediaItem = {
@@ -1449,8 +1464,15 @@ export struct HarmonySubscriptionsPage {
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
+
+                  if (this.canOpenFilesMediaDetail()) {
+                    SymbolGlyph($r('sys.symbol.chevron_forward'))
+                      .fontSize(14)
+                      .fontColor([mpSecondaryText(this.isDark)])
+                  }
                 }
                 .width('100%')
+                .onClick(() => { this.openFilesMediaDetail(); })
 
                 if (this.filesInfo) {
                   Row({ space: 8 }) {

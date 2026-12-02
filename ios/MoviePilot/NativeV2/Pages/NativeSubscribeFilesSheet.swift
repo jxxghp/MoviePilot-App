@@ -78,6 +78,8 @@ struct NativeSubscribeFilesSheet: View {
   let initialSubscribeID: Int?
   let mediaLookup: NativeSubscribeMediaLookup?
   let fallbackTitle: String
+  /// 点击顶部摘要卡进入影片详情页的回调；为 `nil` 时摘要卡不可点击（如弹窗本身从影片详情页打开）。
+  let onOpenMediaDetail: (() -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
@@ -94,11 +96,15 @@ struct NativeSubscribeFilesSheet: View {
   @State private var bannerFeedback: (message: String, isError: Bool)?
 
   /// 使用已知订阅编号初始化文件详情弹窗。
-  init(session: NativeSession, subscribeID: Int, fallbackTitle: String) {
+  init(
+    session: NativeSession, subscribeID: Int, fallbackTitle: String,
+    onOpenMediaDetail: (() -> Void)? = nil
+  ) {
     self.session = session
     self.initialSubscribeID = subscribeID
     self.mediaLookup = nil
     self.fallbackTitle = fallbackTitle
+    self.onOpenMediaDetail = onOpenMediaDetail
     _resolvedSubscribeID = State(initialValue: subscribeID > 0 ? subscribeID : nil)
   }
 
@@ -108,6 +114,7 @@ struct NativeSubscribeFilesSheet: View {
     self.initialSubscribeID = target.subscribeID
     self.mediaLookup = target.mediaLookup
     self.fallbackTitle = target.fallbackTitle
+    self.onOpenMediaDetail = nil
     _resolvedSubscribeID = State(
       initialValue: (target.subscribeID ?? 0) > 0 ? target.subscribeID : nil)
   }
@@ -371,7 +378,19 @@ struct NativeSubscribeFilesSheet: View {
               }
             }
             Spacer(minLength: 0)
+            if onOpenMediaDetail != nil {
+              Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(height: 99)
+                .accessibilityLabel("查看媒体详情")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("native-subscribe-files-open-detail")
+            }
           }
+          .contentShape(Rectangle())
+          .onTapGesture { onOpenMediaDetail?() }
+          .allowsHitTesting(onOpenMediaDetail != nil)
 
           HStack(spacing: 8) {
             progressStatTile(
