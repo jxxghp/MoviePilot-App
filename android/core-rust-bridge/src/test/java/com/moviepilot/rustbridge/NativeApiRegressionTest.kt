@@ -1358,6 +1358,100 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 原生各播放入口共用的实际方法先固定旧类型首项，明确 ID 大小写及未知引用不回落。 */
+    @Test fun storagePlaybackFreezesTheCatalogBeforeTicketOrStrmDownload() = runBlocking {
+        ApiFixture().use { api ->
+            val bodies = CopyOnWriteArrayList<Pair<String, kotlinx.serialization.json.JsonObject>>()
+            var options = """[{"id":"account-SMB-a","type":"smb","name":"家庭"},{"id":"account-SMB-A","type":"smb","name":"工作"}]"""
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/storage/options") -> exchange.reply(200, options)
+                    exchange.requestURI.path.endsWith("/storage/download") || exchange.requestURI.path.endsWith("/mediaserver/stream-ticket") -> {
+                        val body = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        bodies += exchange.requestURI.path to body
+                        options = """[{"id":"account-SMB-A","type":"smb","name":"工作"},{"id":"account-SMB-a","type":"smb","name":"家庭"}]"""
+                        val identity = (body["file"]?.jsonObject ?: body)["storage"]?.jsonPrimitive?.content
+                        if (identity == "deleted-ID") exchange.reply(422, "{}")
+                        else if (exchange.requestURI.path.endsWith("/storage/download")) exchange.reply(200, "https://synthetic.invalid/video.mp4")
+                        else exchange.reply(404, "{}")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val directory = java.nio.file.Files.createTempDirectory("storage-playback-").toFile()
+            try {
+                for ((reference, expected) in listOf("smb" to "account-SMB-a", "account-SMB-A" to "account-SMB-A", "deleted-ID" to "deleted-ID")) {
+                    options = """[{"id":"account-SMB-a","type":"smb","name":"家庭"},{"id":"account-SMB-A","type":"smb","name":"工作"}]"""
+                    val destination = java.io.File(directory, "${java.util.UUID.randomUUID()}.strm")
+                    val resolved = repo.resolveStoragePlayback(reference, "/same.strm", destination)
+                    assertEquals(expected, bodies.last().second["storage"]?.jsonPrimitive?.content)
+                    if (reference == "deleted-ID") assertNull(resolved) else assertEquals("https://synthetic.invalid/video.mp4", resolved?.url)
+                    assertFalse(destination.exists())
+                }
+                options = """[{"id":"account-SMB-a","type":"smb","name":"家庭"}]"""
+                assertNull(repo.resolveStoragePlayback("smb", "/same.mkv", java.io.File(directory, "never-media.mkv")))
+                assertTrue(bodies.last().first.endsWith("/stream-ticket"))
+                assertEquals("account-SMB-a", bodies.last().second["file"]?.jsonObject?.get("storage")?.jsonPrimitive?.content)
+                options = "[]"
+                val before = bodies.size
+                assertNull(repo.resolveStoragePlayback("smb", "/same.strm", java.io.File(directory, "never.strm")))
+                assertEquals(before, bodies.size)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    /** 实例选项迟到时若 MoviePilot 服务会话已切换，不在新服务继续发送原存储请求。 */
+    @Test fun storagePlaybackRejectsCatalogFromAReplacedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val sideEffects = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/storage/options")) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    exchange.reply(200, """[{"id":"account-SMB-a","type":"smb","name":"家庭"}]""")
+                } else {
+                    sideEffects += exchange.requestURI.path
+                    exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) {
+                repo.resolveStoragePlayback("smb", "/same.strm", java.io.File(System.getProperty("java.io.tmpdir"), "unused-${java.util.UUID.randomUUID()}.strm"))
+            }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                repo.logout(); api.login(repo, "b")
+            } finally {
+                release.countDown()
+            }
+            assertNull(pending.await())
+            assertTrue(sideEffects.isEmpty())
+        }
+    }
+
+    /** 实际下载接口完整提交两个账号的同路径预设，不能退化为相同裸路径。 */
+    @Test fun downloadPresetsSubmitTheExactInstanceUri() = runBlocking {
+        ApiFixture().use { api ->
+            val bodies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/download/add"))
+                bodies += kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject["save_path"]!!.jsonPrimitive.content
+                exchange.reply(200, """{"success":true}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val catalog = listOf(StorageConfigDto("家庭", "smb", "account-SMB-a"), StorageConfigDto("工作", "smb", "account-SMB-A"))
+            for (storage in catalog) {
+                assertTrue(repo.addDownload(ResourceItemDto(), savePath = StorageIdentity.directoryUri(catalog, storage.reference, "/same")).first)
+            }
+            assertEquals(listOf("account-SMB-a:/same", "account-SMB-A:/same"), bodies.toList())
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

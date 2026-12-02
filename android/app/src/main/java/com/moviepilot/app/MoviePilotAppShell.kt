@@ -173,6 +173,8 @@ import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.WorkflowItemDto
 import com.moviepilot.rustcore.PermissionsFfi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1247,10 +1249,12 @@ fun MoviePilotRootShell(
                             val fileName = path.substringAfterLast('/').ifBlank { queryTitleHint ?: "存储媒体" }
                             val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
                             val cacheDir = File(context.cacheDir, "mp_storage_playback").apply { mkdirs() }
-                            val destFile = File(cacheDir, "${path.hashCode()}_$safeName")
+                            val destFile = File(cacheDir, "${java.util.UUID.randomUUID()}_$safeName")
                             val resolved = repository.resolveStoragePlayback(storage, path, destFile)
+                            currentCoroutineContext().ensureActive()
                             if (resolved != null) {
                                 val lrc = resolved.lyricsUrl?.let { repository.downloadSameOriginText(it) }
+                                currentCoroutineContext().ensureActive()
                                 startPlayback(
                                     MediaPlaybackRequest(
                                         url = resolved.url,

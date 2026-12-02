@@ -5853,6 +5853,7 @@ class MoviePilotRepository(context: Context) {
      * - 所有非 `.strm` 音视频文件严格通过 `POST /api/v1/mediaserver/stream-ticket` + `stream-info` 获取 HTTP Range 流地址，
      *   边加载边播放，严禁回退 `POST /api/v1/storage/download` 整文件落盘（避免在服务端临时目录与客户端缓存产生大体积媒体副本）；
      * - 仅远端 `.strm` 轻量文本指针文件（`<= 64 KB`）在无流票据时读取直链并立即删除临时指针文件。
+     * - 在公开目录解析一次旧类型首项；票据和回退复用精确身份，服务会话变更后停止回写。
      */
     suspend fun resolveStoragePlayback(
         storage: String,
@@ -5860,12 +5861,19 @@ class MoviePilotRepository(context: Context) {
         destFile: java.io.File,
         fallbackKind: String? = null,
     ): ResolvedStoragePlaybackDto? {
+        val auth = _session.value as? SessionState.Authenticated ?: return null
         val fileName = path.substringAfterLast('/').ifBlank { destFile.name }
         val detectedKind = fallbackKind ?: RustCoreBridge.detectMediaKind(path, false)
-        val normalizedStorage = storage.trim().ifBlank { "local" }
+        val reference = storage.trim().ifBlank { "local" }
+        val normalizedStorage = if (reference == "local") reference else {
+            val catalog = fetchStorages()
+            if (catalog.isEmpty()) return null
+            StorageIdentity.resolve(catalog, reference)
+        }
+        if (_session.value != auth) return null
         val isStrm = RustCoreBridge.isStrmPath(fileName) || RustCoreBridge.isStrmPath(path)
         val shouldTryStreamTicket =
-            normalizedStorage.equals("local", ignoreCase = true) || !isStrm
+            normalizedStorage == "local" || !isStrm
         if (shouldTryStreamTicket) {
             val ticketId = createStorageStreamTicket(
                 storage = normalizedStorage,
@@ -5873,8 +5881,10 @@ class MoviePilotRepository(context: Context) {
                 fileName = fileName,
                 mediaType = if (detectedKind == "audio") "audio" else "video",
             )
+            if (_session.value != auth) return null
             if (!ticketId.isNullOrBlank()) {
                 val manifest = fetchVideoStreamInfo(itemId = ticketId, server = null)
+                if (_session.value != auth) return null
                 if (manifest != null && manifest.contentUrl.isNotBlank()) {
                     val isStrmDirect = manifest.activeRouteKind == "strm_direct"
                     return ResolvedStoragePlaybackDto(
@@ -5901,7 +5911,8 @@ class MoviePilotRepository(context: Context) {
             return null
         }
 
-        val downloaded = downloadStorageFileToCache(storage, path, destFile) ?: return null
+        val downloaded = downloadStorageFileToCache(normalizedStorage, path, destFile) ?: return null
+        if (_session.value != auth) { runCatching { downloaded.delete() }; return null }
         if (!downloaded.exists()) return null
         val rawBytes = runCatching {
             if (downloaded.length() in 1..65_536L) downloaded.readBytes() else null

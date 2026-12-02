@@ -339,6 +339,15 @@ object StorageIdentity {
     /** 硬链接、软链接及克隆只允许同一实例，不能仅比较提供方类型。 */
     fun allowsLinks(storages: List<StorageConfigDto>, source: String, target: String): Boolean =
         resolve(storages, source) == resolve(storages, target)
+
+    /** 下载预设携带实例前缀；兼容旧限定前缀并保留 Windows 绝对/相对盘符路径。 */
+    fun directoryUri(storages: List<StorageConfigDto>, reference: String, path: String): String {
+        val match = Regex("^([A-Za-z0-9][A-Za-z0-9_.-]*):([\\s\\S]*)$").matchEntire(path)
+        val qualified = match?.takeIf { it.groupValues[1].length > 1 }
+        val identity = resolve(storages, qualified?.groupValues?.get(1) ?: reference)
+        val value = qualified?.groupValues?.get(2) ?: path
+        return if (identity == "local") value else "$identity:$value"
+    }
 }
 
 /** 文件浏览请求快照，账号和路径相同的刷新也使用独立代次。 */

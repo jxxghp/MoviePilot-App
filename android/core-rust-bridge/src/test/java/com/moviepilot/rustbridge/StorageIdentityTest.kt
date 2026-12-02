@@ -105,4 +105,15 @@ class StorageIdentityTest {
         assertTrue(StorageIdentity.allowsLinks(storages, "local", "local"))
         assertFalse(StorageIdentity.allowsLinks(storages, "missing-a", "missing-A"))
     }
+
+    /** 两账号相同目录不能共用预设值，旧前缀与 Windows 盘符继续兼容。 */
+    @Test fun downloadDirectoryUrisKeepAccountIdentity() {
+        assertEquals("account-SMB-a:/same", StorageIdentity.directoryUri(storages, "smb", "/same"))
+        assertEquals("account-SMB-A:/same", StorageIdentity.directoryUri(storages, "account-SMB-A", "/same"))
+        assertEquals("account-SMB-a:/same", StorageIdentity.directoryUri(storages, "local", "smb:/same"))
+        assertEquals("C:\\media", StorageIdentity.directoryUri(storages, "local", "C:\\media"))
+        assertEquals("Z:relative", StorageIdentity.directoryUri(storages, "local", "Z:relative"))
+        assertEquals("plugin-account:/same", StorageIdentity.directoryUri(storages, "plugin-provider", "/same"))
+        assertEquals("deleted-ID:/same", StorageIdentity.directoryUri(storages, "deleted-ID", "/same"))
+    }
 }

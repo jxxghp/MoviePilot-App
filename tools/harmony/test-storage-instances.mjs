@@ -429,12 +429,13 @@ test('目录编辑只在草稿解析旧类型，大小写 ID 独立，保存防�
 test('下载和订阅实际消费者分离账号值与品牌，预设同路径仍有不同请求值', () => {
   const { api } = repository()
   const exports = {}
-  vm.runInNewContext(compile(`export class Consumer { ${method(downloadSource, 'directoryTargetPath')}\n${method(downloadSource, 'directoryProvider')}\n${method(subscribeSource, 'fileStorageTitle')}\n${method(subscribeSource, 'fileStorageProvider')} }`),
+  vm.runInNewContext(compile(`export class Consumer { ${method(downloadSource, 'directoryTargetPath')}\n${method(downloadSource, 'directoryProvider')}\n${method(downloadSource, 'directoryTitle')}\n${method(subscribeSource, 'fileStorageTitle')}\n${method(subscribeSource, 'fileStorageProvider')} }`),
     { exports, ...api })
   const consumer = Object.assign(new exports.Consumer(), { storages: catalog, fileStorages: catalog })
   assert.equal(consumer.directoryTargetPath({ storage: home, downloadPath: '/same', libraryPath: '' }), `${home}:/same`)
   assert.equal(consumer.directoryTargetPath({ storage: work, downloadPath: '/same', libraryPath: '' }), `${work}:/same`)
   assert.equal(consumer.directoryProvider({ storage: work, downloadPath: '/same' }), 'smb')
+  assert.equal(consumer.directoryTitle({ name: '下载目录', storage: work, downloadPath: '/same' }), '下载目录 · 工作 (/same)')
   assert.equal(consumer.fileStorageTitle('smb'), '家庭')
   assert.equal(consumer.fileStorageProvider(work), 'smb')
   assert.equal(consumer.fileStorageTitle('missing'), 'missing')

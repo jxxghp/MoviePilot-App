@@ -696,6 +696,14 @@ export struct HarmonyResourceSearchPage {
     return findStorage(this.storages, reference)?.type || reference;
   }
 
+  /** 预设显示账号名和原始目录，内部提交 URI 不作为面向用户的长 ID 标签。 */
+  private directoryTitle(dir: MpDirectoryConfig): string {
+    const hasDownload = dir.downloadPath.trim().length > 0;
+    const reference = hasDownload ? dir.storage : dir.libraryStorage;
+    const name = findStorage(this.storages, reference)?.name || reference;
+    return `${dir.name || '目录'} · ${name} (${hasDownload ? dir.downloadPath : dir.libraryPath})`;
+  }
+
   @Builder
   sitePickerSheetBuilder() {
     Column({ space: 12 }) {
@@ -1028,7 +1036,7 @@ export struct HarmonyResourceSearchPage {
               HarmonyEntityLogoPill({
                 kind: 'storage',
                 value: this.directoryProvider(dir),
-                title: `${dir.name || '目录'} (${this.directoryTargetPath(dir)})`,
+                title: this.directoryTitle(dir),
                 selected: this.savePath === this.directoryTargetPath(dir),
                 onTap: () => { this.savePath = this.directoryTargetPath(dir); }
               })
