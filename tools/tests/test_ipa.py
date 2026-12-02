@@ -48,9 +48,18 @@ def executable(*, platform=2, signature=None):
     return struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 2, count, len(commands), 0, 0) + commands + (signature or b"")
 
 
+COMMUNICATION = "com.apple.developer.usernotifications.communication"
+NOTIFICATION_DECLARATION = {
+    "NSExtensionPointIdentifier": "com.apple.usernotifications.service",
+    "NSExtensionPrincipalClass": "MoviePilotNotificationService.NotificationMediaService",
+}
+
+
 def archive(path, *, widgets=True, enabled=None, extension_version="1.0.1", extension_platform=2, provision=False,
             bundle="com.moviepilot.app", app_environment="production", signed_environment="production", widget_push=False,
-            native_passkeys=True, associated_domains=("webcredentials:movie-pilot.org",)):
+            native_passkeys=True, associated_domains=("webcredentials:movie-pilot.org",), communication=True,
+            notifications=True, notification_version="1.0.1", notification_platform=2, notification_extra=None,
+            notification_declaration=None, unknown_extension=False):
     """构造完整 ZIP，分别改变扩展元数据而不依赖构建目录或网络。"""
     common = {
         "CFBundleShortVersionString": "1.0.1", "CFBundleVersion": "1", "DTPlatformName": "iphoneos",
@@ -69,9 +78,23 @@ def archive(path, *, widgets=True, enabled=None, extension_version="1.0.1", exte
             target.writestr(f"{extension_root}/MoviePilot", executable(platform=extension_platform,
                              signature=metadata(extra={"aps-environment": "production"} if widget_push else None)))
             target.writestr(f"{extension_root}/_CodeSignature/CodeResources", b"synthetic-resources")
+        if notifications:
+            extension = dict(common, CFBundleIdentifier=bundle + ".notifications",
+                             CFBundleShortVersionString=notification_version,
+                             CFBundleExecutable="MoviePilotNotificationService",
+                             NSExtension=notification_declaration or NOTIFICATION_DECLARATION)
+            extension_root = f"{root}/PlugIns/MoviePilotNotificationService.appex"
+            target.writestr(f"{extension_root}/Info.plist", plistlib.dumps(extension))
+            target.writestr(f"{extension_root}/MoviePilotNotificationService",
+                            executable(platform=notification_platform, signature=metadata(extra=notification_extra)))
+            target.writestr(f"{extension_root}/_CodeSignature/CodeResources", b"synthetic-resources")
+        if unknown_extension:
+            target.writestr(f"{root}/PlugIns/Other.appex/Info.plist", plistlib.dumps(common))
         target.writestr(f"{root}/_CodeSignature/CodeResources", b"synthetic-resources")
         target.writestr(f"{root}/Info.plist", plistlib.dumps(app))
         extra = {"aps-environment": signed_environment} if signed_environment is not None else None
+        if communication:
+            extra = dict(extra or {}, **{COMMUNICATION: True})
         if associated_domains is not None:
             extra = dict(extra or {}, **{"com.apple.developer.associated-domains": associated_domains})
         target.writestr(f"{root}/MoviePilot", executable(signature=metadata(extra=extra)))
@@ -83,7 +106,7 @@ class IpaBoundaryTests(unittest.TestCase):
     """上传前拒绝模拟器、证书签名、推送配置不一致、额外权限和扩展版本漂移。"""
 
     def test_accepts_apns_metadata_with_or_without_widget(self):
-        """主包始终保留生产推送声明，扩展可选且不持有推送权限；均仍需重签。"""
+        """主包始终保留生产推送与头像通知声明，小组件可选，通知扩展必备；均仍需重签。"""
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.ipa"
             for widgets, enabled in [(False, False), (True, False), (True, True)]:
@@ -92,6 +115,7 @@ class IpaBoundaryTests(unittest.TestCase):
                     value = VERIFY.verify_ipa(path, "1.0.1", "1")
                     self.assertEqual(value["widgets"], enabled)
                     self.assertEqual(value["widgetExtension"], widgets)
+                    self.assertTrue(value["notificationExtension"])
                     self.assertEqual(value["signing"], "ad-hoc metadata; requires re-signing")
                     self.assertEqual(value["bundleIdentifier"], "com.moviepilot.app")
                     self.assertEqual(value["apnsEnvironment"], "production")
@@ -138,6 +162,20 @@ class IpaBoundaryTests(unittest.TestCase):
                     archive(path, **options)
                     VERIFY.verify_ipa(path, "1.0.1", "1")
 
+    def test_rejects_missing_or_drifted_notification_extension(self):
+        """头像通知权限与通知扩展必须成对出现；扩展只持有共享组，白名单外的扩展不能发布。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ipa"
+            for options in [dict(communication=False), dict(notifications=False), dict(notifications=False, widgets=False),
+                            dict(notification_version="1.0.0"), dict(notification_platform=7),
+                            dict(notification_extra={"aps-environment": "production"}),
+                            dict(notification_extra={COMMUNICATION: True}),
+                            dict(notification_declaration={"NSExtensionPointIdentifier": "com.apple.usernotifications.service"}),
+                            dict(unknown_extension=True)]:
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    archive(path, **options)
+                    VERIFY.verify_ipa(path, "1.0.1", "1")
+
     def test_rejects_certificate_or_extra_entitlements(self):
         """扩展不能夹带 APNs；主包和扩展均不得包含 CMS 或调试权限。"""
         for signature in [metadata(flags=0), metadata(cms=b"synthetic-cms"), metadata(group="group.other"),
@@ -145,8 +183,11 @@ class IpaBoundaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 VERIFY.verify_device_executable(executable(signature=signature), widget_metadata=True)
         with self.assertRaises(ValueError):
-            VERIFY.verify_device_executable(executable(signature=metadata(extra={"aps-environment": "production", "get-task-allow": True})),
+            VERIFY.verify_device_executable(executable(signature=metadata(extra={
+                "aps-environment": "production", COMMUNICATION: True, "get-task-allow": True})),
                                             widget_metadata=True, native_push=True)
+        VERIFY.verify_device_executable(executable(signature=metadata(extra={"aps-environment": "production", COMMUNICATION: True})),
+                                        widget_metadata=True, native_push=True)
 
     def test_rejects_wrong_extension_version_platform_or_profile(self):
         """主包正确不能掩盖嵌入扩展是模拟器、旧版本或夹带描述文件。"""

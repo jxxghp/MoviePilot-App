@@ -92,7 +92,7 @@ enum NotificationMediaLoader {
     }
   }
 
-  /// 站点图标只读主 App 镜像的副本；其余图标按候选地址依次尝试并缓存转码结果。
+  /// 站点图标只读主 App 镜像的副本；其余图标先查缓存，未命中再按候选地址依次下载并缓存转码结果。
   private static func iconData(_ media: NotificationMedia) async -> Data? {
     let container = NotificationIconStore.sharedContainerURL()
     if case .site(let siteID) = media.icon {
@@ -100,9 +100,14 @@ enum NotificationMediaLoader {
       return NotificationIconStore.read(
         NotificationIconStore.siteIconURL(in: container, address: media.address, siteID: siteID))
     }
-    for url in media.iconCandidates {
-      let cached = container.map { NotificationIconStore.remoteIconURL(in: $0, url: url) }
-      if let cached, let data = NotificationIconStore.read(cached) { return data }
+    let candidates = media.iconCandidates.map { url in
+      (url: url, cached: container.map { NotificationIconStore.remoteIconURL(in: $0, url: url) })
+    }
+    // 先查完所有候选的缓存再联网：首选地址不可达时，已缓存的后备图标不必等它超时。
+    for case let cached? in candidates.map(\.cached) {
+      if let data = NotificationIconStore.read(cached) { return data }
+    }
+    for (url, cached) in candidates {
       guard !Task.isCancelled,
         let raw = await fetch(url, limit: iconDownloadLimit, timeout: iconTimeout),
         let png = NotificationImageCodec.transcode(raw, maximumPixelSize: 256, format: .png)
