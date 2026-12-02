@@ -1,7 +1,7 @@
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
 import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
-import { util } from '@kit.ArkTS';
+import { util, JSON as StorageJSON } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
 import { NativeRcpTransport, NativeHttpResponse, SseEventChunk, ByteRangeFetchResult } from '../network/NativeRcpTransport';
 import { NativeHuksStore } from '../security/NativeHuksStore';
@@ -363,6 +363,7 @@ export interface MpDownloadTask {
   downloader: string;
 }
 
+/** 文件浏览保留远端定位数据与完整 JSON，界面数量字段不用于重建请求。 */
 export interface MpStorageFile {
   name: string;
   path: string;
@@ -371,6 +372,10 @@ export interface MpStorageFile {
   modifyTime?: number;
   extension: string;
   storage: string;
+  fileId?: string;
+  parentFileId?: string;
+  basename?: string;
+  rawJson?: string;
 }
 
 export interface MpTransferHistoryItem {
@@ -661,9 +666,77 @@ export interface MpDirectoryConfig {
   rawJson: string;
 }
 
+/** 脱敏存储选项；id 缺省时兼容旧后端的 type 引用。 */
 export interface MpStorageConfig {
   name: string;
   type: string;
+  id?: string;
+}
+
+/** 实例引用保持大小写，名称与提供方类型不参与新身份生成。 */
+export function storageReference(storage: MpStorageConfig): string {
+  return storage.id && storage.id.length > 0 ? storage.id : storage.type;
+}
+
+/** 精确 ID 优先；旧类型只返回配置顺序中的首项，未知引用不回落其他账号。 */
+export function findStorage(storages: MpStorageConfig[], reference: string): MpStorageConfig | undefined {
+  return storages.find((storage: MpStorageConfig) => storageReference(storage) === reference)
+    ?? storages.find((storage: MpStorageConfig) => storage.type === reference);
+}
+
+/** 在操作入口固定旧类型对应的实例，明确未知引用原样保留。 */
+export function resolveStorage(storages: MpStorageConfig[], reference: string): string {
+  const storage = findStorage(storages, reference);
+  return storage ? storageReference(storage) : reference;
+}
+
+/** 跨实例禁止链接整理，不能仅比较相同的提供方类型。 */
+export function storageAllowsLinks(storages: MpStorageConfig[], source: string, target: string): boolean {
+  return resolveStorage(storages, source) === resolveStorage(storages, target);
+}
+
+/** 下载路径携带固定实例前缀；已限定的旧前缀在入口解析，Windows 盘符保持为路径。 */
+export function storageDirectoryUri(storages: MpStorageConfig[], reference: string, path: string): string {
+  const match = /^([A-Za-z0-9][A-Za-z0-9_.-]*):([\s\S]*)$/.exec(path);
+  const qualified = match !== null && !/^[A-Za-z]$/.test(match[1]);
+  const identity = resolveStorage(storages, qualified ? match![1] : reference);
+  const value = qualified ? match![2] : path;
+  return identity === 'local' ? value : `${identity}:${value}`;
+}
+
+/** 使用 API 12 的大整数 JSON 解析，防止远端标识及扩展字段被 Number 舍入。 */
+function parseStorageJson(raw: string): Object | null {
+  try {
+    const options: StorageJSON.ParseOptions = { bigIntMode: StorageJSON.BigIntMode.PARSE_AS_BIGINT };
+    return StorageJSON.parse(raw, undefined, options);
+  } catch {
+    return null;
+  }
+}
+
+/** 完整复制原始文件项，仅替换已固定的账号引用；旧手工构造项使用已知字段兼容。 */
+export function storageFileRequestItem(file: MpStorageFile, reference: string): Record<string, Object> {
+  const original = asRec(parseStorageJson(file.rawJson ?? ''));
+  let item: Record<string, Object> = {};
+  if (original) { item = original; }
+  if (!original) {
+    item['storage'] = reference;
+    item['type'] = file.type;
+    item['path'] = file.path;
+    item['name'] = file.name;
+    item['extension'] = file.extension;
+    item['size'] = file.sizeBytes;
+    if (file.fileId !== undefined) { item['fileid'] = file.fileId; }
+    if (file.parentFileId !== undefined) { item['parent_fileid'] = file.parentFileId; }
+    if (file.basename !== undefined) { item['basename'] = file.basename; }
+  }
+  item['storage'] = reference;
+  return item;
+}
+
+/** 序列化含原始文件项的浏览/整理请求，保留 JSON 大整数数值而不是转换为字符串。 */
+export function stringifyStorageRequest(item: Record<string, Object>): string {
+  return StorageJSON.stringify(item);
 }
 
 export interface MpFilterRuleGroup {
@@ -1523,6 +1596,7 @@ export function formatSpeed(bytesPerSec: number): string {
  */
 export class MoviePilotRepository {
   private static instance: MoviePilotRepository | null = null;
+  private storagePlaybackSequence: number = 0;
   readonly transport: NativeRcpTransport = new NativeRcpTransport();
   private multiRatingsCache: Map<string, MpMediaRatingBadge[]> = new Map<string, MpMediaRatingBadge[]>();
   private nativePasskeySessionGeneration: number = 0;
@@ -4189,16 +4263,16 @@ export class MoviePilotRepository {
   }
 
   /** 浏览指定存储目录（使用 `JSON.stringify` 安全序列化特殊字符与引号路径）。 */
-  async fetchStorageFiles(storage: string = 'local', path: string = '/'): Promise<MpStorageFile[]> {
+  async fetchStorageFiles(storage: string = 'local', path: string = '/', directory?: MpStorageFile): Promise<MpStorageFile[]> {
     const reqObj: Record<string, string> = {};
     reqObj['storage'] = storage;
     reqObj['type'] = 'dir';
     reqObj['path'] = path;
     reqObj['name'] = '';
-    const payload = JSON.stringify(reqObj);
+    const payload = directory ? stringifyStorageRequest(storageFileRequestItem(directory, storage)) : JSON.stringify(reqObj);
     const resp = await this.postJson(['storage', 'list'], payload);
     if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const arr = unwrapArray(parseStorageJson(resp.body));
     const out: MpStorageFile[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
@@ -4210,7 +4284,11 @@ export class MoviePilotRepository {
         sizeBytes: Math.round(numVal(r, 'size', 0)),
         modifyTime: numVal(r, 'modify_time', 0),
         extension: strVal(r, 'extension'),
-        storage: strVal(r, 'storage', storage)
+        storage: storage,
+        fileId: strVal(r, 'fileid'),
+        parentFileId: strVal(r, 'parent_fileid'),
+        basename: strVal(r, 'basename'),
+        rawJson: StorageJSON.stringify(r)
       });
     }
     return out;
@@ -6292,7 +6370,8 @@ export class MoviePilotRepository {
     }
     const safeExt = cleanExt.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() ||
       (RustCoreBridge.detectPlayableMediaKind(resolvedName, false) === 'audio' ? 'mp3' : 'mp4');
-    const destPath = `${cleanDir}/mp_play_${Date.now()}.${safeExt}`;
+    this.storagePlaybackSequence += 1;
+    const destPath = `${cleanDir}/mp_play_${Date.now()}_${this.storagePlaybackSequence}.${safeExt}`;
     const payload: Record<string, string> = {
       'storage': storage.trim() || 'local',
       'type': 'file',
@@ -7293,10 +7372,14 @@ export class MoviePilotRepository {
   }
 
   /** 读取并无损维护系统数组配置（Downloaders / MediaServers / Directories）。 */
-  private async fetchRawSettingArray(key: string): Promise<Record<string, Object>[]> {
+  private async fetchRawSettingArray(key: string, preserveIntegers: boolean = false): Promise<Record<string, Object>[]> {
     const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) { return []; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
+    if (resp.status !== 200) {
+      if (preserveIntegers) { throw new Error('无法读取整理目录配置'); }
+      return [];
+    }
+    const root = unwrapObject(preserveIntegers ? parseStorageJson(resp.body) : parseJsonSafe(resp.body));
+    if (preserveIntegers && (!root || !Array.isArray(root['value']))) { throw new Error('整理目录配置格式无效'); }
     const arr = root ? asArr(root['value']) : [];
     const out: Record<string, Object>[] = [];
     for (let i = 0; i < arr.length; i++) {
@@ -7306,8 +7389,10 @@ export class MoviePilotRepository {
     return out;
   }
 
-  private async saveRawSettingArray(key: string, items: Record<string, Object>[]): Promise<boolean> {
-    const resp = await this.postJson(['system', 'setting', key], JSON.stringify(items));
+  /** 目录写回使用原生大整数 JSON，其他既有设置保持原序列化契约。 */
+  private async saveRawSettingArray(key: string, items: Record<string, Object>[], preserveIntegers: boolean = false): Promise<boolean> {
+    const payload = preserveIntegers ? StorageJSON.stringify(items) : JSON.stringify(items);
+    const resp = await this.postJson(['system', 'setting', key], payload);
     return resp.status >= 200 && resp.status < 300;
   }
 
@@ -7428,8 +7513,9 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('MediaServers', next);
   }
 
+  /** 读取目录保留旧引用和扩展字段，身份转换仅发生在编辑副本。 */
   async fetchDirectories(): Promise<MpDirectoryConfig[]> {
-    const raw = await this.fetchRawSettingArray('Directories');
+    const raw = await this.fetchRawSettingArray('Directories', true);
     return raw.map((r: Record<string, Object>, i: number): MpDirectoryConfig => ({
       name: strVal(r, 'name', `目录 ${i + 1}`),
       priority: Math.round(numVal(r, 'priority', i + 1)),
@@ -7442,15 +7528,17 @@ export class MoviePilotRepository {
       renaming: boolVal(r, 'renaming', true),
       scraping: boolVal(r, 'scraping', true),
       notify: boolVal(r, 'notify', true),
-      rawJson: JSON.stringify(r)
+      rawJson: StorageJSON.stringify(r)
     }));
   }
 
+  /** 将已编辑字段合并到最新目录，保留未知字段和其他账号的原始记录。 */
   async saveDirectory(item: MpDirectoryConfig, originalName: string | null): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Directories');
-    let obj: Record<string, Object> = {};
-    if (item.rawJson.length > 2) {
-      const p = asRec(parseJsonSafe(item.rawJson));
+    const list = await this.fetchRawSettingArray('Directories', true);
+    const latest = list.find((entry: Record<string, Object>) => originalName !== null && strVal(entry, 'name') === originalName);
+    let obj: Record<string, Object> = latest ?? {};
+    if (!latest && item.rawJson.length > 2) {
+      const p = asRec(parseStorageJson(item.rawJson));
       if (p) { obj = p; }
     }
     obj['name'] = item.name.trim();
@@ -7476,25 +7564,27 @@ export class MoviePilotRepository {
       }
     }
     if (!replaced) { next.push(obj); }
-    return this.saveRawSettingArray('Directories', next);
+    return this.saveRawSettingArray('Directories', next, true);
   }
 
+  /** 删除单个目录时同样保留其他目录的扩展字段和原始整数。 */
   async deleteDirectory(name: string): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Directories');
+    const list = await this.fetchRawSettingArray('Directories', true);
     const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
-    return this.saveRawSettingArray('Directories', next);
+    return this.saveRawSettingArray('Directories', next, true);
   }
 
+  /** 读取普通用户可用的公开脱敏选项，保留实例顺序且不读取存储凭据设置。 */
   async fetchStorages(): Promise<MpStorageConfig[]> {
-    const raw = await this.fetchRawSettingArray('Storages');
+    const response = await this.get(['storage', 'options']);
+    if (response.status !== 200) { return []; }
+    const raw = unwrapArray(parseJsonSafe(response.body));
     const out: MpStorageConfig[] = [];
     for (let i = 0; i < raw.length; i++) {
-      const t = strVal(raw[i], 'type');
-      const n = strVal(raw[i], 'name') || t;
-      if (t.length > 0) { out.push({ name: n, type: t }); }
-    }
-    if (out.length === 0) {
-      out.push({ name: '本地存储', type: 'local' });
+      const item = asRec(raw[i]);
+      const t = strVal(item, 'type');
+      const n = strVal(item, 'name') || t;
+      if (t.length > 0) { out.push({ name: n, type: t, id: strVal(item, 'id') || undefined }); }
     }
     return out;
   }

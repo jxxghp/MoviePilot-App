@@ -4,6 +4,12 @@ import {
   MpStorageFile,
   MpTransferHistoryItem,
   MpStorageConfig,
+  storageReference,
+  findStorage,
+  resolveStorage,
+  storageAllowsLinks,
+  storageFileRequestItem,
+  stringifyStorageRequest,
   MpDirectoryConfig,
   MpMediaItem,
   MpManualTransferPreviewItem,
@@ -112,11 +118,13 @@ export struct HarmonyLibraryPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageProp('mp_file_navigate_up_req') @Watch('onExternalNavUpReq') navUpReq: number = 0;
-  @Prop initialMode: string = 'files';
+  @Prop @Watch('onInitialModeChanged') initialMode: string = 'files';
+  @Prop @Watch('onInitialFileRequestChanged') initialFileRequest: string = '';
   @State private activeTabIdx: number = 0; // 0: 文件管理, 1: 整理历史
   @State private historyFilterIdx: number = 0; // 0: 全部, 1: 成功, 2: 失败
   @State private storages: MpStorageConfig[] = [{ name: '本地存储', type: 'local' }];
   @State private activeStorage: string = 'local';
+  @State private storageOptionsReady: boolean = false;
   @State private currentPath: string = '/';
   @State private files: MpStorageFile[] = [];
   @State private fileSortId: string = 'name_asc';
@@ -176,18 +184,31 @@ export struct HarmonyLibraryPage {
   @State private mtSubmitting: boolean = false;
   @State private mtFeedback: string = '';
   @State private mtFeedbackErr: boolean = false;
+  @State private mtOptionsReady: boolean = false;
+  private pageActive: boolean = false;
+  private loadGeneration: number = 0;
+  private metadataGeneration: number = 0;
+  private transferGeneration: number = 0;
+  private appliedFileRequest: string = '';
+  private directoryItems: Map<string, MpStorageFile> = new Map<string, MpStorageFile>();
 
   onBack: () => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
 
+  /** 在播放入口固定实例，票据与 STRM 回退始终使用同一账号。 */
   private async playStorageFileItem(
     storage: string,
     filePath: string,
     fileName: string,
     sizeBytes: number
   ): Promise<void> {
+    const generation = this.loadGeneration;
     const cleanPath = filePath.trim();
-    const cleanStorage = (storage || 'local').trim();
+    let catalog = this.storages;
+    if (!this.storageOptionsReady) { catalog = await MoviePilotRepository.shared().fetchStorages(); }
+    if (!this.pageActive || generation !== this.loadGeneration) { return; }
+    if (catalog.length === 0) { this.notice = '无法加载存储选项，请稍后重试'; return; }
+    const cleanStorage = resolveStorage(catalog, (storage || 'local').trim());
     const displayName = fileName.trim() || cleanPath.substring(cleanPath.lastIndexOf('/') + 1) || '存储媒体';
     const kind = RustCoreBridge.detectPlayableMediaKind(displayName.includes('.') ? displayName : cleanPath);
     if (!cleanPath || !kind || this.playingStoragePath.length > 0) {
@@ -202,8 +223,10 @@ export struct HarmonyLibraryPage {
       const shouldTryTicket = cleanStorage === 'local' || !isStrm;
       if (shouldTryTicket) {
         const ticketId = await repo.createStorageStreamTicket(cleanStorage, cleanPath, displayName, kind === 'audio' ? 'audio' : 'video');
+        if (!this.pageActive || generation !== this.loadGeneration) { return; }
         if (ticketId.length > 0) {
           const stream = await repo.fetchVideoStreamInfo(ticketId, '');
+          if (!this.pageActive || generation !== this.loadGeneration) { return; }
           if (stream && stream.contentUrl.length > 0) {
             this.playingStoragePath = '';
             this.notice = '';
@@ -212,6 +235,8 @@ export struct HarmonyLibraryPage {
           }
         }
       }
+
+      if (!this.pageActive || generation !== this.loadGeneration) { return; }
 
       if (!isStrm) {
         this.playingStoragePath = '';
@@ -235,6 +260,7 @@ export struct HarmonyLibraryPage {
         ext,
         cacheDir
       );
+      if (!this.pageActive || generation !== this.loadGeneration) { return; }
       this.playingStoragePath = '';
       if (cachedPath.length > 0) {
         const strmSpec = resolveLocalStrmFile(cachedPath, true);
@@ -256,69 +282,174 @@ export struct HarmonyLibraryPage {
         this.notice = '读取 STRM 播放链接失败，请检查网络连接或存储配置';
       }
     } catch {
+      if (!this.pageActive || generation !== this.loadGeneration) { return; }
       this.playingStoragePath = '';
       this.notice = '启动存储媒体播放失败';
     }
   }
 
+  /** 初始化页面与深链参数，目录请求必须等待选项身份解析。 */
   aboutToAppear(): void {
+    this.pageActive = true;
     this.activeTabIdx = this.initialMode === 'history' ? 1 : 0;
+    this.applyInitialFileRequest();
     this.syncBackInterceptFlag();
     this.initAndLoad();
   }
 
+  /** 离开后使列表、元数据和整理弹窗的全部在途回执失效。 */
   aboutToDisappear(): void {
+    this.pageActive = false;
+    this.loadGeneration += 1;
+    this.metadataGeneration += 1;
+    this.transferGeneration += 1;
     AppStorage.setOrCreate('mp_file_can_navigate_up', false);
   }
 
+  /** 将本页返回上级目录能力同步给原生容器。 */
   private syncBackInterceptFlag(): void {
     const canUp = this.activeTabIdx === 0 && this.currentPath !== '/';
     AppStorage.setOrCreate('mp_file_can_navigate_up', canUp);
   }
 
+  /** 容器侧滑返回只在当前文件目录内生效。 */
   onExternalNavUpReq(): void {
     if (this.activeTabIdx === 0 && this.currentPath !== '/') {
       this.navigateUpDirectory();
     }
   }
 
+  /** 返回父目录时保留同账号已保存的远端目录定位项。 */
   private navigateUpDirectory(): void {
-    const parts = this.currentPath.split('/').filter((p: string) => p.length > 0);
-    parts.pop();
-    this.currentPath = parts.length > 0 ? '/' + parts.join('/') + '/' : '/';
+    const trimmed = this.currentPath.replace(/[\\/]+$/, '');
+    const slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    this.currentPath = slash >= 0 ? trimmed.substring(0, slash + 1) : '/';
     this.syncBackInterceptFlag();
     this.loadData();
   }
 
+  /** 深链重入时重设入口状态，明确未知账号不回落本地。 */
+  private applyInitialFileRequest(): void {
+    if (!this.initialFileRequest || this.initialFileRequest === this.appliedFileRequest) { return; }
+    try {
+      const item = JSON.parse(this.initialFileRequest) as Record<string, Object>;
+      this.activeStorage = typeof item['storage'] === 'string' ? String(item['storage']) : 'local';
+      this.currentPath = typeof item['path'] === 'string' ? String(item['path']) : '/';
+      this.appliedFileRequest = this.initialFileRequest;
+      this.files = [];
+      this.notice = '';
+      this.playingStoragePath = '';
+      this.storageOptionsReady = false;
+      this.directoryItems.clear();
+      this.loadGeneration += 1;
+    } catch {
+      this.notice = '文件入口参数无效';
+    }
+  }
+
+  /** 同一原生页接收后续深链时也更新账号和路径。 */
+  onInitialFileRequestChanged(): void {
+    if (!this.pageActive) { return; }
+    this.applyInitialFileRequest();
+    this.initAndLoad();
+  }
+
+  /** 文件和历史共用组件时也响应容器路由变化。 */
+  onInitialModeChanged(): void {
+    if (!this.pageActive) { return; }
+    this.activeTabIdx = this.initialMode === 'history' ? 1 : 0;
+    this.loadData();
+  }
+
+  /** 公开选项加载成功后固定旧类型首项，失败不发送含糊的文件请求。 */
   private async initAndLoad(): Promise<void> {
+    const generation = ++this.metadataGeneration;
+    this.loading = true;
     try {
       const sts = await MoviePilotRepository.shared().fetchStorages();
-      if (sts.length > 0) {
-        this.storages = sts;
-        if (!sts.some((s: MpStorageConfig) => s.type === this.activeStorage)) {
-          this.activeStorage = sts[0].type;
-        }
-      }
+      if (!this.pageActive || generation !== this.metadataGeneration) { return; }
+      if (sts.length === 0) { throw new Error('无法加载存储选项'); }
+      this.storages = sts;
+      this.activeStorage = resolveStorage(sts, this.activeStorage);
+      this.storageOptionsReady = true;
     } catch {
-      // keep default local
+      if (!this.pageActive || generation !== this.metadataGeneration) { return; }
+      this.notice = '无法加载存储选项，请刷新重试';
+      this.loading = false;
+      return;
     }
     await this.loadData();
   }
 
+  /** 只将当前页、账号、路径和代次的结果写回，避免迟到列表串入兄弟账号。 */
   private async loadData(): Promise<void> {
+    const generation = ++this.loadGeneration;
+    this.playingStoragePath = '';
+    const storage = this.activeStorage;
+    const path = this.currentPath;
+    const tab = this.activeTabIdx;
     this.loading = true;
     this.syncBackInterceptFlag();
     const repo = MoviePilotRepository.shared();
     try {
-      if (this.activeTabIdx === 0) {
-        this.files = await repo.fetchStorageFiles(this.activeStorage, this.currentPath);
+      if (tab === 0) {
+        if (!this.storageOptionsReady) {
+          this.loading = false;
+          await this.initAndLoad();
+          return;
+        }
+        this.files = [];
+        const key = JSON.stringify([storage, path.replace(/[\\/]+$/, '')]);
+        const files = await repo.fetchStorageFiles(storage, path, this.directoryItems.get(key));
+        if (!this.acceptsFileResponse(generation, storage, path, tab)) { return; }
+        this.files = files;
       } else {
-        this.history = await repo.fetchTransferHistory(1, 50);
+        const history = await repo.fetchTransferHistory(1, 50);
+        if (!this.acceptsFileResponse(generation, storage, path, tab)) { return; }
+        this.history = history;
       }
     } catch {
-      // ignore
+      if (this.acceptsFileResponse(generation, storage, path, tab)) { this.notice = '加载目录或整理历史失败'; }
+    } finally {
+      if (this.acceptsFileResponse(generation, storage, path, tab)) { this.loading = false; }
     }
-    this.loading = false;
+  }
+
+  /** 同路径重复刷新也使用代次区分，离页和切换标签后旧结果不得回写。 */
+  private acceptsFileResponse(generation: number, storage: string, path: string, tab: number): boolean {
+    return this.pageActive && generation === this.loadGeneration && storage === this.activeStorage
+      && path === this.currentPath && tab === this.activeTabIdx;
+  }
+
+  /** 选择相同根目录保持列表，真正切换时清除旧账号反馈后再加载。 */
+  private switchStorage(reference: string): void {
+    if (reference === this.activeStorage && this.currentPath === '/') { return; }
+    this.activeStorage = reference;
+    this.currentPath = '/';
+    this.files = [];
+    this.notice = '';
+    this.playingStoragePath = '';
+    this.syncBackInterceptFlag();
+    this.loadData();
+  }
+
+  /** 保存目录原始 FileItem，子目录与返回上级均按账号读取其 fileid。 */
+  private enterDirectory(file: MpStorageFile): void {
+    this.directoryItems.set(JSON.stringify([this.activeStorage, file.path.replace(/[\\/]+$/, '')]), file);
+    const separator = file.path.indexOf('\\') >= 0 && file.path.indexOf('/') < 0 ? '\\' : '/';
+    this.currentPath = file.path.endsWith('/') || file.path.endsWith('\\') ? file.path : file.path + separator;
+    this.syncBackInterceptFlag();
+    this.loadData();
+  }
+
+  /** 实例名用于文字，未知引用保留原样。 */
+  private storageTitle(reference: string): string {
+    return findStorage(this.storages, reference)?.name || reference;
+  }
+
+  /** 品牌始终由提供方类型决定，不能把账号 ID 当作图标类型。 */
+  private storageProvider(reference: string): string {
+    return findStorage(this.storages, reference)?.type || reference;
   }
 
   private filteredHistory(): MpTransferHistoryItem[] {
@@ -427,17 +558,11 @@ export struct HarmonyLibraryPage {
     }
   }
 
+  /** 完整传递原始文件项并固定两端 ID，提交前再次阻止跨账号链接。 */
   private buildManualPayload(preview: boolean, onlyMatch: boolean = false): string {
     const map: Record<string, Object> = {};
     if (this.mtFile) {
-      const fObj: Record<string, Object> = {};
-      fObj['storage'] = this.mtFile.storage || this.mtSrcStorage;
-      fObj['type'] = this.mtFile.type;
-      fObj['path'] = this.mtFile.path;
-      fObj['name'] = this.mtFile.name;
-      fObj['size'] = this.mtFile.sizeBytes;
-      if (this.mtFile.extension.length > 0) { fObj['extension'] = this.mtFile.extension; }
-      map['fileitem'] = fObj;
+      map['fileitem'] = storageFileRequestItem(this.mtFile, this.mtSrcStorage);
     }
     if (this.mtLogId !== null) { map['logid'] = this.mtLogId; }
     if (this.mtTargetStorage.length > 0) { map['target_storage'] = this.mtTargetStorage; }
@@ -449,7 +574,8 @@ export struct HarmonyLibraryPage {
     if (this.mtMediaType === '音乐' && this.mtMusicType === 'album') { map['music_track_match'] = this.mtMusicMatch; }
     const sn = Number(this.mtSeason);
     if (this.mtSeason.trim().length > 0 && Number.isFinite(sn)) { map['season'] = Math.round(sn); }
-    if (this.mtTransferType.length > 0) { map['transfer_type'] = this.mtTransferType; }
+    if (this.mtTransferType.length > 0 && (['link', 'softlink', 'reflink'].indexOf(this.mtTransferType) < 0
+      || storageAllowsLinks(this.storages, this.mtSrcStorage, this.mtTargetStorage))) { map['transfer_type'] = this.mtTransferType; }
     if (this.mtOverwriteMode.length > 0) { map['overwrite_mode'] = this.mtOverwriteMode; }
     if (this.mtEpFormat.trim().length > 0) { map['episode_format'] = this.mtEpFormat.trim(); }
     if (this.mtEpDetail.trim().length > 0) { map['episode_detail'] = this.mtEpDetail.trim(); }
@@ -464,9 +590,10 @@ export struct HarmonyLibraryPage {
     map['preview'] = preview;
     map['reorganize'] = this.mtSkipSuccess ? false : this.mtReorganize;
     map['skip_success'] = this.mtSkipSuccess;
-    return JSON.stringify(map);
+    return stringifyStorageRequest(map);
   }
 
+  /** 打开整理会话时固定两端身份，关闭、重开或用户修改后的匹配回执不得覆盖新状态。 */
   private async openManualTransfer(
     file: MpStorageFile | null,
     logId: number | null,
@@ -474,6 +601,11 @@ export struct HarmonyLibraryPage {
     srcTitle: string,
     srcPath: string
   ): Promise<void> {
+    const generation = ++this.transferGeneration;
+    this.mtOptionsReady = false;
+    this.mtPreviewing = false;
+    this.mtSubmitting = false;
+    this.mtDirectories = [];
     this.mtFile = file;
     this.mtLogId = logId;
     this.mtSrcStorage = srcStorage || 'local';
@@ -516,27 +648,113 @@ export struct HarmonyLibraryPage {
 
     const repo = MoviePilotRepository.shared();
     try {
-      this.mtDirectories = await repo.fetchDirectories();
+      const catalog = this.storageOptionsReady ? this.storages : await repo.fetchStorages();
+      if (!this.ownsTransfer(generation)) { return; }
+      if (catalog.length === 0) { throw new Error('无法加载存储选项'); }
+      this.storages = catalog;
+      this.mtSrcStorage = resolveStorage(catalog, file?.storage || srcStorage || 'local');
+      this.setTransferTarget(this.mtTargetStorage);
+      const directories = await repo.fetchDirectories();
+      if (!this.ownsTransfer(generation)) { return; }
+      this.mtDirectories = directories;
+      const target = this.mtTargetStorage;
+      const path = this.mtTargetPath;
+      const mode = this.mtTransferType;
+      const overwrite = this.mtOverwriteMode;
       const matchPayload = this.buildManualPayload(false, true);
+      this.mtOptionsReady = true;
       const res = await Promise.all([
         repo.matchManualTransferTargetPath(matchPayload),
         repo.matchManualTransferHistory(matchPayload)
       ]);
-      if (res[0]) {
-        if (res[0].targetStorage.length > 0) { this.mtTargetStorage = res[0].targetStorage; }
+      if (!this.ownsTransfer(generation)) { return; }
+      if (res[0] && matchPayload === this.buildManualPayload(false, true)
+        && this.mtTargetStorage === target && this.mtTargetPath === path) {
+        if (res[0].targetStorage.length > 0) { this.setTransferTarget(res[0].targetStorage); }
         if (res[0].targetPath.length > 0) {
           this.mtMatchedPathHint = res[0].targetPath;
           this.mtTargetPath = res[0].targetPath;
         }
-        if (res[0].transferType.length > 0) { this.mtTransferType = res[0].transferType; }
-        if (res[0].overwriteMode.length > 0) { this.mtOverwriteMode = res[0].overwriteMode; }
+        if (res[0].transferType.length > 0 && this.mtTransferType === mode
+          && (['link', 'softlink', 'reflink'].indexOf(res[0].transferType) < 0
+          || storageAllowsLinks(this.storages, this.mtSrcStorage, this.mtTargetStorage))) {
+          this.mtTransferType = res[0].transferType;
+        }
+        if (res[0].overwriteMode.length > 0 && this.mtOverwriteMode === overwrite) {
+          this.mtOverwriteMode = res[0].overwriteMode;
+        }
       }
       if (res[1]) {
         this.mtMatchedHistoryCount = res[1].historyCount;
         if (res[1].reorganize) { this.mtReorganize = true; }
       }
     } catch {
-      // keep manual defaults
+      if (this.ownsTransfer(generation) && !this.mtOptionsReady) {
+        this.mtFeedback = '无法加载整理选项，请关闭后重试';
+        this.mtFeedbackErr = true;
+      }
+    }
+  }
+
+  /** 弹窗的异步回执仅归属于仍然打开的同一会话。 */
+  private ownsTransfer(generation: number): boolean {
+    return this.pageActive && this.showTransferSheet && generation === this.transferGeneration;
+  }
+
+  /** 关闭会话后使匹配、预览和提交的迟到反馈失效。 */
+  private closeManualTransfer(): void {
+    this.showTransferSheet = false;
+    this.mtOptionsReady = false;
+    this.transferGeneration += 1;
+  }
+
+  /** 改变目标账号时立即清除跨账号不可用的链接方式。 */
+  private setTransferTarget(reference: string): void {
+    this.mtTargetStorage = resolveStorage(this.storages, reference);
+    if (!storageAllowsLinks(this.storages, this.mtSrcStorage, this.mtTargetStorage)
+      && ['link', 'softlink', 'reflink'].indexOf(this.mtTransferType) >= 0) { this.mtTransferType = ''; }
+  }
+
+  /** 仅展示当前两端实例可用的整理方式。 */
+  private availableTransferModes(): string[][] {
+    return TRANSFER_MODES.filter((mode: string[]) => ['link', 'softlink', 'reflink'].indexOf(mode[0]) < 0
+      || storageAllowsLinks(this.storages, this.mtSrcStorage, this.mtTargetStorage));
+  }
+
+  /** 整理目录候选按目标实例隔离，相同路径不会混选其他账号。 */
+  private availableTransferDirectories(): MpDirectoryConfig[] {
+    return this.mtDirectories.filter((directory: MpDirectoryConfig) => directory.libraryPath.length > 0
+      && resolveStorage(this.storages, directory.libraryStorage || directory.storage || 'local') === this.mtTargetStorage);
+  }
+
+  /** 请求体在点击时生成，结果只回写当前会话，避免旧预览覆盖重开的弹窗。 */
+  private async runManualTransfer(preview: boolean): Promise<void> {
+    if (!this.mtOptionsReady || this.mtPreviewing || this.mtSubmitting || !this.ownsTransfer(this.transferGeneration)) { return; }
+    const generation = this.transferGeneration;
+    const payload = this.buildManualPayload(preview);
+    const background = preview ? false : this.mtBackground;
+    this.mtPreviewing = preview;
+    this.mtSubmitting = !preview;
+    this.mtFeedback = '';
+    try {
+      const response = await MoviePilotRepository.shared().executeManualTransfer(payload, background);
+      if (!this.ownsTransfer(generation) || payload !== this.buildManualPayload(preview)) { return; }
+      if (preview) {
+        this.mtPreviewItems = response.previewItems;
+        this.mtFeedback = response.previewItems.length > 0 ? `已生成 ${response.previewItems.length} 条目标路径预览` : response.message;
+        this.mtFeedbackErr = !response.success;
+      } else if (response.success) {
+        this.closeManualTransfer();
+        this.notice = response.message || '手动整理任务已提交';
+        if (this.activeTabIdx === 1) { await this.loadData(); }
+      } else {
+        this.mtFeedback = response.message;
+        this.mtFeedbackErr = true;
+      }
+    } catch {
+      if (this.ownsTransfer(generation)) { this.mtFeedback = '整理请求失败，请重试'; this.mtFeedbackErr = true; }
+    } finally {
+      if (this.ownsTransfer(generation)) { this.mtPreviewing = false; this.mtSubmitting = false; }
     }
   }
 
@@ -622,7 +840,7 @@ export struct HarmonyLibraryPage {
       HarmonySheetHeader({
         title: '手动识别整理',
         cancelText: '关闭',
-        onCancel: () => { this.showTransferSheet = false; }
+        onCancel: () => { this.closeManualTransfer(); }
       })
 
       Scroll() {
@@ -634,11 +852,11 @@ export struct HarmonyLibraryPage {
               Row({ space: 6 }) {
                 HarmonyEntityLogo({
                   kind: 'storage',
-                  value: this.mtSrcStorage,
+                  value: this.storageProvider(this.mtSrcStorage),
                   logoSize: 15,
                   cornerRadius: 4
                 })
-                Text(`${this.mtSrcStorage} · ${this.mtSrcPath}`).fontSize(11.5)
+                Text(`${this.storageTitle(this.mtSrcStorage)} · ${this.mtSrcPath}`).fontSize(11.5)
                   .fontColor(mpSecondaryText(this.isDark)).maxLines(2).layoutWeight(1)
               }.width('100%')
               if (this.mtMatchedHistoryCount > 0) {
@@ -655,28 +873,28 @@ export struct HarmonyLibraryPage {
                 kind: 'storage',
                 value: st.type,
                 title: st.name || st.type,
-                selected: this.mtTargetStorage === st.type,
-                onTap: () => { this.mtTargetStorage = st.type; }
+                selected: this.mtTargetStorage === storageReference(st),
+                onTap: () => { this.setTransferTarget(storageReference(st)); }
               })
-            }, (st: MpStorageConfig) => `mt_st_${st.type}`)
+            }, (st: MpStorageConfig) => `mt_st_${storageReference(st)}`)
           }.width('100%')
 
           if (this.mtDirectories.length > 0) {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-              ForEach(this.mtDirectories, (d: MpDirectoryConfig) => {
+              ForEach(this.availableTransferDirectories(), (d: MpDirectoryConfig) => {
                 if (d.libraryPath.length > 0) {
                   HarmonyEntityLogoPill({
                     kind: 'storage',
-                    value: d.libraryStorage || d.storage || 'local',
-                    title: d.name,
+                    value: this.storageProvider(d.libraryStorage || d.storage || 'local'),
+                    title: `${d.name} · ${this.storageTitle(d.libraryStorage || d.storage || 'local')}`,
                     selected: this.mtTargetPath === d.libraryPath,
                     onTap: () => {
-                      this.mtTargetStorage = d.libraryStorage || this.mtTargetStorage;
+                      this.setTransferTarget(d.libraryStorage || d.storage || 'local');
                       this.mtTargetPath = d.libraryPath;
                     }
                   })
                 }
-              }, (d: MpDirectoryConfig) => `mt_dir_${d.name}`)
+              }, (d: MpDirectoryConfig) => JSON.stringify([d.libraryStorage || d.storage || 'local', d.libraryPath, d.name]))
             }.width('100%')
           }
 
@@ -690,7 +908,7 @@ export struct HarmonyLibraryPage {
           // 2. 整理方式 & 覆盖模式
           Text('整理方式').fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-            ForEach(TRANSFER_MODES, (m: string[]) => {
+            ForEach(this.availableTransferModes(), (m: string[]) => {
               NativeAdaptivePill({
                 title: m[1],
                 selected: this.mtTransferType === m[0],
@@ -984,36 +1202,15 @@ export struct HarmonyLibraryPage {
           .layoutWeight(1).height(46).borderRadius(23)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
           .fontColor(mpPrimaryText(this.isDark)).fontWeight(FontWeight.Medium)
-          .enabled(!this.mtPreviewing && !this.mtSubmitting)
-          .onClick(async () => {
-            this.mtPreviewing = true;
-            this.mtFeedback = '';
-            const res = await MoviePilotRepository.shared().executeManualTransfer(this.buildManualPayload(true), false);
-            this.mtPreviewing = false;
-            this.mtPreviewItems = res.previewItems;
-            this.mtFeedback = res.previewItems.length > 0 ? `已生成 ${res.previewItems.length} 条目标路径预览` : res.message;
-            this.mtFeedbackErr = !res.success;
-          })
+          .enabled(this.mtOptionsReady && !this.mtPreviewing && !this.mtSubmitting)
+          .onClick(() => this.runManualTransfer(true))
 
         Button(this.mtSubmitting ? '提交中…' : '立即整理')
           .layoutWeight(1).height(46).borderRadius(23)
           .backgroundColor(this.accentHex)
           .fontColor(Color.White).fontWeight(FontWeight.Bold)
-          .enabled(!this.mtPreviewing && !this.mtSubmitting)
-          .onClick(async () => {
-            this.mtSubmitting = true;
-            this.mtFeedback = '';
-            const res = await MoviePilotRepository.shared().executeManualTransfer(this.buildManualPayload(false), this.mtBackground);
-            this.mtSubmitting = false;
-            if (res.success) {
-              this.showTransferSheet = false;
-              this.notice = res.message || '手动整理任务已提交';
-              if (this.activeTabIdx === 1) { await this.loadData(); }
-            } else {
-              this.mtFeedback = res.message;
-              this.mtFeedbackErr = true;
-            }
-          })
+          .enabled(this.mtOptionsReady && !this.mtPreviewing && !this.mtSubmitting)
+          .onClick(() => this.runManualTransfer(false))
       }.width('100%')
     }.padding(20).width('100%').height('100%')
   }
@@ -1059,15 +1256,10 @@ export struct HarmonyLibraryPage {
                 kind: 'storage',
                 value: st.type,
                 title: st.name,
-                selected: this.activeStorage === st.type,
-                onTap: () => {
-                  this.activeStorage = st.type;
-                  this.currentPath = '/';
-                  this.syncBackInterceptFlag();
-                  this.loadData();
-                }
+                selected: this.activeStorage === storageReference(st),
+                onTap: () => this.switchStorage(storageReference(st))
               })
-            }, (st: MpStorageConfig) => `lib_st_${st.type}`)
+            }, (st: MpStorageConfig) => `lib_st_${storageReference(st)}`)
           }.padding({ left: 16, right: 16 })
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
 
@@ -1187,9 +1379,7 @@ export struct HarmonyLibraryPage {
                 .width('100%')
                 .onClick(() => {
                   if (f.type === 'dir') {
-                    this.currentPath = f.path.endsWith('/') ? f.path : f.path + '/';
-                    this.syncBackInterceptFlag();
-                    this.loadData();
+                    this.enterDirectory(f);
                   } else if (RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
                     this.playStorageFileItem(
                       f.storage || this.activeStorage,
@@ -1202,7 +1392,7 @@ export struct HarmonyLibraryPage {
                   }
                 })
               }
-            }, (f: MpStorageFile) => `${f.storage}_${f.path}`)
+            }, (f: MpStorageFile) => JSON.stringify([f.storage, f.path, f.fileId || '', f.name]))
           } else {
             ForEach(this.filteredHistory(), (h: MpTransferHistoryItem) => {
               GridItem() {
@@ -1242,15 +1432,15 @@ export struct HarmonyLibraryPage {
                       Text(`${h.mode} · ${h.date}`).fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
 
                       Row({ space: 5 }) {
-                        HarmonyEntityLogo({ kind: 'storage', value: h.srcStorage, logoSize: 13, cornerRadius: 3 })
-                        Text(`${h.srcStorage}：${h.src}`)
+                        HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(h.srcStorage), logoSize: 13, cornerRadius: 3 })
+                        Text(`${this.storageTitle(h.srcStorage)}：${h.src}`)
                           .fontSize(11).fontColor(mpSecondaryText(this.isDark))
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                       }.width('100%')
 
                       Row({ space: 5 }) {
-                        HarmonyEntityLogo({ kind: 'storage', value: h.destStorage, logoSize: 13, cornerRadius: 3 })
-                        Text(`${h.destStorage}：${h.dest}`)
+                        HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(h.destStorage), logoSize: 13, cornerRadius: 3 })
+                        Text(`${this.storageTitle(h.destStorage)}：${h.dest}`)
                           .fontSize(11).fontColor(this.accentHex)
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                       }.width('100%')
