@@ -204,6 +204,9 @@ struct NativeSubscribeEditorSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
+              if subscribeID != nil {
+                deleteSubscribeSection
+              }
             } else {
               if subscribeID != nil {
                 filesEntrySection
@@ -216,6 +219,9 @@ struct NativeSubscribeEditorSheet: View {
               }
               scopeAndDeliverySection
               advancedRulesSection
+              if subscribeID != nil {
+                deleteSubscribeSection
+              }
             }
           }
           .frame(maxWidth: 680)
@@ -239,34 +245,14 @@ struct NativeSubscribeEditorSheet: View {
           .accessibilityIdentifier("native-subscribe-editor-cancel")
         }
         ToolbarItem(placement: .topBarTrailing) {
-          HStack(spacing: 14) {
-            if subscribeID != nil {
-              Button {
-                showsDeleteConfirm = true
-              } label: {
-                Image(systemName: "trash")
-                  .font(.system(size: 13, weight: .semibold))
-                  .foregroundStyle(NativeTheme.danger)
-                  .frame(width: 38, height: 30)
-                  .background(NativeTheme.danger.opacity(0.13), in: Capsule())
-                  .overlay(
-                    Capsule().strokeBorder(NativeTheme.danger.opacity(0.26), lineWidth: 0.5)
-                  )
-              }
-              .buttonStyle(.plain)
-              .disabled(isDeleting)
-              .accessibilityLabel("删除此订阅")
-              .accessibilityIdentifier("native-subscribe-editor-delete")
-            }
-            Button {
-              Task { await save() }
-            } label: {
-              Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
-            }
-            .tint(.primary)
-            .disabled(isSaving || loaded == nil || !hasChanges || !isSearchIntervalValid)
-            .accessibilityIdentifier("native-subscribe-editor-save")
+          Button {
+            Task { await save() }
+          } label: {
+            Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
           }
+          .tint(.primary)
+          .disabled(isSaving || loaded == nil || !hasChanges || !isSearchIntervalValid)
+          .accessibilityIdentifier("native-subscribe-editor-save")
         }
       }
       .alert("取消订阅", isPresented: $showsDeleteConfirm) {
@@ -339,6 +325,35 @@ struct NativeSubscribeEditorSheet: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("native-subscribe-editor-open-files")
+    }
+  }
+
+  /// 表单底部独立危险操作卡片，避免与顶栏保存按钮挤在同一胶囊区域导致误触。
+  private var deleteSubscribeSection: some View {
+    CinematicPanel(padding: 0) {
+      Button(role: .destructive) {
+        showsDeleteConfirm = true
+      } label: {
+        HStack(spacing: 8) {
+          if isDeleting {
+            ProgressView()
+              .controlSize(.small)
+              .tint(NativeTheme.danger)
+          } else {
+            Image(systemName: "trash")
+              .font(.subheadline.weight(.semibold))
+          }
+          Text(isDeleting ? "正在取消订阅…" : "取消订阅")
+            .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(NativeTheme.danger)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(isDeleting)
+      .accessibilityLabel("删除此订阅")
+      .accessibilityIdentifier("native-subscribe-editor-delete")
     }
   }
 

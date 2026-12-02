@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -858,7 +859,7 @@ fun SubscribeEditorSheet(
         Column(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
         ) {
-            // 固定顶栏：取消 / 标题 / 删除胶囊 / 保存，不随表单滚动。
+            // 固定顶栏：取消 / 标题 / 保存，不随表单滚动；取消订阅独立收纳至表单底部避免误触。
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -875,62 +876,41 @@ fun SubscribeEditorSheet(
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     textAlign = TextAlign.Center,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onDelete != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 40.dp, height = 34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(colors.danger.copy(alpha = 0.13f))
-                                .border(1.dp, colors.danger.copy(alpha = 0.26f), RoundedCornerShape(17.dp))
-                                .clickable { onDelete?.invoke() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = "删除此订阅",
-                                tint = colors.danger,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(16.dp))
-                    }
-                    NativeAdaptivePill(
-                        title = if (isSaving) "保存中…" else if (item.id > 0) "保存" else "确认添加",
-                        selected = true,
-                        onClick = {
-                            if (!isSaving) onSave(
-                                item.copy(
-                                    season = seasonText.trim().toIntOrNull(),
-                                    totalEpisode = totalEpText.trim().toIntOrNull() ?: 0,
-                                    startEpisode = startEpText.trim().toIntOrNull() ?: 0,
-                                    episodeGroup = episodeGroup.trim(),
-                                    quality = quality,
-                                    resolution = resolution,
-                                    effect = effect,
-                                    audioQuality = audioQuality,
-                                    audioFormat = audioFormat,
-                                    minBitrate = minBitrate,
-                                    minBitDepth = minBitDepth,
-                                    minSampleRate = minSampleRate,
-                                    bestVersion = bestVersion,
-                                    bestVersionFull = bestVersion && bestVersionFull,
-                                    downloader = if (downloader == "默认") "" else downloader,
-                                    savePath = savePath.trim(),
-                                    sites = selectedSiteIds.toList().sorted(),
-                                    filterGroups = selectedFilterGroups.toList(),
-                                    searchImdbId = searchImdbId,
-                                    searchInterval = intervalHours.takeIf { it > 0 },
-                                    keyword = keyword,
-                                    include = includeWord,
-                                    exclude = excludeWord,
-                                    mediaCategory = mediaCategory,
-                                    customWords = customWords,
-                                ),
-                            )
-                        },
-                    )
-                }
+                NativeAdaptivePill(
+                    title = if (isSaving) "保存中…" else if (item.id > 0) "保存" else "确认添加",
+                    selected = true,
+                    onClick = {
+                        if (!isSaving) onSave(
+                            item.copy(
+                                season = seasonText.trim().toIntOrNull(),
+                                totalEpisode = totalEpText.trim().toIntOrNull() ?: 0,
+                                startEpisode = startEpText.trim().toIntOrNull() ?: 0,
+                                episodeGroup = episodeGroup.trim(),
+                                quality = quality,
+                                resolution = resolution,
+                                effect = effect,
+                                audioQuality = audioQuality,
+                                audioFormat = audioFormat,
+                                minBitrate = minBitrate,
+                                minBitDepth = minBitDepth,
+                                minSampleRate = minSampleRate,
+                                bestVersion = bestVersion,
+                                bestVersionFull = bestVersion && bestVersionFull,
+                                downloader = if (downloader == "默认") "" else downloader,
+                                savePath = savePath.trim(),
+                                sites = selectedSiteIds.toList().sorted(),
+                                filterGroups = selectedFilterGroups.toList(),
+                                searchImdbId = searchImdbId,
+                                searchInterval = intervalHours.takeIf { it > 0 },
+                                keyword = keyword,
+                                include = includeWord,
+                                exclude = excludeWord,
+                                mediaCategory = mediaCategory,
+                                customWords = customWords,
+                            ),
+                        )
+                    },
+                )
             }
             Column(
                 modifier = Modifier
@@ -1226,6 +1206,22 @@ fun SubscribeEditorSheet(
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         EditorInlineInputRow("自定义识别词", customWords, "支持多条或 @global") { customWords = it }
                     }
+                }
+            }
+
+            if (onDelete != null) {
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger.copy(alpha = 0.16f),
+                        contentColor = colors.danger,
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("取消订阅", fontWeight = FontWeight.SemiBold)
                 }
             }
 

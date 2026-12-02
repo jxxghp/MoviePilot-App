@@ -672,10 +672,8 @@ export struct HarmonySheetHeader {
   @Prop cancelText: string = '取消';
   @Prop actionText: string = '';
   @Prop actionEnabled: boolean = true;
-  @Prop showDelete: boolean = false;
   onCancel: () => void = () => {};
   onAction: () => void = () => {};
-  onDelete: () => void = () => {};
 
   build() {
     Row() {
@@ -694,21 +692,6 @@ export struct HarmonySheetHeader {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-      if (this.showDelete) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(15)
-            .fontColor(['#E84855'])
-        }
-        .width(40)
-        .height(34)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(17)
-        .backgroundColor(this.isDark ? '#2A1F24' : '#FDECEC')
-        .border({ width: 1, color: this.isDark ? '#5A3038' : '#F3C7C7' })
-        .margin({ right: 16 })
-        .onClick(() => this.onDelete())
-      }
       if (this.actionText.length > 0) {
         Button(this.actionText)
           .height(34)

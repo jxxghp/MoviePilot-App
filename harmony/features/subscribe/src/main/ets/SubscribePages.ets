@@ -835,17 +835,6 @@ export struct HarmonySubscriptionsPage {
         cancelText: '取消',
         actionText: this.savingEditor ? '保存中' : '保存',
         actionEnabled: !this.savingEditor,
-        showDelete: this.editingSub != null,
-        onDelete: () => {
-          const target = this.editingSub;
-          this.showEditor = false;
-          if (target) {
-            setTimeout(() => {
-              this.confirmDeleteSub = target;
-              this.showDeleteConfirm = true;
-            }, 140);
-          }
-        },
         onCancel: () => { this.showEditor = false; },
         onAction: () => { this.saveEditorChanges(); }
       })
@@ -1198,6 +1187,35 @@ export struct HarmonySubscriptionsPage {
                   .onChange((v: string) => { this.edCustomWords = v; })
               }
             }
+          }
+
+          if (this.editingSub != null) {
+            // 底部独立危险操作按钮，避免与顶栏保存按钮挤在一起造成误触。
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.trash'))
+                .fontSize(15)
+                .fontColor(['#E84855'])
+              Text('取消订阅')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#E84855')
+            }
+            .width('100%')
+            .height(48)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(18)
+            .backgroundColor(this.isDark ? '#2A1F24' : '#FDECEC')
+            .border({ width: 1, color: this.isDark ? '#5A3038' : '#F3C7C7' })
+            .onClick(() => {
+              const target = this.editingSub;
+              this.showEditor = false;
+              if (target) {
+                setTimeout(() => {
+                  this.confirmDeleteSub = target;
+                  this.showDeleteConfirm = true;
+                }, 140);
+              }
+            })
           }
         }
         .padding({ bottom: 32 })
