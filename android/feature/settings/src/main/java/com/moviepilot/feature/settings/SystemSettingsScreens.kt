@@ -98,6 +98,7 @@ import com.moviepilot.rustbridge.ServiceConfigDto
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.StorageConfigDto
+import com.moviepilot.rustbridge.StorageIdentity
 import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
 import com.moviepilot.rustbridge.UserIdentity
 import org.json.JSONObject
@@ -1301,7 +1302,8 @@ fun MediaServersSettingsScreen(
     }
 }
 
-private fun formatStorageLabel(type: String): String = when (type.trim().lowercase()) {
+/** 优先展示自定义实例名称；未配置的旧类型继续显示提供方名称。 */
+private fun formatStorageLabel(type: String, storages: List<StorageConfigDto> = emptyList()): String = StorageIdentity.find(storages, type)?.name ?: when (type.trim().lowercase()) {
     "local" -> "本地存储"
     "smb" -> "SMB"
     "u115", "115" -> "115网盘"
@@ -1331,12 +1333,15 @@ fun DirectoriesStorageSettingsScreen(
     var isCreateMode by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<DirectoryConfigDto?>(null) }
 
+    /** 并行刷新目录与脱敏存储选项，保持服务端原始配置顺序。 */
     suspend fun reload() {
         coroutineScope {
             val dirsDef = async { repository.fetchDirectories() }
             val storagesDef = async { repository.fetchStorages() }
-            dirs = dirsDef.await()
-            storages = storagesDef.await()
+            val loadedDirs = dirsDef.await()
+            val loadedStorages = storagesDef.await()
+            storages = loadedStorages
+            dirs = loadedDirs
         }
         isLoading = false
     }
@@ -1350,13 +1355,17 @@ fun DirectoriesStorageSettingsScreen(
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "添加目录",
-                onClick = {
+                onClick = addDirectory@{
+                    if (isLoading || storages.isEmpty()) {
+                        scope.launch { snackbar?.showSnackbar("存储选项尚未加载，请稍后重试") }
+                        return@addDirectory
+                    }
                     isCreateMode = true
                     editingDir = DirectoryConfigDto(
                         name = "",
                         priority = dirs.size + 1,
-                        storage = storages.firstOrNull()?.type ?: "local",
-                        libraryStorage = storages.firstOrNull()?.type ?: "local",
+                        storage = storages.firstOrNull()?.reference ?: "local",
+                        libraryStorage = storages.firstOrNull()?.reference ?: "local",
                         transferType = "link",
                         monitorType = "downloader",
                     )
@@ -1403,7 +1412,7 @@ fun DirectoriesStorageSettingsScreen(
                         }
                         CinematicPanel(
                             padding = 16.dp,
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.clickable(enabled = !isLoading && storages.isNotEmpty()) {
                                 isCreateMode = false
                                 editingDir = d
                             },
@@ -1419,9 +1428,9 @@ fun DirectoriesStorageSettingsScreen(
                                 }
                                 if (d.downloadPath.isNotBlank()) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        NativeEntityLogo(kind = "storage", value = d.storage, size = 22.dp, cornerRadius = 6.dp)
+                                        NativeEntityLogo(kind = "storage", value = StorageIdentity.find(storages, d.storage)?.type ?: d.storage, size = 22.dp, cornerRadius = 6.dp)
                                         Text(
-                                            text = "${formatStorageLabel(d.storage)} · ${d.downloadPath}",
+                                            text = "${formatStorageLabel(d.storage, storages)} · ${d.downloadPath}",
                                             color = colors.textPrimary,
                                             fontSize = 13.sp,
                                             fontFamily = FontFamily.Monospace,
@@ -1432,9 +1441,9 @@ fun DirectoriesStorageSettingsScreen(
                                 }
                                 if (d.libraryPath.isNotBlank()) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        NativeEntityLogo(kind = "storage", value = d.libraryStorage, size = 22.dp, cornerRadius = 6.dp)
+                                        NativeEntityLogo(kind = "storage", value = StorageIdentity.find(storages, d.libraryStorage)?.type ?: d.libraryStorage, size = 22.dp, cornerRadius = 6.dp)
                                         Text(
-                                            text = "${formatStorageLabel(d.libraryStorage)} · ${d.libraryPath}",
+                                            text = "${formatStorageLabel(d.libraryStorage, storages)} · ${d.libraryPath}",
                                             color = colors.textPrimary,
                                             fontSize = 13.sp,
                                             fontFamily = FontFamily.Monospace,
@@ -1512,9 +1521,9 @@ fun DirectoriesStorageSettingsScreen(
     editingDir?.let { current ->
         var name by remember(current, isCreateMode) { mutableStateOf(current.name) }
         var priorityText by remember(current, isCreateMode) { mutableStateOf(current.priority.toString()) }
-        var storage by remember(current, isCreateMode) { mutableStateOf(current.storage) }
+        var storage by remember(current, isCreateMode) { mutableStateOf(StorageIdentity.resolve(storages, current.storage)) }
         var downloadPath by remember(current, isCreateMode) { mutableStateOf(current.downloadPath) }
-        var libraryStorage by remember(current, isCreateMode) { mutableStateOf(current.libraryStorage) }
+        var libraryStorage by remember(current, isCreateMode) { mutableStateOf(StorageIdentity.resolve(storages, current.libraryStorage)) }
         var libraryPath by remember(current, isCreateMode) { mutableStateOf(current.libraryPath) }
         var transferType by remember(current, isCreateMode) { mutableStateOf(current.transferType) }
         var monitorType by remember(current, isCreateMode) { mutableStateOf(current.monitorType) }
@@ -1522,8 +1531,11 @@ fun DirectoriesStorageSettingsScreen(
         var scraping by remember(current, isCreateMode) { mutableStateOf(current.scraping) }
         var notify by remember(current, isCreateMode) { mutableStateOf(current.notify) }
         var saving by remember { mutableStateOf(false) }
-        val storageOpts = remember(storages) {
-            (listOf("local", "smb", "u115", "alipan", "rclone") + storages.map { it.type }).distinct()
+        val storageOpts = remember(storages, storage, libraryStorage) {
+            (storages.map { it.reference } + listOf("local", "smb", "u115", "alipan", "rclone").filter { type -> StorageIdentity.find(storages, type) == null } + listOf(storage, libraryStorage)).distinct()
+        }
+        LaunchedEffect(storage, libraryStorage) {
+            if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, storage, libraryStorage)) transferType = "copy"
         }
         val fieldColors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = colors.textPrimary,
@@ -1549,10 +1561,10 @@ fun DirectoriesStorageSettingsScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storageOpts.forEach { st ->
                         NativeAdaptivePill(
-                            title = formatStorageLabel(st),
-                            selected = storage.equals(st, ignoreCase = true),
+                            title = formatStorageLabel(st, storages),
+                            selected = storage == st,
                             leadingContent = {
-                                NativeEntityLogo(kind = "storage", value = st, size = 18.dp, cornerRadius = 5.dp)
+                                NativeEntityLogo(kind = "storage", value = StorageIdentity.find(storages, st)?.type ?: st, size = 18.dp, cornerRadius = 5.dp)
                             },
                             onClick = { storage = st },
                         )
@@ -1563,10 +1575,10 @@ fun DirectoriesStorageSettingsScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storageOpts.forEach { st ->
                         NativeAdaptivePill(
-                            title = formatStorageLabel(st),
-                            selected = libraryStorage.equals(st, ignoreCase = true),
+                            title = formatStorageLabel(st, storages),
+                            selected = libraryStorage == st,
                             leadingContent = {
-                                NativeEntityLogo(kind = "storage", value = st, size = 18.dp, cornerRadius = 5.dp)
+                                NativeEntityLogo(kind = "storage", value = StorageIdentity.find(storages, st)?.type ?: st, size = 18.dp, cornerRadius = 5.dp)
                             },
                             onClick = { libraryStorage = st },
                         )
@@ -1575,7 +1587,7 @@ fun DirectoriesStorageSettingsScreen(
                 OutlinedTextField(value = libraryPath, onValueChange = { libraryPath = it }, label = { Text("媒体库目录路径") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("link" to "硬链接", "softlink" to "软链接", "move" to "移动", "copy" to "复制").forEach { (k, lbl) ->
+                    listOf("link" to "硬链接", "softlink" to "软链接", "move" to "移动", "copy" to "复制").filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, storage, libraryStorage) }.forEach { (k, lbl) ->
                         NativeAdaptivePill(lbl, selected = transferType == k, onClick = { transferType = k })
                     }
                 }
@@ -1623,7 +1635,7 @@ fun DirectoriesStorageSettingsScreen(
                                         downloadPath = downloadPath,
                                         libraryStorage = libraryStorage,
                                         libraryPath = libraryPath,
-                                        transferType = transferType,
+                                        transferType = if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, storage, libraryStorage)) "copy" else transferType,
                                         monitorType = monitorType,
                                         renaming = renaming,
                                         scraping = scraping,

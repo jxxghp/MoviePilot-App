@@ -5,6 +5,9 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** 用户登录身份与权限快照。 */
 @Serializable
@@ -185,7 +188,29 @@ data class StorageFileDto(
     val extension: String? = null,
     val size: Long = 0L,
     val modifyTime: String = "",
-)
+    @SerialName("fileid") val fileId: String? = null,
+    @SerialName("parent_fileid") val parentFileId: String? = null,
+    val basename: String? = null,
+    val rawJson: String = "",
+) {
+    /** 保留提供方完整定位字段与扩展数据，仅将请求所属存储固定为已解析的实例。 */
+    fun requestPayload(storageReference: String = storage): JsonObject {
+        val original = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
+        if (original != null) return JsonObject(original + ("storage" to JsonPrimitive(storageReference)))
+        val fields = linkedMapOf<String, JsonElement>(
+            "storage" to JsonPrimitive(storageReference),
+            "type" to JsonPrimitive(type),
+            "path" to JsonPrimitive(path),
+            "name" to JsonPrimitive(name),
+            "size" to JsonPrimitive(size),
+        )
+        extension?.let { fields["extension"] = JsonPrimitive(it) }
+        fileId?.let { fields["fileid"] = JsonPrimitive(it) }
+        parentFileId?.let { fields["parent_fileid"] = JsonPrimitive(it) }
+        basename?.let { fields["basename"] = JsonPrimitive(it) }
+        return JsonObject(fields)
+    }
+}
 
 /** 仪表盘核心统计。 */
 @Serializable
@@ -272,6 +297,7 @@ data class ServiceConfigDto(
     val rawJson: String = "",
 )
 
+/** 整理目录配置；原始 JSON 用于保存时保留未编辑的扩展字段。 */
 @Serializable
 data class DirectoryConfigDto(
     val name: String = "",
@@ -288,11 +314,68 @@ data class DirectoryConfigDto(
     val rawJson: String = "",
 )
 
+/** 脱敏存储选项；旧响应缺少 id 时继续以提供方类型作为引用。 */
 @Serializable
 data class StorageConfigDto(
     val name: String = "",
     val type: String = "local",
-)
+    val id: String? = null,
+) {
+    /** 实例身份不做大小写折叠，显示名称与提供方品牌不参与定位。 */
+    val reference: String get() = id?.takeIf { it.isNotBlank() } ?: type
+}
+
+/** 原生消费者共享的实例引用规则：精确 ID 优先，旧类型只匹配配置中的首项。 */
+object StorageIdentity {
+    /** 查找展示元数据；未知明确引用不回落到本地或其他账号。 */
+    fun find(storages: List<StorageConfigDto>, reference: String): StorageConfigDto? =
+        storages.firstOrNull { it.reference == reference }
+            ?: storages.firstOrNull { it.type == reference }
+
+    /** 在一次操作入口固定旧类型的首实例，未知引用原样保留。 */
+    fun resolve(storages: List<StorageConfigDto>, reference: String): String =
+        find(storages, reference)?.reference ?: reference
+
+    /** 硬链接、软链接及克隆只允许同一实例，不能仅比较提供方类型。 */
+    fun allowsLinks(storages: List<StorageConfigDto>, source: String, target: String): Boolean =
+        resolve(storages, source) == resolve(storages, target)
+}
+
+/** 文件浏览请求快照，账号和路径相同的刷新也使用独立代次。 */
+data class StorageDirectoryRequest(val storage: String, val path: String, val generation: Long)
+
+/** 管理单个文件页的请求代次与远端目录定位项，避免跨账号同路径回执或 fileid 混用。 */
+class StorageDirectorySession {
+    private var generation = 0L
+    private val directories = mutableMapOf<Pair<String, String>, StorageFileDto>()
+
+    /** 开始一次浏览并使之前的请求失效。 */
+    fun begin(storage: String, path: String): StorageDirectoryRequest =
+        StorageDirectoryRequest(storage, path, ++generation)
+
+    /** 页面切换、相同目录刷新或销毁后拒绝旧回执。 */
+    fun accepts(request: StorageDirectoryRequest, storage: String, path: String): Boolean =
+        request.generation == generation && request.storage == storage && request.path == path
+
+    /** 记住当前账号下的目录文件项，返回上级时仍可使用原始远端定位数据。 */
+    fun remember(storage: String, directory: StorageFileDto) {
+        directories[storage to directory.path.trimEnd('/')] = directory.copy(storage = storage)
+    }
+
+    /** 只读取同一账号的目录信息，根目录或旧深链没有文件项时沿用路径请求。 */
+    fun directory(storage: String, path: String): StorageFileDto? =
+        directories[storage to path.trimEnd('/')]
+
+    /** 只有实际切换位置才使在途请求失效；根目录重复选择当前账号保持已有列表和请求。 */
+    fun invalidateForNavigation(storage: String, path: String, targetStorage: String, targetPath: String): Boolean {
+        if (storage == targetStorage && path == targetPath) return false
+        invalidate()
+        return true
+    }
+
+    /** 页面离开后禁止任何在途请求回写。 */
+    fun invalidate() { generation++ }
+}
 
 /** 后端规则组名称与规则表达式。 */
 @Serializable

@@ -73,6 +73,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,10 +122,14 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.StorageConfigDto
 import com.moviepilot.rustbridge.StorageFileDto
+import com.moviepilot.rustbridge.StorageIdentity
+import com.moviepilot.rustbridge.StorageDirectorySession
 import com.moviepilot.rustbridge.TransferHistoryDto
 import com.moviepilot.rustbridge.TransferQueueItemDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -134,6 +139,7 @@ import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private enum class FileSortMode(val label: String, val shortLabel: String) {
     NAME_ASC("名称（A → Z）", "名称 ↑"),
@@ -175,6 +181,8 @@ fun FileManagerScreen(
     val listState = rememberLazyListState()
 
     var storages by remember { mutableStateOf<List<StorageConfigDto>>(listOf(StorageConfigDto("本地", "local"))) }
+    var storageOptionsReady by remember { mutableStateOf(false) }
+    val browseSession = remember { StorageDirectorySession() }
     var activeStorage by rememberSaveable { mutableStateOf(initialStorage) }
     var currentPath by rememberSaveable { mutableStateOf(initialPath) }
     var rawFiles by remember { mutableStateOf<List<StorageFileDto>>(emptyList()) }
@@ -229,21 +237,51 @@ fun FileManagerScreen(
         }
     }
 
+    /** 首次浏览等待脱敏选项并固定旧类型身份；只允许当前账号、路径和代次回写。 */
     suspend fun loadFiles() {
-        rawFiles = repository.fetchFiles(activeStorage, currentPath)
-        isLoading = false
-        isRefreshing = false
+        val request = browseSession.begin(activeStorage, currentPath)
+        try {
+            if (!storageOptionsReady) {
+                val fetched = repository.fetchStorages()
+                currentCoroutineContext().ensureActive()
+                if (!browseSession.accepts(request, activeStorage, currentPath)) return
+                if (fetched.isEmpty()) {
+                    isLoading = false
+                    isRefreshing = false
+                    snackbar?.showSnackbar("无法加载存储选项，请下拉刷新重试")
+                    return
+                }
+                storages = fetched
+                storageOptionsReady = true
+                val resolved = StorageIdentity.resolve(fetched, request.storage)
+                if (resolved != request.storage) {
+                    activeStorage = resolved
+                    return
+                }
+            }
+            val result = repository.fetchFiles(request.storage, request.path, browseSession.directory(request.storage, request.path))
+            currentCoroutineContext().ensureActive()
+            if (!browseSession.accepts(request, activeStorage, currentPath)) return
+            rawFiles = result.map { it.copy(storage = request.storage) }
+        } finally {
+            if (browseSession.accepts(request, activeStorage, currentPath)) {
+                isLoading = false
+                isRefreshing = false
+            }
+        }
     }
 
+    /** 播放入口固定文件所属账号，并为一次性 STRM 指针使用独立临时文件。 */
     fun playStorageFile(file: StorageFileDto, playableKind: String) {
+        val requestStorage = StorageIdentity.resolve(storages, file.storage)
         scope.launch {
             downloadingFileName = file.name
             try {
                 val cacheDir = File(context.cacheDir, "mp_storage_playback").apply { mkdirs() }
                 val safeName = file.name.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
-                val destFile = File(cacheDir, "${file.path.hashCode()}_$safeName")
+                val destFile = File(cacheDir, "${UUID.randomUUID()}_$safeName")
                 val resolved = repository.resolveStoragePlayback(
-                    storage = activeStorage,
+                    storage = requestStorage,
                     path = file.path,
                     destFile = destFile,
                     fallbackKind = playableKind,
@@ -282,17 +320,16 @@ fun FileManagerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        val fetched = repository.fetchStorages()
-        if (fetched.isNotEmpty()) storages = fetched
-    }
+    DisposableEffect(browseSession) { onDispose { browseSession.invalidate() } }
 
     LaunchedEffect(activeStorage, currentPath) {
+        rawFiles = emptyList()
+        actionTarget = null
         isLoading = true
         loadFiles()
     }
 
-    val activeStorageLabel = storages.firstOrNull { it.type == activeStorage }?.name
+    val activeStorageLabel = StorageIdentity.find(storages, activeStorage)?.name
         ?: storageLabel(activeStorage)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -349,7 +386,7 @@ fun FileManagerScreen(
                                     ) {
                                         NativeEntityLogo(
                                             kind = "storage",
-                                            value = activeStorage,
+                                            value = StorageIdentity.find(storages, activeStorage)?.type ?: activeStorage,
                                             size = 18.dp,
                                             cornerRadius = 5.dp,
                                         )
@@ -369,8 +406,12 @@ fun FileManagerScreen(
                                                 },
                                                 text = { Text("${st.name} (${st.type})") },
                                                 onClick = {
-                                                    activeStorage = st.type
-                                                    currentPath = "/"
+                                                    if (browseSession.invalidateForNavigation(activeStorage, currentPath, st.reference, "/")) {
+                                                        rawFiles = emptyList()
+                                                        actionTarget = null
+                                                        activeStorage = st.reference
+                                                        currentPath = "/"
+                                                    }
                                                     showStorageMenu = false
                                                 },
                                             )
@@ -531,7 +572,7 @@ fun FileManagerScreen(
                                         }
                                     }
                                 }
-                                items(files, key = { it.path + "::" + it.name }) { file ->
+                                items(files, key = { JsonObject(mapOf("storage" to JsonPrimitive(it.storage), "path" to JsonPrimitive(it.path), "fileid" to JsonPrimitive(it.fileId), "name" to JsonPrimitive(it.name))).toString() }) { file ->
                                     val playableKind = remember(file.name, file.extension) {
                                         if (file.type == "dir") null
                                         else RustCoreBridge.detectMediaKind(file.extension ?: file.name, false)
@@ -548,6 +589,7 @@ fun FileManagerScreen(
                                         modifier = Modifier.combinedClickable(
                                             onClick = {
                                                 if (file.type == "dir") {
+                                                    browseSession.remember(activeStorage, file)
                                                     currentPath = file.path
                                                 } else if (playableKind != null) {
                                                     playStorageFile(file, playableKind)
@@ -864,6 +906,8 @@ fun ManualTransferSheet(
     val scope = rememberCoroutineScope()
 
     var storages by remember { mutableStateOf(initialStorages) }
+    var storageOptionsReady by remember { mutableStateOf(false) }
+    var sourceStorage by remember { mutableStateOf(fileItem?.storage?.ifBlank { sourceStorageHint } ?: sourceStorageHint) }
     var libraryDirs by remember { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
     var targetStorage by remember { mutableStateOf(sourceStorageHint.ifBlank { "local" }) }
     var targetPath by remember { mutableStateOf("") }
@@ -907,18 +951,11 @@ fun ManualTransferSheet(
     var feedbackText by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
 
+    /** 使用入口固定的实例与原始文件项构造请求，跨账号时排除链接整理方式。 */
     fun buildPayloadJson(preview: Boolean, onlyForMatch: Boolean = false): String {
         val map = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
         if (fileItem != null) {
-            val fMap = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "storage" to JsonPrimitive(fileItem.storage.ifBlank { sourceStorageHint }),
-                "type" to JsonPrimitive(fileItem.type),
-                "path" to JsonPrimitive(fileItem.path),
-                "name" to JsonPrimitive(fileItem.name),
-                "size" to JsonPrimitive(fileItem.size),
-            )
-            fileItem.extension?.takeIf { it.isNotBlank() }?.let { fMap["extension"] = JsonPrimitive(it) }
-            map["fileitem"] = JsonObject(fMap)
+            map["fileitem"] = fileItem.requestPayload(sourceStorage)
         }
         if (historyLogId != null) map["logid"] = JsonPrimitive(historyLogId)
         if (targetStorage.isNotBlank()) map["target_storage"] = JsonPrimitive(targetStorage)
@@ -929,7 +966,9 @@ fun ManualTransferSheet(
         if (mediaType == "音乐" && musicType == "album") map["music_track_match"] = JsonPrimitive(musicTrackMatch)
         if (mediaType.isNotBlank()) map["type_name"] = JsonPrimitive(mediaType)
         seasonText.trim().toIntOrNull()?.let { map["season"] = JsonPrimitive(it) }
-        if (transferType.isNotBlank()) map["transfer_type"] = JsonPrimitive(transferType)
+        if (transferType.isNotBlank() && (transferType !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage))) {
+            map["transfer_type"] = JsonPrimitive(transferType)
+        }
         if (overwriteMode.isNotBlank()) map["overwrite_mode"] = JsonPrimitive(overwriteMode)
         if (episodeFormat.trim().isNotBlank()) map["episode_format"] = JsonPrimitive(episodeFormat.trim())
         if (episodeDetail.trim().isNotBlank()) map["episode_detail"] = JsonPrimitive(episodeDetail.trim())
@@ -949,21 +988,45 @@ fun ManualTransferSheet(
 
     LaunchedEffect(Unit) {
         if (storages.isEmpty()) storages = repository.fetchStorages()
+        currentCoroutineContext().ensureActive()
+        if (storages.isEmpty()) {
+            feedbackIsError = true
+            feedbackText = "无法加载存储选项，请关闭后重试"
+            return@LaunchedEffect
+        }
+        sourceStorage = StorageIdentity.resolve(storages, sourceStorage.ifBlank { "local" })
+        targetStorage = StorageIdentity.resolve(storages, targetStorage)
         libraryDirs = repository.fetchDirectories()
+        currentCoroutineContext().ensureActive()
+        val requestedTarget = targetStorage
+        val requestedPath = targetPath
+        val requestedMode = transferType
         val matchPayload = buildPayloadJson(preview = false, onlyForMatch = true)
         repository.matchManualTransferTargetPath(matchPayload)?.let { hint ->
-            if (hint.targetStorage.isNotBlank()) targetStorage = hint.targetStorage
-            if (hint.targetPath.isNotBlank()) {
-                matchedTargetHint = hint.targetPath
-                if (targetPath.isBlank()) targetPath = hint.targetPath
+            currentCoroutineContext().ensureActive()
+            if (targetStorage == requestedTarget && targetPath == requestedPath) {
+                if (hint.targetStorage.isNotBlank()) targetStorage = StorageIdentity.resolve(storages, hint.targetStorage)
+                if (hint.targetPath.isNotBlank()) {
+                    matchedTargetHint = hint.targetPath
+                    if (targetPath.isBlank()) targetPath = hint.targetPath
+                }
+                if (hint.transferType.isNotBlank() && transferType == requestedMode && transferType.isBlank()
+                    && (hint.transferType !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage))) transferType = hint.transferType
+                if (hint.overwriteMode.isNotBlank()) overwriteMode = hint.overwriteMode
             }
-            if (hint.transferType.isNotBlank() && transferType.isBlank()) transferType = hint.transferType
-            if (hint.overwriteMode.isNotBlank()) overwriteMode = hint.overwriteMode
         }
+        currentCoroutineContext().ensureActive()
         repository.matchManualTransferHistory(matchPayload)?.let { h ->
+            currentCoroutineContext().ensureActive()
             matchedHistoryCount = h.historyCount
             if (h.reorganize) reorganize = true
         }
+        currentCoroutineContext().ensureActive()
+        storageOptionsReady = true
+    }
+
+    LaunchedEffect(sourceStorage, targetStorage) {
+        if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage)) transferType = ""
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -972,7 +1035,7 @@ fun ManualTransferSheet(
         focusedBorderColor = colors.accent,
         unfocusedBorderColor = colors.fieldBorder,
     )
-    val storageNames = remember(storages) { (storages.map { it.type } + "local").distinct() }
+    val storageNames = remember(storages, targetStorage) { (storages.map { it.reference } + targetStorage).distinct() }
 
     NativeGlassSheet(onDismissRequest = onDismiss) {
         Column(
@@ -987,8 +1050,8 @@ fun ManualTransferSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(sourceTitleHint, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NativeEntityLogo("storage", sourceStorageHint, size = 16.dp, cornerRadius = 4.dp)
-                        Text("${storageLabel(sourceStorageHint)} · $sourcePathHint", color = colors.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        NativeEntityLogo("storage", StorageIdentity.find(storages, sourceStorage)?.type ?: sourceStorage, size = 16.dp, cornerRadius = 4.dp)
+                        Text("${storageLabel(sourceStorage, storages)} · $sourcePathHint", color = colors.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (matchedHistoryCount > 0) {
                         NativeAdaptiveBadge("已匹配历史整理 $matchedHistoryCount 条", tint = colors.warning)
@@ -1001,9 +1064,9 @@ fun ManualTransferSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 storageNames.forEach { st ->
                     NativeAdaptivePill(
-                        title = storageLabel(st),
+                        title = storageLabel(st, storages),
                         leadingContent = {
-                            NativeEntityLogo("storage", st, size = 16.dp, cornerRadius = 4.dp)
+                            NativeEntityLogo("storage", StorageIdentity.find(storages, st)?.type ?: st, size = 16.dp, cornerRadius = 4.dp)
                         },
                         selected = targetStorage == st,
                         onClick = { targetStorage = st },
@@ -1012,15 +1075,15 @@ fun ManualTransferSheet(
             }
             if (libraryDirs.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    libraryDirs.filter { it.libraryPath.isNotBlank() }.take(6).forEach { dir ->
+                    libraryDirs.filter { it.libraryPath.isNotBlank() && StorageIdentity.resolve(storages, it.libraryStorage) == targetStorage }.take(6).forEach { dir ->
                         NativeAdaptivePill(
-                            title = dir.name,
+                            title = "${dir.name} · ${storageLabel(dir.libraryStorage, storages)}",
                             leadingContent = {
-                                NativeEntityLogo("storage", dir.libraryStorage, size = 15.dp, cornerRadius = 4.dp)
+                                NativeEntityLogo("storage", StorageIdentity.find(storages, dir.libraryStorage)?.type ?: dir.libraryStorage, size = 15.dp, cornerRadius = 4.dp)
                             },
-                            selected = targetPath == dir.libraryPath,
+                            selected = targetStorage == StorageIdentity.resolve(storages, dir.libraryStorage) && targetPath == dir.libraryPath,
                             onClick = {
-                                targetStorage = dir.libraryStorage.ifBlank { targetStorage }
+                                targetStorage = StorageIdentity.resolve(storages, dir.libraryStorage.ifBlank { targetStorage })
                                 targetPath = dir.libraryPath
                             },
                         )
@@ -1047,7 +1110,7 @@ fun ManualTransferSheet(
                     "move" to "移动",
                     "rclone_copy" to "Rclone 复制",
                     "rclone_move" to "Rclone 移动",
-                ).forEach { (k, lbl) ->
+                ).filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(lbl, selected = transferType == k, onClick = { transferType = k })
                 }
             }
@@ -1270,7 +1333,7 @@ fun ManualTransferSheet(
             // 双动作：预览整理 + 立即整理
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
-                    enabled = !isPreviewing && !isSubmitting,
+                    enabled = storageOptionsReady && !isPreviewing && !isSubmitting,
                     onClick = {
                         scope.launch {
                             isPreviewing = true
@@ -1292,7 +1355,7 @@ fun ManualTransferSheet(
                     Text(if (isPreviewing) "预览中..." else "预览整理", fontWeight = FontWeight.SemiBold)
                 }
                 Button(
-                    enabled = !isSubmitting && !isPreviewing,
+                    enabled = storageOptionsReady && !isSubmitting && !isPreviewing,
                     onClick = {
                         scope.launch {
                             isSubmitting = true
@@ -1378,6 +1441,7 @@ fun TransferHistoryScreen(
     var statusFilter by rememberSaveable { mutableStateOf("全部") }
     var totalCount by remember { mutableStateOf(0) }
     var records by remember { mutableStateOf<List<TransferHistoryDto>>(emptyList()) }
+    var storages by remember { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
     var queueItems by remember { mutableStateOf<List<TransferQueueItemDto>>(emptyList()) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
@@ -1388,16 +1452,23 @@ fun TransferHistoryScreen(
     var deleteTarget by remember { mutableStateOf<TransferHistoryDto?>(null) }
     var retransferTarget by remember { mutableStateOf<TransferHistoryDto?>(null) }
 
+    /** 在播放入口固定历史中的账号引用，一次性缓存文件不跨账号复用。 */
     fun playTransferredDestination(rec: TransferHistoryDto, playableKind: String) {
         val playCallback = onPlayMedia ?: return
         if (downloadingRecordId != null) return
         scope.launch {
+            val catalog = storages.ifEmpty { repository.fetchStorages() }
+            currentCoroutineContext().ensureActive()
+            if (catalog.isEmpty()) {
+                snackbar?.showSnackbar("无法加载存储选项，请稍后重试")
+                return@launch
+            }
+            val targetStorage = StorageIdentity.resolve(catalog, rec.destStorage.ifBlank { "local" })
             downloadingRecordId = rec.id
             val fileName = rec.dest.substringAfterLast('/').ifBlank { rec.title }
             val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
             val cacheDir = File(context.cacheDir, "mp_storage_playback").apply { mkdirs() }
-            val destFile = File(cacheDir, "${rec.dest.hashCode()}_$safeName")
-            val targetStorage = rec.destStorage.ifBlank { "local" }
+            val destFile = File(cacheDir, "${UUID.randomUUID()}_$safeName")
             val resolved = repository.resolveStoragePlayback(
                 storage = targetStorage,
                 path = rec.dest,
@@ -1438,6 +1509,7 @@ fun TransferHistoryScreen(
         }
     }
 
+    /** 刷新历史展示，不重写旧记录中的类型引用与完整文件项。 */
     suspend fun reloadHistory() {
         val (total, fetched) = repository.fetchTransferHistory(search)
         totalCount = total
@@ -1450,6 +1522,8 @@ fun TransferHistoryScreen(
         if (records.isEmpty()) isLoading = true
         reloadHistory()
     }
+
+    LaunchedEffect(Unit) { storages = repository.fetchStorages() }
 
     LaunchedEffect(showQueueSheet) {
         if (showQueueSheet) {
@@ -1668,11 +1742,11 @@ fun TransferHistoryScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            StorageTag(rec.srcStorage)
+                                            StorageTag(rec.srcStorage, storages)
                                             Text(rec.src.substringAfterLast('/'), color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            StorageTag(rec.destStorage)
+                                            StorageTag(rec.destStorage, storages)
                                             Text(rec.dest.substringAfterLast('/'), color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -1738,6 +1812,7 @@ fun TransferHistoryScreen(
             sourceStorageHint = rec.srcStorage.ifBlank { "local" },
             sourceTitleHint = rec.title.ifBlank { rec.src.substringAfterLast('/') },
             sourcePathHint = rec.src,
+            initialStorages = storages,
             onDismiss = { retransferTarget = null },
             onCompleted = { msg ->
                 retransferTarget = null
@@ -1812,8 +1887,9 @@ fun TransferHistoryScreen(
     }
 }
 
+/** 使用实例名称展示历史来源，品牌图标仍按提供方类型选择。 */
 @Composable
-private fun StorageTag(rawStorage: String) {
+private fun StorageTag(rawStorage: String, storages: List<StorageConfigDto>) {
     val colors = LocalMoviePilotColors.current
     Row(
         modifier = Modifier
@@ -1825,15 +1901,16 @@ private fun StorageTag(rawStorage: String) {
     ) {
         NativeEntityLogo(
             kind = "storage",
-            value = rawStorage,
+            value = StorageIdentity.find(storages, rawStorage)?.type ?: rawStorage,
             size = 13.dp,
             cornerRadius = 3.dp,
         )
-        Text(storageLabel(rawStorage), color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(storageLabel(rawStorage, storages), color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
-private fun storageLabel(raw: String): String = when (raw.lowercase()) {
+/** 优先实例名称；旧类型与未知引用保留兼容显示。 */
+private fun storageLabel(raw: String, storages: List<StorageConfigDto> = emptyList()): String = StorageIdentity.find(storages, raw)?.name ?: when (raw.lowercase()) {
     "smb" -> "SMB网络共享"
     "local" -> "本地存储"
     "u115" -> "115网盘"

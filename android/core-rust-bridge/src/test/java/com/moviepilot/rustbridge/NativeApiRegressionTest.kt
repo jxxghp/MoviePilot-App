@@ -1273,6 +1273,91 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 新旧存储目录都走公开脱敏选项，保留顺序、大小写身份和动态提供方。 */
+    @Test fun storageOptionsUsePublicCatalogAndPreserveLegacyFirstMatch() = runBlocking {
+        ApiFixture().use { api ->
+            var payload = """[{"id":"account-SMB-a","type":"smb","name":"家庭"},{"id":"account-SMB-A","type":"smb","name":"工作"},{"id":"plugin-a","type":"dynamic","name":"插件"}]"""
+            val paths = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                paths += exchange.requestURI.path
+                if (exchange.requestURI.path.endsWith("/storage/options")) {
+                    assertEquals("GET", exchange.requestMethod)
+                    assertNotNull(exchange.requestHeaders.keys.firstOrNull { it.equals("Authorization", true) })
+                    exchange.reply(200, payload)
+                } else exchange.reply(403, "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val current = repo.fetchStorages()
+            assertEquals(listOf("account-SMB-a", "account-SMB-A", "plugin-a"), current.map { it.reference })
+            assertEquals("account-SMB-a", StorageIdentity.resolve(current, "smb"))
+            assertEquals("工作", StorageIdentity.find(current, "account-SMB-A")?.name)
+            payload = """{"success":true,"data":[{"type":"smb","name":"旧 SMB"},{"type":"local","name":"本地"}]}"""
+            val old = repo.fetchStorages()
+            assertEquals(listOf("smb", "local"), old.map { it.reference })
+            assertEquals("smb", StorageIdentity.resolve(old, "smb"))
+            assertEquals(2, paths.size)
+            assertTrue(paths.all { it.endsWith("/storage/options") })
+        }
+    }
+
+    /** 真实 HTTP 浏览与手动整理完整转发同路径账号的原始 fileid、扩展数据和大整数。 */
+    @Test fun storageFilesKeepRemoteIdentityThroughBrowseAndTransfer() = runBlocking {
+        ApiFixture().use { api ->
+            val bodies = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                val body = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                bodies += body
+                when {
+                    exchange.requestURI.path.endsWith("/storage/list") -> {
+                        assertEquals("POST", exchange.requestMethod)
+                        val storage = body["storage"]!!.jsonPrimitive.content
+                        exchange.reply(200, """[{"storage":"$storage","type":"dir","path":"/media/","name":"media","fileid":"same-folder","parent_fileid":"root","size":9007199254740993,"drive_id":"$storage-drive","extra":{"keep":true}}]""")
+                    }
+                    exchange.requestURI.path.endsWith("/transfer/manual") -> exchange.reply(200, """{"success":true,"message":"accepted"}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val a = repo.fetchFiles("account-SMB-a").single()
+            val b = repo.fetchFiles("account-SMB-A").single()
+            assertEquals(9007199254740993L, a.size)
+            assertEquals("same-folder", a.fileId)
+            assertEquals("root", b.parentFileId)
+            repo.fetchFiles("account-SMB-A", b.path, b)
+            assertEquals(b.requestPayload(), bodies[2])
+            assertEquals("account-SMB-A-drive", bodies[2]["drive_id"]?.jsonPrimitive?.content)
+            val transfer = kotlinx.serialization.json.JsonObject(mapOf("fileitem" to a.requestPayload(), "target_storage" to kotlinx.serialization.json.JsonPrimitive("account-SMB-A")))
+            assertTrue(repo.executeManualTransfer(transfer.toString(), preview = true, background = false).first)
+            assertEquals(a.requestPayload(), bodies[3]["fileitem"])
+            assertEquals("account-SMB-a-drive", bodies[3]["fileitem"]?.jsonObject?.get("drive_id")?.jsonPrimitive?.content)
+            assertEquals("9007199254740993", bodies[3]["fileitem"]?.jsonObject?.get("size")?.jsonPrimitive?.content)
+        }
+    }
+
+    /** 编辑旧目录仅写入选定 ID，保留其扩展项和其他目录的原始内容。 */
+    @Test fun storageDirectoryEditsPreserveUnknownFieldsAndSiblingRecords() = runBlocking {
+        ApiFixture().use { api ->
+            val original = """[{"name":"旧目录","storage":"smb","library_storage":"smb","download_path":"/same","library_path":"/media","transfer_type":"copy","unknown":{"keep":true}},{"name":"其他目录","storage":"unknown-provider","extra":9007199254740993}]"""
+            var saved = ""
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/system/setting/Directories"))
+                if (exchange.requestMethod == "POST") {
+                    saved = exchange.requestBody.bufferedReader().readText()
+                    exchange.reply(200, """{"success":true}""")
+                } else exchange.reply(200, """{"success":true,"data":{"value":$original}}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val old = repo.fetchDirectories().first()
+            assertTrue(repo.saveDirectory(old.copy(storage = "account-SMB-A", libraryStorage = "account-SMB-a"), originalName = old.name))
+            val before = kotlinx.serialization.json.Json.parseToJsonElement(original) as kotlinx.serialization.json.JsonArray
+            val after = kotlinx.serialization.json.Json.parseToJsonElement(saved) as kotlinx.serialization.json.JsonArray
+            assertEquals(before[1], after[1])
+            assertEquals(before[0].jsonObject["unknown"], after[0].jsonObject["unknown"])
+            assertEquals("account-SMB-A", after[0].jsonObject["storage"]?.jsonPrimitive?.content)
+            assertEquals("account-SMB-a", after[0].jsonObject["library_storage"]?.jsonPrimitive?.content)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

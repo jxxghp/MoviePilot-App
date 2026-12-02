@@ -2965,8 +2965,10 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 文件 / 整理历史 / 队列 ====================
 
-    suspend fun fetchFiles(storage: String = "local", path: String = "/"): List<StorageFileDto> {
-        val body = """{"storage":"${esc(storage)}","path":"${esc(path)}","type":"dir"}"""
+    /** 浏览指定实例目录；进入远端子目录时完整转发原始文件项，保留 fileid 等定位数据。 */
+    suspend fun fetchFiles(storage: String = "local", path: String = "/", directory: StorageFileDto? = null): List<StorageFileDto> {
+        val body = directory?.requestPayload(storage)?.toString()
+            ?: """{"storage":"${esc(storage)}","path":"${esc(path)}","type":"dir"}"""
         val resp = authedRequest(listOf("storage", "list"), method = "POST", body = body).getOrNull()
         return extractArray(resp?.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
@@ -2978,6 +2980,10 @@ class MoviePilotRepository(context: Context) {
                 extension = obj.str("extension"),
                 size = obj.lng("size") ?: 0L,
                 modifyTime = obj.str("modify_time") ?: "",
+                fileId = obj.str("fileid"),
+                parentFileId = obj.str("parent_fileid"),
+                basename = obj.str("basename"),
+                rawJson = obj.toString(),
             )
         }
     }
@@ -4120,13 +4126,16 @@ class MoviePilotRepository(context: Context) {
         return saveSettingValue("Directories", JsonArray(remaining).toString())
     }
 
+    /** 读取普通用户可用的脱敏选项，不加载包含存储凭据的管理员设置。 */
     suspend fun fetchStorages(): List<StorageConfigDto> {
-        val arr = fetchSettingValue("Storages").asArr() ?: return emptyList()
+        val response = authedRequest(listOf("storage", "options")).getOrNull()
+        val arr = extractArray(response?.body)
         return arr.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             StorageConfigDto(
                 name = obj.str("name") ?: return@mapNotNull null,
                 type = obj.str("type") ?: "local",
+                id = obj.str("id"),
             )
         }
     }
