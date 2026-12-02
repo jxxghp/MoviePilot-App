@@ -6556,8 +6556,8 @@ private struct PlaybackChapterDrawer: View {
           .accessibilityLabel(L10n.text("关闭"))
         }
         .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
 
         if let currentIndex {
           Text(L10n.format("当前第 %d 个", currentIndex + 1))
@@ -6565,34 +6565,40 @@ private struct PlaybackChapterDrawer: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
         }
 
-        ScrollView {
-          LazyVStack(spacing: 1) {
-            ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
-              Button {
-                dismiss()
-                onSelect(chapter)
-              } label: {
-                PlaybackChapterRow(
-                  index: index,
-                  chapter: chapter,
-                  isCurrent: index == currentIndex,
-                  accent: appearance.accentColor,
-                  image: chapter.imageUrl.flatMap { images[$0] },
-                  compact: true
-                )
+        GeometryReader { proxy in
+          let visibleRows = min(max(chapters.count, 1), 5)
+          let rowHeight = max(
+            50, (proxy.size.height - CGFloat(visibleRows - 1) - 2) / CGFloat(visibleRows))
+          ScrollView {
+            LazyVStack(spacing: 1) {
+              ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+                Button {
+                  dismiss()
+                  onSelect(chapter)
+                } label: {
+                  PlaybackChapterRow(
+                    index: index,
+                    chapter: chapter,
+                    isCurrent: index == currentIndex,
+                    accent: appearance.accentColor,
+                    image: chapter.imageUrl.flatMap { images[$0] },
+                    compact: true
+                  )
+                }
+                .buttonStyle(.plain)
+                .frame(height: rowHeight)
+                .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
+                .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
               }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
-              .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
             }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
           }
-          .padding(.horizontal, 8)
-          .padding(.bottom, 6)
+          .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
       }
       .frame(width: 252)
       .frame(maxHeight: .infinity)
