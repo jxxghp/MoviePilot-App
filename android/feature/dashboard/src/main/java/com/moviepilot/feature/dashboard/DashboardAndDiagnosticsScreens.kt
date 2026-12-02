@@ -156,6 +156,7 @@ private fun defaultDashboardModules(): List<DashboardModuleToggle> = listOf(
     DashboardModuleToggle("media_stats", "媒体库统计", true),
     DashboardModuleToggle("storage", "存储空间", true),
     DashboardModuleToggle("downloader", "下载器", true),
+    DashboardModuleToggle("cpu", "CPU 占用", true),
     DashboardModuleToggle("memory", "内存占用", true),
     DashboardModuleToggle("trend", "整理趋势", true),
     DashboardModuleToggle("bg_services", "后台服务", true),
@@ -178,7 +179,16 @@ private fun loadPersistedDashboardModules(context: Context): List<DashboardModul
             result += def.copy(enabled = parts.getOrNull(1)?.equals("1") ?: def.enabled)
         }
     }
-    defaults.forEach { if (seen.add(it.id)) result += it }
+    defaults.forEach { module ->
+        if (seen.add(module.id)) {
+            if (module.id == "cpu") {
+                val memoryIndex = result.indexOfFirst { it.id == "memory" }
+                if (memoryIndex >= 0) result.add(memoryIndex, module) else result += module
+            } else {
+                result += module
+            }
+        }
+    }
     return result
 }
 
@@ -396,15 +406,36 @@ fun DashboardScreen(
                             }
                         }
                     }
-                    "memory" -> {
+                    "cpu" -> {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NativeSectionHeader(title = "内存占用", subtitle = "CPU ${stats.cpuPercent.toInt()}%")
+                            NativeSectionHeader(title = "CPU 占用")
                             CinematicPanel(padding = 16.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(String.format("%.1f%%", stats.memoryPercent), color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                                        Text("CPU ${String.format("%.1f%%", stats.cpuPercent)}", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        String.format("%.1f%%", stats.cpuPercent),
+                                        color = if (stats.cpuPercent >= 85.0) colors.warning else colors.accent,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                    )
+                                    Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.chipFill)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth((stats.cpuPercent / 100.0).toFloat().coerceIn(0.03f, 1f))
+                                                .height(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.horizontalGradient(listOf(colors.accent, colors.pink))),
+                                        )
                                     }
+                                }
+                            }
+                        }
+                    }
+                    "memory" -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NativeSectionHeader(title = "内存占用")
+                            CinematicPanel(padding = 16.dp, showsShadow = false) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(String.format("%.1f%%", stats.memoryPercent), color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                                     Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.chipFill)) {
                                         Box(
                                             modifier = Modifier
@@ -492,7 +523,7 @@ fun DashboardScreen(
             }
 
             fun isPairableModule(id: String): Boolean = when (id) {
-                "storage", "downloader", "memory", "trend" -> true
+                "storage", "downloader", "cpu", "memory", "trend" -> true
                 "bg_services" -> bgServices.isNotEmpty()
                 else -> false
             }
@@ -634,7 +665,7 @@ fun DashboardScreen(
                             }
                         }
 
-                        "storage", "downloader", "memory", "trend" -> {
+                        "storage", "downloader", "cpu", "memory", "trend" -> {
                             val singleId = mod.id
                             item(key = "dash_$singleId") {
                                 RenderPairableDashboardModule(singleId)
