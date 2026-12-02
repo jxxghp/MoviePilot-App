@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/download",
-  "version": "2.1.0",
+  "version": "3.1.0",
   "description": "MoviePilot HarmonyOS NEXT download HAR",
   "main": "Index.ets",
   "dependencies": {

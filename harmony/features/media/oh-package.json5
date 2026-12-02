@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/media",
-  "version": "2.1.0",
+  "version": "3.1.0",
   "description": "MoviePilot HarmonyOS NEXT media HAR",
   "main": "Index.ets",
   "dependencies": {

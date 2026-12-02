@@ -1,6 +1,6 @@
 {
   "name": "libmoviepilot_core_ohos.so",
   "types": "./index.d.ts",
-  "version": "2.1.0",
+  "version": "3.1.0",
   "description": "MoviePilot Rust ohos-rs NAPI shared core"
 }
