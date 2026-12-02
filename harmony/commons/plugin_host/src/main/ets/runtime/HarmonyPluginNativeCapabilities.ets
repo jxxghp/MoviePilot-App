@@ -16,6 +16,7 @@ import { notificationManager } from '@kit.NotificationKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { RustCoreBridge, MoviePilotRepository, CloudflareAccessOAuthManager } from '@moviepilot/core_rust_bridge';
+import { HarmonyAppearanceStore } from '@moviepilot/design_system';
 import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
 
 /**
@@ -298,7 +299,7 @@ export class HarmonyPluginNativeCapabilities {
       'device.scanCode',
       'device.authenticate'
     ];
-    const isDark = AppStorage.get<boolean>('mp_appearance_is_dark') ?? true;
+    const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true;
     const obj: Record<string, Object> = {
       'platform': 'harmony',
       'osVersion': deviceInfo.osFullName || `API ${deviceInfo.sdkApiVersion}`,
@@ -323,8 +324,8 @@ export class HarmonyPluginNativeCapabilities {
     } catch {
       // use fallback viewport
     }
-    const isDark = AppStorage.get<boolean>('mp_appearance_is_dark') ?? true;
-    const locale = AppStorage.get<string>('mp_appearance_locale') ?? 'zh-CN';
+    const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true;
+    const locale = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN';
     const obj: Record<string, Object> = {
       'platform': 'harmony',
       'osVersion': deviceInfo.osFullName || `API ${deviceInfo.sdkApiVersion}`,

@@ -145,6 +145,7 @@ export const DEFAULT_DASHBOARD_MODULES: CustomModulePref[] = [
  */
 export class HarmonyAppearanceStore {
   static readonly KEY_IS_DARK = 'mp_is_dark';
+  static readonly KEY_SYSTEM_IS_DARK = 'mp_system_is_dark';
   static readonly KEY_MODE = 'mp_appearance_mode';
   static readonly KEY_PALETTE_ID = 'mp_harmony_palette_id';
   static readonly KEY_BG_PRESET = 'mp_bg_preset';
@@ -173,6 +174,7 @@ export class HarmonyAppearanceStore {
       }
     };
     ensure<boolean>(HarmonyAppearanceStore.KEY_IS_DARK, true);
+    ensure<boolean>(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK, true);
     ensure<string>(HarmonyAppearanceStore.KEY_MODE, 'dark');
     ensure<string>(HarmonyAppearanceStore.KEY_PALETTE_ID, 'harmony_blue');
     ensure<string>(HarmonyAppearanceStore.KEY_BG_PRESET, GeneratedDesignTokens.DEFAULT_BACKGROUND_PRESET);
@@ -196,6 +198,7 @@ export class HarmonyAppearanceStore {
 
   static initDefaults(): void {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_DARK, true);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_MODE, 'dark');
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PALETTE_ID, 'harmony_blue');
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_BG_PRESET, GeneratedDesignTokens.DEFAULT_BACKGROUND_PRESET);
@@ -224,6 +227,59 @@ export class HarmonyAppearanceStore {
       }
     }
     return HARMONY_PALETTES[0];
+  }
+
+  /** 将任意持久化或外部传入的外观模式规范化为合法枚举值。 */
+  static normalizeMode(rawMode: string | undefined): HarmonyAppearanceMode {
+    if (rawMode === 'light') {
+      return 'light';
+    }
+    if (rawMode === 'system') {
+      return 'system';
+    }
+    return 'dark';
+  }
+
+  /** 根据外观模式与当前系统深浅状态解析实际深浅布尔值。 */
+  static resolveIsDark(mode: string | undefined, systemIsDark: boolean): boolean {
+    const normalized = HarmonyAppearanceStore.normalizeMode(mode);
+    if (normalized === 'light') {
+      return false;
+    }
+    if (normalized === 'system') {
+      return systemIsDark;
+    }
+    return true;
+  }
+
+  /** 切换外观模式并立即同步 `KEY_IS_DARK` 与当前色板的深浅强调色。 */
+  static applyMode(mode: HarmonyAppearanceMode, systemIsDark?: boolean): boolean {
+    const normalized = HarmonyAppearanceStore.normalizeMode(mode);
+    const resolvedSystemDark = systemIsDark !== undefined
+      ? systemIsDark
+      : (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK) ?? true);
+    const nextIsDark = HarmonyAppearanceStore.resolveIsDark(normalized, resolvedSystemDark);
+    const paletteId = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PALETTE_ID) ?? 'harmony_blue';
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_MODE, normalized);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_DARK, nextIsDark);
+    HarmonyAppearanceStore.applyPalette(paletteId, nextIsDark);
+    return nextIsDark;
+  }
+
+  /**
+   * 记录系统最新真实深浅状态；若当前模式为 `system`，同步刷新界面深浅状态与主题强调色。
+   * 仅应在应用未显式覆盖系统颜色模式时由系统配置回调调用。
+   */
+  static syncSystemDark(systemIsDark: boolean): boolean {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK, systemIsDark);
+    const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
+    if (mode === 'system') {
+      const paletteId = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PALETTE_ID) ?? 'harmony_blue';
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_DARK, systemIsDark);
+      HarmonyAppearanceStore.applyPalette(paletteId, systemIsDark);
+      return systemIsDark;
+    }
+    return AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? (mode !== 'light');
   }
 
   static applyPalette(id: string, isDark: boolean): void {
@@ -259,7 +315,7 @@ export class HarmonyAppearanceStore {
     return JSON.stringify(snap);
   }
 
-  /** 从持久化 JSON 恢复外观与模块配置。 */
+  /** 从持久化 JSON 恢复外观与模块配置；`system` 模式下以当前系统真实深浅状态为准而非陈旧快照。 */
   static importSnapshot(rawJson: string): void {
     if (!rawJson || rawJson.trim().length === 0) {
       return;
@@ -267,8 +323,13 @@ export class HarmonyAppearanceStore {
     try {
       const rec = JSON.parse(rawJson) as Record<string, Object>;
       if (!rec || typeof rec !== 'object') { return; }
-      const mode = typeof rec['mode'] === 'string' ? (rec['mode'] as string) : 'dark';
-      const isDark = typeof rec['isDark'] === 'boolean' ? (rec['isDark'] as boolean) : (mode !== 'light');
+      const mode = HarmonyAppearanceStore.normalizeMode(
+        typeof rec['mode'] === 'string' ? (rec['mode'] as string) : undefined
+      );
+      const systemIsDark = AppStorage.has(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK)
+        ? (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK) ?? true)
+        : (typeof rec['isDark'] === 'boolean' ? (rec['isDark'] as boolean) : true);
+      const isDark = HarmonyAppearanceStore.resolveIsDark(mode, systemIsDark);
       const paletteId = typeof rec['paletteId'] === 'string' ? (rec['paletteId'] as string) : 'harmony_blue';
       AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_MODE, mode);
       AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_DARK, isDark);

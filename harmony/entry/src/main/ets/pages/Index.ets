@@ -80,6 +80,7 @@ const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 
 @Component
 struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) @Watch('onDarkChanged') isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_MODE) @Watch('onAppearanceModeChanged') appearanceMode: string = 'dark';
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
@@ -140,6 +141,10 @@ struct Index {
     EntryAbility.syncWindowAppearance(this.isDark);
   }
 
+  private onAppearanceModeChanged(): void {
+    EntryAbility.syncAppearanceMode(this.appearanceMode);
+  }
+
   aboutToAppear(): void {
     HarmonyAudioSession.shared().subscribe(this.audioSyncListener);
     MoviePilotRepository.shared().setOnSessionExpired(() => {
@@ -168,12 +173,11 @@ struct Index {
         if (hostCtx) {
           await store.init(hostCtx as common.Context);
         }
-      }
-
-      const appearanceJson = await store.loadAppearanceJson();
-      if (appearanceJson.length > 2) {
-        HarmonyAppearanceStore.importSnapshot(appearanceJson);
-        EntryAbility.syncWindowAppearance(AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true);
+        const appearanceJson = await store.loadAppearanceJson();
+        if (appearanceJson.length > 2) {
+          HarmonyAppearanceStore.importSnapshot(appearanceJson);
+        }
+        EntryAbility.markAppearanceHydratedAndSync();
       }
 
       this.savedServers = await store.loadServersList();

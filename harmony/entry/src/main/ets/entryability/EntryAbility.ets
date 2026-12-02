@@ -1,4 +1,12 @@
-import { UIAbility, Want, AbilityConstant, Configuration, ConfigurationConstant, common } from '@kit.AbilityKit';
+import {
+  UIAbility,
+  Want,
+  AbilityConstant,
+  Configuration,
+  ConfigurationConstant,
+  EnvironmentCallback,
+  common
+} from '@kit.AbilityKit';
 import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { HarmonyAdaptiveLayout, HarmonyAppearanceStore, PlaybackPreferencesStore } from '@moviepilot/design_system';
 import {
@@ -19,29 +27,113 @@ export default class EntryAbility extends UIAbility {
   private static mainWin: window.Window | null = null;
   static mainWindow: window.Window | null = null;
   private static appCtx: common.UIAbilityContext | null = null;
+  private static windowLoaded: boolean = false;
+  private static appearanceHydrated: boolean = false;
+  private static lastAppliedColorMode: ConfigurationConstant.ColorMode | null = null;
   static storeInitPromise: Promise<void> | null = null;
+  private envCallbackId: number = -1;
 
-  static syncWindowAppearance(isDark: boolean): void {
+  /** 将应用外观模式映射为 HarmonyOS ApplicationContext.setColorMode 枚举，确保 system 释放覆盖以跟随系统。 */
+  static resolveApplicationColorMode(mode: string | undefined): ConfigurationConstant.ColorMode {
+    const normalized = HarmonyAppearanceStore.normalizeMode(mode);
+    if (normalized === 'light') {
+      return ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+    }
+    if (normalized === 'system') {
+      return ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+    }
+    return ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  }
+
+  /** 解析明确的系统深浅色配置，忽略 `COLOR_MODE_NOT_SET` 与未定义值避免误判为浅色。 */
+  static parseExplicitSystemDark(colorMode: ConfigurationConstant.ColorMode | undefined): boolean | null {
+    if (colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK) {
+      return true;
+    }
+    if (colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      return false;
+    }
+    return null;
+  }
+
+  /** 从当前上下文刷新系统深浅色；仅在跟随系统或外观尚未水合时采信，避免把强制覆盖值误当系统值。 */
+  private static refreshSystemColorModeFromContext(): void {
+    const ctx = EntryAbility.appCtx;
+    if (!ctx) {
+      return;
+    }
+    const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
+    if (EntryAbility.appearanceHydrated && mode !== 'system') {
+      return;
+    }
+    const explicitDark = EntryAbility.parseExplicitSystemDark(ctx.config.colorMode);
+    if (explicitDark !== null) {
+      HarmonyAppearanceStore.syncSystemDark(explicitDark);
+    }
+  }
+
+  /** 外观快照恢复完成后调用，解除冷启动延迟并向系统下发真实应用级颜色模式。 */
+  static markAppearanceHydratedAndSync(): void {
+    EntryAbility.appearanceHydrated = true;
+    const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
+    if (mode === 'system') {
+      EntryAbility.refreshSystemColorModeFromContext();
+    }
+    const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? (mode !== 'light');
+    EntryAbility.syncWindowAppearance(isDark, mode);
+  }
+
+  /** 用户在设置页切换外观模式后同步应用级 colorMode 与窗口状态栏配色。 */
+  static syncAppearanceMode(modeOverride?: string): void {
+    EntryAbility.appearanceHydrated = true;
+    const mode = HarmonyAppearanceStore.normalizeMode(
+      modeOverride ?? AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE)
+    );
+    const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? (mode !== 'light');
+    EntryAbility.syncWindowAppearance(isDark, mode);
+  }
+
+  /**
+   * 同步窗口底色、状态栏/导航栏图标配色及应用级颜色模式：
+   * - 遵守 HarmonyOS 约束，仅在 `loadContent` 完成且外观配置水合后再调用 `ApplicationContext.setColorMode`；
+   * - `system` 模式必须下发 `COLOR_MODE_NOT_SET`，避免覆盖锁定导致系统深浅色切换回调失效。
+   */
+  static syncWindowAppearance(isDark: boolean, modeOverride?: string): void {
     try {
+      const mode = HarmonyAppearanceStore.normalizeMode(
+        modeOverride ?? AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE)
+      );
+      let effectiveDark = isDark;
+      if (EntryAbility.appCtx && EntryAbility.windowLoaded && EntryAbility.appearanceHydrated) {
+        const targetColorMode = EntryAbility.resolveApplicationColorMode(mode);
+        if (EntryAbility.lastAppliedColorMode !== targetColorMode) {
+          const prevColorMode = EntryAbility.lastAppliedColorMode;
+          EntryAbility.lastAppliedColorMode = targetColorMode;
+          try {
+            EntryAbility.appCtx.getApplicationContext().setColorMode(targetColorMode);
+          } catch {
+            EntryAbility.lastAppliedColorMode = prevColorMode;
+          }
+          if (targetColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET) {
+            EntryAbility.refreshSystemColorModeFromContext();
+            effectiveDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? effectiveDark;
+          }
+        }
+      }
       const win = EntryAbility.mainWindow ?? EntryAbility.mainWin;
       if (win) {
         try {
-          win.setWindowBackgroundColor(isDark ? '#000000' : '#F4F6FA');
+          win.setWindowBackgroundColor(effectiveDark ? '#000000' : '#F4F6FA');
         } catch {
           // ignore window background color sync error on unsupported targets
         }
-        const contentColor = isDark ? '#FFFFFF' : '#182431';
+        const contentColor = effectiveDark ? '#FFFFFF' : '#182431';
         win.setWindowSystemBarProperties({
           statusBarColor: '#00000000',
           statusBarContentColor: contentColor,
           navigationBarColor: '#00000000',
           navigationBarContentColor: contentColor
         });
-      }
-      if (EntryAbility.appCtx) {
-        EntryAbility.appCtx.getApplicationContext().setColorMode(
-          isDark ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT
-        );
       }
     } catch {
       // ignore system bar sync error on unsupported targets
@@ -53,19 +145,52 @@ export default class EntryAbility extends UIAbility {
     HarmonyAppearanceStore.ensureAppStorageDefaults();
     PlaybackPreferencesStore.ensureAppStorageDefaults();
     EntryAbility.appCtx = this.context;
+    EntryAbility.windowLoaded = false;
+    EntryAbility.appearanceHydrated = false;
+    EntryAbility.lastAppliedColorMode = null;
+
+    // 在调用任何 setColorMode 覆盖前，先捕获系统最原始的真实深浅色状态
+    this.syncSystemColorMode(this.context.config.colorMode);
+    this.registerEnvironmentColorModeListener();
+
     EntryAbility.storeInitPromise = Promise.all([
-      NativeHuksStore.shared().init(this.context),
+      NativeHuksStore.shared().init(this.context).then(async () => {
+        try {
+          const appearanceJson = await NativeHuksStore.shared().loadAppearanceJson();
+          if (appearanceJson.length > 2) {
+            HarmonyAppearanceStore.importSnapshot(appearanceJson);
+          }
+        } catch {
+          // ignore appearance snapshot hydration failure
+        }
+        EntryAbility.markAppearanceHydratedAndSync();
+      }),
       PlaybackPreferencesStore.init(this.context)
     ]).then(() => {
       HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
     });
-    this.syncSystemColorMode(this.context.config.colorMode);
-    EntryAbility.syncWindowAppearance(AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true);
     this.handleIncomingWant(want);
+  }
+
+  onDestroy(): void {
+    if (this.envCallbackId >= 0) {
+      try {
+        this.context.getApplicationContext().off('environment', this.envCallbackId).catch(() => {});
+      } catch {
+        // ignore unregister failure
+      }
+      this.envCallbackId = -1;
+    }
   }
 
   onForeground(): void {
     PasskeyAuthManager.shared().notifyAppForegrounded();
+    if (EntryAbility.appearanceHydrated) {
+      const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
+      if (mode === 'system') {
+        this.syncSystemColorMode(this.context.config.colorMode);
+      }
+    }
     HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
   }
 
@@ -77,13 +202,35 @@ export default class EntryAbility extends UIAbility {
     this.syncSystemColorMode(newConfig.colorMode);
   }
 
+  /** 注册应用级环境监听，与 UIAbility.onConfigurationUpdate 双保险响应系统深浅色切换。 */
+  private registerEnvironmentColorModeListener(): void {
+    try {
+      const envCallback: EnvironmentCallback = {
+        onConfigurationUpdated: (config: Configuration): void => {
+          this.syncSystemColorMode(config.colorMode);
+        },
+        onMemoryLevel: (_level: AbilityConstant.MemoryLevel): void => {
+          // no-op
+        }
+      };
+      this.envCallbackId = this.context.getApplicationContext().on('environment', envCallback);
+    } catch {
+      this.envCallbackId = -1;
+    }
+  }
+
   private syncSystemColorMode(colorMode: ConfigurationConstant.ColorMode | undefined): void {
-    const mode = AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE) ?? 'dark';
-    if (mode === 'system' && colorMode !== undefined) {
-      AppStorage.setOrCreate(
-        HarmonyAppearanceStore.KEY_IS_DARK,
-        colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-      );
+    const explicitDark = EntryAbility.parseExplicitSystemDark(colorMode);
+    if (explicitDark === null) {
+      return;
+    }
+    const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
+    if (EntryAbility.appearanceHydrated && mode !== 'system') {
+      return;
+    }
+    const nextIsDark = HarmonyAppearanceStore.syncSystemDark(explicitDark);
+    if (EntryAbility.appearanceHydrated && mode === 'system') {
+      EntryAbility.syncWindowAppearance(nextIsDark, 'system');
     }
   }
 
@@ -188,6 +335,8 @@ export default class EntryAbility extends UIAbility {
       // fallback to async main window
     }
     windowStage.loadContent('pages/Index', () => {
+      EntryAbility.windowLoaded = true;
+      EntryAbility.syncWindowAppearance(AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true);
       windowStage.getMainWindow((err, win) => {
         if (!err && win) {
           EntryAbility.mainWin = win;
@@ -223,6 +372,11 @@ export default class EntryAbility extends UIAbility {
         }
       });
     });
+  }
+
+  onWindowStageDestroy(): void {
+    EntryAbility.windowLoaded = false;
+    EntryAbility.lastAppliedColorMode = null;
   }
 
   private handleIncomingWant(want: Want): void {

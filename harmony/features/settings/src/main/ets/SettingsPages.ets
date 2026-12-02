@@ -31,6 +31,7 @@ import {
   HARMONY_PALETTES,
   HarmonyPalettePreset,
   HarmonyAdaptiveLayout,
+  HarmonyAppearanceMode,
   HarmonyAppearanceStore,
   HarmonyDynamicLight,
   HarmonyThemeColors,
@@ -2920,17 +2921,8 @@ export struct HarmonySettingsHubPage {
             options: ['深色', '浅色', '跟随系统'],
             selectedIndex: this.modeIndex(),
             onSelect: (idx: number) => {
-              if (idx === 0) {
-                this.appearanceMode = 'dark';
-                this.isDark = true;
-                HarmonyAppearanceStore.applyPalette(this.paletteId, true);
-              } else if (idx === 1) {
-                this.appearanceMode = 'light';
-                this.isDark = false;
-                HarmonyAppearanceStore.applyPalette(this.paletteId, false);
-              } else {
-                this.appearanceMode = 'system';
-              }
+              const nextMode: HarmonyAppearanceMode = idx === 0 ? 'dark' : (idx === 1 ? 'light' : 'system');
+              HarmonyAppearanceStore.applyMode(nextMode);
               this.persistAppearanceToDisk();
             }
           })
