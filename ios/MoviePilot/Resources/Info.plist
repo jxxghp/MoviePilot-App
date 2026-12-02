@@ -12,6 +12,7 @@
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>MoviePilotNativePasskeysEnabled</key><true/>
   <key>MoviePilotAPNsEnvironment</key><string>$(MOVIEPILOT_APNS_ENVIRONMENT)</string>
+  <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>org.moviepilot.app.notification</string>
     <key>CFBundleURLSchemes</key><array><string>moviepilot-app</string></array>

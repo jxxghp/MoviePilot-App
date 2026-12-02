@@ -629,6 +629,7 @@ final class NativeAppModel: ObservableObject {
       let forgettingActiveSession = manager.currentSession?.instance.id == instance.id
       WidgetService.shared.endSession(instanceId: instance.id, clear: true)
       NotificationService.shared.clearStoredState(for: instance.id)
+      NotificationService.shared.clearSharedIcons(for: instance.address)
       await LegacyWebsiteStorage.erase(for: instance.id)
       await PluginRemoteDiskCache.shared.clear(instanceOrigin: instance.address.url.absoluteString)
       if forgettingActiveSession {

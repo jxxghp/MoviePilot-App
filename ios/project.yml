@@ -51,6 +51,8 @@ targets:
       - package: VLCKit
       - target: MoviePilotWidgets
         embed: true
+      - target: MoviePilotNotificationService
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moviepilot.app
@@ -77,6 +79,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.moviepilot.app.widgets
         INFOPLIST_FILE: MoviePilotWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_ENTITLEMENTS: MoviePilotWidgets/Widgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+  MoviePilotNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MoviePilotNotificationService
+        excludes: [Info.plist]
+    dependencies:
+      - package: MoviePilotCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moviepilot.app.notifications
+        INFOPLIST_FILE: MoviePilotNotificationService/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        # 通知扩展只需要与小组件相同的共享组，复用同一份权限文件，避免两处组名不一致。
         CODE_SIGN_ENTITLEMENTS: MoviePilotWidgets/Widgets.entitlements
         APPLICATION_EXTENSION_API_ONLY: true
         SKIP_INSTALL: true
