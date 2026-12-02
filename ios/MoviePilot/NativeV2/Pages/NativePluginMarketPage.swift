@@ -1298,26 +1298,38 @@ private struct NativePluginStorePage: View {
       repositories: selectedRepositories)
   }
 
-  /// 筛选胶囊只出现在市场页，已安装插件页不复用此视图。
+  /// 筛选胶囊单行横滑，清除图标固定在尾部，避免窄屏或大字号时被挤出可视区域。
   private var facetFilters: some View {
-    ScrollView(.horizontal) {
-      HStack(spacing: 8) {
-        facetMenu(title: "作者", values: facetOptions.authors, selection: $selectedAuthors)
-        facetMenu(title: "标签", values: facetOptions.labels, selection: $selectedLabels)
-        facetMenu(
-          title: "仓库", values: facetOptions.repositories, selection: $selectedRepositories,
-          displayValue: PluginMarketFacetOptions.repositoryTitle(for:))
-        if hasSelectedFacets {
-          Button("全部清除") { clearAllFacets() }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.plain)
-            .foregroundStyle(NativeTheme.brand)
-            .accessibilityLabel("清除全部市场筛选")
+    HStack(spacing: 6) {
+      ScrollView(.horizontal) {
+        HStack(spacing: 8) {
+          facetMenu(title: "作者", values: facetOptions.authors, selection: $selectedAuthors)
+          facetMenu(title: "标签", values: facetOptions.labels, selection: $selectedLabels)
+          facetMenu(
+            title: "仓库", values: facetOptions.repositories, selection: $selectedRepositories,
+            displayValue: PluginMarketFacetOptions.repositoryTitle(for:))
         }
+        .frame(minHeight: 44)
+        .padding(.vertical, 2)
       }
-      .padding(.vertical, 2)
+      .scrollIndicators(.hidden)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if hasSelectedFacets {
+        Button(action: clearAllFacets) {
+          Image(systemName: "xmark")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(NativeTheme.brand)
+            .frame(width: 34, height: 34)
+            .background(NativeTheme.brand.opacity(0.13), in: Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("清除全部市场筛选")
+        .accessibilityIdentifier("native-market-clear-filters")
+      }
     }
-    .scrollIndicators(.hidden)
     .accessibilityIdentifier("native-market-facet-filters")
   }
 

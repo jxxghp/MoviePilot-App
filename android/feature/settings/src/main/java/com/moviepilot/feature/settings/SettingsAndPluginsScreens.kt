@@ -1487,20 +1487,6 @@ fun PluginsCenterScreen(
                             selectedMarketRepositories = it
                         }
                     }
-                    if (hasMarketFacetFilters) {
-                        item {
-                            NativeAdaptivePill(
-                                title = "清除筛选",
-                                selected = false,
-                                icon = Icons.Rounded.Close,
-                                onClick = {
-                                    selectedMarketAuthors = emptySet()
-                                    selectedMarketLabels = emptySet()
-                                    selectedMarketRepositories = emptySet()
-                                },
-                            )
-                        }
-                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -1579,7 +1565,7 @@ fun PluginsCenterScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = if (pageIdx == 1 && hasMarketFacetFilters) "可调整作者、标签或仓库条件，或清除筛选后重试。" else if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
+                                                text = if (pageIdx == 1 && hasMarketFacetFilters) "可调整作者、标签或仓库条件后重试。" else if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
                                                 color = colors.textSecondary,
                                                 fontSize = 12.5.sp,
                                             )

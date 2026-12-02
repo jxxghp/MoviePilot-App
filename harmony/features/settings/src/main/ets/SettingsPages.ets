@@ -1634,46 +1634,61 @@ export struct HarmonyPluginsPage {
     .height('100%')
   }
 
+  /** 筛选项保持单行横滑，清除图标固定在尾部，窄屏与大字号均不挤出可视区域。 */
   @Builder
   private marketFacetPillsBuilder() {
-    Scroll() {
-      Row({ space: 8 }) {
-        NativeAdaptivePill({
-          title: this.marketFacetSelectedCount('author') > 0
-            ? `作者 ${this.marketFacetSelectedCount('author')}` : '作者',
-          selected: this.marketFacetSelectedCount('author') > 0,
-          trailingSymbol: 'sys.symbol.chevron_down',
-          onTap: () => { this.openMarketFacetSheet('author'); }
-        })
-        NativeAdaptivePill({
-          title: this.marketFacetSelectedCount('label') > 0
-            ? `标签 ${this.marketFacetSelectedCount('label')}` : '标签',
-          selected: this.marketFacetSelectedCount('label') > 0,
-          trailingSymbol: 'sys.symbol.chevron_down',
-          onTap: () => { this.openMarketFacetSheet('label'); }
-        })
-        NativeAdaptivePill({
-          title: this.marketFacetSelectedCount('repository') > 0
-            ? `仓库 ${this.marketFacetSelectedCount('repository')}` : '仓库',
-          selected: this.marketFacetSelectedCount('repository') > 0,
-          trailingSymbol: 'sys.symbol.chevron_down',
-          onTap: () => { this.openMarketFacetSheet('repository'); }
-        })
-        if (pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
-          Button('清空全部')
-            .height(32)
-            .padding({ left: 12, right: 12 })
-            .borderRadius(16)
-            .fontSize(12)
-            .fontColor(mpSecondaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .onClick(() => { this.clearAllMarketFacets(); })
+    Row({ space: 6 }) {
+      Scroll() {
+        Row({ space: 8 }) {
+          NativeAdaptivePill({
+            title: this.marketFacetSelectedCount('author') > 0
+              ? `作者 ${this.marketFacetSelectedCount('author')}` : '作者',
+            selected: this.marketFacetSelectedCount('author') > 0,
+            trailingSymbol: 'sys.symbol.chevron_down',
+            onTap: () => { this.openMarketFacetSheet('author'); }
+          })
+          NativeAdaptivePill({
+            title: this.marketFacetSelectedCount('label') > 0
+              ? `标签 ${this.marketFacetSelectedCount('label')}` : '标签',
+            selected: this.marketFacetSelectedCount('label') > 0,
+            trailingSymbol: 'sys.symbol.chevron_down',
+            onTap: () => { this.openMarketFacetSheet('label'); }
+          })
+          NativeAdaptivePill({
+            title: this.marketFacetSelectedCount('repository') > 0
+              ? `仓库 ${this.marketFacetSelectedCount('repository')}` : '仓库',
+            selected: this.marketFacetSelectedCount('repository') > 0,
+            trailingSymbol: 'sys.symbol.chevron_down',
+            onTap: () => { this.openMarketFacetSheet('repository'); }
+          })
         }
+        .constraintSize({ minHeight: 44 })
       }
-      .padding({ left: 16, right: 16 })
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
+      .layoutWeight(1)
+      if (pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
+        Button({ type: ButtonType.Circle }) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(14)
+              .fontColor([this.accentHex])
+          }
+          .width(34)
+          .height(34)
+          .borderRadius(17)
+          .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '16'))
+        }
+        .width(44)
+        .height(44)
+        .padding(5)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText('清除全部市场筛选')
+        .onClick(() => { this.clearAllMarketFacets(); })
+      }
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
+    .padding({ left: 16, right: 16 })
     .width('100%')
   }
 
