@@ -67,6 +67,36 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertNotIn("played", cards[3])
         self.assertEqual(self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-b")[0], 401)
 
+    def test_storage_instances_keep_identity_case_paths_and_legacy_first(self):
+        """真实回环验证同路径删除不跨账号、类型别名取首项且未知 ID 不回退。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"storage-instances","reset":true}')[0], 200)
+        _, response = self.request("/a/api/v1/storage/options", token="synthetic-native-a")
+        self.assertEqual([row.get("id") for row in response["data"]], ["local", "account-SMB-a", "account-SMB-A"])
+        _, setting = self.request("/a/api/v1/system/setting/Storages", token="synthetic-native-a")
+        self.assertEqual(setting["data"]["value"], response["data"])
+        self.assertEqual(self.request("/a/api/v1/system/setting/Directories", json.dumps([{
+            "storage": "account-SMB-A", "library_storage": "account-SMB-a", "transfer_type": "copy",
+        }]).encode(), token="synthetic-native-a")[0], 200)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["DIRECTORY account-SMB-A|account-SMB-a|copy"], 1)
+
+        def storage(action, reference):
+            """用与原生客户端相同的 JSON 结构调用存储端点。"""
+            return self.request("/a/api/v1/storage/" + action, json.dumps({
+                "storage": reference, "type": "file", "path": "/sample.mkv", "fileid": "shared-file",
+            }).encode(), token="synthetic-native-a")
+
+        self.assertEqual(storage("delete", "account-SMB-A")[0], 200)
+        _, work = storage("list", "account-SMB-A")
+        _, home = storage("list", "account-SMB-a")
+        _, legacy = storage("list", "smb")
+        self.assertFalse(any(row["fileid"] == "shared-file" for row in work["data"]))
+        self.assertTrue(any(row["fileid"] == "shared-file" for row in home["data"]))
+        self.assertEqual(home["data"], legacy["data"])
+        self.assertEqual(storage("delete", "missing-id")[0], 422)
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"storage-instances","reset":true}')[0], 200)
+        self.assertTrue(any(row["fileid"] == "shared-file" for row in storage("list", "account-SMB-A")[1]["data"]))
+
     def test_agent_and_dashboard_use_current_routes(self):
         """当前 Agent 命名空间和首页遥测均有显式夹具，旧接口不能悄悄继续成功。"""
         for endpoint in ("message/agent/commands", "message/agent/sessions", "dashboard/cpu",
@@ -74,6 +104,18 @@ class NativeFixtureTests(unittest.TestCase):
                          "dashboard/system", "dashboard/transfer", "github/community", "rule/groups"):
             self.assertEqual(self.request("/a/api/v1/" + endpoint, token="synthetic-native-a")[0], 200)
         self.assertEqual(self.request("/a/api/v1/agent/commands", token="synthetic-native-a")[0], 404)
+
+    def test_settings_update_status_is_explicit_and_admin_only(self):
+        """设置页附带的只读更新状态有明确合同，不静默忽略未声明请求。"""
+        path = "/a/api/v1/system/update/status"
+        status, response = self.request(path, token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(response["data"]["state"], "idle")
+        self.assertFalse(response["data"]["can_install"])
+        self.assertEqual(self.request(path, token="synthetic-native-b")[0], 401)
+        self.assertEqual(self.request("/b/api/v1/system/update/status", token="synthetic-native-b")[0], 403)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["unexpected"], {})
 
     def test_calendar_requires_window_and_search_only_has_no_subscription(self):
         """夹具保持真实日期必填合同，搜索专用账号不隐式授予订阅。"""

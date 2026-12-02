@@ -110,6 +110,8 @@ struct NativeBrandOptionGrid: View {
   @Binding var selection: String
   var columns: Int = 3
   var disabled: Bool = false
+  var caseSensitive: Bool = false
+  var accessibilityPrefix: String = ""
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
@@ -118,7 +120,8 @@ struct NativeBrandOptionGrid: View {
       repeating: GridItem(.flexible(), spacing: 10), count: max(columns, 1))
     LazyVGrid(columns: gridColumns, spacing: 10) {
       ForEach(items) { item in
-        let isSelected = selection.lowercased() == item.id.lowercased()
+        let isSelected =
+          caseSensitive ? selection == item.id : selection.lowercased() == item.id.lowercased()
         Button {
           guard !disabled else { return }
           withAnimation(.easeOut(duration: 0.16)) {
@@ -129,11 +132,14 @@ struct NativeBrandOptionGrid: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityIdentifier(
+          accessibilityPrefix.isEmpty ? "" : "\(accessibilityPrefix)-\(item.id)")
       }
     }
     .opacity(disabled ? 0.72 : 1.0)
   }
 
+  /// 构建单个品牌选项；存储实例的选中判断由调用方采用大小写敏感身份。
   private func brandTile(item: NativeBrandChoiceItem, isSelected: Bool) -> some View {
     VStack(spacing: 8) {
       NativeBrandIcon(
