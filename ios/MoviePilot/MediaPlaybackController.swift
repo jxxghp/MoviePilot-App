@@ -6447,9 +6447,13 @@ struct PlaybackChapterSheetView: View {
       HStack(spacing: 6) {
         Text(L10n.text("章节"))
           .font(.headline)
-        Text(L10n.format("共 %d 个", chapters.count))
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        Text(
+          currentIndex.map {
+            "\(L10n.format("共 %d 个", chapters.count)) · \(L10n.format("当前第 %d 个", $0 + 1))"
+          } ?? L10n.format("共 %d 个", chapters.count)
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
         Spacer(minLength: 0)
         Button {
           dismiss()
@@ -6494,10 +6498,9 @@ struct PlaybackChapterSheetView: View {
         }
         .scrollIndicators(.hidden)
         .onAppear {
+          // 只滚到当前章节，并让后面的章节紧接在下方，避免从顶部一路拖到底。
           guard let currentIndex, currentIndex > 2 else { return }
-          withAnimation(.easeOut(duration: 0.2)) {
-            proxy.scrollTo(currentIndex, anchor: .center)
-          }
+          proxy.scrollTo(currentIndex, anchor: .top)
         }
       }
     }
@@ -6572,32 +6575,39 @@ private struct PlaybackChapterDrawer: View {
           let visibleRows = min(max(chapters.count, 1), 5)
           let rowHeight = max(
             50, (proxy.size.height - CGFloat(visibleRows - 1) - 2) / CGFloat(visibleRows))
-          ScrollView {
-            LazyVStack(spacing: 1) {
-              ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
-                Button {
-                  dismiss()
-                  onSelect(chapter)
-                } label: {
-                  PlaybackChapterRow(
-                    index: index,
-                    chapter: chapter,
-                    isCurrent: index == currentIndex,
-                    accent: appearance.accentColor,
-                    image: chapter.imageUrl.flatMap { images[$0] },
-                    compact: true
-                  )
+          ScrollViewReader { scrollProxy in
+            ScrollView {
+              LazyVStack(spacing: 1) {
+                ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+                  Button {
+                    dismiss()
+                    onSelect(chapter)
+                  } label: {
+                    PlaybackChapterRow(
+                      index: index,
+                      chapter: chapter,
+                      isCurrent: index == currentIndex,
+                      accent: appearance.accentColor,
+                      image: chapter.imageUrl.flatMap { images[$0] },
+                      compact: true
+                    )
+                  }
+                  .buttonStyle(.plain)
+                  .frame(height: rowHeight)
+                  .id(index)
+                  .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
+                  .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
                 }
-                .buttonStyle(.plain)
-                .frame(height: rowHeight)
-                .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
-                .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
               }
+              .padding(.horizontal, 8)
+              .padding(.bottom, 2)
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
+            .scrollIndicators(.hidden)
+            .onAppear {
+              guard let currentIndex, currentIndex > 2 else { return }
+              scrollProxy.scrollTo(currentIndex, anchor: .top)
+            }
           }
-          .scrollIndicators(.hidden)
         }
       }
       .frame(width: 252)
