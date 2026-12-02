@@ -2976,7 +2976,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       let host = UIHostingController(rootView: sheet)
       if let presentation = host.sheetPresentationController {
         let rows = min(chapters.count, 5)
-        let contentHeight = min(max(240, 76 + CGFloat(rows) * 63), 420)
+        let contentHeight = min(max(140, 52 + CGFloat(rows) * 63), 420)
         presentation.detents = [
           .custom(identifier: .init("playback-chapter")) { _ in contentHeight },
         ]
