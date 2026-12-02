@@ -5,13 +5,16 @@ import UserNotifications
 @main
 @MainActor
 final class AppDelegate: UIResponder, UIApplicationDelegate {
-  /// 使用声明式 Scene 配置建立单窗口会话。
+  /// 使用声明式 Scene 配置建立单窗口会话，并在后台低优先级预热 MPV 字幕字体缓存避免首次起播卡顿。
   func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = NotificationService.shared
     LanguageSettings.refreshShortcuts()
+    DispatchQueue.global(qos: .utility).async {
+      MpvSubtitleFontResolver.prewarm()
+    }
     return true
   }
 

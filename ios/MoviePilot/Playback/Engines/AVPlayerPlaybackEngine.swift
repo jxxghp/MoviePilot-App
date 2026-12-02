@@ -31,11 +31,15 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
 
   private let player = AVPlayer()
   private let hostView = AVPlayerHostView()
+  private var playerStatusObserver: NSKeyValueObservation?
   private var itemStatusObserver: NSKeyValueObservation?
   private var timeControlObserver: NSKeyValueObservation?
   private var playbackBufferEmptyObserver: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
+  private var failedToEndObserver: NSObjectProtocol?
+  private var stalledObserver: NSObjectProtocol?
   private var currentItem: AVPlayerItem?
+  private var isAudioMedia = false
   private var desiredRate: Float = 1.0
   private var pendingStartPositionMs: Int = 0
   private var hasAppliedStartSeek = false
@@ -56,6 +60,17 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     hostView.playerLayer.videoGravity = .resizeAspect
     player.automaticallyWaitsToMinimizeStalling = true
 
+    playerStatusObserver = player.observe(\.status, options: [.new]) { [weak self] avPlayer, _ in
+      let status = avPlayer.status
+      let err = avPlayer.error
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if status == .failed {
+          self.onStateChanged?(.error(Self.classifyError(err)))
+        }
+      }
+    }
+
     timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) {
       [weak self] avPlayer, _ in
       let status = avPlayer.timeControlStatus
@@ -63,7 +78,9 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
         guard let self else { return }
         switch status {
         case .playing:
-          self.onStateChanged?(.playing)
+          if self.hasAppliedStartSeek {
+            self.onStateChanged?(.playing)
+          }
         case .waitingToPlayAtSpecifiedRate:
           self.onStateChanged?(.buffering)
         case .paused:
@@ -107,6 +124,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     get { desiredRate }
     set {
       desiredRate = max(0.5, min(capabilities.maxRate, newValue))
+      player.defaultRate = desiredRate
       if player.timeControlStatus == .playing || player.rate > 0.01 {
         player.rate = desiredRate
       }
@@ -143,10 +161,12 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     clearCurrentItemObservers()
     cachedAudioTracks = []
     cachedSubtitleTracks = []
+    isAudioMedia = options.isAudio
     pendingStartPositionMs = max(0, options.startPositionMs)
     hasAppliedStartSeek = pendingStartPositionMs <= 0
     hostView.playerLayer.isHidden = !hasAppliedStartSeek
     desiredRate = max(0.5, min(capabilities.maxRate, options.rate))
+    player.defaultRate = desiredRate
     player.allowsExternalPlayback = !options.isAudio
     hostView.playerLayer.videoGravity = options.aspectFill ? .resizeAspectFill : .resizeAspect
 
@@ -196,9 +216,22 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
         guard let self, self.currentItem === observed else { return }
         switch status {
         case .readyToPlay:
-          self.applyInitialSeekIfNeeded(for: observed)
+          if await self.hasUndecodableVideoOnly(for: observed) {
+            guard self.currentItem === observed else { return }
+            self.onStateChanged?(.error(.decoderFailure))
+            return
+          }
+          guard self.currentItem === observed else { return }
+          if !self.hasAppliedStartSeek {
+            self.applyInitialSeekIfNeeded(for: observed)
+          } else if self.playRequested {
+            self.resumePlaybackIfRequested()
+          }
           await self.reloadTracks(for: observed)
-          if self.player.rate > 0.01 {
+          guard self.currentItem === observed else { return }
+          if self.playRequested && self.hasAppliedStartSeek && self.player.rate <= 0.01 {
+            self.resumePlaybackIfRequested()
+          } else if self.player.rate > 0.01 && abs(self.player.rate - self.desiredRate) >= 0.01 {
             self.player.rate = self.desiredRate
           }
         case .failed:
@@ -233,10 +266,44 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
       }
     }
 
+    let itemID = ObjectIdentifier(item)
+    failedToEndObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemFailedToPlayToEndTime,
+      object: item,
+      queue: .main
+    ) { [weak self] notification in
+      let kind = Self.classifyError(
+        notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
+      MainActor.assumeIsolated {
+        guard let self, let current = self.currentItem, ObjectIdentifier(current) == itemID else {
+          return
+        }
+        self.onStateChanged?(.error(kind))
+      }
+    }
+
+    stalledObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemPlaybackStalled,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let current = self.currentItem, ObjectIdentifier(current) == itemID else {
+          return
+        }
+        self.onStateChanged?(.buffering)
+        if self.playRequested, self.hasAppliedStartSeek,
+          self.player.timeControlStatus == .paused
+        {
+          self.resumePlaybackIfRequested()
+        }
+      }
+    }
+
     player.replaceCurrentItem(with: item)
   }
 
-  /// 保存播放意图，带断点的媒体必须等待初始 seek 完成后才输出音视频。
+  /// 保存播放意图，带断点的媒体必须等待初始 seek 完成后才输出音视频；遵循缓冲防卡顿策略避免在开头空缓冲强播卡死。
   func play() {
     playRequested = true
     guard hasAppliedStartSeek else {
@@ -245,7 +312,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
       }
       return
     }
-    player.playImmediately(atRate: desiredRate)
+    resumePlaybackIfRequested()
   }
 
   /// 暂停同时撤回待起播意图，防止定位完成的迟到回调恢复播放。
@@ -254,12 +321,34 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     player.pause()
   }
 
+  /// 按 `defaultRate` 启动或恢复播放，保持 `automaticallyWaitsToMinimizeStalling` 生效。
+  private func resumePlaybackIfRequested() {
+    guard playRequested, hasAppliedStartSeek else { return }
+    player.defaultRate = desiredRate
+    player.play()
+  }
+
+  /// 检查视频轨是否存在但系统硬解全部不支持解码，以便立即切至 MPV 全能内核而非黑屏卡在开头。
+  private func hasUndecodableVideoOnly(for item: AVPlayerItem) async -> Bool {
+    guard !isAudioMedia else { return false }
+    guard let videoTracks = try? await item.asset.loadTracks(withMediaType: .video),
+      !videoTracks.isEmpty
+    else { return false }
+    for track in videoTracks {
+      if (try? await track.load(.isDecodable)) == true {
+        return false
+      }
+    }
+    return true
+  }
+
   /// 只在当前媒体就绪后定位，成功回执后才显示视频并兑现播放意图。
   private func applyInitialSeekIfNeeded(for item: AVPlayerItem) {
     guard currentItem === item, !hasAppliedStartSeek, !isApplyingStartSeek else { return }
     isApplyingStartSeek = true
     let target = CMTime(value: CMTimeValue(pendingStartPositionMs), timescale: 1000)
-    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) {
+    let tolerance = CMTime(value: 500, timescale: 1000)
+    player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) {
       [weak self, weak item] finished in
       Task { @MainActor [weak self, weak item] in
         guard let self, let item, self.currentItem === item else { return }
@@ -271,7 +360,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
         self.hasAppliedStartSeek = true
         self.hostView.playerLayer.isHidden = false
         if self.playRequested {
-          self.player.playImmediately(atRate: self.desiredRate)
+          self.resumePlaybackIfRequested()
         }
       }
     }
@@ -345,6 +434,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
   func stopAndReleaseAsync(on queue: DispatchQueue, completion: (@Sendable () -> Void)?) {
     playRequested = false
     clearCurrentItemObservers()
+    playerStatusObserver = nil
     timeControlObserver = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
@@ -363,6 +453,14 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     if let endObserver {
       NotificationCenter.default.removeObserver(endObserver)
       self.endObserver = nil
+    }
+    if let failedToEndObserver {
+      NotificationCenter.default.removeObserver(failedToEndObserver)
+      self.failedToEndObserver = nil
+    }
+    if let stalledObserver {
+      NotificationCenter.default.removeObserver(stalledObserver)
+      self.stalledObserver = nil
     }
   }
 
@@ -393,7 +491,7 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
     onTracksChanged?()
   }
 
-  private static func classifyError(_ error: Error?) -> PlaybackEngineErrorKind {
+  private nonisolated static func classifyError(_ error: Error?) -> PlaybackEngineErrorKind {
     guard let nsError = error as NSError? else { return .unknown }
     if nsError.domain == NSURLErrorDomain {
       if nsError.code == NSURLErrorUserAuthenticationRequired {

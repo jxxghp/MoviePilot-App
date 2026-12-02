@@ -25,4 +25,48 @@ struct PlaybackResumePolicyTests {
     #expect(
       PlaybackResumePolicy.position(localMs: 700_000, serverMs: nil, durationMs: 600_000) == nil)
   }
+
+  /// 入场转场未完成、尚未挂入窗口或已有弹窗时不得暂停播放器并弹续播提示。
+  @Test func defersResumePromptUntilPlayerPresentationCompletes() {
+    #expect(
+      !PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: false, hasWindow: true, isTransitioning: false, hasPresentedChild: false))
+    #expect(
+      !PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: true, hasWindow: false, isTransitioning: false, hasPresentedChild: false))
+    #expect(
+      !PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: true, hasWindow: true, isTransitioning: true, hasPresentedChild: false))
+    #expect(
+      !PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: true, hasWindow: true, isTransitioning: false, hasPresentedChild: true))
+    #expect(
+      PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: true, hasWindow: true, isTransitioning: false, hasPresentedChild: false))
+  }
+
+  /// 只有在播放态下位置真实超过起播基准后才算起播成功，防止停在 00:00 被误判为正常播放。
+  @Test func detectsRealStartupPlaybackProgress() {
+    #expect(
+      !PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 0, initialPositionMs: 0, isPlaying: true))
+    #expect(
+      !PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 250, initialPositionMs: 0, isPlaying: true))
+    #expect(
+      !PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 500, initialPositionMs: 0, isPlaying: false))
+    #expect(
+      PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 350, initialPositionMs: 0, isPlaying: true))
+    #expect(
+      !PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 120_100, initialPositionMs: 120_000, isPlaying: true))
+    #expect(
+      PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 120_400, initialPositionMs: 120_000, isPlaying: true))
+    #expect(
+      PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: 100, initialPositionMs: 0, isPlaying: true, durationMs: 200))
+  }
 }

@@ -1447,10 +1447,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var lastObservedPositionMs = 0
   private var lastObservedDurationMs = 0
   private var hasPlayedCurrentItem = false
+  private var hasObservedPlaybackProgress = false
+  private var userPausedPlayback = false
   private var didFallbackFromStrmDirect = false
   private var activeRoute: PlaybackRouteCandidate?
   private var remainingFallbackRoutes: [PlaybackRouteCandidate] = []
   private var routeFallbackTask: Task<Void, Never>?
+  private var startupWatchdogTask: Task<Void, Never>?
   private var syncState = PlaybackSyncState()
 
   // Music utility bar buttons
@@ -1617,14 +1620,14 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     fatalError("Use init(manifest:client:instanceId:itemId:displayTitle:)")
   }
 
-  /// 当前页面进入全屏播放并创建系统控制与播放会话。
+  /// 当前页面进入全屏播放并创建系统控制与播放会话；先激活音频会话再初始化引擎，避免底层音频时钟启动失败。
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .black
     showRemainingTime = isAudioPlayback
     configureViews()
-    guard configurePlayer() else { return }
     configureAudioSession()
+    guard configurePlayer() else { return }
     configureRemoteCommands()
     configureAppLifecycleObservers()
     if let client {
@@ -1694,6 +1697,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if !isAudioPlayback {
       updateIdleTimerDisabled(engine?.isPlaying == true)
     }
+    offerResumeIfNeeded(duration: max(lastObservedDurationMs, engine?.durationMs ?? 0))
     scheduleControlsHide()
   }
 
@@ -2881,10 +2885,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func updateVideoControlsLayout() {
     let width = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
     let isLandscape = view.bounds.width > view.bounds.height
+    let isLoadingVideo = !videoReadyForControls && !currentEngineFailed
     if videoTopBarIsLandscape != isLandscape {
       videoTopBarIsLandscape = isLandscape
       for control in videoLandscapeOnlyTopControls {
-        control.isHidden = !isLandscape
+        control.isHidden = isLoadingVideo || !isLandscape
       }
       videoMoreButton.menu = makePlaybackMenu()
     }
@@ -3655,6 +3660,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     autoPlay: Bool,
     pendingSubtitleFile: URL? = nil
   ) throws {
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
+    hasObservedPlaybackProgress = false
+    userPausedPlayback = false
+
     let oldEngine = self.engine
     oldEngine?.onStateChanged = nil
     oldEngine?.onTracksChanged = nil
@@ -3696,6 +3706,39 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if autoPlay {
       newEngine.play()
     }
+    if !isAudioPlayback && kind == .native {
+      scheduleNativeStartupWatchdog(for: newEngine)
+    }
+  }
+
+  /// 系统原生 `AVPlayer` 在部分容器或解码异常流上可能不回调 `failed` 而永久停在开头，超时未推进时自动触发切核兜底。
+  private func scheduleNativeStartupWatchdog(for targetEngine: any PlaybackEngine) {
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = Task { [weak self, weak targetEngine] in
+      try? await Task.sleep(for: .seconds(8))
+      guard !Task.isCancelled, let self, let targetEngine,
+        !self.closed,
+        self.engine === targetEngine,
+        self.activeEngineKind == .native,
+        !self.hasObservedPlaybackProgress,
+        !self.resumeDecisionPending,
+        !self.userPausedPlayback,
+        !self.interruption.isInterrupted,
+        UIApplication.shared.applicationState != .background
+      else { return }
+      let livePos = max(self.lastObservedPositionMs, targetEngine.currentTimeMs)
+      let duration = max(self.lastObservedDurationMs, targetEngine.durationMs)
+      guard
+        !PlaybackResumePolicy.hasAdvancedPastStartup(
+          currentPositionMs: livePos,
+          initialPositionMs: self.initialPlaybackPositionMs,
+          isPlaying: targetEngine.isPlaying,
+          durationMs: duration
+        )
+      else { return }
+      self.startupWatchdogTask = nil
+      self.handleEngineError(.decoderFailure)
+    }
   }
 
   /// 绑定当前活动内核的状态与轨道回调，并忽略已切走旧内核的迟到事件。
@@ -3724,6 +3767,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       || currentEngineFailed
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
     isSwitchingEngine = true
     currentEngineFailed = false
     videoReadyForControls = false
@@ -3944,6 +3989,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 两级错误自愈：格式/解码不兼容优先自动切至回退内核，网络/鉴权失败优先沿直连->代理回退；全部耗尽时明确提示并允许点击播放键重新拉流。
   private func handleEngineError(_ errorKind: PlaybackEngineErrorKind) {
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
     let currentPos = max(lastObservedPositionMs, engine?.currentTimeMs ?? 0)
     let isStartupFailure = !hasPlayedCurrentItem || currentPos <= 3_000
     let fallbackCandidate: ResolvedPlaybackEngine? =
@@ -4783,8 +4830,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       name: AVAudioSession.routeChangeNotification,
       object: AVAudioSession.sharedInstance())
     do {
+      // `.playback` 原生支持隔空播放输出；`.allowAirPlay` 仅适用于 `.playAndRecord`，混用会触发 OSStatus -50 导致音频会话激活失败。
       try AVAudioSession.sharedInstance().setCategory(
-        .playback, mode: isAudioPlayback ? .default : .moviePlayback, options: [.allowAirPlay])
+        .playback, mode: isAudioPlayback ? .default : .moviePlayback, options: [])
       try AVAudioSession.sharedInstance().setActive(true)
       if !audioSessionClaimed {
         audioSessionClaimed = true
@@ -5008,6 +5056,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if isPlaying || current > 0 { loading.stopAnimating() }
     if current > 0 { lastObservedPositionMs = current }
     if duration > 0 { lastObservedDurationMs = duration }
+    if !hasObservedPlaybackProgress,
+      PlaybackResumePolicy.hasAdvancedPastStartup(
+        currentPositionMs: current,
+        initialPositionMs: initialPlaybackPositionMs,
+        isPlaying: isPlaying,
+        durationMs: duration
+      )
+    {
+      hasObservedPlaybackProgress = true
+      startupWatchdogTask?.cancel()
+      startupWatchdogTask = nil
+    }
     if isPlaying {
       hasPlayedCurrentItem = true
       applyDefaultRateIfNeeded()
@@ -5079,8 +5139,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       UserDefaults.standard.removeObject(forKey: progressKey)
       return
     }
+    guard
+      PlaybackResumePolicy.canPresentResumePrompt(
+        hasAppeared: playbackDidAppear,
+        hasWindow: view.window != nil,
+        isTransitioning: isBeingPresented || isBeingDismissed,
+        hasPresentedChild: presentedViewController != nil
+      )
+    else { return }
     resumePromptShown = true
     resumeDecisionPending = true
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
     engine?.pause()
     let alert = UIAlertController(
       title: isAudioPlayback ? L10n.text("继续收听？") : L10n.text("继续观看？"),
@@ -5138,9 +5208,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       return
     }
     if engine?.isPlaying == true {
+      userPausedPlayback = true
+      startupWatchdogTask?.cancel()
+      startupWatchdogTask = nil
       engine?.pause()
       reportPlaybackEvent(.pause, isPausedOverride: true)
     } else {
+      userPausedPlayback = false
       cancelUpNextCountdown(markDismissed: false)
       if currentEngineFailed, let source = currentLoadedSource {
         loading.startAnimating()
@@ -5996,6 +6070,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     trackSwitchTask?.cancel()
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
     hideControlsTask?.cancel()
     hideLockedButtonTask?.cancel()
     seekHudTask?.cancel()
@@ -6073,11 +6149,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     scene.requestGeometryUpdate(.iOS(interfaceOrientations: target))
   }
 
-  /// 起播和自动切核期间保留返回、标题与加载圈，直到活动内核进入可播放状态。
+  /// 起播和自动切核期间保留返回、标题、加载圈与右上角更多切核入口，仅隐藏横屏快捷按钮与底部控制栏，直到活动内核进入可播放状态。
   private func updateVideoLoadingChrome() {
     guard !isAudioPlayback else { return }
     let isLoadingVideo = !videoReadyForControls && !currentEngineFailed
-    videoTopActionsStack?.isHidden = isLoadingVideo
+    let isLandscape = isVideoLandscape
+    videoTopActionsStack?.isHidden = false
+    for control in videoLandscapeOnlyTopControls {
+      control.isHidden = isLoadingVideo || !isLandscape
+    }
     controls.isHidden = isLoadingVideo
     transport.isHidden = isLoadingVideo
     if isLoadingVideo {
@@ -6099,6 +6179,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 锁屏播放命令恢复解码器。
   @objc private func remotePlay() -> MPRemoteCommandHandlerStatus {
     guard !interruption.isInterrupted else { return .commandFailed }
+    userPausedPlayback = false
     engine?.play()
     if !isAudioPlayback {
       updateIdleTimerDisabled(true)
@@ -6110,6 +6191,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 锁屏暂停命令暂停解码器。
   @objc private func remotePause() -> MPRemoteCommandHandlerStatus {
     interruption.cancelResume()
+    userPausedPlayback = true
+    startupWatchdogTask?.cancel()
+    startupWatchdogTask = nil
     engine?.pause()
     reportPlaybackEvent(.pause, isPausedOverride: true)
     showControls()

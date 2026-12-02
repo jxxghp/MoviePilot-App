@@ -189,6 +189,7 @@ private final class MpvMetalHostView: UIView {
   let pipDisplayLayer = AVSampleBufferDisplayLayer()
   let metalLayer = MpvMetalLayer()
   var onDrawableSizeChanged: ((CGSize) -> Void)?
+  var onWindowAttached: (() -> Void)?
   private var lastReportedDrawableSize: CGSize = .zero
 
   override init(frame: CGRect) {
@@ -218,6 +219,7 @@ private final class MpvMetalHostView: UIView {
     super.didMoveToWindow()
     if window != nil {
       syncDrawableSize()
+      onWindowAttached?()
     }
   }
 
@@ -227,12 +229,17 @@ private final class MpvMetalHostView: UIView {
   }
 
   func syncDrawableSize() {
-    let scale = max(1.0, window?.screen.nativeScale ?? UIScreen.main.nativeScale)
+    let rawScale =
+      window?.screen.scale
+      ?? (traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale)
+    let scale = max(1.0, rawScale)
     let sourceRect: CGRect
     if bounds.width > 1 && bounds.height > 1 {
       sourceRect = bounds
     } else if let superBounds = superview?.bounds, superBounds.width > 1 && superBounds.height > 1 {
       sourceRect = CGRect(origin: .zero, size: superBounds.size)
+    } else if let windowBounds = window?.bounds, windowBounds.width > 1 && windowBounds.height > 1 {
+      sourceRect = CGRect(origin: .zero, size: windowBounds.size)
     } else {
       sourceRect = CGRect(origin: .zero, size: UIScreen.main.bounds.size)
     }
@@ -992,9 +999,12 @@ final class MpvPlaybackEngine: PlaybackEngine {
     maxRate: 3.0
   )
 
+  private static let maxViewportReconfigCycles = 3
+
   private weak var attachedContainer: UIView?
   private var activeSession: MpvSession?
   private var viewportSettleTask: Task<Void, Never>?
+  private var viewportReconfigCycles = 0
   private var backgroundObserver: NSObjectProtocol?
   private var foregroundObserver: NSObjectProtocol?
   private var isPausedState = true
@@ -1108,6 +1118,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
 
     viewportSettleTask?.cancel()
     viewportSettleTask = nil
+    viewportReconfigCycles = 0
     currentRate = max(0.5, min(capabilities.maxRate, options.rate))
     isPausedState = false
     isSeekableState = false
@@ -1122,13 +1133,15 @@ final class MpvPlaybackEngine: PlaybackEngine {
     if let previous = activeSession {
       activeSession = nil
       previous.hostView.onDrawableSizeChanged = nil
+      previous.hostView.onWindowAttached = nil
       previous.hostView.removeFromSuperview()
       previous.shutdown(notifyQueue: .main, completion: nil)
     }
 
     attachedContainer?.superview?.layoutIfNeeded()
     attachedContainer?.layoutIfNeeded()
-    let initialFrame = attachedContainer?.bounds ?? UIScreen.main.bounds
+    let initialFrame =
+      attachedContainer?.bounds ?? attachedContainer?.window?.bounds ?? UIScreen.main.bounds
     let hostView = MpvMetalHostView(
       frame: initialFrame.width > 1 && initialFrame.height > 1 ? initialFrame : UIScreen.main.bounds
     )
@@ -1162,8 +1175,17 @@ final class MpvPlaybackEngine: PlaybackEngine {
 
     hostView.onDrawableSizeChanged = { [weak self, weak session] newDrawableSize in
       guard let self, let session, self.activeSession === session else { return }
+      self.viewportReconfigCycles = 0
       session.updateTargetDrawableSize(newDrawableSize)
       self.scheduleViewportReconfig(for: session)
+    }
+    hostView.onWindowAttached = { [weak self, weak session] in
+      guard let self, let session, self.activeSession === session, !session.isAudio else { return }
+      self.viewportReconfigCycles = 0
+      session.updateTargetDrawableSize(session.hostView.metalLayer.drawableSize)
+      if !session.isViewportAlignedWithDrawable {
+        self.scheduleViewportReconfig(for: session)
+      }
     }
 
     onStateChanged?(.opening)
@@ -1177,6 +1199,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
 
   private func scheduleViewportReconfig(for session: MpvSession) {
     guard !isPipActive else { return }
+    viewportReconfigCycles += 1
     session.reconfigureVideoViewport()
     viewportSettleTask?.cancel()
     viewportSettleTask = Task { @MainActor [weak self, weak session] in
@@ -1284,6 +1307,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
     if let session = activeSession {
       activeSession = nil
       session.hostView.onDrawableSizeChanged = nil
+      session.hostView.onWindowAttached = nil
       session.hostView.pipDisplayLayer.flushAndRemoveImage()
       session.hostView.removeFromSuperview()
       session.shutdown(notifyQueue: queue, completion: completion)
@@ -1318,6 +1342,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
     if isPipActive {
       return
     }
+    viewportReconfigCycles = 0
     session.setStringAsync(name: "vid", value: "auto")
     scheduleViewportReconfig(for: session)
   }
@@ -1379,7 +1404,11 @@ final class MpvPlaybackEngine: PlaybackEngine {
         if session.isViewportAlignedWithDrawable {
           session.restoreFullFrameViewportIfNeeded()
         } else if viewportSettleTask == nil {
-          scheduleViewportReconfig(for: session)
+          if viewportReconfigCycles < Self.maxViewportReconfigCycles {
+            scheduleViewportReconfig(for: session)
+          } else {
+            session.restoreFullFrameViewportIfNeeded()
+          }
         }
       }
     }
