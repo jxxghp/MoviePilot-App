@@ -219,6 +219,10 @@ class PlaybackParityTest {
         assertEquals(100 to 239, PlaybackPipBridge.clampAspectRatioPair(400, 1600))
 
         assertEquals("community", defaultDashboardModuleIds().first())
+        val moduleIds = defaultDashboardModuleIds()
+        assertEquals(1, moduleIds.count { it == "cpu" })
+        assertEquals(1, moduleIds.count { it == "memory" })
+        assertTrue(moduleIds.indexOf("cpu") < moduleIds.indexOf("memory"))
     }
 
     @Test
