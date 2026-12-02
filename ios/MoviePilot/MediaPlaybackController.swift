@@ -2938,32 +2938,53 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 以自定义半屏面板展示带 16:9 缩略图的章节列表，系统菜单无法承载图片预览。
+  /// 横屏展示右侧窄玻璃抽屉，竖屏展示按内容收紧的半屏面板。
   private func presentChapterSheet() {
     guard !isAudioPlayback else { return }
     let chapters = validVideoChapters()
     guard !chapters.isEmpty else { return }
     let currentMs = max(0, engine?.currentTimeMs ?? lastObservedPositionMs)
-    let sheet = PlaybackChapterSheetView(
-      chapters: chapters,
-      currentStartMs: currentMs,
-      loadImage: { [weak self] url in
-        guard let self, let client = self.client else { return nil }
-        if let cached = self.chapterImageCache.object(forKey: url as NSURL) { return cached }
-        guard let image = await client.loadChapterImage(url) else { return nil }
-        self.chapterImageCache.setObject(image, forKey: url as NSURL)
-        return image
-      },
-      onSelect: { [weak self] chapter in
-        self?.seekToChapter(chapter)
-      }
-    )
-    let host = UIHostingController(rootView: sheet)
-    if let presentation = host.sheetPresentationController {
-      presentation.detents = [.medium(), .large()]
-      presentation.prefersGrabberVisible = true
+    let loadImage: (URL) async -> UIImage? = { [weak self] url in
+      guard let self, let client = self.client else { return nil }
+      if let cached = self.chapterImageCache.object(forKey: url as NSURL) { return cached }
+      guard let image = await client.loadChapterImage(url) else { return nil }
+      self.chapterImageCache.setObject(image, forKey: url as NSURL)
+      return image
     }
-    present(host, animated: true)
+    let onSelect: (PlaybackChapter) -> Void = { [weak self] chapter in
+      self?.seekToChapter(chapter)
+    }
+    if view.bounds.width > view.bounds.height {
+      let drawer = PlaybackChapterDrawer(
+        chapters: chapters,
+        currentStartMs: currentMs,
+        loadImage: loadImage,
+        onSelect: onSelect
+      )
+      let host = UIHostingController(rootView: drawer)
+      host.view.backgroundColor = .clear
+      host.modalPresentationStyle = .overFullScreen
+      host.modalTransitionStyle = .crossDissolve
+      present(host, animated: true)
+    } else {
+      let sheet = PlaybackChapterSheetView(
+        chapters: chapters,
+        currentStartMs: currentMs,
+        loadImage: loadImage,
+        onSelect: onSelect
+      )
+      let host = UIHostingController(rootView: sheet)
+      if let presentation = host.sheetPresentationController {
+        let rows = min(chapters.count, 5)
+        let contentHeight = min(max(240, 76 + CGFloat(rows) * 63), 420)
+        presentation.detents = [
+          .custom(identifier: .init("playback-chapter")) { _ in contentHeight },
+        ]
+        presentation.prefersGrabberVisible = true
+        presentation.preferredCornerRadius = 24
+      }
+      present(host, animated: true)
+    }
   }
 
   /// 计算中央左侧按钮的目标上一章节；无章节或已过第一章节前则回退到上一集。
@@ -6413,6 +6434,7 @@ struct PlaybackChapterSheetView: View {
   let onSelect: (PlaybackChapter) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var images: [URL: UIImage] = [:]
 
   /// 当前播放位置命中的章节索引，用于高亮与初始滚动。
@@ -6421,80 +6443,64 @@ struct PlaybackChapterSheetView: View {
   }
 
   var body: some View {
-    NavigationStack {
-      ScrollViewReader { proxy in
-        List {
-          ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
-            row(index: index, chapter: chapter)
-              .id(index)
-              .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-          }
-        }
-        .listStyle(.plain)
-        .onAppear {
-          guard let currentIndex else { return }
-          proxy.scrollTo(currentIndex, anchor: .center)
-        }
-      }
-      .navigationTitle(L10n.text("章节"))
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button(L10n.text("完成")) { dismiss() }
-        }
-      }
-    }
-  }
-
-  /// 单行章节：缩略图、标题与起点时间，当前章节使用强调色和播放图标标记。
-  private func row(index: Int, chapter: PlaybackChapter) -> some View {
-    Button {
-      dismiss()
-      onSelect(chapter)
-    } label: {
-      HStack(spacing: 12) {
-        thumbnail(chapter)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title)
-            .font(.subheadline.weight(index == currentIndex ? .semibold : .regular))
-            .foregroundStyle(index == currentIndex ? Color.accentColor : Color.primary)
-            .lineLimit(2)
-          Text(Self.format(milliseconds: chapter.startMs))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 0)
-        if index == currentIndex {
-          Image(systemName: "play.fill")
-            .font(.caption)
-            .foregroundStyle(Color.accentColor)
-        }
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
-    .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
-  }
-
-  /// 固定 16:9 缩略图；缺图或加载失败时保留暗色占位。
-  @ViewBuilder
-  private func thumbnail(_ chapter: PlaybackChapter) -> some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .fill(Color.white.opacity(0.08))
-      if let url = chapter.imageUrl, let image = images[url] {
-        Image(uiImage: image)
-          .resizable()
-          .scaledToFill()
-      } else {
-        Image(systemName: "film")
+    VStack(spacing: 0) {
+      HStack(spacing: 6) {
+        Text(L10n.text("章节"))
+          .font(.headline)
+        Text(L10n.format("共 %d 个", chapters.count))
           .font(.caption)
           .foregroundStyle(.secondary)
+        Spacer(minLength: 0)
+        Button {
+          dismiss()
+        } label: {
+          Image(systemName: "xmark")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 26, height: 26)
+            .background(Color.primary.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("关闭"))
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 14)
+      .padding(.bottom, 8)
+
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(spacing: 1) {
+            ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+              Button {
+                dismiss()
+                onSelect(chapter)
+              } label: {
+                PlaybackChapterRow(
+                  index: index,
+                  chapter: chapter,
+                  isCurrent: index == currentIndex,
+                  accent: appearance.accentColor,
+                  image: chapter.imageUrl.flatMap { images[$0] }
+                )
+              }
+              .buttonStyle(.plain)
+              .id(index)
+              .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
+              .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
+            }
+          }
+          .padding(.horizontal, 8)
+          .padding(.bottom, 10)
+        }
+        .scrollIndicators(.hidden)
+        .onAppear {
+          guard let currentIndex, currentIndex > 2 else { return }
+          withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(currentIndex, anchor: .center)
+          }
+        }
       }
     }
-    .frame(width: 96, height: 54)
-    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
   }
 
   /// 按章节 URL 懒加载缩略图并缓存到当前面板状态。
@@ -6502,6 +6508,181 @@ struct PlaybackChapterSheetView: View {
     guard let url = chapter.imageUrl, images[url] == nil else { return }
     guard let image = await loadImage(url), !Task.isCancelled else { return }
     images[url] = image
+  }
+}
+
+/// 横屏章节抽屉：保留右侧窄玻璃浮层，主画面与底部控制栏不被大面积遮挡。
+@MainActor
+private struct PlaybackChapterDrawer: View {
+  let chapters: [PlaybackChapter]
+  let currentStartMs: Int
+  let loadImage: (URL) async -> UIImage?
+  let onSelect: (PlaybackChapter) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @State private var images: [URL: UIImage] = [:]
+
+  /// 当前播放位置命中的章节索引，用于高亮与定位提示。
+  private var currentIndex: Int? {
+    chapters.lastIndex { $0.startMs <= currentStartMs }
+  }
+
+  var body: some View {
+    ZStack(alignment: .trailing) {
+      Color.black.opacity(0.001)
+        .ignoresSafeArea()
+        .onTapGesture { dismiss() }
+
+      VStack(spacing: 0) {
+        HStack(spacing: 6) {
+          Text(L10n.text("章节"))
+            .font(.headline)
+          Text(L10n.format("共 %d 个", chapters.count))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          Button {
+            dismiss()
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 24, height: 24)
+              .background(Color.primary.opacity(0.12), in: Circle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(L10n.text("关闭"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+
+        if let currentIndex {
+          Text(L10n.format("当前第 %d 个", currentIndex + 1))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+        }
+
+        ScrollView {
+          LazyVStack(spacing: 1) {
+            ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+              Button {
+                dismiss()
+                onSelect(chapter)
+              } label: {
+                PlaybackChapterRow(
+                  index: index,
+                  chapter: chapter,
+                  isCurrent: index == currentIndex,
+                  accent: appearance.accentColor,
+                  image: chapter.imageUrl.flatMap { images[$0] },
+                  compact: true
+                )
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("playback-chapter-row-\(chapter.startMs)")
+              .task(id: chapter.imageUrl) { await loadThumbnail(chapter) }
+            }
+          }
+          .padding(.horizontal, 8)
+          .padding(.bottom, 6)
+        }
+        .scrollIndicators(.hidden)
+      }
+      .frame(width: 252)
+      .frame(maxHeight: .infinity)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+      )
+      .shadow(color: Color.black.opacity(0.4), radius: 18, x: 0, y: 8)
+      .padding(.top, 10)
+      .padding(.bottom, 62)
+      .padding(.trailing, 12)
+    }
+    .onChange(of: verticalSizeClass) { _ in dismiss() }
+  }
+
+  /// 按章节 URL 懒加载缩略图并缓存到当前抽屉状态。
+  private func loadThumbnail(_ chapter: PlaybackChapter) async {
+    guard let url = chapter.imageUrl, images[url] == nil else { return }
+    guard let image = await loadImage(url), !Task.isCancelled else { return }
+    images[url] = image
+  }
+}
+
+/// 单个章节行：16:9 缩略图、标题与起点时间，当前章节使用主题强调色。
+@MainActor
+private struct PlaybackChapterRow: View {
+  let index: Int
+  let chapter: PlaybackChapter
+  let isCurrent: Bool
+  let accent: Color
+  let image: UIImage?
+  var compact: Bool = false
+
+  var body: some View {
+    HStack(spacing: compact ? 9 : 12) {
+      thumbnail
+      VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+        Text(chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title)
+          .font(compact
+            ? Font.caption.weight(isCurrent ? .semibold : .regular)
+            : Font.subheadline.weight(isCurrent ? .semibold : .regular))
+          .foregroundStyle(isCurrent ? accent : Color.primary)
+          .lineLimit(compact ? 1 : 2)
+        Text(Self.format(milliseconds: chapter.startMs))
+          .font(compact ? Font.caption2.monospacedDigit() : Font.caption.monospacedDigit())
+          .foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+      if isCurrent {
+        Image(systemName: "play.fill")
+          .font(compact ? Font.system(size: 9) : Font.caption)
+          .foregroundStyle(accent)
+      }
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, compact ? 4 : 7)
+    .background(
+      isCurrent ? accent.opacity(0.14) : Color.clear,
+      in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+    )
+    .overlay(alignment: .leading) {
+      if compact && isCurrent {
+        Capsule()
+          .fill(accent)
+          .frame(width: 2.5)
+          .padding(.vertical, 8)
+      }
+    }
+    .contentShape(Rectangle())
+  }
+
+  /// 固定 16:9 缩略图；缺图或加载失败时保留暗色占位。
+  @ViewBuilder
+  private var thumbnail: some View {
+    ZStack {
+      RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .fill(Color.white.opacity(0.08))
+      if let image {
+        Image(uiImage: image)
+          .resizable()
+          .scaledToFill()
+      } else {
+        Image(systemName: "film")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: compact ? 74 : 86, height: compact ? 42 : 48)
+    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
   }
 
   /// 按毫秒格式化章节起点。
