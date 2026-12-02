@@ -56,7 +56,7 @@ const res = await audio?.play({
 
 // 2. 播放本地或远端存储音频（自动走 /api/v1/mediaserver/stream-ticket 渐进式 Range 边下边播）
 await audio?.play({
-  storage: 'smb', // 必须是当前后端已配置并支持的存储类型
+  storage: 'smb', // 旧兼容示例：仅首个 SMB；选择其他账号请传后端返回的精确实例 ID
   path: '/music/demo.flac',
   title: 'Demo FLAC',
   artist: 'Artist',
@@ -66,7 +66,7 @@ await audio?.play({
 await audio?.play({ url: 'https://cdn.example.com/audio.mp3', title: '播客单集' })
 ```
 
-`apiPath` 使用当前实例 `/api/v1/...` 相对路径（原生侧支持 HTTP Range 渐进式流式请求）；绝对公开 URL 不应要求附带实例凭据。`storage + path` 由 App 向后端 `/api/v1/mediaserver/stream-ticket` 申请播放入口，需要兼容的后端与可访问的文件。`base64` 用于短音频或 TTS，建议同时传 `mimeType`，不要把长音频完整下载后转成 Base64。
+`apiPath` 使用当前实例 `/api/v1/...` 相对路径（原生侧支持 HTTP Range 渐进式流式请求）；绝对公开 URL 不应要求附带实例凭据。`storage + path` 由 App 向后端 `/api/v1/mediaserver/stream-ticket` 申请播放入口，需要兼容的后端与可访问的文件。`storage` 应使用脱敏存储选项的精确 `id`，以 `name` 展示、`type` 选择品牌；精确 ID 区分大小写，未知 ID 不回落本地。旧类型仅指配置首项；票据绑定后保持同一账号，不能在后续请求中重新解析类型或用兄弟账号替代。`base64` 用于短音频或 TTS，建议同时传 `mimeType`，不要把长音频完整下载后转成 Base64。
 
 `play()` 还接受 `startPositionMs`、`volume`（0–1，播放器内部增益）、`rate`（0.5–2.0）、`loop` 以及 `spectrum`。倍速档位、容器格式和编码能力受平台限制。调用成功表示已受理播放，后续加载错误、进度、频谱和结束通过事件获知；新一次 `play()` 会替换当前插件音频。
 
