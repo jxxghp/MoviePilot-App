@@ -4790,6 +4790,12 @@ private fun VideoChapterRightDrawer(
     val visibleChapters = chapters.filter { it.startMs >= 0 && (durationMs <= 0 || it.startMs < durationMs) }
     val current = visibleChapters.lastOrNull { it.startMs <= positionMs }
     val currentIndex = current?.let { visibleChapters.indexOf(it) } ?: -1
+    val listState = rememberLazyListState()
+    // 打开时把当前章节置顶，后面的章节紧接着可见；前 3 个章节仍从顶部开始。
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        listState.scrollToItem(if (currentIndex > 2) currentIndex else 0)
+    }
     // 顶部保持 34dp；横屏行高 44dp、底部留 33dp，保留标题与「共 N 个 · 当前第 M 个」行。
     val rowPadding = if (isLandscape) 1.dp else 3.dp
     VideoRightSideDrawer(
@@ -4809,6 +4815,7 @@ private fun VideoChapterRightDrawer(
         )
         // 横屏 5×44dp、竖屏 5×48dp：固定一屏 5 个章节，其余在抽屉内滚动。
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().heightIn(max = if (isLandscape) 228.dp else 248.dp).weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
