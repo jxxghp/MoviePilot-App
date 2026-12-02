@@ -214,8 +214,13 @@ final class NativeV2EntryTests: XCTestCase {
         tap(tvFilter, app: app)
         try await Task.sleep(nanoseconds: 1_500_000_000)
         capture("native-v2-live-subscriptions-tv-top")
-        // 按完成进度排序，直接展示不同集数刻度（部分进度、缺集漏集、大集数聚合等）
+        // 默认不显示搜索框与筛选按钮，向下拉后展开搜索框及右侧筛选菜单
+        XCTAssertFalse(app.textFields["native-subscriptions-search"].exists)
         let filterMenu = app.buttons["native-subscriptions-filter-menu"]
+        XCTAssertFalse(filterMenu.exists)
+        subScroll.swipeDown()
+        try await Task.sleep(nanoseconds: 800_000_000)
+        // 按完成进度排序，直接展示不同集数刻度（部分进度、缺集漏集、大集数聚合等）
         if filterMenu.waitForExistence(timeout: 6) {
           tap(filterMenu, app: app)
           let progressSort = app.buttons["完成进度"]
@@ -1161,6 +1166,43 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["DELETE api/v1/download/abc123def456"], 1)
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/subscribe/calendar"] ?? 0, 2)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 验证订阅页默认隐藏搜索框与筛选按钮，向下拉后同时展开搜索框及右侧筛选菜单。
+  func testNativeSubscriptionsPullDownSearchAndFilterBar() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+
+    tap(tabButton("订阅", app: app), app: app)
+    let subScroll = app.scrollViews["native-subscriptions-scroll"]
+    XCTAssertTrue(subScroll.waitForExistence(timeout: 10))
+    let firstCard = app.descendants(matching: .any)["native-subscribe-card-701"].firstMatch
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 10))
+
+    // 默认状态不显示搜索框与右侧筛选按钮
+    let searchField = app.textFields["native-subscriptions-search"]
+    let filterMenu = app.buttons["native-subscriptions-filter-menu"]
+    XCTAssertFalse(searchField.exists)
+    XCTAssertFalse(filterMenu.exists)
+    capture("native-subscriptions-pull-search-default")
+
+    // 向下轻拉后同时出现搜索框及右侧筛选按钮
+    let start = subScroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+    let end = subScroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+    start.press(forDuration: 0.05, thenDragTo: end)
+
+    XCTAssertTrue(searchField.waitForExistence(timeout: 6))
+    XCTAssertTrue(filterMenu.waitForExistence(timeout: 6))
+    capture("native-subscriptions-pull-search-revealed")
+
+    // 右侧筛选按钮正常展开状态过滤与排序菜单
+    tap(filterMenu, app: app)
+    let progressSort = app.buttons["完成进度"]
+    XCTAssertTrue(progressSort.waitForExistence(timeout: 6))
+    progressSort.tap()
+    XCTAssertTrue(searchField.waitForExistence(timeout: 6))
+    XCTAssertTrue(filterMenu.waitForExistence(timeout: 6))
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// P3.3b：验证详情页直达资源搜索、免费/画质过滤、确认弹窗取消及显式单次提交下载，零 WebView。
