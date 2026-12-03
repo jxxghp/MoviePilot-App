@@ -13,6 +13,44 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
+/** 章节缩略图代理与媒体库图片同样依赖资源 Cookie，首次 401 时必须续签后重试成功。 */
+class ChapterImageTransportTest {
+    /** Coil 直接请求章节图代理时，客户端需在 401 后补齐资源 Cookie 并返回真实图片字节。 */
+    @Test fun retriesChapterImageWithResourceCookie() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().addHeader("Set-Cookie", "resource_token=synthetic-resource; Path=/"))
+            server.enqueue(MockResponse().addHeader("Content-Type", "image/jpeg").setBody("synthetic-chapter-image"))
+
+            val origin = server.url("/").toString().trimEnd('/')
+            val client = NativeHttpTransport().buildImageClient({ origin }, { "synthetic-bearer" })
+            try {
+                val request = Request.Builder()
+                    .url("$origin/api/v1/mediaserver/chapter-image?itemid=10830&index=0")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    assertEquals(200, response.code)
+                    assertEquals("synthetic-chapter-image", response.body!!.string())
+                }
+                val first = server.takeRequest(5, TimeUnit.SECONDS)
+                val prime = server.takeRequest(5, TimeUnit.SECONDS)
+                val retried = server.takeRequest(5, TimeUnit.SECONDS)
+                assertNotNull(first)
+                assertNotNull(prime)
+                assertNotNull(retried)
+                assertEquals("/api/v1/media/source", prime!!.path)
+                assertEquals(first!!.path, retried!!.path)
+                assertEquals("Bearer synthetic-bearer", retried.getHeader("Authorization"))
+                assertEquals("resource_token=synthetic-resource", retried.getHeader("Cookie"))
+                assertEquals(3, server.requestCount)
+            } finally {
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            }
+        }
+    }
+}
+
 /** 经真实图片客户端验证大小、分块传输、同源 Bearer 与资源 Cookie 续签共同生效。 */
 @RunWith(Parameterized::class)
 class ImageTransportTest(private val minimumBytes: Int, private val chunked: Boolean) {
