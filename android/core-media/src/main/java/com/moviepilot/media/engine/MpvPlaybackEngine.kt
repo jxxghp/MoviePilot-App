@@ -710,8 +710,8 @@ class MpvPlaybackEngine(
         if (released.get()) return
         val clamped = targetMs.coerceAtLeast(0L)
         currentPositionMs = clamped
-        val seconds = "%.3f".format(clamped / 1000.0)
-        runWithActiveMpv { MPVLib.command(arrayOf("seek", seconds, "absolute", "exact")) }
+        // 直接写 time-pos 属性触发绝对跳转，避免 seek 命令参数解析差异导致静默失败。
+        runWithActiveMpv { MPVLib.setPropertyDouble("time-pos", clamped / 1000.0) }
         notifySessionAndUi()
     }
 
