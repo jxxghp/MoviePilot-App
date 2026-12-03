@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -27,6 +29,10 @@ data class AppReleaseInfo(
 class AppUpdateRepository(context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    private val rateLimit = AppUpdateRateLimit(
+        blockedUntilMs = { preferences.getLong(KEY_RATE_LIMIT_UNTIL, 0L) },
+        recordBlockedUntilMs = { preferences.edit().putLong(KEY_RATE_LIMIT_UNTIL, it).apply() },
+    )
 
     var automaticChecksEnabled: Boolean
         get() = preferences.getBoolean(KEY_AUTOMATIC_CHECKS, false)
@@ -48,7 +54,10 @@ class AppUpdateRepository(context: Context) {
 
     /** 查询最新稳定版；仅接受 GitHub 官方 API 发布的 HTTPS 资源。 */
     suspend fun fetchLatestRelease(): AppReleaseInfo = withContext(Dispatchers.IO) {
-        val json = readHttpsText(RELEASE_API_URL, MAX_METADATA_BYTES)
+        val json = releaseRequestMutex.withLock {
+            rateLimit.requireAllowed()
+            readHttpsText(RELEASE_API_URL, MAX_METADATA_BYTES, rateLimit)
+        }
         val release = JSONObject(json)
         val tag = release.optString("tag_name").trim().removePrefix("v")
         require(tag.isNotBlank() && !release.optBoolean("draft") && !release.optBoolean("prerelease")) {
@@ -129,6 +138,8 @@ class AppUpdateRepository(context: Context) {
     companion object {
         private const val PREFERENCES = "moviepilot_app_update_v1"
         private const val KEY_AUTOMATIC_CHECKS = "automatic_checks_enabled"
+        private const val KEY_RATE_LIMIT_UNTIL = "github_rate_limit_until_ms"
+        private val releaseRequestMutex = Mutex()
         private const val RELEASE_API_URL = "https://api.github.com/repos/jxxghp/MoviePilot-App/releases/latest"
         private const val MAX_METADATA_BYTES = 2 * 1024 * 1024
         private const val MAX_APK_BYTES = 250L * 1024L * 1024L
@@ -224,13 +235,21 @@ class AppUpdateRepository(context: Context) {
             error("GitHub Release 重定向次数超限")
         }
 
-        private fun readHttpsText(rawUrl: String, maxBytes: Int): String {
+        private fun readHttpsText(rawUrl: String, maxBytes: Int, rateLimit: AppUpdateRateLimit): String {
             val connection = openTrustedGithubConnection(
                 rawUrl,
                 mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "MoviePilot-Android-App"),
             )
             try {
-                check(connection.responseCode in 200..299) { "GitHub 请求失败（HTTP ${connection.responseCode}）" }
+                val status = connection.responseCode
+                rateLimit.recordResponse(
+                    status = status,
+                    retryAfter = connection.getHeaderField("Retry-After"),
+                    remaining = connection.getHeaderField("X-RateLimit-Remaining"),
+                    reset = connection.getHeaderField("X-RateLimit-Reset"),
+                )
+                if (status == 403 || status == 429) rateLimit.requireAllowed()
+                check(status in 200..299) { "GitHub 请求失败（HTTP $status）" }
                 check(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "GitHub 响应超出大小限制" }
                 val bytes = connection.inputStream.use { input ->
                     val output = java.io.ByteArrayOutputStream()

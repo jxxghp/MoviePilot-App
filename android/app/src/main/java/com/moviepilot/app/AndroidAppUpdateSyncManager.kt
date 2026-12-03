@@ -60,7 +60,7 @@ object AndroidAppUpdateSyncManager {
         ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
     }
 
-    /** 前台和 WorkManager 共用一次串行检查，避免并发通知同一版本。 */
+    /** 前台和 WorkManager 共用在途门控与短冷却，避免请求堆积和并发重复通知。 */
     internal suspend fun checkForUpdates(context: Context) {
         val checker = synchronized(this) {
             automaticChecker ?: run {
@@ -76,6 +76,7 @@ object AndroidAppUpdateSyncManager {
                     lastNotifiedVersion = { preferences.getString("last_notified_release", null) },
                     postNotification = { postUpdateNotification(appContext, it) },
                     recordNotifiedVersion = { preferences.edit().putString("last_notified_release", it).apply() },
+                    nowMs = { android.os.SystemClock.elapsedRealtime() },
                 ).also { automaticChecker = it }
             }
         }

@@ -12,7 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 验证每次前台触发均联网、前后台通知去重与关闭开关和取消的边界。 */
+/** 验证自动检查在途跳过、短冷却、失败退避以及开关、取消和通知水位边界。 */
 class AutomaticAppUpdateCheckerTest {
     @Test
     fun disabledChecksDoNotFetchOrNotify() = runBlocking {
@@ -24,10 +24,15 @@ class AutomaticAppUpdateCheckerTest {
     }
 
     @Test
-    fun everyForegroundTriggerFetchesWithoutDailyThrottle() = runBlocking {
+    fun successfulChecksCoolDownForFiveMinutesWithoutExtendingOnSkippedTriggers() = runBlocking {
         val fixture = Fixture()
+        fixture.checker.check()
+        fixture.now = 299_999L
         repeat(3) { fixture.checker.check() }
-        assertEquals(3, fixture.fetches)
+        assertEquals(1, fixture.fetches)
+        fixture.now = 300_000L
+        fixture.checker.check()
+        assertEquals(2, fixture.fetches)
         assertEquals(1, fixture.notifications)
         assertEquals("2.0.19", fixture.lastNotified)
     }
@@ -37,6 +42,7 @@ class AutomaticAppUpdateCheckerTest {
         val fixture = Fixture()
         fixture.release = fixture.release.copy(version = "2.0.18")
         fixture.checker.check()
+        fixture.now += 300_000L
         fixture.release = fixture.release.copy(version = "2.0.17")
         fixture.checker.check()
         assertEquals(2, fixture.fetches)
@@ -67,6 +73,7 @@ class AutomaticAppUpdateCheckerTest {
         fixture.checker.check()
         assertEquals(null, fixture.lastNotified)
         fixture.notificationAllowed = true
+        fixture.now += 300_000L
         fixture.checker.check()
         assertEquals(2, fixture.fetches)
         assertEquals(2, fixture.notifications)
@@ -87,22 +94,25 @@ class AutomaticAppUpdateCheckerTest {
     }
 
     @Test
-    fun foregroundAndBackgroundChecksSerializeAndNotifyOnlyOnce() = runBlocking {
+    fun inFlightForegroundAndBackgroundChecksReturnImmediatelyWithoutQueueing() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val fixture = Fixture().apply { beforeFetch = { gate.await() } }
         val foreground = async(start = CoroutineStart.UNDISPATCHED) { fixture.checker.check() }
-        val background = async(start = CoroutineStart.UNDISPATCHED) { fixture.checker.check() }
+        val skipped = List(20) {
+            async(start = CoroutineStart.UNDISPATCHED) { fixture.checker.check() }
+        }
+        assertTrue(skipped.all { it.isCompleted })
         assertEquals(1, fixture.fetches)
         gate.complete(Unit)
         foreground.await()
-        background.await()
-        assertEquals(2, fixture.fetches)
+        skipped.forEach { it.await() }
+        assertEquals(1, fixture.fetches)
         assertEquals(1, fixture.notifications)
         assertEquals("2.0.19", fixture.lastNotified)
     }
 
     @Test
-    fun queuedCheckRechecksSwitchBeforeFetching() = runBlocking {
+    fun disablingDuringInFlightAndSkippedCheckPreventsNotification() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val fixture = Fixture().apply { beforeFetch = { gate.await() } }
         val foreground = async(start = CoroutineStart.UNDISPATCHED) { fixture.checker.check() }
@@ -134,23 +144,84 @@ class AutomaticAppUpdateCheckerTest {
     }
 
     @Test
-    fun networkFailureReleasesLockForNextForegroundRetry() = runBlocking {
+    fun networkFailuresBackOffExponentiallyUpToFifteenMinutesThenSuccessResetsDelay() = runBlocking {
         val fixture = Fixture().apply { beforeFetch = { throw IOException("offline") } }
+        val delays = listOf(60_000L, 120_000L, 240_000L, 480_000L, 900_000L, 900_000L)
+        delays.forEachIndexed { index, delay ->
+            try {
+                fixture.checker.check()
+                throw AssertionError("Expected network failure")
+            } catch (_: IOException) {
+                // 失败由入口静默处理或 WorkManager 重试，检查器只维护退避。
+            }
+            assertEquals(index + 1, fixture.fetches)
+            fixture.now += delay - 1
+            fixture.checker.check()
+            assertEquals(index + 1, fixture.fetches)
+            fixture.now++
+        }
+        fixture.beforeFetch = {}
+        fixture.checker.check()
+        assertEquals(7, fixture.fetches)
+        assertEquals(1, fixture.notifications)
+        fixture.now += 300_000L
+        fixture.beforeFetch = { throw IOException("offline again") }
         try {
             fixture.checker.check()
             throw AssertionError("Expected network failure")
         } catch (_: IOException) {
-            // 调度入口决定静默忽略或后台重试；检查器不吞异常。
+            // 成功后失败退避恢复为一分钟。
         }
-        assertEquals(null, fixture.lastNotified)
+        fixture.now += 60_000L
+        fixture.beforeFetch = {}
+        fixture.checker.check()
+        assertEquals(9, fixture.fetches)
+    }
+
+    @Test
+    fun cooldownStartsAfterRequestCompletesRatherThanWhenItStarts() = runBlocking {
+        val fixture = Fixture().apply { beforeFetch = { now += 90_000L } }
+        fixture.checker.check()
+        fixture.now = 389_999L
+        fixture.checker.check()
+        assertEquals(1, fixture.fetches)
+        fixture.now = 390_000L
+        fixture.checker.check()
+        assertEquals(2, fixture.fetches)
+    }
+
+    @Test
+    fun cancelledBlockingFetchThrowingIOExceptionDoesNotStartFailureBackoff() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val fixture = Fixture().apply {
+            beforeFetch = {
+                withContext(NonCancellable) { gate.await() }
+                throw IOException("connection closed after cancellation")
+            }
+        }
+        val check = async(start = CoroutineStart.UNDISPATCHED) { fixture.checker.check() }
+        check.cancel()
+        gate.complete(Unit)
+        check.join()
+        assertTrue(check.isCancelled)
         fixture.beforeFetch = {}
         fixture.checker.check()
         assertEquals(2, fixture.fetches)
         assertEquals(1, fixture.notifications)
     }
 
+    @Test
+    fun disabledTriggerDoesNotStartCooldown() = runBlocking {
+        val fixture = Fixture().apply { enabled = false }
+        fixture.checker.check()
+        fixture.enabled = true
+        fixture.checker.check()
+        assertEquals(1, fixture.fetches)
+    }
+
     private class Fixture {
         var enabled = true
+        var now = 0L
         var fetches = 0
         var notifications = 0
         var notificationAllowed = true
@@ -171,6 +242,7 @@ class AutomaticAppUpdateCheckerTest {
                 notificationAllowed
             },
             recordNotifiedVersion = { lastNotified = it },
+            nowMs = { now },
         )
     }
 }
