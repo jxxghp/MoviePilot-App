@@ -59,7 +59,8 @@ export class NativeRcpTransport {
   }
 
   private static isResourceCookieImageEndpoint(url: string): boolean {
-    return url.includes('/api/v1/system/img/') || url.includes('/api/v1/system/cache/image');
+    return url.includes('/api/v1/system/img/') || url.includes('/api/v1/system/cache/image') ||
+      url.includes('/api/v1/mediaserver/chapter-image');
   }
 
   getCookieHeader(): string {
