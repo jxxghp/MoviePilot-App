@@ -123,7 +123,7 @@ fun AppUpdateSettingsPanel(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("自动检查更新", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("定期检查 GitHub 稳定版；发现新版本时发送手机通知", color = colors.textMuted, fontSize = 12.sp)
+                    Text("每次启动或回到前台时检查，后台每 24 小时兜底；发现新版本时发送通知", color = colors.textMuted, fontSize = 12.sp)
                 }
                 Switch(
                     checked = automaticChecksEnabled,

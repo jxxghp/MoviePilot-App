@@ -243,11 +243,6 @@ fun SettingsHubScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val host = serverUrl.substringAfter("://").substringBefore("/")
-    val appVersion = remember(context) {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "2.0.3"
-    }
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
 
@@ -620,7 +615,6 @@ fun SettingsHubScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text("客户端版本", color = colors.textSecondary, fontSize = 14.sp)
-                                NativeAdaptiveBadge("v$appVersion", tint = colors.accent)
                             }
                             AppUpdateSettingsPanel(
                                 updateRepository = remember(context) { AppUpdateRepository(context) },
