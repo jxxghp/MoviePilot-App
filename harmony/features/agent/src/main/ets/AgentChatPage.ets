@@ -378,6 +378,7 @@ export struct HarmonyAgentChatPage {
   private recordFileFd: number = -1;
   private recordTimer: number = -1;
   private msgScroller: Scroller = new Scroller();
+  @Prop canOpenPetPicker: boolean = false;
   onBack: () => void = () => {};
   onOpenPetPicker: () => void = () => {};
 
@@ -860,16 +861,18 @@ export struct HarmonyAgentChatPage {
         }
       })
 
-      Row({ space: 8 }) {
-        NativeAdaptivePill({
-          title: this.activePetName.length > 0 ? `更换形象 · ${this.activePetName}` : '更换助手形象',
-          selected: false,
-          onTap: () => this.onOpenPetPicker()
-        })
+      if (this.canOpenPetPicker) {
+        Row({ space: 8 }) {
+          NativeAdaptivePill({
+            title: this.activePetName.length > 0 ? `更换形象 · ${this.activePetName}` : '更换助手形象',
+            selected: false,
+            onTap: () => this.onOpenPetPicker()
+          })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 780 })
+        .padding({ left: 16, right: 16, bottom: 4 })
       }
-      .width('100%')
-      .constraintSize({ maxWidth: 780 })
-      .padding({ left: 16, right: 16, bottom: 4 })
 
       if (this.notice.length > 0) {
         Text(this.notice)

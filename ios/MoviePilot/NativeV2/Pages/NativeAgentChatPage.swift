@@ -761,14 +761,16 @@ struct NativeAgentChatPage: View {
     .nativeTopNavigationBar()
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        Button {
-          showsPetPickerSheet = true
-        } label: {
-          Image(systemName: "sparkles")
+        if petStore.canShowFloatingAssistant {
+          Button {
+            showsPetPickerSheet = true
+          } label: {
+            Image(systemName: "sparkles")
+          }
+          .tint(.primary)
+          .accessibilityLabel("更换助手形象")
+          .accessibilityIdentifier("native-agent-pet-picker")
         }
-        .tint(.primary)
-        .accessibilityLabel("更换助手形象")
-        .accessibilityIdentifier("native-agent-pet-picker")
 
         Button {
           startNewSession()
@@ -798,6 +800,11 @@ struct NativeAgentChatPage: View {
       }
     ) {
       NativeAgentPetPickerSheet(session: session, petStore: petStore)
+    }
+    .onChange(of: petStore.canShowFloatingAssistant) { allowed in
+      if !allowed {
+        showsPetPickerSheet = false
+      }
     }
     .photosPicker(isPresented: $showsPhotoPicker, selection: $selectedPhotoItem, matching: .images)
     .onChange(of: selectedPhotoItem) { newItem in

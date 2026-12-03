@@ -66,8 +66,50 @@ enum NativeAgentPetSelection: Equatable, Sendable {
   }
 }
 
+/// 后端 `/api/v1/system/global/user` 返回的 Agent 启用状态与默认形象策略。
+struct NativeAgentGlobalPolicy: Equatable, Sendable {
+  let enabled: Bool
+  let hideEntry: Bool
+  let defaultPetID: String
+
+  /// 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
+  var canShowFloatingAssistant: Bool {
+    enabled && !hideEntry
+  }
+
+  /// 从 `/api/v1/system/global/user` 响应解析策略；未显式返回 `AI_AGENT_ENABLE = true` 时默认关闭。
+  static func parse(from json: [String: Any]) -> NativeAgentGlobalPolicy {
+    let data = (json["data"] as? [String: Any]) ?? json
+    let enabled = parseBool(data["AI_AGENT_ENABLE"])
+    let hideEntry = parseBool(data["AI_AGENT_HIDE_ENTRY"])
+    let defaultPetID =
+      ((data["AI_AGENT_PET"] as? String) ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return NativeAgentGlobalPolicy(
+      enabled: enabled,
+      hideEntry: hideEntry,
+      defaultPetID: defaultPetID
+    )
+  }
+
+  private static func parseBool(_ raw: Any?) -> Bool {
+    if let boolVal = raw as? Bool {
+      return boolVal
+    }
+    if let numVal = raw as? NSNumber {
+      return numVal.boolValue
+    }
+    if let strVal = raw as? String {
+      return strVal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+    return false
+  }
+}
+
 /// 当前登录会话作用域的 Agent 助手形象管理器：
-/// - 同步 `GET /api/v1/plugin/agent_pets`、`GET/POST /api/v1/user/config/AgentPet` 与全局默认 `AI_AGENT_PET`；
+/// - 同步 `GET /api/v1/system/global/user`（`AI_AGENT_ENABLE` / `AI_AGENT_HIDE_ENTRY` / `AI_AGENT_PET`）、
+///   `GET /api/v1/plugin/agent_pets` 与 `GET/POST /api/v1/user/config/AgentPet`；
+/// - 后端未启用 Agent 或隐藏全局入口时关闭悬浮助手与形象选择；
 /// - 加载失败或运行时出错自动记入 `failedIDs` 并无感回退原生内置机器人，切换形象或手动刷新后自动恢复重试。
 @MainActor
 final class NativeAgentPetStore: ObservableObject {
@@ -92,6 +134,8 @@ final class NativeAgentPetStore: ObservableObject {
 
   let session: NativeSession
 
+  @Published private(set) var isAgentEnabled = false
+  @Published private(set) var isAgentEntryHidden = false
   @Published private(set) var declarations: [NativeAgentPetDeclaration] = []
   @Published private(set) var userSelection: NativeAgentPetSelection = .followDefault
   @Published private(set) var adminDefaultPetID: String = ""
@@ -107,8 +151,14 @@ final class NativeAgentPetStore: ObservableObject {
     self.session = session
   }
 
-  /// 当前生效的插件形象；返回 `nil` 时展示原生内置机器人（0 WebView 内存占用）。
+  /// 后端启用了 Agent 且未隐藏全局悬浮入口时才允许展示悬浮智能助手及形象开关。
+  var canShowFloatingAssistant: Bool {
+    isAgentEnabled && !isAgentEntryHidden
+  }
+
+  /// 当前生效的插件形象；未启用 Agent 或返回 `nil` 时不展示插件形象。
   var effectivePet: NativeAgentPetDeclaration? {
+    guard canShowFloatingAssistant else { return nil }
     let requestedID: String
     switch userSelection {
     case .builtin:
@@ -135,13 +185,13 @@ final class NativeAgentPetStore: ObservableObject {
     refreshTask = nil
   }
 
-  /// 首次进入助手界面时启动一次数据加载。
+  /// 首次进入助手界面或登录主壳时启动一次数据加载。
   func bootstrapIfNeeded() {
     guard !hasLoadedOnce, !isLoading else { return }
     refresh()
   }
 
-  /// 刷新助手列表和默认选择，可选择同时清除失败记录。
+  /// 刷新后端 Agent 策略、助手列表和默认选择，可选择同时清除失败记录。
   func refresh(clearFailures: Bool = false) {
     if clearFailures {
       failedIDs.removeAll()
@@ -154,7 +204,7 @@ final class NativeAgentPetStore: ObservableObject {
     }
   }
 
-  /// 并发读取助手声明、用户选择与管理员默认项并更新快照。
+  /// 先读取后端 Agent 全局开关策略；仅当允许展示悬浮助手时再并发拉取插件形象与用户选择。
   func loadAll() async {
     isLoading = true
     defer {
@@ -162,11 +212,24 @@ final class NativeAgentPetStore: ObservableObject {
       hasLoadedOnce = true
     }
 
+    let policy = await fetchGlobalPolicy()
+    guard !Task.isCancelled else { return }
+    if let policy {
+      isAgentEnabled = policy.enabled
+      isAgentEntryHidden = policy.hideEntry
+      adminDefaultPetID = policy.defaultPetID
+    }
+    guard canShowFloatingAssistant else {
+      declarations = []
+      failedIDs.removeAll()
+      lastFailureMessage = nil
+      return
+    }
+
     async let petsTask = fetchDeclarations()
     async let selectionTask = fetchUserSelection()
-    async let defaultTask = fetchAdminDefault()
 
-    let (pets, selection, adminDef) = await (petsTask, selectionTask, defaultTask)
+    let (pets, selection) = await (petsTask, selectionTask)
     guard !Task.isCancelled else { return }
     if let pets {
       let oldMap = Dictionary(uniqueKeysWithValues: declarations.map { ($0.id, $0) })
@@ -183,15 +246,12 @@ final class NativeAgentPetStore: ObservableObject {
     if let selection {
       userSelection = selection
     }
-    if let adminDef {
-      adminDefaultPetID = adminDef
-    }
   }
 
   @discardableResult
-  /// 保存用户选择并同步更新本地状态，失败时保留提示。
+  /// 保存用户选择并同步更新本地状态，失败或后端未启用 Agent 时拒绝保存。
   func select(_ selection: NativeAgentPetSelection) async -> Bool {
-    guard !isSaving else { return false }
+    guard canShowFloatingAssistant, !isSaving else { return false }
     isSaving = true
     lastFailureMessage = nil
     defer { isSaving = false }
@@ -285,16 +345,15 @@ final class NativeAgentPetStore: ObservableObject {
     }
   }
 
-  /// 读取管理员配置的默认助手形象 ID。
-  private func fetchAdminDefault() async -> String? {
+  /// 读取后端全局用户设置中的 Agent 开关与默认形象配置。
+  private func fetchGlobalPolicy() async -> NativeAgentGlobalPolicy? {
     do {
       let ep = try APIEndpoint(path: ["system", "global", "user"], responseContract: .payload)
       let raw = try await session.requestPayload(ep).value
       guard let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
-        return ""
+        return NativeAgentGlobalPolicy(enabled: false, hideEntry: false, defaultPetID: "")
       }
-      let data = (json["data"] as? [String: Any]) ?? json
-      return (data["AI_AGENT_PET"] as? String) ?? ""
+      return NativeAgentGlobalPolicy.parse(from: json)
     } catch {
       return nil
     }
@@ -598,11 +657,20 @@ struct NativeAgentPetPickerSheet: View {
               .fontWeight(.semibold)
           }
           .tint(.primary)
-          .disabled(petStore.isSaving)
+          .disabled(petStore.isSaving || !petStore.canShowFloatingAssistant)
         }
       }
       .onAppear {
+        if !petStore.canShowFloatingAssistant {
+          dismiss()
+          return
+        }
         draftSelection = petStore.userSelection
+      }
+      .onChange(of: petStore.canShowFloatingAssistant) { allowed in
+        if !allowed {
+          dismiss()
+        }
       }
       .onChange(of: petStore.userSelection) { latest in
         if !hasEditedDraft {

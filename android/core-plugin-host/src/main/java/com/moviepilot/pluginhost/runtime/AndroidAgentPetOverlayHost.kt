@@ -119,11 +119,18 @@ import kotlin.math.roundToInt
 
 /**
  * Android 端全局会话作用域 Agent 助手形象状态管理：
- * 读写 `plugin/agent_pets`、`user/config/AgentPet` 与全局 `AI_AGENT_PET`，
- * 失败自动记录并无感退回原生内置机器人。
+ * 读写 `system/global/user`（`AI_AGENT_ENABLE` / `AI_AGENT_HIDE_ENTRY` / `AI_AGENT_PET`）、
+ * `plugin/agent_pets` 与 `user/config/AgentPet`，
+ * 后端未启用 Agent 时关闭悬浮入口与形象开关，加载失败自动记录并无感退回原生内置机器人。
  */
 object AndroidAgentPetManager {
     private var scopeKey: String = ""
+    var isAgentEnabled by mutableStateOf(false)
+        private set
+    var isAgentEntryHidden by mutableStateOf(false)
+        private set
+    var hasLoadedPolicy by mutableStateOf(false)
+        private set
     var declarations by mutableStateOf<List<AgentPetDeclarationDto>>(emptyList())
         private set
     var userSelection by mutableStateOf<AgentPetSelection>(AgentPetSelection.FollowDefault)
@@ -139,8 +146,16 @@ object AndroidAgentPetManager {
     var lastFailureMessage by mutableStateOf<String?>(null)
         private set
 
+    /** 仅当后端启用了 Agent 且未隐藏全局入口时，才允许展示悬浮智能助手与形象开关。 */
+    val canShowFloatingAssistant: Boolean
+        get() = shouldAllowFloatingAgentAssistant(
+            agentEnabled = isAgentEnabled,
+            agentEntryHidden = isAgentEntryHidden,
+        )
+
     val effectivePet: AgentPetDeclarationDto?
         get() {
+            if (!canShowFloatingAssistant) return null
             val requested = when (val sel = userSelection) {
                 AgentPetSelection.Builtin -> return null
                 is AgentPetSelection.Plugin -> "${sel.pluginId}:${sel.key}"
@@ -157,9 +172,12 @@ object AndroidAgentPetManager {
             return declarations.firstOrNull { it.id == trimmed }
         }
 
-    /** 清理登录会话范围内缓存的助手选择与失败状态。 */
+    /** 清理登录会话范围内缓存的助手策略、选择与失败状态。 */
     fun reset() {
         scopeKey = ""
+        isAgentEnabled = false
+        isAgentEntryHidden = false
+        hasLoadedPolicy = false
         declarations = emptyList()
         userSelection = AgentPetSelection.FollowDefault
         adminDefaultPetId = ""
@@ -169,10 +187,10 @@ object AndroidAgentPetManager {
         lastFailureMessage = null
     }
 
-    /** 确保指定账号作用域的助手数据已载入。 */
+    /** 确保指定账号作用域的助手策略与数据已载入。 */
     suspend fun ensureLoaded(repository: MoviePilotRepository, accountScopeKey: String) {
         if (accountScopeKey.isBlank()) return
-        if (scopeKey == accountScopeKey && (declarations.isNotEmpty() || isLoading)) return
+        if (scopeKey == accountScopeKey && (hasLoadedPolicy || isLoading)) return
         if (scopeKey != accountScopeKey) {
             reset()
             scopeKey = accountScopeKey
@@ -180,7 +198,7 @@ object AndroidAgentPetManager {
         refresh(repository, clearFailures = false)
     }
 
-    /** 并发刷新助手列表、用户选择和管理员默认项。 */
+    /** 先刷新后端 Agent 策略；仅当允许展示悬浮助手时再并发拉取插件形象列表与用户选择。 */
     suspend fun refresh(repository: MoviePilotRepository, clearFailures: Boolean = false) {
         if (clearFailures) {
             failedIds = emptySet()
@@ -188,10 +206,22 @@ object AndroidAgentPetManager {
         }
         isLoading = true
         try {
+            val policy = repository.fetchGlobalAgentPolicy()
+            if (policy != null) {
+                isAgentEnabled = policy.enabled
+                isAgentEntryHidden = policy.hideEntry
+                adminDefaultPetId = policy.defaultPetId
+                hasLoadedPolicy = true
+            }
+            if (!canShowFloatingAssistant) {
+                declarations = emptyList()
+                failedIds = emptySet()
+                lastFailureMessage = null
+                return
+            }
             coroutineScope {
                 val petsDef = async { repository.fetchAgentPets() }
                 val selDef = async { repository.fetchAgentPetSelection() }
-                val adminDef = async { repository.fetchGlobalAgentPetDefault() }
                 val nextPets = petsDef.await()
                 val oldMap = declarations.associateBy { it.id }
                 declarations = nextPets
@@ -203,16 +233,15 @@ object AndroidAgentPetManager {
                     failedIds = failedIds - upgraded
                 }
                 userSelection = selDef.await()
-                adminDefaultPetId = adminDef.await()
             }
         } finally {
             isLoading = false
         }
     }
 
-    /** 保存助手选择并更新对应的本地运行状态。 */
+    /** 保存助手选择并更新对应的本地运行状态；后端未启用 Agent 时拒绝保存。 */
     suspend fun select(repository: MoviePilotRepository, selection: AgentPetSelection): Boolean {
-        if (isSaving) return false
+        if (!canShowFloatingAssistant || isSaving) return false
         isSaving = true
         lastFailureMessage = null
         try {
@@ -238,6 +267,19 @@ object AndroidAgentPetManager {
         lastFailureMessage = "${pet.name} 加载失败（$reason），已回退内置机器人。"
     }
 }
+
+/** 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手选项及形象开关。 */
+internal fun shouldAllowFloatingAgentAssistant(
+    agentEnabled: Boolean,
+    agentEntryHidden: Boolean,
+): Boolean = agentEnabled && !agentEntryHidden
+
+/** 仅当后端允许展示悬浮助手且本地开关开启时，才在界面上挂载悬浮助手或插件形象。 */
+internal fun shouldRenderFloatingAgentAssistant(
+    agentEnabled: Boolean,
+    agentEntryHidden: Boolean,
+    userToggleEnabled: Boolean,
+): Boolean = shouldAllowFloatingAgentAssistant(agentEnabled, agentEntryHidden) && userToggleEnabled
 
 /** 只有页面可见、对话面板关闭且插件已挂载时才允许助手截获触摸。 */
 internal fun isAgentPetTouchInteractive(
@@ -1048,8 +1090,17 @@ fun AndroidAgentPetPickerSheet(
 
     LaunchedEffect(Unit) {
         AndroidAgentPetManager.refresh(repository, clearFailures = false)
+        if (!AndroidAgentPetManager.canShowFloatingAssistant) {
+            onDismiss()
+            return@LaunchedEffect
+        }
         if (!hasEditedDraft) {
             draftSelection = AndroidAgentPetManager.userSelection
+        }
+    }
+    LaunchedEffect(AndroidAgentPetManager.canShowFloatingAssistant) {
+        if (!AndroidAgentPetManager.canShowFloatingAssistant) {
+            onDismiss()
         }
     }
 
@@ -1100,7 +1151,7 @@ fun AndroidAgentPetPickerSheet(
                     color = colors.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !AndroidAgentPetManager.isSaving) {
+                        .clickable(enabled = !AndroidAgentPetManager.isSaving && AndroidAgentPetManager.canShowFloatingAssistant) {
                             scope.launch {
                                 if (AndroidAgentPetManager.select(repository, draftSelection)) {
                                     onDismiss()

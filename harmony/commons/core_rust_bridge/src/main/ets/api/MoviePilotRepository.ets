@@ -1076,6 +1076,13 @@ export interface MpAgentPetDeclaration {
   randomActions: string[];
 }
 
+/** 描述后端 `/api/v1/system/global/user` 返回的 Agent 启用状态与默认形象策略。 */
+export interface MpAgentGlobalPolicy {
+  enabled: boolean;
+  hideEntry: boolean;
+  defaultPetId: string;
+}
+
 /** 描述当前用户在默认、内置与插件助手间的持久化选择。 */
 export interface MpAgentPetSelection {
   kind: string; // 'default' | 'builtin' | 'plugin'
@@ -8076,14 +8083,27 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 读取全局默认助手形象配置 `AI_AGENT_PET`。 */
-  async fetchGlobalAgentPetDefault(): Promise<string> {
+  /** 读取后端全局用户设置中的 Agent 启用状态与默认助手形象策略。 */
+  async fetchGlobalAgentPolicy(): Promise<MpAgentGlobalPolicy | null> {
     const resp = await this.get(['system', 'global', 'user']);
     if (resp.status < 200 || resp.status >= 300) {
-      return '';
+      return null;
     }
     const root = unwrapObject(parseJsonSafe(resp.body));
-    return root ? strVal(root, 'AI_AGENT_PET').trim() : '';
+    if (!root) {
+      return { enabled: false, hideEntry: false, defaultPetId: '' };
+    }
+    return {
+      enabled: boolVal(root, 'AI_AGENT_ENABLE', false),
+      hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
+      defaultPetId: strVal(root, 'AI_AGENT_PET').trim()
+    };
+  }
+
+  /** 读取全局默认助手形象配置 `AI_AGENT_PET`。 */
+  async fetchGlobalAgentPetDefault(): Promise<string> {
+    const policy = await this.fetchGlobalAgentPolicy();
+    return policy ? policy.defaultPetId : '';
   }
 
   /** 读取单值系统设置（如 `RECOGNIZE_SOURCE` / `SCRAP_SOURCE` / `SEARCH_SOURCE` / `SUBSCRIBE_MODE`）。 */

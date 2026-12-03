@@ -94,6 +94,8 @@ struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
+  @StorageProp(HarmonyAgentPetManager.KEY_ENABLED) @Watch('onAgentPolicyChanged') agentEnabled: boolean = false;
+  @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) @Watch('onAgentPolicyChanged') agentFloatingAvailable: boolean = false;
   @StorageProp('mp_pending_deeplink') @Watch('onPendingDeepLinkChanged') pendingDeepLink: string = '';
   @StorageProp('mp_pending_media_uri') @Watch('onPendingMediaUriChanged') pendingMediaUri: string = '';
   @StorageProp('mp_audio_is_playing') audioIsPlaying: boolean = false;
@@ -150,6 +152,7 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    HarmonyAgentPetManager.shared();
     HarmonyAudioSession.shared().subscribe(this.audioSyncListener);
     MoviePilotRepository.shared().setOnSessionExpired(() => {
       this.handleLogout(true);
@@ -162,8 +165,20 @@ struct Index {
   }
 
   onPageShow(): void {
-    if (this.authStage === 'main' && this.isSuperuser) {
-      this.triggerUsageReportIfAdmin(false);
+    if (this.authStage === 'main') {
+      HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
+      if (this.isSuperuser) {
+        this.triggerUsageReportIfAdmin(false);
+      }
+    }
+  }
+
+  private onAgentPolicyChanged(): void {
+    if (!this.agentFloatingAvailable) {
+      this.showAgentPetPicker = false;
+    }
+    if (!this.agentEnabled && this.currentRoute() === 'agent') {
+      this.popRoute();
     }
   }
 
@@ -199,6 +214,7 @@ struct Index {
         repo.userLevel = this.userLevel;
         repo.hydrateSession().catch(() => {});
         this.authStage = 'main';
+        HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
         this.consumePendingIntents();
       } else if (this.savedServers.length > 0) {
@@ -372,7 +388,9 @@ struct Index {
           });
         }
       } else if (kind === 'agent') {
-        this.routeStack = ['agent'];
+        if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
+          this.routeStack = ['agent'];
+        }
       } else if (kind === 'music') {
         this.exploreSource = 'music';
         this.routeStack = ['explore'];
@@ -1028,8 +1046,13 @@ struct Index {
         })
       } else if (this.currentRoute() === 'agent') {
         HarmonyAgentChatPage({
+          canOpenPetPicker: this.agentFloatingAvailable,
           onBack: () => this.popRoute(),
-          onOpenPetPicker: () => { this.showAgentPetPicker = true; }
+          onOpenPetPicker: () => {
+            if (this.agentFloatingAvailable) {
+              this.showAgentPetPicker = true;
+            }
+          }
         })
       } else if (this.currentRoute() === 'plugins') {
         HarmonyPluginsPage({
@@ -1185,6 +1208,7 @@ struct Index {
             NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
             this.serverSwitchReturnStage = '';
             this.authStage = 'main';
+            HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
             this.triggerUsageReportIfAdmin();
             this.consumePendingIntents();
           }
@@ -1302,7 +1326,7 @@ struct Index {
       }
 
       if (!this.hydratingSession && this.authStage === 'main' && !this.activePlayer) {
-        if (this.showAiMascot) {
+        if (this.agentFloatingAvailable && this.showAiMascot) {
           HarmonyAgentPetOverlayHost({
             serverUrl: this.serverUrl,
             authToken: MoviePilotRepository.shared().token,
@@ -1318,7 +1342,7 @@ struct Index {
             isWideLayout: this.isWideLayout(),
             miniMusicVisible: this.miniMusic !== null,
             onOpenAgent: (_draft: string) => {
-              if (this.currentRoute() !== 'agent') {
+              if (this.agentEnabled && this.currentRoute() !== 'agent') {
                 this.pushRoute('agent');
               }
             },
@@ -1345,7 +1369,7 @@ struct Index {
           }
         })
       }
-      if (this.showAgentPetPicker && this.authStage === 'main') {
+      if (this.showAgentPetPicker && this.authStage === 'main' && this.agentFloatingAvailable) {
         Column() {
           HarmonyAgentPetPickerSheet({
             onClose: () => { this.showAgentPetPicker = false; }

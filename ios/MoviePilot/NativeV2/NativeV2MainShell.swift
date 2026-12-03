@@ -31,6 +31,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @StateObject private var dynamicActionCenter = NativeDynamicActionCenter()
   @ObservedObject private var routeHub = NativeSystemRouteHub.shared
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var petStore: NativeAgentPetStore
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
   @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -107,6 +108,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     self.onSwitchServer = onSwitchServer
     self.onLogout = onLogout
     self.pluginDestination = pluginDestination
+    _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
     _selectedTab = State(
       initialValue: snapshot.user.allows(.init(category: .discovery)) ? .discover : .mine)
   }
@@ -138,17 +140,20 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           }
           .zIndex(46)
         }
-        // 全界面 Agent 助手形象宿主（独立穿透 UIWindow 覆盖主 Tab 与全部二级子页面；底部安全边界恒定不随子页跳动，任意弹窗弹出自动避让并在关闭后 0ms 恢复）
-        if showFloatingAssistant && !usesDuoSideOperationBar && !playbackLauncher.hasActivePlayer {
+        // 全界面 Agent 助手形象宿主（独立穿透 UIWindow 覆盖主 Tab 与全部二级子页面；仅后端启用 Agent 且未隐藏入口时挂载）
+        if petStore.canShowFloatingAssistant && showFloatingAssistant && !usesDuoSideOperationBar
+          && !playbackLauncher.hasActivePlayer
+        {
           NativeAgentPetOverlayHost(
             session: session,
-            petStore: NativeAgentPetStore.shared(for: session),
+            petStore: petStore,
             isVisible: !showsMessagesSheet && !showsPetPickerSheet && !showsModuleSheet
               && restoredCapsuleSheetTarget == nil && deepLinkPluginTarget == nil,
             panelOpen: showsAgentSheet,
             dockVisible: !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar,
             thinking: NativeAgentChatStore.shared(for: session).isSending,
             onOpenAgent: { draft in
+              guard petStore.isAgentEnabled else { return }
               if let draft, !draft.isEmpty {
                 pendingAgentPrompt = draft
               }
@@ -158,6 +163,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               showsAgentSheet = false
             },
             onOpenPetPicker: {
+              guard petStore.canShowFloatingAssistant else { return }
               showsPetPickerSheet = true
             },
             onHideFloating: {
@@ -192,6 +198,20 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         restoredCapsuleSheetTarget = target
       }
     }
+    .task(id: snapshot.scope) {
+      petStore.bootstrapIfNeeded()
+    }
+    .onChange(of: petStore.canShowFloatingAssistant) { allowed in
+      if !allowed {
+        showsPetPickerSheet = false
+      }
+    }
+    .onChange(of: petStore.isAgentEnabled) { enabled in
+      if !enabled {
+        showsAgentSheet = false
+        showsPetPickerSheet = false
+      }
+    }
     .sheet(
       isPresented: $showsPetPickerSheet,
       onDismiss: {
@@ -201,7 +221,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     ) {
       NativeAgentPetPickerSheet(
         session: session,
-        petStore: NativeAgentPetStore.shared(for: session)
+        petStore: petStore
       )
     }
     .sheet(item: $restoredCapsuleSheetTarget) { restored in
@@ -660,13 +680,15 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         selectDuoRootTab(.more)
       }
 
-      duoNavToolbarButton(
-        title: t("助手"),
-        symbol: "text.bubble",
-        isSelected: showsAgentSheet,
-        id: "native-duo-agent"
-      ) {
-        showsAgentSheet = true
+      if petStore.isAgentEnabled {
+        duoNavToolbarButton(
+          title: t("助手"),
+          symbol: "text.bubble",
+          isSelected: showsAgentSheet,
+          id: "native-duo-agent"
+        ) {
+          showsAgentSheet = true
+        }
       }
 
       if canDiscover || hasTrailingCustomAction {
@@ -1105,8 +1127,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             memberShortcutCard(title: "消息中心", symbol: "bell.fill") {
               showsMessagesSheet = true
             }
-            memberShortcutCard(title: t("智能助手"), symbol: "text.bubble") {
-              showsAgentSheet = true
+            if petStore.isAgentEnabled {
+              memberShortcutCard(title: t("智能助手"), symbol: "text.bubble") {
+                showsAgentSheet = true
+              }
             }
           }
         }
@@ -1823,6 +1847,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       deepLinkPluginTarget = DeepLinkPluginTarget(pluginID: pluginID, surface: surface)
 
     case .agent(let prompt):
+      guard petStore.isAgentEnabled else {
+        routeHub.postBanner(t("服务端未启用智能助手。"))
+        return
+      }
       pendingAgentPrompt = prompt ?? ""
       showsAgentSheet = true
 

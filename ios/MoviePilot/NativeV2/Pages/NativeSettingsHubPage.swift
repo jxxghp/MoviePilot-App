@@ -40,6 +40,7 @@ struct NativeSettingsHubPage: View {
   @AppStorage("nativeV2.playback.aspectFill") private var playbackAspectFill = false
   @AppStorage("nativeV2.playback.defaultRate") private var playbackDefaultRate = 1.0
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var petStore: NativeAgentPetStore
 
   init(
     session: NativeSession,
@@ -61,6 +62,7 @@ struct NativeSettingsHubPage: View {
     self.onSelectLanguage = onSelectLanguage
     self.onSwitchServer = onSwitchServer
     self.onLogout = onLogout
+    _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
     if snapshot.user.isSuperuser,
       let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
         "settingsHub|overview.v2", session: session)
@@ -162,11 +164,13 @@ struct NativeSettingsHubPage: View {
       Text(t("退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。"))
     }
     .task(id: snapshot.scope) {
+      petStore.refresh()
       await loadOverview(forceRefresh: false)
       await loadServerUpdateStatus(resetBeforeLoad: true)
     }
     .onChange(of: scenePhase) { phase in
       if phase == .active {
+        petStore.refresh()
         Task { await loadServerUpdateStatus() }
       }
     }
@@ -443,23 +447,34 @@ struct NativeSettingsHubPage: View {
           id: "native-settings-hub-notifications"
         ) { onNavigate(.systemModule(.notifications)) }
       }
-      settingsRowDivider
-      HStack(spacing: 14) {
-        iconBadge("text.bubble")
-        Text(t("悬浮智能助手"))
-          .font(.body)
-          .foregroundStyle(.primary)
-        Spacer(minLength: 8)
-        Toggle("", isOn: $showFloatingAssistant)
+      if petStore.canShowFloatingAssistant {
+        settingsRowDivider
+        HStack(spacing: 14) {
+          iconBadge("text.bubble")
+          Text(t("悬浮智能助手"))
+            .font(.body)
+            .foregroundStyle(.primary)
+          Spacer(minLength: 8)
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { petStore.canShowFloatingAssistant && showFloatingAssistant },
+              set: { next in
+                guard petStore.canShowFloatingAssistant else { return }
+                showFloatingAssistant = next
+              }
+            )
+          )
           .labelsHidden()
           .tint(appearance.accentColor)
           .frame(minHeight: 44)
           .accessibilityLabel(t("悬浮智能助手"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
+        .accessibilityIdentifier("native-settings-hub-floating-assistant")
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 12)
-      .frame(minHeight: 56)
-      .accessibilityIdentifier("native-settings-hub-floating-assistant")
     }
   }
 

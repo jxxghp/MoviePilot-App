@@ -151,6 +151,7 @@ export {
   MpAgentChoiceCard,
   MpAgentChatMessage,
   MpAgentPetDeclaration,
+  MpAgentGlobalPolicy,
   MpAgentPetSelection,
   MpNetworkTestTarget,
   MpNetworkTestOutcome,

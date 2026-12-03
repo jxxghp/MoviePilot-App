@@ -1385,7 +1385,9 @@ fun MoviePilotRootShell(
                             )
                         }
                     }
-                    "agent" -> pushRoute(AppRoute.Agent(obj["prompt"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()))
+                    "agent" -> if (AndroidAgentPetManager.isAgentEnabled) {
+                        pushRoute(AppRoute.Agent(obj["prompt"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()))
+                    }
                     "music" -> pushRoute(AppRoute.Music, MainTab.Discover)
                     "shortcuts" -> pushRoute(AppRoute.Diagnostics("词表"), MainTab.Workspace)
                     "appearance" -> pushRoute(AppRoute.Appearance, MainTab.Workspace)
@@ -1406,6 +1408,33 @@ fun MoviePilotRootShell(
     }
 
     val authSession = session as? SessionState.Authenticated
+    val petScopeKey = authSession?.let { "${it.serverUrl}|${it.identity.id}|${it.identity.name}" }.orEmpty()
+    LaunchedEffect(petScopeKey, isSwitchingServer) {
+        if (authSession != null && !isSwitchingServer) {
+            AndroidAgentPetManager.ensureLoaded(repository, petScopeKey)
+        } else if (authSession == null) {
+            AndroidAgentPetManager.reset()
+        }
+    }
+    LaunchedEffect(currentRoute, petScopeKey, isSwitchingServer) {
+        if (
+            authSession != null &&
+            !isSwitchingServer &&
+            (currentRoute is AppRoute.SettingsHub || currentRoute is AppRoute.Appearance)
+        ) {
+            AndroidAgentPetManager.refresh(repository, clearFailures = false)
+        }
+    }
+    LaunchedEffect(AndroidAgentPetManager.canShowFloatingAssistant) {
+        if (!AndroidAgentPetManager.canShowFloatingAssistant) {
+            showAgentPetPicker = false
+        }
+    }
+    LaunchedEffect(AndroidAgentPetManager.isAgentEnabled, currentRoute) {
+        if (!AndroidAgentPetManager.isAgentEnabled && currentRoute is AppRoute.Agent) {
+            popRoute()
+        }
+    }
     val isTopLevelTab = currentRoute == AppRoute.TabRoot
     val showWideRail = isWideCanvas && authSession != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
     val showBottomNav = authSession != null && !isSwitchingServer && isTopLevelTab && !isWideCanvas && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
@@ -1880,9 +1909,16 @@ fun MoviePilotRootShell(
                                                                         initialPrompt = route.prompt,
                                                                         onBack = ::popRoute,
                                                                         activePetName = AndroidAgentPetManager.effectivePet?.name,
-                                                                        onOpenPetPicker = { showAgentPetPicker = true },
+                                                                        onOpenPetPicker = if (AndroidAgentPetManager.canShowFloatingAssistant) {
+                                                                            { showAgentPetPicker = true }
+                                                                        } else {
+                                                                            null
+                                                                        },
                                                                     )
-                                                                    AppRoute.Appearance -> AppearanceSettingsScreen(onBack = ::popRoute)
+                                                                    AppRoute.Appearance -> AppearanceSettingsScreen(
+                                                                        onBack = ::popRoute,
+                                                                        canShowFloatingAssistant = AndroidAgentPetManager.canShowFloatingAssistant,
+                                                                    )
                                                                         }
                                                         }
                                                     }
@@ -1895,8 +1931,8 @@ fun MoviePilotRootShell(
                         }
                     }
 
-                    // 3. 全界面 AI 助手形象宿主（覆盖主 Tab 与全部二级子页面；支持原生内置机器人与 Web AgentPets 插件舞台/悬浮形象直跑）
-                    if (authSession != null && !isSwitchingServer && appearanceStore.showAgentMascot && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode) {
+                    // 3. 全界面 AI 助手形象宿主（仅后端启用 Agent 且未隐藏全局入口时挂载；支持原生内置机器人与 Web AgentPets 插件舞台/悬浮形象直跑）
+                    if (authSession != null && !isSwitchingServer && AndroidAgentPetManager.canShowFloatingAssistant && appearanceStore.showAgentMascot && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode) {
                         val petSessionPayload = VuePluginSessionPayload(
                             serverUrl = authSession.serverUrl,
                             authToken = authSession.token,
@@ -1906,7 +1942,6 @@ fun MoviePilotRootShell(
                             isSuperuser = authSession.identity.isSuperuser,
                             originCookies = repository.exportOriginCookieEntries(),
                         )
-                        val petScopeKey = "${authSession.serverUrl}|${authSession.identity.id}|${authSession.identity.name}"
                         val petHiddenByFullScreenRoute =
                             showAgentPetPicker ||
                                 currentRoute is AppRoute.Messages ||
@@ -1922,7 +1957,7 @@ fun MoviePilotRootShell(
                             isWideCanvas = isWideCanvas,
                             showMiniMusicBar = showMiniMusicBar,
                             onOpenAgent = { draft ->
-                                if (currentRoute !is AppRoute.Agent) {
+                                if (AndroidAgentPetManager.isAgentEnabled && currentRoute !is AppRoute.Agent) {
                                     pushRoute(AppRoute.Agent(prompt = draft.orEmpty()))
                                 }
                             },
@@ -1934,7 +1969,7 @@ fun MoviePilotRootShell(
                         )
                     }
 
-                    if (showAgentPetPicker && authSession != null) {
+                    if (showAgentPetPicker && authSession != null && AndroidAgentPetManager.canShowFloatingAssistant) {
                         AndroidAgentPetPickerSheet(
                             repository = repository,
                             onDismiss = { showAgentPetPicker = false },

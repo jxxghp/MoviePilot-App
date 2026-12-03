@@ -6484,13 +6484,21 @@ class MoviePilotRepository(context: Context) {
         return resp.status in 200..299
     }
 
-        /** 读取管理员配置的默认助手形象标识。 */
-    suspend fun fetchGlobalAgentPetDefault(): String {
-        val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return ""
-        if (resp.status !in 200..299) return ""
-        val obj = extractObject(resp.body) ?: return ""
-        return obj.str("AI_AGENT_PET")?.trim().orEmpty()
+        /** 读取后端全局用户设置中的 Agent 开关与默认形象策略。 */
+    suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
+        val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val obj = extractObject(resp.body) ?: return AgentGlobalPolicyDto()
+        return AgentGlobalPolicyDto(
+            enabled = obj.bool("AI_AGENT_ENABLE") == true,
+            hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
+            defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
+        )
     }
+
+        /** 读取管理员配置的默认助手形象标识。 */
+    suspend fun fetchGlobalAgentPetDefault(): String =
+        fetchGlobalAgentPolicy()?.defaultPetId.orEmpty()
 
     // ==================== 100% JsonNull-Safe 解析工具 ====================
 

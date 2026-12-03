@@ -755,7 +755,10 @@ private fun SettingsRow(
  * 播放封面动态取色、界面圆角尺度与底部导航栏风格自定义。
  */
 @Composable
-fun AppearanceSettingsScreen(onBack: () -> Unit) {
+fun AppearanceSettingsScreen(
+    onBack: () -> Unit,
+    canShowFloatingAssistant: Boolean = com.moviepilot.pluginhost.runtime.AndroidAgentPetManager.canShowFloatingAssistant,
+) {
     val colors = LocalMoviePilotColors.current
     val store = LocalAppearanceStore.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -1107,24 +1110,30 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                                     onSelect = { idx -> store.updateNavBarStyle(navOptions[idx]) },
                                 )
                             }
-                            HorizontalDivider(color = colors.divider)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("悬浮智能助手按钮", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("在一级主页面右下角显示可拖拽 AI 助手悬浮球", color = colors.textMuted, fontSize = 12.sp)
+                            if (canShowFloatingAssistant) {
+                                HorizontalDivider(color = colors.divider)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("悬浮智能助手按钮", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("在一级主页面右下角显示可拖拽 AI 助手悬浮球", color = colors.textMuted, fontSize = 12.sp)
+                                    }
+                                    Switch(
+                                        checked = store.showAgentMascot,
+                                        onCheckedChange = {
+                                            if (canShowFloatingAssistant) {
+                                                store.updateShowAgentMascot(it)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedTrackColor = colors.accent,
+                                            checkedThumbColor = colors.primaryButtonFg,
+                                        ),
+                                    )
                                 }
-                                Switch(
-                                    checked = store.showAgentMascot,
-                                    onCheckedChange = { store.updateShowAgentMascot(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedTrackColor = colors.accent,
-                                        checkedThumbColor = colors.primaryButtonFg,
-                                    ),
-                                )
                             }
                         }
                     }

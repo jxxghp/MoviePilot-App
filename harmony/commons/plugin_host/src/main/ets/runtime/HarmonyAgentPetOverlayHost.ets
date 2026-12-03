@@ -36,16 +36,23 @@ export interface HarmonyPetAnchorRect {
 
 /**
  * 鸿蒙全局会话作用域 Agent 助手形象管理器：
- * - 读写 `GET /api/v1/plugin/agent_pets`、`GET/POST /api/v1/user/config/AgentPet` 与全局 `AI_AGENT_PET`；
- * - 通过 `AppStorage` 键 `mp_agent_pet_rev` / `mp_agent_pet_name` 向全屏悬浮层与聊天页广播变更；
+ * - 读写 `GET /api/v1/system/global/user`（`AI_AGENT_ENABLE` / `AI_AGENT_HIDE_ENTRY` / `AI_AGENT_PET`）、
+ *   `GET /api/v1/plugin/agent_pets` 与 `GET/POST /api/v1/user/config/AgentPet`；
+ * - 通过 `AppStorage` 键向全屏悬浮层、设置页与聊天页广播策略与变更；
+ * - 后端未启用 Agent 或隐藏全局入口时关闭悬浮入口与形象开关；
  * - 任意加载失败或超时自动记录并退回原生内置机器人。
  */
 export class HarmonyAgentPetManager {
   static readonly KEY_REV = 'mp_agent_pet_rev';
   static readonly KEY_NAME = 'mp_agent_pet_name';
+  static readonly KEY_ENABLED = 'mp_agent_enabled';
+  static readonly KEY_FLOATING_AVAILABLE = 'mp_agent_floating_available';
 
   private static instance: HarmonyAgentPetManager | null = null;
   private scopeKey: string = '';
+  private agentEnabled: boolean = false;
+  private agentEntryHidden: boolean = false;
+  private hasLoadedPolicy: boolean = false;
   private declarations: MpAgentPetDeclaration[] = [];
   private selection: MpAgentPetSelection = { kind: 'default', pluginId: '', key: '' };
   private adminDefaultPetId: string = '';
@@ -58,6 +65,8 @@ export class HarmonyAgentPetManager {
   static shared(): HarmonyAgentPetManager {
     if (!HarmonyAgentPetManager.instance) {
       HarmonyAgentPetManager.instance = new HarmonyAgentPetManager();
+      AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_ENABLED, false);
+      AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE, false);
     }
     return HarmonyAgentPetManager.instance;
   }
@@ -66,8 +75,25 @@ export class HarmonyAgentPetManager {
   private bump(): void {
     const cur = AppStorage.get<number>(HarmonyAgentPetManager.KEY_REV) ?? 0;
     AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_REV, cur + 1);
+    AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_ENABLED, this.agentEnabled);
+    AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE, this.canShowFloatingAssistant());
     const eff = this.effectivePet();
     AppStorage.setOrCreate(HarmonyAgentPetManager.KEY_NAME, eff ? eff.name : '');
+  }
+
+  /** 报告服务端是否启用了 AI 智能助手。 */
+  isAgentEnabled(): boolean {
+    return this.agentEnabled;
+  }
+
+  /** 报告服务端是否隐藏了全局悬浮智能助手入口。 */
+  isAgentEntryHidden(): boolean {
+    return this.agentEntryHidden;
+  }
+
+  /** 仅当服务端启用 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手及形象开关。 */
+  canShowFloatingAssistant(): boolean {
+    return this.agentEnabled && !this.agentEntryHidden;
   }
 
   /** 返回当前可选的插件助手声明。 */
@@ -117,8 +143,11 @@ export class HarmonyAgentPetManager {
     return this.failedIds.has(petId);
   }
 
-  /** 解析当前有效助手；失败或内置选择时返回空值。 */
+  /** 解析当前有效助手；未启用 Agent、失败或内置选择时返回空值。 */
   effectivePet(): MpAgentPetDeclaration | null {
+    if (!this.canShowFloatingAssistant()) {
+      return null;
+    }
     let requested = '';
     if (this.selection.kind === 'builtin') {
       return null;
@@ -141,6 +170,9 @@ export class HarmonyAgentPetManager {
   /** 清除账号作用域缓存并恢复默认状态。 */
   reset(): void {
     this.scopeKey = '';
+    this.agentEnabled = false;
+    this.agentEntryHidden = false;
+    this.hasLoadedPolicy = false;
     this.declarations = [];
     this.selection = { kind: 'default', pluginId: '', key: '' };
     this.adminDefaultPetId = '';
@@ -151,10 +183,10 @@ export class HarmonyAgentPetManager {
     this.bump();
   }
 
-  /** 确保指定登录账号的助手状态已加载。 */
+  /** 确保指定登录账号的助手策略与状态已加载。 */
   async ensureLoaded(accountScopeKey: string): Promise<void> {
     if (accountScopeKey.length === 0) { return; }
-    if (this.scopeKey === accountScopeKey && (this.declarations.length > 0 || this.loading)) {
+    if (this.scopeKey === accountScopeKey && (this.hasLoadedPolicy || this.loading)) {
       return;
     }
     if (this.scopeKey !== accountScopeKey) {
@@ -164,7 +196,7 @@ export class HarmonyAgentPetManager {
     await this.refresh(false);
   }
 
-  /** 并发刷新声明、用户选择和管理员默认项。 */
+  /** 先刷新后端 Agent 策略；仅当允许展示悬浮助手时再并发拉取插件形象列表与用户选择。 */
   async refresh(clearFailures: boolean = false): Promise<void> {
     if (clearFailures) {
       this.failedIds.clear();
@@ -174,10 +206,24 @@ export class HarmonyAgentPetManager {
     this.bump();
     const repo = MoviePilotRepository.shared();
     try {
+      const policy = await repo.fetchGlobalAgentPolicy();
+      if (policy !== null) {
+        this.agentEnabled = policy.enabled;
+        this.agentEntryHidden = policy.hideEntry;
+        this.adminDefaultPetId = policy.defaultPetId;
+        this.hasLoadedPolicy = true;
+      }
+      if (!this.canShowFloatingAssistant()) {
+        this.declarations = [];
+        this.failedIds.clear();
+        this.lastFailure = '';
+        this.loading = false;
+        this.bump();
+        return;
+      }
       const results = await Promise.all([
         repo.fetchAgentPets(),
-        repo.fetchAgentPetSelection(),
-        repo.fetchGlobalAgentPetDefault()
+        repo.fetchAgentPetSelection()
       ]);
       const nextPets = results[0] as MpAgentPetDeclaration[];
       const oldMap: Map<string, MpAgentPetDeclaration> = new Map<string, MpAgentPetDeclaration>();
@@ -192,7 +238,6 @@ export class HarmonyAgentPetManager {
         }
       }
       this.selection = results[1] as MpAgentPetSelection;
-      this.adminDefaultPetId = results[2] as string;
     } catch {
       // keep previous snapshot
     }
@@ -200,9 +245,9 @@ export class HarmonyAgentPetManager {
     this.bump();
   }
 
-  /** 保存助手选择并同步更新当前状态。 */
+  /** 保存助手选择并同步更新当前状态；后端未启用 Agent 时拒绝保存。 */
   async select(sel: MpAgentPetSelection): Promise<boolean> {
-    if (this.saving) { return false; }
+    if (!this.canShowFloatingAssistant() || this.saving) { return false; }
     this.saving = true;
     this.lastFailure = '';
     this.bump();
@@ -943,6 +988,10 @@ export struct HarmonyAgentPetPickerSheet {
     this.draftPluginId = cur.pluginId;
     this.draftKey = cur.key;
     HarmonyAgentPetManager.shared().refresh(false).then(() => {
+      if (!HarmonyAgentPetManager.shared().canShowFloatingAssistant()) {
+        this.onClose();
+        return;
+      }
       if (!this.hasEditedDraft) {
         const latest = HarmonyAgentPetManager.shared().getSelection();
         this.draftKind = latest.kind;
@@ -980,7 +1029,7 @@ export struct HarmonyAgentPetPickerSheet {
         title: '更换助手形象',
         cancelText: '取消',
         actionText: this.mgr().isSaving() ? '保存中…' : '保存',
-        actionEnabled: !this.mgr().isSaving(),
+        actionEnabled: !this.mgr().isSaving() && this.mgr().canShowFloatingAssistant(),
         onCancel: () => this.onClose(),
         onAction: () => { this.saveAndClose(); }
       })

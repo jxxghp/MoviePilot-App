@@ -82,4 +82,44 @@ class AndroidAgentPetTouchGateTest {
         assertFalse(shouldForceCaptureAgentPetTouches(isInteractive = true, isInteracting = false))
         assertTrue(shouldForceCaptureAgentPetTouches(isInteractive = true, isInteracting = true))
     }
+
+    @Test
+    fun floatingAssistantAndPetSwitchRequireBackendAgentEnable() {
+        assertFalse(shouldAllowFloatingAgentAssistant(agentEnabled = false, agentEntryHidden = false))
+        assertFalse(shouldAllowFloatingAgentAssistant(agentEnabled = false, agentEntryHidden = true))
+        assertFalse(shouldAllowFloatingAgentAssistant(agentEnabled = true, agentEntryHidden = true))
+        assertTrue(shouldAllowFloatingAgentAssistant(agentEnabled = true, agentEntryHidden = false))
+    }
+
+    @Test
+    fun localMascotToggleCannotRenderOverlayWhenBackendAgentDisabled() {
+        assertFalse(
+            shouldRenderFloatingAgentAssistant(
+                agentEnabled = false,
+                agentEntryHidden = false,
+                userToggleEnabled = true,
+            ),
+        )
+        assertFalse(
+            shouldRenderFloatingAgentAssistant(
+                agentEnabled = true,
+                agentEntryHidden = true,
+                userToggleEnabled = true,
+            ),
+        )
+        assertFalse(
+            shouldRenderFloatingAgentAssistant(
+                agentEnabled = true,
+                agentEntryHidden = false,
+                userToggleEnabled = false,
+            ),
+        )
+        assertTrue(
+            shouldRenderFloatingAgentAssistant(
+                agentEnabled = true,
+                agentEntryHidden = false,
+                userToggleEnabled = true,
+            ),
+        )
+    }
 }

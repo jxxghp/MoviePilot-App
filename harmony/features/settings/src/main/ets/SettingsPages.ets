@@ -82,6 +82,7 @@ import {
 } from '@moviepilot/design_system';
 import { CommunityMedal3DComponent } from '@moviepilot/medal_3d';
 import {
+  HarmonyAgentPetManager,
   HarmonyVueChromeController,
   HarmonyPluginCapsuleManager,
   NativePluginDataPageView,
@@ -2072,6 +2073,7 @@ export struct HarmonySettingsHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_ANIMATE_BG) animateBg: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
+  @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) agentFloatingAvailable: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(PlaybackPreferencesStore.KEY_SCALE_MODE) playbackScaleMode: string = 'fit';
@@ -2265,6 +2267,7 @@ export struct HarmonySettingsHubPage {
   onLogout: () => void = () => {};
 
   aboutToAppear(): void {
+    HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
     this.loadSettingsSummary();
     this.consumePendingSettingsSheet();
     if (this.isSuperuser) {
@@ -3262,20 +3265,23 @@ export struct HarmonySettingsHubPage {
                   })
               }.width('100%')
 
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
+              if (this.agentFloatingAvailable) {
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
 
-              Row() {
-                Column({ space: 2 }) {
-                  Text('显示悬浮智能助手').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('在主界面展示可自由拖拽的 MoviePilot 紫色机器人助手').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.showAiMascot })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => {
-                    this.showAiMascot = v;
-                    this.persistAppearanceToDisk();
-                  })
-              }.width('100%')
+                Row() {
+                  Column({ space: 2 }) {
+                    Text('显示悬浮智能助手').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text('在主界面展示可自由拖拽的 MoviePilot 紫色机器人助手').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.showAiMascot })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => {
+                      if (!this.agentFloatingAvailable) { return; }
+                      this.showAiMascot = v;
+                      this.persistAppearanceToDisk();
+                    })
+                }.width('100%')
+              }
             }
           }
 

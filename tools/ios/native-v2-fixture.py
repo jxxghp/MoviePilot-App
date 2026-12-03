@@ -276,6 +276,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
+                    "agent-disabled", "agent-entry-hidden",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -1610,7 +1611,18 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(200, {"success": True, "message": "", "data": None})
             return
         if endpoint == "api/v1/system/global/user":
-            self.reply(200, {"success": True, "message": "", "data": {}})
+            self.reply(
+                200,
+                {
+                    "success": True,
+                    "message": "",
+                    "data": {
+                        "AI_AGENT_ENABLE": mode != "agent-disabled",
+                        "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
+                        "AI_AGENT_PET": "",
+                    },
+                },
+            )
             return
         key = endpoint.rsplit("/", 1)[-1]
         defaults = {
