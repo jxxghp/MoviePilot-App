@@ -68,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -228,6 +229,7 @@ fun MediaServerDetailScreen(
     }
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -1933,14 +1935,16 @@ fun MediaServerDetailScreen(
                 .padding(end = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
         ) {
             CinematicGlassCapsule {
-                IconButton(
-                    onClick = {
-                        val q = d?.seriesName?.ifBlank { d.title } ?: fallbackTitle
-                        onSearchResource(q)
-                    },
-                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索资源", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                if (resourceSearchEnabled) {
+                    IconButton(
+                        onClick = {
+                            val q = d?.seriesName?.ifBlank { d.title } ?: fallbackTitle
+                            onSearchResource(q)
+                        },
+                        modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索资源", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                    }
                 }
                 IconButton(
                     onClick = { showTopMoreMenu = true },

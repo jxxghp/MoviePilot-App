@@ -1076,11 +1076,12 @@ export interface MpAgentPetDeclaration {
   randomActions: string[];
 }
 
-/** 描述后端 `/api/v1/system/global/user` 返回的 Agent 启用状态与默认形象策略。 */
+/** 描述后端 `/api/v1/system/global/user` 返回的 Agent 与 App 资源搜索策略。 */
 export interface MpAgentGlobalPolicy {
   enabled: boolean;
   hideEntry: boolean;
   defaultPetId: string;
+  resourceSearchEnable: boolean;
 }
 
 /** 描述当前用户在默认、内置与插件助手间的持久化选择。 */
@@ -1542,6 +1543,24 @@ function boolVal(obj: Record<string, Object> | null, key: string, fallback: bool
   return String(v).toLowerCase() === 'true';
 }
 
+/** 解析后端 `APP_RESOURCE_SEARCH_ENABLE` 全局开关；缺省、空值或旧后端默认返回 `true`，仅显式禁用值返回 `false`。 */
+export function parseResourceSearchEnable(root: Record<string, Object> | null): boolean {
+  if (!root) { return true; }
+  const v = root['APP_RESOURCE_SEARCH_ENABLE'];
+  if (v === null || v === undefined) { return true; }
+  if (typeof v === 'boolean') { return v; }
+  if (typeof v === 'number') { return v !== 0; }
+  if (typeof v === 'string') {
+    const normalized = v.trim().toLowerCase();
+    if (normalized.length === 0) { return true; }
+    if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === 'off') {
+      return false;
+    }
+    return true;
+  }
+  return true;
+}
+
 function parseJsonSafe(raw: string): Object | null {
   try {
     if (!raw || raw.trim().length === 0) { return null; }
@@ -1602,6 +1621,8 @@ export function formatSpeed(bytesPerSec: number): string {
  * 100% 消费真实 MoviePilot V3 REST API，严禁在运行时回退虚假演示数据。
  */
 export class MoviePilotRepository {
+  /** AppStorage 键：后端全局资源搜索开关（默认 `true`，兼容未下发该字段的旧后端）。 */
+  static readonly KEY_APP_RESOURCE_SEARCH_ENABLE: string = 'mp_app_resource_search_enable';
   private static instance: MoviePilotRepository | null = null;
   private storagePlaybackSequence: number = 0;
   readonly transport: NativeRcpTransport = new NativeRcpTransport();
@@ -1645,12 +1666,28 @@ export class MoviePilotRepository {
     return Number.isFinite(level) && level >= 0 ? Math.trunc(level) : null;
   }
 
+  /** 同步资源搜索全局开关到 AppStorage（兼容无 ArkUI 全局对象的单测环境）。 */
+  private static setAppStorageResourceSearchEnable(enabled: boolean): void {
+    try {
+      AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, enabled);
+    } catch {
+      // ignore in non-ArkUI unit test harness
+    }
+  }
+
   static shared(): MoviePilotRepository {
     if (!MoviePilotRepository.instance) {
       const repo = new MoviePilotRepository();
       repo.transport.cfAccessTokenProvider = (requestUrl: string): string => {
         return CloudflareAccessOAuthManager.shared().getAccessTokenForUrl(requestUrl);
       };
+      try {
+        if (AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) === undefined) {
+          AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
+        }
+      } catch {
+        // ignore in non-ArkUI unit test harness
+      }
       MoviePilotRepository.instance = repo;
     }
     return MoviePilotRepository.instance;
@@ -1795,6 +1832,7 @@ export class MoviePilotRepository {
     this.transport.setBaseUrl(this.baseUrl);
     if (originChanged) {
       this.resetImageConfigState(this.baseUrl);
+      MoviePilotRepository.setAppStorageResourceSearchEnable(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
     this.token = token;
@@ -1815,6 +1853,7 @@ export class MoviePilotRepository {
     this.transport.setAllowSelfSigned(allowSelfSigned);
     if (originChanged) {
       this.resetImageConfigState(this.baseUrl);
+      MoviePilotRepository.setAppStorageResourceSearchEnable(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
   }
@@ -1842,6 +1881,7 @@ export class MoviePilotRepository {
     this.imageContextReadyOrigin = '';
     this.imageContextInflight = null;
     this.transport.clearCookies();
+    MoviePilotRepository.setAppStorageResourceSearchEnable(true);
   }
 
   private normalizeExternalImageUrl(rawUrl: string): string {
@@ -2571,7 +2611,8 @@ export class MoviePilotRepository {
     try {
       await Promise.all([
         this.get(['media', 'source']).then(() => {}).catch(() => {}),
-        this.refreshGlobalImageSettings()
+        this.refreshGlobalImageSettings(),
+        this.fetchGlobalAgentPolicy().then(() => {}).catch(() => {})
       ]);
       if (this.baseUrl.length > 0) {
         this.imageContextReadyOrigin = this.baseUrl;
@@ -8083,20 +8124,34 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 读取后端全局用户设置中的 Agent 启用状态与默认助手形象策略。 */
+  /** 读取后端全局用户设置中的 Agent 与 App 资源搜索策略，并同步到 `AppStorage`。 */
   async fetchGlobalAgentPolicy(): Promise<MpAgentGlobalPolicy | null> {
+    const requestGeneration = this.nativePasskeySessionGeneration;
+    const requestOrigin = this.baseUrl;
+    const requestToken = this.token;
     const resp = await this.get(['system', 'global', 'user']);
+    if (
+      requestGeneration !== this.nativePasskeySessionGeneration ||
+      requestOrigin !== this.baseUrl ||
+      requestToken !== this.token
+    ) {
+      return null;
+    }
     if (resp.status < 200 || resp.status >= 300) {
       return null;
     }
     const root = unwrapObject(parseJsonSafe(resp.body));
     if (!root) {
-      return { enabled: false, hideEntry: false, defaultPetId: '' };
+      MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      return { enabled: false, hideEntry: false, defaultPetId: '', resourceSearchEnable: true };
     }
+    const resourceSearchEnable = parseResourceSearchEnable(root);
+    MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
     return {
       enabled: boolVal(root, 'AI_AGENT_ENABLE', false),
       hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
-      defaultPetId: strVal(root, 'AI_AGENT_PET').trim()
+      defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),
+      resourceSearchEnable: resourceSearchEnable
     };
   }
 

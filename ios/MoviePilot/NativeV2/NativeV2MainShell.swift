@@ -31,9 +31,11 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @StateObject private var dynamicActionCenter = NativeDynamicActionCenter()
   @ObservedObject private var routeHub = NativeSystemRouteHub.shared
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var petStore: NativeAgentPetStore
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
+  @Environment(\.scenePhase) private var scenePhase
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @Environment(\.nativeVerticalBarEdge) private var verticalBarEdge
   @State private var selectedTab: Page = .discover
@@ -108,6 +110,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     self.onSwitchServer = onSwitchServer
     self.onLogout = onLogout
     self.pluginDestination = pluginDestination
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
     _selectedTab = State(
       initialValue: snapshot.user.allows(.init(category: .discovery)) ? .discover : .mine)
@@ -199,7 +202,21 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
     }
     .task(id: snapshot.scope) {
+      policyStore.bootstrapIfNeeded()
       petStore.bootstrapIfNeeded()
+    }
+    .onChange(of: scenePhase) { phase in
+      if phase == .active {
+        policyStore.refresh()
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
+      policyStore.refresh()
+    }
+    .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
+      if !enabled {
+        purgeResourceSearchGatedRoutes()
+      }
     }
     .onChange(of: petStore.canShowFloatingAssistant) { allowed in
       if !allowed {
@@ -352,6 +369,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         }
       }
     }
+    .environmentObject(policyStore)
   }
 
   /// 仅在一级根 Tab 停留时展示浮动助手，推入详情、设置、插件或工作流画布后自动隐藏以免遮挡内容与按钮。
@@ -377,8 +395,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   /// 订阅管理与追剧日历遵循订阅权限门禁。
   private var canSubscribe: Bool { snapshot.user.allows(.init(category: .subscribe)) }
 
-  /// PT 站点资源搜索遵循独立搜索权限门禁。
-  private var canSearchResources: Bool { snapshot.user.allows(.init(category: .search)) }
+  /// PT 站点资源搜索遵循独立搜索权限门禁与后端 `APP_RESOURCE_SEARCH_ENABLE` 开关。
+  private var canSearchResources: Bool {
+    snapshot.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+  }
 
   /// 下载任务管理遵循管理员或管理权限门禁。
   private var canManageDownloads: Bool {
@@ -847,13 +867,15 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             .accessibilityIdentifier("native-sidebar-resources")
           }
           if canManageDownloads {
-            Tab(
-              t("下载"), systemImage: "arrow.down.circle.fill",
-              value: Page.sidebarWorkspace(.downloads)
-            ) {
-              sidebarWorkspaceTab(.downloads)
+            if policyStore.isResourceSearchEnabled {
+              Tab(
+                t("下载"), systemImage: "arrow.down.circle.fill",
+                value: Page.sidebarWorkspace(.downloads)
+              ) {
+                sidebarWorkspaceTab(.downloads)
+              }
+              .accessibilityIdentifier("native-sidebar-downloads")
             }
-            .accessibilityIdentifier("native-sidebar-downloads")
 
             Tab(
               t("文件管理"), systemImage: "folder.fill",
@@ -1672,7 +1694,53 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeMediaPlaybackLauncher.shared.dismissFullScreenPlayerIfNeeded(animated: false)
     }
     runAfterModalDismissal(for: target) {
-      applySystemRouteTarget(target)
+      if Self.requiresResourceSearchPolicy(target), !policyStore.hasLoadedOnce {
+        Task { @MainActor in
+          _ = await policyStore.ensureLoaded()
+          applySystemRouteTarget(target)
+        }
+      } else {
+        applySystemRouteTarget(target)
+      }
+    }
+  }
+
+  /// 判断某项工作台路由是否受后端 `APP_RESOURCE_SEARCH_ENABLE` 开关门控。
+  private static func isResourceSearchGated(_ destination: NativeWorkspaceDestination) -> Bool {
+    switch destination {
+    case .resources, .resourcesQuery, .sites, .downloads, .subscribeSearchSettings,
+      .mediaSourceSettings, .systemModule(.siteScope):
+      true
+    default:
+      false
+    }
+  }
+
+  /// 判断某项系统深链目标是否需要先完成全局策略同步再评估资源搜索门控。
+  private static func requiresResourceSearchPolicy(_ target: AppDeepLink) -> Bool {
+    switch target {
+    case .resources, .sites, .downloads, .subscribeSearchSettings, .mediaSourceSettings:
+      true
+    case .systemModule(let rawDomain):
+      Self.systemModuleDomain(for: rawDomain) == .siteScope
+    default:
+      false
+    }
+  }
+
+  /// 后端关闭 APP 资源搜索后，立即清理各导航栈和侧栏中已打开的受控页面。
+  private func purgeResourceSearchGatedRoutes() {
+    morePath.removeAll { Self.isResourceSearchGated($0) }
+    minePath.removeAll { Self.isResourceSearchGated($0) }
+    subscriptionsPath.removeAll { Self.isResourceSearchGated($0) }
+    discoverPath.removeAll { item in
+      if case .workspace(let dest) = item {
+        return Self.isResourceSearchGated(dest)
+      }
+      return false
+    }
+    if case .sidebarWorkspace(let dest) = selectedTab, Self.isResourceSearchGated(dest) {
+      selectedTab = .mine
     }
   }
 
@@ -1758,6 +1826,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       subscriptionsPath = [.calendar]
 
     case .resources(let keyword, let browseHome):
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard canSearchResources else {
         routeHub.postBanner(t("当前账号没有搜索站点资源的权限。"))
         return
@@ -1771,6 +1843,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
 
     case .downloads:
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard canManageDownloads else {
         routeHub.postBanner(t("当前账号没有访问下载管理的权限。"))
         return
@@ -1815,6 +1891,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       morePath = [.workflows]
 
     case .sites:
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard canManageDownloads else {
         routeHub.postBanner(t("当前账号没有访问站点管理的权限。"))
         return
@@ -1895,6 +1975,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         return
       }
       guard let domain = Self.systemModuleDomain(for: rawDomain) else { return }
+      if domain == .siteScope, !policyStore.isResourceSearchEnabled {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       openSettingsDestination(.systemModule(domain))
 
     case .diagnostics(let rawTool):
@@ -1911,6 +1995,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       openSettingsDestination(.channelAuth)
 
     case .subscribeSearchSettings:
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard snapshot.user.isSuperuser else {
         routeHub.postBanner(t("仅管理员可访问订阅与搜索设置。"))
         return
@@ -1918,6 +2006,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       openSettingsDestination(.subscribeSearchSettings)
 
     case .mediaSourceSettings:
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard snapshot.user.isSuperuser else {
         routeHub.postBanner(t("仅管理员可访问媒体源设置。"))
         return

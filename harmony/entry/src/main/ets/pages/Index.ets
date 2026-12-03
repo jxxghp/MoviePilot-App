@@ -96,6 +96,7 @@ struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_ENABLED) @Watch('onAgentPolicyChanged') agentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) @Watch('onAgentPolicyChanged') agentFloatingAvailable: boolean = false;
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageProp('mp_pending_deeplink') @Watch('onPendingDeepLinkChanged') pendingDeepLink: string = '';
   @StorageProp('mp_pending_media_uri') @Watch('onPendingMediaUriChanged') pendingMediaUri: string = '';
   @StorageProp('mp_audio_is_playing') audioIsPlaying: boolean = false;
@@ -152,6 +153,9 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    if (AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) === undefined) {
+      AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
+    }
     HarmonyAgentPetManager.shared();
     HarmonyAudioSession.shared().subscribe(this.audioSyncListener);
     MoviePilotRepository.shared().setOnSessionExpired(() => {
@@ -179,6 +183,37 @@ struct Index {
     }
     if (!this.agentEnabled && this.currentRoute() === 'agent') {
       this.popRoute();
+    }
+  }
+
+  private isResourceSearchRoute(route: string): boolean {
+    return route === 'resources' || route === 'sites' || route === 'downloads';
+  }
+
+  private onResourceSearchPolicyChanged(): void {
+    if (!this.resourceSearchEnable) {
+      const nextRoutes: string[] = [];
+      const nextZoomKeys: string[] = [];
+      const hasAlignedZoomKeys = this.routeZoomKeys.length === this.routeStack.length;
+      let changed = false;
+      for (let i = 0; i < this.routeStack.length; i++) {
+        const route = this.routeStack[i];
+        if (this.isResourceSearchRoute(route)) {
+          changed = true;
+          if (hasAlignedZoomKeys && this.routeZoomKeys[i].length > 0) {
+            HarmonyMediaZoomStore.releaseRoute(this.routeZoomKeys[i]);
+          }
+          continue;
+        }
+        nextRoutes.push(route);
+        if (hasAlignedZoomKeys) {
+          nextZoomKeys.push(this.routeZoomKeys[i]);
+        }
+      }
+      if (changed) {
+        this.routeStack = nextRoutes;
+        this.routeZoomKeys = hasAlignedZoomKeys ? nextZoomKeys : [];
+      }
     }
   }
 
@@ -352,10 +387,14 @@ struct Index {
       } else if (kind === 'search') {
         this.routeStack = ['search'];
       } else if (kind === 'resources') {
-        this.resourceSearchKeyword = String(obj['keyword'] ?? obj['query'] ?? '');
-        this.routeStack = ['resources'];
+        if (this.resourceSearchEnable) {
+          this.resourceSearchKeyword = String(obj['keyword'] ?? obj['query'] ?? '');
+          this.routeStack = ['resources'];
+        }
       } else if (kind === 'downloads') {
-        this.routeStack = ['downloads'];
+        if (this.resourceSearchEnable) {
+          this.routeStack = ['downloads'];
+        }
       } else if (kind === 'files') {
         this.fileOpenRequest = JSON.stringify({
           storage: typeof obj['storage'] === 'string' ? String(obj['storage']) : 'local',
@@ -368,7 +407,9 @@ struct Index {
       } else if (kind === 'workflows') {
         this.routeStack = ['workflows'];
       } else if (kind === 'sites') {
-        this.routeStack = ['sites'];
+        if (this.resourceSearchEnable) {
+          this.routeStack = ['sites'];
+        }
       } else if (kind === 'plugins') {
         this.routeStack = ['plugins'];
       } else if (kind === 'pluginDetail') {
@@ -483,6 +524,9 @@ struct Index {
 
   /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
   private pushRoute(route: string): void {
+    if (this.resourceSearchEnable === false && (route === 'resources' || route === 'sites' || route === 'downloads')) {
+      return;
+    }
     if (route === 'files') {
       this.fileOpenRequest = JSON.stringify({ storage: 'local', path: '/', revision: ++this.fileOpenSequence });
     }
@@ -707,6 +751,7 @@ struct Index {
       this.selectedTab = 'discover';
     }
 
+    AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     this.serverUrl = url;
     this.allowSelfSigned = selfSigned;
     MoviePilotRepository.shared().configureServer(url, selfSigned);
@@ -727,6 +772,7 @@ struct Index {
     if (this.activePlayer && this.activePlayer.isSessionBound !== false) {
       this.activePlayer = null;
     }
+    AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     MoviePilotRepository.shared().clearSession();
     NativeHuksStore.shared().clearActiveSession().catch(() => {});
     MpImageLoader.clearCache();
@@ -1021,12 +1067,16 @@ struct Index {
           }
         })
       } else if (this.currentRoute() === 'resources') {
-        HarmonyResourceSearchPage({
-          initialKeyword: this.resourceSearchKeyword,
-          onBack: () => this.popRoute()
-        })
+        if (this.resourceSearchEnable) {
+          HarmonyResourceSearchPage({
+            initialKeyword: this.resourceSearchKeyword,
+            onBack: () => this.popRoute()
+          })
+        }
       } else if (this.currentRoute() === 'downloads') {
-        HarmonyDownloadsPage({ onBack: () => this.popRoute() })
+        if (this.resourceSearchEnable) {
+          HarmonyDownloadsPage({ onBack: () => this.popRoute() })
+        }
       } else if (this.currentRoute() === 'files' || this.currentRoute() === 'history') {
         HarmonyLibraryPage({
           initialMode: this.currentRoute(),
@@ -1037,7 +1087,9 @@ struct Index {
       } else if (this.currentRoute() === 'workflows') {
         HarmonyWorkflowCanvasPage({ onBack: () => this.popRoute() })
       } else if (this.currentRoute() === 'sites') {
-        HarmonySitesPage({ onBack: () => this.popRoute() })
+        if (this.resourceSearchEnable) {
+          HarmonySitesPage({ onBack: () => this.popRoute() })
+        }
       } else if (this.currentRoute().startsWith('diag_') || this.currentRoute() === 'diagnostics') {
         HarmonyDiagnosticsPage({
           initialSection: this.diagSectionFromRoute(this.currentRoute()),

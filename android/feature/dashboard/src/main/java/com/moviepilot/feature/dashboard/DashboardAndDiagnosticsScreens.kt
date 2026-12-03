@@ -1058,8 +1058,21 @@ fun MessagesCenterScreen(
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
-    val categories = remember { listOf("全部", "订阅", "整理", "下载", "站点") }
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val categories = remember(resourceSearchEnabled) {
+        if (resourceSearchEnabled) {
+            listOf("全部", "订阅", "整理", "下载", "站点")
+        } else {
+            listOf("全部", "订阅", "整理", "下载")
+        }
+    }
     val pagerState = rememberPagerState(pageCount = { categories.size })
+
+    LaunchedEffect(categories) {
+        if (pagerState.currentPage >= categories.size) {
+            pagerState.scrollToPage(0)
+        }
+    }
 
     var messages by remember { mutableStateOf<List<SystemMessageDto>>(emptyList()) }
     var page by remember { mutableIntStateOf(1) }
@@ -1086,7 +1099,7 @@ fun MessagesCenterScreen(
         headerExtra = {
             ExpressivePillTabRow(
                 tabs = categories,
-                selectedIndex = pagerState.currentPage,
+                selectedIndex = pagerState.currentPage.coerceIn(0, (categories.size - 1).coerceAtLeast(0)),
                 onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
                 scrollable = true,
                 onTintedHeader = true,
@@ -1099,7 +1112,7 @@ fun MessagesCenterScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { pageIdx ->
-                val cat = categories[pageIdx]
+                val cat = categories.getOrElse(pageIdx) { "全部" }
                 val filtered = remember(messages, cat) {
                     if (cat == "全部") messages else messages.filter { it.category.contains(cat) }
                 }

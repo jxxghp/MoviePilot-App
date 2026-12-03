@@ -9,6 +9,7 @@ import SwiftUI
 struct NativeUsersPage: View {
   let session: NativeSession
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var users: [NativeUserRecord] = []
   @State private var searchText = ""
   @State private var isLoading = true
@@ -198,7 +199,9 @@ struct NativeUsersPage: View {
           }
           Text(
             (user.email?.isEmpty == false
-              ? user.email! : user.permissionLabels.joined(separator: " · "))
+              ? user.email!
+              : user.permissionLabels(includeSearch: policyStore.isResourceSearchEnabled)
+                .joined(separator: " · "))
           )
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -319,11 +322,12 @@ private struct NativeUserRecord: Decodable, Sendable, Identifiable {
   let permissions: Permissions?
   let originalPayload: [String: JSONValue]
 
-  var permissionLabels: [String] {
+  /// 按资源搜索开关返回用户分类权限标签列表。
+  func permissionLabels(includeSearch: Bool) -> [String] {
     if isSuperuser { return ["全部管理权限"] }
     var labels: [String] = []
     if permissions?.discovery ?? true { labels.append("发现") }
-    if permissions?.search ?? true { labels.append("搜索") }
+    if includeSearch, permissions?.search ?? true { labels.append("搜索") }
     if permissions?.subscribe ?? true { labels.append("订阅") }
     if permissions?.manage ?? false { labels.append("管理") }
     return labels
@@ -361,6 +365,7 @@ private struct NativeUserEditorSheet: View {
   let onSaved: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var name = ""
   @State private var email = ""
@@ -474,10 +479,12 @@ private struct NativeUserEditorSheet: View {
                     Toggle("发现与媒体浏览", isOn: $permDiscovery)
                       .font(.subheadline).tint(appearance.accentColor)
                       .padding(.horizontal, 15).padding(.vertical, 10)
-                    CinematicFormDivider()
-                    Toggle("站点资源搜索", isOn: $permSearch)
-                      .font(.subheadline).tint(appearance.accentColor)
-                      .padding(.horizontal, 15).padding(.vertical, 10)
+                    if policyStore.isResourceSearchEnabled {
+                      CinematicFormDivider()
+                      Toggle("站点资源搜索", isOn: $permSearch)
+                        .font(.subheadline).tint(appearance.accentColor)
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                    }
                     CinematicFormDivider()
                     Toggle("订阅管理", isOn: $permSubscribe)
                       .font(.subheadline).tint(appearance.accentColor)

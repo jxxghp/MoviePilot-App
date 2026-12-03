@@ -1480,6 +1480,55 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** `/system/global/user` 的 `APP_RESOURCE_SEARCH_ENABLE` 严格向后兼容默认开启，并在登出/清缓存或切换服务器时重置为 true。 */
+    @Test fun globalUserResourceSearchPolicyParsesCompatiblyAndResetsOnClear() = runBlocking {
+        ApiFixture().use { api ->
+            var payload = """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":true}}"""
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/system/global/user")) {
+                    exchange.reply(200, payload)
+                } else {
+                    exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            assertTrue(repo.resourceSearchEnabled.value)
+
+            val cases = listOf(
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":true}}""" to true,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":false}}""" to false,
+                """{"success":true,"data":{}}""" to true,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":null}}""" to true,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"false"}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"FALSE"}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"0"}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"no"}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"OFF"}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":0}}""" to false,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":1}}""" to true,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":""}}""" to true,
+                """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":"unexpected"}}""" to true,
+            )
+            for ((body, expected) in cases) {
+                payload = body
+                val policy = repo.fetchGlobalAgentPolicy()
+                assertNotNull(policy)
+                assertEquals("解析失败: $body", expected, policy!!.resourceSearchEnabled)
+                assertEquals("状态流未同步: $body", expected, repo.resourceSearchEnabled.value)
+            }
+
+            // hydrateAuthenticatedSession 也会同步读取 APP_RESOURCE_SEARCH_ENABLE
+            payload = """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":false}}"""
+            repo.hydrateAuthenticatedSession()
+            assertFalse(repo.resourceSearchEnabled.value)
+
+            // clearSessionCaches 必须重置为 true，避免旧实例的 false 泄漏
+            repo.clearSessionCaches()
+            assertTrue(repo.resourceSearchEnabled.value)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

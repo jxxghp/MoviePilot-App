@@ -245,6 +245,7 @@ fun SettingsHubScreen(
     val host = serverUrl.substringAfter("://").substringBefore("/")
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     var showPasskeySettings by remember { mutableStateOf(false) }
     if (showPasskeySettings) {
@@ -261,18 +262,23 @@ fun SettingsHubScreen(
     var isLoading by remember { mutableStateOf(initialSummary == null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var serverUpdate by remember { mutableStateOf<SystemUpdateStatusDto?>(null) }
+    var loadedSitesSummary by remember { mutableStateOf(initialSummary != null && resourceSearchEnabled) }
 
     suspend fun loadAll() {
+        val allowSites = repository.resourceSearchEnabled.value
         if (isAdmin) {
             coroutineScope {
                 val statsDef = async { repository.fetchDashboardStats() }
-                val sitesDef = async { repository.fetchSites().count { it.isActive } }
+                val sitesDef = if (allowSites) async { repository.fetchSites().count { it.isActive } } else null
                 val usersDef = async { repository.fetchUsers().size.coerceAtLeast(1) }
                 val serversDef = async { repository.fetchMediaServers().count { it.enabled } }
                 val notifDef = async { repository.fetchNotificationChannels().count { it.enabled } }
                 val authDef = async { runCatching { repository.fetchChannelAuthorizations().size }.getOrDefault(0) }
                 stats = statsDef.await()
-                activeSitesCount = sitesDef.await()
+                if (sitesDef != null) {
+                    activeSitesCount = sitesDef.await()
+                    loadedSitesSummary = true
+                }
                 usersCount = usersDef.await()
                 mediaServersCount = serversDef.await()
                 notificationsCount = notifDef.await()
@@ -291,8 +297,8 @@ fun SettingsHubScreen(
         isRefreshing = false
     }
 
-    LaunchedEffect(isAdmin) {
-        if (repository.cachedSettingsSummary == null) {
+    LaunchedEffect(isAdmin, resourceSearchEnabled) {
+        if (repository.cachedSettingsSummary == null || (isAdmin && resourceSearchEnabled && !loadedSitesSummary)) {
             loadAll()
         }
     }
@@ -405,10 +411,12 @@ fun SettingsHubScreen(
                         }
                     }
 
-                    // 2. 三枚并列快捷磁贴（站点管理 / 用户管理 / 渠道授权）
+                    // 2. 并列快捷磁贴（开启资源搜索时展示 站点管理 / 用户管理 / 渠道授权；关闭时收敛为双列 用户管理 / 渠道授权）
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            QuickTile("站点管理", "$activeSitesCount 启用", Icons.Outlined.Language, colors.success, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenSites)
+                            if (resourceSearchEnabled) {
+                                QuickTile("站点管理", "$activeSitesCount 启用", Icons.Outlined.Language, colors.success, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenSites)
+                            }
                             QuickTile("用户管理", "$usersCount 位成员", Icons.Outlined.Group, colors.accent, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenUsers)
                             QuickTile(
                                 title = "渠道授权",
@@ -441,10 +449,12 @@ fun SettingsHubScreen(
                         CinematicPanel(padding = 0.dp, showsShadow = false) {
                             Column {
                                 if (isAdmin) {
-                                    SettingsRow(Icons.Outlined.Search, "订阅与搜索", "站点范围 · 规则组", onOpenSubscribeSearch)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
-                                    SettingsRow(Icons.Outlined.Public, "媒体数据源", "搜索与元数据来源", onOpenMediaSources)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    if (resourceSearchEnabled) {
+                                        SettingsRow(Icons.Outlined.Search, "订阅与搜索", "站点范围 · 规则组", onOpenSubscribeSearch)
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                        SettingsRow(Icons.Outlined.Public, "媒体数据源", "搜索与元数据来源", onOpenMediaSources)
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    }
                                     SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
                                     SettingsRow(Icons.Outlined.Dns, "媒体服务器", "$mediaServersCount 个", onOpenMediaServers, isLoadingValue = showInlineShimmer)

@@ -84,6 +84,7 @@ export struct HarmonyMediaServerDetailPage {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackSyncRevisionChanged') playbackSyncRevision: number = 0;
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @Prop @Watch('onItemChanged') item: MpMediaItem = {
     id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电影',
     overview: '', vote: 0, posterUrl: '', backdropUrl: '', logoUrl: '', source: 'mediaserver',
@@ -962,7 +963,9 @@ export struct HarmonyMediaServerDetailPage {
             }
           }
           Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-          TextInput({ placeholder: '搜索关键词（留空跟随默认规则）', text: this.subscribeKeyword }).onChange((value: string) => { this.subscribeKeyword = value; })
+          if (this.resourceSearchEnable) {
+            TextInput({ placeholder: '搜索关键词（留空跟随默认规则）', text: this.subscribeKeyword }).onChange((value: string) => { this.subscribeKeyword = value; })
+          }
           TextInput({ placeholder: '质量，如 WEB-DL、Remux 或正则', text: this.subscribeQuality }).onChange((value: string) => { this.subscribeQuality = value; })
           TextInput({ placeholder: '分辨率，如 4K、1080p 或正则', text: this.subscribeResolution }).onChange((value: string) => { this.subscribeResolution = value; })
           TextInput({ placeholder: '特效，如 HDR、杜比视界或正则', text: this.subscribeEffect }).onChange((value: string) => { this.subscribeEffect = value; })
@@ -1728,24 +1731,27 @@ export struct HarmonyMediaServerDetailPage {
                 .onClick(() => { this.handleToggleSubscribe(); })
               }
 
-              Button() {
-                Row({ space: 6 }) {
-                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                    .fontSize(16)
-                    .fontColor([mpPrimaryText(this.isDark)])
-                  Text('搜索资源')
-                    .fontSize(14.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
+              if (this.resourceSearchEnable) {
+                Button() {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                      .fontSize(16)
+                      .fontColor([mpPrimaryText(this.isDark)])
+                    Text('搜索资源')
+                      .fontSize(14.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                  }
                 }
+                .layoutWeight(1)
+                .height(44)
+                .borderRadius(22)
+                .backgroundColor(Color.Transparent)
+                .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
+                .onClick(() => this.onSearchResource(this.detail ? this.detail.title : this.item.title))
               }
-              .layoutWeight(1)
-              .height(44)
-              .borderRadius(22)
-              .backgroundColor(Color.Transparent)
-              .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
-              .onClick(() => this.onSearchResource(this.detail ? this.detail.title : this.item.title))
             }
+            .width('100%')
           }
           .padding({ left: 16, right: 16 })
 

@@ -50,6 +50,7 @@ struct NativeMediaServerDetailPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
   init(
@@ -77,7 +78,9 @@ struct NativeMediaServerDetailPage: View {
   private static var mediaLogoCache: [String: MediaServerLogoCacheEntry] = [:]
 
   private var canSubscribe: Bool { session.user.allows(.init(category: .subscribe)) }
-  private var canSearchResources: Bool { session.user.allows(.init(category: .search)) }
+  private var canSearchResources: Bool {
+    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
+  }
   private var resolvedServer: String? { detail?.server ?? server }
 
   private var effectiveExternalIdentity: (source: String, mediaID: String, type: String)? {

@@ -66,43 +66,107 @@ enum NativeAgentPetSelection: Equatable, Sendable {
   }
 }
 
-/// 后端 `/api/v1/system/global/user` 返回的 Agent 启用状态与默认形象策略。
-struct NativeAgentGlobalPolicy: Equatable, Sendable {
-  let enabled: Bool
-  let hideEntry: Bool
-  let defaultPetID: String
+/// 当前登录会话作用域的全局用户策略仓库：
+/// - 单点请求并去重 `GET /api/v1/system/global/user`，统一提供 `AI_AGENT_ENABLE`、`AI_AGENT_HIDE_ENTRY`、
+///   `AI_AGENT_PET` 与 `APP_RESOURCE_SEARCH_ENABLE`；
+/// - 后端未下发或请求失败时保持默认策略（`isResourceSearchEnabled == true`），避免误伤旧版服务端；
+/// - 登出或切换服务时通过 `resetAll()` 彻底清空，防止旧服务策略泄露。
+@MainActor
+final class NativeGlobalUserPolicyStore: ObservableObject {
+  private static var current: NativeGlobalUserPolicyStore?
 
-  /// 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
-  var canShowFloatingAssistant: Bool {
-    enabled && !hideEntry
+  /// 返回与当前登录会话匹配的全局用户策略仓库单例。
+  static func shared(for session: NativeSession) -> NativeGlobalUserPolicyStore {
+    if let existing = current, existing.session.scope == session.scope {
+      return existing
+    }
+    current?.cancelTasks()
+    let created = NativeGlobalUserPolicyStore(session: session)
+    current = created
+    return created
   }
 
-  /// 从 `/api/v1/system/global/user` 响应解析策略；未显式返回 `AI_AGENT_ENABLE = true` 时默认关闭。
-  static func parse(from json: [String: Any]) -> NativeAgentGlobalPolicy {
-    let data = (json["data"] as? [String: Any]) ?? json
-    let enabled = parseBool(data["AI_AGENT_ENABLE"])
-    let hideEntry = parseBool(data["AI_AGENT_HIDE_ENTRY"])
-    let defaultPetID =
-      ((data["AI_AGENT_PET"] as? String) ?? "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    return NativeAgentGlobalPolicy(
-      enabled: enabled,
-      hideEntry: hideEntry,
-      defaultPetID: defaultPetID
-    )
+  /// 清除当前会话仓库并取消在途请求，确保切服或登出后策略回到默认值。
+  static func resetAll() {
+    current?.cancelTasks()
+    current = nil
   }
 
-  private static func parseBool(_ raw: Any?) -> Bool {
-    if let boolVal = raw as? Bool {
-      return boolVal
+  let session: NativeSession
+
+  @Published private(set) var policy: GlobalUserPolicy = .default
+  @Published private(set) var hasLoadedOnce = false
+
+  private var inFlightTask: Task<GlobalUserPolicy?, Never>?
+
+  private init(session: NativeSession) {
+    self.session = session
+  }
+
+  /// 当前服务端是否允许 APP 展示站点资源搜索与关联入口。
+  var isResourceSearchEnabled: Bool {
+    policy.isResourceSearchEnabled
+  }
+
+  /// 取消在途的全局策略同步任务。
+  func cancelTasks() {
+    inFlightTask?.cancel()
+    inFlightTask = nil
+  }
+
+  /// 首次进入主壳时触发一次后台同步，避免重复请求。
+  func bootstrapIfNeeded() {
+    guard !hasLoadedOnce, inFlightTask == nil else { return }
+    refresh()
+  }
+
+  /// 主动刷新一次全局用户策略，自动复用当前在途请求。
+  func refresh() {
+    _ = startOrJoinFetch()
+  }
+
+  /// 确保至少完成一次策略读取（供冷启动深链门禁等待）；已加载时直接返回当前快照。
+  func ensureLoaded() async -> GlobalUserPolicy {
+    if hasLoadedOnce {
+      return policy
     }
-    if let numVal = raw as? NSNumber {
-      return numVal.boolValue
+    _ = await fetchLatestPolicy()
+    return policy
+  }
+
+  /// 读取最新策略并复用同一时刻的在途网络请求，请求失败时返回 `nil` 并保留当前状态。
+  func fetchLatestPolicy() async -> GlobalUserPolicy? {
+    let task = startOrJoinFetch()
+    return await task.value
+  }
+
+  /// 启动或复用正在进行的 `GET /api/v1/system/global/user` 请求。
+  @discardableResult
+  private func startOrJoinFetch() -> Task<GlobalUserPolicy?, Never> {
+    if let existing = inFlightTask {
+      return existing
     }
-    if let strVal = raw as? String {
-      return strVal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    let session = self.session
+    let task = Task<GlobalUserPolicy?, Never> { @MainActor [weak self] in
+      let fetched: GlobalUserPolicy?
+      do {
+        let ep = try APIEndpoint(path: ["system", "global", "user"], responseContract: .payload)
+        let raw = try await session.requestPayload(ep).value
+        fetched = GlobalUserPolicy.parse(from: raw)
+      } catch {
+        fetched = nil
+      }
+      guard let self else { return fetched }
+      self.inFlightTask = nil
+      guard !Task.isCancelled else { return nil }
+      if let fetched {
+        self.policy = fetched
+        self.hasLoadedOnce = true
+      }
+      return fetched
     }
-    return false
+    inFlightTask = task
+    return task
   }
 }
 
@@ -215,8 +279,8 @@ final class NativeAgentPetStore: ObservableObject {
     let policy = await fetchGlobalPolicy()
     guard !Task.isCancelled else { return }
     if let policy {
-      isAgentEnabled = policy.enabled
-      isAgentEntryHidden = policy.hideEntry
+      isAgentEnabled = policy.isAgentEnabled
+      isAgentEntryHidden = policy.isAgentEntryHidden
       adminDefaultPetID = policy.defaultPetID
     }
     guard canShowFloatingAssistant else {
@@ -345,18 +409,9 @@ final class NativeAgentPetStore: ObservableObject {
     }
   }
 
-  /// 读取后端全局用户设置中的 Agent 开关与默认形象配置。
-  private func fetchGlobalPolicy() async -> NativeAgentGlobalPolicy? {
-    do {
-      let ep = try APIEndpoint(path: ["system", "global", "user"], responseContract: .payload)
-      let raw = try await session.requestPayload(ep).value
-      guard let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
-        return NativeAgentGlobalPolicy(enabled: false, hideEntry: false, defaultPetID: "")
-      }
-      return NativeAgentGlobalPolicy.parse(from: json)
-    } catch {
-      return nil
-    }
+  /// 复用会话级全局策略仓库读取后端 Agent 开关与默认形象配置，避免重复请求 `/system/global/user`。
+  private func fetchGlobalPolicy() async -> GlobalUserPolicy? {
+    await NativeGlobalUserPolicyStore.shared(for: session).fetchLatestPolicy()
   }
 }
 

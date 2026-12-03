@@ -1,0 +1,236 @@
+/** 编译执行真实鸿蒙 MoviePilotRepository 策略解析/同步逻辑并校验各页面源码接线，确保后端 APP_RESOURCE_SEARCH_ENABLE 开关门控生效且向后兼容旧后端。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compilerPath = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+    path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+  ]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compilerPath, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compilerPath)
+
+function read(relative) {
+  return fs.readFileSync(path.join(root, relative), 'utf8')
+}
+
+const repoSource = read('harmony/commons/core_rust_bridge/src/main/ets/api/MoviePilotRepository.ets')
+const compiledRepo = ts.transpileModule(repoSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  reportDiagnostics: true,
+})
+assert.equal(compiledRepo.diagnostics?.length ?? 0, 0, 'MoviePilotRepository.ets 应无 TypeScript 诊断错误')
+
+function createRepoHarness(getHandler) {
+  const storage = new Map()
+  const AppStorage = {
+    get: key => storage.get(key),
+    setOrCreate: (key, value) => { storage.set(key, value) },
+  }
+  const exports = {}
+  const rust = {
+    normalizeServerAddress: raw => String(raw ?? '').trim().replace(/\/+$/, ''),
+    buildV3EndpointUrl: (base, parts) => `${base}/api/v1/${parts.join('/')}`,
+  }
+  const huks = {
+    shared: () => ({
+      loadString: async () => '',
+      saveString: async () => {},
+    }),
+  }
+  const cfAccess = {
+    shared: () => ({
+      hydrateOrigin: async () => {},
+      getAccessTokenForUrl: () => '',
+    }),
+  }
+  class StubTransport {
+    setBaseUrl() {}
+    setAllowSelfSigned() {}
+    clearCookies() {}
+    hasCookie() { return false }
+    async execute() { return { status: 200, body: '{}' } }
+  }
+  vm.runInNewContext(compiledRepo.outputText, {
+    exports,
+    AppStorage,
+    Date,
+    require: moduleName => {
+      if (moduleName.endsWith('/RustCoreBridge')) return { RustCoreBridge: rust }
+      if (moduleName.endsWith('/NativeRcpTransport')) return { NativeRcpTransport: StubTransport }
+      if (moduleName.endsWith('/NativeHuksStore')) return { NativeHuksStore: huks }
+      if (moduleName.endsWith('/CloudflareAccessOAuthManager')) return { CloudflareAccessOAuthManager: cfAccess }
+      return {}
+    },
+  })
+  const repo = exports.MoviePilotRepository.shared()
+  repo.configureServer('https://demo.local', false)
+  repo.setAuthToken('token-1')
+  repo.get = getHandler
+  return {
+    repo,
+    MoviePilotRepository: exports.MoviePilotRepository,
+    parseResourceSearchEnable: exports.parseResourceSearchEnable,
+    storage,
+  }
+}
+
+test('parseResourceSearchEnable：缺省/null/undefined/空串及真值均默认 true，仅显式禁用值返回 false', () => {
+  const { parseResourceSearchEnable } = createRepoHarness(async () => ({ status: 200, body: '{}' }))
+
+  assert.equal(parseResourceSearchEnable(null), true)
+  assert.equal(parseResourceSearchEnable({}), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: null }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: undefined }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: '' }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: '   ' }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: true }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 1 }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'true' }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: '1' }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'yes' }), true)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'on' }), true)
+
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: false }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 0 }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'false' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'FALSE' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: ' 0 ' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'no' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'NO' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'off' }), false)
+  assert.equal(parseResourceSearchEnable({ APP_RESOURCE_SEARCH_ENABLE: 'OFF' }), false)
+})
+
+test('fetchGlobalAgentPolicy 与 clearSession：正确解析并同步 AppStorage，错误保持默认 true，登出/切服复位为 true 且拦截过期响应', async () => {
+  let nextResp = { status: 200, body: JSON.stringify({ success: true, data: { AI_AGENT_ENABLE: true } }) }
+  const { repo, MoviePilotRepository, storage } = createRepoHarness(async () => nextResp)
+  const key = MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE
+
+  // 初始默认值为 true
+  assert.equal(storage.get(key), true)
+
+  // 1. 旧后端缺省字段 -> true
+  let policy = await repo.fetchGlobalAgentPolicy()
+  assert.equal(policy?.resourceSearchEnable, true)
+  assert.equal(storage.get(key), true)
+
+  // 2. null 与空串 -> true
+  nextResp = { status: 200, body: JSON.stringify({ success: true, data: { APP_RESOURCE_SEARCH_ENABLE: null } }) }
+  policy = await repo.fetchGlobalAgentPolicy()
+  assert.equal(policy?.resourceSearchEnable, true)
+  assert.equal(storage.get(key), true)
+
+  nextResp = { status: 200, body: JSON.stringify({ success: true, data: { APP_RESOURCE_SEARCH_ENABLE: '' } }) }
+  policy = await repo.fetchGlobalAgentPolicy()
+  assert.equal(policy?.resourceSearchEnable, true)
+  assert.equal(storage.get(key), true)
+
+  // 3. 显式 true -> true
+  nextResp = { status: 200, body: JSON.stringify({ success: true, data: { APP_RESOURCE_SEARCH_ENABLE: true } }) }
+  policy = await repo.fetchGlobalAgentPolicy()
+  assert.equal(policy?.resourceSearchEnable, true)
+  assert.equal(storage.get(key), true)
+
+  // 4. 显式 false / 0 / "false" -> false
+  for (const val of [false, 0, 'false']) {
+    nextResp = { status: 200, body: JSON.stringify({ success: true, data: { APP_RESOURCE_SEARCH_ENABLE: val } }) }
+    policy = await repo.fetchGlobalAgentPolicy()
+    assert.equal(policy?.resourceSearchEnable, false)
+    assert.equal(storage.get(key), false)
+  }
+
+  // 5. clearSession 重置为 true
+  repo.clearSession()
+  assert.equal(storage.get(key), true)
+
+  // 6. 非 2xx / 网络错误时保持默认 true
+  repo.setAuthToken('token-2')
+  nextResp = { status: 500, body: '' }
+  policy = await repo.fetchGlobalAgentPolicy()
+  assert.equal(policy, null)
+  assert.equal(storage.get(key), true)
+
+  // 7. 切服/登出导致在途旧响应返回 false 时必须被丢弃，不得污染新会话
+  let resolveSlow
+  repo.get = () => new Promise(resolve => { resolveSlow = resolve })
+  const inflight = repo.fetchGlobalAgentPolicy()
+  repo.configureServer('https://other.local', false)
+  assert.equal(storage.get(key), true)
+  resolveSlow({ status: 200, body: JSON.stringify({ success: true, data: { APP_RESOURCE_SEARCH_ENABLE: false } }) })
+  const staleResult = await inflight
+  assert.equal(staleResult, null)
+  assert.equal(storage.get(key), true)
+})
+
+test('源码接线约束：根壳路由/深链、更多页、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
+  const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
+  const moreSrc = read('harmony/features/dashboard/src/main/ets/MoreHubPage.ets')
+  const mediaDetailSrc = read('harmony/features/media/src/main/ets/MediaDetailPage.ets')
+  const mediaServerDetailSrc = read('harmony/features/media/src/main/ets/MediaServerDetailPage.ets')
+  const subscribeSrc = read('harmony/features/subscribe/src/main/ets/SubscribePages.ets')
+  const settingsSrc = read('harmony/features/settings/src/main/ets/SettingsPages.ets')
+  const agentSrc = read('harmony/features/agent/src/main/ets/AgentChatPage.ets')
+
+  // 1. Index.ets 路由、深链、响应式退栈与复位
+  assert.match(indexSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(indexSrc, /isResourceSearchRoute\(route:\s*string\)[\s\S]*?'resources'[\s\S]*?'sites'[\s\S]*?'downloads'/)
+  assert.match(indexSrc, /private pushRoute\(route:\s*string\):\s*void\s*\{[\s\S]*?if \(this\.resourceSearchEnable === false && \(route === 'resources' \|\| route === 'sites' \|\| route === 'downloads'\)\)/)
+  assert.match(indexSrc, /else if \(kind === 'resources'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
+  assert.match(indexSrc, /else if \(kind === 'downloads'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
+  assert.match(indexSrc, /else if \(kind === 'sites'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
+  assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'resources'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyResourceSearchPage/)
+  assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'downloads'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyDownloadsPage/)
+  assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'sites'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySitesPage/)
+
+  // 2. MoreHubPage.ets 隐藏站点资源与下载管理，保留文件管理与整理历史
+  assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(moreSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*'下载管理'[\s\S]*?\}\s*else\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*'文件管理'[\s\S]*?this\.historyStripBentoCard\(\)/)
+
+  // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
+  assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
+  assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索本季'\)/)
+  assert.match(mediaDetailSrc, /else if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜本集'\)/)
+
+  // 4. MediaServerDetailPage.ets 隐藏搜索资源按钮与搜索关键词输入框
+  assert.match(mediaServerDetailSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*TextInput\(\{\s*placeholder:\s*'搜索关键词（留空跟随默认规则）'/)
+  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
+
+  // 5. SubscribePages.ets 隐藏立即搜索、跳过站点请求、隐藏搜索/站点表单项并保留原字段值
+  assert.match(subscribeSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(subscribeSrc, /if \(!this\.resourceSearchEnable \|\| this\.searchingSubId !== -1\)/)
+  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*MenuItem\(\{\s*content:\s*'立即搜索'\s*\}\)/)
+  assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allSites\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allSites\)\s*:\s*repo\.fetchSites\(\)/)
+  assert.match(subscribeSrc, /this\.resourceSearchEnable \? '搜索与集数范围' : '集数范围'/)
+  assert.match(subscribeSrc, /Text\(this\.resourceSearchEnable \? '站点与优先级规则' : '优先级规则'\)/)
+  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('订阅站点'\)/)
+  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('使用 IMDB ID 精确搜索'\)[\s\S]*?Text\('搜索间隔'\)/)
+  assert.match(subscribeSrc, /keyword:\s*this\.edKeyword\.trim\(\)/)
+  assert.match(subscribeSrc, /sites:\s*this\.edSites/)
+  assert.match(subscribeSrc, /searchImdbid:\s*this\.edSearchImdb/)
+  assert.match(subscribeSrc, /interval:\s*this\.edInterval/)
+
+  // 6. SettingsPages.ets 跳过站点请求、隐藏站点管理/订阅与搜索/权限项/站点资源更新卡
+  assert.match(settingsSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)/)
+  assert.match(settingsSrc, /this\.resourceSearchEnable \? repo\.fetchSites\(\) : Promise\.resolve<MpSiteItem\[\]>\(\[\]\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable && u\.permSearch !== false\)\s*\{\s*labels\.push\('搜索'\);\s*\}/)
+  assert.match(settingsSrc, /private async openSubscribeSearchSettings\(\):\s*Promise<void>\s*\{\s*if \(this\.resourceSearchEnable === false\)\s*\{\s*return;\s*\}/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点资源搜索'\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdatePackageCard\(\s*'站点资源'/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点管理'\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'订阅与搜索'/)
+
+  // 7. AgentChatPage.ets 切换快捷指令与空态副标题文案
+  assert.match(agentSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(agentSrc, /currentQuickSkills\(\):\s*string\[\][\s\S]*?if \(this\.resourceSearchEnable\)/)
+  assert.match(agentSrc, /this\.resourceSearchEnable[\s\S]*?'检索资源、创建订阅、管理站点、识别文件与排查下载任务'[\s\S]*?'创建订阅、识别文件、查询媒体库与排查整理任务'/)
+})

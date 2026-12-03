@@ -100,6 +100,10 @@ class MoviePilotRepository(context: Context) {
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _resourceSearchEnabled = MutableStateFlow(true)
+    /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
+    val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
+
     private val siteIconCache = ConcurrentHashMap<Int, String>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
@@ -146,6 +150,7 @@ class MoviePilotRepository(context: Context) {
         mediaLogoCache.clear()
         multiRatingsCache.clear()
         resourceRawCache.clear()
+        _resourceSearchEnabled.value = true
     }
 
     /**
@@ -254,11 +259,12 @@ class MoviePilotRepository(context: Context) {
         setSession(SessionState.NeedsLogin(activeUrl))
     }
 
-    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片配置并预热短效资源 Cookie。 */
+    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
     suspend fun hydrateAuthenticatedSession() {
         val auth = _session.value as? SessionState.Authenticated ?: return
         refreshGlobalImageSettings(auth.serverUrl)
         primeResourceCookie()
+        fetchGlobalAgentPolicy()
         val meResp = authedRequest(listOf("user", "current")).getOrNull() ?: return
         if (meResp.status in 200..299) {
             val dataObj = extractObject(meResp.body) ?: return
@@ -339,6 +345,7 @@ class MoviePilotRepository(context: Context) {
 
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
+        _resourceSearchEnabled.value = true
         setSession(SessionState.Unconnected)
     }
 
@@ -759,6 +766,7 @@ class MoviePilotRepository(context: Context) {
             )
             _savedServers.value = secretStore.loadServers()
             resourceCookiePrimed = false
+            _resourceSearchEnabled.value = true
             globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
             setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
         }
@@ -6488,16 +6496,63 @@ class MoviePilotRepository(context: Context) {
         return resp.status in 200..299
     }
 
-        /** 读取后端全局用户设置中的 Agent 开关与默认形象策略。 */
+    /**
+     * 严格解析 `/api/v1/system/global/user` 中的 `APP_RESOURCE_SEARCH_ENABLE` 字段：
+     * - 缺失键、`JsonNull`、空白字符串或无法识别的值一律向后兼容默认返回 `true`；
+     * - 仅显式布尔 `false`、整数 `0` 或不区分大小写的 `"false"` / `"0"` / `"no"` / `"off"` 返回 `false`；
+     * - 显式布尔 `true`、整数 `1` 或不区分大小写的 `"true"` / `"1"` / `"yes"` / `"on"` 返回 `true`。
+     */
+    internal fun parseResourceSearchEnable(obj: JsonObject?): Boolean {
+        val raw = obj?.get("APP_RESOURCE_SEARCH_ENABLE") ?: return true
+        if (raw is JsonNull) return true
+        val prim = raw.asPrim() ?: return true
+        if (!prim.isString) {
+            prim.booleanOrNull?.let { return it }
+            return when (prim.longOrNull) {
+                0L -> false
+                1L -> true
+                else -> true
+            }
+        }
+        return when (prim.content.trim().lowercase()) {
+            "" -> true
+            "false", "0", "no", "off" -> false
+            "true", "1", "yes", "on" -> true
+            else -> true
+        }
+    }
+
+    /** 读取后端全局用户设置中的 Agent 策略与 `APP_RESOURCE_SEARCH_ENABLE` 开关，并仅在同会话活跃时同步状态流。 */
     suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
+        val (startingAuth, startingGen) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
+        }
         val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return AgentGlobalPolicyDto()
-        return AgentGlobalPolicyDto(
-            enabled = obj.bool("AI_AGENT_ENABLE") == true,
-            hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
-            defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
-        )
+        val obj = extractObject(resp.body)
+        val policy = if (obj == null) {
+            AgentGlobalPolicyDto()
+        } else {
+            AgentGlobalPolicyDto(
+                enabled = obj.bool("AI_AGENT_ENABLE") == true,
+                hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
+                defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
+                resourceSearchEnabled = parseResourceSearchEnable(obj),
+            )
+        }
+        synchronized(sessionLock) {
+            val currentAuth = _session.value as? SessionState.Authenticated
+            if (
+                startingAuth != null &&
+                currentAuth != null &&
+                sessionGeneration == startingGen &&
+                currentAuth.serverUrl == startingAuth.serverUrl &&
+                currentAuth.token == startingAuth.token
+            ) {
+                _resourceSearchEnabled.value = policy.resourceSearchEnabled
+            }
+        }
+        return policy
     }
 
         /** 读取管理员配置的默认助手形象标识。 */

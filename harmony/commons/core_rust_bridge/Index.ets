@@ -152,6 +152,7 @@ export {
   MpAgentChatMessage,
   MpAgentPetDeclaration,
   MpAgentGlobalPolicy,
+  parseResourceSearchEnable,
   MpAgentPetSelection,
   MpNetworkTestTarget,
   MpNetworkTestOutcome,

@@ -21,6 +21,7 @@ struct NativeMessagesPage: View {
 
   let session: NativeSession
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var routeHub = NativeSystemRouteHub.shared
   @State private var messages: [NativeMessageItem] = []
   @State private var category: Category = .all
@@ -77,7 +78,7 @@ struct NativeMessagesPage: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Section("筛选消息") {
-            ForEach(Category.allCases) { option in
+            ForEach(visibleCategories) { option in
               Button {
                 category = option
               } label: {
@@ -98,10 +99,26 @@ struct NativeMessagesPage: View {
       }
     }
     .task(id: attempt) { await reload(forceRefresh: attempt > 0) }
+    .onAppear {
+      if !policyStore.isResourceSearchEnabled && category == .site {
+        category = .all
+      }
+    }
+    .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
+      if !enabled && category == .site {
+        category = .all
+      }
+    }
     .onChange(of: routeHub.messagesRefreshRevision) { _ in
       category = .all
       Task { await reload(forceRefresh: true) }
     }
+  }
+
+  /// 按资源搜索开关过滤可见的消息分类列表。
+  private var visibleCategories: [Category] {
+    policyStore.isResourceSearchEnabled
+      ? Category.allCases : Category.allCases.filter { $0 != .site }
   }
 
   /// 经分类过滤后的消息列表。
@@ -114,7 +131,7 @@ struct NativeMessagesPage: View {
   private var categoryBar: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
-        ForEach(Category.allCases) { option in
+        ForEach(visibleCategories) { option in
           let selected = category == option
           Button {
             category = option

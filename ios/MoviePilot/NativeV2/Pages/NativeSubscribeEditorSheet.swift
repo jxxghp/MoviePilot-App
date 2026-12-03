@@ -24,6 +24,7 @@ struct NativeSubscribeEditorSheet: View {
   let onCreated: ((Int?) -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var loaded: NativeSubscribeDetailDraft?
   @State private var draft = NativeSubscribeDetailDraft()
   @State private var downloaders: [String] = []
@@ -211,7 +212,9 @@ struct NativeSubscribeEditorSheet: View {
               if subscribeID != nil {
                 filesEntrySection
               }
-              if !isDefaultMode { basicIdentityAndEpisodesSection }
+              if !isDefaultMode && (policyStore.isResourceSearchEnabled || isTvSubscribe) {
+                basicIdentityAndEpisodesSection
+              }
               if isMusicSubscribe {
                 musicQualitySection
               } else {
@@ -360,15 +363,22 @@ struct NativeSubscribeEditorSheet: View {
   // MARK: - 1. 基础首屏：搜索关键词、总集数、开始集数（对齐 Web 基础页首行）
 
   private var basicIdentityAndEpisodesSection: some View {
-    groupedSection(isTvSubscribe ? "搜索与集数范围" : "搜索关键词") {
-      inputRow(
-        "搜索关键词",
-        text: $draft.keyword,
-        placeholder: "默认使用片名",
-        id: "keyword"
-      )
+    groupedSection(
+      policyStore.isResourceSearchEnabled
+        ? (isTvSubscribe ? "搜索与集数范围" : "搜索关键词") : "集数范围"
+    ) {
+      if policyStore.isResourceSearchEnabled {
+        inputRow(
+          "搜索关键词",
+          text: $draft.keyword,
+          placeholder: "默认使用片名",
+          id: "keyword"
+        )
+      }
       if isTvSubscribe {
-        CinematicFormDivider()
+        if policyStore.isResourceSearchEnabled {
+          CinematicFormDivider()
+        }
         episodeNumberRow(
           label: "总集数",
           value: $draft.totalEpisode,
@@ -421,8 +431,10 @@ struct NativeSubscribeEditorSheet: View {
         CinematicFormDivider()
         toggleRow("全集洗版（仅整季合集包）", isOn: $draft.bestVersionFull, id: "best-version-full")
       }
-      CinematicFormDivider()
-      toggleRow("使用 IMDB ID 精确搜索", isOn: $draft.searchImdbID, id: "search-imdb")
+      if policyStore.isResourceSearchEnabled {
+        CinematicFormDivider()
+        toggleRow("使用 IMDB ID 精确搜索", isOn: $draft.searchImdbID, id: "search-imdb")
+      }
       if isDefaultMode {
         CinematicFormDivider()
         toggleRow("订阅时弹出更多规则编辑框", isOn: $draft.showEditDialog, id: "show-edit-dialog")
@@ -463,89 +475,91 @@ struct NativeSubscribeEditorSheet: View {
   // MARK: - 3. 订阅站点、定时搜索间隔（小时）与下载保存
 
   private var scopeAndDeliverySection: some View {
-    groupedSection("站点、周期与下载保存") {
-      NavigationLink {
-        NativeSubSiteSelectorView(session: session, sites: sites, selection: $draft.sites)
-      } label: {
-        disclosureRow("订阅站点", value: draft.sites.isEmpty ? "跟随系统设置" : "已选 \(draft.sites.count) 站")
-      }
-      .buttonStyle(.plain)
-
-      CinematicFormDivider()
-
-      // 搜索间隔（对齐 Web：跟随系统 null vs 自定义 1–8760 小时）
-      Menu {
-        Button {
-          draft.searchInterval = nil
+    groupedSection(policyStore.isResourceSearchEnabled ? "站点、周期与下载保存" : "下载保存") {
+      if policyStore.isResourceSearchEnabled {
+        NavigationLink {
+          NativeSubSiteSelectorView(session: session, sites: sites, selection: $draft.sites)
         } label: {
-          if draft.searchInterval == nil {
-            Label("跟随系统设置", systemImage: "checkmark")
-          } else {
-            Text("跟随系统设置")
-          }
+          disclosureRow("订阅站点", value: draft.sites.isEmpty ? "跟随系统设置" : "已选 \(draft.sites.count) 站")
         }
-        Divider()
-        ForEach([6, 12, 24, 48, 72, 168], id: \.self) { hours in
-          Button {
-            draft.searchInterval = hours
-          } label: {
-            if draft.searchInterval == hours {
-              Label("每 \(hours) 小时", systemImage: "checkmark")
-            } else {
-              Text("每 \(hours) 小时")
-            }
-          }
-        }
-        if draft.searchInterval == nil {
-          Button("自定义小时数…") {
-            draft.searchInterval = 24
-          }
-        }
-      } label: {
-        menuRowLabel(
-          "搜索间隔",
-          value: draft.searchInterval.map { "自定义 · \($0) 小时" } ?? "跟随系统"
-        )
-      }
-      .buttonStyle(.plain)
+        .buttonStyle(.plain)
 
-      if draft.searchInterval != nil {
         CinematicFormDivider()
-        HStack(spacing: 8) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("搜索间隔（小时）").font(.body).foregroundStyle(.primary)
-            if !isSearchIntervalValid {
-              Text("请输入 1–8760 的整数小时")
-                .font(.caption2)
-                .foregroundStyle(NativeTheme.danger)
+
+        // 搜索间隔（对齐 Web：跟随系统 null vs 自定义 1–8760 小时）
+        Menu {
+          Button {
+            draft.searchInterval = nil
+          } label: {
+            if draft.searchInterval == nil {
+              Label("跟随系统设置", systemImage: "checkmark")
+            } else {
+              Text("跟随系统设置")
             }
           }
-          Spacer(minLength: 8)
-          TextField(
-            "1–8760",
-            text: Binding(
-              get: { draft.searchInterval.map(String.init) ?? "" },
-              set: { raw in
-                let digits = raw.filter(\.isNumber)
-                draft.searchInterval = Int(digits) ?? 0
+          Divider()
+          ForEach([6, 12, 24, 48, 72, 168], id: \.self) { hours in
+            Button {
+              draft.searchInterval = hours
+            } label: {
+              if draft.searchInterval == hours {
+                Label("每 \(hours) 小时", systemImage: "checkmark")
+              } else {
+                Text("每 \(hours) 小时")
               }
-            )
+            }
+          }
+          if draft.searchInterval == nil {
+            Button("自定义小时数…") {
+              draft.searchInterval = 24
+            }
+          }
+        } label: {
+          menuRowLabel(
+            "搜索间隔",
+            value: draft.searchInterval.map { "自定义 · \($0) 小时" } ?? "跟随系统"
           )
-          .textFieldStyle(.plain)
-          .keyboardType(.numberPad)
-          .font(.subheadline.monospacedDigit())
-          .foregroundStyle(isSearchIntervalValid ? .primary : NativeTheme.danger)
-          .multilineTextAlignment(.trailing)
-          .frame(width: 96)
-          Text("小时")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 52)
-      }
+        .buttonStyle(.plain)
 
-      CinematicFormDivider()
+        if draft.searchInterval != nil {
+          CinematicFormDivider()
+          HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("搜索间隔（小时）").font(.body).foregroundStyle(.primary)
+              if !isSearchIntervalValid {
+                Text("请输入 1–8760 的整数小时")
+                  .font(.caption2)
+                  .foregroundStyle(NativeTheme.danger)
+              }
+            }
+            Spacer(minLength: 8)
+            TextField(
+              "1–8760",
+              text: Binding(
+                get: { draft.searchInterval.map(String.init) ?? "" },
+                set: { raw in
+                  let digits = raw.filter(\.isNumber)
+                  draft.searchInterval = Int(digits) ?? 0
+                }
+              )
+            )
+            .textFieldStyle(.plain)
+            .keyboardType(.numberPad)
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(isSearchIntervalValid ? .primary : NativeTheme.danger)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 96)
+            Text("小时")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 16).padding(.vertical, 12)
+          .frame(minHeight: 52)
+        }
+
+        CinematicFormDivider()
+      }
 
       // 下载器
       Menu {
@@ -1186,7 +1200,9 @@ struct NativeSubscribeEditorSheet: View {
         guard let ep = try? APIEndpoint(path: ["download", "clients"]) else { return nil }
         return try? await session.request(ep, as: [NativeSubscribeClientSummary].self).value
       }()
+      let allowSiteFetch = policyStore.isResourceSearchEnabled
       async let sitesTask: [NativeSubSiteOption]? = {
+        guard allowSiteFetch else { return nil }
         if let rssEp = try? APIEndpoint(path: ["site", "rss"]),
           let rssList = try? await session.request(rssEp, as: [NativeSubSiteOption].self).value
         {

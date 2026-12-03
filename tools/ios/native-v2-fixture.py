@@ -276,7 +276,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
-                    "agent-disabled", "agent-entry-hidden",
+                    "agent-disabled", "agent-entry-hidden", "resource-search-disabled",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -1620,6 +1620,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "AI_AGENT_ENABLE": mode != "agent-disabled",
                         "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
                         "AI_AGENT_PET": "",
+                        "APP_RESOURCE_SEARCH_ENABLE": mode != "resource-search-disabled",
                     },
                 },
             )

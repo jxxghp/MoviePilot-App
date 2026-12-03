@@ -619,11 +619,16 @@ data class AgentPetDeclarationDto(
     val normalizedComponent: String get() = component.trim().removePrefix("./").ifBlank { "AgentPet" }
 }
 
-/** 后端 `/api/v1/system/global/user` 返回的 Agent 启用状态与默认形象策略。 */
+/**
+ * 后端 `/api/v1/system/global/user` 返回的用户可见全局策略：
+ * - `enabled` / `hideEntry` / `defaultPetId`：AI 智能助手开关、入口可见性与默认形象；
+ * - `resourceSearchEnabled`：`APP_RESOURCE_SEARCH_ENABLE` 开关，缺失或旧版后端兼容默认 `true`。
+ */
 data class AgentGlobalPolicyDto(
     val enabled: Boolean = false,
     val hideEntry: Boolean = false,
     val defaultPetId: String = "",
+    val resourceSearchEnabled: Boolean = true,
 ) {
     /** 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。 */
     val canShowFloatingAssistant: Boolean get() = enabled && !hideEntry

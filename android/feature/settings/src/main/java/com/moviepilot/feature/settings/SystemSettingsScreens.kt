@@ -123,6 +123,7 @@ fun UsersManagementScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     var users by remember { mutableStateOf<List<UserIdentity>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -269,7 +270,9 @@ fun UsersManagementScreen(
                     HorizontalDivider(color = colors.divider)
                     Text("细粒度功能权限", color = colors.textSecondary, fontSize = 12.5.sp)
                     PermissionToggleRow("探索与推荐浏览", permDiscovery) { permDiscovery = it }
-                    PermissionToggleRow("站点资源搜索", permSearch) { permSearch = it }
+                    if (resourceSearchEnabled) {
+                        PermissionToggleRow("站点资源搜索", permSearch) { permSearch = it }
+                    }
                     PermissionToggleRow("影视订阅管理", permSubscribe) { permSubscribe = it }
                     PermissionToggleRow("下载与整理文件管理", permManage) { permManage = it }
                 }
@@ -1811,6 +1814,7 @@ fun NotificationsSettingsScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     var channels by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -1903,9 +1907,10 @@ fun NotificationsSettingsScreen(
                                 NativeAdaptiveBadge(if (ch.enabled) "已启用" else "已停用", tint = if (ch.enabled) colors.success else colors.warning)
                                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                             }
-                            if (ch.switchs.isNotEmpty()) {
+                            val visibleSwitchs = ch.switchs.filter { resourceSearchEnabled || it != "站点" }
+                            if (visibleSwitchs.isNotEmpty()) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ch.switchs.forEach { sw -> NativeAdaptiveBadge(sw) }
+                                    visibleSwitchs.forEach { sw -> NativeAdaptiveBadge(sw) }
                                 }
                             }
                         }
@@ -1995,7 +2000,7 @@ fun NotificationsSettingsScreen(
                 }
                 Text("推送消息场景（多选）", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NOTIFICATION_SCENARIOS.forEach { sc ->
+                    NOTIFICATION_SCENARIOS.filter { resourceSearchEnabled || it != "站点" }.forEach { sc ->
                         val isSel = sc in switchs
                         NativeAdaptivePill(
                             title = sc,

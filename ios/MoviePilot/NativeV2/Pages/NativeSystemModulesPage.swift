@@ -32,6 +32,11 @@ struct NativeSystemModulesPage: View {
       case .nettest: "network"
       }
     }
+
+    /// 按资源搜索开关返回当前允许展示的系统设置分区列表。
+    static func availableDomains(resourceSearchEnabled: Bool) -> [Domain] {
+      resourceSearchEnabled ? allCases : allCases.filter { $0 != .siteScope }
+    }
   }
 
   /// 站点范围切换：搜索站点（`IndexerSites`）与订阅站点（`RssSites`）。
@@ -45,6 +50,7 @@ struct NativeSystemModulesPage: View {
   let session: NativeSession
   let initialDomain: Domain
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var domain: Domain
   @State private var isLoading = true
   @State private var loadFailed = false
@@ -208,7 +214,7 @@ struct NativeSystemModulesPage: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Group {
-          if domain == .siteScope {
+          if domain == .siteScope && policyStore.isResourceSearchEnabled {
             Button {
               Task { await saveSiteScopes() }
             } label: {
@@ -265,13 +271,26 @@ struct NativeSystemModulesPage: View {
         .tint(.primary)
       }
     }
-    .task(id: "\(domain.rawValue)|\(reloadToken)") { await load() }
+    .task(id: "\(domain.rawValue)|\(reloadToken)|\(policyStore.isResourceSearchEnabled)") {
+      if domain == .siteScope && !policyStore.isResourceSearchEnabled {
+        domain = Self.Domain.availableDomains(resourceSearchEnabled: false).first ?? .directories
+        return
+      }
+      await load()
+    }
   }
 
   /// 当前分区的具体渲染内容。
   @ViewBuilder
   private var contentSection: some View {
-    if isLoading {
+    if domain == .siteScope && !policyStore.isResourceSearchEnabled {
+      CinematicPanel {
+        Label("当前服务器已关闭 APP 资源搜索功能。", systemImage: "lock.shield")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    } else if isLoading {
       domainSkeleton
         .transition(.opacity)
     } else if loadFailed {
@@ -1108,6 +1127,7 @@ struct NativeSystemModulesPage: View {
     do {
       switch domain {
       case .siteScope:
+        guard policyStore.isResourceSearchEnabled else { return }
         let sitesEndpoint = try APIEndpoint(path: ["site"], trailingSlash: true)
         async let sitesTask = session.request(
           sitesEndpoint, as: [NativeSiteScopeOption].self,
