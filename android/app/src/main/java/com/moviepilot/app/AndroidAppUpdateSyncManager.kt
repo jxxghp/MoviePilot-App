@@ -11,6 +11,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -21,12 +25,63 @@ import androidx.work.WorkerParameters
 import com.moviepilot.feature.settings.AppUpdateRepository
 import com.moviepilot.feature.settings.AppReleaseInfo
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** 管理 Android 客户端稳定版后台检查任务与更新提醒。 */
 object AndroidAppUpdateSyncManager {
     private const val WORK_UNIQUE_NAME = "moviepilot_periodic_app_update_check"
     private const val CHANNEL_ID = "moviepilot_app_updates"
     private const val NOTIFICATION_ID = 20_015
+    private var foregroundObserver: DefaultLifecycleObserver? = null
+    private var automaticChecker: AutomaticAppUpdateChecker? = null
+
+    /** 在主线程注册一次进程级监听；冷启动与后台回前台都会检查，旋转和页面切换不会重复注册。 */
+    fun observeForeground(context: Context) {
+        if (foregroundObserver != null) return
+        val appContext = context.applicationContext
+        val observer = object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                val enabled = AppUpdateRepository(appContext).automaticChecksEnabled
+                syncBackgroundWork(appContext, enabled)
+                if (!enabled) return
+                owner.lifecycleScope.launch {
+                    try {
+                        checkForUpdates(appContext)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // 自动检查失败不打扰用户；下次前台切换和每日后台任务仍可重试。
+                    }
+                }
+            }
+        }
+        foregroundObserver = observer
+        ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
+    }
+
+    /** 前台和 WorkManager 共用在途门控与短冷却，避免请求堆积和并发重复通知。 */
+    internal suspend fun checkForUpdates(context: Context) {
+        val checker = synchronized(this) {
+            automaticChecker ?: run {
+                val appContext = context.applicationContext
+                val repository = AppUpdateRepository(appContext)
+                val preferences = appContext.getSharedPreferences("moviepilot_app_update_v1", Context.MODE_PRIVATE)
+                AutomaticAppUpdateChecker(
+                    isEnabled = { repository.automaticChecksEnabled },
+                    currentVersion = {
+                        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty().removePrefix("v")
+                    },
+                    fetchLatestRelease = { repository.fetchLatestRelease() },
+                    lastNotifiedVersion = { preferences.getString("last_notified_release", null) },
+                    postNotification = { postUpdateNotification(appContext, it) },
+                    recordNotifiedVersion = { preferences.edit().putString("last_notified_release", it).apply() },
+                    nowMs = { android.os.SystemClock.elapsedRealtime() },
+                ).also { automaticChecker = it }
+            }
+        }
+        checker.check()
+    }
 
     /** 按用户偏好注册或取消每日联网检查；后台只通知，不下载、不启动安装。 */
     fun syncBackgroundWork(context: Context, enabled: Boolean) {
@@ -82,21 +137,11 @@ class MoviePilotAppUpdateWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val repository = AppUpdateRepository(applicationContext)
-        if (!repository.automaticChecksEnabled) return Result.success()
         return try {
-            val release = repository.fetchLatestRelease()
-            val currentVersion = applicationContext.packageManager
-                .getPackageInfo(applicationContext.packageName, 0).versionName.orEmpty().removePrefix("v")
-            if (AppUpdateRepository.isNewerVersion(release.version, currentVersion)) {
-                val preferences = applicationContext.getSharedPreferences("moviepilot_app_update_v1", Context.MODE_PRIVATE)
-                val alreadyNotified = preferences.getString("last_notified_release", null) == release.version
-                if (!alreadyNotified) {
-                    val notified = AndroidAppUpdateSyncManager.postUpdateNotification(applicationContext, release)
-                    if (notified) preferences.edit().putString("last_notified_release", release.version).apply()
-                }
-            }
+            AndroidAppUpdateSyncManager.checkForUpdates(applicationContext)
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             Result.retry()
         }
