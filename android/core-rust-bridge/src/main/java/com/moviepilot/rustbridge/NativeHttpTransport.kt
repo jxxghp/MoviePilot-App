@@ -211,7 +211,10 @@ class NativeHttpTransport(
                 val isSameOrigin = !server.isNullOrBlank() && RustCoreBridge.containsUrl(server, reqUrl)
                 if (isSameOrigin) {
                     val firstResp = chain.proceed(original)
-                    val isImageEndpoint = reqUrl.contains("/api/v1/system/img/") || reqUrl.contains("/api/v1/system/cache/image")
+                    val isImageEndpoint =
+                        reqUrl.contains("/api/v1/system/img/") ||
+                            reqUrl.contains("/api/v1/system/cache/image") ||
+                            reqUrl.contains("/api/v1/mediaserver/chapter-image")
                     if (firstResp.code == 401 && isImageEndpoint && !server.isNullOrBlank() && !token.isNullOrBlank()) {
                         firstResp.close()
                         primeMediaSourceCookie(server, token)

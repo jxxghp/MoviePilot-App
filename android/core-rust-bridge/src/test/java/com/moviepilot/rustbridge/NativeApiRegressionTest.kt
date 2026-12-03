@@ -1452,6 +1452,34 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 播放清单必须保留后端下发的章节缩略图地址，并按开始时间排序后交给播放器。 */
+    @Test fun videoStreamInfoKeepsChapterThumbnailUrls() = runBlocking {
+        ApiFixture().use { api ->
+            val imageBase = "${api.base}/a/api/v1/mediaserver/chapter-image?itemid=10830"
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/mediaserver/stream-info")) {
+                    exchange.reply(200, """{"success":true,"data":{
+                        "item_id":"10830","server":"服务器1","server_type":"emby",
+                        "content_url":"${api.base}/a/api/v1/mediaserver/stream/10830",
+                        "duration_ms":1500000,
+                        "chapters":[
+                            {"start_ms":300000,"title":"章节 2","image_url":"$imageBase&index=1"},
+                            {"start_ms":0,"title":"章节 1","image_url":"$imageBase&index=0"},
+                            {"start_ms":600000,"title":"章节 3"}
+                        ]}}""")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val manifest = repo.fetchVideoStreamInfo("10830")
+            assertNotNull(manifest)
+            assertEquals(listOf(0L, 300000L, 600000L), manifest!!.chapters.map { it.startMs })
+            assertEquals(
+                listOf("$imageBase&index=0", "$imageBase&index=1", null),
+                manifest.chapters.map { it.imageUrl },
+            )
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
