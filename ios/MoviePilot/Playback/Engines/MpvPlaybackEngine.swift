@@ -1263,7 +1263,9 @@ final class MpvPlaybackEngine: PlaybackEngine {
   func seek(toMs: Int) {
     let secs = max(0.0, Double(toMs) / 1000.0)
     currentPosSec = secs
-    activeSession?.sendCommandAsync(["seek", String(format: "%.3f", secs), "absolute"])
+    // 与 Android 对齐：直接写 libmpv 的 time-pos 属性触发绝对跳转，
+    // 避免 seek 命令在该内核下静默失败。
+    activeSession?.setDoubleAsync(name: "time-pos", value: secs)
   }
 
   func jump(byOffsetMs deltaMs: Int, completion: (@MainActor () -> Void)?) {
