@@ -138,6 +138,8 @@ import com.moviepilot.rustbridge.UserIdentity
 import com.moviepilot.rustcore.PermissionsFfi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -150,6 +152,21 @@ private data class DashboardModuleToggle(val id: String, val title: String, val 
 fun defaultDashboardModuleIds(): List<String> = defaultDashboardModules().map { it.id }
 
 private const val DASHBOARD_MODULES_PREFS_NAME = "mp_dashboard_modules_v4"
+private const val PLUGIN_DASHBOARD_SELECTION_PREFS_NAME = "mp_plugin_dashboard_selection_v1"
+
+/** null 表示尚未自定义；空集合表示用户明确不展示任何插件仪表盘。 */
+private fun loadPluginDashboardSelection(context: Context, scopeKey: String): Set<String>? =
+    context.getSharedPreferences(PLUGIN_DASHBOARD_SELECTION_PREFS_NAME, Context.MODE_PRIVATE)
+        .getStringSet(scopeKey, null)
+        ?.toSet()
+
+/** 仅在用户确认选择时保存，不因接口暂时为空而覆盖偏好。 */
+private fun savePluginDashboardSelection(context: Context, scopeKey: String, selected: Set<String>) {
+    context.getSharedPreferences(PLUGIN_DASHBOARD_SELECTION_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putStringSet(scopeKey, selected.toSet())
+        .apply()
+}
 
 private fun defaultDashboardModules(): List<DashboardModuleToggle> = listOf(
     DashboardModuleToggle("community", "社区勋章", true),
@@ -227,27 +244,41 @@ fun DashboardScreen(
     val session by repository.session.collectAsState()
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin != false
-    val initialCache = remember { repository.cachedDashboard }
+    val dashboardSelectionScope = auth?.let {
+        pluginDashboardSelectionScope(it.serverUrl, it.identity.id, it.identity.name)
+    } ?: "signed-out"
+    val initialCache = remember(repository, dashboardSelectionScope) { repository.cachedDashboard }
+    var selectedPluginDashboards by remember(dashboardSelectionScope) {
+        mutableStateOf(loadPluginDashboardSelection(context, dashboardSelectionScope))
+    }
+    var pluginMetas by remember(dashboardSelectionScope) {
+        mutableStateOf(initialCache?.pluginMetas.orEmpty().distinctBy(::pluginDashboardSelectionKey))
+    }
+    var showPluginDashboardSheet by remember(dashboardSelectionScope) { mutableStateOf(false) }
+    var dashboardRefreshRevision by remember(dashboardSelectionScope) { mutableIntStateOf(0) }
 
-    var stats by remember { mutableStateOf(initialCache?.stats ?: DashboardStatsDto()) }
-    var communityProfile by remember {
+    var stats by remember(dashboardSelectionScope) { mutableStateOf(initialCache?.stats ?: DashboardStatsDto()) }
+    var communityProfile by remember(dashboardSelectionScope) {
         mutableStateOf(
             initialCache?.communityProfileJson?.let { raw ->
                 runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
             },
         )
     }
-    var bgServices by remember { mutableStateOf(initialCache?.schedules ?: emptyList()) }
-    var pluginWidgets by remember {
+    var bgServices by remember(dashboardSelectionScope) { mutableStateOf(initialCache?.schedules ?: emptyList()) }
+    var pluginWidgets by remember(dashboardSelectionScope) {
         mutableStateOf<List<Pair<PluginDashboardMetaDto, String>>>(
-            initialCache?.pluginMetas?.mapNotNull { meta ->
-                initialCache.pluginWidgets["${meta.id}:${meta.key}"]?.let { Pair(meta, it) }
-            } ?: emptyList(),
+            selectedPluginDashboardMetas(
+                initialCache?.pluginMetas.orEmpty(),
+                resolvePluginDashboardSelection(initialCache?.pluginMetas.orEmpty(), selectedPluginDashboards),
+            ).mapNotNull { meta ->
+                initialCache?.pluginWidgets?.get(pluginDashboardSelectionKey(meta))?.let { meta to it }
+            },
         )
     }
     var showModulesSheet by remember { mutableStateOf(false) }
-    var isInitialLoading by remember { mutableStateOf(initialCache == null) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    var isInitialLoading by remember(dashboardSelectionScope) { mutableStateOf(initialCache == null) }
+    var isRefreshing by remember(dashboardSelectionScope) { mutableStateOf(false) }
     val modules = remember {
         mutableStateListOf<DashboardModuleToggle>().apply {
             addAll(loadPersistedDashboardModules(context))
@@ -255,45 +286,74 @@ fun DashboardScreen(
     }
 
     suspend fun loadDashboard() {
-        coroutineScope {
-            val statsDef = async { repository.fetchDashboardStats() }
-            val medalDef = async { repository.fetchCommunityProfileJson() }
-            val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
-            val metaDef = async { repository.fetchPluginDashboardMetas() }
+        val requestRevision = dashboardRefreshRevision
+        try {
+            coroutineScope {
+                val statsDef = async { repository.fetchDashboardStats() }
+                val medalDef = async { repository.fetchCommunityProfileJson() }
+                val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
+                val metaDef = async { repository.fetchPluginDashboardMetas() }
 
-            val loadedStats = statsDef.await()
-            val rawMedal = medalDef.await()
-            val loadedServices = svcDef.await()
-            val metas = metaDef.await()
+                val loadedStats = statsDef.await()
+                val rawMedal = medalDef.await()
+                val loadedServices = svcDef.await()
+                val metas = metaDef.await().distinctBy(::pluginDashboardSelectionKey)
+                currentCoroutineContext().ensureActive()
+                val currentAuth = repository.session.value as? SessionState.Authenticated
+                if (requestRevision != dashboardRefreshRevision || currentAuth == null || pluginDashboardSelectionScope(
+                        currentAuth.serverUrl, currentAuth.identity.id, currentAuth.identity.name,
+                    ) != dashboardSelectionScope
+                ) return@coroutineScope
 
-            stats = loadedStats
-            rawMedal?.let { raw ->
-                communityProfile = runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
-            }
-            bgServices = loadedServices
-            val loaded = mutableListOf<Pair<PluginDashboardMetaDto, String>>()
-            val widgetMap = mutableMapOf<String, String>()
-            metas.take(4).forEach { meta ->
-                repository.fetchPluginDashboardWidgetJson(meta.id, meta.key)?.let { body ->
-                    loaded += meta to body
-                    widgetMap["${meta.id}:${meta.key}"] = body
+                stats = loadedStats
+                rawMedal?.let { raw ->
+                    communityProfile = runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
                 }
+                bgServices = loadedServices
+                pluginMetas = metas
+                val loaded = mutableListOf<Pair<PluginDashboardMetaDto, String>>()
+                val widgetMap = mutableMapOf<String, String>()
+                val selectedMetas = selectedPluginDashboardMetas(
+                    metas,
+                    resolvePluginDashboardSelection(metas, selectedPluginDashboards),
+                )
+                selectedMetas.forEach { meta ->
+                    val body = repository.fetchPluginDashboardWidgetJson(meta.id, meta.key)
+                    currentCoroutineContext().ensureActive()
+                    if (body != null) {
+                        loaded += meta to body
+                        widgetMap[pluginDashboardSelectionKey(meta)] = body
+                    }
+                }
+                val latestAuth = repository.session.value as? SessionState.Authenticated
+                if (requestRevision != dashboardRefreshRevision || latestAuth == null || pluginDashboardSelectionScope(
+                        latestAuth.serverUrl, latestAuth.identity.id, latestAuth.identity.name,
+                    ) != dashboardSelectionScope
+                ) return@coroutineScope
+                pluginWidgets = loaded
+                repository.cachedDashboard = DashboardSessionSnapshot(
+                    stats = loadedStats,
+                    communityProfileJson = rawMedal,
+                    schedules = loadedServices,
+                    pluginMetas = metas,
+                    pluginWidgets = widgetMap,
+                )
             }
-            pluginWidgets = loaded
-            repository.cachedDashboard = DashboardSessionSnapshot(
-                stats = loadedStats,
-                communityProfileJson = rawMedal,
-                schedules = loadedServices,
-                pluginMetas = metas,
-                pluginWidgets = widgetMap,
-            )
+        } finally {
             isInitialLoading = false
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (repository.cachedDashboard == null) {
+    // 刷新和确认选择共用一个可取消任务，防止较早请求覆盖新选择。
+    LaunchedEffect(dashboardSelectionScope, dashboardRefreshRevision) {
+        if (auth != null && (
+                initialCache == null || dashboardRefreshRevision > 0 || pluginDashboardWidgetsNeedRefresh(
+                    initialCache.pluginMetas, selectedPluginDashboards, initialCache.pluginWidgets,
+                )
+            )
+        ) {
+            isRefreshing = initialCache != null || dashboardRefreshRevision > 0
             loadDashboard()
         }
     }
@@ -311,8 +371,7 @@ fun DashboardScreen(
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
-                isRefreshing = true
-                scope.launch { loadDashboard() }
+                dashboardRefreshRevision += 1
             },
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -687,8 +746,10 @@ fun DashboardScreen(
                             }
                         }
 
-                        "plugin_widgets" -> pluginWidgets.forEach { (meta, widgetJson) ->
-                            item(key = "plugin-widget-${meta.id}-${meta.key}") {
+                        "plugin_widgets" -> pluginWidgets.filter { (meta, _) ->
+                            pluginDashboardSelectionKey(meta) in resolvePluginDashboardSelection(pluginMetas, selectedPluginDashboards)
+                        }.forEach { (meta, widgetJson) ->
+                            item(key = "plugin-widget-${pluginDashboardSelectionKey(meta)}") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = "插件仪表盘")
                                     NativePluginDataPageView(
@@ -703,12 +764,19 @@ fun DashboardScreen(
                     idx += 1
                 }
 
-                // 底部自定义模块入口（与发现页完全统一）
+                // 底部自定义入口保持可见，即使整个插件仪表盘模块已隐藏也可调整选择。
                 item(key = "dash_custom_modules_btn") {
-                    Box(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        NativeAdaptivePill(
+                            title = "选择插件仪表盘 · ${selectedPluginDashboardMetas(pluginMetas, resolvePluginDashboardSelection(pluginMetas, selectedPluginDashboards)).size}/${pluginMetas.size}",
+                            selected = false,
+                            icon = Icons.Rounded.Tune,
+                            onClick = { showPluginDashboardSheet = true },
+                        )
                         CinematicGlassSurface(
                             shape = CircleShape,
                             blurRadiusDp = 18.dp,
@@ -728,6 +796,27 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    if (showPluginDashboardSheet) {
+        PluginDashboardSelectionSheet(
+            metas = pluginMetas,
+            selected = resolvePluginDashboardSelection(pluginMetas, selectedPluginDashboards),
+            moduleEnabled = modules.any { it.id == "plugin_widgets" && it.enabled },
+            onDismiss = { showPluginDashboardSheet = false },
+            onApply = { selected ->
+                selectedPluginDashboards = selected
+                savePluginDashboardSelection(context, dashboardSelectionScope, selected)
+                // 先更新缓存的选择范围，切走页面时不会重新显示已取消的卡片。
+                repository.cachedDashboard?.let { cached ->
+                    repository.cachedDashboard = cached.copy(
+                        pluginWidgets = cached.pluginWidgets.filterKeys { it in selected },
+                    )
+                }
+                showPluginDashboardSheet = false
+                dashboardRefreshRevision += 1
+            },
+        )
     }
 
     if (showModulesSheet) {
