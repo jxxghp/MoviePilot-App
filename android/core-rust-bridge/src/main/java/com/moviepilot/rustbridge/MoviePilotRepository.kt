@@ -5703,7 +5703,11 @@ class MoviePilotRepository(context: Context) {
             chapters = obj["chapters"].asArr().orEmpty().mapNotNull { entry ->
                 val chapter = entry.asObj() ?: return@mapNotNull null
                 val start = chapter.lng("start_ms")?.takeIf { it >= 0L } ?: return@mapNotNull null
-                PlaybackChapterDto(startMs = start, title = chapter.str("title").orEmpty())
+                PlaybackChapterDto(
+                    startMs = start,
+                    title = chapter.str("title").orEmpty(),
+                    imageUrl = chapter.str("image_url"),
+                )
             }.distinctBy { it.startMs }.sortedBy { it.startMs },
             lyricsUrl = lyricsUrl,
             durationMs = obj.lng("duration_ms") ?: ((obj.dbl("duration") ?: 0.0) * 1000.0).toLong(),
