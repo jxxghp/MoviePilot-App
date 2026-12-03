@@ -1,0 +1,188 @@
+package com.moviepilot.feature.dashboard
+
+import com.moviepilot.rustbridge.PluginDashboardMetaDto
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 「我的」自定义模块（含单个插件仪表盘合并、迁移、排序与隔离）单元测试。 */
+class DashboardModuleConfigTest {
+
+    /** 默认合并包含全部插件仪表盘，不再受旧的 4 项上限截断。 */
+    @Test
+    fun mergeIncludesMoreThanFourPluginDashboardsByDefault() {
+        val metas = (1..7).map { meta("plugin-$it") }
+
+        val merged = mergeDashboardModules(saved = emptyList(), pluginMetas = metas)
+        val enabledPlugins = enabledPluginDashboardMetas(merged)
+
+        assertEquals("community", merged.first().id)
+        assertEquals(metas, enabledPlugins)
+        assertEquals(defaultBuiltinDashboardModules().size + metas.size, merged.size)
+    }
+
+    /** 单个插件仪表盘可独立开关并与内置模块自由混排。 */
+    @Test
+    fun individualPluginDashboardsCanToggleAndReorderWithBuiltins() {
+        val metas = (1..6).map { meta("plugin-$it") }
+        val fifthId = pluginDashboardModuleId(metas[4])
+        val secondId = pluginDashboardModuleId(metas[1])
+        val saved = listOf(
+            PersistedDashboardModule("community", true),
+            PersistedDashboardModule(fifthId, true),
+            PersistedDashboardModule("media_stats", true),
+            PersistedDashboardModule(secondId, false),
+        )
+
+        val merged = mergeDashboardModules(saved, metas)
+
+        assertEquals("community", merged[0].id)
+        assertEquals(fifthId, merged[1].id)
+        assertEquals("media_stats", merged[2].id)
+        assertEquals(secondId, merged[3].id)
+        assertFalse(merged[3].enabled)
+
+        val enabledPlugins = enabledPluginDashboardMetas(merged)
+        assertEquals(metas[4], enabledPlugins.first())
+        assertFalse(metas[1] in enabledPlugins)
+        assertEquals(5, enabledPlugins.size)
+    }
+
+    /** 同一插件的多个仪表盘 key 互不干扰，且含冒号/中文/空串时稳定键不碰撞。 */
+    @Test
+    fun pluginModuleIdAvoidsCollisionsAndIgnoresDisplayNameChanges() {
+        val first = meta("a:b", "c")
+        val second = meta("a", "b:c")
+        val renamed = first.copy(name = "改名后的面板")
+
+        assertNotEquals(pluginDashboardModuleId(first), pluginDashboardModuleId(second))
+        assertEquals(pluginDashboardModuleId(first), pluginDashboardModuleId(renamed))
+
+        val values = listOf("", ":", "0:", "插件", "a:b", "\n", "😀")
+        val all = values.flatMap { id -> values.map { key -> meta(id, key) } }
+        assertEquals(all.size, all.map(::pluginDashboardModuleId).distinct().size)
+    }
+
+    /** 兼容旧版 v4 配置：关闭 `plugin_widgets` 迁移后，各插件项继承关闭状态并保留原位置。 */
+    @Test
+    fun legacyDisabledPluginWidgetsToggleMigratesToIndividualDisabledPlugins() {
+        val legacy = decodeLegacyDashboardModulesSpec(
+            "community:1,media_stats:1,plugin_widgets:0,storage:1,downloader:1,cpu:1,memory:1,trend:1,bg_services:1",
+        )
+        val metas = (1..5).map { meta("plugin-$it") }
+
+        val merged = mergeDashboardModules(legacy, metas)
+        val pluginItems = merged.filter { it.pluginMeta != null }
+
+        assertEquals(5, pluginItems.size)
+        assertTrue(pluginItems.none { it.enabled })
+        assertTrue(enabledPluginDashboardMetas(merged).isEmpty())
+        assertEquals("media_stats", merged[1].id)
+        assertEquals(pluginDashboardModuleId(metas[0]), merged[2].id)
+        assertEquals("storage", merged[7].id)
+    }
+
+    /** 接口暂时返回空元数据并保存编辑时，不应丢失旧版 `plugin_widgets:0` 或暂不可见插件的偏好。 */
+    @Test
+    fun temporaryEmptyOrMissingPluginsPreserveSavedPreferences() {
+        val hiddenMeta = meta("temporarily-offline", "panel")
+        val visibleMeta = meta("visible", "panel")
+        val savedWithHidden = listOf(
+            PersistedDashboardModule("community", true),
+            PersistedDashboardModule(pluginDashboardModuleId(hiddenMeta), false),
+            PersistedDashboardModule(pluginDashboardModuleId(visibleMeta), true),
+        )
+
+        val visibleWhileOffline = mergeDashboardModules(savedWithHidden, listOf(visibleMeta))
+        assertFalse(visibleWhileOffline.any { it.id == pluginDashboardModuleId(hiddenMeta) })
+
+        val persistedWhileOffline = reconcilePersistedDashboardModules(savedWithHidden, visibleWhileOffline)
+        val restoredWhenOnline = mergeDashboardModules(persistedWhileOffline, listOf(visibleMeta, hiddenMeta))
+        val restoredHidden = restoredWhenOnline.first { it.id == pluginDashboardModuleId(hiddenMeta) }
+        assertFalse(restoredHidden.enabled)
+
+        // 旧版 plugin_widgets:0 在接口暂时为空时编辑内置模块后依然保留占位，后续拉到插件仍继承关闭状态。
+        val legacyDisabled = decodeLegacyDashboardModulesSpec("community:1,plugin_widgets:0")
+        val visibleWhenEmpty = mergeDashboardModules(legacyDisabled, emptyList())
+        val persistedWhenEmpty = reconcilePersistedDashboardModules(legacyDisabled, visibleWhenEmpty)
+        val expandedLater = mergeDashboardModules(persistedWhenEmpty, listOf(visibleMeta))
+        assertFalse(expandedLater.first { it.id == pluginDashboardModuleId(visibleMeta) }.enabled)
+    }
+
+    /** 重复元数据保留后端首项。 */
+    @Test
+    fun duplicatePluginMetasKeepFirstBackendOccurrence() {
+        val first = meta("plugin", "panel").copy(name = "首项")
+        val dup = first.copy(name = "重复项")
+        val merged = mergeDashboardModules(emptyList(), listOf(first, dup))
+        val pluginItems = merged.filter { it.pluginMeta != null }
+
+        assertEquals(1, pluginItems.size)
+        assertEquals("首项", pluginItems.first().title)
+    }
+
+    /** 仅对已开启且尚未缓存的插件仪表盘触发按需补拉，并兼容旧 `id:key` 缓存键。 */
+    @Test
+    fun missingEnabledPluginDashboardMetasDetectsUncachedEnabledPanels() {
+        val metas = (1..5).map { meta("plugin-$it") }
+        val merged = mergeDashboardModules(
+            saved = listOf(PersistedDashboardModule(pluginDashboardModuleId(metas[3]), false)),
+            pluginMetas = metas,
+        )
+        val cached = mapOf(
+            pluginDashboardModuleId(metas[0]) to "{}",
+            "${metas[1].id}:${metas[1].key}" to "{}",
+        )
+
+        assertEquals("{}", lookupCachedPluginWidget(cached, metas[0]))
+        assertEquals("{}", lookupCachedPluginWidget(cached, metas[1]))
+        assertNull(lookupCachedPluginWidget(cached, metas[2]))
+
+        val missing = missingEnabledPluginDashboardMetas(merged, cached)
+        assertEquals(listOf(metas[2], metas[4]), missing)
+    }
+
+    /** JSON 序列化/反序列化往返正确，且畸形内容安全降级。 */
+    @Test
+    fun persistedModulesJsonRoundTripAndMalformedFallback() {
+        val input = listOf(
+            PersistedDashboardModule("community", true),
+            PersistedDashboardModule(pluginDashboardModuleId(meta("AliyunBalance", "quota")), false),
+        )
+        val encoded = encodePersistedDashboardModules(input)
+
+        assertEquals(input, decodePersistedDashboardModules(encoded))
+        assertTrue(decodePersistedDashboardModules("not-json").isEmpty())
+    }
+
+    /** 实例与账号隔离键规范协议/主机大小写和尾斜杠，同时区分端口、路径大小写与账号身份。 */
+    @Test
+    fun dashboardModulesScopeKeyNormalizesAndIsolatesCorrectly() {
+        assertEquals(
+            dashboardModulesScopeKey("https://example.test/Base/", 1, "Admin"),
+            dashboardModulesScopeKey("HTTPS://EXAMPLE.TEST/Base///", 1, "Admin"),
+        )
+        assertEquals(
+            dashboardModulesScopeKey("https://[2001:db8::a]:8443/Base", 1, "Admin"),
+            dashboardModulesScopeKey("HTTPS://[2001:DB8::A]:8443/Base/", 1, "Admin"),
+        )
+        val distinctScopes = listOf(
+            dashboardModulesScopeKey("https://example.test/Base", 1, "Admin"),
+            dashboardModulesScopeKey("http://example.test/Base", 1, "Admin"),
+            dashboardModulesScopeKey("https://example.test:8443/Base", 1, "Admin"),
+            dashboardModulesScopeKey("https://example.test/base", 1, "Admin"),
+            dashboardModulesScopeKey("https://example.test/Base", 2, "Admin"),
+            dashboardModulesScopeKey("https://example.test/Base", 1, "admin"),
+            dashboardModulesScopeKey("https://example.test/base:1:other", 1, "user"),
+            dashboardModulesScopeKey("https://example.test/base", 1, "other:1:user"),
+        )
+        assertEquals(distinctScopes.size, distinctScopes.distinct().size)
+        assertTrue(distinctScopes.all { it.matches(Regex("[A-Za-z0-9_-]+")) })
+    }
+
+    private fun meta(id: String, key: String = "main"): PluginDashboardMetaDto =
+        PluginDashboardMetaDto(id = id, key = key, name = "$id/$key")
+}
