@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -238,10 +239,29 @@ object AndroidAgentPetManager {
     }
 }
 
+/** 只有页面可见、对话面板关闭且插件已挂载时才允许助手截获触摸。 */
+internal fun isAgentPetTouchInteractive(
+    isVisible: Boolean,
+    panelOpen: Boolean,
+    isMounted: Boolean,
+): Boolean = isVisible && !panelOpen && isMounted
+
+/** 隐藏页面不接收热区更新；可见页面允许预存挂载完成消息之前上报的首个热区。 */
+internal fun shouldAcceptAgentPetAnchor(
+    isVisible: Boolean,
+    panelOpen: Boolean,
+): Boolean = isVisible && !panelOpen
+
+/** 插件的交互请求不能越过宿主显隐与挂载状态开启全屏捕获。 */
+internal fun shouldForceCaptureAgentPetTouches(
+    isInteractive: Boolean,
+    isInteracting: Boolean,
+): Boolean = isInteractive && isInteracting
+
 /**
  * 支持精准热区触摸穿透的透明 WebView（用于 Android `stage` 全屏宠物舞台）：
- * - 当 `passthroughEnabled == true` 且 `!forceCaptureAll` 时，仅接受落在 `anchorRectCss`（含 ±16dp 容差）内的 ACTION_DOWN，
- *   其余全屏区域返回 `false`，将触摸事件 100% 原生穿透给下层 Compose 页面与滚动列表。
+ * - 当 `passthroughEnabled == true` 且 `!forceCaptureAll` 时，仅接受落在 `anchorRectCss`（含 ±24dp 容差）内的 ACTION_DOWN，
+ *   其余全屏区域返回 `false`，将触摸事件交还给下层 Compose 页面与滚动列表。
  */
 @SuppressLint("ViewConstructor")
 private class StagePassthroughWebView(context: Context) : WebView(context) {
@@ -250,6 +270,29 @@ private class StagePassthroughWebView(context: Context) : WebView(context) {
 
     @Volatile
     var forceCaptureAll: Boolean = false
+
+    @Volatile
+    var touchInteractive: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                val wasCaptured = activeGestureCaptured
+                activeGestureCaptured = false
+                forceCaptureAll = false
+                anchorRectCss = null
+                if (wasCaptured) {
+                    // 隐藏时结束已交给 WebView 的手势，避免重新显示后残留拖拽状态。
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+                    try {
+                        super.dispatchTouchEvent(cancel)
+                    } finally {
+                        cancel.recycle()
+                    }
+                }
+            }
+        }
 
     @Volatile
     var anchorRectCss: RectF? = null
@@ -273,6 +316,10 @@ private class StagePassthroughWebView(context: Context) : WebView(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!passthroughEnabled) {
             return super.dispatchTouchEvent(ev)
+        }
+        if (!touchInteractive) {
+            activeGestureCaptured = false
+            return false
         }
         val action = ev.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
@@ -494,8 +541,9 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
 
     var isMounted by remember(pet.id) { mutableStateOf(false) }
     var anchorRectCss by remember(pet.id) { mutableStateOf<RectF?>(null) }
-    var lastValidAnchorRectCss by remember(pet.id) { mutableStateOf<RectF?>(null) }
     var isInteracting by remember(pet.id) { mutableStateOf(false) }
+    val currentIsVisible = rememberUpdatedState(isVisible)
+    val currentPanelOpen = rememberUpdatedState(panelOpen)
     var speechBubbleText by remember(pet.id) { mutableStateOf<String?>(null) }
     var speechBubbleNonce by remember(pet.id) { mutableStateOf(0) }
     var speechDurationMs by remember(pet.id) { mutableStateOf(3500L) }
@@ -511,9 +559,22 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
         }
     }
 
+    LaunchedEffect(slot, isVisible, panelOpen, isMounted) {
+        if (!isAgentPetTouchInteractive(isVisible, panelOpen, isMounted)) {
+            slot.webView.touchInteractive = false
+            isInteracting = false
+            slot.webView.anchorRectCss = null
+            slot.webView.forceCaptureAll = false
+        }
+        if (!shouldAcceptAgentPetAnchor(isVisible, panelOpen)) {
+            anchorRectCss = null
+        }
+    }
+
     DisposableEffect(slot) {
         onDispose {
             slot.disposed = true
+            slot.webView.touchInteractive = false
             slot.bridge.sendUnmount()
             slot.bridge.abortAllInFlightRequests()
             slot.bridge.cleanupNativeCapabilities()
@@ -631,21 +692,31 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                 mainHandler.post { onCloseAgent() }
             }
             slot.bridge.onAgentPetAnchor = { x, y, w, h ->
-                val rect = RectF(x, y, x + w, y + h)
-                if (w > 0f && h > 0f) {
-                    lastValidAnchorRectCss = rect
-                }
+                val acceptsAnchor = shouldAcceptAgentPetAnchor(
+                    isVisible = currentIsVisible.value,
+                    panelOpen = currentPanelOpen.value,
+                )
+                // 首个热区可能早于 plugin.mounted 到达；只缓存，不提前启用原生触摸。
+                val rect = if (acceptsAnchor) RectF(x, y, x + w, y + h) else null
                 anchorRectCss = rect
-                slot.webView.anchorRectCss = rect
+                slot.webView.anchorRectCss = if (acceptsAnchor && isMounted) rect else null
             }
             slot.bridge.onAgentPetAnchorCleared = {
-                val fallback = lastValidAnchorRectCss
-                anchorRectCss = fallback
-                slot.webView.anchorRectCss = fallback
+                // 清空消息必须彻底移除命中区，不能回退到过期的助手坐标。
+                anchorRectCss = null
+                slot.webView.anchorRectCss = null
             }
             slot.bridge.onAgentPetInteracting = { active ->
-                isInteracting = active
-                slot.webView.forceCaptureAll = active
+                val capture = shouldForceCaptureAgentPetTouches(
+                    isInteractive = isAgentPetTouchInteractive(
+                        isVisible = currentIsVisible.value,
+                        panelOpen = currentPanelOpen.value,
+                        isMounted = isMounted,
+                    ),
+                    isInteracting = active,
+                )
+                isInteracting = capture
+                slot.webView.forceCaptureAll = capture
             }
             slot.bridge.onAgentPetSay = { text, durationMs ->
                 speechDurationMs = durationMs.toLong()
@@ -766,7 +837,11 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             }
         }
 
-        val petInteractive = isVisible && !panelOpen && isMounted
+        val petInteractive = isAgentPetTouchInteractive(
+            isVisible = isVisible,
+            panelOpen = panelOpen,
+            isMounted = isMounted,
+        )
         if (pet.isStageMode) {
             // 全屏透明舞台 + 像素级触摸穿透（保持 WebView 自身可见态避免页面挂起，由内层 CSS 与 dispatchTouchEvent 控制显隐穿透）
             Box(
@@ -778,13 +853,15 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                     factory = {
                         (slot.webView.parent as? ViewGroup)?.removeView(slot.webView)
                         slot.webView.passthroughEnabled = true
-                        slot.webView.forceCaptureAll = petInteractive && isInteracting
+                        slot.webView.touchInteractive = petInteractive
+                        slot.webView.forceCaptureAll = shouldForceCaptureAgentPetTouches(petInteractive, isInteracting)
                         slot.webView.anchorRectCss = if (petInteractive) anchorRectCss else null
                         slot.webView
                     },
                     update = { wv ->
                         wv.passthroughEnabled = true
-                        wv.forceCaptureAll = petInteractive && isInteracting
+                        wv.touchInteractive = petInteractive
+                        wv.forceCaptureAll = shouldForceCaptureAgentPetTouches(petInteractive, isInteracting)
                         wv.anchorRectCss = if (petInteractive) anchorRectCss else null
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -850,10 +927,18 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                     AndroidView(
                         factory = {
                             (slot.webView.parent as? ViewGroup)?.removeView(slot.webView)
+                            // 点击与拖拽由外层 Compose 盒处理，渲染器 WebView 本身保持穿透。
                             slot.webView.passthroughEnabled = true
+                            slot.webView.touchInteractive = petInteractive
                             slot.webView.forceCaptureAll = false
                             slot.webView.anchorRectCss = null
                             slot.webView
+                        },
+                        update = { wv ->
+                            wv.passthroughEnabled = true
+                            wv.touchInteractive = petInteractive
+                            wv.forceCaptureAll = false
+                            wv.anchorRectCss = null
                         },
                         modifier = Modifier
                             .fillMaxSize()
