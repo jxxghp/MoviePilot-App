@@ -1,5 +1,6 @@
 import {
   MoviePilotRepository,
+  NativeHuksStore,
   MpDashboardStats,
   MpCommunityState,
   MpCommunityMedal,
@@ -135,7 +136,7 @@ const WORD_CATEGORIES: WordCategoryDef[] = [
 export struct HarmonyDashboardPage {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
-  @StorageLink(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) modulesRaw: string = '';
+  @StorageLink(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
@@ -215,9 +216,27 @@ export struct HarmonyDashboardPage {
     }).catch(() => {});
   }
 
+  /** 当启动水合或外部同步更新「我的」模块配置时，及时刷新本地模块列表。 */
+  private onModulesRawChanged(): void {
+    if (this.modulesRaw.length === 0 || JSON.stringify(this.modules) === this.modulesRaw) {
+      return;
+    }
+    this.modules = HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DASHBOARD_MODULES);
+  }
+
+  /** 将当前「我的」模块显隐与排序写入 AppStorage 并异步落盘，防止重启恢复默认。 */
+  private flushModulesToDisk(): void {
+    const snapshot = HarmonyAppearanceStore.saveDashboardModules(this.modules);
+    NativeHuksStore.shared().saveAppearanceJson(snapshot).catch(() => {});
+  }
+
   private persistModules(next: CustomModulePref[]): void {
+    const serialized = JSON.stringify(next);
     this.modules = next;
-    this.modulesRaw = JSON.stringify(next);
+    if (this.modulesRaw !== serialized) {
+      this.modulesRaw = serialized;
+    }
+    this.flushModulesToDisk();
   }
 
   /** 按模块 ID 在可见模块间上下移动，同时保留被策略隐藏模块的持久化位置与开关。 */
@@ -245,6 +264,10 @@ export struct HarmonyDashboardPage {
 
   /** 按模块 ID 切换显隐状态，不影响被策略隐藏模块的持久化配置。 */
   private toggleModuleById(modId: string, enabled: boolean): void {
+    const current = this.modules.find((m: CustomModulePref): boolean => m.id === modId);
+    if (!current || current.enabled === enabled) {
+      return;
+    }
     const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref): CustomModulePref => ({
       id: m.id, title: m.title, enabled: m.id === modId ? enabled : m.enabled
     }));
@@ -442,7 +465,10 @@ export struct HarmonyDashboardPage {
         title: '编辑我的模块',
         cancelText: '完成',
         actionText: '恢复默认',
-        onCancel: () => { this.showModulesSheet = false; },
+        onCancel: () => {
+          this.flushModulesToDisk();
+          this.showModulesSheet = false;
+        },
         onAction: () => {
           this.persistModules(DEFAULT_DASHBOARD_MODULES.map((m: CustomModulePref): CustomModulePref => ({
             id: m.id, title: m.title, enabled: m.enabled
