@@ -177,6 +177,14 @@ struct NativeSystemModulesPage: View {
       }
   }
 
+  /// 当前导航栏显示的分区标题（资源搜索关闭时服务页仅展示媒体服务器）。
+  private var displayedNavigationTitle: String {
+    if domain == .services && !policyStore.isResourceSearchEnabled {
+      return "媒体服务"
+    }
+    return domain.rawValue
+  }
+
   private var basePage: some View {
     ZStack {
       CinematicBackground()
@@ -208,7 +216,7 @@ struct NativeSystemModulesPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-sysmod-scroll")
     }
-    .navigationTitle(domain.rawValue)
+    .navigationTitle(displayedNavigationTitle)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -296,7 +304,8 @@ struct NativeSystemModulesPage: View {
     } else if loadFailed {
       CinematicPanel {
         VStack(alignment: .leading, spacing: 10) {
-          Label("暂时无法读取\(domain.rawValue)", systemImage: "exclamationmark.triangle").font(.headline)
+          Label("暂时无法读取\(displayedNavigationTitle)", systemImage: "exclamationmark.triangle")
+            .font(.headline)
           Button("重试") { reloadToken += 1 }
             .frame(minHeight: 44)
             .accessibilityIdentifier("native-sysmod-retry")
@@ -406,8 +415,10 @@ struct NativeSystemModulesPage: View {
 
     case .services:
       VStack(alignment: .leading, spacing: 14) {
-        sectionHeader("下载器", count: 0)
-        NativeCardListSkeletonView(count: 2, style: .iconRow)
+        if policyStore.isResourceSearchEnabled {
+          sectionHeader("下载器", count: 0)
+          NativeCardListSkeletonView(count: 2, style: .iconRow)
+        }
         sectionHeader("媒体服务器", count: 0)
         NativeCardListSkeletonView(count: 2, style: .iconRow)
       }
@@ -820,12 +831,14 @@ struct NativeSystemModulesPage: View {
   /// 下载器与媒体服务器视图（严格脱敏，不展示密钥/密码）。
   private var servicesContent: some View {
     VStack(alignment: .leading, spacing: 14) {
-      sectionHeader("下载器", count: downloaders.count)
-      if downloaders.isEmpty {
-        emptyCard("暂无已配置下载器")
-      } else {
-        ForEach(downloaders) { item in
-          serviceRowCard(item, iconKind: .downloader)
+      if policyStore.isResourceSearchEnabled {
+        sectionHeader("下载器", count: downloaders.count)
+        if downloaders.isEmpty {
+          emptyCard("暂无已配置下载器")
+        } else {
+          ForEach(downloaders) { item in
+            serviceRowCard(item, iconKind: .downloader)
+          }
         }
       }
 
@@ -1148,7 +1161,9 @@ struct NativeSystemModulesPage: View {
         directories = await dirsTask ?? []
         storages = await storTask ?? []
       case .services:
-        async let dlTask: [NativeServiceConfig]? = readSetting("Downloaders")
+        let allowDownloaderFetch = policyStore.isResourceSearchEnabled
+        async let dlTask: [NativeServiceConfig]? =
+          allowDownloaderFetch ? readSetting("Downloaders") : nil
         async let msTask: [NativeServiceConfig]? = readSetting("MediaServers")
         downloaders = await dlTask ?? []
         mediaservers = await msTask ?? []

@@ -851,11 +851,15 @@ fun SubscribeEditorSheet(
                 null
             }
             val groupsDef = async { repository.fetchSubscribeSearchSettings().filterRuleGroups.map { it.name }.filter { it.isNotBlank() } }
-            val dlsDef = async { repository.fetchDownloaders().filter { it.enabled } }
+            val dlsDef = if (resourceSearchEnabled) {
+                async { repository.fetchDownloaders().filter { it.enabled } }
+            } else {
+                null
+            }
             val activeSites = sitesDef?.await().orEmpty()
             allSites = activeSites
             allRuleGroups = groupsDef.await()
-            allDownloaders = dlsDef.await()
+            allDownloaders = dlsDef?.await().orEmpty()
             isLoadingOptions = false
             if (resourceSearchEnabled) {
                 activeSites.forEach { s ->
@@ -911,8 +915,12 @@ fun SubscribeEditorSheet(
                                 minSampleRate = minSampleRate,
                                 bestVersion = bestVersion,
                                 bestVersionFull = bestVersion && bestVersionFull,
-                                downloader = if (downloader == "默认") "" else downloader,
-                                savePath = savePath.trim(),
+                                downloader = if (resourceSearchEnabled) {
+                                    if (downloader == "默认") "" else downloader
+                                } else {
+                                    item.downloader
+                                },
+                                savePath = if (resourceSearchEnabled) savePath.trim() else item.savePath,
                                 sites = selectedSiteIds.toList().sorted(),
                                 filterGroups = selectedFilterGroups.toList(),
                                 searchImdbId = searchImdbId,
@@ -1042,37 +1050,39 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 2：下载器与保存路径（带下载器品牌图标）
-            Text("下载与保存", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-            CinematicPanel(padding = 0.dp, showsShadow = false) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("下载器", color = colors.textPrimary, fontSize = 15.sp)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NativeAdaptivePill(
-                                title = "默认",
-                                leadingContent = { NativeEntityLogo("downloader", "default", size = 16.dp, cornerRadius = 4.dp) },
-                                selected = downloader == "默认",
-                                onClick = { downloader = "默认" },
-                            )
-                            allDownloaders.forEach { dl ->
+            // 分组 2：下载器与保存路径（关闭资源搜索时整组隐藏，并在保存时保持原 downloader 与 savePath 不变）
+            if (resourceSearchEnabled) {
+                Text("下载与保存", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("下载器", color = colors.textPrimary, fontSize = 15.sp)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 NativeAdaptivePill(
-                                    title = dl.name,
-                                    leadingContent = {
-                                        NativeEntityLogo("downloader", dl.type.ifBlank { dl.name }, size = 16.dp, cornerRadius = 4.dp)
-                                    },
-                                    selected = downloader == dl.name,
-                                    onClick = { downloader = dl.name },
+                                    title = "默认",
+                                    leadingContent = { NativeEntityLogo("downloader", "default", size = 16.dp, cornerRadius = 4.dp) },
+                                    selected = downloader == "默认",
+                                    onClick = { downloader = "默认" },
                                 )
+                                allDownloaders.forEach { dl ->
+                                    NativeAdaptivePill(
+                                        title = dl.name,
+                                        leadingContent = {
+                                            NativeEntityLogo("downloader", dl.type.ifBlank { dl.name }, size = 16.dp, cornerRadius = 4.dp)
+                                        },
+                                        selected = downloader == dl.name,
+                                        onClick = { downloader = dl.name },
+                                    )
+                                }
                             }
                         }
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
                     }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                    EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
                 }
             }
 

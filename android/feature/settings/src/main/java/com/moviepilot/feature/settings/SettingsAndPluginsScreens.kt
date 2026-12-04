@@ -454,9 +454,9 @@ fun SettingsHubScreen(
                                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
                                         SettingsRow(Icons.Outlined.Public, "媒体数据源", "搜索与元数据来源", onOpenMediaSources)
                                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                        SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
                                     }
-                                    SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
                                     SettingsRow(Icons.Outlined.Dns, "媒体服务器", "$mediaServersCount 个", onOpenMediaServers, isLoadingValue = showInlineShimmer)
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
                                     SettingsRow(Icons.Outlined.Folder, "整理与目录", "目录映射与刮削", onOpenDirectories)

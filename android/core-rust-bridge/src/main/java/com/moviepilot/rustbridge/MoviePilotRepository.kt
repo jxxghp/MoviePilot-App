@@ -3087,10 +3087,15 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
 
-    suspend fun fetchDashboardStats(): DashboardStatsDto {
+    /** 拉取仪表盘核心统计数据；`includeDownloader = false`（或关闭 `APP_RESOURCE_SEARCH_ENABLE`）时跳过下载器实时速率请求。 */
+    suspend fun fetchDashboardStats(includeDownloader: Boolean = _resourceSearchEnabled.value): DashboardStatsDto {
         val statObj = extractObject(authedRequest(listOf("dashboard", "statistic")).getOrNull()?.body)
         val storageObj = extractObject(authedRequest(listOf("dashboard", "storage")).getOrNull()?.body)
-        val dlObj = extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
+        val dlObj = if (includeDownloader) {
+            extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
+        } else {
+            null
+        }
         val transferArr = extractArray(authedRequest(listOf("dashboard", "transfer")).getOrNull()?.body)
         val cpuResp = authedRequest(listOf("dashboard", "cpu")).getOrNull()?.body
         val memObj = extractObject(authedRequest(listOf("dashboard", "memory")).getOrNull()?.body)

@@ -255,6 +255,7 @@ internal fun isResourceSearchGatedRoute(route: AppRoute): Boolean = when (route)
     AppRoute.Downloads,
     AppRoute.SubscribeSearchSettings,
     AppRoute.MediaSourcesSettings,
+    AppRoute.DownloadersSettings,
     -> true
     else -> false
 }

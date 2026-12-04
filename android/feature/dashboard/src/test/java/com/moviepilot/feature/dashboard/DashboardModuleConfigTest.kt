@@ -183,6 +183,74 @@ class DashboardModuleConfigTest {
         assertTrue(distinctScopes.all { it.matches(Regex("[A-Za-z0-9_-]+")) })
     }
 
+    /** 关闭 `APP_RESOURCE_SEARCH_ENABLE` 时隐藏 `downloader` 模块，编辑排序/重置后重新开启仍恢复原有偏好。 */
+    @Test
+    fun resourceSearchDisabledHidesDownloaderModuleWhilePreservingStoredPreference() {
+        val saved = listOf(
+            PersistedDashboardModule("community", true),
+            PersistedDashboardModule("media_stats", true),
+            PersistedDashboardModule("storage", true),
+            PersistedDashboardModule(DOWNLOADER_DASHBOARD_MODULE_ID, false),
+            PersistedDashboardModule("cpu", true),
+            PersistedDashboardModule("memory", true),
+        )
+        val merged = mergeDashboardModules(saved, emptyList())
+
+        val visibleWhenEnabled = visibleDashboardModules(merged, resourceSearchEnabled = true)
+        assertTrue(visibleWhenEnabled.any { it.id == DOWNLOADER_DASHBOARD_MODULE_ID })
+
+        val visibleWhenDisabled = visibleDashboardModules(merged, resourceSearchEnabled = false)
+        assertFalse(visibleWhenDisabled.any { it.id == DOWNLOADER_DASHBOARD_MODULE_ID })
+
+        // 在隐藏状态下将位于 downloader 下方的 cpu 上移一位，应跨过隐藏的 downloader 到 storage 上方，并保留 downloader 条目。
+        val movedUp = moveVisibleDashboardModule(
+            modules = merged,
+            moduleId = "cpu",
+            moveUp = true,
+            resourceSearchEnabled = false,
+        )
+        assertEquals(
+            listOf("community", "media_stats", "cpu", "storage", "memory", "trend", "bg_services"),
+            visibleDashboardModules(movedUp, resourceSearchEnabled = false).map { it.id },
+        )
+        assertFalse(movedUp.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+
+        // 再将 cpu 下移一位，应回到 storage 下方，且持久化往返后开启开关时恢复 downloader=false。
+        val movedDown = moveVisibleDashboardModule(
+            modules = movedUp,
+            moduleId = "cpu",
+            moveUp = false,
+            resourceSearchEnabled = false,
+        )
+        assertEquals(
+            listOf("community", "media_stats", "storage", "cpu", "memory", "trend", "bg_services"),
+            visibleDashboardModules(movedDown, resourceSearchEnabled = false).map { it.id },
+        )
+        val persisted = reconcilePersistedDashboardModules(saved, movedDown)
+        val restored = mergeDashboardModules(persisted, emptyList())
+        assertFalse(restored.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+
+        // 即使传入不含 downloader 的过滤列表，reconcilePersistedDashboardModules 也应保留原偏好。
+        val persistedFromVisibleOnly = reconcilePersistedDashboardModules(saved, visibleWhenDisabled)
+        assertFalse(persistedFromVisibleOnly.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+
+        // 策略关闭时点击“恢复默认”应保留隐藏的 downloader 偏好；策略开启时恢复为默认启用。
+        val resetWhileDisabled = resetDashboardModulesPreservingGated(
+            previousModules = movedDown,
+            previousSaved = saved,
+            pluginMetas = emptyList(),
+            resourceSearchEnabled = false,
+        )
+        assertFalse(resetWhileDisabled.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+        val resetWhileEnabled = resetDashboardModulesPreservingGated(
+            previousModules = movedDown,
+            previousSaved = saved,
+            pluginMetas = emptyList(),
+            resourceSearchEnabled = true,
+        )
+        assertTrue(resetWhileEnabled.first { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }.enabled)
+    }
+
     private fun meta(id: String, key: String = "main"): PluginDashboardMetaDto =
         PluginDashboardMetaDto(id = id, key = key, name = "$id/$key")
 }

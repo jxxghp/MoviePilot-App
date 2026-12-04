@@ -1675,6 +1675,16 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 读取当前生效的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认 `true`）。 */
+  static isResourceSearchEnabled(): boolean {
+    try {
+      const enabled = AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE);
+      return enabled !== false;
+    } catch {
+      return true;
+    }
+  }
+
   static shared(): MoviePilotRepository {
     if (!MoviePilotRepository.instance) {
       const repo = new MoviePilotRepository();
@@ -3705,7 +3715,11 @@ export class MoviePilotRepository {
     return ok;
   }
 
-  async fetchDashboardStats(): Promise<MpDashboardStats> {
+  /** 拉取仪表盘汇总统计；当资源搜索策略关闭或显式禁用时跳过 `dashboard/downloader` 请求。 */
+  async fetchDashboardStats(includeDownloader?: boolean): Promise<MpDashboardStats> {
+    const shouldFetchDownloader = includeDownloader === undefined
+      ? MoviePilotRepository.isResourceSearchEnabled()
+      : includeDownloader;
     const stats: MpDashboardStats = {
       movieCount: 0, tvCount: 0, episodeCount: 0, userCount: 0, musicCount: 0,
       movieMonthly: 0, tvMonthly: 0, episodeMonthly: 0, musicMonthly: 0,
@@ -3713,10 +3727,11 @@ export class MoviePilotRepository {
       downloadSpeed: 0, uploadSpeed: 0, downloadSize: 0, uploadSize: 0,
       memoryPercent: 0, memoryUsedBytes: 0, transferCounts: [], scheduleCount: 0
     };
+    const emptyDownloaderResp: NativeHttpResponse = { status: 200, body: '{}' };
     const results = await Promise.all([
       this.get(['dashboard', 'statistic']),
       this.get(['dashboard', 'storage']),
-      this.get(['dashboard', 'downloader']),
+      shouldFetchDownloader ? this.get(['dashboard', 'downloader']) : Promise.resolve<NativeHttpResponse>(emptyDownloaderResp),
       this.get(['dashboard', 'memory']),
       this.get(['dashboard', 'transfer']),
       this.get(['dashboard', 'schedule'])
@@ -3738,12 +3753,14 @@ export class MoviePilotRepository {
       stats.storageUsedBytes = numVal(stor, 'used_storage');
       stats.storageTotalBytes = numVal(stor, 'total_storage');
     }
-    const dl = unwrapObject(parseJsonSafe(results[2].body));
-    if (dl) {
-      stats.downloadSpeed = numVal(dl, 'download_speed');
-      stats.uploadSpeed = numVal(dl, 'upload_speed');
-      stats.downloadSize = numVal(dl, 'download_size');
-      stats.uploadSize = numVal(dl, 'upload_size');
+    if (shouldFetchDownloader) {
+      const dl = unwrapObject(parseJsonSafe(results[2].body));
+      if (dl) {
+        stats.downloadSpeed = numVal(dl, 'download_speed');
+        stats.uploadSpeed = numVal(dl, 'upload_speed');
+        stats.downloadSize = numVal(dl, 'download_size');
+        stats.uploadSize = numVal(dl, 'upload_size');
+      }
     }
     const memParsed = parseJsonSafe(results[3].body);
     if (Array.isArray(memParsed) && (memParsed as Object[]).length >= 2) {

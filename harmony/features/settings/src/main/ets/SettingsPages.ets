@@ -2288,6 +2288,12 @@ export struct HarmonySettingsHubPage {
   private onResourceSearchPolicyChanged(): void {
     if (!this.resourceSearchEnable) {
       this.showSubscribeSearchSheet = false;
+      this.showDownloadersSheet = false;
+      if (this.showCrudEditor && this.crudKind === 'downloader') {
+        this.showCrudEditor = false;
+      }
+    } else if (this.hasLoadedSummaryOnce && this.isSuperuser) {
+      this.loadSettingsSummary();
     }
   }
 
@@ -2320,11 +2326,11 @@ export struct HarmonySettingsHubPage {
     try {
       if (this.isSuperuser) {
         const res = await Promise.all([
-          repo.fetchDashboardStats(),
+          repo.fetchDashboardStats(this.resourceSearchEnable),
           this.resourceSearchEnable ? repo.fetchSites() : Promise.resolve<MpSiteItem[]>([]),
           repo.fetchUsers(),
           repo.fetchCommunityMedals(),
-          repo.fetchDownloaders(),
+          this.resourceSearchEnable ? repo.fetchDownloaders() : Promise.resolve<MpServiceConfig[]>([]),
           repo.fetchMediaServers(),
           repo.fetchDirectories(),
           repo.fetchStorages(),
@@ -2416,7 +2422,18 @@ export struct HarmonySettingsHubPage {
     return 'notification';
   }
 
+  /** 打开下载器设置半模态弹窗；后端禁用资源搜索时拦截入口。 */
+  private openDownloadersSheet(): void {
+    if (this.resourceSearchEnable === false) {
+      return;
+    }
+    this.showDownloadersSheet = true;
+  }
+
   private openServiceCrud(kind: string, item: MpServiceConfig | null): void {
+    if (kind === 'downloader' && this.resourceSearchEnable === false) {
+      return;
+    }
     this.crudKind = kind;
     this.crudCreate = item === null;
     this.crudOrigName = item ? item.name : '';
@@ -2743,6 +2760,7 @@ export struct HarmonySettingsHubPage {
 
   /** 保存当前配置副本，目录在提交边界再次执行跨实例链接限制。 */
   private async saveCrud(): Promise<void> {
+    if (this.crudKind === 'downloader' && this.resourceSearchEnable === false) { return; }
     if (this.crudSaving || this.crudName.trim().length === 0) { return; }
     this.crudSaving = true;
     const repo = MoviePilotRepository.shared();
@@ -6231,15 +6249,17 @@ export struct HarmonySettingsHubPage {
                     })
                     Divider().color(HarmonyThemeColors.divider(this.isDark))
                   }
-                  HarmonySettingsRow({
-                    title: '下载器',
-                    sub: `${this.downloaders.length} 个`,
-                    loadingSub: this.loadingSummary,
-                    logoKind: 'downloader',
-                    logoValue: this.primaryDownloaderType(),
-                    onTap: () => { this.showDownloadersSheet = true; }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  if (this.resourceSearchEnable) {
+                    HarmonySettingsRow({
+                      title: '下载器',
+                      sub: `${this.downloaders.length} 个`,
+                      loadingSub: this.loadingSummary,
+                      logoKind: 'downloader',
+                      logoValue: this.primaryDownloaderType(),
+                      onTap: () => { this.openDownloadersSheet(); }
+                    })
+                    Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  }
                   HarmonySettingsRow({
                     title: '媒体服务器',
                     sub: `${this.mediaServers.length} 个`,

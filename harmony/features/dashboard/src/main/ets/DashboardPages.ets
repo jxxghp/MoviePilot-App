@@ -138,6 +138,7 @@ export struct HarmonyDashboardPage {
   @StorageLink(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageProp('mp_open_messages_revision') @Watch('onOpenMessagesRevisionChanged') openMessagesRevision: number = 0;
   private static lastConsumedMessagesRevision: number = 0;
   @Prop userName: string = 'admin';
@@ -189,6 +190,22 @@ export struct HarmonyDashboardPage {
     }
   }
 
+  private onResourceSearchPolicyChanged(): void {
+    if (this.resourceSearchEnable && this.hasLoadedOnce) {
+      this.refreshDashboard();
+    }
+  }
+
+  /** 判断指定仪表盘模块在当前策略下是否可见（隐藏下载器模块时保留持久化配置）。 */
+  private isDashboardModuleVisible(modId: string): boolean {
+    return this.resourceSearchEnable || modId !== 'downloader';
+  }
+
+  /** 返回当前策略下可见的仪表盘模块列表，完整保持原有排序。 */
+  private visibleDashboardModules(): CustomModulePref[] {
+    return this.modules.filter((m: CustomModulePref): boolean => this.isDashboardModuleVisible(m.id));
+  }
+
   private presentMessagesFromSystemIntent(): void {
     this.showModulesSheet = false;
     this.showMedalSheet = false;
@@ -203,21 +220,33 @@ export struct HarmonyDashboardPage {
     this.modulesRaw = JSON.stringify(next);
   }
 
-  private moveModule(idx: number, delta: number): void {
-    const target = idx + delta;
-    if (target < 0 || target >= this.modules.length) { return; }
+  /** 按模块 ID 在可见模块间上下移动，同时保留被策略隐藏模块的持久化位置与开关。 */
+  private moveVisibleModule(modId: string, delta: number): void {
+    const visible = this.visibleDashboardModules();
+    const visibleIdx = visible.findIndex((m: CustomModulePref): boolean => m.id === modId);
+    const targetVisibleIdx = visibleIdx + delta;
+    if (visibleIdx < 0 || targetVisibleIdx < 0 || targetVisibleIdx >= visible.length) {
+      return;
+    }
+    const targetModId = visible[targetVisibleIdx].id;
+    const fromIdx = this.modules.findIndex((m: CustomModulePref): boolean => m.id === modId);
+    const toIdx = this.modules.findIndex((m: CustomModulePref): boolean => m.id === targetModId);
+    if (fromIdx < 0 || toIdx < 0) {
+      return;
+    }
     const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref): CustomModulePref => ({
       id: m.id, title: m.title, enabled: m.enabled
     }));
-    const tmp = copy[idx];
-    copy[idx] = copy[target];
-    copy[target] = tmp;
+    const tmp = copy[fromIdx];
+    copy[fromIdx] = copy[toIdx];
+    copy[toIdx] = tmp;
     this.persistModules(copy);
   }
 
-  private toggleModule(idx: number, enabled: boolean): void {
-    const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref, i: number): CustomModulePref => ({
-      id: m.id, title: m.title, enabled: i === idx ? enabled : m.enabled
+  /** 按模块 ID 切换显隐状态，不影响被策略隐藏模块的持久化配置。 */
+  private toggleModuleById(modId: string, enabled: boolean): void {
+    const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref): CustomModulePref => ({
+      id: m.id, title: m.title, enabled: m.id === modId ? enabled : m.enabled
     }));
     this.persistModules(copy);
   }
@@ -230,7 +259,7 @@ export struct HarmonyDashboardPage {
     const repo = MoviePilotRepository.shared();
     try {
       const res = await Promise.all([
-        repo.fetchDashboardStats(),
+        repo.fetchDashboardStats(this.resourceSearchEnable),
         repo.fetchCommunityMedals(),
         repo.fetchMessages(),
         repo.fetchRecentlyAdded()
@@ -427,7 +456,7 @@ export struct HarmonyDashboardPage {
 
       Scroll() {
         Column({ space: 8 }) {
-          ForEach(this.modules, (mod: CustomModulePref, idx: number) => {
+          ForEach(this.visibleDashboardModules(), (mod: CustomModulePref, idx: number) => {
             CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
               Row({ space: 8 }) {
                 Text(mod.title)
@@ -445,25 +474,25 @@ export struct HarmonyDashboardPage {
                 .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                 .enabled(idx > 0)
                 .opacity(idx > 0 ? 1 : 0.35)
-                .onClick(() => this.moveModule(idx, -1))
+                .onClick(() => this.moveVisibleModule(mod.id, -1))
 
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.arrow_down'))
                     .fontSize(15)
-                    .fontColor([idx < this.modules.length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
+                    .fontColor([idx < this.visibleDashboardModules().length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                 }
                 .width(32).height(32)
                 .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                .enabled(idx < this.modules.length - 1)
-                .opacity(idx < this.modules.length - 1 ? 1 : 0.35)
-                .onClick(() => this.moveModule(idx, 1))
+                .enabled(idx < this.visibleDashboardModules().length - 1)
+                .opacity(idx < this.visibleDashboardModules().length - 1 ? 1 : 0.35)
+                .onClick(() => this.moveVisibleModule(mod.id, 1))
 
                 Toggle({ type: ToggleType.Switch, isOn: mod.enabled })
                   .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => this.toggleModule(idx, v))
+                  .onChange((v: boolean) => this.toggleModuleById(mod.id, v))
               }.width('100%')
             }
-          }, (mod: CustomModulePref, idx: number) => `${idx}_${mod.id}_${mod.enabled}`)
+          }, (mod: CustomModulePref, idx: number) => `${idx}_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}`)
         }
         .padding({ bottom: 24 })
       }
@@ -819,7 +848,7 @@ export struct HarmonyDashboardPage {
           }.width('100%')
         }
       }
-    } else if (modId === 'downloader') {
+    } else if (modId === 'downloader' && this.resourceSearchEnable) {
       Column({ space: 10 }) {
         Text('下载器').fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         CinematicPanel({ panelPadding: 16, cornerRadius: 18 }) {
@@ -959,11 +988,11 @@ export struct HarmonyDashboardPage {
           } else {
             this.userProfileCardBuilder()
 
-            ForEach(this.modules, (mod: CustomModulePref) => {
+            ForEach(this.visibleDashboardModules(), (mod: CustomModulePref) => {
               if (mod.enabled) {
                 this.renderDashboardModule(mod.id)
               }
-            }, (mod: CustomModulePref) => `dm_${mod.id}_${mod.enabled}`)
+            }, (mod: CustomModulePref) => `dm_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}`)
 
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
