@@ -38,6 +38,7 @@ struct NativeTransferHistoryPage: View {
   @State private var isDeleting = false
   @State private var showsQueueSheet = false
   @State private var feedback: NativeHistoryFeedback?
+  @State private var transferWatchTask: Task<Void, Never>?
   @Namespace private var detailZoomNamespace
 
   /// 初始化整理历史页，支持由 `moviepilot://history?search=...` 预填筛选关键词。
@@ -158,8 +159,14 @@ struct NativeTransferHistoryPage: View {
         defaultMediaType: record.type,
         defaultMediaSource: record.mediaSource,
         defaultMediaID: record.mediaID
-      ) { message in
+      ) { message, background in
         feedback = NativeHistoryFeedback(isError: false, message: message)
+        if background {
+          transferWatchTask?.cancel()
+          transferWatchTask = NativeTransferCompletionWatcher.start(session: session) { message in
+            feedback = NativeHistoryFeedback(isError: false, message: message)
+          }
+        }
         Task { await reload(forceRefresh: true) }
       }
     }
@@ -175,6 +182,7 @@ struct NativeTransferHistoryPage: View {
     }
     .task { await loadStorageNames() }
     .task(id: attempt) { await reload(forceRefresh: attempt > 0) }
+    .onDisappear { transferWatchTask?.cancel() }
   }
 
   /// 当前用户具备管理权限时允许重新整理与删除记录。
