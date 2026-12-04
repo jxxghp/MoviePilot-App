@@ -1,0 +1,173 @@
+name: Multiplatform CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_ios_ui_tests:
+        description: '运行 iOS 完整界面回归（耗时较长）'
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      run_ios_ui_tests:
+        description: '运行 iOS 完整界面回归'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ssot-and-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-linux
+          cache-on-failure: true
+      - name: Verify SSOT sync gate
+        run: python3 tools/sync-all.py --check
+      - name: Run Python tooling and fixture tests
+        run: python3 -m unittest discover -s tools/tests
+      - name: Rust format, clippy, and golden fixture tests
+        working-directory: shared/core-rust
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: xcodebuild -version
+      - name: Cache Xcode SwiftPM dependencies
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-packages-${{ runner.os }}-${{ hashFiles('ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            spm-packages-${{ runner.os }}-
+      - name: Cache SwiftPM core build
+        uses: actions/cache@v6
+        with:
+          path: ios/.build
+          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Sources/**/*.swift', 'ios/Tests/**/*.swift') }}
+          restore-keys: |
+            swiftpm-core-${{ runner.os }}-
+      - name: Swift core tests
+        run: zsh tools/ios/test-core.sh
+      - name: Swift formatting check
+        run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
+      - name: Build iOS simulator app & WidgetKit extension
+        run: |
+          # 普通编译不接受测试专用参数；开启回归时才准备测试产物。
+          build_action=build
+          test_options=()
+          if [[ '${{ inputs.run_ios_ui_tests }}' == 'true' ]]; then
+            build_action=build-for-testing
+            test_options=(-enableCodeCoverage NO)
+          fi
+          xcodebuild "$build_action" "${test_options[@]}" \
+            -project ios/MoviePilot.xcodeproj \
+            -scheme MoviePilot \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
+          test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
+      - name: Run API-only simulator smoke tests
+        if: ${{ inputs.run_ios_ui_tests == true }}
+        timeout-minutes: 35
+        run: >-
+          python3 tools/ios/test-api-smoke.py
+          --derived-data DerivedData
+          --output-dir "${{ runner.temp }}/api-smoke-results"
+      - name: Upload API smoke failure evidence
+        if: ${{ failure() && inputs.run_ios_ui_tests == true }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-api-smoke-results
+          path: ${{ runner.temp }}/api-smoke-results
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/shared/core-rust/target
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK, Build Tools, and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973'
+      - name: Cache Rust Android build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-android-arm64
+          cache-on-failure: true
+      - name: Install cargo-ndk (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Add Rust Android target
+        run: rustup target add aarch64-linux-android
+      - name: Run Android unit tests and verify Release APK gate
+        run: bash tools/android/build-android.sh artifacts
+
+  harmony:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/shared/core-rust/target
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup HarmonyOS NEXT Command Line Tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: '26.0.0.821'
+          cache: 'true'
+      - name: Cache Rust HarmonyOS build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-harmony
+          cache-on-failure: true
+      - name: Cache ohpm packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.ohpm
+          key: ohpm-${{ runner.os }}-${{ hashFiles('harmony/**/oh-package.json5') }}
+          restore-keys: |
+            ohpm-${{ runner.os }}-
+      - name: Install Rust OHOS target & build HarmonyOS HAP gate
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+          rustup target add aarch64-unknown-linux-ohos
+          bash tools/harmony/build-harmony.sh artifacts

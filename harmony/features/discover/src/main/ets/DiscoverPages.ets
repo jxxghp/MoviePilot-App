@@ -1,0 +1,2637 @@
+import { promptAction } from '@kit.ArkUI';
+import {
+  MoviePilotRepository,
+  NativeHuksStore,
+  MpMediaItem,
+  mediaServerUnplayedEpisodeCount,
+  mediaServerShowsWatchedBadge,
+  MpMediaRatingBadge,
+  MpMediaSearchSource,
+  MpCastMember,
+  MpMediaServerLibrary,
+  MpMediaServerBrowsePage,
+  MpMediaServerDetail,
+  MpMediaServerEpisode,
+  MpVideoStreamInfo,
+  MpMusicAlbum,
+  MpRecommendSource,
+  MpRemoteImage,
+  PLAYBACK_SYNC_REVISION_KEY
+} from '@moviepilot/core_rust_bridge';
+import {
+  CinematicPanel,
+  CustomModulePref,
+  DEFAULT_DISCOVER_MODULES,
+  NativeAdaptiveBadge,
+  NativeAdaptivePill,
+  NativeBackHeader,
+  NativeTopStatusBarBlur,
+  HarmonyPillTabBar,
+  HarmonySheetHeader,
+  HarmonyAdaptiveLayout,
+  HarmonyAppearanceStore,
+  HarmonyThemeColors,
+  HarmonyEntityLogo,
+  HarmonyEntityLogoPill,
+  HarmonyMultiRatingsRow,
+  HarmonyHeroMotion,
+  HarmonyMediaZoomStore,
+  HarmonySkeletonHost,
+  HarmonySkeletonBlock,
+  HarmonyDiscoverSkeleton,
+  HarmonyPosterGridSkeleton,
+  HarmonyAlbumGridSkeleton,
+  mpPrimaryText,
+  mpSecondaryText
+} from '@moviepilot/design_system';
+import {
+  HarmonyPlaybackRequest,
+  HarmonyQueueItem,
+  buildPlaybackRequestFromStreamInfo
+} from '@moviepilot/media_player';
+import {
+  MusicAlbumArtistSheetHost,
+  LibrarySeriesEpisodeSheetHost
+} from './MusicSheets';
+
+interface ExploreSourceDef {
+  key: string;
+  label: string;
+}
+
+interface CategoryEntryDef {
+  title: string;
+  sourceKey: string;
+  posterUrl: string;
+}
+
+/**
+ * 发现页独立海报横滑模块（使用独立 `@Component` + `@Prop`，确保异步数据加载后 100% 响应式刷新）。
+ */
+@Component
+struct DiscoverMediaShelf {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @Prop title: string = '';
+  @Prop items: MpMediaItem[] = [];
+  @Prop exploreKey: string = '';
+  @Prop showWatchState: boolean = false;
+  onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onOpenExplore: (src: string) => void = () => {};
+
+  /** 海报架按模块传递角标语义，最新入库不复用已入库勾选。 */
+  build() {
+    if (this.items.length > 0) {
+      Column({ space: 12 }) {
+        Row() {
+          Text(this.title)
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          if (this.exploreKey.length > 0) {
+            Row({ space: 2 }) {
+              Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+            }
+            .onClick(() => this.onOpenExplore(this.exploreKey))
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(this.items, (it: MpMediaItem) => {
+              PosterCard({
+                item: it,
+                cardWidth: 116,
+                showWatchState: this.showWatchState,
+                onTap: () => this.onOpenMedia(it)
+              })
+            }, (it: MpMediaItem) => `${this.title}_${it.id}`)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+      .width('100%')
+    }
+  }
+}
+
+const EXPLORE_SOURCES: ExploreSourceDef[] = [
+  { key: 'tmdb_movies', label: 'TMDB 电影' },
+  { key: 'tmdb_tvs', label: 'TMDB 剧集' },
+  { key: 'douban_movies', label: '豆瓣 电影' },
+  { key: 'douban_tvs', label: '豆瓣 剧集' },
+  { key: 'bangumi', label: 'Bangumi' },
+  { key: 'music', label: '音乐' }
+];
+
+const HOT_SEARCH_KEYWORDS: string[] = [
+  '奥德赛', '钢铁侠', '超感神探', '庆余年', '星际穿越', '沙丘', '三体'
+];
+
+const SEARCH_SCOPES: string[] = ['媒体', '媒体库', '人物', '音乐', '合集'];
+const SEARCH_SCOPE_KEYS: string[] = ['media', 'library', 'person', 'music', 'collection'];
+
+function formatCommaInt(n: number): string {
+  const s = String(Math.max(0, Math.round(n)));
+  let out = '';
+  let cnt = 0;
+  for (let i = s.length - 1; i >= 0; i--) {
+    out = s[i] + out;
+    cnt++;
+    if (cnt % 3 === 0 && i > 0) {
+      out = ',' + out;
+    }
+  }
+  return out;
+}
+
+/** 通用 2:3 海报，最新入库的观看角标与普通推荐的库存标记相互独立。 */
+@Component
+struct PosterCard {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @Prop item: MpMediaItem = {
+    id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电影',
+    overview: '', vote: 0, posterUrl: '', backdropUrl: '', logoUrl: '', source: 'themoviedb',
+    inLibrary: false, subtitle: '', percent: 0, serverName: '', playUrl: ''
+  };
+  @Prop cardWidth: number = 116;
+  @Prop fillWidth: boolean = false;
+  @Prop showPlayBadge: boolean = false;
+  @Prop showWatchState: boolean = false;
+  onTap: () => void = () => {};
+  private readonly zoomAnchorId: string = HarmonyMediaZoomStore.nextAnchorId('poster');
+
+  /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
+  private unplayedEpisodeCount(): number | undefined {
+    return mediaServerUnplayedEpisodeCount(this.item);
+  }
+
+  /** 有未看数字时优先显示数字，明确看完后才显示勾选。 */
+  private showsWatchedBadge(): boolean {
+    return mediaServerShowsWatchedBadge(this.item);
+  }
+
+  @Builder
+  private posterContextMenuBuilder() {
+    Menu() {
+      MenuItem({ content: '查看影视详情' })
+        .onClick(() => {
+          HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
+          this.onTap();
+        })
+      if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
+        MenuItem({ content: '快捷添加订阅' })
+          .onClick(async () => {
+            const res = await MoviePilotRepository.shared().quickSubscribeMedia(this.item);
+            try { promptAction.showToast({ message: res.message, duration: 2000 }); } catch { /* ignore */ }
+          })
+      }
+    }
+  }
+
+  /** 保留海报布局，只替换最新入库右上角的状态来源。 */
+  build() {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        if (this.item.posterUrl.length > 0) {
+          if (this.fillWidth) {
+            MpRemoteImage({
+              src: this.item.posterUrl,
+              imgWidth: '100%',
+              imgAspectRatio: 0.67,
+              imgRadius: 14,
+              placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+            })
+          } else {
+            MpRemoteImage({
+              src: this.item.posterUrl,
+              imgWidth: this.cardWidth,
+              imgHeight: Math.round(this.cardWidth * 1.48),
+              imgRadius: 14,
+              placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+            })
+          }
+        } else {
+          if (this.fillWidth) {
+            Column()
+              .width('100%')
+              .aspectRatio(0.67)
+              .borderRadius(14)
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          } else {
+            Column()
+              .width(this.cardWidth)
+              .height(Math.round(this.cardWidth * 1.48))
+              .borderRadius(14)
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          }
+        }
+
+        if (this.showPlayBadge) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([Color.White])
+          }
+          .width(26)
+          .height(26)
+          .borderRadius(13)
+          .backgroundColor('#99000000')
+          .position({ right: 6, bottom: 6 })
+        }
+        if (this.showWatchState && (this.unplayedEpisodeCount() ?? 0) > 0) {
+          Text(String(this.unplayedEpisodeCount()))
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .constraintSize({ minWidth: 22, minHeight: 22 })
+            .padding({ left: 5, right: 5 })
+            .borderRadius(11)
+            .backgroundColor('#E034C759')
+            .border({ width: 1.2, color: Color.White, radius: 11 })
+            .margin(6)
+            .accessibilityText(`还有 ${this.unplayedEpisodeCount()} 集未看`)
+        } else if (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary) {
+          Stack() {
+            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(12).fontColor([Color.White])
+          }
+          .width(22)
+          .height(22)
+          .borderRadius(11)
+          .backgroundColor('#E034C759')
+          .border({ width: 1.2, color: Color.White, radius: 11 })
+          .margin(6)
+          .accessibilityText(this.showWatchState ? '已看完' : '已入库')
+        } else if (!this.showWatchState && this.item.vote > 0) {
+          Text(this.item.vote.toFixed(1))
+            .fontSize(10.5)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+            .borderRadius(9)
+            .backgroundColor('#B810141E')
+            .margin(6)
+        }
+      }
+      .id(this.zoomAnchorId)
+      .shadow({ radius: 10, color: this.isDark ? '#30000000' : '#14000000', offsetY: 4 })
+
+      Text(this.item.title)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(mpPrimaryText(this.isDark))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width(this.fillWidth ? '100%' : this.cardWidth)
+
+      if (this.item.year.length > 0 || this.item.subtitle.length > 0) {
+        Text(this.item.subtitle || this.item.year)
+          .fontSize(11)
+          .fontColor(mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width(this.fillWidth ? '100%' : this.cardWidth)
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .hoverEffect(HoverEffect.Highlight)
+    .onClick(() => {
+      HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
+      this.onTap();
+    })
+    .bindContextMenu(this.posterContextMenuBuilder(), ResponseType.LongPress)
+  }
+}
+
+/**
+ * 鸿蒙「发现」首页（10 大模块 + 顶部固定 Hero 锚点 + 媒体库封面无遮挡 + 自定义开关与顺序）：
+ * - 继续观看 / 热门电影 / 热门剧集 / 本周趋势 (16:9) / 热门音乐 (1:1) / 豆瓣热映 / 豆瓣 Top250 / 最新入库 / 我的媒体库 / 分类浏览；
+ * - 「我的媒体库」封面不叠标题文字、不盖底部黑罩，仅在右上角精巧显示条目数量角标，点击进入独立全屏媒体库页。
+ */
+@Component
+export struct HarmonyDiscoverPage {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
+  @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackSyncRevisionChanged') playbackSyncRevision: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @State private loading: boolean = true;
+  @State private scrollOffsetY: number = 0;
+  @State private heroItems: MpMediaItem[] = [];
+  @State private heroRatings: Record<string, MpMediaRatingBadge[]> = {};
+  @State private trendingItems: MpMediaItem[] = [];
+  @State private continueItems: MpMediaItem[] = [];
+  @State private libraries: MpMediaServerLibrary[] = [];
+  @State private recentItems: MpMediaItem[] = [];
+  @State private popularMovies: MpMediaItem[] = [];
+  @State private popularTvs: MpMediaItem[] = [];
+  @State private doubanShowing: MpMediaItem[] = [];
+  @State private doubanTop250: MpMediaItem[] = [];
+  @State private musicAlbums: MpMusicAlbum[] = [];
+  @State private extraRecommendSources: MpRecommendSource[] = [];
+  @State private pluginRails: Record<string, MpMediaItem[]> = {};
+  @State private modules: CustomModulePref[] = DEFAULT_DISCOVER_MODULES;
+  @State private showModulesSheet: boolean = false;
+  @State private showMusicAlbumSheet: boolean = false;
+  @State private selectedMusicAlbum: MpMusicAlbum | null = null;
+  @State private musicSheetTrigger: number = 0;
+  private hasLoadedRecommendSources: boolean = false;
+  private scroller: Scroller = new Scroller();
+  onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onOpenExplore: (src: string) => void = () => {};
+  onOpenLibrary: (libraryId: string, serverName: string) => void = () => {};
+  onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+
+  aboutToAppear(): void {
+    this.modules = HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES);
+    this.loadData();
+  }
+
+  /** 返回当前窗口宽度下发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库共用）。 */
+  private landscapeCardWidth(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(this.windowWidthVp);
+  }
+
+  /** 返回当前窗口宽度下发现页横向 16:9 封面卡统一高度。 */
+  private landscapeCardHeight(): number {
+    return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
+  }
+
+  private onPlaybackSyncRevisionChanged(): void {
+    if (this.playbackSyncRevision <= 0) {
+      return;
+    }
+    MoviePilotRepository.shared().fetchContinueWatching().then((items: MpMediaItem[]) => {
+      this.continueItems = items;
+    }).catch(() => {});
+  }
+
+  /** 当启动水合或外部同步更新发现页模块配置时，及时刷新本地模块列表。 */
+  private onModulesRawChanged(): void {
+    if (this.modulesRaw.length === 0 || JSON.stringify(this.modules) === this.modulesRaw) {
+      return;
+    }
+    this.modules = this.hasLoadedRecommendSources
+      ? HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, this.extraRecommendSources)
+      : HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES);
+  }
+
+  /** 将当前发现页模块显隐与排序写入 AppStorage 并异步落盘，防止重启恢复默认。 */
+  private flushModulesToDisk(): void {
+    const snapshot = HarmonyAppearanceStore.saveDiscoverModules(this.modules);
+    NativeHuksStore.shared().saveAppearanceJson(snapshot).catch(() => {});
+  }
+
+  private persistModules(next: CustomModulePref[]): void {
+    const serialized = JSON.stringify(next);
+    this.modules = next;
+    if (this.modulesRaw !== serialized) {
+      this.modulesRaw = serialized;
+    }
+    this.flushModulesToDisk();
+    this.loadOptionalModulesIfNeeded();
+  }
+
+  private async loadData(): Promise<void> {
+    this.loading = true;
+    const repo = MoviePilotRepository.shared();
+    try {
+      const res = await Promise.all([
+        repo.fetchRecommend('tmdb_trending'),
+        repo.fetchContinueWatching(),
+        repo.fetchMediaServerLibraries(),
+        repo.fetchRecentlyAdded(),
+        repo.fetchRecommend('tmdb_movies'),
+        repo.fetchRecommend('tmdb_tvs'),
+        repo.fetchMusicFeed('douban', 1),
+        repo.fetchRecommendSources()
+      ]);
+      this.trendingItems = res[0].slice(0, 14);
+      this.heroItems = res[0].slice(0, 6);
+      this.continueItems = res[1];
+      this.libraries = res[2];
+      this.recentItems = res[3].slice(0, 14);
+      this.popularMovies = res[4].slice(0, 14);
+      this.popularTvs = res[5].slice(0, 14);
+      this.musicAlbums = res[6].slice(0, 14);
+      this.extraRecommendSources = res[7];
+      this.hasLoadedRecommendSources = true;
+      this.modules = HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, res[7]);
+    } catch {
+      // keep existing state
+    }
+    this.loading = false;
+    this.enrichHeroRatings();
+    await this.loadOptionalModulesIfNeeded();
+  }
+
+  private enrichHeroRatings(): void {
+    const repo = MoviePilotRepository.shared();
+    const heroes = this.heroItems.slice(0, 6);
+    for (let i = 0; i < heroes.length; i++) {
+      const h = heroes[i];
+      repo.fetchMultiSourceRatings(h).then((badges: MpMediaRatingBadge[]) => {
+        if (badges.length > 0) {
+          const nextMap: Record<string, MpMediaRatingBadge[]> = {};
+          const keys = Object.keys(this.heroRatings);
+          for (let k = 0; k < keys.length; k++) {
+            nextMap[keys[k]] = this.heroRatings[keys[k]];
+          }
+          nextMap[h.id] = badges;
+          this.heroRatings = nextMap;
+        }
+      }).catch(() => {});
+    }
+  }
+
+  private async loadOptionalModulesIfNeeded(): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const showShowing = this.modules.some((m: CustomModulePref) => m.id === 'douban_showing' && m.enabled);
+    const showTop250 = this.modules.some((m: CustomModulePref) => m.id === 'douban_top250' && m.enabled);
+    if (showShowing && this.doubanShowing.length === 0) {
+      try { this.doubanShowing = (await repo.fetchDoubanShowing(1)).slice(0, 14); } catch { /* ignore */ }
+    }
+    if (showTop250 && this.doubanTop250.length === 0) {
+      try { this.doubanTop250 = (await repo.fetchDoubanTop250(1)).slice(0, 14); } catch { /* ignore */ }
+    }
+    const enabledPluginMods = this.modules.filter((m: CustomModulePref) =>
+      m.enabled && m.id.startsWith('plugin_recommend:') && Boolean(m.apiPath && m.apiPath.length > 0)
+    );
+    if (enabledPluginMods.length > 0) {
+      const nextMap: Record<string, MpMediaItem[]> = {};
+      const existingKeys = Object.keys(this.pluginRails);
+      for (let k = 0; k < existingKeys.length; k++) {
+        nextMap[existingKeys[k]] = this.pluginRails[existingKeys[k]];
+      }
+      let changed = false;
+      await Promise.all(enabledPluginMods.map(async (mod: CustomModulePref): Promise<void> => {
+        if (!nextMap[mod.id] || nextMap[mod.id].length === 0) {
+          try {
+            const list = (await repo.fetchRecommendByApiPath(mod.apiPath ?? '', 1)).slice(0, 16);
+            if (list.length > 0) {
+              nextMap[mod.id] = list;
+              changed = true;
+            }
+          } catch {
+            // ignore single plugin rail error
+          }
+        }
+      }));
+      if (changed) {
+        this.pluginRails = nextMap;
+      }
+    }
+  }
+
+  private cloneModulePref(m: CustomModulePref, enabledOverride?: boolean): CustomModulePref {
+    return {
+      id: m.id,
+      title: m.title,
+      enabled: enabledOverride !== undefined ? enabledOverride : m.enabled,
+      apiPath: m.apiPath,
+      subtitle: m.subtitle
+    };
+  }
+
+  private moveModule(idx: number, delta: number): void {
+    const target = idx + delta;
+    if (target < 0 || target >= this.modules.length) { return; }
+    const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref): CustomModulePref => this.cloneModulePref(m));
+    const tmp = copy[idx];
+    copy[idx] = copy[target];
+    copy[target] = tmp;
+    this.persistModules(copy);
+  }
+
+  private toggleModule(idx: number, enabled: boolean): void {
+    if (idx < 0 || idx >= this.modules.length || this.modules[idx].enabled === enabled) {
+      return;
+    }
+    const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref, i: number): CustomModulePref =>
+      this.cloneModulePref(m, i === idx ? enabled : m.enabled)
+    );
+    this.persistModules(copy);
+  }
+
+  private async playContinueItem(entry: MpMediaItem): Promise<void> {
+    try {
+      const repo = MoviePilotRepository.shared();
+      const targetId = entry.serverItemId && entry.serverItemId.length > 0 ? entry.serverItemId : entry.id;
+      const manifestPromise: Promise<MpVideoStreamInfo | null> = repo.fetchVideoStreamInfo(targetId, entry.serverName);
+      const detailPromise: Promise<MpMediaServerDetail | null> = repo.fetchMediaServerDetail(targetId, entry.serverName)
+        .catch((): MpMediaServerDetail | null => null);
+      const manifest = await manifestPromise;
+      const detail = await detailPromise;
+      if (manifest && manifest.contentUrl.length > 0) {
+        let queue: HarmonyQueueItem[] | undefined = undefined;
+        let queueIndex: number | undefined = undefined;
+        if (
+          manifest.mediaType !== 'audio' &&
+          detail &&
+          detail.itemType.toLowerCase() === 'episode' &&
+          detail.seriesId.length > 0
+        ) {
+          const activeSrv = detail.server || manifest.server || entry.serverName;
+          const siblingEps: MpMediaServerEpisode[] = await repo.fetchMediaServerSeasonEpisodes(
+            detail.seriesId,
+            activeSrv,
+            detail.seasonId,
+            detail.seasonNumber >= 0 ? detail.seasonNumber : undefined
+          ).catch((): MpMediaServerEpisode[] => []);
+          const currentId = detail.itemId || manifest.itemId || targetId;
+          const matchedIdx = siblingEps.findIndex(
+            (ep: MpMediaServerEpisode) => ep.itemId === currentId || ep.itemId === targetId
+          );
+          if (siblingEps.length > 1 && matchedIdx >= 0) {
+            const builtQueue: HarmonyQueueItem[] = [];
+            for (let i = 0; i < siblingEps.length; i++) {
+              const ep = siblingEps[i];
+              const epNumPrefix = ep.episodeNumber > 0
+                ? `E${String(ep.episodeNumber).padStart(2, '0')} · `
+                : '';
+              builtQueue.push({
+                itemId: ep.itemId,
+                title: `${epNumPrefix}${ep.title}`,
+                subtitle: detail.seriesName || entry.title || activeSrv,
+                server: ep.server || activeSrv,
+                artworkUrl: ep.thumbUrl || ep.posterUrl || detail.posterUrl || entry.posterUrl || entry.backdropUrl,
+                trackNumber: ep.episodeNumber > 0 ? ep.episodeNumber : (i + 1),
+                durationMs: ep.durationMs,
+                resumePositionMs: ep.resumePositionMs
+              });
+            }
+            queue = builtQueue;
+            queueIndex = matchedIdx;
+          }
+        }
+        this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
+          manifest,
+          entry.title,
+          entry.subtitle || entry.serverName,
+          {
+            overrideArtworkUrl: entry.posterUrl || entry.backdropUrl,
+            queue: queue,
+            queueIndex: queueIndex
+          }
+        ));
+        return;
+      }
+    } catch {
+      // fall through to detail page
+    }
+    this.onOpenMedia(entry);
+  }
+
+  private isShortLandscape(): boolean {
+    return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
+  }
+
+  private heroHeightVp(): number {
+    return HarmonyAdaptiveLayout.discoverHeroHeightVp(this.windowWidthVp, this.windowHeightVp);
+  }
+
+  private categoriesColumnsTemplate(): string {
+    if (this.windowWidthVp >= 1080) {
+      return '1fr 1fr 1fr 1fr 1fr 1fr';
+    }
+    if (this.windowWidthVp >= 680) {
+      return '1fr 1fr 1fr';
+    }
+    return '1fr 1fr';
+  }
+
+  private categoryEntries(): CategoryEntryDef[] {
+    return [
+      {
+        title: 'TMDB 电影',
+        sourceKey: 'tmdb_movies',
+        posterUrl: this.popularMovies.length > 0 ? this.popularMovies[0].posterUrl : ''
+      },
+      {
+        title: 'TMDB 剧集',
+        sourceKey: 'tmdb_tvs',
+        posterUrl: this.popularTvs.length > 0 ? this.popularTvs[0].posterUrl : ''
+      },
+      {
+        title: '豆瓣电影',
+        sourceKey: 'douban_movies',
+        posterUrl: this.doubanShowing.length > 0
+          ? this.doubanShowing[0].posterUrl
+          : (this.popularMovies.length > 1 ? this.popularMovies[1].posterUrl : '')
+      },
+      {
+        title: '豆瓣剧集',
+        sourceKey: 'douban_tvs',
+        posterUrl: this.popularTvs.length > 1 ? this.popularTvs[1].posterUrl : ''
+      },
+      {
+        title: 'Bangumi 番剧',
+        sourceKey: 'bangumi',
+        posterUrl: this.popularTvs.length > 2
+          ? this.popularTvs[2].posterUrl
+          : (this.popularTvs.length > 0 ? this.popularTvs[0].posterUrl : '')
+      },
+      {
+        title: '音乐探索',
+        sourceKey: 'music',
+        posterUrl: this.musicAlbums.length > 0 ? this.musicAlbums[0].coverUrl : ''
+      }
+    ];
+  }
+
+  @Builder
+  modulesSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: '编辑发现模块',
+        cancelText: '完成',
+        actionText: '恢复默认',
+        onCancel: () => {
+          this.flushModulesToDisk();
+          this.showModulesSheet = false;
+        },
+        onAction: () => {
+          this.persistModules(
+            HarmonyAppearanceStore.mergeDiscoverModules('', this.extraRecommendSources, true)
+          );
+        }
+      })
+      Text('开关显隐并调整发现页内置与插件推荐模块的展示顺序')
+        .fontSize(12)
+        .fontColor(mpSecondaryText(this.isDark))
+        .width('100%')
+
+      Scroll() {
+        Column({ space: 8 }) {
+          ForEach(this.modules, (mod: CustomModulePref, idx: number) => {
+            CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text(mod.title)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (mod.id.startsWith('plugin_recommend:')) {
+                    Text(mod.subtitle && mod.subtitle.length > 0 ? `插件推荐 · ${mod.subtitle}` : '插件推荐榜单')
+                      .fontSize(11)
+                      .fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(1)
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.arrow_up'))
+                    .fontSize(15)
+                    .fontColor([idx > 0 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
+                }
+                .width(32).height(32)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .enabled(idx > 0)
+                .opacity(idx > 0 ? 1 : 0.35)
+                .onClick(() => this.moveModule(idx, -1))
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.arrow_down'))
+                    .fontSize(15)
+                    .fontColor([idx < this.modules.length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
+                }
+                .width(32).height(32)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .enabled(idx < this.modules.length - 1)
+                .opacity(idx < this.modules.length - 1 ? 1 : 0.35)
+                .onClick(() => this.moveModule(idx, 1))
+
+                Toggle({ type: ToggleType.Switch, isOn: mod.enabled })
+                  .selectedColor(this.accentHex)
+                  .onChange((v: boolean) => this.toggleModule(idx, v))
+              }
+              .width('100%')
+            }
+          }, (mod: CustomModulePref, idx: number) => `${idx}_${mod.id}_${mod.enabled}`)
+        }
+        .padding({ bottom: 24 })
+      }
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+    }
+    .padding(20)
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  mediaShelf(title: string, items: MpMediaItem[], exploreKey: string) {
+    if (items.length > 0) {
+      Column({ space: 12 }) {
+        Row() {
+          Text(title)
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          if (exploreKey.length > 0) {
+            Row({ space: 2 }) {
+              Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+            }
+            .onClick(() => this.onOpenExplore(exploreKey))
+          }
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(items, (it: MpMediaItem) => {
+              PosterCard({
+                item: it,
+                cardWidth: 116,
+                onTap: () => this.onOpenMedia(it)
+              })
+            }, (it: MpMediaItem) => it.id)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    }
+  }
+
+  @Builder
+  trendingBackdropShelf() {
+    if (this.trendingItems.length > 0) {
+      Column({ space: 12 }) {
+        Row() {
+          Text('本周趋势')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          Row({ space: 2 }) {
+            Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+          }
+          .onClick(() => this.onOpenExplore('tmdb_movies'))
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(this.trendingItems, (it: MpMediaItem) => {
+              Column({ space: 6 }) {
+                Stack({ alignContent: Alignment.TopEnd }) {
+                  MpRemoteImage({
+                    src: it.backdropUrl || it.posterUrl,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
+                    imgRadius: 16,
+                    placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                  })
+                  if (it.vote > 0) {
+                    Text(it.vote.toFixed(1))
+                      .fontSize(10.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(Color.White)
+                      .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                      .borderRadius(9)
+                      .backgroundColor('#B810141E')
+                      .margin(8)
+                  }
+                }
+                .id(`mp_zoom_tr_${it.id}`)
+                Text(it.title)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width(this.landscapeCardWidth())
+                Text(`${it.year ? it.year + ' · ' : ''}${it.type}`)
+                  .fontSize(11.5)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width(this.landscapeCardWidth())
+              }
+              .alignItems(HorizontalAlign.Start)
+              .onClick(() => {
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_tr_${it.id}`, 16);
+                this.onOpenMedia(it);
+              })
+            }, (it: MpMediaItem) => `tr_${it.id}`)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    }
+  }
+
+  @Builder
+  musicShelf() {
+    if (this.musicAlbums.length > 0) {
+      Column({ space: 12 }) {
+        Row() {
+          Text('热门音乐')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          Row({ space: 2 }) {
+            Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+          }
+          .onClick(() => this.onOpenExplore('music'))
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(this.musicAlbums, (al: MpMusicAlbum) => {
+              Column({ space: 6 }) {
+                if (al.coverUrl.length > 0) {
+                  MpRemoteImage({
+                    src: al.coverUrl,
+                    imgWidth: 126,
+                    imgHeight: 126,
+                    imgRadius: 16,
+                    placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                  })
+                } else {
+                  Stack() {
+                    SymbolGlyph($r('sys.symbol.music')).fontSize(32).fontColor([this.accentHex])
+                  }
+                  .width(126).height(126).borderRadius(16).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                }
+                Text(al.title)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width(126)
+                Text(`${al.artist || '音乐专辑'}${al.year ? ' · ' + al.year : ''}`)
+                  .fontSize(11)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width(126)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .onClick(() => {
+                this.selectedMusicAlbum = al;
+                this.musicSheetTrigger += 1;
+                this.showMusicAlbumSheet = true;
+              })
+            }, (al: MpMusicAlbum) => `mu_${al.id}`)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    }
+  }
+
+  @Builder
+  librariesShelf() {
+    if (this.libraries.length > 0) {
+      Column({ space: 12 }) {
+        Row() {
+          Text('我的媒体库')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          Row({ space: 5 }) {
+            HarmonyEntityLogo({
+              kind: 'mediaserver',
+              value: this.libraries[0].serverType || this.libraries[0].serverName,
+              logoSize: 18,
+              cornerRadius: 5
+            })
+            Text(this.libraries[0].serverName || '全部')
+              .fontSize(13)
+              .fontColor(this.accentHex)
+              .fontWeight(FontWeight.Medium)
+            SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+          }
+          .onClick(() => this.onOpenLibrary(this.libraries[0].id, this.libraries[0].serverName))
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        // 封面完全无遮挡：不盖底部渐变、不叠文字标题，左上角精巧标记媒体服务器品牌、右上角显示条目数
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(this.libraries, (lib: MpMediaServerLibrary) => {
+              Stack({ alignContent: Alignment.TopEnd }) {
+                if (lib.imageUrl.length > 0) {
+                  MpRemoteImage({
+                    src: lib.imageUrl,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
+                    imgRadius: 16,
+                    placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                  })
+                } else {
+                  Stack() {
+                    Row({ space: 6 }) {
+                      HarmonyEntityLogo({
+                        kind: 'mediaserver',
+                        value: lib.serverType || lib.serverName,
+                        logoSize: 22,
+                        cornerRadius: 6
+                      })
+                      Text(lib.name)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(mpPrimaryText(this.isDark))
+                    }
+                  }
+                  .width(this.landscapeCardWidth())
+                  .height(this.landscapeCardHeight())
+                  .borderRadius(16)
+                  .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                }
+
+                Stack() {
+                  HarmonyEntityLogo({
+                    kind: 'mediaserver',
+                    value: lib.serverType || lib.serverName,
+                    logoSize: 18,
+                    cornerRadius: 5
+                  })
+                }
+                .width(26)
+                .height(26)
+                .borderRadius(8)
+                .backgroundColor('#92000000')
+                .position({ left: 8, top: 8 })
+
+                if (lib.itemCount !== undefined && lib.itemCount >= 0) {
+                  Text(formatCommaInt(lib.itemCount))
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Color.White)
+                    .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                    .borderRadius(12)
+                    .backgroundColor('#99000000')
+                    .border({ width: 0.6, color: '#38FFFFFF', radius: 12 })
+                    .margin(8)
+                }
+              }
+              .shadow({ radius: 10, color: this.isDark ? '#30000000' : '#14000000', offsetY: 4 })
+              .onClick(() => this.onOpenLibrary(lib.id, lib.serverName))
+            }, (lib: MpMediaServerLibrary) => `${lib.serverName}_${lib.id}`)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    }
+  }
+
+  @Builder
+  categoriesShelf() {
+    Column({ space: 12 }) {
+      Row() {
+        Text('分类浏览')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(mpPrimaryText(this.isDark))
+          .layoutWeight(1)
+        Row({ space: 2 }) {
+          Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+          SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
+        }
+        .accessibilityText('查看全部分类探索')
+        .onClick(() => this.onOpenExplore('tmdb_movies'))
+      }
+      .width('100%')
+
+      Grid() {
+        ForEach(this.categoryEntries(), (cat: CategoryEntryDef) => {
+          GridItem() {
+            Column() {
+              CinematicPanel({ panelPadding: 10, cornerRadius: 16, interactive: true }) {
+                Row({ space: 10 }) {
+                  Stack({ alignContent: Alignment.BottomEnd }) {
+                    if (cat.posterUrl.length > 0) {
+                      MpRemoteImage({
+                        src: cat.posterUrl,
+                        imgWidth: 38,
+                        imgHeight: 38,
+                        imgRadius: 10,
+                        placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                      })
+                      HarmonyEntityLogo({
+                        kind: 'media_source',
+                        value: cat.sourceKey,
+                        logoSize: 16,
+                        cornerRadius: 4
+                      })
+                    } else {
+                      HarmonyEntityLogo({
+                        kind: 'media_source',
+                        value: cat.sourceKey,
+                        logoSize: 34,
+                        cornerRadius: 9
+                      })
+                    }
+                  }
+                  Text(cat.title)
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .onClick(() => this.onOpenExplore(cat.sourceKey))
+          }
+        }, (cat: CategoryEntryDef) => `${cat.sourceKey}_${cat.posterUrl}`)
+      }
+      .columnsTemplate(this.categoriesColumnsTemplate())
+      .columnsGap(12)
+      .rowsGap(12)
+      .width('100%')
+    }
+    .padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  renderModuleById(modId: string) {
+    if (modId === 'continue' && this.continueItems.length > 0) {
+      Column({ space: 12 }) {
+        Text('继续观看')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(mpPrimaryText(this.isDark))
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+
+        Scroll() {
+          Row({ space: 12 }) {
+            ForEach(this.continueItems, (entry: MpMediaItem) => {
+              Column({ space: 6 }) {
+                Stack({ alignContent: Alignment.BottomStart }) {
+                  MpRemoteImage({
+                    src: entry.backdropUrl || entry.posterUrl,
+                    imgWidth: this.landscapeCardWidth(),
+                    imgHeight: this.landscapeCardHeight(),
+                    imgRadius: 16,
+                    placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                  })
+                  Column()
+                    .width(this.landscapeCardWidth())
+                    .height(52)
+                    .borderRadius({ bottomLeft: 16, bottomRight: 16 })
+                    .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#C8000000', 1]] })
+                  Column({ space: 6 }) {
+                    if (entry.percent > 0) {
+                      Text(`看到 ${entry.percent}%`)
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(Color.White)
+                    }
+                    Progress({ value: entry.percent, total: 100, type: ProgressType.Linear })
+                      .color(Color.White)
+                      .backgroundColor('#44FFFFFF')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .padding({ left: 10, right: 10, bottom: 10 })
+                }
+                .id(`mp_zoom_cw_${entry.id}`)
+                .shadow({ radius: 10, color: '#30000000', offsetY: 4 })
+
+                Text(entry.title)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .width(this.landscapeCardWidth())
+                if (entry.subtitle.length > 0) {
+                  Text(entry.subtitle)
+                    .fontSize(11.5)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                    .width(this.landscapeCardWidth())
+                }
+              }
+              .alignItems(HorizontalAlign.Start)
+              .onClick(() => {
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${entry.id}`, 16);
+                this.playContinueItem(entry);
+              })
+            }, (entry: MpMediaItem) => entry.id)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
+    } else if (modId === 'movies') {
+      DiscoverMediaShelf({
+        title: '热门电影',
+        items: this.popularMovies,
+        exploreKey: 'tmdb_movies',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'tvs') {
+      DiscoverMediaShelf({
+        title: '热门剧集',
+        items: this.popularTvs,
+        exploreKey: 'tmdb_tvs',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'trending') {
+      this.trendingBackdropShelf()
+    } else if (modId === 'douban_music') {
+      this.musicShelf()
+    } else if (modId === 'douban_showing') {
+      DiscoverMediaShelf({
+        title: '豆瓣热映',
+        items: this.doubanShowing,
+        exploreKey: 'douban_movies',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'douban_top250') {
+      DiscoverMediaShelf({
+        title: '豆瓣 Top250',
+        items: this.doubanTop250,
+        exploreKey: 'douban_movies',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'latest') {
+      DiscoverMediaShelf({
+        title: '最新入库',
+        items: this.recentItems,
+        showWatchState: true,
+        exploreKey: '',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'libraries') {
+      this.librariesShelf()
+    } else if (modId === 'categories') {
+      this.categoriesShelf()
+    } else if (modId.startsWith('plugin_recommend:')) {
+      DiscoverMediaShelf({
+        title: this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? '推荐榜单',
+        items: this.pluginRails[modId] ?? [],
+        exploreKey: `${modId}|${this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? '推荐榜单'}`,
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    }
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Top }) {
+      Scroll(this.scroller) {
+        Column({ space: this.isShortLandscape() ? 16 : 22 }) {
+          if (this.loading && this.heroItems.length === 0) {
+            HarmonyDiscoverSkeleton()
+          } else {
+            // 1. 顶部响应式 Hero 轮播（矮横屏自动收紧高度以露出首行海报架）
+            if (this.heroItems.length > 0) {
+              Swiper() {
+                ForEach(this.heroItems, (hero: MpMediaItem) => {
+                  Stack({ alignContent: Alignment.Bottom }) {
+                    Stack() {
+                      if (hero.backdropUrl.length > 0) {
+                        MpRemoteImage({
+                          src: hero.backdropUrl,
+                          imgWidth: '100%',
+                          imgHeight: this.heroHeightVp(),
+                          placeholderColor: HarmonyThemeColors.card(this.isDark)
+                        })
+                      } else {
+                        Column()
+                          .width('100%')
+                          .height(this.heroHeightVp())
+                          .backgroundColor(HarmonyThemeColors.card(this.isDark, this.paletteId))
+                      }
+                    }
+                    .width('100%')
+                    .height(this.heroHeightVp())
+                    .scale({
+                      x: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+                      y: HarmonyHeroMotion.scrollUpScale(this.scrollOffsetY, this.heroHeightVp()),
+                      centerX: '50%',
+                      centerY: '38%'
+                    })
+
+                    Column()
+                      .width('100%')
+                      .height(this.heroHeightVp())
+                      .linearGradient({
+                        angle: 180,
+                        colors: this.isDark
+                          ? [
+                            ['#40000000', 0],
+                            ['#10000000', 0.36],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(true, this.paletteId), 'CC'), 0.80],
+                            [HarmonyThemeColors.canvas(true, this.paletteId), 1]
+                          ]
+                          : [
+                            ['#18000000', 0],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '00'), 0.34],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), '99'), 0.58],
+                            [HarmonyAppearanceStore.withAlpha(HarmonyThemeColors.canvas(false, this.paletteId), 'EB'), 0.80],
+                            [HarmonyThemeColors.canvas(false, this.paletteId), 1]
+                          ]
+                      })
+
+                    Column({ space: this.isShortLandscape() ? 4 : 8 }) {
+                      if (hero.logoUrl.length > 0) {
+                        MpRemoteImage({
+                          src: hero.logoUrl,
+                          imgWidth: this.isShortLandscape() ? 164 : 224,
+                          imgHeight: this.isShortLandscape() ? 46 : 74,
+                          fit: ImageFit.Contain,
+                          placeholderColor: Color.Transparent
+                        })
+                          .shadow(this.isDark ? undefined : { radius: 10, color: '#45000000', offsetX: 0, offsetY: 1 })
+                      } else {
+                        Text(hero.title)
+                          .fontSize(this.isShortLandscape() ? 20 : 26)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
+                          .textAlign(TextAlign.Center)
+                          .maxLines(this.isShortLandscape() ? 1 : 2)
+                      }
+                      Text([hero.type, hero.year, hero.subtitle].filter((s: string) => s.length > 0).join(' · '))
+                        .fontSize(this.isShortLandscape() ? 12 : 13)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.isDark ? '#E6FFFFFF' : mpPrimaryText(false))
+                        .opacity(this.isDark ? 1 : 0.82)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (hero.overview.length > 0) {
+                        Text(hero.overview)
+                          .fontSize(12)
+                          .fontColor(this.isDark ? '#CCFFFFFF' : mpSecondaryText(false))
+                          .maxLines(this.isShortLandscape() ? 1 : 2)
+                          .textAlign(TextAlign.Center)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .constraintSize({ maxWidth: 640 })
+                      }
+                      Row({ space: 10 }) {
+                        if ((this.heroRatings[hero.id] ?? MoviePilotRepository.shared().seedRatingsForItem(hero)).length > 0) {
+                          HarmonyMultiRatingsRow({
+                            badges: this.heroRatings[hero.id] ?? MoviePilotRepository.shared().seedRatingsForItem(hero),
+                            forceLightText: this.isDark,
+                            compact: this.isShortLandscape()
+                          })
+                        } else {
+                          Text('查看详情 ›')
+                            .fontSize(13)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
+                        }
+                      }
+                      .margin({ top: this.isShortLandscape() ? 2 : 4 })
+                    }
+                    .padding({
+                      left: 22,
+                      right: 22,
+                      bottom: this.isShortLandscape() ? 16 : 28
+                    })
+                    .alignItems(HorizontalAlign.Center)
+                  }
+                  .id(`mp_zoom_hero_${hero.id}`)
+                  .clip(true)
+                  .onClick(() => {
+                    HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_hero_${hero.id}`, 0);
+                    this.onOpenMedia(hero);
+                  })
+                }, (hero: MpMediaItem) => hero.id)
+              }
+              .height(this.heroHeightVp())
+              .width('100%')
+              .autoPlay(true)
+              .interval(5500)
+              .indicator(Indicator.dot().selectedColor(this.accentHex).color(this.isDark ? '#55FFFFFF' : '#3D000000'))
+            } else {
+              Column({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无推荐内容')
+                  .fontSize(13)
+                  .fontColor(mpSecondaryText(this.isDark))
+              }
+              .width('100%')
+              .height(this.heroHeightVp())
+              .justifyContent(FlexAlign.Center)
+            }
+
+            // 2. 按用户自定义顺序与显隐渲染全部 10 大发现模块
+            ForEach(this.modules, (mod: CustomModulePref) => {
+              if (mod.enabled) {
+                this.renderModuleById(mod.id)
+              }
+            }, (mod: CustomModulePref) => `${mod.id}_${mod.enabled}`)
+
+            // 3. 底部自定义发现模块入口胶囊
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                .fontSize(16)
+                .fontColor([mpPrimaryText(this.isDark)])
+              Text('自定义发现模块')
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpPrimaryText(this.isDark))
+            }
+            .height(42)
+            .padding({ left: 20, right: 20 })
+            .borderRadius(21)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 21 })
+            .onClick(() => { this.showModulesSheet = true; })
+          }
+
+          Blank().width(0).height(0).bindSheet($$this.showModulesSheet, this.modulesSheetBuilder(), {
+            detents: [SheetSize.LARGE],
+            preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+            blurStyle: BlurStyle.COMPONENT_THIN,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+          })
+
+          MusicAlbumArtistSheetHost({
+            visible: $showMusicAlbumSheet,
+            seedAlbum: this.selectedMusicAlbum,
+            openTrigger: this.musicSheetTrigger,
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
+          })
+        }
+        .padding({ bottom: this.isShortLandscape() ? 84 : 128 })
+      }
+      .scrollBar(BarState.Off)
+      .onDidScroll(() => {
+        const off = this.scroller.currentOffset();
+        const rawY = off ? off.yOffset : 0;
+        const clamped = Math.min(480, Math.max(0, rawY));
+        if (
+          Math.abs(clamped - this.scrollOffsetY) >= 2
+          || (clamped === 0 && this.scrollOffsetY !== 0)
+          || (clamped === 480 && this.scrollOffsetY !== 480)
+        ) {
+          this.scrollOffsetY = clamped;
+        }
+      })
+      .width('100%')
+      .height('100%')
+
+      // 顶部渐进式模糊/柔光面纱（随 scrollOffsetY / 150 平滑插值并向下衰减至透明，无任何生硬底栏遮挡海报）
+      NativeTopStatusBarBlur({
+        visibilityProgress: Math.min(1, Math.max(0, this.scrollOffsetY / 150)),
+        veilHeight: 92
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+  }
+}
+
+/**
+ * 鸿蒙独立全屏媒体库浏览页（对齐 iOS + 顶部大胶囊媒体库分页 + 实时搜索/排序/类型筛选 + 3 列海报网格）。
+ */
+@Component
+export struct HarmonyMediaServerLibraryPage {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @Prop initialLibraryId: string = '';
+  @Prop initialServerName: string = '';
+  @State private libraries: MpMediaServerLibrary[] = [];
+  @State private activeIdx: number = 0;
+  @State private keyword: string = '';
+  @State private activeSort: string = 'DateCreated';
+  @State private activeGenre: string = '';
+  @State private items: MpMediaItem[] = [];
+  @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
+  @State private totalCount: number = 0;
+  @State private hasMore: boolean = false;
+  @State private loadingMore: boolean = false;
+  @State private loadMoreFailed: boolean = false;
+  private nextStartIndex: number = 0;
+  private queryGeneration: number = 0;
+  private committedKeyword: string = '';
+  @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackRevisionChanged') playbackSyncRevision: number = 0;
+  onBack: () => void = () => {};
+  onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onOpenPerson: (person: MpCastMember) => void = () => {};
+
+  private readonly sortOptions: string[][] = [
+    ['DateCreated', '最近入库'],
+    ['PremiereDate', '发行日期'],
+    ['CommunityRating', '评分最高'],
+    ['SortName', '名称排序']
+  ];
+
+  private readonly genreOptions: string[] = ['', '动作', '科幻', '剧情', '喜剧', '犯罪', '悬疑', '动画'];
+
+  /** 进入媒体库时重新查询当前服务器用户的数据。 */
+  aboutToAppear(): void {
+    this.initLibraries();
+  }
+
+  /** 页面离开后忽略仍在返回的旧请求，不恢复其他页面或分库的数据。 */
+  aboutToDisappear(): void {
+    this.queryGeneration++;
+  }
+
+  /** 读取可见媒体库并恢复当前选择，不复用其他库的观看数据。 */
+  private async initLibraries(): Promise<void> {
+    const generation = ++this.queryGeneration;
+    this.loading = true;
+    try {
+      const libs = await MoviePilotRepository.shared().fetchMediaServerLibraries();
+      if (generation !== this.queryGeneration) { return; }
+      this.libraries = libs;
+      if (this.initialLibraryId.length > 0) {
+        const found = libs.findIndex((l: MpMediaServerLibrary) => l.id === this.initialLibraryId &&
+          (this.initialServerName.length === 0 || l.serverName === this.initialServerName));
+        this.activeIdx = found >= 0 ? found : 0;
+      }
+      await this.loadActiveLibrary();
+    } catch {
+      if (generation === this.queryGeneration) { this.loading = false; }
+    }
+  }
+
+  /** 重新加载当前条目快照，未看计数随服务端刷新而替换。 */
+  private async loadActiveLibrary(): Promise<void> {
+    const generation = ++this.queryGeneration;
+    this.loadingMore = false;
+    this.loadMoreFailed = false;
+    this.hasMore = false;
+    this.nextStartIndex = 0;
+    this.totalCount = 0;
+    this.items = [];
+    this.committedKeyword = this.keyword.trim();
+    if (this.libraries.length === 0) {
+      this.loading = false;
+      this.refreshing = false;
+      return;
+    }
+    const lib = this.libraries[Math.min(this.activeIdx, this.libraries.length - 1)];
+    this.loading = true;
+    try {
+      const page = await MoviePilotRepository.shared().fetchMediaServerLibraryPage(
+        lib.serverName,
+        lib.id,
+        lib.type,
+        this.committedKeyword,
+        this.activeSort,
+        this.activeGenre,
+        0
+      );
+      if (generation !== this.queryGeneration) { return; }
+      this.applyBrowsePage(page, 0, false);
+    } catch {
+      if (generation === this.queryGeneration) { this.items = []; }
+    } finally {
+      if (generation === this.queryGeneration) {
+        this.loading = false;
+        this.refreshing = false;
+      }
+    }
+  }
+
+  /** 网格触底后串行加载续页，切换分库、筛选或刷新后丢弃旧响应。 */
+  private async loadNextPage(retry: boolean = false): Promise<void> {
+    if (this.loading || this.loadingMore || !this.hasMore || (this.loadMoreFailed && !retry)) { return; }
+    const lib = this.activeLib();
+    if (!lib) { return; }
+    const generation = this.queryGeneration;
+    const start = this.nextStartIndex;
+    this.loadingMore = true;
+    this.loadMoreFailed = false;
+    try {
+      const page = await MoviePilotRepository.shared().fetchMediaServerLibraryPage(
+        lib.serverName, lib.id, lib.type, this.committedKeyword, this.activeSort, this.activeGenre, start
+      );
+      if (generation !== this.queryGeneration) { return; }
+      this.applyBrowsePage(page, start, true);
+    } catch {
+      if (generation === this.queryGeneration) { this.loadMoreFailed = true; }
+    } finally {
+      if (generation === this.queryGeneration) { this.loadingMore = false; }
+    }
+  }
+
+  /** 海报按条目编号去重，但总数和续页偏移仍取服务端原始分页数据。 */
+  private applyBrowsePage(page: MpMediaServerBrowsePage, start: number, append: boolean): void {
+    const merged: MpMediaItem[] = append ? this.items.slice() : [];
+    const seen = new Set<string>(merged.map((item: MpMediaItem) => item.id));
+    for (let i = 0; i < page.items.length; i++) {
+      const item = page.items[i];
+      if (!seen.has(item.id)) { merged.push(item); seen.add(item.id); }
+    }
+    this.items = merged;
+    this.totalCount = page.totalCount;
+    this.nextStartIndex = page.nextStartIndex;
+    this.hasMore = page.hasMore && page.nextStartIndex > start;
+  }
+
+  /** 播放状态写回后重新查询库内海报，使计数随当前用户的观看变化更新。 */
+  private onPlaybackRevisionChanged(): void {
+    if (this.playbackSyncRevision > 0) { this.loadActiveLibrary(); }
+  }
+
+  /** 返回当前媒体库，用于限定查询服务器和库标识。 */
+  private activeLib(): MpMediaServerLibrary | null {
+    if (this.libraries.length === 0) { return null; }
+    return this.libraries[Math.min(this.activeIdx, this.libraries.length - 1)];
+  }
+
+  /** 按当前窗口宽度计算海报网格列数。 */
+  private posterColsCount(): number {
+    return HarmonyAdaptiveLayout.posterGridColumns(this.windowWidthVp);
+  }
+
+  /** 使用统一布局规则生成网格模板。 */
+  private gridColumnsTemplate(): string {
+    return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
+  }
+
+  /** 渲染原生媒体库网格，并由触底事件继续加载完整分页。 */
+  build() {
+    Column({ space: 8 }) {
+      NativeBackHeader({
+        title: this.activeLib()?.name ?? '媒体库',
+        subtitle: this.activeLib()?.serverName ?? this.initialServerName,
+        onBack: () => this.onBack()
+      })
+
+      if (this.libraries.length > 0) {
+        HarmonyPillTabBar({
+          tabs: this.libraries.map((l: MpMediaServerLibrary) => l.name),
+          selectedIndex: this.activeIdx,
+          scrollable: true,
+          onSelect: (idx: number) => {
+            this.activeIdx = idx;
+            this.loadActiveLibrary();
+          }
+        })
+      } else if (this.loading) {
+        HarmonySkeletonHost({ loadingLabel: '正在加载媒体库分类' }) {
+          Row({ space: 10 }) {
+            HarmonySkeletonBlock({ blockWidth: 88, blockHeight: 42, cornerRadius: 21, shimmerSweep: true })
+            HarmonySkeletonBlock({ blockWidth: 88, blockHeight: 42, cornerRadius: 21, tone: 'subtle' })
+            HarmonySkeletonBlock({ blockWidth: 96, blockHeight: 42, cornerRadius: 21, tone: 'subtle' })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 4 })
+        }
+      }
+
+      Refresh({ refreshing: $$this.refreshing }) {
+        Grid() {
+          // 全跨度表头 GridItem：搜索框 + 排序/类型胶囊 + 条目计数随列表自然上滚，解放矮横屏海报可视区
+          GridItem() {
+            Column({ space: 8 }) {
+              CinematicPanel({ panelPadding: 6, cornerRadius: 18 }) {
+                Row({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                    .fontSize(17)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                    .margin({ left: 8 })
+                  TextInput({ placeholder: `搜索「${this.activeLib()?.name ?? '媒体库'}」…`, text: this.keyword })
+                    .layoutWeight(1)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .placeholderColor(mpSecondaryText(this.isDark))
+                    .backgroundColor(Color.Transparent)
+                    .onChange((v: string) => { this.keyword = v; })
+                    .onSubmit(() => this.loadActiveLibrary())
+                }
+                .width('100%')
+              }
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.sortOptions, (opt: string[]) => {
+                    NativeAdaptivePill({
+                      title: opt[1],
+                      selected: this.activeSort === opt[0],
+                      onTap: () => {
+                        this.activeSort = opt[0];
+                        this.loadActiveLibrary();
+                      }
+                    })
+                  }, (opt: string[]) => opt[0])
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.genreOptions, (g: string) => {
+                    NativeAdaptivePill({
+                      title: g.length === 0 ? '全部类型' : g,
+                      selected: this.activeGenre === g,
+                      onTap: () => {
+                        this.activeGenre = g;
+                        this.loadActiveLibrary();
+                      }
+                    })
+                  }, (g: string) => `g_${g}`)
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+              .width('100%')
+
+              Row({ space: 6 }) {
+                HarmonyEntityLogo({
+                  kind: 'mediaserver',
+                  value: this.activeLib()?.serverType || this.activeLib()?.serverName || this.initialServerName || 'emby',
+                  logoSize: 16,
+                  cornerRadius: 4
+                })
+                if (this.loading) {
+                  Column() {
+                    HarmonySkeletonHost({ loadingLabel: '正在统计媒体库条目数' }) {
+                      HarmonySkeletonBlock({ blockWidth: 108, blockHeight: 13, cornerRadius: 4, tone: 'subtle' })
+                    }
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                } else {
+                  Text(`共 ${this.totalCount} 项${this.activeLib()?.serverName ? ' · ' + this.activeLib()!.serverName : ''}`)
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .layoutWeight(1)
+                }
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding({ bottom: 2 })
+          }
+          .columnStart(0)
+          .columnEnd(this.posterColsCount() - 1)
+
+          if (this.loading) {
+            GridItem() {
+              HarmonyPosterGridSkeleton({
+                horizontalPadding: 0,
+                bottomPadding: 12
+              })
+            }
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          } else if (this.items.length === 0) {
+            GridItem() {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.film')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无符合条件的媒体条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+              }
+              .width('100%')
+              .padding({ top: 36, bottom: 36 })
+              .alignItems(HorizontalAlign.Center)
+            }
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          } else {
+            ForEach(this.items, (it: MpMediaItem) => {
+              GridItem() {
+                PosterCard({
+                  item: it,
+                  fillWidth: true,
+                  showPlayBadge: true,
+                  showWatchState: true,
+                  onTap: () => {
+                    const srv = it.serverName || this.activeLib()?.serverName || this.initialServerName;
+                    const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+                    const targetItem: MpMediaItem = {
+                      id: it.id,
+                      mediaId: it.mediaId,
+                      tmdbId: it.tmdbId,
+                      doubanId: it.doubanId,
+                      title: it.title,
+                      enTitle: it.enTitle,
+                      year: it.year,
+                      type: it.type,
+                      overview: it.overview,
+                      vote: it.vote,
+                      posterUrl: it.posterUrl,
+                      backdropUrl: it.backdropUrl,
+                      logoUrl: it.logoUrl,
+                      source: 'mediaserver',
+                      inLibrary: true,
+                      serverItemType: it.serverItemType,
+                      played: it.played,
+                      unplayedCount: it.unplayedCount,
+                      subtitle: it.subtitle,
+                      percent: it.percent,
+                      serverName: srv,
+                      playUrl: it.playUrl,
+                      serverItemId: sid,
+                      imdbId: it.imdbId,
+                      tvdbId: it.tvdbId
+                    };
+                    this.onOpenMedia(targetItem);
+                  }
+                })
+              }
+            }, (it: MpMediaItem) => it.id)
+          }
+          if (this.loadingMore || this.loadMoreFailed) {
+            GridItem() {
+              if (this.loadingMore) {
+                LoadingProgress().width(24).height(24).color(this.accentHex)
+              } else {
+                Text('加载失败，点击重试')
+                  .fontSize(13)
+                  .fontColor(this.accentHex)
+                  .onClick(() => { this.loadNextPage(true); })
+              }
+            }
+            .columnStart(0)
+            .columnEnd(this.posterColsCount() - 1)
+          }
+        }
+        .columnsTemplate(this.gridColumnsTemplate())
+        .columnsGap(10)
+        .rowsGap(14)
+        .padding({ left: 16, right: 16, bottom: 40 })
+        .scrollBar(BarState.Off)
+        .onReachEnd(() => { this.loadNextPage(); })
+      }
+      .onRefreshing(() => { this.loadActiveLibrary(); })
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+/** 鸿蒙「分类探索」二级片库页（统一大胶囊自动滚动页签 + 多维筛选 + 音乐专辑视图）。 */
+@Component
+export struct HarmonyExplorePage {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @Prop @Watch('onInitialSourceChanged') initialSource: string = 'tmdb_movies';
+  @State private activeSource: string = 'tmdb_movies';
+  @State private activeSort: string = 'popularity.desc';
+  @State private activeMusicFeed: string = 'douban';
+  @State private items: MpMediaItem[] = [];
+  @State private albums: MpMusicAlbum[] = [];
+  @State private loading: boolean = true;
+  @State private showMusicAlbumSheet: boolean = false;
+  @State private selectedMusicAlbum: MpMusicAlbum | null = null;
+  @State private musicSheetTrigger: number = 0;
+  onBack: () => void = () => {};
+  onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+
+  aboutToAppear(): void {
+    if (this.initialSource.length > 0) {
+      this.activeSource = this.initialSource;
+    }
+    this.fetchCurrent();
+  }
+
+  onInitialSourceChanged(): void {
+    if (this.initialSource.length > 0 && this.initialSource !== this.activeSource) {
+      this.activeSource = this.initialSource;
+      this.fetchCurrent();
+    }
+  }
+
+  private activeSourceIndex(): number {
+    const idx = EXPLORE_SOURCES.findIndex((s: ExploreSourceDef) => s.key === this.activeSource);
+    return idx >= 0 ? idx : 0;
+  }
+
+  private isPluginRecommendMode(): boolean {
+    return this.activeSource.startsWith('plugin_recommend:');
+  }
+
+  private pluginRecommendApiPath(): string {
+    if (!this.isPluginRecommendMode()) { return ''; }
+    const raw = this.activeSource.substring('plugin_recommend:'.length);
+    const barIdx = raw.indexOf('|');
+    return barIdx >= 0 ? raw.substring(0, barIdx) : raw;
+  }
+
+  private pluginRecommendTitle(): string {
+    if (!this.isPluginRecommendMode()) { return '分类探索'; }
+    const barIdx = this.activeSource.indexOf('|');
+    if (barIdx >= 0) {
+      const t = this.activeSource.substring(barIdx + 1).trim();
+      if (t.length > 0) { return t; }
+    }
+    return '推荐榜单';
+  }
+
+  private async fetchCurrent(): Promise<void> {
+    this.loading = true;
+    const repo = MoviePilotRepository.shared();
+    try {
+      if (this.isPluginRecommendMode()) {
+        this.items = await repo.fetchRecommendByApiPath(this.pluginRecommendApiPath(), 1);
+      } else if (this.activeSource === 'music') {
+        this.albums = await repo.fetchMusicFeed(this.activeMusicFeed, 1);
+      } else {
+        this.items = await repo.fetchExplore(this.activeSource, this.activeSort, 1);
+      }
+    } catch {
+      this.items = [];
+      this.albums = [];
+    }
+    this.loading = false;
+  }
+
+  private gridColumnsTemplate(): string {
+    return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      NativeBackHeader({
+        title: this.isPluginRecommendMode() ? this.pluginRecommendTitle() : '分类探索',
+        onBack: () => this.onBack()
+      })
+
+      if (!this.isPluginRecommendMode()) {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(EXPLORE_SOURCES, (s: ExploreSourceDef) => {
+              HarmonyEntityLogoPill({
+                kind: 'media_source',
+                value: s.key === 'music' ? 'musicbrainz' : s.key,
+                title: s.label,
+                selected: this.activeSource === s.key,
+                logoSize: 16,
+                onTap: () => {
+                  this.activeSource = s.key;
+                  this.fetchCurrent();
+                }
+              })
+            }, (s: ExploreSourceDef) => s.key)
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
+
+      if (this.activeSource === 'music') {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach([['douban', '豆瓣音乐热榜'], ['listenbrainz', 'ListenBrainz 榜单'], ['chart', 'MusicBrainz 热门'], ['fresh', '近期新发']], (f: string[]) => {
+              NativeAdaptivePill({
+                title: f[1],
+                selected: this.activeMusicFeed === f[0],
+                onTap: () => {
+                  this.activeMusicFeed = f[0];
+                  this.fetchCurrent();
+                }
+              })
+            }, (f: string[]) => f[0])
+          }
+          .padding({ left: 16, right: 16 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      } else if (this.activeSource.startsWith('tmdb')) {
+        Row({ space: 8 }) {
+          NativeAdaptivePill({
+            title: '热门',
+            selected: this.activeSort === 'popularity.desc',
+            onTap: () => { this.activeSort = 'popularity.desc'; this.fetchCurrent(); }
+          })
+          NativeAdaptivePill({
+            title: '高分',
+            selected: this.activeSort === 'vote_average.desc',
+            onTap: () => { this.activeSort = 'vote_average.desc'; this.fetchCurrent(); }
+          })
+          NativeAdaptivePill({
+            title: '最新上映',
+            selected: this.activeSort === 'release_date.desc',
+            onTap: () => { this.activeSort = 'release_date.desc'; this.fetchCurrent(); }
+          })
+        }
+        .width('100%')
+        .padding({ left: 16 })
+      }
+
+      if (this.loading) {
+        if (this.activeSource === 'music') {
+          HarmonyAlbumGridSkeleton({
+            fillViewport: true,
+            bottomPadding: 44
+          })
+        } else {
+          HarmonyPosterGridSkeleton({
+            fillViewport: true,
+            bottomPadding: 44
+          })
+        }
+      } else if (this.activeSource === 'music') {
+        if (this.albums.length === 0) {
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.music')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+            Text('当前榜单暂无音乐专辑').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+        } else {
+          Grid() {
+            ForEach(this.albums, (al: MpMusicAlbum) => {
+              GridItem() {
+                Column({ space: 6 }) {
+                  if (al.coverUrl.length > 0) {
+                    MpRemoteImage({
+                      src: al.coverUrl,
+                      imgWidth: '100%',
+                      imgAspectRatio: 1,
+                      imgRadius: 16,
+                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                    })
+                  } else {
+                    Stack() {
+                      SymbolGlyph($r('sys.symbol.music')).fontSize(32).fontColor([this.accentHex])
+                    }
+                    .width('100%').aspectRatio(1).borderRadius(16).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  }
+                  Text(al.title)
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(`${al.artist || '音乐专辑'}${al.year ? ' · ' + al.year : ''}`)
+                    .fontSize(11.5)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                    .width('100%')
+                }
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => {
+                  this.selectedMusicAlbum = al;
+                  this.musicSheetTrigger += 1;
+                  this.showMusicAlbumSheet = true;
+                })
+              }
+            }, (al: MpMusicAlbum) => al.id)
+          }
+          .columnsTemplate(HarmonyAdaptiveLayout.albumGridColumns(this.windowWidthVp))
+          .columnsGap(12)
+          .rowsGap(16)
+          .padding({ left: 16, right: 16, bottom: 44 })
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
+        }
+      } else if (this.items.length === 0) {
+        Column({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.compass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+          Text('暂无探索条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        Grid() {
+          ForEach(this.items, (it: MpMediaItem) => {
+            GridItem() {
+              PosterCard({
+                item: it,
+                fillWidth: true,
+                onTap: () => this.onOpenMedia(it)
+              })
+            }
+          }, (it: MpMediaItem) => it.id)
+        }
+        .columnsTemplate(this.gridColumnsTemplate())
+        .columnsGap(10)
+        .rowsGap(14)
+        .padding({ left: 16, right: 16, bottom: 44 })
+        .scrollBar(BarState.Off)
+        .layoutWeight(1)
+      }
+
+      MusicAlbumArtistSheetHost({
+        visible: $showMusicAlbumSheet,
+        seedAlbum: this.selectedMusicAlbum,
+        openTrigger: this.musicSheetTrigger,
+        onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
+/**
+ * 鸿蒙「全局搜索」页：
+ * - 顶部统一大胶囊切换 5 大搜索域（媒体 / 媒体库 / 人物 / 音乐 / 合集）；
+ * - 热门搜索建议关键词紧贴搜索框正下方顶对齐展示，点击即刻触发检索。
+ */
+@Component
+export struct HarmonyGlobalSearchPage {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @State private query: string = '';
+  @State private scopeIndex: number = 0;
+  @State private results: MpMediaItem[] = [];
+  @State private searching: boolean = false;
+  @State private hasSearched: boolean = false;
+  @State private showMusicAlbumSheet: boolean = false;
+  @State private selectedMusicAlbum: MpMusicAlbum | null = null;
+  @State private musicSheetTrigger: number = 0;
+  @State private showEpisodePickerSheet: boolean = false;
+  @State private selectedSeriesItem: MpMediaItem | null = null;
+  @State private episodeSheetTrigger: number = 0;
+  @State private mediaSources: MpMediaSearchSource[] = [];
+  @State private loadingSources: boolean = false;
+  @State private selectedSourcesByKind: Record<string, string[]> = {};
+  @State private libraryTypeFilter: string = '全部';
+  @State private showSourcePopup: boolean = false;
+  @State private showLibraryTypePopup: boolean = false;
+  onBack: () => void = () => {};
+  onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onOpenPerson: (person: MpCastMember) => void = () => {};
+  onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+
+  aboutToAppear(): void {
+    this.loadSearchSources();
+  }
+
+  private async loadSearchSources(): Promise<void> {
+    this.loadingSources = true;
+    try {
+      this.mediaSources = await MoviePilotRepository.shared().fetchMediaSearchSources();
+    } catch {
+      this.mediaSources = [];
+    }
+    this.loadingSources = false;
+  }
+
+  private currentKindKey(): string {
+    return SEARCH_SCOPE_KEYS[Math.min(this.scopeIndex, SEARCH_SCOPE_KEYS.length - 1)];
+  }
+
+  private sourceSupportsKind(src: MpMediaSearchSource, kind: string): boolean {
+    const lowerId = src.id.toLowerCase();
+    if (kind === 'collection') { return lowerId === 'themoviedb'; }
+    if (kind === 'person') {
+      return lowerId === 'themoviedb' || lowerId === 'douban' || lowerId === 'musicbrainz';
+    }
+    const types = (src.mediaTypes.length > 0 ? src.mediaTypes : ['电影', '电视剧'])
+      .map((t: string) => t.toLowerCase());
+    if (kind === 'music') {
+      return types.includes('音乐') || types.includes('music');
+    }
+    return types.includes('电影') || types.includes('电视剧') || types.includes('movie') || types.includes('tv');
+  }
+
+  private availableSourcesForCurrentKind(): MpMediaSearchSource[] {
+    const kind = this.currentKindKey();
+    return this.mediaSources.filter((s: MpMediaSearchSource) => this.sourceSupportsKind(s, kind));
+  }
+
+  private selectedSourcesForCurrentKind(): string[] {
+    const kind = this.currentKindKey();
+    const raw = this.selectedSourcesByKind[kind] ?? [];
+    const avail = this.availableSourcesForCurrentKind();
+    if (avail.length === 0) { return raw; }
+    const validIds = avail.map((s: MpMediaSearchSource) => s.id);
+    return raw.filter((id: string) => validIds.includes(id));
+  }
+
+  private setSelectedSourcesForKind(kind: string, nextList: string[]): void {
+    const updated: Record<string, string[]> = {};
+    const keys = Object.keys(this.selectedSourcesByKind);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k !== kind) {
+        updated[k] = this.selectedSourcesByKind[k];
+      }
+    }
+    if (nextList.length > 0) {
+      updated[kind] = nextList;
+    }
+    this.selectedSourcesByKind = updated;
+  }
+
+  private toggleSourceForCurrentKind(sourceId: string): void {
+    const kind = this.currentKindKey();
+    const current = this.selectedSourcesForCurrentKind();
+    const next = current.includes(sourceId)
+      ? current.filter((x: string) => x !== sourceId)
+      : [...current, sourceId];
+    this.setSelectedSourcesForKind(kind, next);
+    if (this.query.trim().length > 0) {
+      this.runSearch();
+    }
+  }
+
+  private clearSourcesForCurrentKindAndDismiss(): void {
+    this.setSelectedSourcesForKind(this.currentKindKey(), []);
+    this.showSourcePopup = false;
+    if (this.query.trim().length > 0) {
+      this.runSearch();
+    }
+  }
+
+  @Builder
+  private libraryTypePopupBuilder() {
+    Column({ space: 2 }) {
+      ForEach(['全部', '电影', '电视剧', '音乐'], (opt: string) => {
+        Row({ space: 8 }) {
+          Text(opt)
+            .fontSize(13.5)
+            .fontWeight(this.libraryTypeFilter === opt ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+          if (this.libraryTypeFilter === opt) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(14)
+              .fontColor([this.accentHex])
+          }
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .borderRadius(10)
+        .onClick(() => {
+          this.libraryTypeFilter = opt;
+          this.showLibraryTypePopup = false;
+          if (this.query.trim().length > 0) {
+            this.runSearch();
+          }
+        })
+      }, (opt: string) => `lib_type_${opt}`)
+    }
+    .width(168)
+    .padding(6)
+  }
+
+  @Builder
+  private sourcePopupBuilder() {
+    Column({ space: 2 }) {
+      // 互斥默认项：点击重置系统默认并收起菜单
+      Row({ space: 8 }) {
+        Text('默认（系统设置）')
+          .fontSize(13.5)
+          .fontWeight(this.selectedSourcesForCurrentKind().length === 0 ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(mpPrimaryText(this.isDark))
+          .layoutWeight(1)
+        if (this.selectedSourcesForCurrentKind().length === 0) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(14)
+            .fontColor([this.accentHex])
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(10)
+      .onClick(() => {
+        this.clearSourcesForCurrentKindAndDismiss();
+      })
+
+      if (this.availableSourcesForCurrentKind().length === 0) {
+        Text(this.loadingSources ? '正在加载来源…' : '暂无可用来源')
+          .fontSize(12.5)
+          .fontColor(mpSecondaryText(this.isDark))
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      } else {
+        Divider().color(HarmonyThemeColors.chipFill(this.isDark)).margin({ top: 2, bottom: 2 })
+        Scroll() {
+          Column({ space: 2 }) {
+            ForEach(this.availableSourcesForCurrentKind(), (src: MpMediaSearchSource) => {
+              Row({ space: 8 }) {
+                HarmonyEntityLogo({
+                  kind: 'media_source',
+                  value: src.id,
+                  logoSize: 18,
+                  cornerRadius: 4
+                })
+                Text(src.displayName)
+                  .fontSize(13.5)
+                  .fontWeight(this.selectedSourcesForCurrentKind().includes(src.id) ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .layoutWeight(1)
+                if (this.selectedSourcesForCurrentKind().includes(src.id)) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(14)
+                    .fontColor([this.accentHex])
+                }
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+              .borderRadius(10)
+              .onClick(() => {
+                // 保持弹窗展开以支持连续多选（对齐 #67）
+                this.toggleSourceForCurrentKind(src.id);
+              })
+            }, (src: MpMediaSearchSource) => `src_opt_${src.id}`)
+          }
+        }
+        .constraintSize({ maxHeight: 260 })
+        .scrollBar(BarState.Off)
+
+        if (this.selectedSourcesForCurrentKind().length > 0) {
+          Divider().color(HarmonyThemeColors.chipFill(this.isDark)).margin({ top: 2, bottom: 2 })
+          Row() {
+            Text('清除来源筛选')
+              .fontSize(13)
+              .fontColor('#E84855')
+              .fontWeight(FontWeight.Medium)
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+          .borderRadius(10)
+          .onClick(() => {
+            this.clearSourcesForCurrentKindAndDismiss();
+          })
+        }
+      }
+    }
+    .width(220)
+    .padding(6)
+  }
+
+  private isSeriesMediaItem(it: MpMediaItem): boolean {
+    const t = it.type.trim().toLowerCase();
+    return t === '电视剧' || t === 'series' || t === 'tv' || t === '剧集';
+  }
+
+  private isAudioMediaItem(it: MpMediaItem): boolean {
+    const t = it.type.trim().toLowerCase();
+    return t === '音频' || t === '音乐' || t === 'audio' || t === 'music';
+  }
+
+  private async handleQuickPlayLibraryItem(it: MpMediaItem): Promise<void> {
+    if (this.isSeriesMediaItem(it)) {
+      this.selectedSeriesItem = it;
+      this.episodeSheetTrigger += 1;
+      this.showEpisodePickerSheet = true;
+      return;
+    }
+    const targetId = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+    if (!targetId) {
+      this.onOpenMedia(it);
+      return;
+    }
+    const stream = await MoviePilotRepository.shared().fetchVideoStreamInfo(targetId, it.serverName);
+    if (!stream || stream.contentUrl.length === 0) {
+      this.onOpenMedia(it);
+      return;
+    }
+    if (stream.mediaType === 'audio' || this.isAudioMediaItem(it)) {
+      const audioResults = this.results.filter(
+        (x: MpMediaItem) => x.inLibrary && (this.isAudioMediaItem(x) || this.scopeIndex === 3)
+      );
+      const queue: HarmonyQueueItem[] = [];
+      let qIdx = 0;
+      for (let i = 0; i < audioResults.length; i++) {
+        const a = audioResults[i];
+        const aid = (a.serverItemId && a.serverItemId.length > 0) ? a.serverItemId : a.id;
+        if (aid === targetId) {
+          qIdx = queue.length;
+        }
+        queue.push({
+          itemId: aid,
+          title: a.title,
+          subtitle: a.subtitle || a.serverName,
+          server: a.serverName,
+          artworkUrl: a.posterUrl
+        });
+      }
+      this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
+        stream,
+        it.title,
+        it.subtitle || it.serverName,
+        {
+          queue: queue.length > 1 ? queue : undefined,
+          queueIndex: queue.length > 1 ? qIdx : undefined,
+          overrideArtworkUrl: it.posterUrl
+        }
+      ));
+      return;
+    }
+    this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
+      stream,
+      it.title,
+      it.subtitle || it.serverName,
+      { overrideArtworkUrl: it.posterUrl || it.backdropUrl }
+    ));
+  }
+
+  private handleMusicScopeTap(it: MpMediaItem): void {
+    if (it.inLibrary && it.serverName.length > 0 && this.isAudioMediaItem(it)) {
+      this.handleQuickPlayLibraryItem(it).catch(() => {});
+      return;
+    }
+    const rawId = it.mediaId || it.id;
+    this.selectedMusicAlbum = {
+      id: rawId,
+      title: it.title,
+      artist: it.subtitle,
+      year: it.year,
+      coverUrl: it.posterUrl,
+      rating: it.vote,
+      source: it.source || 'musicbrainz',
+      mediaSource: it.source || 'musicbrainz',
+      mediaId: rawId,
+      albumId: rawId
+    };
+    this.musicSheetTrigger += 1;
+    this.showMusicAlbumSheet = true;
+  }
+
+  private async runSearch(overrideKeyword?: string): Promise<void> {
+    const q = (overrideKeyword ?? this.query).trim();
+    if (!q) { return; }
+    this.query = q;
+    this.searching = true;
+    this.hasSearched = true;
+    try {
+      const kind = this.currentKindKey();
+      const sources = kind === 'library' ? [] : this.selectedSourcesForCurrentKind();
+      const libTypes = (kind === 'library' && this.libraryTypeFilter !== '全部') ? [this.libraryTypeFilter] : [];
+      this.results = await MoviePilotRepository.shared().searchMedia(q, kind, '', sources, libTypes);
+    } catch {
+      this.results = [];
+    }
+    this.searching = false;
+  }
+
+  private gridColumnsTemplate(): string {
+    return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      NativeBackHeader({ title: '全局搜索', onBack: () => this.onBack() })
+
+      HarmonyPillTabBar({
+        tabs: SEARCH_SCOPES,
+        selectedIndex: this.scopeIndex,
+        scrollable: true,
+        onSelect: (idx: number) => {
+          this.scopeIndex = idx;
+          if (this.query.trim().length > 0) {
+            this.runSearch();
+          }
+        }
+      })
+
+      Row({ space: 8 }) {
+        Column() {
+          CinematicPanel({ panelPadding: 6, cornerRadius: 20 }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(18)
+                .fontColor([mpSecondaryText(this.isDark)])
+                .margin({ left: 8 })
+              TextInput({ placeholder: '搜索电影、剧集、媒体库、人物或音乐…', text: this.query })
+                .layoutWeight(1)
+                .fontColor(mpPrimaryText(this.isDark))
+                .placeholderColor(mpSecondaryText(this.isDark))
+                .backgroundColor(Color.Transparent)
+                .onChange((v: string) => {
+                  this.query = v;
+                  if (v.trim().length === 0) {
+                    this.hasSearched = false;
+                    this.results = [];
+                  }
+                })
+                .onSubmit(() => this.runSearch())
+
+              if (this.scopeIndex === 1) {
+                Row({ space: 3 }) {
+                  Text(this.libraryTypeFilter === '全部' ? '类型' : this.libraryTypeFilter)
+                    .fontSize(12)
+                    .fontWeight(this.libraryTypeFilter === '全部' ? FontWeight.Medium : FontWeight.Bold)
+                    .fontColor(this.libraryTypeFilter === '全部' ? mpPrimaryText(this.isDark) : Color.White)
+                  Text('▾')
+                    .fontSize(10)
+                    .fontColor(this.libraryTypeFilter === '全部' ? mpSecondaryText(this.isDark) : Color.White)
+                }
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(this.libraryTypeFilter === '全部' ? HarmonyThemeColors.chipFill(this.isDark) : this.accentHex)
+                .margin({ right: 4 })
+                .onClick(() => { this.showLibraryTypePopup = !this.showLibraryTypePopup; })
+                .bindPopup(this.showLibraryTypePopup, {
+                  builder: () => { this.libraryTypePopupBuilder(); },
+                  placement: Placement.BottomRight,
+                  popupColor: HarmonyThemeColors.overlayFallback(this.isDark),
+                  enableArrow: false,
+                  autoCancel: true,
+                  onStateChange: (e) => {
+                    if (!e.isVisible) {
+                      this.showLibraryTypePopup = false;
+                    }
+                  }
+                })
+              } else {
+                Row({ space: 3 }) {
+                  Text(this.selectedSourcesForCurrentKind().length === 0
+                    ? '来源'
+                    : `来源 ${this.selectedSourcesForCurrentKind().length}`)
+                    .fontSize(12)
+                    .fontWeight(this.selectedSourcesForCurrentKind().length === 0 ? FontWeight.Medium : FontWeight.Bold)
+                    .fontColor(this.selectedSourcesForCurrentKind().length === 0 ? mpPrimaryText(this.isDark) : Color.White)
+                  Text('▾')
+                    .fontSize(10)
+                    .fontColor(this.selectedSourcesForCurrentKind().length === 0 ? mpSecondaryText(this.isDark) : Color.White)
+                }
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(this.selectedSourcesForCurrentKind().length === 0
+                  ? HarmonyThemeColors.chipFill(this.isDark)
+                  : this.accentHex)
+                .margin({ right: 4 })
+                .onClick(() => { this.showSourcePopup = !this.showSourcePopup; })
+                .bindPopup(this.showSourcePopup, {
+                  builder: () => { this.sourcePopupBuilder(); },
+                  placement: Placement.BottomRight,
+                  popupColor: HarmonyThemeColors.overlayFallback(this.isDark),
+                  enableArrow: false,
+                  autoCancel: true,
+                  onStateChange: (e) => {
+                    if (!e.isVisible) {
+                      this.showSourcePopup = false;
+                    }
+                  }
+                })
+              }
+            }
+            .width('100%')
+          }
+        }
+        .layoutWeight(1)
+
+        Button('搜索')
+          .height(44)
+          .borderRadius(22)
+          .backgroundColor(this.accentHex)
+          .fontColor(Color.White)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .onClick(() => this.runSearch())
+      }
+      .padding({ left: 16, right: 16 })
+
+      if (this.searching) {
+        HarmonyPosterGridSkeleton({
+          fillViewport: true,
+          bottomPadding: 40
+        })
+      } else if (this.results.length > 0) {
+        Grid() {
+          ForEach(this.results, (it: MpMediaItem) => {
+            GridItem() {
+              Column({ space: 6 }) {
+                PosterCard({
+                  item: it,
+                  fillWidth: true,
+                  showPlayBadge: this.scopeIndex === 3 || (it.inLibrary && it.serverName.length > 0),
+                  onTap: () => {
+                    if (this.scopeIndex === 2 || it.type === '人物') {
+                      this.onOpenPerson({
+                        id: it.tmdbId || it.id,
+                        name: it.title,
+                        character: it.subtitle,
+                        profileUrl: it.posterUrl
+                      });
+                    } else if (this.scopeIndex === 3) {
+                      this.handleMusicScopeTap(it);
+                    } else {
+                      this.onOpenMedia(it);
+                    }
+                  }
+                })
+
+                if ((this.scopeIndex === 1 || it.inLibrary) && it.serverName.length > 0 && this.scopeIndex !== 2) {
+                  Row({ space: 4 }) {
+                    SymbolGlyph($r('sys.symbol.play_fill'))
+                      .fontSize(12)
+                      .fontColor([Color.White])
+                    Text(this.isSeriesMediaItem(it) ? '选集播放' : '立即播放')
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Color.White)
+                  }
+                  .width('100%')
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(8)
+                  .backgroundColor(this.accentHex)
+                  .onClick(() => {
+                    this.handleQuickPlayLibraryItem(it).catch(() => {});
+                  })
+                }
+              }
+            }
+          }, (it: MpMediaItem) => it.id)
+        }
+        .columnsTemplate(this.gridColumnsTemplate())
+        .columnsGap(10)
+        .rowsGap(14)
+        .padding({ left: 16, right: 16, bottom: 40 })
+        .layoutWeight(1)
+      } else if (!this.hasSearched) {
+        // 热门搜索直接位于搜索框正下方顶对齐
+        Column({ space: 12 }) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.flame')).fontSize(16).fontColor([this.accentHex])
+            Text('热门搜索')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+          }
+          .width('100%')
+
+          Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 10, unit: 1 }, cross: { value: 10, unit: 1 } } }) {
+            ForEach(HOT_SEARCH_KEYWORDS, (kw: string) => {
+              NativeAdaptivePill({
+                title: kw,
+                selected: false,
+                onTap: () => this.runSearch(kw)
+              })
+            }, (kw: string) => kw)
+          }
+          .width('100%')
+
+          Text('切换上方分类胶囊可精准检索媒体库、演职员、音乐与合集')
+            .fontSize(12)
+            .fontColor(mpSecondaryText(this.isDark))
+            .width('100%')
+            .margin({ top: 6 })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4 })
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      } else {
+        Column({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+          Text(`未找到与「${this.query}」相关的内容`)
+            .fontSize(14)
+            .fontColor(mpSecondaryText(this.isDark))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      }
+
+      MusicAlbumArtistSheetHost({
+        visible: $showMusicAlbumSheet,
+        seedAlbum: this.selectedMusicAlbum,
+        openTrigger: this.musicSheetTrigger,
+        onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
+      })
+
+      LibrarySeriesEpisodeSheetHost({
+        visible: $showEpisodePickerSheet,
+        seriesItem: this.selectedSeriesItem,
+        openTrigger: this.episodeSheetTrigger,
+        onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req),
+        onOpenDetail: (item: MpMediaItem) => this.onOpenMedia(item)
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}

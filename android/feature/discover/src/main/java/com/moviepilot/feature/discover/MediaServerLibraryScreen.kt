@@ -1,0 +1,714 @@
+package com.moviepilot.feature.discover
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
+import com.moviepilot.designsystem.AdaptiveDeviceLayout
+import com.moviepilot.designsystem.CinematicGlassSurface
+import com.moviepilot.designsystem.CinematicPanel
+import com.moviepilot.designsystem.ExpressivePillTabRow
+import com.moviepilot.designsystem.ExpressiveTintedScaffold
+import com.moviepilot.designsystem.LocalBottomOverlayInset
+import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.NativeAdaptiveBadge
+import com.moviepilot.designsystem.NativeAdaptivePill
+import com.moviepilot.designsystem.NativeEntityLogo
+import com.moviepilot.designsystem.NativeUnplayedCountBadge
+import com.moviepilot.designsystem.rememberForegroundRevision
+import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.rustbridge.InvalidatedContentKind
+import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
+import com.moviepilot.designsystem.NativeSkeletonBlock
+import com.moviepilot.designsystem.ProvideSkeletonShimmer
+import com.moviepilot.designsystem.SkeletonSurfaceRole
+import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.rememberIsTelevision
+import com.moviepilot.designsystem.remoteFocusHighlight
+import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.QueueTrackSpec
+import com.moviepilot.media.SubtitleTrackItem
+import com.moviepilot.rustbridge.MediaCardItem
+import com.moviepilot.rustbridge.MediaServerBrowsePager
+import com.moviepilot.rustbridge.MediaServerClientDto
+import com.moviepilot.rustbridge.MediaServerFilterOptionsDto
+import com.moviepilot.rustbridge.MediaServerLibraryDto
+import com.moviepilot.rustbridge.MediaServerLibraryQuery
+import com.moviepilot.rustbridge.MoviePilotRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+/** `media-library` 页面在内容失效登记表中的消费方标识。 */
+private const val MEDIA_LIBRARY_CONTENT_CONSUMER = "media-library"
+
+/** 媒体库内容超过该时长未成功读取，回到前台时静默补拉。 */
+private const val MEDIA_LIBRARY_STALE_MS = 5 * 60_000L
+
+/**
+ * 原生媒体服务器浏览页（1:1 对齐 iOS `NativeMediaServerLibraryPage.swift`）：
+ * - 支持多媒体服务器与同服务器多媒体库横向切换
+ * - 支持防抖关键词搜索、排序（入库时间/发行日期/评分/标题）、风格、年份与观看状态（全部/未看/已看）筛选
+ * - 响应式多列海报网格 + 触底分页 + 下拉刷新 + 顶部状态栏渐进模糊
+ * - 点击已入库影片或音乐直连 `/api/v1/mediaserver/stream-info` 启动原生认证播放，剧集/详情条目推入原生详情页
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaServerLibraryScreen(
+    repository: MoviePilotRepository,
+    initialLibrary: MediaServerLibraryDto,
+    onBack: () -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit,
+    onPlayMedia: (MediaPlaybackRequest) -> Unit,
+    onOpenServerDetail: ((itemId: String, server: String, title: String, poster: String?) -> Unit)? = null,
+) {
+    val colors = LocalMoviePilotColors.current
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
+    val isTelevision = rememberIsTelevision()
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
+    val foregroundRevision = rememberForegroundRevision()
+    val isResumed = rememberIsResumed()
+    var isAutoReloading by remember { mutableStateOf(false) }
+    var lastReloadAtMs by remember { mutableLongStateOf(0L) }
+
+    var activeServer by remember(initialLibrary) { mutableStateOf(initialLibrary.server) }
+    var activeServerType by remember(initialLibrary) { mutableStateOf(initialLibrary.serverType) }
+    var activeLibraryId by remember(initialLibrary) { mutableStateOf(initialLibrary.id) }
+    var activeLibraryName by remember(initialLibrary) { mutableStateOf(initialLibrary.name.ifBlank { "媒体库" }) }
+    var activeLibraryType by remember(initialLibrary) { mutableStateOf(initialLibrary.type) }
+
+    var clients by remember { mutableStateOf<List<MediaServerClientDto>>(emptyList()) }
+    var libraries by remember { mutableStateOf<List<MediaServerLibraryDto>>(emptyList()) }
+    var filterOptions by remember { mutableStateOf(MediaServerFilterOptionsDto()) }
+
+    var sortBy by remember { mutableStateOf("date_created") }
+    var selectedGenre by remember { mutableStateOf("") }
+    var selectedYear by remember { mutableStateOf<Int?>(null) }
+    var playedFilter by remember { mutableStateOf("all") }
+    var searchText by remember { mutableStateOf("") }
+    var committedSearch by remember { mutableStateOf("") }
+
+    val query = MediaServerLibraryQuery(
+        server = activeServer,
+        libraryId = activeLibraryId.ifBlank { null },
+        libraryType = activeLibraryType,
+        sortBy = sortBy,
+        genre = selectedGenre,
+        year = selectedYear,
+        playedFilter = playedFilter,
+        keyword = committedSearch,
+    )
+    val pager = remember(repository, query) {
+        MediaServerBrowsePager { startIndex -> query.fetchPage(repository, startIndex) }
+    }
+    val browseState by pager.state.collectAsState()
+    val items = browseState.items
+    val totalCount = browseState.totalCount
+    val isLoading = browseState.isLoading
+    val isLoadingMore = browseState.isLoadingMore
+    var isLoadingLibraries by remember { mutableStateOf(true) }
+    var isRefreshing by remember(pager) { mutableStateOf(false) }
+    var statusTip by remember { mutableStateOf<String?>(null) }
+
+    val isMusicLib = activeLibraryType.equals("音乐", ignoreCase = true) ||
+        activeLibraryType.equals("music", ignoreCase = true)
+    val columns = if (isMusicLib) AdaptiveDeviceLayout.squareGridColumns() else AdaptiveDeviceLayout.posterGridColumns()
+
+    /** 刷新时替换整页条目，重新读取当前服务器用户的观看状态。 */
+    suspend fun reload(showSpinner: Boolean = true) {
+        try {
+            pager.reload(showSpinner)
+            lastReloadAtMs = System.currentTimeMillis()
+        } finally {
+            isRefreshing = false
+        }
+    }
+
+    LaunchedEffect(repository, pager) {
+        kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
+            reload(showSpinner = false)
+        }
+    }
+
+    /** 通知事件或回前台后的一次性媒体库补拉；游标按页面独立推进，不影响其他页面接收同一信号。 */
+    suspend fun reloadIfContentInvalidated() {
+        if (!isResumed || isAutoReloading) return
+        val invalidated = repository
+            .consumeContentInvalidations(MEDIA_LIBRARY_CONTENT_CONSUMER, setOf(InvalidatedContentKind.Library))
+            .isNotEmpty()
+        val stale = System.currentTimeMillis() - lastReloadAtMs > MEDIA_LIBRARY_STALE_MS
+        if (!invalidated && !stale) return
+        isAutoReloading = true
+        try {
+            reload(showSpinner = false)
+        } finally {
+            isAutoReloading = false
+        }
+    }
+
+    LaunchedEffect(repository, isResumed) {
+        if (!isResumed) return@LaunchedEffect
+        repository.contentInvalidationEvents.collect { reloadIfContentInvalidated() }
+    }
+
+    LaunchedEffect(foregroundRevision) {
+        if (foregroundRevision > 0) reloadIfContentInvalidated()
+    }
+
+    LaunchedEffect(repository) {
+        coroutineScope {
+            isLoadingLibraries = true
+            clients = repository.fetchMediaServerClients()
+            if (clients.isNotEmpty() && clients.none { it.name == activeServer }) {
+                val matched = clients.firstOrNull { it.name.equals(activeServer, ignoreCase = true) }
+                    ?: clients.firstOrNull { it.type.equals(activeServer, ignoreCase = true) }
+                    ?: clients.first()
+                activeServer = matched.name
+                activeServerType = matched.type
+            } else {
+                clients.firstOrNull { it.name == activeServer }?.let { activeServerType = it.type }
+            }
+            libraries = repository.fetchMediaServerLibraries(activeServer.ifBlank { null })
+            isLoadingLibraries = false
+            if (activeLibraryId.isBlank() && libraries.isNotEmpty()) {
+                activeLibraryId = libraries.first().id
+                activeLibraryName = libraries.first().name
+                activeLibraryType = libraries.first().type
+            }
+        }
+    }
+
+    // 搜索防抖
+    LaunchedEffect(searchText) {
+        val trimmed = searchText.trim()
+        if (trimmed == committedSearch) return@LaunchedEffect
+        delay(350)
+        committedSearch = trimmed
+    }
+
+    LaunchedEffect(pager, isLoadingLibraries) {
+        if (!isLoadingLibraries) {
+            gridState.scrollToItem(0)
+            filterOptions = repository.fetchMediaServerFilters(query.server, query.libraryId)
+            reload()
+        }
+    }
+
+    // 在页面作用域观察触底，避免网格单元的重组、回收或加载标记变化取消网络请求。
+    LaunchedEffect(pager, gridState) {
+        combine(pager.state, snapshotFlow {
+            val layout = gridState.layoutInfo
+            (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
+        }) { state, (lastVisible, totalVisible) ->
+            state.nextStartIndex.takeIf {
+                !state.isLoading && !state.isLoadingMore && state.hasMore &&
+                    state.items.isNotEmpty() && totalVisible >= state.items.size &&
+                    lastVisible >= totalVisible - 6
+            }
+        }.distinctUntilChanged().collect { nextIndex ->
+            if (nextIndex != null) pager.loadMore()
+        }
+    }
+
+    val refreshLibrary: () -> Unit = {
+        if (!isRefreshing && !isLoading && !isLoadingLibraries) {
+            isRefreshing = true
+            scope.launch { reload(showSpinner = false) }
+        }
+    }
+
+    val activeLibIdx = libraries.indexOfFirst { it.id == activeLibraryId }.coerceAtLeast(0)
+
+    ExpressiveTintedScaffold(
+        title = activeLibraryName,
+        subtitle = activeServer.takeIf { it.isNotBlank() },
+        onBack = onBack,
+        actions = if (isTelevision) {
+            {
+                Button(
+                    onClick = refreshLibrary,
+                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isRefreshing || isLoading || isLoadingLibraries) "刷新中…" else "刷新")
+                }
+            }
+        } else null,
+        headerExtra = if (libraries.isNotEmpty()) {
+            {
+                ExpressivePillTabRow(
+                    tabs = libraries.map { it.name },
+                    selectedIndex = activeLibIdx,
+                    onSelect = { idx ->
+                        val lib = libraries.getOrNull(idx) ?: return@ExpressivePillTabRow
+                        if (lib.id != activeLibraryId) {
+                            activeLibraryId = lib.id
+                            activeLibraryName = lib.name
+                            activeLibraryType = lib.type
+                            selectedGenre = ""
+                            selectedYear = null
+                        }
+                    },
+                    scrollable = true,
+                    onTintedHeader = true,
+                )
+            }
+        } else if (isLoadingLibraries) {
+            {
+                NativeInlineChipRowSkeleton(
+                    widths = listOf(84.dp, 92.dp, 76.dp, 88.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    role = SkeletonSurfaceRole.Tile,
+                )
+            }
+        } else {
+            null
+        },
+    ) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = refreshLibrary,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            ProvideSkeletonShimmer {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = margin,
+                    end = margin,
+                    top = if (compactHeight) 10.dp else 16.dp,
+                    bottom = 24.dp + bottomOverlayInset,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 11.dp else 15.dp),
+            ) {
+                // 1. 多服务器切换栏（展示真实 Emby / Jellyfin / Plex / 飞牛 / 绿联 / 极空间 品牌 Logo）
+                if (clients.size > 1) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(clients) { cli ->
+                                NativeAdaptivePill(
+                                    title = cli.name,
+                                    leadingContent = {
+                                        NativeEntityLogo(
+                                            kind = "mediaserver",
+                                            value = cli.type.ifBlank { cli.name },
+                                            size = 18.dp,
+                                            cornerRadius = 5.dp,
+                                        )
+                                    },
+                                    selected = cli.name == activeServer,
+                                    onClick = {
+                                        if (cli.name != activeServer) {
+                                            activeServer = cli.name
+                                            activeServerType = cli.type
+                                            activeLibraryId = ""
+                                            selectedGenre = ""
+                                            selectedYear = null
+                                            scope.launch {
+                                                isLoadingLibraries = true
+                                                libraries = repository.fetchMediaServerLibraries(cli.name)
+                                                isLoadingLibraries = false
+                                                libraries.firstOrNull()?.let { first ->
+                                                    activeLibraryId = first.id
+                                                    activeLibraryName = first.name
+                                                    activeLibraryType = first.type
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. 库内搜索框
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    CinematicGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        useLiveBackdropBlur = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = if (compactHeight) 7.dp else 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchText.isEmpty()) {
+                                    Text("搜索「$activeLibraryName」…", color = colors.textMuted, fontSize = 14.sp)
+                                }
+                                BasicTextField(
+                                    value = searchText,
+                                    onValueChange = { searchText = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
+                                    cursorBrush = SolidColor(colors.accent),
+                                    modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                )
+                            }
+                            if (searchText.isNotEmpty()) {
+                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp).remoteFocusHighlight(CircleShape)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. 排序 / 观看状态 / 风格 / 年份筛选胶囊
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val sorts = listOf(
+                                "date_created" to "最近入库",
+                                "premiere_date" to "发行日期",
+                                "rating" to "评分最高",
+                                "name" to "名称排序",
+                            )
+                            items(sorts) { (key, label) ->
+                                NativeAdaptivePill(
+                                    title = label,
+                                    selected = sortBy == key,
+                                    onClick = { sortBy = key },
+                                )
+                            }
+                            items(listOf("all" to "全部状态", "unplayed" to "未观看", "played" to "已观看")) { (key, label) ->
+                                NativeAdaptivePill(
+                                    title = label,
+                                    selected = playedFilter == key,
+                                    onClick = { playedFilter = key },
+                                )
+                            }
+                        }
+                        if (filterOptions.genres.isNotEmpty() || filterOptions.years.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    NativeAdaptivePill(
+                                        title = "全部类型",
+                                        selected = selectedGenre.isEmpty(),
+                                        onClick = { selectedGenre = "" },
+                                    )
+                                }
+                                items(filterOptions.genres.take(12)) { g ->
+                                    NativeAdaptivePill(
+                                        title = g,
+                                        selected = selectedGenre == g,
+                                        onClick = { selectedGenre = if (selectedGenre == g) "" else g },
+                                    )
+                                }
+                                items(filterOptions.years.take(8)) { y ->
+                                    NativeAdaptivePill(
+                                        title = y.toString(),
+                                        selected = selectedYear == y,
+                                        onClick = { selectedYear = if (selectedYear == y) null else y },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. 统计汇总与状态反馈（带服务器品牌图标）
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (activeServer.isNotBlank()) {
+                                NativeEntityLogo(
+                                    kind = "mediaserver",
+                                    value = activeServerType.ifBlank { activeServer },
+                                    size = 18.dp,
+                                    cornerRadius = 5.dp,
+                                )
+                            }
+                            if (isLoading && totalCount == 0) {
+                                NativeSkeletonBlock(
+                                    cornerRadius = 5.dp,
+                                    role = SkeletonSurfaceRole.Bar,
+                                    modifier = Modifier.size(width = 108.dp, height = 13.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = if (totalCount > 0) "共 $totalCount 项 · $activeServer" else activeServer,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        statusTip?.let { tip ->
+                            NativeAdaptiveBadge(tip, tint = colors.warning)
+                        }
+                    }
+                }
+
+                // 5. 内容网格
+                if (isLoading && items.isEmpty()) {
+                    nativePosterGridSkeletonItems(
+                        columns = columns,
+                        aspectRatio = if (isMusicLib) 1f else 2f / 3f,
+                        inPanel = isMusicLib,
+                    )
+                } else if (items.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        CinematicPanel(padding = 24.dp) {
+                            Text("当前筛选条件下暂无媒体内容", color = colors.textSecondary, fontSize = 14.sp)
+                        }
+                    }
+                } else {
+                    itemsIndexed(items, key = { idx, it -> "${it.itemId}_$idx" }) { _, entry ->
+                        val ratio = if (isMusicLib) 1f else (2f / 3f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val resolvedSrv = entry.server.ifBlank { activeServer }
+                                    val isDirectAudioTrack = entry.type.equals("Audio", ignoreCase = true)
+                                    val isMusicAlbumEntry = entry.type.equals("MusicAlbum", ignoreCase = true) ||
+                                        (isMusicLib && !isDirectAudioTrack)
+                                    if (!isDirectAudioTrack && onOpenServerDetail != null && entry.itemId.isNotBlank()) {
+                                        onOpenServerDetail(entry.itemId, resolvedSrv, entry.title, entry.imageUrl)
+                                    } else {
+                                        scope.launch {
+                                            statusTip = null
+                                            val manifest = repository.fetchVideoStreamInfo(entry.itemId, resolvedSrv)
+                                            if (manifest != null) {
+                                                val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
+                                                val siblingAudio = if (isDirectAudioTrack || isMusicLib) {
+                                                    items.filter { it.type.equals("Audio", ignoreCase = true) || (!isMusicAlbumEntry && isMusicLib) }
+                                                } else {
+                                                    emptyList()
+                                                }
+                                                val audioQueue = siblingAudio.mapIndexed { qIdx, a ->
+                                                    val aSrv = a.server.ifBlank { resolvedSrv }
+                                                    MediaPlaybackRequest(
+                                                        url = "",
+                                                        title = a.title,
+                                                        subtitle = listOfNotNull(aSrv.ifBlank { null }, a.year.ifBlank { null }).joinToString(" · "),
+                                                        artworkUrl = a.imageUrl,
+                                                        isAudio = true,
+                                                        itemId = a.itemId,
+                                                        server = aSrv,
+                                                        queueIndex = qIdx,
+                                                        lazySpec = QueueTrackSpec.MediaServerItem(a.itemId, aSrv),
+                                                    )
+                                                }
+                                                val curQIdx = siblingAudio.indexOfFirst { it.itemId == entry.itemId }.coerceAtLeast(0)
+                                                onPlayMedia(
+                                                    MediaPlaybackRequest(
+                                                        url = manifest.contentUrl,
+                                                        title = manifest.title.ifBlank { entry.title },
+                                                        subtitle = listOfNotNull(
+                                                            resolvedSrv.ifBlank { null },
+                                                            entry.year.ifBlank { null },
+                                                        ).joinToString(" · "),
+                                                        artworkUrl = entry.imageUrl,
+                                                        isAudio = manifest.mediaType == "audio" || isMusicLib,
+                                                        lyricsLrc = lrc,
+                                                        headers = manifest.headers,
+                                                        sameOriginHeaders = manifest.sameOriginHeaders,
+                                                        streamHeaders = manifest.streamHeaders,
+                                                        proxyFallbackUrl = manifest.proxyFallbackUrl,
+                                                        activeRouteKind = manifest.activeRouteKind,
+                                                        fallbackRoutes = manifest.fallbackRoutes,
+                                                        originUrl = manifest.originUrl,
+                                                        itemId = manifest.itemId,
+                                                        server = manifest.server.ifBlank { resolvedSrv },
+                                                        serverType = manifest.serverType,
+                                                        mediaSourceId = manifest.mediaSourceId.orEmpty(),
+                                                        playSessionId = manifest.playSessionId,
+                                                        progressSyncMode = manifest.progressSyncMode,
+                                                        resumePositionMs = manifest.resumePositionMs,
+                                                        chapters = manifest.chapters,
+                                                        subtitles = manifest.subtitles.map {
+                                                            SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
+                                                        },
+                                                        queue = audioQueue,
+                                                        queueIndex = curQIdx,
+                                                        danmakuEnabled = manifest.danmakuEnabled,
+                                                        seriesName = manifest.seriesName,
+                                                        seasonNumber = manifest.seasonNumber,
+                                                        episodeNumber = manifest.episodeNumber,
+                                                        year = manifest.year,
+                                                        tmdbId = manifest.tmdbId,
+                                                        fileName = manifest.fileName,
+                                                        fileSize = manifest.fileSize,
+                                                    ),
+                                                )
+                                            } else if (onOpenServerDetail != null && entry.itemId.isNotBlank()) {
+                                                onOpenServerDetail(entry.itemId, resolvedSrv, entry.title, entry.imageUrl)
+                                            } else {
+                                                onOpenMedia(
+                                                    MediaCardItem(
+                                                        tmdbId = entry.tmdbId,
+                                                        mediaId = entry.mediaId ?: entry.itemId,
+                                                        serverItemId = entry.itemId,
+                                                        serverName = resolvedSrv,
+                                                        serverType = entry.serverType.ifBlank { activeServerType },
+                                                        title = entry.title,
+                                                        year = entry.year,
+                                                        type = if (MoviePilotRepository.isTvType(entry.type)) "电视剧" else "电影",
+                                                        posterPath = entry.imageUrl,
+                                                        inLibrary = true,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(ratio)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.22f), Color(0xFF28203A))))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp)),
+                            ) {
+                                if (!entry.imageUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = entry.imageUrl,
+                                        contentDescription = entry.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                if ((entry.unplayedEpisodeCount ?: 0) > 0) {
+                                    NativeUnplayedCountBadge(
+                                        unplayedCount = entry.unplayedEpisodeCount ?: 0,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                                    )
+                                } else if (entry.showsWatchedBadge) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2CC856)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "已观看", tint = Color.White, modifier = Modifier.size(12.dp))
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.56f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = entry.title,
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val sub = entry.subtitle.ifBlank { entry.year }
+                            if (sub.isNotBlank()) {
+                                Text(sub, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        nativePosterGridSkeletonItems(
+                            columns = columns,
+                            count = columns,
+                            aspectRatio = if (isMusicLib) 1f else 2f / 3f,
+                            inPanel = isMusicLib,
+                        )
+                    }
+                }
+            }
+            }
+        }
+    }
+}

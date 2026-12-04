@@ -1,0 +1,88 @@
+import Foundation
+import MoviePilotCore
+import Testing
+
+/// 验证 `/api/v1/system/global/user` 全局用户策略解析与默认行为。
+@Suite("GlobalUserPolicyTests")
+struct GlobalUserPolicyTests {
+  /// 缺省或无效策略沿用助手关闭状态。
+  @Test("缺失、空值或无法解析的智能助手开关均默认关闭")
+  func agentFieldsDefaultToFalseWhenMissingOrNullOrUnparseable() {
+    #expect(GlobalUserPolicy.default.isAgentEnabled == false)
+    #expect(GlobalUserPolicy.default.isAgentEntryHidden == false)
+    #expect(GlobalUserPolicy.default.defaultPetID == "")
+    #expect(GlobalUserPolicy.default.canShowFloatingAssistant == false)
+    #expect(GlobalUserPolicy.parse(from: [:]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": NSNull()]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": ""]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": "   "]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": "unknown"]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": 2]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: Data("not-json".utf8)) == .default)
+  }
+
+  /// 兼容现有服务下发的布尔、数字和字符串策略值。
+  @Test("布尔、数字与字符串形式的智能助手策略字段正确解析")
+  func agentFieldsParseBooleansNumbersAndStrings() {
+    #expect(GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": true]).isAgentEnabled == true)
+    #expect(GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": false]).isAgentEnabled == false)
+    #expect(GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": 1]).isAgentEnabled == true)
+    #expect(GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": 0]).isAgentEnabled == false)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": NSNumber(value: 1)]).isAgentEnabled == true)
+    #expect(
+      GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": NSNumber(value: 0)]).isAgentEnabled == false)
+    for truthy in ["true", "TRUE", " True ", "1", "yes", "YES", "on", "ON"] {
+      #expect(
+        GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": truthy]).isAgentEnabled == true)
+    }
+    for falsy in ["false", "FALSE", " False ", "0", "no", "NO", "off", "OFF", " off "] {
+      #expect(
+        GlobalUserPolicy.parse(from: ["AI_AGENT_HIDE_ENTRY": falsy]).isAgentEntryHidden == false)
+    }
+  }
+
+  /// 封装响应与扁平响应保持同样的助手策略。
+  @Test("兼容 data 封装与扁平字典，正确计算悬浮助手可见状态")
+  func supportsEnvelopeAndFlatDictionary() throws {
+    let envelope: [String: Any] = [
+      "success": true,
+      "data": [
+        "AI_AGENT_ENABLE": true,
+        "AI_AGENT_HIDE_ENTRY": false,
+        "AI_AGENT_PET": "  AgentPets:cat  ",
+      ],
+    ]
+    let parsedEnvelope = GlobalUserPolicy.parse(from: envelope)
+    #expect(parsedEnvelope.isAgentEnabled == true)
+    #expect(parsedEnvelope.isAgentEntryHidden == false)
+    #expect(parsedEnvelope.defaultPetID == "AgentPets:cat")
+    #expect(parsedEnvelope.canShowFloatingAssistant == true)
+
+    let flat: [String: Any] = [
+      "AI_AGENT_ENABLE": "true",
+      "AI_AGENT_HIDE_ENTRY": 1,
+      "AI_AGENT_PET": "AgentPets:dog",
+    ]
+    let parsedFlat = GlobalUserPolicy.parse(from: flat)
+    #expect(parsedFlat.isAgentEnabled == true)
+    #expect(parsedFlat.isAgentEntryHidden == true)
+    #expect(parsedFlat.defaultPetID == "AgentPets:dog")
+    #expect(parsedFlat.canShowFloatingAssistant == false)
+
+    let rawData = try JSONSerialization.data(withJSONObject: envelope)
+    #expect(GlobalUserPolicy.parse(from: rawData) == parsedEnvelope)
+
+    let defaultParsed = GlobalUserPolicy.parse(from: ["data": [:]])
+    #expect(defaultParsed.isAgentEnabled == false)
+    #expect(defaultParsed.isAgentEntryHidden == false)
+    #expect(defaultParsed.defaultPetID == "")
+    #expect(defaultParsed.canShowFloatingAssistant == false)
+  }
+}

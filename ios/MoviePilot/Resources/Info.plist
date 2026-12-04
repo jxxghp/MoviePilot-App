@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleDisplayName</key><string>MoviePilot</string>
+  <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>zh-Hant</string><string>en</string></array>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+  <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>MoviePilotNativePasskeysEnabled</key><true/>
+  <key>MoviePilotAPNsEnvironment</key><string>$(MOVIEPILOT_APNS_ENVIRONMENT)</string>
+  <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>org.moviepilot.app.notification</string>
+    <key>CFBundleURLSchemes</key><array><string>moviepilot-app</string></array>
+  </dict><dict>
+    <key>CFBundleURLName</key><string>org.moviepilot.app.deeplink</string>
+    <key>CFBundleURLSchemes</key><array><string>moviepilot</string></array>
+  </dict></array>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+  <key>CFBundleDocumentTypes</key><array>
+    <dict>
+      <key>CFBundleTypeName</key><string>MoviePilot Video</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array>
+        <string>public.movie</string>
+        <string>public.video</string>
+        <string>public.audiovisual-content</string>
+        <string>public.mpeg-4</string>
+        <string>com.apple.quicktime-movie</string>
+        <string>public.avi</string>
+        <string>public.mpeg</string>
+        <string>public.mpeg-2-video</string>
+        <string>public.mpeg-2-transport-stream</string>
+        <string>org.matroska.mkv</string>
+        <string>org.webmproject.webm</string>
+        <string>com.adobe.flash-video</string>
+        <string>com.microsoft.windows-media-wmv</string>
+        <string>com.real.realmedia-vbr</string>
+        <string>com.moviepilot.media.m2ts</string>
+        <string>com.moviepilot.media.strm</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>MoviePilot Audio</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array>
+        <string>public.audio</string>
+        <string>public.mp3</string>
+        <string>public.mpeg-4-audio</string>
+        <string>public.aac-audio</string>
+        <string>com.microsoft.waveform-audio</string>
+        <string>public.aiff-audio</string>
+        <string>public.flac</string>
+        <string>org.xiph.flac</string>
+        <string>org.xiph.ogg</string>
+        <string>org.xiph.opus</string>
+        <string>org.matroska.mka</string>
+        <string>com.monkeysaudio.ape</string>
+        <string>com.microsoft.windows-media-wma</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key><array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.matroska.mkv</string>
+      <key>UTTypeDescription</key><string>Matroska Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>mkv</string><string>mk3d</string></array>
+        <key>public.mime-type</key><array><string>video/x-matroska</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.matroska.mka</string>
+      <key>UTTypeDescription</key><string>Matroska Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>mka</string></array>
+        <key>public.mime-type</key><array><string>audio/x-matroska</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.webmproject.webm</string>
+      <key>UTTypeDescription</key><string>WebM Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>webm</string></array>
+        <key>public.mime-type</key><array><string>video/webm</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.adobe.flash-video</string>
+      <key>UTTypeDescription</key><string>Flash Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>flv</string><string>f4v</string></array>
+        <key>public.mime-type</key><array><string>video/x-flv</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.microsoft.windows-media-wmv</string>
+      <key>UTTypeDescription</key><string>Windows Media Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>wmv</string><string>asf</string></array>
+        <key>public.mime-type</key><array><string>video/x-ms-wmv</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.real.realmedia-vbr</string>
+      <key>UTTypeDescription</key><string>RealMedia Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>rmvb</string><string>rm</string></array>
+        <key>public.mime-type</key><array><string>application/vnd.rn-realmedia-vbr</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.moviepilot.media.m2ts</string>
+      <key>UTTypeDescription</key><string>Transport Stream Video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>m2ts</string><string>mts</string><string>vob</string><string>ogv</string></array>
+        <key>public.mime-type</key><array><string>video/mp2t</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.flac</string>
+      <key>UTTypeDescription</key><string>FLAC Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>flac</string></array>
+        <key>public.mime-type</key><array><string>audio/flac</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.ogg</string>
+      <key>UTTypeDescription</key><string>Ogg Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>ogg</string><string>oga</string></array>
+        <key>public.mime-type</key><array><string>audio/ogg</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.opus</string>
+      <key>UTTypeDescription</key><string>Opus Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>opus</string></array>
+        <key>public.mime-type</key><array><string>audio/opus</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.monkeysaudio.ape</string>
+      <key>UTTypeDescription</key><string>Monkey's Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>ape</string></array>
+        <key>public.mime-type</key><array><string>audio/x-ape</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.microsoft.windows-media-wma</string>
+      <key>UTTypeDescription</key><string>Windows Media Audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>wma</string></array>
+        <key>public.mime-type</key><array><string>audio/x-ms-wma</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.moviepilot.media.strm</string>
+      <key>UTTypeDescription</key><string>STRM Direct Stream Link</string>
+      <key>UTTypeConformsTo</key><array><string>public.audiovisual-content</string><string>public.plain-text</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>strm</string></array>
+        <key>public.mime-type</key><array><string>application/x-strm</string></array>
+      </dict>
+    </dict>
+  </array>
+  <key>LSApplicationQueriesSchemes</key><array>
+    <string>emby</string>
+    <string>jellyfin</string>
+    <string>plex</string>
+    <string>trimemedia</string>
+  </array>
+  <key>MoviePilotWidgetsEnabled</key><true/>
+  <key>UIBackgroundModes</key><array><string>audio</string></array>
+  <key>UIApplicationShortcutItems</key><array>
+    <dict>
+      <key>UIApplicationShortcutItemType</key><string>org.moviepilot.app.search</string>
+      <key>UIApplicationShortcutItemTitle</key><string>搜索</string>
+      <key>UIApplicationShortcutItemIconSymbolName</key><string>magnifyingglass</string>
+    </dict>
+  </array>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>UILaunchStoryboardName</key><string>LaunchScreen</string>
+  <key>UIApplicationSceneManifest</key><dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key><dict>
+      <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+        <key>UISceneConfigurationName</key><string>Default Configuration</string>
+        <key>UISceneDelegateClassName</key><string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+      </dict></array>
+    </dict>
+  </dict>
+  <key>UISupportedInterfaceOrientations</key><array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>UISupportedInterfaceOrientations~ipad</key><array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>NSLocalNetworkUsageDescription</key><string>连接你在局域网中配置的 MoviePilot 服务。</string>
+  <key>NSCameraUsageDescription</key><string>在 MoviePilot 网页、扫码与插件中使用相机拍照或识别二维码。</string>
+  <key>NSMicrophoneUsageDescription</key><string>在智能助手与插件中录制语音消息或音频时使用麦克风。</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>在 MoviePilot 网页与插件中选择要上传的照片或视频。</string>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>将你选择保存的智能助手或插件图片存入照片图库。</string>
+  <key>NSFaceIDUsageDescription</key><string>用于验证你的身份以授权敏感操作或插件安全能力。</string>
+  <key>NSAppTransportSecurity</key><dict>
+    <!-- 用户可配置任意 HTTP 实例；本地或 WebContent 例外会覆盖此全局设置。 -->
+    <key>NSAllowsArbitraryLoads</key><true/>
+  </dict>
+</dict></plist>

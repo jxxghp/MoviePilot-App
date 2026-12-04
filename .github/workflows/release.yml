@@ -1,0 +1,305 @@
+name: Multiplatform Release
+
+on:
+  push:
+    branches: [v2, main, feat/multiplatform, 'release/**']
+    paths:
+      - BUILD_NUMBER
+      - VERSION
+      - VERSION_ANDROID
+      - VERSION_HARMONY
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：留空时按版本和 Build 生成标签，例如 v2.1.0-build48'
+        required: false
+        type: string
+        default: ''
+      rebuild_existing:
+        description: '仅确需覆盖旧标签时手动重建；建议递增 Build 生成独立 Release'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      android_version: ${{ steps.ver.outputs.android_version }}
+      harmony_version: ${{ steps.ver.outputs.harmony_version }}
+      android_version_code: ${{ steps.ver.outputs.android_version_code }}
+      harmony_version_code: ${{ steps.ver.outputs.harmony_version_code }}
+      build_number: ${{ steps.ver.outputs.build_number }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      old_tag_object: ${{ steps.ver.outputs.old_tag_object }}
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '') }}
+      REBUILD_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_existing }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Cache Rust workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-linux
+          cache-on-failure: true
+      - id: ver
+        shell: bash
+        run: |
+          REQUESTED_TAG="$RELEASE_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$GITHUB_REF" in
+              refs/heads/v2|refs/heads/main|refs/heads/feat/multiplatform|refs/heads/release/*) ;;
+              *)
+                echo "Manual release dispatch requires v2, main, feat/multiplatform, or release/* (got: $GITHUB_REF)." >&2
+                exit 1
+                ;;
+            esac
+          fi
+          python3 tools/release.py --tag "$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+          RELEASE_TAG="$(sed -n 's/^release_tag=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [[ "$REBUILD_EXISTING" != true ]]; then
+              echo "Release $RELEASE_TAG already exists; set rebuild_existing=true to update it." >&2
+              exit 1
+            fi
+            OLD_OBJ="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha || true)"
+            echo "old_tag_object=$OLD_OBJ" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify SSOT & Python tooling tests
+        run: |
+          python3 tools/sync-all.py --check
+          python3 -m unittest discover -s tools/tests
+      - name: Verify Rust core workspace
+        working-directory: shared/core-rust
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  build-ios:
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Cache Xcode SwiftPM dependencies
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-packages-${{ runner.os }}-${{ hashFiles('ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            spm-packages-${{ runner.os }}-
+      - name: Cache SwiftPM core build
+        uses: actions/cache@v6
+        with:
+          path: ios/.build
+          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Sources/**/*.swift', 'ios/Tests/**/*.swift') }}
+          restore-keys: |
+            swiftpm-core-${{ runner.os }}-
+      - name: Run Swift core tests
+        run: zsh tools/ios/test-core.sh
+      - name: Build and verify unsigned iOS IPA
+        env:
+          CLONED_SOURCE_PACKAGES_DIR: ${{ runner.temp }}/SourcePackages
+          MOVIEPILOT_IOS_NATIVE_PASSKEYS: "1"
+        run: bash tools/ios/build-ipa.sh "${{ needs.prepare.outputs.version }}" artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-release-assets
+          path: artifacts/MoviePilot-${{ needs.prepare.outputs.version }}-build${{ needs.prepare.outputs.build_number }}-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/shared/core-rust/target
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK, Build Tools, and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973'
+      - name: Cache Rust Android release build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-android-release
+          cache-on-failure: true
+      - name: Install cargo-ndk (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Add Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Build and verify Android Release APKs (arm64-v8a & universal)
+        env:
+          BUILD_UNIVERSAL: '1'
+          SKIP_ANDROID_LINT: '1'
+          REQUIRE_RELEASE_SIGNING: '1'
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash tools/android/build-android.sh artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-release-assets
+          path: artifacts/MoviePilot-${{ needs.prepare.outputs.android_version }}-build${{ needs.prepare.outputs.build_number }}-android-*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  build-harmony:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/shared/core-rust/target
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup HarmonyOS NEXT Command Line Tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: '26.0.0.821'
+          cache: 'true'
+      - name: Cache Rust HarmonyOS build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shared/core-rust
+          shared-key: rust-harmony
+          cache-on-failure: true
+      - name: Cache ohpm packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.ohpm
+          key: ohpm-${{ runner.os }}-${{ hashFiles('harmony/**/oh-package.json5') }}
+          restore-keys: |
+            ohpm-${{ runner.os }}-
+      - name: Build and verify HarmonyOS NEXT HAP
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+          rustup target add aarch64-unknown-linux-ohos
+          bash tools/harmony/build-harmony.sh artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: harmony-release-assets
+          path: artifacts/MoviePilot-${{ needs.prepare.outputs.harmony_version }}-build${{ needs.prepare.outputs.build_number }}-harmony-*.hap
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [prepare, build-ios, build-android, build-harmony]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      ANDROID_VERSION: ${{ needs.prepare.outputs.android_version }}
+      HARMONY_VERSION: ${{ needs.prepare.outputs.harmony_version }}
+      ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
+      HARMONY_VERSION_CODE: ${{ needs.prepare.outputs.harmony_version_code }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+      OLD_TAG_OBJECT: ${{ needs.prepare.outputs.old_tag_object }}
+      REBUILD_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_existing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Verify tri-platform artifacts and generate SHA256SUMS
+        working-directory: release-assets
+        shell: bash
+        run: |
+          ls -lh
+          test -f "MoviePilot-${RELEASE_VERSION}-build${BUILD_NUMBER}-ios-unsigned.ipa"
+          test -f "MoviePilot-${ANDROID_VERSION}-build${BUILD_NUMBER}-android-arm64-v8a.apk"
+          test -f "MoviePilot-${ANDROID_VERSION}-build${BUILD_NUMBER}-android-universal.apk"
+          test -f "MoviePilot-${HARMONY_VERSION}-build${BUILD_NUMBER}-harmony-unsigned.hap"
+          sha256sum MoviePilot-* > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Create or update GitHub Release
+        shell: bash
+        run: |
+          cp .github/RELEASE_NOTES.md "$RUNNER_TEMP/release-notes.md"
+          sed \
+            -e "s/@VERSION@/${RELEASE_VERSION}/g" \
+            -e "s/@ANDROID_VERSION@/${ANDROID_VERSION}/g" \
+            -e "s/@HARMONY_VERSION@/${HARMONY_VERSION}/g" \
+            -e "s/@BUILD_NUMBER@/${BUILD_NUMBER}/g" \
+            -e "s/@ANDROID_VERSION_CODE@/${ANDROID_VERSION_CODE}/g" \
+            -e "s/@HARMONY_VERSION_CODE@/${HARMONY_VERSION_CODE}/g" \
+            .github/RELEASE_NOTES.md > "$RUNNER_TEMP/release-notes.md"
+          printf '\n构建源码：[%s](https://github.com/%s/commit/%s)。\n' \
+            "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$RUNNER_TEMP/release-notes.md"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [[ "$REBUILD_EXISTING" != true ]]; then
+              echo "Release $RELEASE_TAG already exists; refusing to overwrite without rebuild_existing=true." >&2
+              exit 1
+            fi
+            if [[ -n "$OLD_TAG_OBJECT" ]]; then
+              CURRENT_TAG_OBJ="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
+              if [[ "$CURRENT_TAG_OBJ" != "$OLD_TAG_OBJECT" ]]; then
+                echo "Release tag $RELEASE_TAG moved during build; aborting." >&2
+                exit 1
+              fi
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
+                -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            fi
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "MoviePilot ${RELEASE_VERSION} (Build ${BUILD_NUMBER})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+              EXISTING_TAG_SHA="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)"
+              if [[ -z "$EXISTING_TAG_SHA" ]]; then
+                gh api --method POST "repos/$GH_REPO/git/refs" \
+                  -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
+              elif [[ "$EXISTING_TAG_SHA" != "$GITHUB_SHA" ]]; then
+                echo "Release tag $RELEASE_TAG already points to another source commit." >&2
+                exit 1
+              fi
+            fi
+            gh release create "$RELEASE_TAG" --verify-tag \
+              --title "MoviePilot ${RELEASE_VERSION} (Build ${BUILD_NUMBER})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              release-assets/*
+          fi

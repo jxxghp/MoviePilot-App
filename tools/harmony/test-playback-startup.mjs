@@ -1,0 +1,111 @@
+/** 执行真实 ArkTS 初始化方法，验证异步 seek 回执前没有起播及旧页面回调隔离。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+    path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+  ]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compiler)
+const source = fs.readFileSync(path.join(root,
+  'harmony/commons/media_player/src/main/ets/NativeMediaPlayerView.ets'), 'utf8')
+const start = source.indexOf('  private async initVideoPlayer(')
+const end = source.indexOf('  private attachPipIfSupported()', start)
+assert.ok(start > 0 && end > start)
+const compiled = ts.transpileModule(`class PlayerHarness { ${source.slice(start, end)} } exports.PlayerHarness = PlayerHarness`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  reportDiagnostics: true,
+})
+assert.equal(compiled.diagnostics?.length ?? 0, 0)
+
+/** 仅替换系统 AVPlayer、持久化和界面边界，实际执行起播方法与回调。 */
+async function harness({ resumeMs = 120000, seekFails = false } = {}) {
+  const events = new Map()
+  const calls = []
+  const player = {
+    duration: 600000, width: 1920, height: 1080,
+    on(type, callback) { events.set(type, callback) },
+    setSpeed() {},
+    seek(position) {
+      calls.push(['seek', position])
+      if (seekFails) throw new Error('synthetic failed seek')
+    },
+    play() { calls.push(['play']); return Promise.resolve() },
+  }
+  const exports = {}
+  vm.runInNewContext(compiled.outputText, {
+    exports,
+    media: { createAVPlayer: async () => player },
+    PlaybackPreferencesStore: { getLocalResumeMs: () => 0, getBufferProfile: () => 'standard' },
+    HARMONY_SPEED_ENUMS: [1],
+    buildPlaybackResumeKey: () => 'synthetic-episode',
+    attachSourceToAvPlayer: async () => null,
+    closeLocalPlaybackFd() {},
+  })
+  const host = Object.assign(new exports.PlayerHarness(), {
+    videoLoadGeneration: 0, suppressStopForEngineSwitch: false,
+    videoSyncTracker: { reset() {} }, externalSubCueCache: new Map(), subtitleLoadSeq: 0,
+    releaseVideoPlayerResources() {}, resolveVideoEngineForRequest: () => 'native',
+    /** 测试中不操作真实窗口系统栏。 */
+    syncImmersiveSystemBars() {},
+    clearUpNextTimer() {}, clearResumeBannerTimer() {}, loadDanmakuForRequest: async () => {},
+    applyPlayerScaleType() {}, inspectTracksAndApplyDefaults: async () => {}, attachPipIfSupported() {},
+    showResumeBanner() {}, pipController: { updatePlayState() {} },
+    startVideoProgressTimer() {}, resetControlsAutoHideTimer() {}, showTransientHud() {},
+    speedIndex: 0,
+  })
+  await host.initVideoPlayer({ url: 'https://synthetic.test/episode', title: '合成剧集',
+    subtitle: '', resumePositionMs: resumeMs, subtitles: [] })
+  return { host, calls, emit: (type, value) => events.get(type)(value) }
+}
+
+test('有续播点时先定位，seekDone 确认前不能播放或被零进度覆盖', async () => {
+  const { host, calls, emit } = await harness()
+  emit('stateChange', 'prepared')
+  assert.deepEqual(calls, [['seek', 120000]])
+  emit('timeUpdate', 0)
+  assert.equal(host.positionMs, 120000)
+  emit('seekDone', 120000)
+  assert.deepEqual(calls, [['seek', 120000], ['play']])
+  emit('seekDone', 120000)
+  assert.equal(calls.length, 2)
+})
+
+test('没有续播点时正常起播，无需等待不会发生的 seekDone', async () => {
+  const { calls, emit } = await harness({ resumeMs: 0 })
+  emit('stateChange', 'prepared')
+  assert.deepEqual(calls, [['play']])
+})
+
+test('定位失败保留错误，不允许退回片头自动播放', async () => {
+  const { host, calls, emit } = await harness({ seekFails: true })
+  emit('stateChange', 'prepared')
+  assert.deepEqual(calls, [['seek', 120000]])
+  assert.equal(host.videoLoadFailed, true)
+})
+
+test('切换媒体后旧 seekDone 回调不能启动播放器', async () => {
+  const { host, calls, emit } = await harness()
+  emit('stateChange', 'prepared')
+  host.videoLoadGeneration++
+  emit('seekDone', 120000)
+  assert.deepEqual(calls, [['seek', 120000]])
+})
+
+test('等待定位时撤回播放意图，完成后不能自行恢复播放', async () => {
+  const { host, calls, emit } = await harness()
+  emit('stateChange', 'prepared')
+  host.isPlaying = false
+  emit('seekDone', 120000)
+  assert.deepEqual(calls, [['seek', 120000]])
+})

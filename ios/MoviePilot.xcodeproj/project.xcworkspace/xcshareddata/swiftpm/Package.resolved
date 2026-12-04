@@ -1,0 +1,23 @@
+{
+  "originHash" : "cf3cffdb06b3522772a303277b1a757c29506622001e438bd074108e2539ddc1",
+  "pins" : [
+    {
+      "identity" : "mpvkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mpvkit/MPVKit.git",
+      "state" : {
+        "revision" : "288527dffbc6d3e63cce147fc7b520c64a791603",
+        "version" : "1.0.0"
+      }
+    },
+    {
+      "identity" : "vlckit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/videolan/vlckit.git",
+      "state" : {
+        "revision" : "3d0f0fa7031eab1a67c817c98a495e1c68fc998c"
+      }
+    }
+  ],
+  "version" : 3
+}
