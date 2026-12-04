@@ -210,6 +210,7 @@ fun MediaServerDetailScreen(
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenServerDetail: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onOpenPerson: (MediaPersonDto) -> Unit,
+    remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -787,7 +788,16 @@ fun MediaServerDetailScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val remoteNavigation = rememberDetailRemoteNavigation(
+        screenKey = screenKey,
+        listState = listState,
+        active = remoteFocusActive,
+        blocked = showTopMoreMenu || showUnsubscribeDialog || activeSubscribeFilesId != null ||
+            subscriptionState.draft != null || showVersionPickerSheet || showPrePlayAudioSheet || showPrePlaySubtitleSheet,
+        ready = d != null && !isLoading,
+    )
+
+    Box(modifier = Modifier.fillMaxSize().then(remoteNavigation.pageModifier())) {
         Box(
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -1107,7 +1117,7 @@ fun MediaServerDetailScreen(
                             }
 
                             Column(
-                                modifier = Modifier.padding(horizontal = margin),
+                                modifier = Modifier.padding(horizontal = margin).then(remoteNavigation.actionsModifier()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
@@ -1141,7 +1151,7 @@ fun MediaServerDetailScreen(
                                             contentColor = if (colors.isDark) Color(0xFF14111D) else colors.primaryButtonFg,
                                         ),
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1.15f).height(btnHeight),
+                                        modifier = Modifier.weight(1.15f).height(btnHeight).then(remoteNavigation.primaryModifier()),
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -1184,6 +1194,7 @@ fun MediaServerDetailScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(btnHeight)
+                                                .then(remoteNavigation.actionButtonModifier())
                                                 .then(
                                                     if (isCurrentSubscribed) {
                                                         Modifier.border(0.8.dp, subscribedEmeraldBorder, CircleShape)
@@ -1920,7 +1931,8 @@ fun MediaServerDetailScreen(
                         .union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
                 )
-                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
+                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp)
+                .then(remoteNavigation.backModifier()),
         )
 
         // 右上角搜索 + 更多操作胶囊（1:1 对应图2右上角胶囊）
@@ -1941,14 +1953,14 @@ fun MediaServerDetailScreen(
                             val q = d?.seriesName?.ifBlank { d.title } ?: fallbackTitle
                             onSearchResource(q)
                         },
-                        modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
+                        modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(remoteNavigation.toolbarModifier()),
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = "搜索资源", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                     }
                 }
                 IconButton(
                     onClick = { showTopMoreMenu = true },
-                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
+                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(remoteNavigation.toolbarModifier()),
                 ) {
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                 }

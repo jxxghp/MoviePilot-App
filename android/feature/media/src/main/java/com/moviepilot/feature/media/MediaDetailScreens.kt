@@ -120,6 +120,7 @@ import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.feature.subscribe.SubscribeFilesSheet
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
@@ -155,6 +156,7 @@ fun MediaDetailScreen(
     onOpenMedia: (MediaCardItem) -> Unit = {},
     onOpenServerDetail: ((itemId: String, server: String, title: String) -> Unit)? = null,
     onOpenSeasonDetail: ((seriesItem: MediaCardItem, season: MediaSeasonDto, seriesItemId: String, server: String) -> Unit)? = null,
+    remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -201,6 +203,7 @@ fun MediaDetailScreen(
     var feedback by remember(item.resolvedId) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(item.resolvedId) { mutableStateOf(false) }
     var isDetailLoading by remember(item.resolvedId) { mutableStateOf(true) }
+    var isLibraryStatusReady by remember(item.resolvedId) { mutableStateOf(false) }
     var loadingSeasons by remember(item.resolvedId) { mutableStateOf<Set<Int>>(emptySet()) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -249,6 +252,7 @@ fun MediaDetailScreen(
             val querySeason = if (resolvedIsTv) (detail.season ?: item.season ?: seasons.firstOrNull()?.seasonNumber ?: 1) else null
             val libStatus = repository.checkMediaInLibraryStatus(detail, season = querySeason)
             libraryStatus = libStatus
+            isLibraryStatusReady = true
             if (resolvedIsTv) {
                 subscribedSeasons = libStatus.subscribedSeasons.keys +
                     (if (libStatus.subscribed && querySeason != null) setOf(querySeason) else emptySet())
@@ -377,7 +381,15 @@ fun MediaDetailScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val remoteNavigation = rememberDetailRemoteNavigation(
+        screenKey = item.resolvedId,
+        listState = listState,
+        active = remoteFocusActive,
+        blocked = showUnsubscribeDialog || activeSubscribeFilesId != null,
+        ready = !isDetailLoading && (detail.inLibrary || isLibraryStatusReady),
+    )
+
+    Box(modifier = Modifier.fillMaxSize().then(remoteNavigation.pageModifier())) {
         // 1. 底层固定沉浸海报 + 滚动正文（仅在绘制阶段更新视差与透明度，零整页重组）
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -716,7 +728,7 @@ fun MediaDetailScreen(
                         }
 
                         Column(
-                            modifier = Modifier.padding(horizontal = margin),
+                            modifier = Modifier.padding(horizontal = margin).then(remoteNavigation.actionsModifier()),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -753,7 +765,7 @@ fun MediaDetailScreen(
                                         contentColor = primaryBtnFg,
                                     ),
                                     shape = CircleShape,
-                                    modifier = Modifier.weight(1f).height(actionBtnHeight),
+                                    modifier = Modifier.weight(1f).height(actionBtnHeight).then(remoteNavigation.actionButtonModifier()),
                                 ) {
                                     Icon(
                                         if (primarySubscribed) Icons.Rounded.CheckCircle else Icons.Outlined.BookmarkBorder,
@@ -786,6 +798,7 @@ fun MediaDetailScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(actionBtnHeight)
+                                            .then(remoteNavigation.actionButtonModifier())
                                             .clickable { onSearchResource(detail.title) },
                                     ) {
                                         Row(
@@ -805,7 +818,7 @@ fun MediaDetailScreen(
                                         onClick = triggerPlayNow,
                                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(actionBtnHeight),
+                                        modifier = Modifier.weight(1f).height(actionBtnHeight).then(remoteNavigation.primaryModifier()),
                                     ) {
                                         if (libraryStatus.server.isNotBlank()) {
                                             NativeEntityLogo(
@@ -835,7 +848,7 @@ fun MediaDetailScreen(
                                     onClick = triggerPlayNow,
                                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
                                     shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp).then(remoteNavigation.primaryModifier()),
                                 ) {
                                     if (libraryStatus.server.isNotBlank()) {
                                         NativeEntityLogo(
@@ -1272,7 +1285,8 @@ fun MediaDetailScreen(
                         .union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
                 )
-                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
+                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp)
+                .then(remoteNavigation.backModifier()),
         )
     }
 
@@ -2231,7 +2245,7 @@ private fun SeasonDetailActionRow(
                     contentColor = colors.primaryButtonFg,
                 ),
                 shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp).remoteFocusHighlight(CircleShape),
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
@@ -2265,7 +2279,7 @@ private fun SeasonDetailActionRow(
                     },
                 ),
                 shape = CircleShape,
-                modifier = Modifier.weight(1f).height(46.dp),
+                modifier = Modifier.weight(1f).height(46.dp).remoteFocusHighlight(CircleShape),
             ) {
                 Icon(
                     imageVector = if (isSubscribed) Icons.Rounded.CheckCircle else Icons.Outlined.BookmarkBorder,

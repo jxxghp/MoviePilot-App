@@ -1767,6 +1767,8 @@ fun MoviePilotRootShell(
                                                                     is AppRoute.MediaDetail -> MediaDetailScreen(
                                                                         item = route.item,
                                                                         repository = repository,
+                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
+                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
                                                                         onPlayMedia = ::startPlayback,
@@ -1795,6 +1797,8 @@ fun MoviePilotRootShell(
                                                                         fallbackTitle = route.fallbackTitle,
                                                                         fallbackPoster = route.fallbackPoster,
                                                                         repository = repository,
+                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
+                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onPlayMedia = ::startPlayback,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
