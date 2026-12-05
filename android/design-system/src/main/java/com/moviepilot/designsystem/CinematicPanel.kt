@@ -201,6 +201,8 @@ fun CinematicGlassCapsule(
 fun NativeGlassSheet(
     onDismissRequest: () -> Unit,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    contentWindowInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
+    applyImePadding: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -238,7 +240,7 @@ fun NativeGlassSheet(
                 .heightIn(max = maxSheetBodyHeight)
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
-                .imePadding(),
+                .then(if (applyImePadding) Modifier.imePadding() else Modifier),
             content = content,
         )
     }

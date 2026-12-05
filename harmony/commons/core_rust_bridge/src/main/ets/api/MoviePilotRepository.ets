@@ -391,6 +391,14 @@ export interface MpStorageRecognizeResult {
   type: string;
   year: string;
   seasonEpisode: string;
+  /** 媒体库分类，优先 `library_category`，其次 `category`。 */
+  category: string;
+  resolution: string;
+  resourceType: string;
+  resourceTeam: string;
+  videoEncode: string;
+  audioEncode: string;
+  webSource: string;
   mediaSource: string;
   mediaId: string;
   overview: string;
@@ -402,6 +410,13 @@ export interface MpStorageRecognizeResult {
   seasonCount: number;
   /** 本次命中的具体季集，如 `S01E02`。 */
   itemEpisode: string;
+}
+
+/** 智能重命名推荐结果（`GET /api/v1/transfer/name`）。 */
+export interface MpStorageNameRecommendation {
+  ok: boolean;
+  name: string;
+  message: string;
 }
 
 export interface MpTransferHistoryItem {
@@ -4516,6 +4531,13 @@ export class MoviePilotRepository {
       type: strVal(media, 'type') || strVal(meta, 'type'),
       year: strVal(media, 'year') || strVal(meta, 'year'),
       seasonEpisode: itemEpisode,
+      category: strVal(media, 'library_category') || strVal(media, 'category') || strVal(meta, 'category'),
+      resolution: strVal(meta, 'resource_pix'),
+      resourceType: strVal(meta, 'resource_type'),
+      resourceTeam: strVal(meta, 'resource_team'),
+      videoEncode: strVal(meta, 'video_encode'),
+      audioEncode: strVal(meta, 'audio_encode'),
+      webSource: strVal(meta, 'web_source'),
       mediaSource: strVal(media, 'media_source') || strVal(meta, 'media_source'),
       mediaId: strVal(media, 'media_id') || strVal(meta, 'media_id'),
       overview: strVal(media, 'overview'),
@@ -4524,6 +4546,29 @@ export class MoviePilotRepository {
       seasonCount,
       itemEpisode
     };
+  }
+
+  /** 获取智能识别推荐的新名称（`GET /api/v1/transfer/name`）。 */
+  async recommendStorageName(
+    path: string,
+    isDirectory: boolean = false
+  ): Promise<MpStorageNameRecommendation> {
+    const cleanPath = path.trim();
+    if (cleanPath.length === 0) { return { ok: false, name: '', message: '文件路径为空' }; }
+    const query: Record<string, string> = {};
+    query['path'] = cleanPath;
+    query['filetype'] = isDirectory ? 'dir' : 'file';
+    const resp = await this.get(['transfer', 'name'], query);
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = root ? boolVal(root, 'success', resp.status >= 200 && resp.status < 300)
+      : (resp.status >= 200 && resp.status < 300);
+    const data = root ? asRec(root['data']) : null;
+    const name = data ? strVal(data, 'name').trim() : '';
+    const message = root ? strVal(root, 'message') : '';
+    if (!ok || name.length === 0) {
+      return { ok: false, name: '', message: message.length > 0 ? message : '未识别到可用推荐名称' };
+    }
+    return { ok: true, name, message: message.length > 0 ? message : '已填充智能识别名称' };
   }
 
   /** 按路径自动识别并刮削存储项目（`POST /api/v1/media/scrape/{storage}`）。 */
