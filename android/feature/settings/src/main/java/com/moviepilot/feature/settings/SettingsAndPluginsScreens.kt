@@ -2335,12 +2335,28 @@ fun PluginDetailScreen(
     openConfigFirst: Boolean = false,
     onBack: () -> Unit,
 ) {
+    val formSession by repository.pluginFormSession.collectAsState()
+    androidx.compose.runtime.key(plugin.id, repository, formSession) {
+        PluginDetailContent(plugin, repository, formSession, openConfigFirst, onBack)
+    }
+}
+
+/** 详情草稿固定在加载它的认证会话内；切实例或账号时销毁旧表单与在途保存。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PluginDetailContent(
+    plugin: PluginItemDto,
+    repository: MoviePilotRepository,
+    formSession: com.moviepilot.rustbridge.PluginFormSessionSnapshot?,
+    openConfigFirst: Boolean,
+    onBack: () -> Unit,
+) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
 
-    val auth = repository.session.value as? SessionState.Authenticated
+    val auth = remember { repository.session.value as? SessionState.Authenticated }
     val vueSession = remember(auth) {
         VuePluginSessionPayload(
             serverUrl = auth?.serverUrl ?: "http://127.0.0.1:3000",
@@ -2369,6 +2385,7 @@ fun PluginDetailScreen(
     var usingLegacyVueFallback by remember(plugin.id) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var hasUnsavedChanges by remember { mutableStateOf(false) }
+    var isSavingConfig by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
@@ -2380,11 +2397,12 @@ fun PluginDetailScreen(
             isLoading = false
             return
         }
+        if (hasUnsavedChanges || isSavingConfig || formSession == null || !repository.isPluginFormSessionCurrent(formSession)) return
         isLoading = true
         if (hasDataPage) {
-            pageJson = repository.fetchPluginPageJson(plugin.id)
+            pageJson = repository.fetchPluginPageJson(plugin.id, expectedSession = formSession)
         }
-        formJson = repository.fetchPluginFormJson(plugin.id)
+        formJson = repository.fetchPluginFormJson(plugin.id, expectedSession = formSession)
         isLoading = false
     }
 
@@ -2408,13 +2426,14 @@ fun PluginDetailScreen(
 
     val attemptLeave: () -> Unit = {
         when {
+            isSavingConfig -> scope.launch { snackbar?.showSnackbar("配置正在保存，请稍候。") }
             openInVueWebView && vueChrome.requestClose() -> Unit
             hasUnsavedChanges -> showDiscardDialog = true
             else -> onBack()
         }
     }
 
-    BackHandler(enabled = hasUnsavedChanges || openInVueWebView || hideAppTopBar) {
+    BackHandler(enabled = hasUnsavedChanges || isSavingConfig || openInVueWebView || hideAppTopBar) {
         attemptLeave()
     }
 
@@ -2486,6 +2505,7 @@ fun PluginDetailScreen(
                         if (hasUpdate) {
                             DropdownMenuItem(
                                 text = { Text("更新插件版本") },
+                                enabled = !hasUnsavedChanges && !isSavingConfig,
                                 leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                                 onClick = {
                                     showOverflowMenu = false
@@ -2505,6 +2525,7 @@ fun PluginDetailScreen(
                         if (!detectedVuePlugin) {
                             DropdownMenuItem(
                                 text = { Text(if (forceVueWebMode) "标准视图查看" else "网页视图查看") },
+                                enabled = !hasUnsavedChanges && !isSavingConfig,
                                 leadingIcon = {
                                     Icon(
                                         if (forceVueWebMode) Icons.Rounded.Tune else Icons.Rounded.Language,
@@ -2527,6 +2548,7 @@ fun PluginDetailScreen(
                         )
                         DropdownMenuItem(
                             text = { Text("重新加载插件") },
+                            enabled = !hasUnsavedChanges && !isSavingConfig,
                             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -2541,6 +2563,7 @@ fun PluginDetailScreen(
                         )
                         DropdownMenuItem(
                             text = { Text("刷新插件数据") },
+                            enabled = !hasUnsavedChanges && !isSavingConfig,
                             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -2549,6 +2572,7 @@ fun PluginDetailScreen(
                         )
                         DropdownMenuItem(
                             text = { Text("重置插件数据") },
+                            enabled = !isSavingConfig,
                             leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -2557,6 +2581,7 @@ fun PluginDetailScreen(
                         )
                         DropdownMenuItem(
                             text = { Text("卸载此插件", color = colors.danger) },
+                            enabled = !isSavingConfig,
                             leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger) },
                             onClick = {
                                 showOverflowMenu = false
@@ -2674,6 +2699,8 @@ fun PluginDetailScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
+                    // 最多两页；保留配置页的 remember 草稿，切到数据页不得销毁未保存输入。
+                    beyondViewportPageCount = pageCount - 1,
                     modifier = Modifier.weight(1f),
                 ) { idx ->
                     val isPageTab = hasDataPage && idx == 0
@@ -2747,14 +2774,7 @@ fun PluginDetailScreen(
                                 documentJson = realFormJson,
                                 vueSession = vueSession,
                                 onSaveFullModel = { fullModel ->
-                                    scope.launch {
-                                        val ok = repository.savePluginFormModel(plugin.id, fullModel)
-                                        hasUnsavedChanges = false
-                                        snackbar?.showSnackbar(
-                                            if (ok) "已保存「${plugin.name}」插件配置"
-                                            else "保存「${plugin.name}」配置失败，请稍后重试",
-                                        )
-                                    }
+                                    repository.savePluginFormModel(plugin.id, fullModel, expectedSession = formSession)
                                 },
                                 onTriggerAction = { api, method, params ->
                                     val res = repository.triggerPluginAction(api, method, params)
@@ -2762,6 +2782,7 @@ fun PluginDetailScreen(
                                     res
                                 },
                                 onDirtyChanged = { hasUnsavedChanges = it },
+                                onSavingChanged = { isSavingConfig = it },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }

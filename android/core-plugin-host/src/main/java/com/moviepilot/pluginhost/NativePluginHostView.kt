@@ -135,6 +135,10 @@ import com.moviepilot.pluginhost.runtime.AndroidPluginWebViewPool
 import com.moviepilot.pluginhost.runtime.LocalPluginShellWebView
 import com.moviepilot.pluginhost.runtime.PluginRemoteDiskCache
 import com.moviepilot.rustbridge.RustCoreBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -753,9 +757,10 @@ fun NativePluginFormRenderer(
     pluginName: String,
     documentJson: String,
     vueSession: VuePluginSessionPayload,
-    onSaveFullModel: (String) -> Unit,
+    onSaveFullModel: suspend (String) -> Boolean,
     onTriggerAction: (suspend (api: String, method: String, paramsJson: String?) -> Pair<Boolean, String>)? = null,
     onDirtyChanged: ((Boolean) -> Unit)? = null,
+    onSavingChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -783,8 +788,8 @@ fun NativePluginFormRenderer(
         ?: planObj?.safeStr("renderMode")
         ?: "vuetify"
     val originalModelJson = remember(planObj, rawDocObj) {
-        planObj?.get("model")?.takeIf { it is JsonObject && it.isNotEmpty() }?.toString()
-            ?: rawDocObj?.get("model")?.takeIf { it is JsonObject }?.toString()
+        rawDocObj?.get("model")?.takeIf { it is JsonObject }?.toString()
+            ?: planObj?.get("model")?.takeIf { it is JsonObject }?.toString()
             ?: "{}"
     }
     val fields = remember(planObj, rawDocObj) {
@@ -813,37 +818,45 @@ fun NativePluginFormRenderer(
     val initialModel = remember(originalModelJson) {
         runCatching { json.parseToJsonElement(originalModelJson).safeObj() }.getOrNull() ?: JsonObject(emptyMap())
     }
-    val draftValues = remember(documentJson) {
+    val draftValues = remember(pluginId, documentJson) {
         mutableStateMapOf<String, String>().apply {
-            initialModel.forEach { (k, v) ->
-                put(k, if (v is JsonPrimitive) v.content.takeIf { it != "null" }.orEmpty() else v.toString())
-            }
+            initialModel.forEach { (k, v) -> put(k, nativePluginDraftText(v)) }
+        }
+    }
+    val typedEdits = remember(pluginId, documentJson) { mutableStateMapOf<String, JsonElement>() }
+    var saveState by remember(pluginId, documentJson) { mutableStateOf(NativePluginFormSaveState()) }
+    var saveJob by remember(pluginId, documentJson) { mutableStateOf<Job?>(null) }
+    val lifetime = remember(pluginId, documentJson, vueSession.serverUrl, vueSession.authToken) { NativePluginFormLifetime() }
+    DisposableEffect(lifetime) {
+        onDispose {
+            lifetime.dispose()
+            saveJob?.cancel()
         }
     }
     fun updateField(k: String?, v: String) {
         if (k == null) return
+        typedEdits.remove(k)
         draftValues[k] = v
+        saveState = saveState.edited()
+        actionFeedback = null
         onDirtyChanged?.invoke(true)
     }
+    fun updateTypedField(k: String?, value: JsonElement) {
+        if (k == null) return
+        updateField(k, nativePluginDraftText(value))
+        typedEdits[k] = value
+    }
 
-    // 构造实时模型快照：每当用户修改开关或输入项时动态重算 v-if / v-show / show 表达式显隐
-    val livePatchEntries = draftValues.entries.joinToString(",") { (k, v) ->
-        val orig = initialModel[k]
-        val origPrim = orig.safePrim()
-        val jsonVal = when {
-            v == "true" || v == "false" -> v
-            (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
-                (v.trim().startsWith("{") && v.trim().endsWith("}")) -> v
-            v.toLongOrNull() != null && origPrim != null && !origPrim.isString -> v
-            else -> "\"${v.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-        }
-        "\"$k\":$jsonVal"
-    }
-    val liveModelJson = remember(originalModelJson, livePatchEntries) {
+    // 实时显隐与最终保存使用相同的标准 JSON 编码，不把多行 YAML 拼成非法补丁。
+    val draftSnapshot = draftValues.toMap()
+    val typedSnapshot = typedEdits.toMap()
+    val liveModelResult = remember(originalModelJson, draftSnapshot, typedSnapshot, fields) {
         runCatching {
-            RustCoreBridge.applyPluginPatch(originalModelJson, "{$livePatchEntries}")
-        }.getOrDefault(originalModelJson)
+            val patch = buildNativePluginFormPatch(initialModel, draftSnapshot, fields, typedSnapshot)
+            RustCoreBridge.applyPluginPatch(originalModelJson, patch.toString())
+        }
     }
+    val liveModelJson = liveModelResult.getOrNull()
     val confConditionMap = remember(rawDocObj) {
         val confArr = rawDocObj?.get("conf").safeArr()
             ?: rawDocObj?.get("page").safeArr()
@@ -852,7 +865,7 @@ fun NativePluginFormRenderer(
     }
     val liveFields = remember(rawDocObj, liveModelJson, fields) {
         val rePlanned = runCatching {
-            if (rawDocObj != null) {
+            if (rawDocObj != null && liveModelJson != null) {
                 val liveModelObj = json.parseToJsonElement(liveModelJson).safeObj()
                 if (liveModelObj != null) {
                     val nextDoc = rawDocObj.toMutableMap().apply { put("model", liveModelObj) }
@@ -905,7 +918,7 @@ fun NativePluginFormRenderer(
                 ?: rawProps?.safeStr("v-show")
                 ?: rawProps?.safeStr("v-if")
                 ?: key?.let { confConditionMap[it] }
-            val exprVisible = if (!showExpr.isNullOrBlank()) {
+            val exprVisible = if (!showExpr.isNullOrBlank() && liveModelJson != null) {
                 RustCoreBridge.evalFormExpression(showExpr, liveModelJson)
             } else {
                 true
@@ -974,38 +987,32 @@ fun NativePluginFormRenderer(
                 "VSelect", "VAutocomplete", "VCombobox" -> {
                     val items = field["items"].safeArr() ?: JsonArray(emptyList())
                     val isMultiple = field["multiple"].safePrim()?.booleanOrNull == true ||
-                        (draftValues[key]?.trim()?.startsWith("[") == true)
+                        initialModel[key] is JsonArray
                     val current = draftValues[key].orEmpty()
-                    val selectedSet = remember(current, isMultiple) {
-                        if (isMultiple) {
-                            runCatching {
-                                json.parseToJsonElement(current).safeArr()
-                                    ?.mapNotNull { it.safePrim()?.content }
-                                    ?.toSet()
-                            }.getOrNull() ?: emptySet()
-                        } else {
-                            setOf(current)
-                        }
+                    val selectedValue = if (key != null && typedEdits.containsKey(key)) typedEdits[key] else {
+                        if (isMultiple) runCatching { json.parseToJsonElement(current).safeArr() }.getOrNull()
+                        else initialModel[key]?.takeIf { nativePluginDraftText(it) == current } ?: JsonPrimitive(current)
                     }
+                    val selectedValues = (selectedValue as? JsonArray) ?: JsonArray(emptyList())
                     CinematicPanel(padding = 14.dp, showsShadow = false) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(label.ifBlank { key ?: "选择器" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items.forEach { itEl ->
                                     val obj = itEl.safeObj()
-                                    val t = obj?.safeStr("title") ?: itEl.safePrim()?.content.orEmpty()
-                                    val v = obj?.safeStr("value") ?: t
-                                    val isSel = v in selectedSet
+                                    val value = if (rawProps?.get("return-object").safePrim()?.booleanOrNull == true) {
+                                        obj?.get("rawItem") ?: itEl
+                                    } else obj?.get("value") ?: itEl
+                                    val t = obj?.safeStr("title") ?: nativePluginDraftText(itEl)
+                                    val isSel = if (isMultiple) value in selectedValues else value == selectedValue
                                     NativeAdaptivePill(
                                         title = t,
                                         selected = isSel,
                                         onClick = {
                                             if (isMultiple) {
-                                                val next = if (isSel) selectedSet - v else selectedSet + v
-                                                val encoded = next.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" }
-                                                updateField(key, "[$encoded]")
+                                                updateTypedField(key, toggleNativePluginChoice(selectedValues, value))
                                             } else {
-                                                updateField(key, v)
+                                                updateTypedField(key, value)
                                             }
                                         },
                                     )
@@ -1114,32 +1121,63 @@ fun NativePluginFormRenderer(
             }
         }
 
+        liveModelResult.exceptionOrNull()?.let {
+            Text("配置格式暂时无效，请检查数字或多选内容；草稿仍保留。", color = colors.warning, fontSize = 13.sp)
+        }
         Spacer(Modifier.height(6.dp))
         Button(
+            enabled = !saveState.isSaving,
             onClick = {
-                val patchEntries = draftValues.entries.joinToString(",") { (k, v) ->
-                    val orig = initialModel[k]
-                    val origPrim = orig.safePrim()
-                    val jsonVal = when {
-                        v == "true" || v == "false" -> v
-                        (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
-                            (v.trim().startsWith("{") && v.trim().endsWith("}")) -> v
-                        v.toLongOrNull() != null && origPrim != null && !origPrim.isString -> v
-                        else -> "\"${v.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+                if (!saveState.isSaving) {
+                    val submittedDraft = draftValues.toMap()
+                    val submittedTypes = typedEdits.toMap()
+                    saveState = saveState.beginSave()
+                    onSavingChanged?.invoke(true)
+                    actionFeedback = null
+                    saveJob = scope.launch {
+                        try {
+                            val success = coordinateNativePluginFormSave(
+                                submit = {
+                                    submitNativePluginForm(
+                                        original = initialModel,
+                                        draft = submittedDraft,
+                                        fields = fields,
+                                        typedEdits = submittedTypes,
+                                        merge = RustCoreBridge::applyPluginPatch,
+                                        save = onSaveFullModel,
+                                    )
+                                },
+                                isCurrent = { lifetime.isCurrent },
+                                finish = { success, publish ->
+                                    saveState = saveState.finishSave(success)
+                                    if (publish) {
+                                        onSavingChanged?.invoke(false)
+                                        onDirtyChanged?.invoke(saveState.isDirty)
+                                    }
+                                },
+                            )
+                            if (lifetime.isCurrent) {
+                                actionFeedback = success to when {
+                                    success && saveState.isDirty -> "本次配置已保存，仍有新的修改待保存。"
+                                    success -> "插件配置已保存。"
+                                    else -> "保存失败，草稿已保留，请重试。"
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            // 不展示异常原文，避免解析器错误片段泄露订阅地址或密钥。
+                            if (lifetime.isCurrent) actionFeedback = false to "配置编码或保存失败，草稿已保留，请检查输入后重试。"
+                        }
                     }
-                    "\"$k\":$jsonVal"
                 }
-                val merged = runCatching {
-                    RustCoreBridge.applyPluginPatch(originalModelJson, "{$patchEntries}")
-                }.getOrDefault(originalModelJson)
-                onDirtyChanged?.invoke(false)
-                onSaveFullModel(merged)
             },
             colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier.fillMaxWidth().height(50.dp),
         ) {
-            Text("保存插件配置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (saveState.isSaving) "保存中…" else "保存插件配置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(24.dp))
     }

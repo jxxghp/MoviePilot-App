@@ -96,6 +96,24 @@ class MoviePilotRepository(context: Context) {
     private var sessionGeneration = 0L
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val pluginFormSessionOwner = Any()
+    private val _pluginFormSession = MutableStateFlow<PluginFormSessionSnapshot?>(null)
+    /** 原生插件草稿的认证代次；用户资料水合不会重建表单或丢失输入。 */
+    val pluginFormSession: StateFlow<PluginFormSessionSnapshot?> = _pluginFormSession.asStateFlow()
+
+    /** 捕获加载表单的认证代次，之后不可将旧草稿绑定到另一个登录会话。 */
+    fun capturePluginFormSession(): PluginFormSessionSnapshot? = synchronized(sessionLock) { _pluginFormSession.value }
+
+    /** 核验表单仍属于当前仓库和认证代次，不按令牌文本复用旧表单。 */
+    fun isPluginFormSessionCurrent(snapshot: PluginFormSessionSnapshot): Boolean = synchronized(sessionLock) {
+        pluginFormAuth(snapshot) != null
+    }
+
+    /** 调用方持有 sessionLock；同代资料刷新允许使用当前认证信息。 */
+    private fun pluginFormAuth(snapshot: PluginFormSessionSnapshot?): SessionState.Authenticated? {
+        if (snapshot == null || snapshot.owner !== pluginFormSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
 
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
@@ -204,6 +222,9 @@ class MoviePilotRepository(context: Context) {
     private fun setSession(next: SessionState, advancesGeneration: Boolean = true) = synchronized(sessionLock) {
         if (advancesGeneration) sessionGeneration++
         _session.value = next
+        _pluginFormSession.value = if (next is SessionState.Authenticated) {
+            PluginFormSessionSnapshot(pluginFormSessionOwner, sessionGeneration)
+        } else null
     }
 
     /** 在请求发出前捕获实例、令牌和会话代次，响应只可使原始会话失效。 */
@@ -4933,23 +4954,48 @@ class MoviePilotRepository(context: Context) {
         return segments to query
     }
 
-    suspend fun fetchPluginFormJson(pluginId: String): String? {
-        val resp = authedRequest(listOf("plugin", "form", pluginId)).getOrNull() ?: return null
-        return if (resp.status in 200..299) resp.body else null
+    /** 表单加载与认证代次绑定，切服后的迟到结果不可进入新表单。 */
+    suspend fun fetchPluginFormJson(
+        pluginId: String,
+        expectedSession: PluginFormSessionSnapshot? = capturePluginFormSession(),
+    ): String? = fetchPluginDocumentJson(listOf("plugin", "form", pluginId), expectedSession)
+
+    /** 数据页沿用同一加载代次，避免刷新时混入其他实例的数据。 */
+    suspend fun fetchPluginPageJson(
+        pluginId: String,
+        expectedSession: PluginFormSessionSnapshot? = capturePluginFormSession(),
+    ): String? = fetchPluginDocumentJson(listOf("plugin", "page", pluginId), expectedSession)
+
+    /** 请求使用快照所属会话，返回前再次检查代次；普通资料水合不使其失效。 */
+    private suspend fun fetchPluginDocumentJson(segments: List<String>, snapshot: PluginFormSessionSnapshot?): String? {
+        currentCoroutineContext().ensureActive()
+        val auth = synchronized(sessionLock) { pluginFormAuth(snapshot) } ?: return null
+        val resp = authedRequest(segments, expectedSession = auth).getOrNull()
+        currentCoroutineContext().ensureActive()
+        return synchronized(sessionLock) {
+            if (pluginFormAuth(snapshot) != null && resp != null && resp.status in 200..299) resp.body else null
+        }
     }
 
-    suspend fun fetchPluginPageJson(pluginId: String): String? {
-        val resp = authedRequest(listOf("plugin", "page", pluginId)).getOrNull() ?: return null
-        return if (resp.status in 200..299) resp.body else null
-    }
-
-    suspend fun savePluginFormModel(pluginId: String, fullModelJson: String): Boolean {
+    /** 固定加载表单时的会话代次；取消、切服或业务失败均不能把草稿标成已保存。 */
+    suspend fun savePluginFormModel(
+        pluginId: String,
+        fullModelJson: String,
+        expectedSession: PluginFormSessionSnapshot? = capturePluginFormSession(),
+    ): Boolean {
+        currentCoroutineContext().ensureActive()
+        val auth = synchronized(sessionLock) { pluginFormAuth(expectedSession) } ?: return false
         val resp = authedRequest(
             segments = listOf("plugin", pluginId),
             method = "PUT",
             body = fullModelJson,
+            expectedSession = auth,
         ).getOrNull()
-        return resp != null && resp.status in 200..299
+        currentCoroutineContext().ensureActive()
+        return synchronized(sessionLock) {
+            pluginFormAuth(expectedSession) != null &&
+                resp != null && isPluginFormSaveSuccessful(resp.status, resp.body)
+        }
     }
 
     suspend fun fetchMessages(page: Int = 1, size: Int = 30): List<SystemMessageDto> {

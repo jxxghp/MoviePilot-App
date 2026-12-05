@@ -1,0 +1,21 @@
+{
+  "enabled": false,
+  "cron": "0 4 * * *",
+  "sub_link": "",
+  "dashboard_secret": "",
+  "target_dir": "/Clash",
+  "target_file": "iKuuu_V2.yaml",
+  "user_agent": "mihomo/1.18.1",
+  "use_proxy": false,
+  "verify_tls": true,
+  "timeout": 30,
+  "retries": 2,
+  "backup_dir": "",
+  "backup_keep": 5,
+  "skip_if_same": true,
+  "notify": true,
+  "restart_container": true,
+  "container_name": "Clash",
+  "stop_timeout": 3,
+  "spec_text": "# 只改需要改的行，其余内容原样保留\nset:\n  port: 27890\n  socks-port: 27891\n  allow-lan: true\n  external-controller: 0.0.0.0:29090\n  ipv6: true\n  external-ui: /ui\n  secret: '@SECRET'\ninsert_after:\n  ipv6: mode\n  external-ui: external-controller\n  secret: external-ui\ndelete:\n  - unified-delay\n# 机场按 UA 追加的提示块（大写键，Clash 不识别），存在就清掉\ndelete_if_present:\n  - Proxy\n  - Proxy Group\n  - Rules\ngroups: |-\n  - name: 😋 自动切换\n    type: url-test\n    url: 'http://www.gstatic.com/generate_204'\n    interval: 300\n    lazy: true\n    proxies:\n      - \"@MEMBERS(🇭🇰)\"\nreferences:\n  - group: 🔰 选择节点\n    item: 😋 自动切换\n    position: first\n"
+}
