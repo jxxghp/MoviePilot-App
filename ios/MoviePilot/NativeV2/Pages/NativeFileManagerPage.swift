@@ -3,6 +3,7 @@ import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 原生多存储文件浏览器：支持存储切换、目录钻取、面包屑返回、新建文件夹、长按整理/智能重命名与二次确认删除。
 @MainActor
@@ -59,6 +60,15 @@ struct NativeFileManagerPage: View {
   @State private var pendingTransfer: NativeFileItem?
   @State private var playingFilePath: String?
   @State private var feedback: NativeFileFeedback?
+  @State private var isSelecting = false
+  @State private var selectedIDs: Set<String> = []
+  @State private var showsLocalMediaImporter = false
+  @State private var batchTransferRequest: NativeFileBatchTransferRequest?
+  @State private var batchDeleteItems: [NativeFileItem]?
+  @State private var recognition: NativeFileRecognition?
+  @State private var recognizingItem: NativeFileItem?
+  @State private var busyMessage: String?
+  @State private var transferWatchTask: Task<Void, Never>?
 
   /// 初始化文件管理器，支持通过 `moviepilot://files?storage=...&path=...` 直接落位至指定存储与目录。
   init(session: NativeSession, initialStorage: String? = nil, initialPath: String? = nil) {
@@ -118,52 +128,56 @@ struct NativeFileManagerPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-files-scroll")
     }
-    .navigationTitle("文件管理")
+    .navigationTitle(isSelecting ? "已选 \(selectedItems.count) 项" : "文件管理")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          if canManage {
-            Button {
-              newFolderName = ""
-              showingNewFolder = true
-            } label: {
-              Label("新建文件夹", systemImage: "folder.badge.plus")
+      if isSelecting {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(allDisplayedSelected ? "取消全选" : "全选") {
+            if allDisplayedSelected {
+              selectedIDs = []
+            } else {
+              selectedIDs = Set(sortedItems.map(\.id))
             }
           }
-          Section("筛选") {
-            ForEach(FileFilter.allCases) { option in
-              Button {
-                fileFilter = option
-              } label: {
-                if fileFilter == option {
-                  Label(option.rawValue, systemImage: "checkmark")
-                } else {
-                  Text(option.rawValue)
-                }
-              }
-            }
-          }
-          Section("排序") {
-            ForEach(FileSort.allCases) { option in
-              Button {
-                fileSort = option
-              } label: {
-                if fileSort == option {
-                  Label(option.rawValue, systemImage: "checkmark")
-                } else {
-                  Text(option.rawValue)
-                }
-              }
-            }
-          }
-        } label: {
-          Image(systemName: "line.3.horizontal.decrease.circle")
+          .font(.footnote.weight(.semibold))
+          .tint(NativeTheme.brand)
+          .accessibilityIdentifier("native-files-select-all")
         }
-        .tint(.primary)
-        .accessibilityLabel("筛选、排序与文件操作")
-        .accessibilityIdentifier("native-files-filter-menu")
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            exitSelectionMode()
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+          }
+          .tint(NativeTheme.brand)
+          .accessibilityLabel("退出多选")
+          .accessibilityIdentifier("native-files-exit-selection")
+        }
+      } else if canManage {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            newFolderName = ""
+            showingNewFolder = true
+          } label: {
+            Image(systemName: "folder.badge.plus")
+          }
+          .tint(.primary)
+          .accessibilityLabel("添加文件夹")
+          .accessibilityIdentifier("native-files-add-folder")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            isSelecting = true
+            selectedIDs = []
+          } label: {
+            Image(systemName: "checklist")
+          }
+          .tint(.primary)
+          .accessibilityLabel("多选")
+          .accessibilityIdentifier("native-files-enter-selection")
+        }
       }
     }
     .task(id: attempt) { await loadStorages() }
@@ -171,14 +185,16 @@ struct NativeFileManagerPage: View {
       guard storageOptionsReady else { return }
       await loadCurrentDirectory(forceRefresh: attempt > 0)
     }
+    .onDisappear { transferWatchTask?.cancel() }
     .sheet(item: $pendingTransfer) { item in
       NativeManualTransferSheet(
         session: session,
         fileItem: item,
         initialStorages: storages
-      ) { message in
+      ) { message, background in
         guard activeStorage == item.storage else { return }
         feedback = NativeFileFeedback(isError: false, message: message)
+        if background { startTransferCompletionWatch() }
         Task { await loadCurrentDirectory(forceRefresh: true) }
       }
     }
@@ -187,11 +203,69 @@ struct NativeFileManagerPage: View {
         invalidateNativeFileDirectory(
           storage: item.storage,
           path: URL(fileURLWithPath: item.path).deletingLastPathComponent().path, session: session)
+        exitSelectionMode()
         guard activeStorage == item.storage else { return }
         feedback = NativeFileFeedback(isError: false, message: message)
         Task { await loadCurrentDirectory(forceRefresh: true) }
       }
     }
+    .sheet(item: $batchTransferRequest) { request in
+      NativeManualTransferSheet(
+        session: session,
+        fileItems: request.items,
+        initialStorages: storages
+      ) { message, background in
+        exitSelectionMode()
+        feedback = NativeFileFeedback(isError: false, message: message)
+        if background { startTransferCompletionWatch() }
+        Task { await loadCurrentDirectory(forceRefresh: true) }
+      }
+    }
+    .sheet(item: $recognition) { result in
+      NativeFileRecognitionSheet(result: result)
+    }
+    .fileImporter(
+      isPresented: $showsLocalMediaImporter,
+      allowedContentTypes: [.movie, .video, .audio],
+      allowsMultipleSelection: false
+    ) { result in
+      switch result {
+      case .success(let urls):
+        guard let url = urls.first,
+          let kind = PlayableMediaFormat.kind(
+            forExtension: url.pathExtension, includeStreaming: false)
+        else {
+          feedback = NativeFileFeedback(isError: true, message: "无法识别所选本地媒体格式。")
+          return
+        }
+        let lease = SecurityScopedResourceLease(url: url)
+        Task { @MainActor in
+          NativeMediaPlaybackLauncher.shared.enqueueOrPlayLocalFile(
+            url: url, title: url.lastPathComponent, kind: kind,
+            securityScopeLease: lease, deleteAfterClose: false)
+        }
+      case .failure:
+        feedback = NativeFileFeedback(isError: true, message: "无法读取所选本地媒体文件。")
+      }
+    }
+    .confirmationDialog(
+      "删除选中项目",
+      isPresented: Binding(
+        get: { batchDeleteItems != nil },
+        set: { if !$0 { batchDeleteItems = nil } }
+      ),
+      titleVisibility: .visible
+    ) {
+      if let targets = batchDeleteItems {
+        Button("确认删除 \(targets.count) 项", role: .destructive) {
+          Task { await deleteItems(targets) }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text("此操作无法撤销。")
+    }
+    .overlay { busyOverlay }
     .alert("新建文件夹", isPresented: $showingNewFolder) {
       TextField("文件夹名称", text: $newFolderName)
       Button("创建") {
@@ -223,6 +297,275 @@ struct NativeFileManagerPage: View {
   /// 当前用户具备管理权限时允许新建目录、整理、重命名与删除文件。
   private var canManage: Bool {
     session.user.isSuperuser || session.user.allows(.init(category: .manage))
+  }
+
+  private enum NativeFileCategory {
+    case directory, video, audio, subtitle, lyrics, other
+  }
+
+  private static let subtitleExtensions: Set<String> = [
+    "srt", "ass", "ssa", "sub", "sup", "vtt", "smi", "idx",
+  ]
+  private static let lyricsExtensions: Set<String> = ["lrc"]
+  private static let recognizeCategories: Set<NativeFileCategory> = [.directory, .video, .audio]
+  private static let transferCategories: Set<NativeFileCategory> = [
+    .directory, .video, .audio, .subtitle, .lyrics,
+  ]
+
+  /// 多选集合只包含当前筛选结果中仍可见的项目。
+  private var selectedItems: [NativeFileItem] {
+    sortedItems.filter { selectedIDs.contains($0.id) }
+  }
+
+  private var allDisplayedSelected: Bool {
+    !sortedItems.isEmpty && sortedItems.allSatisfy { selectedIDs.contains($0.id) }
+  }
+
+  private func exitSelectionMode() {
+    isSelecting = false
+    selectedIDs = []
+  }
+
+  private func toggleSelection(_ item: NativeFileItem) {
+    if selectedIDs.contains(item.id) {
+      selectedIDs.remove(item.id)
+    } else {
+      selectedIDs.insert(item.id)
+    }
+  }
+
+  private func category(of item: NativeFileItem) -> NativeFileCategory {
+    if item.isDirectory { return .directory }
+    let ext = item.normalizedExtension
+    if Self.lyricsExtensions.contains(ext) || item.path.lowercased().hasSuffix(".lyricsfile.yaml") {
+      return .lyrics
+    }
+    if Self.subtitleExtensions.contains(ext) { return .subtitle }
+    switch PlayableMediaFormat.kind(forExtension: ext, includeStreaming: false) {
+    case .audio?: return .audio
+    case .video?: return .video
+    default: return .other
+    }
+  }
+
+  private func splitTargets(
+    _ targets: [NativeFileItem], allowed: Set<NativeFileCategory>
+  ) -> ([NativeFileItem], Int) {
+    let supported = targets.filter { allowed.contains(category(of: $0)) }
+    return (supported, targets.count - supported.count)
+  }
+
+  private func reportIgnored(_ count: Int) {
+    guard count > 0 else { return }
+    feedback = NativeFileFeedback(isError: false, message: "已忽略 \(count) 个不支持的项目。")
+  }
+
+  private func nonEmpty(_ value: String?) -> String? {
+    let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  private func handleRowTap(_ item: NativeFileItem) {
+    if isSelecting {
+      toggleSelection(item)
+    } else if item.isDirectory {
+      pathStack.append(item)
+    } else if NativeMediaPlaybackLauncher.isPlayableMediaExtension(item.fileExtension) {
+      Task { await playLocalFile(item) }
+    }
+  }
+
+  private func beginRecognize(_ item: NativeFileItem) {
+    guard recognizingItem == nil, busyMessage == nil else { return }
+    recognizingItem = item
+    busyMessage = "正在识别「\(item.displayName)」…"
+    Task {
+      defer {
+        recognizingItem = nil
+        busyMessage = nil
+      }
+      do {
+        let endpoint = try APIEndpoint(
+          path: ["media", "recognize_file"],
+          query: [URLQueryItem(name: "path", value: item.path)],
+          responseContract: .payload,
+          timeout: 90)
+        let context = try await session.request(endpoint, as: NativeFileRecognizeContext.self).value
+        recognition = makeRecognition(item: item, context: context)
+      } catch {
+        recognition = NativeFileRecognition(
+          fileName: item.displayName, lines: [], overview: nil,
+          error: "识别失败：\(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func makeRecognition(
+    item: NativeFileItem, context: NativeFileRecognizeContext
+  ) -> NativeFileRecognition {
+    let media = context.mediaInfo
+    let meta = context.metaInfo
+    guard
+      let title = nonEmpty(media?.title) ?? nonEmpty(media?.name) ?? nonEmpty(meta?.name)
+        ?? nonEmpty(meta?.title)
+    else {
+      return NativeFileRecognition(
+        fileName: item.displayName, lines: [], overview: nil,
+        error: "未识别到媒体信息，请检查文件命名或稍后重试。")
+    }
+    var lines: [(label: String, value: String)] = [("标题", title)]
+    if let original = nonEmpty(media?.originalTitle) ?? nonEmpty(media?.enTitle), original != title
+    {
+      lines.append(("原名", original))
+    }
+    let typeYear = [nonEmpty(media?.type), nonEmpty(media?.year)]
+      .compactMap { $0 }.joined(separator: " · ")
+    if !typeYear.isEmpty { lines.append(("类型", typeYear)) }
+    let seasonText =
+      nonEmpty(meta?.seasonEpisode) ?? nonEmpty(meta?.episode)
+      ?? media?.season.flatMap { $0 > 0 ? "第 \($0) 季" : nil }
+    if let seasonText { lines.append(("季集", seasonText)) }
+    if let source = nonEmpty(media?.mediaSource) ?? nonEmpty(meta?.mediaSource) {
+      lines.append(("数据源", source))
+    }
+    if let mediaID = nonEmpty(media?.mediaID) ?? nonEmpty(meta?.mediaID) {
+      lines.append(("媒体 ID", mediaID))
+    }
+    return NativeFileRecognition(
+      fileName: item.displayName, lines: lines, overview: nonEmpty(media?.overview), error: nil)
+  }
+
+  /// 等待服务端整理完成通知，收到后更新顶部提示条。
+  private func startTransferCompletionWatch() {
+    transferWatchTask?.cancel()
+    transferWatchTask = NativeTransferCompletionWatcher.start(session: session) { message in
+      feedback = NativeFileFeedback(isError: false, message: message)
+    }
+  }
+
+  private func beginScrape(_ targets: [NativeFileItem]) {
+    let (supported, ignored) = splitTargets(targets, allowed: Self.recognizeCategories)
+    reportIgnored(ignored)
+    guard !supported.isEmpty else { return }
+    if supported.count > 1 { exitSelectionMode() }
+    feedback = NativeFileFeedback(isError: false, message: "已提交服务器")
+    Task { await scrape(supported) }
+  }
+
+  private func scrape(_ targets: [NativeFileItem]) async {
+    if targets.count == 1 {
+      let item = targets[0]
+      do {
+        let endpoint = try APIEndpoint(
+          path: ["media", "scrape", item.storage],
+          method: .post,
+          body: try JSONEncoder().encode(item),
+          responseContract: .payload,
+          timeout: 110)
+        let resp = try await session.request(
+          endpoint, as: NativeManualTransferEnvelope<JSONValue>.self
+        ).value
+        let failed = resp.success == false
+        let detail =
+          nonEmpty(resp.message)
+          ?? (failed ? "刮削失败。" : "「\(item.displayName)」刮削完成。")
+        feedback = NativeFileFeedback(
+          isError: failed, message: failed ? "任务失败：\(detail)" : "任务已完成：\(detail)")
+      } catch {
+        feedback = NativeFileFeedback(isError: true, message: "任务失败：\(error.localizedDescription)")
+      }
+      return
+    }
+    var failed = 0
+    var firstError: String?
+    for item in targets {
+      do {
+        let endpoint = try APIEndpoint(
+          path: ["media", "scrape", item.storage],
+          method: .post,
+          body: try JSONEncoder().encode(item),
+          responseContract: .payload,
+          timeout: 110)
+        let resp = try await session.request(
+          endpoint, as: NativeManualTransferEnvelope<JSONValue>.self
+        ).value
+        if resp.success == false {
+          failed += 1
+          if firstError == nil { firstError = nonEmpty(resp.message) }
+        }
+      } catch {
+        failed += 1
+        if firstError == nil { firstError = error.localizedDescription }
+      }
+    }
+    let summary =
+      failed == 0
+      ? "已完成 \(targets.count) 项刮削。"
+      : "已刮削 \(targets.count - failed) 项，失败 \(failed) 项\(firstError.map { "：\($0)" } ?? "")"
+    feedback = NativeFileFeedback(isError: failed > 0, message: "任务已完成：\(summary)")
+  }
+
+  private func beginTransfer(_ targets: [NativeFileItem]) {
+    let (supported, ignored) = splitTargets(targets, allowed: Self.transferCategories)
+    reportIgnored(ignored)
+    guard let first = supported.first else { return }
+    if supported.count == 1 {
+      pendingTransfer = first
+    } else {
+      batchTransferRequest = NativeFileBatchTransferRequest(items: supported)
+    }
+  }
+
+  private func beginDelete(_ targets: [NativeFileItem]) {
+    guard !targets.isEmpty else { return }
+    if targets.count == 1 {
+      pendingDelete = targets.first
+    } else {
+      batchDeleteItems = targets
+    }
+  }
+
+  private func deleteItems(_ targets: [NativeFileItem]) async {
+    guard !targets.isEmpty else { return }
+    batchDeleteItems = nil
+    var failed = 0
+    var firstError: String?
+    for item in targets {
+      do {
+        let endpoint = try APIEndpoint(
+          path: ["storage", "delete"], method: .post, body: try JSONEncoder().encode(item))
+        try await session.perform(endpoint)
+      } catch {
+        failed += 1
+        if firstError == nil { firstError = error.localizedDescription }
+      }
+    }
+    exitSelectionMode()
+    invalidateNativeFileDirectory(
+      storage: currentDirectory.storage, path: currentDirectory.path, session: session)
+    await loadCurrentDirectory(forceRefresh: true)
+    feedback = NativeFileFeedback(
+      isError: failed > 0,
+      message: failed == 0
+        ? "已删除 \(targets.count) 项。"
+        : "已删除 \(targets.count - failed) 项，失败 \(failed) 项\(firstError.map { "：\($0)" } ?? "")")
+  }
+
+  @ViewBuilder
+  private var busyOverlay: some View {
+    if let busyMessage {
+      ZStack {
+        Color.black.opacity(0.28).ignoresSafeArea()
+        VStack(spacing: 10) {
+          ProgressView()
+          Text(busyMessage)
+            .font(.footnote)
+            .multilineTextAlignment(.center)
+        }
+        .padding(18)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+    }
   }
 
   /// 当前处于栈顶的目录节点。
@@ -288,21 +631,24 @@ struct NativeFileManagerPage: View {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
               Menu {
-                ForEach(storages) { storage in
-                  Button {
-                    if storage.value == activeStorage {
-                      if pathStack.count > 1 {
-                        pathStack = Array(pathStack.prefix(1))
-                      }
-                    } else {
-                      switchStorage(to: storage.value)
-                    }
-                  } label: {
-                    if storage.value == activeStorage {
-                      Label(storage.title, systemImage: "checkmark")
-                    } else {
-                      Text(storage.title)
-                    }
+                let localStorage =
+                  storages.first(where: {
+                    $0.value == "local" || $0.type == "local"
+                  }) ?? storages.first
+                if let localStorage {
+                  storageMenuButton(localStorage)
+                }
+                Divider()
+                Button {
+                  showsLocalMediaImporter = true
+                } label: {
+                  Label("本机媒体", systemImage: "iphone")
+                }
+                let otherStorages = storages.filter { $0.value != localStorage?.value }
+                if !otherStorages.isEmpty {
+                  Divider()
+                  ForEach(otherStorages) { storage in
+                    storageMenuButton(storage)
                   }
                 }
               } label: {
@@ -443,20 +789,43 @@ struct NativeFileManagerPage: View {
     .accessibilityIdentifier("native-files-address-bar")
   }
 
+  /// 存储下拉项保持 `/storage/options` 原始名称，仅以勾选标识当前实例。
+  @ViewBuilder
+  private func storageMenuButton(_ storage: NativeStorageOption) -> some View {
+    Button {
+      if storage.value == activeStorage {
+        if pathStack.count > 1 {
+          pathStack = Array(pathStack.prefix(1))
+        }
+      } else {
+        switchStorage(to: storage.value)
+      }
+    } label: {
+      if storage.value == activeStorage {
+        Label(storage.title, systemImage: "checkmark")
+      } else {
+        Text(storage.title)
+      }
+    }
+  }
+
   /// 单个目录或文件玻璃行；可播放音视频支持一键拉起原生本地播放器及完整长按菜单（整理/重命名/删除）。
   private func fileRow(_ item: NativeFileItem) -> some View {
     let playable =
       !item.isDirectory
       && NativeMediaPlaybackLauncher.isPlayableMediaExtension(item.fileExtension)
     let isOpeningPlay = playingFilePath == item.path
+    let selected = selectedIDs.contains(item.id)
     return CinematicPanel(padding: 12) {
       HStack(spacing: 12) {
+        if isSelecting {
+          Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(selected ? NativeTheme.brand : Color.secondary)
+            .accessibilityLabel(selected ? "已选中" : "未选中")
+        }
         Button {
-          if item.isDirectory {
-            pathStack.append(item)
-          } else if playable {
-            Task { await playLocalFile(item) }
-          }
+          handleRowTap(item)
         } label: {
           HStack(spacing: 12) {
             Group {
@@ -482,51 +851,107 @@ struct NativeFileManagerPage: View {
               }
             }
             Spacer(minLength: 4)
-            if item.isDirectory {
-              Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-            } else if playable {
-              Image(systemName: "play.circle.fill")
-                .font(.title3)
-                .foregroundStyle(NativeTheme.brand)
+            if !isSelecting {
+              if item.isDirectory {
+                Image(systemName: "chevron.right")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(.tertiary)
+              } else if playable {
+                Image(systemName: "play.circle.fill")
+                  .font(.title3)
+                  .foregroundStyle(NativeTheme.brand)
+              }
             }
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("native-file-open-\(item.safeIdentifier)")
+
+        Menu {
+          fileActionMenu(for: item)
+        } label: {
+          Image(systemName: "ellipsis")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 36, height: 36)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("native-file-actions-\(item.safeIdentifier)")
       }
     }
-    .contextMenu {
-      if playable {
+    .overlay {
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .strokeBorder(NativeTheme.brand.opacity(0.65), lineWidth: 1.2)
+        .opacity(isSelecting && selected ? 1 : 0)
+        .allowsHitTesting(false)
+    }
+    .onLongPressGesture {
+      if !isSelecting { isSelecting = true }
+      toggleSelection(item)
+    }
+  }
+
+  /// 行内操作菜单：单选时提供识别/刮削/重命名/整理/删除，批量时收敛为刮削/整理/删除。
+  @ViewBuilder
+  private func fileActionMenu(for item: NativeFileItem) -> some View {
+    let targets = isSelecting && !selectedItems.isEmpty ? selectedItems : [item]
+    if targets.count >= 2 {
+      if canManage {
         Button {
-          Task { await playLocalFile(item) }
+          beginScrape(targets)
         } label: {
-          Label("本地播放", systemImage: "play.fill")
+          Label("刮削 (\(targets.count))", systemImage: "wand.and.stars")
         }
       }
-      if item.isDirectory {
-        Button {
-          pathStack.append(item)
+      Button {
+        beginTransfer(targets)
+      } label: {
+        Label("整理 (\(targets.count))", systemImage: "tray.and.arrow.down")
+      }
+      if canManage {
+        Divider()
+        Button(role: .destructive) {
+          beginDelete(targets)
         } label: {
-          Label("打开目录", systemImage: "folder")
+          Label("删除 (\(targets.count))", systemImage: "trash")
+        }
+      }
+    } else if let target = targets.first {
+      let targetCategory = category(of: target)
+      if Self.recognizeCategories.contains(targetCategory) {
+        Button {
+          beginRecognize(target)
+        } label: {
+          Label("识别", systemImage: "wand.and.stars")
+        }
+      }
+      if canManage && Self.recognizeCategories.contains(targetCategory) {
+        Button {
+          beginScrape([target])
+        } label: {
+          Label("刮削", systemImage: "magnifyingglass")
         }
       }
       if canManage {
         Button {
-          pendingTransfer = item
-        } label: {
-          Label("整理", systemImage: "tray.and.arrow.down")
-        }
-        Button {
-          pendingRename = item
+          pendingRename = target
         } label: {
           Label("重命名", systemImage: "pencil")
         }
+      }
+      if Self.transferCategories.contains(targetCategory) {
+        Button {
+          beginTransfer([target])
+        } label: {
+          Label("整理", systemImage: "tray.and.arrow.down")
+        }
+      }
+      if canManage {
         Divider()
         Button(role: .destructive) {
-          pendingDelete = item
+          beginDelete([target])
         } label: {
           Label("删除", systemImage: "trash")
         }
@@ -605,6 +1030,7 @@ struct NativeFileManagerPage: View {
     items = []
     feedback = nil
     loadFailed = false
+    exitSelectionMode()
   }
 
   /// 读取可用存储选项（`GET /api/v1/storage/options`）。
@@ -711,6 +1137,7 @@ struct NativeFileManagerPage: View {
       items.removeAll { $0.id == item.id }
       NativePageDataCache.shared.set(
         items, for: "files|\(activeStorage)|\(currentDirectory.path)", session: session)
+      exitSelectionMode()
       feedback = NativeFileFeedback(isError: false, message: "已删除「\(item.displayName)」。")
     } catch is CancellationError {
       return
@@ -737,6 +1164,8 @@ private struct NativeFileRenameSheet: View {
   @State private var isSubmitting = false
   @State private var statusMessage: String?
   @State private var statusIsError = false
+  @State private var renameProgress: Double?
+  @State private var renameProgressText: String?
 
   init(session: NativeSession, item: NativeFileItem, onRenamed: @escaping (String) -> Void) {
     self.session = session
@@ -827,6 +1256,19 @@ private struct NativeFileRenameSheet: View {
               }
             }
 
+            if isSubmitting, let renameProgress {
+              CinematicPanel(padding: 11) {
+                VStack(alignment: .leading, spacing: 6) {
+                  ProgressView(value: min(max(renameProgress, 0), 100), total: 100)
+                  Text(renameProgressText ?? "正在准备批量重命名…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+
             if let statusMessage {
               CinematicPanel(padding: 11) {
                 HStack(spacing: 8) {
@@ -910,7 +1352,46 @@ private struct NativeFileRenameSheet: View {
     guard !trimmed.isEmpty else { return }
     isSubmitting = true
     statusMessage = nil
-    defer { isSubmitting = false }
+    renameProgress = nil
+    renameProgressText = nil
+    var progressTask: Task<Void, Never>?
+    if item.isDirectory && recursive {
+      renameProgress = 0
+      renameProgressText = "正在准备批量重命名…"
+      if let endpoint = try? APIEndpoint(
+        path: ["system", "progress", "batchrename"],
+        responseContract: .eventStream,
+        timeout: 120),
+        let stream = try? session.streamEvents(endpoint)
+      {
+        progressTask = Task {
+          do {
+            for try await event in stream {
+              if Task.isCancelled { break }
+              guard let data = event.data.data(using: .utf8),
+                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+              else { continue }
+              if let value = object["value"] as? Double {
+                renameProgress = value
+              } else if let value = object["value"] as? Int {
+                renameProgress = Double(value)
+              }
+              if let text = object["text"] as? String, !text.isEmpty, text != "null" {
+                renameProgressText = text
+              }
+            }
+          } catch {
+            // 进度流异常不阻断重命名请求本身
+          }
+        }
+      }
+    }
+    defer {
+      progressTask?.cancel()
+      isSubmitting = false
+      renameProgress = nil
+      renameProgressText = nil
+    }
     do {
       let body = try JSONEncoder().encode(item)
       var query = [URLQueryItem(name: "new_name", value: trimmed)]
@@ -945,6 +1426,7 @@ private struct NativeFileRenameSheet: View {
 /// 支持从文件管理（`fileItem`）或整理历史（`historyLogID`）拉起，自动匹配目标目录、检测历史记录、预览结果与提交整理。
 @MainActor
 struct NativeManualTransferSheet: View {
+  /// 继承目录配置、强制开启与强制关闭的三态选项。
   private enum TriStateChoice: String, CaseIterable, Identifiable {
     case auto = "跟随目录设置"
     case enabled = "开启"
@@ -961,11 +1443,13 @@ struct NativeManualTransferSheet: View {
 
   let session: NativeSession
   let fileItem: NativeFileItem?
+  let fileItems: [NativeFileItem]
   let historyLogID: Int?
   let sourceTitleHint: String
   let sourcePathHint: String
   let sourceStorageHint: String
-  let onCompleted: (String) -> Void
+  /// 提交结果文案与是否走后台队列（后台由服务端执行，需要等待完成通知）。
+  let onCompleted: (String, Bool) -> Void
 
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -1053,10 +1537,11 @@ struct NativeManualTransferSheet: View {
     session: NativeSession,
     fileItem: NativeFileItem,
     initialStorages: [NativeStorageOption] = [],
-    onCompleted: @escaping (String) -> Void
+    onCompleted: @escaping (String, Bool) -> Void
   ) {
     self.session = session
     self.fileItem = fileItem
+    self.fileItems = []
     self.historyLogID = nil
     self.sourceTitleHint = fileItem.displayName
     self.sourcePathHint = fileItem.path
@@ -1066,6 +1551,31 @@ struct NativeManualTransferSheet: View {
       initialValue: initialStorages.isEmpty
         ? [NativeStorageOption(value: "local", title: "本地")] : initialStorages)
     _targetStorage = State(initialValue: fileItem.storage)
+    _fromHistory = State(initialValue: false)
+  }
+
+  /// 从文件管理多选批量整理。
+  init(
+    session: NativeSession,
+    fileItems: [NativeFileItem],
+    initialStorages: [NativeStorageOption] = [],
+    onCompleted: @escaping (String, Bool) -> Void
+  ) {
+    self.session = session
+    self.fileItem = fileItems.count == 1 ? fileItems.first : nil
+    self.fileItems = fileItems
+    self.historyLogID = nil
+    self.sourceTitleHint =
+      fileItems.count == 1 ? (fileItems.first?.displayName ?? "") : "已选 \(fileItems.count) 项"
+    self.sourcePathHint =
+      fileItems.count == 1
+      ? (fileItems.first?.path ?? "") : "批量手动整理（\(fileItems.count) 项）"
+    self.sourceStorageHint = fileItems.first?.storage ?? "local"
+    self.onCompleted = onCompleted
+    _storages = State(
+      initialValue: initialStorages.isEmpty
+        ? [NativeStorageOption(value: "local", title: "本地")] : initialStorages)
+    _targetStorage = State(initialValue: fileItems.first?.storage ?? "local")
     _fromHistory = State(initialValue: false)
   }
 
@@ -1079,10 +1589,11 @@ struct NativeManualTransferSheet: View {
     defaultMediaType: String?,
     defaultMediaSource: String?,
     defaultMediaID: String?,
-    onCompleted: @escaping (String) -> Void
+    onCompleted: @escaping (String, Bool) -> Void
   ) {
     self.session = session
     self.fileItem = nil
+    self.fileItems = []
     self.historyLogID = historyLogID
     self.sourceTitleHint = titleHint
     self.sourcePathHint = sourceHint ?? "历史记录 #\(historyLogID)"
@@ -1214,7 +1725,8 @@ struct NativeManualTransferSheet: View {
           Image(
             systemName: historyLogID != nil
               ? "arrow.clockwise.circle.fill"
-              : (fileItem?.symbolName ?? "doc.fill")
+              : (fileItems.count > 1
+                ? "square.stack.3d.up.fill" : (fileItem?.symbolName ?? "doc.fill"))
           )
           .font(.title3)
           .foregroundStyle(appearance.accentColor)
@@ -2021,10 +2533,17 @@ struct NativeManualTransferSheet: View {
     let cleanedFormat = episodeFormat.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanedGroup = episodeGroup.trimmingCharacters(in: .whitespacesAndNewlines)
 
+    let isBatch = fileItems.count > 1
     return NativeManualTransferPayload(
-      fileitem: fileItem.map {
-        $0.withStorage(NativeStorageOption.resolve($0.storage, in: storages))
-      },
+      fileitem: isBatch
+        ? nil
+        : (fileItems.first ?? fileItem).map {
+          $0.withStorage(NativeStorageOption.resolve($0.storage, in: storages))
+        },
+      fileitems: isBatch
+        ? fileItems.map {
+          $0.withStorage(NativeStorageOption.resolve($0.storage, in: storages))
+        } : nil,
       logid: historyLogID,
       targetStorage: targetStorage.isEmpty ? nil : targetStorage,
       targetPath: onlyForMatch || trimmedTargetPath.isEmpty ? nil : trimmedTargetPath,
@@ -2096,10 +2615,15 @@ struct NativeManualTransferSheet: View {
             ? resp.message! : (resp.data?.message ?? "整理提交失败，请检查参数后重试。")
           return
         }
-        let message =
-          resp.message?.isEmpty == false
-          ? resp.message!
-          : (runInBackground ? "已提交后台整理任务「\(sourceTitleHint)」。" : "整理已完成「\(sourceTitleHint)」。")
+        let message: String
+        if runInBackground {
+          message = "已提交服务器"
+        } else {
+          message =
+            resp.message?.isEmpty == false
+            ? resp.message!
+            : (resp.data?.message ?? "整理已完成「\(sourceTitleHint)」。")
+        }
         if let item = payload.fileitem {
           invalidateNativeFileDirectory(
             storage: item.storage,
@@ -2109,7 +2633,7 @@ struct NativeManualTransferSheet: View {
         if !targetPath.isEmpty {
           invalidateNativeFileDirectory(storage: targetStorage, path: targetPath, session: session)
         }
-        onCompleted(message)
+        onCompleted(message, runInBackground)
         dismiss()
       }
     } catch {
@@ -2596,6 +3120,122 @@ private struct NativeRecommendNameResponse: Decodable, Sendable {
   let data: NamePayload?
 }
 
+/// 批量整理请求：数组本身不能作为 `sheet(item:)` 的稳定标识。
+private struct NativeFileBatchTransferRequest: Identifiable {
+  let id = UUID()
+  let items: [NativeFileItem]
+}
+
+/// 文件路径识别结果弹窗数据。
+private struct NativeFileRecognition: Identifiable {
+  let id = UUID()
+  let fileName: String
+  let lines: [(label: String, value: String)]
+  let overview: String?
+  let error: String?
+}
+
+/// `GET /api/v1/media/recognize_file` 上下文载荷，仅保留列表展示字段。
+private struct NativeFileRecognizeContext: Decodable, Sendable {
+  struct Meta: Decodable, Sendable {
+    let name: String?
+    let title: String?
+    let type: String?
+    let year: String?
+    let seasonEpisode: String?
+    let episode: String?
+    let mediaSource: String?
+    let mediaID: String?
+
+    private enum CodingKeys: String, CodingKey {
+      case name, title, type, year, episode
+      case seasonEpisode = "season_episode"
+      case mediaSource = "media_source"
+      case mediaID = "media_id"
+    }
+  }
+
+  struct Media: Decodable, Sendable {
+    let title: String?
+    let name: String?
+    let type: String?
+    let year: String?
+    let season: Int?
+    let originalTitle: String?
+    let enTitle: String?
+    let overview: String?
+    let mediaSource: String?
+    let mediaID: String?
+
+    private enum CodingKeys: String, CodingKey {
+      case title, name, type, year, season, overview
+      case originalTitle = "original_title"
+      case enTitle = "en_title"
+      case mediaSource = "media_source"
+      case mediaID = "media_id"
+    }
+  }
+
+  let metaInfo: Meta?
+  let mediaInfo: Media?
+
+  private enum CodingKeys: String, CodingKey {
+    case metaInfo = "meta_info"
+    case mediaInfo = "media_info"
+  }
+}
+
+/// 识别结果半屏弹窗：展示规范标题、类型、季集与数据源，失败时给出原因。
+private struct NativeFileRecognitionSheet: View {
+  let result: NativeFileRecognition
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          Text(result.fileName)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+          if let error = result.error {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+              .font(.subheadline)
+              .foregroundStyle(.orange)
+          } else {
+            ForEach(Array(result.lines.enumerated()), id: \.offset) { entry in
+              HStack(alignment: .top, spacing: 10) {
+                Text(entry.element.label)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .frame(width: 58, alignment: .leading)
+                Text(entry.element.value)
+                  .font(.subheadline.weight(.medium))
+              }
+            }
+            if let overview = result.overview {
+              Text(overview)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(6)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+      }
+      .navigationTitle("识别媒体信息")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("关闭") { dismiss() }
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+}
+
 /// 通用 `_SchemaResponse` 信封。
 private struct NativeManualTransferEnvelope<T: Decodable & Sendable>: Decodable, Sendable {
   let success: Bool?
@@ -2665,6 +3305,7 @@ private struct NativeManualHistoryInfo: Decodable, Sendable {
 /// `POST /api/v1/transfer/manual` 请求体（严格匹配 `ManualTransferItem`）。
 private struct NativeManualTransferPayload: Encodable, Sendable {
   let fileitem: NativeFileItem?
+  let fileitems: [NativeFileItem]?
   let logid: Int?
   let targetStorage: String?
   let targetPath: String?
@@ -2691,6 +3332,7 @@ private struct NativeManualTransferPayload: Encodable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case fileitem
+    case fileitems
     case logid
     case targetStorage = "target_storage"
     case targetPath = "target_path"
@@ -2779,5 +3421,61 @@ private struct NativeManualMediaCandidate: Decodable, Sendable, Identifiable {
     case mediaID = "media_id"
     case musicType = "music_type"
     case posterPath = "poster_path"
+  }
+}
+
+/// `GET /api/v1/message/web` 中用于判断整理完成的字段。
+private struct NativeCompletionNotifyItem: Decodable, Sendable {
+  let id: Int
+  let mtype: String?
+  let title: String?
+  let text: String?
+}
+
+/// 轮询服务端消息，发现新的「整理入库」通知后回调一次完成提示。
+@MainActor
+enum NativeTransferCompletionWatcher {
+  /// 返回可取消的等待任务，仅在收到基线之后的新整理通知时回调。
+  static func start(
+    session: NativeSession,
+    onCompleted: @escaping @MainActor (String) -> Void
+  ) -> Task<Void, Never> {
+    Task { @MainActor in
+      // 拿不到基线就放弃等待，避免把历史通知误判成本次任务完成。
+      guard let baseline = await fetch(session: session) else { return }
+      let seen = Set(baseline.map(\.id))
+      for _ in 0..<240 {
+        try? await Task.sleep(nanoseconds: 30_000_000_000)
+        if Task.isCancelled { return }
+        guard let items = await fetch(session: session) else { continue }
+        guard let hit = items.first(where: { !seen.contains($0.id) && isOrganize($0) }) else {
+          continue
+        }
+        let title = (hit.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = (hit.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        onCompleted(detail.isEmpty ? "任务已完成：\(title)" : "任务已完成：\(title) · \(detail)")
+        return
+      }
+    }
+  }
+
+  /// 通过发起整理时的固定会话读取消息，读取失败时不推断任务完成。
+  private static func fetch(session: NativeSession) async -> [NativeCompletionNotifyItem]? {
+    guard
+      let endpoint = try? APIEndpoint(
+        path: ["message", "web"],
+        query: [
+          URLQueryItem(name: "page", value: "1"),
+          URLQueryItem(name: "size", value: "20"),
+        ])
+    else { return nil }
+    return try? await session.request(endpoint, as: [NativeCompletionNotifyItem].self).value
+  }
+
+  /// 兼容整理通知的类型与历史标题文案。
+  private static func isOrganize(_ item: NativeCompletionNotifyItem) -> Bool {
+    if item.mtype?.trimmingCharacters(in: .whitespacesAndNewlines) == "整理入库" { return true }
+    let haystack = [item.mtype ?? "", item.title ?? "", item.text ?? ""].joined(separator: " ")
+    return haystack.contains("整理完成") || haystack.contains("整理入库") || haystack.contains("已入库")
   }
 }

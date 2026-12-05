@@ -398,6 +398,7 @@ class NativeHttpTransport(
         body: String? = null,
         contentType: String = "application/json; charset=utf-8",
         extraHeaders: Map<String, String> = emptyMap(),
+        readTimeoutSeconds: Long? = null,
     ): NativeHttpResponse = withContext(Dispatchers.IO) {
         val onAuthFailure = authFailureHandler(url, token)
         val reqBuilder = Request.Builder().url(url)
@@ -415,7 +416,12 @@ class NativeHttpTransport(
             "PATCH" -> reqBuilder.patch(requestBody ?: "".toRequestBody(contentType.toMediaType()))
             else -> reqBuilder.method(method.uppercase(), requestBody)
         }
-        client().newCall(reqBuilder.build()).execute().use { resp ->
+        val callClient = if (readTimeoutSeconds != null) {
+            client().newBuilder().readTimeout(readTimeoutSeconds, TimeUnit.SECONDS).build()
+        } else {
+            client()
+        }
+        callClient.newCall(reqBuilder.build()).execute().use { resp ->
             val headersMap = resp.headers.names().associateWith { resp.headers[it].orEmpty() }
             val bodyText = resp.body?.string().orEmpty()
             notifyAuthDecision(onAuthFailure, resp.code, bodyText)

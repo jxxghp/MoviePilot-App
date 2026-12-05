@@ -100,8 +100,9 @@ function pageHarness(source, className, names, globals, withFields = false) {
 const libraryMethods = ['playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
   'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
   'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
-  'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'ownsTransfer',
-  'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer']
+  'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'openManualTransferSession', 'ownsTransfer',
+  'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer',
+  'stopTransferWatch']
 
 /** 使用真实文件页状态和方法，网络回执与容器回调由用例控制。 */
 function library(repo) {
@@ -172,6 +173,38 @@ test('文件列表和子目录/整理请求保留完整远端 FileItem，仅覆�
   assert.equal(legacy.fileid, 'remote-1')
   await repo.fetchStorageFiles('smb', '/')
   assert.equal(bodies[1].storage, 'smb')
+})
+
+/** 执行真实存储操作方法，验证 ArkTS 显式查询字典和源文件身份没有互相覆盖。 */
+test('重命名、新建目录和识别请求使用明确的查询字段并保留原始存储身份', async () => {
+  const { repo } = repository()
+  const requests = []
+  repo.postJsonQuery = async (segments, query, payload) => {
+    requests.push({ path: segments.join('/'), query, body: parseNative(payload) })
+    return { status: 200, body: '{"success":true}' }
+  }
+  const directory = file()
+  assert.equal((await repo.renameStorageItem(directory, ' renamed ', true, work)).ok, true)
+  assert.equal((await repo.createStorageFolder(directory, ' new folder ', work)).ok, true)
+  assert.deepEqual(requests.map(request => [request.path, Object.entries(request.query)]), [
+    ['storage/rename', [['new_name', 'renamed'], ['recursive', 'true']]],
+    ['storage/mkdir', [['name', 'new folder']]],
+  ])
+  for (const request of requests) {
+    assert.equal(request.body.storage, work)
+    assert.equal(request.body.fileid, 'remote-1')
+    assert.equal(request.body.extra.number, 9007199254740993n)
+  }
+  assert.equal((await repo.renameStorageItem(directory, '../invalid')).ok, false)
+  assert.equal((await repo.createStorageFolder(directory, 'invalid/name')).ok, false)
+  assert.equal(requests.length, 2)
+  repo.get = async (segments, query) => {
+    assert.equal(segments.join('/'), 'media/recognize_file')
+    assert.deepEqual(Object.entries(query), [['path', '/media/video.mkv']])
+    return { status: 404, body: '{}' }
+  }
+  assert.equal(await repo.recognizeStoragePath(' /media/video.mkv '), null)
+  assert.equal(parseNative(directory.rawJson).storage, 'smb')
 })
 
 test('目录编辑合并最新扩展字段，未编辑兄弟目录和大整数原样保留，删除同样无损', async () => {
@@ -336,6 +369,26 @@ test('手动整理固定完整源项、两端 ID，兄弟账号过滤链接和�
   assert.equal(body.fileitem.extra.number, 9007199254740993n)
   assert.equal(body.target_storage, work)
   assert.equal(body.transfer_type, undefined)
+})
+
+/** 批量入口复用实际会话初始化，完整源项及账号身份必须保留到请求体。 */
+test('批量整理会话保留所有原始文件项、账号 ID 与大整数扩展', async () => {
+  const page = library({ fetchDirectories: async () => [],
+    matchManualTransferTargetPath: async () => null, matchManualTransferHistory: async () => null })
+  Object.assign(page, { storages: catalog, storageOptionsReady: true })
+  const files = [file(home, 'file', '/media/a.mkv'), file(home, 'file', '/media/b.mkv')]
+  await page.openManualTransferSession(null, files, null, home, '已选 2 项', '/media')
+  assert.equal(page.mtOptionsReady, true)
+  const body = parseNative(page.buildManualPayload(false))
+  assert.equal(body.fileitem, undefined)
+  assert.equal(body.fileitems.length, 2)
+  assert.deepEqual(body.fileitems.map(item => item.path), ['/media/a.mkv', '/media/b.mkv'])
+  for (const item of body.fileitems) {
+    assert.equal(item.storage, home)
+    assert.equal(item.fileid, 'remote-1')
+    assert.equal(item.extra.number, 9007199254740993n)
+  }
+  assert.equal(parseNative(files[0].rawJson).storage, 'smb')
 })
 
 test('关闭重开和用户改变目标后迟到匹配/预览不覆盖当前整理会话', async () => {

@@ -169,6 +169,7 @@ import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.PlaybackSyncSessionTracker
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.ServerTaskNotifier
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.WorkflowItemDto
 import com.moviepilot.rustcore.PermissionsFfi
@@ -350,6 +351,10 @@ fun MoviePilotRootShell(
     val savedServers by repository.savedServers.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    // 刮削/整理在服务端完成后，以全局 Snackbar 告知任务已完成。
+    LaunchedEffect(Unit) {
+        ServerTaskNotifier.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
     val saveableStateHolder = rememberSaveableStateHolder()
     val localHistoryStore = remember(context) { LocalPlaybackHistoryStore(context) }
     val medalJson = remember { Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true } }

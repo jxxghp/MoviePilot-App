@@ -212,6 +212,26 @@ data class StorageFileDto(
     }
 }
 
+/** 存储文件路径识别结果摘要（`GET /api/v1/media/recognize_file`）。 */
+data class StorageRecognizeResultDto(
+    val title: String = "",
+    val originalTitle: String = "",
+    val type: String = "",
+    val year: String = "",
+    val seasonEpisode: String = "",
+    val mediaSource: String = "",
+    val mediaId: String = "",
+    val overview: String = "",
+    /** 海报相对路径，交由仓库统一解析为可加载地址。 */
+    val posterPath: String = "",
+    /** 全剧总集数（TMDB 元数据），未知为 0。 */
+    val episodeCount: Int = 0,
+    /** 全剧季数，未知为 0。 */
+    val seasonCount: Int = 0,
+    /** 本次命中的具体季集，如 `S01E02`；文件夹或无集号时为空。 */
+    val itemEpisode: String = "",
+)
+
 /** 仪表盘核心统计。 */
 @Serializable
 data class DashboardStatsDto(
@@ -887,6 +907,10 @@ data class TransferQueueItemDto(
     val dest: String = "",
     val state: String = "",
     val size: Long = 0L,
+    val storage: String = "",
+    val type: String = "dir",
+    val path: String = "",
+    val name: String = "",
 )
 
 /** 媒体服务器客户端摘要（对应 `GET /api/v1/mediaserver/clients`）。 */

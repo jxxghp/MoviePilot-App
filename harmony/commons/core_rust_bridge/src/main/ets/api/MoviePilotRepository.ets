@@ -378,6 +378,32 @@ export interface MpStorageFile {
   rawJson?: string;
 }
 
+/** 存储写操作结果。 */
+export interface MpStorageActionResult {
+  ok: boolean;
+  message: string;
+}
+
+/** 文件路径媒体识别摘要（`/api/v1/media/recognize_file`）。 */
+export interface MpStorageRecognizeResult {
+  title: string;
+  originalTitle: string;
+  type: string;
+  year: string;
+  seasonEpisode: string;
+  mediaSource: string;
+  mediaId: string;
+  overview: string;
+  /** 海报相对路径，交由仓库统一解析。 */
+  posterPath: string;
+  /** 全剧总集数（TMDB 元数据），未知为 0。 */
+  episodeCount: number;
+  /** 全剧季数，未知为 0。 */
+  seasonCount: number;
+  /** 本次命中的具体季集，如 `S01E02`。 */
+  itemEpisode: string;
+}
+
 export interface MpTransferHistoryItem {
   id: number;
   title: string;
@@ -2062,6 +2088,7 @@ export class MoviePilotRepository {
     return RustCoreBridge.buildV3EndpointUrl(this.baseUrl, segments, query, trailingSlash);
   }
 
+  /** 使用当前实例的鉴权边界执行带查询参数的 GET 请求。 */
   async get(
     segments: string[],
     query: Record<string, string> = {},
@@ -2107,6 +2134,7 @@ export class MoviePilotRepository {
     return this.transport.execute(url, 'POST', this.token, payload, 'application/json', extraHeaders);
   }
 
+  /** 将查询参数与 JSON 请求体分别编码，保留存储操作的原始文件定位信息。 */
   async postJsonQuery(segments: string[], query: Record<string, string>, payload: string, trailingSlash: boolean = false): Promise<NativeHttpResponse> {
     const url = this.buildEndpointUrlSafe(segments, query, trailingSlash);
     return this.transport.execute(url, 'POST', this.token, payload, 'application/json');
@@ -4357,6 +4385,178 @@ export class MoviePilotRepository {
       });
     }
     return out;
+  }
+
+  /** 重命名存储文件或目录（`POST /api/v1/storage/rename`）。 */
+  async renameStorageItem(
+    file: MpStorageFile,
+    newName: string,
+    recursive: boolean = false,
+    sourceStorage: string = ''
+  ): Promise<MpStorageActionResult> {
+    const clean = newName.trim();
+    if (clean.length === 0) { return { ok: false, message: '新名称不能为空' }; }
+    if (clean.indexOf('/') >= 0 || clean.indexOf('\\') >= 0) {
+      return { ok: false, message: '名称不能包含路径分隔符' };
+    }
+    const reference = sourceStorage.length > 0 ? sourceStorage : (file.storage || 'local');
+    const query: Record<string, string> = {};
+    query['new_name'] = clean;
+    if (recursive) { query['recursive'] = 'true'; }
+    const payload = stringifyStorageRequest(storageFileRequestItem(file, reference));
+    const resp = await this.postJsonQuery(['storage', 'rename'], query, payload);
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = root ? boolVal(root, 'success', resp.status >= 200 && resp.status < 300)
+      : (resp.status >= 200 && resp.status < 300);
+    const rawMsg = root ? strVal(root, 'message') : '';
+    return {
+      ok,
+      message: rawMsg.length > 0 ? rawMsg : (ok ? `已重命名为「${clean}」` : `重命名失败（HTTP ${resp.status}）`)
+    };
+  }
+
+  /** 在指定目录创建子文件夹（`POST /api/v1/storage/mkdir`）。 */
+  async createStorageFolder(
+    directory: MpStorageFile,
+    name: string,
+    sourceStorage: string = ''
+  ): Promise<MpStorageActionResult> {
+    const clean = name.trim();
+    if (clean.length === 0) { return { ok: false, message: '文件夹名称不能为空' }; }
+    if (clean.indexOf('/') >= 0 || clean.indexOf('\\') >= 0) {
+      return { ok: false, message: '名称不能包含路径分隔符' };
+    }
+    const reference = sourceStorage.length > 0 ? sourceStorage : (directory.storage || 'local');
+    const payload = stringifyStorageRequest(storageFileRequestItem(directory, reference));
+    const query: Record<string, string> = {};
+    query['name'] = clean;
+    const resp = await this.postJsonQuery(['storage', 'mkdir'], query, payload);
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = root ? boolVal(root, 'success', resp.status >= 200 && resp.status < 300)
+      : (resp.status >= 200 && resp.status < 300);
+    const rawMsg = root ? strVal(root, 'message') : '';
+    return {
+      ok,
+      message: rawMsg.length > 0 ? rawMsg : (ok ? `已创建文件夹「${clean}」` : `创建文件夹失败（HTTP ${resp.status}）`)
+    };
+  }
+
+  /** 删除存储文件或目录（`POST /api/v1/storage/delete`）。 */
+  async deleteStorageItem(
+    file: MpStorageFile,
+    sourceStorage: string = ''
+  ): Promise<MpStorageActionResult> {
+    const reference = sourceStorage.length > 0 ? sourceStorage : (file.storage || 'local');
+    const payload = stringifyStorageRequest(storageFileRequestItem(file, reference));
+    const resp = await this.postJson(['storage', 'delete'], payload);
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = root ? boolVal(root, 'success', resp.status >= 200 && resp.status < 300)
+      : (resp.status >= 200 && resp.status < 300);
+    const rawMsg = root ? strVal(root, 'message') : '';
+    return {
+      ok,
+      message: rawMsg.length > 0 ? rawMsg : (ok ? `已删除「${file.name}」` : `删除失败（HTTP ${resp.status}）`)
+    };
+  }
+
+  /** 识别存储路径对应的媒体身份（`GET /api/v1/media/recognize_file`）。 */
+  async recognizeStoragePath(path: string): Promise<MpStorageRecognizeResult | null> {
+    const cleaned = path.trim();
+    if (cleaned.length === 0) { return null; }
+    const query: Record<string, string> = {};
+    query['path'] = cleaned;
+    const resp = await this.get(['media', 'recognize_file'], query);
+    if (resp.status < 200 || resp.status >= 300) { return null; }
+    // 统一响应封装为 `{success, message, data}`，识别实体位于 `data` 内。
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    if (!root) { return null; }
+    const metaRaw: Object | undefined = root['meta_info'];
+    const mediaRaw: Object | undefined = root['media_info'];
+    const meta = asRec(metaRaw);
+    const media = asRec(mediaRaw);
+    const title = strVal(media, 'title') || strVal(media, 'name') || strVal(meta, 'name') || strVal(meta, 'title');
+    if (title.length === 0) { return null; }
+
+    /** 季集数字不足两位时补零，保持识别结果的规范显示。 */
+    const pad2 = (value: number): string => {
+      const text = String(Math.round(value));
+      return text.length >= 2 ? text : `0${text}`;
+    };
+    const beginSeason = numVal(meta, 'begin_season', -1);
+    const beginEpisode = numVal(meta, 'begin_episode', -1);
+    const endEpisode = numVal(meta, 'end_episode', -1);
+    let itemEpisode = '';
+    if (beginSeason >= 0 && beginEpisode >= 0) {
+      itemEpisode = `S${pad2(beginSeason)}E${pad2(beginEpisode)}`;
+      if (endEpisode > beginEpisode) { itemEpisode += `-E${pad2(endEpisode)}`; }
+    } else {
+      itemEpisode = strVal(meta, 'season_episode');
+    }
+
+    const seasonsRec: Object | undefined = media ? media['seasons'] : undefined;
+    const seasons = asRec(seasonsRec);
+    let seasonsEpisodes = 0;
+    let seasonsCount = 0;
+    if (seasons) {
+      const keys = Object.keys(seasons);
+      seasonsCount = keys.length;
+      for (let i = 0; i < keys.length; i++) {
+        const list = seasons[keys[i]];
+        if (Array.isArray(list)) { seasonsEpisodes += (list as Object[]).length; }
+      }
+    }
+    const episodeCount = numVal(media, 'number_of_episodes', 0) > 0
+      ? Math.round(numVal(media, 'number_of_episodes', 0)) : seasonsEpisodes;
+    const seasonCount = numVal(media, 'number_of_seasons', 0) > 0
+      ? Math.round(numVal(media, 'number_of_seasons', 0)) : seasonsCount;
+
+    return {
+      title,
+      originalTitle: strVal(media, 'original_title') || strVal(media, 'en_title'),
+      type: strVal(media, 'type') || strVal(meta, 'type'),
+      year: strVal(media, 'year') || strVal(meta, 'year'),
+      seasonEpisode: itemEpisode,
+      mediaSource: strVal(media, 'media_source') || strVal(meta, 'media_source'),
+      mediaId: strVal(media, 'media_id') || strVal(meta, 'media_id'),
+      overview: strVal(media, 'overview'),
+      posterPath: strVal(media, 'poster_path'),
+      episodeCount,
+      seasonCount,
+      itemEpisode
+    };
+  }
+
+  /** 按路径自动识别并刮削存储项目（`POST /api/v1/media/scrape/{storage}`）。 */
+  async scrapeStorageItem(
+    file: MpStorageFile,
+    sourceStorage: string = ''
+  ): Promise<MpStorageActionResult> {
+    if (file.path.trim().length === 0) { return { ok: false, message: '刮削路径无效' }; }
+    const reference = sourceStorage.length > 0 ? sourceStorage : (file.storage || 'local');
+    const payload = stringifyStorageRequest(storageFileRequestItem(file, reference));
+    const resp = await this.postJsonQuery(['media', 'scrape', reference], {}, payload);
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = root ? boolVal(root, 'success', resp.status >= 200 && resp.status < 300)
+      : (resp.status >= 200 && resp.status < 300);
+    const rawMsg = root ? strVal(root, 'message') : '';
+    return {
+      ok,
+      message: rawMsg.length > 0 ? rawMsg : (ok ? `「${file.name}」刮削完成` : `刮削失败（HTTP ${resp.status}）`)
+    };
+  }
+
+  /** 订阅系统处理进度 SSE；返回取消函数，操作结束后必须调用以释放连接。 */
+  startSystemProgressStream(
+    processType: string,
+    onProgress: (percent: number, text: string) => void
+  ): () => void {
+    if (processType.length === 0) { return () => {}; }
+    const url = this.buildEndpointUrlSafe(['system', 'progress', processType], {}, false);
+    return this.transport.startSseGet(url, this.token, {}, (ev: SseEventChunk) => {
+      const rec = asRec(parseJsonSafe(ev.data));
+      if (!rec) { return; }
+      onProgress(numVal(rec, 'value', 0), strVal(rec, 'text'));
+    });
   }
 
   async fetchTransferHistory(page: number = 1, count: number = 30): Promise<MpTransferHistoryItem[]> {

@@ -811,6 +811,109 @@ export class NativeRcpTransport {
     }
   }
 
+  /**
+   * 发起真实 SSE 流式 GET 请求并返回取消函数，用于 `/system/progress/{type}` 进度订阅。
+   */
+  startSseGet(
+    url: string,
+    token: string,
+    extraHeaders: Record<string, string>,
+    onEvent: (ev: SseEventChunk) => void
+  ): () => void {
+    const client = http.createHttp();
+    const header: Record<string, string> = {};
+    header['Accept'] = 'text/event-stream, application/json, */*';
+    const sameOrigin = this.isSameOriginUrl(url);
+    if (sameOrigin && token.length > 0) {
+      header['Authorization'] = `Bearer ${token}`;
+    }
+    if (sameOrigin) {
+      const cookieStr = this.getCookieHeader();
+      if (cookieStr.length > 0) {
+        header['Cookie'] = cookieStr;
+      }
+      this.applyCloudflareHeaders(header, url);
+    }
+    const keys = Object.keys(extraHeaders);
+    for (let i = 0; i < keys.length; i++) {
+      header[keys[i]] = extraHeaders[keys[i]];
+    }
+
+    const decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+    let pending = '';
+    let dataLines: string[] = [];
+    let disposed = false;
+
+    const flushEvent = () => {
+      if (dataLines.length === 0) { return; }
+      const joined = dataLines.join('\n').trim();
+      dataLines = [];
+      if (!disposed && joined.length > 0 && joined !== '[DONE]') {
+        onEvent({ event: 'message', data: joined });
+      }
+    };
+
+    const consumeLines = (text: string) => {
+      pending += text;
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].replace(/\r$/, '');
+        if (line.length === 0) {
+          flushEvent();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.substring(5).trim());
+        }
+      }
+    };
+
+    client.on('headersReceive', (hdr: Object) => {
+      this.captureSetCookies(url, hdr);
+    });
+    client.on('dataReceive', (buf: ArrayBuffer) => {
+      if (disposed) { return; }
+      const chunkStr = decoder.decodeToString(new Uint8Array(buf), { stream: true });
+      consumeLines(chunkStr);
+    });
+
+    const streamOpts: http.HttpRequestOptions = {
+      method: http.RequestMethod.GET,
+      header: header,
+      connectTimeout: 20000,
+      readTimeout: 300000,
+      usingCache: false
+    };
+    if (this.allowSelfSigned) {
+      streamOpts.remoteValidation = 'skip';
+    }
+
+    client.requestInStream(url, streamOpts).then((code: number) => {
+      if (disposed) { return; }
+      if (pending.length > 0) {
+        consumeLines('\n');
+      }
+      flushEvent();
+      this.notifyAuthIfExpired(url, token, code, '');
+    }).catch(() => {
+      // 取消或网络中断均静默结束
+    });
+
+    return () => {
+      disposed = true;
+      try {
+        client.off('headersReceive');
+        client.off('dataReceive');
+      } catch {
+        // ignore listener cleanup
+      }
+      try {
+        client.destroy();
+      } catch {
+        // ignore client cleanup
+      }
+    };
+  }
+
   /** 兼容旧签名：指向真实 V3 `/api/v1/message/agent/stream`。 */
   async streamAgentSse(
     baseUrl: string,

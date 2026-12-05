@@ -3,6 +3,7 @@ package com.moviepilot.rustbridge
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.moviepilot.rustcore.PermissionsFfi
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
@@ -828,6 +830,7 @@ class MoviePilotRepository(context: Context) {
         trailingSlash: Boolean = false,
         extraHeaders: Map<String, String> = emptyMap(),
         expectedSession: SessionState.Authenticated? = null,
+        readTimeoutSeconds: Long? = null,
     ): Result<NativeHttpResponse> {
         val current = _session.value as? SessionState.Authenticated
             ?: return Result.failure(IllegalStateException("未登录"))
@@ -858,6 +861,7 @@ class MoviePilotRepository(context: Context) {
                 token = auth.token,
                 body = body,
                 extraHeaders = extraHeaders,
+                readTimeoutSeconds = readTimeoutSeconds,
             )
         }.getOrElse { return Result.failure(it) }
 
@@ -3015,6 +3019,176 @@ class MoviePilotRepository(context: Context) {
                 rawJson = obj.toString(),
             )
         }
+    }
+
+    /** 重命名存储中的文件或目录（`POST /api/v1/storage/rename`，目录递归时使用长超时）。 */
+    suspend fun renameStorageItem(
+        file: StorageFileDto,
+        newName: String,
+        recursive: Boolean = false,
+    ): Pair<Boolean, String> {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return false to "新名称不能为空"
+        if (clean.contains('/') || clean.contains('\\')) return false to "名称不能包含路径分隔符"
+        val query = buildList {
+            add("new_name" to clean)
+            if (recursive) add("recursive" to "true")
+        }
+        val resp = authedRequest(
+            segments = listOf("storage", "rename"),
+            method = "POST",
+            query = query,
+            body = file.requestPayload().toString(),
+            readTimeoutSeconds = if (recursive) 180L else null,
+        ).getOrNull() ?: return false to "网络请求失败，请检查连接"
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = root?.bool("success") ?: (resp.status in 200..299)
+        val msg = root?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "已重命名为「$clean」" else "重命名失败（HTTP ${resp.status}）"
+        return ok to msg
+    }
+
+    /** 在指定目录创建子文件夹（`POST /api/v1/storage/mkdir`）。 */
+    suspend fun createStorageFolder(directory: StorageFileDto, name: String): Pair<Boolean, String> {
+        val clean = name.trim()
+        if (clean.isEmpty()) return false to "文件夹名称不能为空"
+        if (clean.contains('/') || clean.contains('\\')) return false to "名称不能包含路径分隔符"
+        val resp = authedRequest(
+            segments = listOf("storage", "mkdir"),
+            method = "POST",
+            query = listOf("name" to clean),
+            body = directory.requestPayload().toString(),
+        ).getOrNull() ?: return false to "网络请求失败，请检查连接"
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = root?.bool("success") ?: (resp.status in 200..299)
+        val msg = root?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "已创建文件夹「$clean」" else "创建文件夹失败（HTTP ${resp.status}）"
+        return ok to msg
+    }
+
+    /** 删除存储中的文件或目录（`POST /api/v1/storage/delete`）。 */
+    suspend fun deleteStorageItem(file: StorageFileDto): Pair<Boolean, String> {
+        val resp = authedRequest(
+            segments = listOf("storage", "delete"),
+            method = "POST",
+            body = file.requestPayload().toString(),
+        ).getOrNull() ?: return false to "网络请求失败，请检查连接"
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = root?.bool("success") ?: (resp.status in 200..299)
+        val msg = root?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "已删除「${file.name}」" else "删除失败（HTTP ${resp.status}）"
+        return ok to msg
+    }
+
+    /** 查询媒体整理推荐名称（`GET /api/v1/transfer/name`）。 */
+    suspend fun recommendStorageName(path: String, isDirectory: Boolean): Pair<String?, String> {
+        if (path.isBlank()) return null to "文件路径为空"
+        val resp = authedRequest(
+            segments = listOf("transfer", "name"),
+            query = listOf(
+                "path" to path,
+                "filetype" to if (isDirectory) "dir" else "file",
+            ),
+            readTimeoutSeconds = 60L,
+        ).getOrNull() ?: return null to "网络请求失败，请检查连接"
+        Log.d("MoviePilotStorageName", "transfer/name path=$path status=${resp.status} body=${resp.body.take(500)}")
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = root?.bool("success") ?: (resp.status in 200..299)
+        val name = root?.get("data").asObj()?.str("name")?.trim()
+        val message = root?.str("message")?.takeIf { it.isNotBlank() }
+        if (!ok || name.isNullOrBlank()) {
+            return null to (message ?: "未识别到可用推荐名称")
+        }
+        return name to (message ?: "已填充智能识别名称")
+    }
+
+    /** 识别存储文件或目录路径对应的媒体身份（`GET /api/v1/media/recognize_file`）。 */
+    suspend fun recognizeStorageItem(path: String): StorageRecognizeResultDto? {
+        if (path.isBlank()) return null
+        val resp = authedRequest(
+            segments = listOf("media", "recognize_file"),
+            query = listOf("path" to path),
+            readTimeoutSeconds = 90L,
+        ).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        // 统一响应封装为 `{success, message, data}`，识别实体位于 `data` 内。
+        val root = extractObject(resp.body) ?: return null
+        val meta = root["meta_info"].asObj()
+        val media = root["media_info"].asObj()
+        val title = media?.str("title")?.takeIf { it.isNotBlank() }
+            ?: media?.str("name")?.takeIf { it.isNotBlank() }
+            ?: meta?.str("name")?.takeIf { it.isNotBlank() }
+            ?: meta?.str("title")?.takeIf { it.isNotBlank() }
+            ?: return null
+
+        val beginSeason = meta?.int("begin_season")
+        val beginEpisode = meta?.int("begin_episode")
+        val endEpisode = meta?.int("end_episode")
+        val itemEpisode = if (beginSeason != null && beginEpisode != null) {
+            val start = String.format(Locale.US, "S%02dE%02d", beginSeason, beginEpisode)
+            if (endEpisode != null && endEpisode != beginEpisode) {
+                start + String.format(Locale.US, "-E%02d", endEpisode)
+            } else {
+                start
+            }
+        } else {
+            meta?.str("season_episode")?.takeIf { it.isNotBlank() }.orEmpty()
+        }
+
+        val seasonMap = media?.get("seasons").asObj()
+        val episodesFromSeasons = seasonMap?.values
+            ?.sumOf { it.asArr()?.size ?: 0 }
+            ?: 0
+        val episodeCount = media?.int("number_of_episodes")?.takeIf { it > 0 }
+            ?: episodesFromSeasons
+        val seasonCount = media?.int("number_of_seasons")?.takeIf { it > 0 }
+            ?: seasonMap?.size
+            ?: 0
+
+        return StorageRecognizeResultDto(
+            title = title,
+            originalTitle = media?.str("original_title")?.takeIf { it.isNotBlank() }
+                ?: media?.str("en_title").orEmpty(),
+            type = media?.str("type") ?: meta?.str("type").orEmpty(),
+            year = media?.str("year") ?: meta?.str("year").orEmpty(),
+            seasonEpisode = itemEpisode,
+            mediaSource = media?.str("media_source") ?: meta?.str("media_source").orEmpty(),
+            mediaId = media?.str("media_id") ?: meta?.str("media_id").orEmpty(),
+            overview = media?.str("overview").orEmpty(),
+            posterPath = media?.str("poster_path")?.takeIf { it.isNotBlank() }.orEmpty(),
+            episodeCount = episodeCount,
+            seasonCount = seasonCount,
+            itemEpisode = itemEpisode,
+        )
+    }
+
+    /**
+     * 按路径自动识别并刮削存储项目（`POST /api/v1/media/scrape/{storage}`）。
+     * 目录由后端递归处理；字幕与歌词等项目由调用方在入口处过滤。
+     */
+    suspend fun scrapeStorageItem(file: StorageFileDto): Pair<Boolean, String> {
+        if (file.path.isBlank()) return false to "刮削路径无效"
+        val resp = authedRequest(
+            segments = listOf("media", "scrape", file.storage),
+            method = "POST",
+            body = file.requestPayload().toString(),
+            readTimeoutSeconds = 300L,
+        ).getOrNull() ?: return false to "网络请求失败，请检查连接"
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = root?.bool("success") ?: (resp.status in 200..299)
+        val msg = root?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "「${file.name}」刮削完成" else "刮削失败（HTTP ${resp.status}）"
+        return ok to msg
+    }
+
+    /** 订阅系统处理进度 SSE（`GET /api/v1/system/progress/{processType}`）。 */
+    fun streamSystemProgress(processType: String): Flow<SseEventFfi>? {
+        if (processType.isBlank()) return null
+        val auth = _session.value as? SessionState.Authenticated ?: return null
+        val url = runCatching {
+            RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("system", "progress", processType))
+        }.getOrNull() ?: return null
+        return transport.streamSse(url = url, token = auth.token)
     }
 
     suspend fun fetchTransferHistory(search: String = ""): Pair<Int, List<TransferHistoryDto>> {

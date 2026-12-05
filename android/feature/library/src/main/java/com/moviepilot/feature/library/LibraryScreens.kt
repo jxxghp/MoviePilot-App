@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,7 +25,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,12 +42,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Inbox
@@ -53,9 +60,12 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Preview
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +74,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -71,10 +82,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,12 +120,12 @@ import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
-import com.moviepilot.designsystem.NativeGlassFab
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
+import com.moviepilot.designsystem.contrastingForeground
 import com.moviepilot.media.LocalMediaMetadataExtractor
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.rustbridge.DirectoryConfigDto
@@ -120,18 +133,24 @@ import com.moviepilot.rustbridge.ManualTransferPreviewItemDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.ServerTaskNotifier
+import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.StorageConfigDto
 import com.moviepilot.rustbridge.StorageFileDto
+import com.moviepilot.rustbridge.StorageRecognizeResultDto
 import com.moviepilot.rustbridge.StorageIdentity
 import com.moviepilot.rustbridge.StorageDirectorySession
 import com.moviepilot.rustbridge.TransferHistoryDto
 import com.moviepilot.rustbridge.TransferQueueItemDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -157,11 +176,245 @@ private enum class FileFilterMode(val label: String) {
     FILES("仅文件"),
 }
 
+/** 多选模式使用存储实例 + fileid/path 生成稳定键，避免同名文件互相串选。 */
+private fun StorageFileDto.selectionKey(): String =
+    "$storage|${fileId?.takeIf { it.isNotBlank() } ?: path}"
+
+/** 文件管理行操作的类型门控分组，与服务端识别、刮削和整理支持的媒体范围保持一致。 */
+private enum class StorageItemCategory { DIR, VIDEO, AUDIO, SUBTITLE, LYRICS, OTHER }
+
+private val STORAGE_SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "sub", "sup", "vtt", "smi", "idx")
+private val STORAGE_LYRICS_EXTENSIONS = setOf("lrc")
+private val STORAGE_RECOGNIZE_CATEGORIES =
+    setOf(StorageItemCategory.DIR, StorageItemCategory.VIDEO, StorageItemCategory.AUDIO)
+private val STORAGE_TRANSFER_CATEGORIES = setOf(
+    StorageItemCategory.DIR,
+    StorageItemCategory.VIDEO,
+    StorageItemCategory.AUDIO,
+    StorageItemCategory.SUBTITLE,
+    StorageItemCategory.LYRICS,
+)
+
+private fun StorageFileDto.storageItemCategory(): StorageItemCategory {
+    if (type == "dir") return StorageItemCategory.DIR
+    val ext = (extension?.takeIf { it.isNotBlank() } ?: name.substringAfterLast('.', "")).lowercase()
+    val lowerName = name.lowercase()
+    return when {
+        lowerName.endsWith(".lyricsfile.yaml") || ext in STORAGE_LYRICS_EXTENSIONS -> StorageItemCategory.LYRICS
+        ext in STORAGE_SUBTITLE_EXTENSIONS -> StorageItemCategory.SUBTITLE
+        RustCoreBridge.detectMediaKind(ext.ifBlank { name }, false) == "video" -> StorageItemCategory.VIDEO
+        RustCoreBridge.detectMediaKind(ext.ifBlank { name }, false) == "audio" -> StorageItemCategory.AUDIO
+        else -> StorageItemCategory.OTHER
+    }
+}
+
+/** 批量操作前过滤不支持的项目，并返回被忽略的数量供调用方提示。 */
+private fun splitSupportedStorageTargets(
+    targets: List<StorageFileDto>,
+    allowed: Set<StorageItemCategory>,
+): Pair<List<StorageFileDto>, Int> {
+    val supported = targets.filter { it.storageItemCategory() in allowed }
+    return supported to (targets.size - supported.size)
+}
+
+/** 文件夹扫描出的单个子目录识别分组：目录内实际视频文件 + 代表文件识别结果。 */
+private data class StorageFolderRecognizeGroup(
+    val directory: StorageFileDto,
+    val videos: List<StorageFileDto>,
+    /** 识别用路径：BDMV/VIDEO_TS 结构或纯数字文件名时回退到目录路径。 */
+    val recognizePath: String = "",
+    /** BDMV/VIDEO_TS 光盘结构：只展示识别名称，不解析集数。 */
+    val isDiscStructure: Boolean = false,
+    val result: StorageRecognizeResultDto? = null,
+    /** 该组是否已完成一次识别尝试；用于区分「识别中」与「未识别」。 */
+    val done: Boolean = false,
+) {
+    val videoCount: Int get() = videos.size
+    val effectiveRecognizePath: String
+        get() = recognizePath.ifBlank { videos.firstOrNull()?.path ?: directory.path }
+}
+
+/** 同剧多目录（如 Season 1 + OVA）合并后的展示行。 */
+private data class MergedFolderRow(
+    val key: String,
+    val directoryNames: List<String>,
+    val videos: List<StorageFileDto>,
+    val result: StorageRecognizeResultDto?,
+    val done: Boolean,
+    /** BDMV/VIDEO_TS 结构：只展示识别名称，不显示文件数与集数。 */
+    val isDiscStructure: Boolean = false,
+)
+
+private val STORAGE_SEASON_EPISODE_REGEX = Regex("""(?i)s(\d{1,2})\s*e(\d{1,4})""")
+private val STORAGE_CN_EPISODE_REGEX = Regex("""第\s*(\d{1,4})\s*[集话話]""")
+private val STORAGE_BRACKET_EPISODE_REGEX = Regex("""[\[(【]\s*(\d{1,4})\s*[\])】]""")
+private val STORAGE_E_EPISODE_REGEX = Regex("""(?i)(?:^|[^a-z])e(\d{1,4})(?:[^0-9]|$)""")
+
+/** 从文件名解析季集号，返回（季, 集）；无法解析时返回 null。 */
+private fun parseStorageEpisode(name: String): Pair<Int, Int>? {
+    STORAGE_SEASON_EPISODE_REGEX.find(name)?.let { match ->
+        val season = match.groupValues[1].toIntOrNull() ?: return@let
+        val episode = match.groupValues[2].toIntOrNull() ?: return@let
+        return season to episode
+    }
+    STORAGE_CN_EPISODE_REGEX.find(name)?.let { match ->
+        val episode = match.groupValues[1].toIntOrNull() ?: return@let
+        return 1 to episode
+    }
+    STORAGE_BRACKET_EPISODE_REGEX.find(name)?.let { match ->
+        val episode = match.groupValues[1].toIntOrNull() ?: return@let
+        return 1 to episode
+    }
+    STORAGE_E_EPISODE_REGEX.find(name)?.let { match ->
+        val episode = match.groupValues[1].toIntOrNull() ?: return@let
+        return 1 to episode
+    }
+    return null
+}
+
+/** 把一组视频文件名压缩为季集范围文本，如 `S01E01-E12 · S00E01-E03`。 */
+private fun formatStorageEpisodeRanges(videos: List<StorageFileDto>): String {
+    val parsed = videos.mapNotNull { parseStorageEpisode(it.name) }
+    if (parsed.isEmpty()) return ""
+    val bySeason = parsed.groupBy({ it.first }, { it.second })
+        .mapValues { entry -> entry.value.distinct().sorted() }
+        .toSortedMap()
+    return bySeason.entries.joinToString(" · ") { (season, episodes) ->
+        val runs = mutableListOf<Pair<Int, Int>>()
+        episodes.forEach { episode ->
+            val last = runs.lastOrNull()
+            if (last != null && episode == last.second + 1) {
+                runs[runs.lastIndex] = last.first to episode
+            } else {
+                runs += episode to episode
+            }
+        }
+        val shown = runs.take(4).joinToString(",") { (start, end) ->
+            if (start == end) {
+                String.format(Locale.US, "E%02d", start)
+            } else {
+                String.format(Locale.US, "E%02d-E%02d", start, end)
+            }
+        } + if (runs.size > 4) ",…" else ""
+        String.format(Locale.US, "S%02d", season) + shown
+    }
+}
+
+/** 蓝光/DVD 光盘结构目录名，识别时不能使用其中的 STREAM 片段文件名。 */
+private val STORAGE_DISC_DIR_NAMES = setOf("BDMV", "VIDEO_TS", "CERTIFICATE", "AUDIO_TS")
+
+/**
+ * 计算分组识别路径：
+ * - 视频位于 `BDMV`/`VIDEO_TS` 结构内时，取该结构上一级目录（即影片文件夹名）；
+ * - 文件名是纯数字（如 `00001.m2ts`）时，回退到分组目录名；
+ * - 其余情况使用代表文件路径。
+ */
+private fun storageRecognizePathForVideos(
+    videos: List<StorageFileDto>,
+    directory: StorageFileDto,
+): String {
+    val first = videos.firstOrNull() ?: return directory.path
+    val path = first.path.replace('\\', '/')
+    val upper = path.uppercase()
+    val markers = listOf("/BDMV/", "/VIDEO_TS/")
+    var cut = -1
+    markers.forEach { marker ->
+        val index = upper.indexOf(marker)
+        if (index > 0 && (cut < 0 || index < cut)) cut = index
+    }
+    if (cut > 0) return path.substring(0, cut)
+    val stem = first.name.substringBeforeLast('.')
+    if (stem.isNotBlank() && stem.all { it.isDigit() }) return directory.path
+    return first.path
+}
+
+/** 判断视频是否位于 BDMV/VIDEO_TS 光盘结构内。 */
+private fun storageVideosAreDiscStructure(videos: List<StorageFileDto>): Boolean =
+    videos.any { video ->
+        val path = video.path.replace('\\', '/').uppercase()
+        path.contains("/BDMV/") || path.contains("/VIDEO_TS/")
+    }
+
+private val STORAGE_DIR_SEASON_REGEX = Regex("""(?i)(?:^|[\s._\-\[(])s(?:eason)?\s*(\d{1,2})""")
+private val STORAGE_CN_DIR_SEASON_REGEX = Regex("""第\s*(\d{1,2})\s*季""")
+private val STORAGE_SPECIAL_DIR_REGEX =
+    Regex("""(?i)(^|[^a-z])(ova|sp|special|specials|特別|特别|映像特典)([^a-z]|$)""")
+
+/** 推断分组所属季度：优先用视频文件名，其次用目录名（OVA/SP 归为 S00）。 */
+private fun storageGroupSeason(group: StorageFolderRecognizeGroup): Int? {
+    val seasons = group.videos.mapNotNull { parseStorageEpisode(it.name)?.first }.distinct()
+    if (seasons.size == 1) return seasons.first()
+    val directoryName = group.directory.name
+    STORAGE_CN_DIR_SEASON_REGEX.find(directoryName)?.let { match ->
+        match.groupValues[1].toIntOrNull()?.let { return it }
+    }
+    STORAGE_DIR_SEASON_REGEX.find(directoryName)?.let { match ->
+        match.groupValues[1].toIntOrNull()?.let { return it }
+    }
+    if (STORAGE_SPECIAL_DIR_REGEX.containsMatchIn(directoryName)) return 0
+    return null
+}
+
+/** 按「同剧同季」合并子目录：季不同、无法判断季或未识别的目录保持独立。 */
+private fun mergeFolderRecognizeGroups(
+    groups: List<StorageFolderRecognizeGroup>,
+): List<MergedFolderRow> {
+    val rows = mutableListOf<MergedFolderRow>()
+    val keyToIndex = mutableMapOf<String, Int>()
+    groups.forEach { group ->
+        val mediaKey = group.result?.let { result ->
+            if (result.mediaId.isNotBlank()) "media:${result.mediaSource}:${result.mediaId}" else null
+        }
+        val season = storageGroupSeason(group)
+        val groupKey = if (mediaKey != null && season != null) {
+            "$mediaKey#s$season"
+        } else {
+            "dir:${group.directory.path}"
+        }
+        val index = keyToIndex[groupKey]
+        if (index == null) {
+            keyToIndex[groupKey] = rows.size
+            rows += MergedFolderRow(
+                key = groupKey,
+                directoryNames = listOf(group.directory.name),
+                videos = group.videos,
+                result = group.result,
+                done = group.done,
+                isDiscStructure = group.isDiscStructure,
+            )
+        } else {
+            val row = rows[index]
+            rows[index] = row.copy(
+                directoryNames = row.directoryNames + group.directory.name,
+                videos = row.videos + group.videos,
+                result = row.result ?: group.result,
+                done = row.done && group.done,
+                isDiscStructure = row.isDiscStructure || group.isDiscStructure,
+            )
+        }
+    }
+    return rows
+}
+
+private sealed interface StorageRecognizeState {
+    data class Loading(val file: StorageFileDto) : StorageRecognizeState
+    data class Scanning(val file: StorageFileDto) : StorageRecognizeState
+    data class Success(val file: StorageFileDto, val result: StorageRecognizeResultDto) : StorageRecognizeState
+
+    /** 文件夹内包含多个媒体分组时，弹窗以可滚动列表逐组展示。 */
+    data class FolderSuccess(
+        val file: StorageFileDto,
+        val groups: List<StorageFolderRecognizeGroup>,
+    ) : StorageRecognizeState
+
+    data class Failure(val file: StorageFileDto, val message: String) : StorageRecognizeState
+}
+
 /**
  * Android Material 3 多存储文件管理页面：
- * - 顶部玻璃存储选择器 + 路径面包屑栏 + 可视化排序/筛选下拉选择器 + 原生下拉刷新；
- * - 真实对接 `/api/v1/storage/download` 缓存播放远端音视频，右下角 FAB 调用 Android SAF 打开本机任意视频/音频直放；
- * - 每行配备 Android 标准 `⋮` 溢出菜单与长按手动整理操作。
+ * - 顶栏仅保留「添加文件夹」与「多选」，第二行固定为存储下拉 + 面包屑 + 排序 + 项目计数；
+ * - 行点击播放/进入目录，长按进入多选；行菜单按文件类型提供识别、刮削、重命名、整理、删除；
+ * - 多选批量刮削/整理提交给服务器，删除仍保留确认弹窗，结果统一用 Snackbar 提示。
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -190,11 +443,20 @@ fun FileManagerScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var downloadingFileName by remember { mutableStateOf<String?>(null) }
     var showStorageMenu by remember { mutableStateOf(false) }
-    var showHeaderSortMenu by remember { mutableStateOf(false) }
     var showBarSortMenu by remember { mutableStateOf(false) }
     var sortModeName by rememberSaveable { mutableStateOf(FileSortMode.NAME_ASC.name) }
     var filterModeName by rememberSaveable { mutableStateOf(FileFilterMode.ALL.name) }
     var actionTarget by remember { mutableStateOf<StorageFileDto?>(null) }
+    var renameTarget by remember { mutableStateOf<StorageFileDto?>(null) }
+    var deleteTarget by remember { mutableStateOf<StorageFileDto?>(null) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var batchDeleteTargets by remember { mutableStateOf<List<StorageFileDto>?>(null) }
+    var batchTransferTargets by remember { mutableStateOf<List<StorageFileDto>?>(null) }
+    var recognizeState by remember { mutableStateOf<StorageRecognizeState?>(null) }
+    val session by repository.session.collectAsState()
+    val canManage = (session as? SessionState.Authenticated)?.permissions?.manage == true
 
     val sortMode = remember(sortModeName) {
         runCatching { FileSortMode.valueOf(sortModeName) }.getOrDefault(FileSortMode.NAME_ASC)
@@ -205,10 +467,227 @@ fun FileManagerScreen(
     val files = remember(rawFiles, sortMode, filterMode) {
         sortAndFilterStorageFiles(rawFiles, sortMode, filterMode)
     }
+    val selectedItems = remember(files, selectedKeys) {
+        files.filter { it.selectionKey() in selectedKeys }
+    }
 
-    // 子目录下拦截返回手势逐级返回父目录，根目录再退出文件管理页
-    BackHandler(enabled = currentPath != "/") {
-        currentPath = currentPath.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
+    fun toggleFileSelection(file: StorageFileDto) {
+        val key = file.selectionKey()
+        selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+    }
+
+    val allDisplayedSelected = files.isNotEmpty() && files.all { it.selectionKey() in selectedKeys }
+
+    fun exitSelectionMode() {
+        selectMode = false
+        selectedKeys = emptySet()
+    }
+
+    fun reportIgnoredTargets(count: Int) {
+        if (count > 0) {
+            Toast.makeText(context, "已忽略 $count 个不支持的项目", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 深度优先收集目录内全部视频文件（达到剧集层即停止下探），用于集数范围展示。 */
+    suspend fun collectStorageVideos(
+        storage: String,
+        dir: StorageFileDto,
+        depth: Int,
+        scannedDirectories: IntArray,
+        out: MutableList<StorageFileDto>,
+    ) {
+        if (scannedDirectories[0] >= 200 || depth > 4 || out.size >= 500) return
+        scannedDirectories[0]++
+        val children = runCatching { repository.fetchFiles(storage, dir.path, dir) }
+            .getOrDefault(emptyList())
+        val videos = children.filter {
+            it.type != "dir" && it.storageItemCategory() == StorageItemCategory.VIDEO
+        }
+        if (videos.isNotEmpty()) {
+            out += videos
+            return
+        }
+        children.filter { it.type == "dir" }.forEach { sub ->
+            collectStorageVideos(storage, sub, depth + 1, scannedDirectories, out)
+        }
+    }
+
+    /** 把文件夹拆成「每个直接子目录一个媒体分组」，用于多剧父目录的识别与逐个刮削。 */
+    suspend fun scanStorageFolderGroups(storage: String, root: StorageFileDto): List<StorageFolderRecognizeGroup> {
+        val scannedDirectories = intArrayOf(0)
+        val groups = mutableListOf<StorageFolderRecognizeGroup>()
+        val rootChildren = runCatching { repository.fetchFiles(storage, root.path, root) }
+            .getOrDefault(emptyList())
+        val rootVideos = rootChildren.filter {
+            it.type != "dir" && it.storageItemCategory() == StorageItemCategory.VIDEO
+        }
+        val dirChildren = rootChildren.filter { it.type == "dir" }
+        // BDMV/VIDEO_TS 属于当前文件夹自身的光盘结构，应作为一个分组识别文件夹名。
+        val discDirs = dirChildren.filter { it.name.uppercase() in STORAGE_DISC_DIR_NAMES }
+        val otherDirs = dirChildren.filterNot { it.name.uppercase() in STORAGE_DISC_DIR_NAMES }
+        val rootGroupVideos = rootVideos.toMutableList()
+        if (rootGroupVideos.isEmpty()) {
+            discDirs.forEach { disc ->
+                collectStorageVideos(storage, disc, 1, scannedDirectories, rootGroupVideos)
+            }
+        }
+        if (rootGroupVideos.isNotEmpty()) {
+            val uniqueVideos = rootGroupVideos.distinctBy { it.path }
+            groups += StorageFolderRecognizeGroup(
+                directory = root,
+                videos = uniqueVideos,
+                recognizePath = if (discDirs.isNotEmpty()) {
+                    root.path
+                } else {
+                    storageRecognizePathForVideos(uniqueVideos, root)
+                },
+                isDiscStructure = discDirs.isNotEmpty() || storageVideosAreDiscStructure(uniqueVideos),
+            )
+        }
+        // 最多只检测 30 个文件夹（含根目录分组）。
+        otherDirs.take((30 - groups.size).coerceAtLeast(0)).forEach { sub ->
+            val collected = mutableListOf<StorageFileDto>()
+            collectStorageVideos(storage, sub, 1, scannedDirectories, collected)
+            if (collected.isNotEmpty()) {
+                groups += StorageFolderRecognizeGroup(
+                    directory = sub,
+                    videos = collected,
+                    recognizePath = storageRecognizePathForVideos(collected, sub),
+                    isDiscStructure = storageVideosAreDiscStructure(collected),
+                )
+            }
+        }
+        return groups.take(30)
+    }
+
+    fun beginRecognize(file: StorageFileDto) {
+        if (file.type == "dir") {
+            recognizeState = StorageRecognizeState.Scanning(file)
+            scope.launch {
+                val groups = scanStorageFolderGroups(activeStorage, file)
+                if (groups.isEmpty()) {
+                    recognizeState = StorageRecognizeState.Failure(file, "文件夹内未找到视频文件")
+                    return@launch
+                }
+                var current = groups
+                recognizeState = StorageRecognizeState.FolderSuccess(file, current)
+                current.indices.forEach { index ->
+                    val result = repository.recognizeStorageItem(current[index].effectiveRecognizePath)
+                    current = current.toMutableList().also {
+                        it[index] = it[index].copy(result = result, done = true)
+                    }
+                    recognizeState = StorageRecognizeState.FolderSuccess(file, current)
+                }
+            }
+            return
+        }
+        recognizeState = StorageRecognizeState.Loading(file)
+        scope.launch {
+            val result = repository.recognizeStorageItem(file.path)
+            recognizeState = if (result != null) {
+                StorageRecognizeState.Success(file, result)
+            } else {
+                StorageRecognizeState.Failure(file, "未识别到媒体信息，请检查文件命名或稍后重试")
+            }
+        }
+    }
+
+    /** 刮削提交给服务器后立即返回，完成结果由全局提示告知。 */
+    fun beginScrape(targets: List<StorageFileDto>) {
+        val (supported, ignored) = splitSupportedStorageTargets(targets, STORAGE_RECOGNIZE_CATEGORIES)
+        reportIgnoredTargets(ignored)
+        if (supported.isEmpty()) return
+        val storageAtSubmit = activeStorage
+        if (supported.size == 1 && supported.first().type != "dir") {
+            val target = supported.first()
+            ServerTaskNotifier.launchScrape(target.name) {
+                repository.scrapeStorageItem(target)
+            }
+            scope.launch { snackbar?.showSnackbar("已提交服务器") }
+            return
+        }
+        ServerTaskNotifier.launchScrape("批量刮削") {
+            // 父目录内包含多种剧时，按直接子目录逐个刮削；根目录自身含视频则交给后端递归。
+            val expanded = mutableListOf<StorageFileDto>()
+            var emptyFolders = 0
+            supported.forEach { target ->
+                if (target.type != "dir") {
+                    expanded += target
+                    return@forEach
+                }
+                val groups = scanStorageFolderGroups(storageAtSubmit, target)
+                if (groups.isEmpty()) {
+                    emptyFolders++
+                    return@forEach
+                }
+                val rootPath = target.path.trimEnd('/')
+                if (groups.any { it.directory.path.trimEnd('/') == rootPath }) {
+                    expanded += target
+                } else {
+                    groups.forEach { group ->
+                        val recognizePath = group.effectiveRecognizePath
+                        expanded += if (recognizePath == group.directory.path) {
+                            group.directory
+                        } else {
+                            // BDMV/VIDEO_TS 结构：刮削提交影片文件夹，而不是 STREAM 片段。
+                            StorageFileDto(
+                                storage = storageAtSubmit,
+                                type = "dir",
+                                path = recognizePath,
+                                name = recognizePath.trimEnd('/').substringAfterLast('/'),
+                            )
+                        }
+                    }
+                }
+            }
+            if (expanded.isEmpty()) {
+                return@launchScrape false to "所选文件夹内未找到视频文件"
+            }
+            var failed = emptyFolders
+            var firstError: String? = if (emptyFolders > 0) "文件夹内未找到视频文件" else null
+            expanded.forEach { item ->
+                val (ok, message) = repository.scrapeStorageItem(item)
+                if (!ok) {
+                    failed++
+                    if (firstError == null) firstError = message
+                }
+            }
+            val total = expanded.size + emptyFolders
+            val summary = if (failed == 0) {
+                "已完成刮削 ${expanded.size} 项"
+            } else {
+                "已刮削 ${total - failed} 项，失败 $failed 项${firstError?.let { "：$it" } ?: ""}"
+            }
+            true to summary
+        }
+        scope.launch { snackbar?.showSnackbar("已提交服务器") }
+        exitSelectionMode()
+    }
+
+    fun beginTransfer(targets: List<StorageFileDto>) {
+        val (supported, ignored) = splitSupportedStorageTargets(targets, STORAGE_TRANSFER_CATEGORIES)
+        reportIgnoredTargets(ignored)
+        if (supported.isEmpty()) return
+        if (supported.size == 1) {
+            actionTarget = supported.first()
+        } else {
+            batchTransferTargets = supported
+        }
+    }
+
+    fun beginDelete(targets: List<StorageFileDto>) {
+        if (targets.isEmpty()) return
+        if (targets.size == 1) deleteTarget = targets.first() else batchDeleteTargets = targets
+    }
+
+    // 多选优先退出选择，其次在子目录逐级返回父目录，根目录再退出文件管理页
+    BackHandler(enabled = selectMode || currentPath != "/") {
+        if (selectMode) {
+            exitSelectionMode()
+        } else {
+            currentPath = currentPath.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
+        }
     }
 
     // Android Storage Access Framework 本机音视频文件选择器（提取真实曲名、艺人、专辑与内嵌封面）
@@ -325,38 +804,68 @@ fun FileManagerScreen(
     LaunchedEffect(activeStorage, currentPath) {
         rawFiles = emptyList()
         actionTarget = null
+        renameTarget = null
+        deleteTarget = null
+        showNewFolderDialog = false
+        selectMode = false
+        selectedKeys = emptySet()
+        batchDeleteTargets = null
+        batchTransferTargets = null
+        recognizeState = null
         isLoading = true
         loadFiles()
     }
 
     val activeStorageLabel = StorageIdentity.find(storages, activeStorage)?.name
         ?: storageLabel(activeStorage)
+    val currentDirectoryItem = browseSession.directory(activeStorage, currentPath)
+        ?: StorageFileDto(
+            storage = activeStorage,
+            type = "dir",
+            path = currentPath,
+            name = currentPath.trimEnd('/').substringAfterLast('/').ifBlank { "/" },
+        )
 
     Box(modifier = Modifier.fillMaxSize()) {
         ExpressiveTintedScaffold(
-            title = "文件管理",
-            subtitle = activeStorageLabel,
-            onBack = onBack,
+            title = if (selectMode) "已选 ${selectedItems.size} 项" else "文件管理",
+            subtitle = if (selectMode) "点击项目或长按可切换选中" else activeStorageLabel,
+            onBack = { if (selectMode) exitSelectionMode() else onBack() },
             actions = {
-                Box {
+                if (selectMode) {
+                    TextButton(
+                        onClick = {
+                            selectedKeys = if (allDisplayedSelected) {
+                                emptySet()
+                            } else {
+                                files.map { it.selectionKey() }.toSet()
+                            }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.accent),
+                    ) {
+                        Text(
+                            text = if (allDisplayedSelected) "取消全选" else "全选",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     ExpressiveHeaderActionButton(
-                        icon = Icons.Rounded.FilterList,
-                        contentDescription = "排序与筛选（当前：${sortMode.label}）",
-                        onClick = { showHeaderSortMenu = true },
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "退出多选",
+                        onClick = { exitSelectionMode() },
+                        containerColor = colors.accent,
+                        contentColor = colors.accent.contrastingForeground(),
                     )
-                    FileSortFilterDropdownMenu(
-                        expanded = showHeaderSortMenu,
-                        sortMode = sortMode,
-                        filterMode = filterMode,
-                        onSelectSort = { mode ->
-                            sortModeName = mode.name
-                            showHeaderSortMenu = false
-                        },
-                        onSelectFilter = { filter ->
-                            filterModeName = filter.name
-                            showHeaderSortMenu = false
-                        },
-                        onDismiss = { showHeaderSortMenu = false },
+                } else if (canManage) {
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.CreateNewFolder,
+                        contentDescription = "添加文件夹",
+                        onClick = { showNewFolderDialog = true },
+                    )
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.Checklist,
+                        contentDescription = "多选",
+                        onClick = { selectMode = true },
                     )
                 }
             },
@@ -394,27 +903,62 @@ fun FileManagerScreen(
                                         Icon(Icons.Rounded.UnfoldMore, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
                                     }
                                     DropdownMenu(expanded = showStorageMenu, onDismissRequest = { showStorageMenu = false }) {
-                                        storages.forEach { st ->
-                                            DropdownMenuItem(
-                                                leadingIcon = {
-                                                    NativeEntityLogo(
-                                                        kind = "storage",
-                                                        value = st.type.ifBlank { st.name },
-                                                        size = 20.dp,
-                                                        cornerRadius = 5.dp,
-                                                    )
-                                                },
-                                                text = { Text("${st.name} (${st.type})") },
+                                        val localStorage = StorageIdentity.find(storages, "local")
+                                        if (localStorage != null) {
+                                            StorageDropdownOption(
+                                                storage = localStorage,
+                                                selected = activeStorage == localStorage.reference,
                                                 onClick = {
-                                                    if (browseSession.invalidateForNavigation(activeStorage, currentPath, st.reference, "/")) {
+                                                    if (browseSession.invalidateForNavigation(activeStorage, currentPath, localStorage.reference, "/")) {
                                                         rawFiles = emptyList()
                                                         actionTarget = null
-                                                        activeStorage = st.reference
+                                                        activeStorage = localStorage.reference
                                                         currentPath = "/"
                                                     }
                                                     showStorageMenu = false
                                                 },
                                             )
+                                        }
+                                        HorizontalDivider(
+                                            color = colors.fieldBorder,
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Smartphone,
+                                                    contentDescription = null,
+                                                    tint = colors.accent,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            },
+                                            text = { Text("本机媒体") },
+                                            onClick = {
+                                                showStorageMenu = false
+                                                openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*"))
+                                            },
+                                        )
+                                        val otherStorages = storages.filter { it.reference != localStorage?.reference }
+                                        if (otherStorages.isNotEmpty()) {
+                                            HorizontalDivider(
+                                                color = colors.fieldBorder,
+                                                modifier = Modifier.padding(vertical = 4.dp),
+                                            )
+                                            otherStorages.forEach { st ->
+                                                StorageDropdownOption(
+                                                    storage = st,
+                                                    selected = activeStorage == st.reference,
+                                                    onClick = {
+                                                        if (browseSession.invalidateForNavigation(activeStorage, currentPath, st.reference, "/")) {
+                                                            rawFiles = emptyList()
+                                                            actionTarget = null
+                                                            activeStorage = st.reference
+                                                            currentPath = "/"
+                                                        }
+                                                        showStorageMenu = false
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -563,7 +1107,7 @@ fun FileManagerScreen(
                                                     fontWeight = FontWeight.Bold,
                                                 )
                                                 Text(
-                                                    text = if (rawFiles.isEmpty()) "可下拉刷新或切换其他存储目录浏览。" else "可在右上角或路径栏下拉菜单切换筛选条件。",
+                                                    text = if (rawFiles.isEmpty()) "可下拉刷新或切换其他存储目录浏览。" else "可点击路径栏右侧的排序下拉切换筛选条件。",
                                                     color = colors.textSecondary,
                                                     fontSize = 12.5.sp,
                                                     textAlign = TextAlign.Center,
@@ -581,23 +1125,30 @@ fun FileManagerScreen(
                                         formatStorageItemMeta(file)
                                     }
                                     var rowMenuExpanded by remember { mutableStateOf(false) }
+                                    val rowSelected = file.selectionKey() in selectedKeys
 
                                     CinematicPanel(
                                         padding = 14.dp,
                                         cornerRadius = 20.dp,
                                         showsShadow = false,
+                                        borderColor = if (selectMode && rowSelected) colors.accent.copy(alpha = 0.65f) else null,
                                         modifier = Modifier.combinedClickable(
                                             onClick = {
-                                                if (file.type == "dir") {
+                                                if (selectMode) {
+                                                    toggleFileSelection(file)
+                                                } else if (file.type == "dir") {
                                                     browseSession.remember(activeStorage, file)
                                                     currentPath = file.path
                                                 } else if (playableKind != null) {
                                                     playStorageFile(file, playableKind)
                                                 } else {
-                                                    actionTarget = file
+                                                    rowMenuExpanded = true
                                                 }
                                             },
-                                            onLongClick = { actionTarget = file },
+                                            onLongClick = {
+                                                if (!selectMode) selectMode = true
+                                                toggleFileSelection(file)
+                                            },
                                         ),
                                     ) {
                                         Row(
@@ -605,6 +1156,14 @@ fun FileManagerScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
+                                            if (selectMode) {
+                                                Icon(
+                                                    imageVector = if (rowSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                    contentDescription = if (rowSelected) "已选中" else "未选中",
+                                                    tint = if (rowSelected) colors.accent else colors.textMuted,
+                                                    modifier = Modifier.size(24.dp),
+                                                )
+                                            }
                                             val icon = when {
                                                 file.type == "dir" -> Icons.Rounded.Folder
                                                 playableKind == "video" -> Icons.Rounded.Movie
@@ -627,32 +1186,133 @@ fun FileManagerScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
-                                            if (playableKind != null) {
+                                            if (playableKind != null && !selectMode) {
                                                 NativeAdaptiveBadge(if (playableKind == "audio") "音频" else "播放", tint = colors.success)
                                             }
                                             Box {
-                                                IconButton(onClick = { rowMenuExpanded = true }, modifier = Modifier.size(32.dp)) {
-                                                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                                // 行被选中或菜单展开时，三点按钮同步高亮，给出明确反馈。
+                                                val menuHighlighted = rowMenuExpanded || (selectMode && rowSelected)
+                                                IconButton(
+                                                    onClick = {
+                                                        if (selectMode && selectedItems.isEmpty()) toggleFileSelection(file)
+                                                        rowMenuExpanded = true
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (menuHighlighted) {
+                                                                colors.accent.copy(alpha = 0.22f)
+                                                            } else {
+                                                                Color.Transparent
+                                                            },
+                                                        ),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.MoreVert,
+                                                        contentDescription = "更多操作",
+                                                        tint = if (menuHighlighted) colors.accent else colors.textMuted,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
                                                 }
                                                 DropdownMenu(expanded = rowMenuExpanded, onDismissRequest = { rowMenuExpanded = false }) {
-                                                    if (playableKind != null) {
+                                                    val selectionTargets = if (selectMode && selectedItems.isNotEmpty()) selectedItems else listOf(file)
+                                                    val batchMode = selectMode && selectionTargets.size >= 2
+                                                    if (!batchMode) {
+                                                        val target = selectionTargets.first()
+                                                        val targetCategory = target.storageItemCategory()
+                                                        if (targetCategory in STORAGE_RECOGNIZE_CATEGORIES) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("识别") },
+                                                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginRecognize(target)
+                                                                },
+                                                            )
+                                                        }
+                                                        if (canManage && targetCategory in STORAGE_RECOGNIZE_CATEGORIES) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("刮削") },
+                                                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginScrape(listOf(target))
+                                                                },
+                                                            )
+                                                        }
+                                                        if (canManage) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("重命名") },
+                                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    renameTarget = target
+                                                                },
+                                                            )
+                                                        }
+                                                        if (targetCategory in STORAGE_TRANSFER_CATEGORIES) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("整理") },
+                                                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginTransfer(listOf(target))
+                                                                },
+                                                            )
+                                                        }
+                                                        if (canManage) {
+                                                            HorizontalDivider(
+                                                                color = colors.fieldBorder,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                                            )
+                                                            DropdownMenuItem(
+                                                                text = { Text("删除", color = Color(0xFFE84855)) },
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFE84855))
+                                                                },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginDelete(listOf(target))
+                                                                },
+                                                            )
+                                                        }
+                                                    } else {
+                                                        if (canManage) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("刮削 (${selectionTargets.size})") },
+                                                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginScrape(selectionTargets)
+                                                                },
+                                                            )
+                                                        }
                                                         DropdownMenuItem(
-                                                            text = { Text("播放媒体") },
-                                                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                                                            text = { Text("整理 (${selectionTargets.size})") },
+                                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuExpanded = false
-                                                                playStorageFile(file, playableKind)
+                                                                beginTransfer(selectionTargets)
                                                             },
                                                         )
+                                                        if (canManage) {
+                                                            HorizontalDivider(
+                                                                color = colors.fieldBorder,
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                                            )
+                                                            DropdownMenuItem(
+                                                                text = { Text("删除 (${selectionTargets.size})", color = Color(0xFFE84855)) },
+                                                                leadingIcon = {
+                                                                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFE84855))
+                                                                },
+                                                                onClick = {
+                                                                    rowMenuExpanded = false
+                                                                    beginDelete(selectionTargets)
+                                                                },
+                                                            )
+                                                        }
                                                     }
-                                                    DropdownMenuItem(
-                                                        text = { Text("手动识别整理") },
-                                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
-                                                        onClick = {
-                                                            rowMenuExpanded = false
-                                                            actionTarget = file
-                                                        },
-                                                    )
                                                 }
                                             }
                                         }
@@ -664,17 +1324,6 @@ fun FileManagerScreen(
                 }
             }
         }
-
-        // Android 单手拇指区右下角主动作 FAB：直接打开本机视频 / 音乐
-        NativeGlassFab(
-            icon = Icons.Rounded.FolderOpen,
-            label = "本机媒体",
-            onClick = { openLocalMediaLauncher.launch(arrayOf("video/*", "audio/*")) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = margin, bottom = 20.dp + bottomOverlayInset),
-        )
     }
 
     actionTarget?.let { target ->
@@ -689,10 +1338,759 @@ fun FileManagerScreen(
             onDismiss = { actionTarget = null },
             onCompleted = { msg ->
                 actionTarget = null
+                exitSelectionMode()
                 scope.launch { snackbar?.showSnackbar(msg) }
             },
         )
     }
+
+    renameTarget?.let { target ->
+        FileRenameSheet(
+            repository = repository,
+            target = target,
+            onDismiss = { renameTarget = null },
+            onCompleted = { message ->
+                renameTarget = null
+                exitSelectionMode()
+                scope.launch { loadFiles() }
+                scope.launch { snackbar?.showSnackbar(message) }
+            },
+        )
+    }
+
+    if (showNewFolderDialog) {
+        NewFolderDialog(
+            repository = repository,
+            directory = currentDirectoryItem,
+            onDismiss = { showNewFolderDialog = false },
+            onCompleted = { message ->
+                showNewFolderDialog = false
+                scope.launch { loadFiles() }
+                scope.launch { snackbar?.showSnackbar(message) }
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(if (target.type == "dir") "删除文件夹" else "删除文件") },
+            text = { Text("确认删除「${target.name}」吗？此操作无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        scope.launch {
+                            val (ok, message) = repository.deleteStorageItem(target)
+                            if (ok) {
+                                exitSelectionMode()
+                                loadFiles()
+                            }
+                            snackbar?.showSnackbar(message)
+                        }
+                    },
+                ) {
+                    Text("删除", color = Color(0xFFE84855))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    batchTransferTargets?.let { targets ->
+        ManualTransferSheet(
+            repository = repository,
+            fileItem = null,
+            fileItems = targets,
+            historyLogId = null,
+            sourceStorageHint = targets.firstOrNull()?.storage?.ifBlank { activeStorage } ?: activeStorage,
+            sourceTitleHint = "已选 ${targets.size} 项",
+            sourcePathHint = "批量手动整理（${targets.size} 项）",
+            initialStorages = storages,
+            onDismiss = { batchTransferTargets = null },
+            onCompleted = { msg ->
+                batchTransferTargets = null
+                selectMode = false
+                selectedKeys = emptySet()
+                scope.launch { loadFiles() }
+                scope.launch { snackbar?.showSnackbar(msg) }
+            },
+        )
+    }
+
+    batchDeleteTargets?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { batchDeleteTargets = null },
+            title = { Text("删除选中项目") },
+            text = { Text("确认删除选中的 ${targets.size} 个项目吗？此操作无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        batchDeleteTargets = null
+                        selectMode = false
+                        selectedKeys = emptySet()
+                        scope.launch {
+                            var failed = 0
+                            var firstError: String? = null
+                            targets.forEach { item ->
+                                val (ok, message) = repository.deleteStorageItem(item)
+                                if (!ok) {
+                                    failed++
+                                    if (firstError == null) firstError = message
+                                }
+                            }
+                            loadFiles()
+                            val summary = if (failed == 0) {
+                                "已删除 ${targets.size} 项"
+                            } else {
+                                "已删除 ${targets.size - failed} 项，失败 $failed 项${firstError?.let { "：$it" } ?: ""}"
+                            }
+                            snackbar?.showSnackbar(summary)
+                        }
+                    },
+                ) {
+                    Text("删除", color = Color(0xFFE84855))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { batchDeleteTargets = null }) { Text("取消") }
+            },
+        )
+    }
+
+    recognizeState?.let { state ->
+        StorageRecognizeDialog(
+            repository = repository,
+            state = state,
+            onRetry = { (state as? StorageRecognizeState.Failure)?.file?.let { beginRecognize(it) } },
+            onDismiss = { recognizeState = null },
+        )
+    }
+}
+
+/** 文件路径识别结果弹窗：展示海报、规范标题、总集数与本集季集，失败时可重试。 */
+@Composable
+private fun StorageRecognizeDialog(
+    repository: MoviePilotRepository,
+    state: StorageRecognizeState,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val busy = state is StorageRecognizeState.Loading || state is StorageRecognizeState.Scanning
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("识别媒体信息") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (state) {
+                    is StorageRecognizeState.Loading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Text("正在识别「${state.file.name}」…", fontSize = 13.sp)
+                        }
+                    }
+
+                    is StorageRecognizeState.Scanning -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "正在扫描文件夹「${state.file.name}」…",
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    is StorageRecognizeState.FolderSuccess -> {
+                        val mergedRows = remember(state.groups) {
+                            mergeFolderRecognizeGroups(state.groups)
+                        }
+                        Text(
+                            text = state.file.name,
+                            color = colors.textMuted,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            mergedRows.forEach { row ->
+                                StorageFolderRecognizeRow(
+                                    row = row,
+                                    repository = repository,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "共 ${mergedRows.size} 个媒体 · 同剧多目录已合并 · 刮削按子目录逐个处理",
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+
+                    is StorageRecognizeState.Failure -> {
+                        Text(state.file.name, color = colors.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(state.message, color = colors.danger, fontSize = 13.sp)
+                    }
+
+                    is StorageRecognizeState.Success -> {
+                        val result = state.result
+                        Text(
+                            text = state.file.name,
+                            color = colors.textMuted,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            val posterUrl = remember(result.posterPath) {
+                                result.posterPath.takeIf { it.isNotBlank() }
+                                    ?.let { repository.resolveImageUrl(it, 240) }
+                            }
+                            if (posterUrl != null) {
+                                AsyncImage(
+                                    model = posterUrl,
+                                    contentDescription = "海报",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 82.dp, height = 118.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.chipFill),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = result.title,
+                                    color = colors.textPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val typeYear = listOf(result.type, result.year)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                if (typeYear.isNotBlank()) {
+                                    Text(typeYear, color = colors.textSecondary, fontSize = 12.sp)
+                                }
+                                buildList {
+                                    // 单文件只显示本集；文件夹才汇总全剧集数。
+                                    if (state.file.type == "dir" && result.episodeCount > 0) {
+                                        add(
+                                            if (result.seasonCount > 1) {
+                                                "共 ${result.episodeCount} 集 · ${result.seasonCount} 季"
+                                            } else {
+                                                "共 ${result.episodeCount} 集"
+                                            },
+                                        )
+                                    }
+                                    if (result.itemEpisode.isNotBlank()) {
+                                        add("本集 ${result.itemEpisode}")
+                                    }
+                                }.joinToString("　").takeIf { it.isNotBlank() }?.let { episodeText ->
+                                    Text(
+                                        text = episodeText,
+                                        color = colors.accent,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                                if (result.mediaSource.isNotBlank()) {
+                                    Text(
+                                        text = "数据源 ${result.mediaSource}",
+                                        color = colors.textMuted,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (result.originalTitle.isNotBlank() && result.originalTitle != result.title) {
+                            StorageRecognizeInfoRow("原名", result.originalTitle)
+                        }
+                        if (result.mediaId.isNotBlank()) StorageRecognizeInfoRow("媒体 ID", result.mediaId)
+                        if (result.overview.isNotBlank()) {
+                            Text(
+                                text = result.overview,
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (state is StorageRecognizeState.Failure) {
+                TextButton(onClick = onRetry) { Text("重试") }
+            } else if (!busy) {
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+        },
+        dismissButton = if (state is StorageRecognizeState.Failure) {
+            { TextButton(onClick = onDismiss) { Text("关闭") } }
+        } else null,
+    )
+}
+
+/** 文件夹识别结果的单行分组：海报、识别标题、实际视频数与季集范围。 */
+@Composable
+private fun StorageFolderRecognizeRow(
+    row: MergedFolderRow,
+    repository: MoviePilotRepository,
+) {
+    val colors = LocalMoviePilotColors.current
+    val result = row.result
+    val posterUrl = remember(result?.posterPath) {
+        result?.posterPath?.takeIf { it.isNotBlank() }?.let { repository.resolveImageUrl(it, 200) }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (posterUrl != null) {
+            AsyncImage(
+                model = posterUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 52.dp, height = 74.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.chipFill),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = row.directoryNames.joinToString("、"),
+                color = colors.textMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val pending = !row.done
+            Text(
+                text = when {
+                    pending -> "识别中…"
+                    result?.title.isNullOrBlank() -> "未识别到媒体信息"
+                    else -> result?.title.orEmpty()
+                },
+                color = when {
+                    pending -> colors.textSecondary
+                    result?.title.isNullOrBlank() -> colors.danger
+                    else -> colors.textPrimary
+                },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val typeYear = listOfNotNull(
+                result?.type?.takeIf { it.isNotBlank() },
+                result?.year?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (typeYear.isNotBlank()) {
+                Text(typeYear, color = colors.textSecondary, fontSize = 11.5.sp)
+            }
+            // 简介对所有分组（含 BDMV）都展示。
+            result?.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Text(
+                    text = overview,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // BDMV/VIDEO_TS 只展示识别名称，不解析集数、不显示文件数。
+            if (!row.isDiscStructure) {
+                val ranges = remember(row.videos) { formatStorageEpisodeRanges(row.videos) }
+                val episodes = buildList {
+                    add("${row.videos.size} 个视频文件")
+                    if (ranges.isNotBlank()) {
+                        add(ranges)
+                    } else if ((result?.episodeCount ?: 0) > 0) {
+                        add("TMDB 共 ${result?.episodeCount} 集")
+                    } else if (row.videos.size == 1 && !result?.itemEpisode.isNullOrBlank()) {
+                        add("本集 ${result?.itemEpisode}")
+                    }
+                }.joinToString(" · ")
+                Text(episodes, color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageRecognizeInfoRow(label: String, value: String) {
+    val colors = LocalMoviePilotColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, color = colors.textMuted, fontSize = 12.sp, modifier = Modifier.width(58.dp))
+        Text(value, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    }
+}
+
+/** 新建文件夹弹窗：提交目录文件项与名称，成功后由文件管理页刷新当前目录。 */
+@Composable
+private fun NewFolderDialog(
+    repository: MoviePilotRepository,
+    directory: StorageFileDto,
+    onDismiss: () -> Unit,
+    onCompleted: (String) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.fieldBorder,
+    )
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("新建文件夹") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        error = null
+                    },
+                    label = { Text("文件夹名称") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { Text(it, color = Color(0xFFE84855), fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && name.trim().isNotEmpty(),
+                onClick = {
+                    val clean = name.trim()
+                    scope.launch {
+                        busy = true
+                        val (ok, message) = repository.createStorageFolder(directory, clean)
+                        busy = false
+                        if (ok) onCompleted(message) else error = message
+                    }
+                },
+            ) {
+                Text(if (busy) "创建中…" else "创建")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/** 重命名底部弹窗：支持智能识别推荐名称与目录递归重命名，行为对齐 iOS/网页版。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileRenameSheet(
+    repository: MoviePilotRepository,
+    target: StorageFileDto,
+    onDismiss: () -> Unit,
+    onCompleted: (String) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember(target) { mutableStateOf(target.name) }
+    var recursive by remember(target) { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var recommending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+    var renameProgressPercent by remember { mutableStateOf<Float?>(null) }
+    var renameProgressText by remember { mutableStateOf<String?>(null) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.fieldBorder,
+    )
+    val isDirectory = target.type == "dir"
+
+    NativeGlassSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("重命名", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                TextButton(enabled = !busy, onClick = onDismiss) { Text("关闭") }
+            }
+
+            Text(
+                text = target.path,
+                color = colors.textMuted,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    error = null
+                    statusMessage = null
+                },
+                label = { Text(if (isDirectory) "新目录名称" else "新文件名") },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (isDirectory) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("递归智能重命名目录内媒体", color = colors.textPrimary, fontSize = 14.sp)
+                        Text(
+                            "按当前命名规则同步识别并重命名目录内音视频与字幕文件",
+                            color = colors.textMuted,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    Switch(
+                        checked = recursive,
+                        onCheckedChange = { recursive = it },
+                        enabled = !busy,
+                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
+                    )
+                }
+            }
+
+            OutlinedButton(
+                enabled = !busy && !recommending,
+                onClick = {
+                    scope.launch {
+                        recommending = true
+                        error = null
+                        statusMessage = null
+                        try {
+                            val (recommended, message) = repository.recommendStorageName(target.path, isDirectory)
+                            val resultMessage = if (recommended != null) {
+                                name = recommended
+                                statusIsError = false
+                                "已填充推荐名称：$recommended"
+                            } else {
+                                statusIsError = true
+                                message
+                            }
+                            statusMessage = resultMessage
+                            Toast.makeText(context, resultMessage, Toast.LENGTH_LONG).show()
+                        } catch (t: Throwable) {
+                            statusIsError = true
+                            val failure = "智能识别失败：${t.localizedMessage ?: "未知错误"}"
+                            statusMessage = failure
+                            Toast.makeText(context, failure, Toast.LENGTH_LONG).show()
+                        } finally {
+                            recommending = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (recommending) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (recommending) "正在智能识别命名…" else "智能识别推荐名称")
+            }
+
+            if (busy && recursive && isDirectory) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { ((renameProgressPercent ?: 0f) / 100f).coerceIn(0f, 1f) },
+                        color = colors.accent,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = renameProgressText ?: "正在准备批量重命名…",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            statusMessage?.let {
+                Text(
+                    it,
+                    color = if (statusIsError) colors.danger else colors.success,
+                    fontSize = 12.sp,
+                )
+            }
+            error?.let {
+                Text(it, color = Color(0xFFE84855), fontSize = 12.sp)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    enabled = !busy && name.trim().isNotEmpty(),
+                    onClick = {
+                        val clean = name.trim()
+                        if (clean.isEmpty()) {
+                            error = "新名称不能为空"
+                            return@Button
+                        }
+                        if (clean.contains('/') || clean.contains('\\')) {
+                            error = "名称不能包含路径分隔符"
+                            return@Button
+                        }
+                        scope.launch {
+                            busy = true
+                            error = null
+                            renameProgressPercent = null
+                            renameProgressText = null
+                            var progressJob: Job? = null
+                            if (recursive && isDirectory) {
+                                renameProgressText = "正在准备批量重命名…"
+                                repository.streamSystemProgress("batchrename")?.let { flow ->
+                                    progressJob = launch {
+                                        try {
+                                            flow.collect { event ->
+                                                val obj = runCatching {
+                                                    Json.parseToJsonElement(event.data) as? JsonObject
+                                                }.getOrNull() ?: return@collect
+                                                val percent = (obj["value"] as? JsonPrimitive)?.content?.toFloatOrNull()
+                                                val text = (obj["text"] as? JsonPrimitive)?.content
+                                                if (percent != null) renameProgressPercent = percent.coerceIn(0f, 100f)
+                                                if (!text.isNullOrBlank() && text != "null") renameProgressText = text
+                                            }
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (_: Throwable) {
+                                            // 进度流异常不阻断重命名请求本身
+                                        }
+                                    }
+                                }
+                            }
+                            val (ok, message) = repository.renameStorageItem(target, clean, recursive && isDirectory)
+                            progressJob?.cancel()
+                            busy = false
+                            renameProgressPercent = null
+                            renameProgressText = null
+                            if (ok) onCompleted(message) else error = message
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (busy) "提交中…" else "确认")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/** 存储下拉项：保持 `/storage/options` 原始名称，仅以勾选标识当前存储。 */
+@Composable
+private fun StorageDropdownOption(
+    storage: StorageConfigDto,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    DropdownMenuItem(
+        leadingIcon = {
+            NativeEntityLogo(
+                kind = "storage",
+                value = storage.type.ifBlank { storage.name },
+                size = 20.dp,
+                cornerRadius = 5.dp,
+            )
+        },
+        text = {
+            Text(
+                text = storage.name.ifBlank { storage.type },
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) colors.accent else colors.textPrimary,
+            )
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = "当前存储",
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            null
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -894,6 +2292,7 @@ private fun sortAndFilterStorageFiles(
 fun ManualTransferSheet(
     repository: MoviePilotRepository,
     fileItem: StorageFileDto?,
+    fileItems: List<StorageFileDto> = emptyList(),
     historyLogId: Int?,
     sourceStorageHint: String,
     sourceTitleHint: String,
@@ -907,7 +2306,13 @@ fun ManualTransferSheet(
 
     var storages by remember { mutableStateOf(initialStorages) }
     var storageOptionsReady by remember { mutableStateOf(false) }
-    var sourceStorage by remember { mutableStateOf(fileItem?.storage?.ifBlank { sourceStorageHint } ?: sourceStorageHint) }
+    var sourceStorage by remember {
+        mutableStateOf(
+            fileItems.firstOrNull()?.storage?.ifBlank { sourceStorageHint }
+                ?: fileItem?.storage?.ifBlank { sourceStorageHint }
+                ?: sourceStorageHint,
+        )
+    }
     var libraryDirs by remember { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
     var targetStorage by remember { mutableStateOf(sourceStorageHint.ifBlank { "local" }) }
     var targetPath by remember { mutableStateOf("") }
@@ -954,7 +2359,9 @@ fun ManualTransferSheet(
     /** 使用入口固定的实例与原始文件项构造请求，跨账号时排除链接整理方式。 */
     fun buildPayloadJson(preview: Boolean, onlyForMatch: Boolean = false): String {
         val map = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
-        if (fileItem != null) {
+        if (fileItems.isNotEmpty()) {
+            map["fileitems"] = JsonArray(fileItems.map { it.requestPayload(sourceStorage) })
+        } else if (fileItem != null) {
             map["fileitem"] = fileItem.requestPayload(sourceStorage)
         }
         if (historyLogId != null) map["logid"] = JsonPrimitive(historyLogId)
@@ -1363,7 +2770,13 @@ fun ManualTransferSheet(
                             val (ok, msg, _) = repository.executeManualTransfer(buildPayloadJson(preview = false), preview = false, background = runInBackground)
                             isSubmitting = false
                             if (ok) {
-                                onCompleted(msg)
+                                if (runInBackground) {
+                                    // 后台队列由服务端执行，完成后通过服务端通知提示。
+                                    ServerTaskNotifier.awaitTransferCompletion(repository)
+                                    onCompleted("已提交服务器")
+                                } else {
+                                    onCompleted(msg.ifBlank { "整理完成" })
+                                }
                             } else {
                                 feedbackIsError = true
                                 feedbackText = msg

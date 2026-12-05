@@ -4,6 +4,7 @@ import {
   MpStorageFile,
   MpTransferHistoryItem,
   MpStorageConfig,
+  MpStorageRecognizeResult,
   storageReference,
   findStorage,
   resolveStorage,
@@ -14,6 +15,7 @@ import {
   MpMediaItem,
   MpManualTransferPreviewItem,
   MpRemoteImage,
+  MpMessageItem,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
 import {
@@ -41,6 +43,7 @@ import {
   resolveLocalStrmFile,
   buildPlaybackRequestFromStreamInfo
 } from '@moviepilot/media_player';
+import { picker, fileIo } from '@kit.CoreFileKit';
 
 const TRANSFER_MODES: string[][] = [
   ['', '自动'],
@@ -105,6 +108,173 @@ const FILE_SORT_OPTIONS: FileSortOption[] = [
   { id: 'time_asc', label: '修改时间（最早优先）', shortLabel: '时间 ↑' }
 ];
 
+/** 文件夹扫描出的单个子目录分组展示数据（识别结果逐组回填）。 */
+interface HarmonyRecognizeGroupView {
+  directory: MpStorageFile;
+  videos: MpStorageFile[];
+  /** 识别用路径：BDMV/VIDEO_TS 结构或纯数字文件名时回退到目录路径。 */
+  recognizePath: string;
+  /** BDMV/VIDEO_TS 光盘结构：只展示识别名称，不解析集数。 */
+  isDiscStructure: boolean;
+  /** 该组是否已完成一次识别尝试；用于区分「识别中」与「未识别」。 */
+  done: boolean;
+  recognized: boolean;
+  title: string;
+  typeName: string;
+  year: string;
+  episodeCount: number;
+  itemEpisode: string;
+  posterUrl: string;
+  mediaId: string;
+  mediaSource: string;
+  overview: string;
+}
+
+/** 同剧多目录（如 Season 1 + OVA）合并后的展示行。 */
+interface HarmonyMergedRecognizeRow {
+  key: string;
+  directoryNames: string[];
+  videos: MpStorageFile[];
+  /** BDMV/VIDEO_TS 结构：只展示识别名称，不显示文件数与集数。 */
+  isDiscStructure: boolean;
+  done: boolean;
+  recognized: boolean;
+  title: string;
+  typeName: string;
+  year: string;
+  episodeCount: number;
+  itemEpisode: string;
+  posterUrl: string;
+  overview: string;
+}
+
+/** 从文件名解析出的季集号。 */
+interface HarmonyEpisodeNumber {
+  season: number;
+  episode: number;
+}
+
+const HARMONY_SEASON_EPISODE_RE = /s(\d{1,2})\s*e(\d{1,4})/i;
+const HARMONY_CN_EPISODE_RE = /第\s*(\d{1,4})\s*[集话話]/;
+const HARMONY_BRACKET_EPISODE_RE = new RegExp('[\\[(【]\\s*(\\d{1,4})\\s*[\\])】]');
+const HARMONY_E_EPISODE_RE = /(?:^|[^a-z])e(\d{1,4})(?:[^0-9]|$)/i;
+
+/** 蓝光/DVD 光盘结构目录名，识别时不能使用其中的 STREAM 片段文件名。 */
+const HARMONY_DISC_DIR_NAMES: string[] = ['BDMV', 'VIDEO_TS', 'CERTIFICATE', 'AUDIO_TS'];
+
+/**
+ * 计算分组识别路径：
+ * - 视频位于 `BDMV`/`VIDEO_TS` 结构内时，取该结构上一级目录（即影片文件夹名）；
+ * - 文件名是纯数字（如 `00001.m2ts`）时，回退到分组目录名；
+ * - 其余情况使用代表文件路径。
+ */
+function harmonyRecognizePathForVideos(videos: MpStorageFile[], directory: MpStorageFile): string {
+  if (videos.length === 0) { return directory.path; }
+  const first = videos[0];
+  const path = first.path.replace(/\\/g, '/');
+  const upper = path.toUpperCase();
+  const markers: string[] = ['/BDMV/', '/VIDEO_TS/'];
+  let cut = -1;
+  markers.forEach((marker: string) => {
+    const index = upper.indexOf(marker);
+    if (index > 0 && (cut < 0 || index < cut)) { cut = index; }
+  });
+  if (cut > 0) { return path.substring(0, cut); }
+  const dotIndex = first.name.lastIndexOf('.');
+  const stem = dotIndex > 0 ? first.name.substring(0, dotIndex) : first.name;
+  if (stem.length > 0 && /^\d+$/.test(stem)) { return directory.path; }
+  return first.path;
+}
+
+/** 判断视频是否位于 BDMV/VIDEO_TS 光盘结构内。 */
+function harmonyVideosAreDiscStructure(videos: MpStorageFile[]): boolean {
+  return videos.some((video: MpStorageFile) => {
+    const path = video.path.replace(/\\/g, '/').toUpperCase();
+    return path.indexOf('/BDMV/') >= 0 || path.indexOf('/VIDEO_TS/') >= 0;
+  });
+}
+
+const HARMONY_DIR_SEASON_RE = new RegExp('(?:^|[\\s._\\-\\[(])s(?:eason)?\\s*(\\d{1,2})', 'i');
+const HARMONY_CN_DIR_SEASON_RE = /第\s*(\d{1,2})\s*季/;
+const HARMONY_SPECIAL_DIR_RE = /(^|[^a-z])(ova|sp|special|specials|特別|特别|映像特典)([^a-z]|$)/i;
+
+/** 推断分组所属季度：优先用视频文件名，其次用目录名（OVA/SP 归为 S00）。 */
+function harmonyGroupSeason(directory: MpStorageFile, videos: MpStorageFile[]): number | null {
+  const seasons: number[] = [];
+  videos.forEach((video: MpStorageFile) => {
+    const parsed = parseHarmonyEpisode(video.name);
+    if (parsed && seasons.indexOf(parsed.season) < 0) { seasons.push(parsed.season); }
+  });
+  if (seasons.length === 1) { return seasons[0]; }
+  const directoryName = directory.name;
+  const cnSeason = HARMONY_CN_DIR_SEASON_RE.exec(directoryName);
+  if (cnSeason) { return Number(cnSeason[1]); }
+  const enSeason = HARMONY_DIR_SEASON_RE.exec(directoryName);
+  if (enSeason) { return Number(enSeason[1]); }
+  if (HARMONY_SPECIAL_DIR_RE.exec(directoryName)) { return 0; }
+  return null;
+}
+
+function harmonyPad2(value: number): string {
+  const text = String(Math.round(value));
+  return text.length >= 2 ? text : `0${text}`;
+}
+
+/** 从文件名解析季集号，无法解析时返回 null。 */
+function parseHarmonyEpisode(name: string): HarmonyEpisodeNumber | null {
+  const seasonEpisode = HARMONY_SEASON_EPISODE_RE.exec(name);
+  if (seasonEpisode) {
+    return { season: Number(seasonEpisode[1]), episode: Number(seasonEpisode[2]) };
+  }
+  const cnEpisode = HARMONY_CN_EPISODE_RE.exec(name);
+  if (cnEpisode) { return { season: 1, episode: Number(cnEpisode[1]) }; }
+  const bracketEpisode = HARMONY_BRACKET_EPISODE_RE.exec(name);
+  if (bracketEpisode) { return { season: 1, episode: Number(bracketEpisode[1]) }; }
+  const eEpisode = HARMONY_E_EPISODE_RE.exec(name);
+  if (eEpisode) { return { season: 1, episode: Number(eEpisode[1]) }; }
+  return null;
+}
+
+/** 把一组视频文件名压缩为季集范围文本，如 `S01E01-E12 · S00E01-E03`。 */
+function formatHarmonyEpisodeRanges(videos: MpStorageFile[]): string {
+  const seasons: Map<number, number[]> = new Map<number, number[]>();
+  const seasonKeys: number[] = [];
+  videos.forEach((video: MpStorageFile) => {
+    const parsed = parseHarmonyEpisode(video.name);
+    if (!parsed) { return; }
+    const list = seasons.get(parsed.season);
+    if (list) {
+      if (list.indexOf(parsed.episode) < 0) { list.push(parsed.episode); }
+    } else {
+      seasons.set(parsed.season, [parsed.episode]);
+      seasonKeys.push(parsed.season);
+    }
+  });
+  if (seasonKeys.length === 0) { return ''; }
+  seasonKeys.sort((a: number, b: number) => a - b);
+  const parts: string[] = [];
+  seasonKeys.forEach((season: number) => {
+    const episodes = seasons.get(season);
+    if (!episodes) { return; }
+    episodes.sort((a: number, b: number) => a - b);
+    const runs: number[][] = [];
+    episodes.forEach((episode: number) => {
+      const last = runs.length > 0 ? runs[runs.length - 1] : null;
+      if (last && episode === last[1] + 1) {
+        last[1] = episode;
+      } else {
+        runs.push([episode, episode]);
+      }
+    });
+    const shownRuns = runs.slice(0, 4).map((run: number[]) => {
+      return run[0] === run[1] ? `E${harmonyPad2(run[0])}` : `E${harmonyPad2(run[0])}-E${harmonyPad2(run[1])}`;
+    });
+    const suffix = runs.length > 4 ? ',…' : '';
+    parts.push(`S${harmonyPad2(season)}${shownRuns.join(',')}${suffix}`);
+  });
+  return parts.join(' · ');
+}
+
 /**
  * 鸿蒙多存储文件管理、整理历史与 1:1 对齐 iOS 的全量「手动识别整理」页：
  * - 文件管理搭载真实存储品牌图标（115/阿里云盘/Rclone/SMB/本地），支持系统侧滑返回上级目录；
@@ -135,6 +305,39 @@ export struct HarmonyLibraryPage {
   @State private notice: string = '';
   @State private playingStoragePath: string = '';
 
+  // 文件管理多选、单文件操作与本地媒体
+  @State private selectMode: boolean = false;
+  @State private selectedKeys: string[] = [];
+  @State private showNewFolderSheet: boolean = false;
+  @State private newFolderName: string = '';
+  @State private showRenameSheet: boolean = false;
+  @State private renameFile: MpStorageFile | null = null;
+  @State private renameName: string = '';
+  @State private renameRecursive: boolean = false;
+  @State private renameBusy: boolean = false;
+  @State private renamePercent: number = 0;
+  @State private renameProgressText: string = '';
+  @State private renameFeedback: string = '';
+  @State private showRecognizeSheet: boolean = false;
+  @State private recognizeBusy: boolean = false;
+  @State private hasRecognizeResult: boolean = false;
+  @State private recognizeIsFolder: boolean = false;
+  @State private recognizeScanning: boolean = false;
+  @State private recognizeGroups: HarmonyRecognizeGroupView[] = [];
+  @State private recognizeMergedRows: HarmonyMergedRecognizeRow[] = [];
+  @State private recognizePosterUrl: string = '';
+  @State private recognizeResult: MpStorageRecognizeResult = {
+    title: '', originalTitle: '', type: '', year: '',
+    seasonEpisode: '', mediaSource: '', mediaId: '', overview: '',
+    posterPath: '', episodeCount: 0, seasonCount: 0, itemEpisode: ''
+  };
+  @State private showDeleteConfirm: boolean = false;
+  @State private deleteFiles: MpStorageFile[] = [];
+  @State private actionBusy: boolean = false;
+  @State private actionProgressText: string = '';
+  /** 等待服务端整理完成通知的轮询定时器。 */
+  private transferWatchTimer: number = -1;
+
   // 整理历史 4 模式删除弹窗状态
   @State private showDeleteHistorySheet: boolean = false;
   @State private deletingHistoryItem: MpTransferHistoryItem | null = null;
@@ -143,6 +346,7 @@ export struct HarmonyLibraryPage {
   // 手动识别整理全量弹窗状态
   @State private showTransferSheet: boolean = false;
   @State private mtFile: MpStorageFile | null = null;
+  @State private mtFiles: MpStorageFile[] = [];
   @State private mtLogId: number | null = null;
   @State private mtSrcStorage: string = 'local';
   @State private mtSrcTitle: string = '';
@@ -303,6 +507,7 @@ export struct HarmonyLibraryPage {
     this.loadGeneration += 1;
     this.metadataGeneration += 1;
     this.transferGeneration += 1;
+    this.stopTransferWatch();
     AppStorage.setOrCreate('mp_file_can_navigate_up', false);
   }
 
@@ -471,6 +676,620 @@ export struct HarmonyLibraryPage {
     return dotIdx > 0 ? f.name.substring(dotIdx + 1).toLowerCase() : '';
   }
 
+  private fileSelectionKey(f: MpStorageFile): string {
+    return `${f.storage}|${f.fileId && f.fileId.length > 0 ? f.fileId : f.path}`;
+  }
+
+  /** 与服务端识别、刮削、整理支持的媒体范围保持一致的类型分组。 */
+  private fileCategory(f: MpStorageFile): string {
+    if (f.type === 'dir') { return 'dir'; }
+    const ext = this.resolveExtLower(f);
+    if (ext === 'lrc' || f.name.toLowerCase().endsWith('.lyricsfile.yaml')) { return 'lyrics'; }
+    if (['srt', 'ass', 'ssa', 'sub', 'sup', 'vtt', 'smi', 'idx'].indexOf(ext) >= 0) { return 'subtitle'; }
+    const kind = RustCoreBridge.detectPlayableMediaKind(f.name);
+    if (kind === 'video') { return 'video'; }
+    if (kind === 'audio') { return 'audio'; }
+    return 'other';
+  }
+
+  private canRecognizeFile(f: MpStorageFile): boolean {
+    const category = this.fileCategory(f);
+    return category === 'video' || category === 'audio' || category === 'dir';
+  }
+
+  private canTransferFile(f: MpStorageFile): boolean {
+    return this.fileCategory(f) !== 'other';
+  }
+
+  private selectedFiles(): MpStorageFile[] {
+    return this.sortedFiles().filter((f: MpStorageFile) => {
+      return this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0;
+    });
+  }
+
+  private toggleFileSelection(f: MpStorageFile): void {
+    const key = this.fileSelectionKey(f);
+    if (this.selectedKeys.indexOf(key) >= 0) {
+      this.selectedKeys = this.selectedKeys.filter((k: string) => k !== key);
+    } else {
+      this.selectedKeys = this.selectedKeys.concat([key]);
+    }
+  }
+
+  private exitSelectionMode(): void {
+    this.selectMode = false;
+    this.selectedKeys = [];
+  }
+
+  /** 多选且仅选中一项时，行菜单操作作用于选中项而非当前 ⋮ 行。 */
+  private actionTargetFor(f: MpStorageFile): MpStorageFile {
+    if (this.selectMode) {
+      const selected = this.selectedFiles();
+      if (selected.length === 1) { return selected[0]; }
+    }
+    return f;
+  }
+
+  /** 批量操作前过滤不支持的项目，并提示被忽略数量。 */
+  private supportedTargets(list: MpStorageFile[], recognizeOnly: boolean): MpStorageFile[] {
+    const out: MpStorageFile[] = [];
+    let ignored = 0;
+    for (let i = 0; i < list.length; i++) {
+      const supported = recognizeOnly ? this.canRecognizeFile(list[i]) : this.canTransferFile(list[i]);
+      if (supported) {
+        out.push(list[i]);
+      } else {
+        ignored += 1;
+      }
+    }
+    if (ignored > 0) { this.notice = `已忽略 ${ignored} 个不支持的项目`; }
+    return out;
+  }
+
+  /** 深度优先收集目录内全部视频文件（达到剧集层即停止下探），用于集数范围展示。 */
+  private async collectStorageVideos(
+    dir: MpStorageFile,
+    depth: number,
+    scannedDirectories: number[],
+    out: MpStorageFile[]
+  ): Promise<void> {
+    if (scannedDirectories[0] >= 200 || depth > 4 || out.length >= 500) { return; }
+    scannedDirectories[0] += 1;
+    let children: MpStorageFile[] = [];
+    try {
+      children = await MoviePilotRepository.shared().fetchStorageFiles(this.activeStorage, dir.path, dir);
+    } catch {
+      children = [];
+    }
+    const videos: MpStorageFile[] = children.filter((c: MpStorageFile) => {
+      return c.type !== 'dir' && this.fileCategory(c) === 'video';
+    });
+    if (videos.length > 0) {
+      videos.forEach((video: MpStorageFile) => {
+        if (out.length < 500) { out.push(video); }
+      });
+      return;
+    }
+    const subDirs: MpStorageFile[] = children.filter((c: MpStorageFile) => c.type === 'dir');
+    for (let i = 0; i < subDirs.length; i++) {
+      await this.collectStorageVideos(subDirs[i], depth + 1, scannedDirectories, out);
+    }
+  }
+
+  /** 把文件夹拆成「每个直接子目录一个媒体分组」，用于多剧父目录的识别与逐个刮削。 */
+  private async scanStorageFolderGroups(root: MpStorageFile): Promise<HarmonyRecognizeGroupView[]> {
+    const scannedDirectories: number[] = [0];
+    const groups: HarmonyRecognizeGroupView[] = [];
+    let rootChildren: MpStorageFile[] = [];
+    try {
+      rootChildren = await MoviePilotRepository.shared().fetchStorageFiles(this.activeStorage, root.path, root);
+    } catch {
+      rootChildren = [];
+    }
+    const rootVideos: MpStorageFile[] = rootChildren.filter((c: MpStorageFile) => {
+      return c.type !== 'dir' && this.fileCategory(c) === 'video';
+    });
+    const dirChildren: MpStorageFile[] = rootChildren.filter((c: MpStorageFile) => c.type === 'dir');
+    // BDMV/VIDEO_TS 属于当前文件夹自身的光盘结构，应作为一个分组识别文件夹名。
+    const discDirs: MpStorageFile[] = dirChildren.filter((c: MpStorageFile) => {
+      return HARMONY_DISC_DIR_NAMES.indexOf(c.name.toUpperCase()) >= 0;
+    });
+    const otherDirs: MpStorageFile[] = dirChildren.filter((c: MpStorageFile) => {
+      return HARMONY_DISC_DIR_NAMES.indexOf(c.name.toUpperCase()) < 0;
+    });
+    const rootGroupVideos: MpStorageFile[] = rootVideos.slice();
+    if (rootGroupVideos.length === 0) {
+      for (let i = 0; i < discDirs.length; i++) {
+        await this.collectStorageVideos(discDirs[i], 1, scannedDirectories, rootGroupVideos);
+      }
+    }
+    if (rootGroupVideos.length > 0) {
+      const uniqueVideos: MpStorageFile[] = [];
+      rootGroupVideos.forEach((video: MpStorageFile) => {
+        if (!uniqueVideos.some((v: MpStorageFile) => v.path === video.path)) {
+          uniqueVideos.push(video);
+        }
+      });
+      const recognizePath = discDirs.length > 0 ? root.path : harmonyRecognizePathForVideos(uniqueVideos, root);
+      const isDisc = discDirs.length > 0 || harmonyVideosAreDiscStructure(uniqueVideos);
+      groups.push(this.buildRecognizeGroup(root, uniqueVideos, recognizePath, isDisc));
+    }
+    // 最多只检测 30 个文件夹（含根目录分组）。
+    const probeDirs: MpStorageFile[] = otherDirs.slice(0, Math.max(0, 30 - groups.length));
+    for (let i = 0; i < probeDirs.length; i++) {
+      const collected: MpStorageFile[] = [];
+      await this.collectStorageVideos(probeDirs[i], 1, scannedDirectories, collected);
+      if (collected.length > 0) {
+        groups.push(this.buildRecognizeGroup(
+          probeDirs[i], collected, harmonyRecognizePathForVideos(collected, probeDirs[i]),
+          harmonyVideosAreDiscStructure(collected)));
+      }
+    }
+    return groups.slice(0, 30);
+  }
+
+  private buildRecognizeGroup(
+    directory: MpStorageFile,
+    videos: MpStorageFile[],
+    recognizePath: string,
+    isDiscStructure: boolean
+  ): HarmonyRecognizeGroupView {
+    return {
+      directory: directory, videos: videos, recognizePath: recognizePath,
+      isDiscStructure: isDiscStructure,
+      done: false, recognized: false,
+      title: '', typeName: '', year: '', episodeCount: 0, itemEpisode: '', posterUrl: '',
+      mediaId: '', mediaSource: '', overview: ''
+    };
+  }
+
+  /** 按识别出的媒体身份合并同一部剧的多个子目录；未识别的目录保持独立。 */
+  private rebuildMergedRows(): void {
+    const rows: HarmonyMergedRecognizeRow[] = [];
+    const keys: string[] = [];
+    this.recognizeGroups.forEach((group: HarmonyRecognizeGroupView) => {
+      const mediaKey = group.mediaId.length > 0
+        ? `media:${group.mediaSource}:${group.mediaId}` : '';
+      const season = harmonyGroupSeason(group.directory, group.videos);
+      // 同剧同季才合并；季不同或无法判断季时保持独立。
+      const key = mediaKey.length > 0 && season !== null
+        ? `${mediaKey}#s${season}` : `dir:${group.directory.path}`;
+      const index = keys.indexOf(key);
+      if (index >= 0) {
+        const row = rows[index];
+        row.directoryNames.push(group.directory.name);
+        group.videos.forEach((video: MpStorageFile) => { row.videos.push(video); });
+        row.done = row.done && group.done;
+        row.isDiscStructure = row.isDiscStructure || group.isDiscStructure;
+        if (!row.recognized && group.recognized) {
+          row.recognized = true;
+          row.title = group.title;
+          row.typeName = group.typeName;
+          row.year = group.year;
+          row.episodeCount = group.episodeCount;
+          row.itemEpisode = group.itemEpisode;
+          row.posterUrl = group.posterUrl;
+          row.overview = group.overview;
+        }
+      } else {
+        keys.push(key);
+        rows.push({
+          key: key,
+          directoryNames: [group.directory.name],
+          videos: group.videos.slice(),
+          isDiscStructure: group.isDiscStructure,
+          done: group.done,
+          recognized: group.recognized,
+          title: group.title,
+          typeName: group.typeName,
+          year: group.year,
+          episodeCount: group.episodeCount,
+          itemEpisode: group.itemEpisode,
+          posterUrl: group.posterUrl,
+          overview: group.overview
+        });
+      }
+    });
+    this.recognizeMergedRows = rows;
+  }
+
+  /** 识别入口：单文件按路径识别；文件夹扫描分组后逐组识别并展示。 */
+  private async recognizeFile(f: MpStorageFile): Promise<void> {
+    if (this.recognizeBusy) { return; }
+    if (f.type === 'dir') {
+      await this.recognizeFolder(f);
+      return;
+    }
+    this.recognizeBusy = true;
+    this.hasRecognizeResult = false;
+    this.recognizeIsFolder = false;
+    this.recognizeScanning = false;
+    this.recognizeGroups = [];
+    this.recognizeMergedRows = [];
+    this.recognizePosterUrl = '';
+    this.showRecognizeSheet = true;
+    try {
+      const result = await MoviePilotRepository.shared().recognizeStoragePath(f.path);
+      if (!result) {
+        this.notice = '未识别到媒体信息，请检查文件命名或稍后重试';
+      } else {
+        this.recognizeResult = result;
+        this.recognizePosterUrl = result.posterPath.length > 0
+          ? MoviePilotRepository.shared().resolveImageUrl(result.posterPath) : '';
+        this.hasRecognizeResult = true;
+      }
+    } catch {
+      this.notice = '识别失败';
+    } finally {
+      this.recognizeBusy = false;
+    }
+  }
+
+  /** 文件夹识别：先扫描分组，再逐组回填识别结果，弹窗内可滚动查看。 */
+  private async recognizeFolder(f: MpStorageFile): Promise<void> {
+    this.recognizeBusy = true;
+    this.hasRecognizeResult = false;
+    this.recognizeIsFolder = true;
+    this.recognizeScanning = true;
+    this.recognizeGroups = [];
+    this.recognizeMergedRows = [];
+    this.recognizePosterUrl = '';
+    this.showRecognizeSheet = true;
+    try {
+      const groups = await this.scanStorageFolderGroups(f);
+      this.recognizeScanning = false;
+      if (groups.length === 0) {
+        this.notice = '文件夹内未找到视频文件';
+        return;
+      }
+      this.recognizeGroups = groups;
+      this.rebuildMergedRows();
+      this.recognizeBusy = false;
+      const repo = MoviePilotRepository.shared();
+      for (let i = 0; i < this.recognizeGroups.length; i++) {
+        const result = await repo.recognizeStoragePath(this.recognizeGroups[i].recognizePath);
+        const next: HarmonyRecognizeGroupView[] = this.recognizeGroups.map(
+          (group: HarmonyRecognizeGroupView, idx: number): HarmonyRecognizeGroupView => {
+            if (idx !== i) { return group; }
+            if (!result) {
+              return {
+                directory: group.directory, videos: group.videos, recognizePath: group.recognizePath,
+                isDiscStructure: group.isDiscStructure,
+                done: true, recognized: false, title: '', typeName: '', year: '', episodeCount: 0,
+                itemEpisode: '', posterUrl: '', mediaId: '', mediaSource: '', overview: ''
+              };
+            }
+            return {
+              directory: group.directory, videos: group.videos, recognizePath: group.recognizePath,
+              isDiscStructure: group.isDiscStructure,
+              done: true, recognized: true, title: result.title,
+              typeName: result.type, year: result.year,
+              episodeCount: result.episodeCount, itemEpisode: result.itemEpisode,
+              posterUrl: result.posterPath.length > 0 ? repo.resolveImageUrl(result.posterPath) : '',
+              mediaId: result.mediaId, mediaSource: result.mediaSource, overview: result.overview
+            };
+          });
+        this.recognizeGroups = next;
+        this.rebuildMergedRows();
+      }
+    } catch {
+      this.notice = '识别失败';
+    } finally {
+      this.recognizeBusy = false;
+      this.recognizeScanning = false;
+    }
+  }
+
+  /** 识别弹窗的集数摘要：文件夹汇总全剧集数，单文件只显示本集。 */
+  private recognizeEpisodeText(): string {
+    const parts: string[] = [];
+    if (this.recognizeIsFolder && this.recognizeResult.episodeCount > 0) {
+      parts.push(this.recognizeResult.seasonCount > 1
+        ? `共 ${this.recognizeResult.episodeCount} 集 · ${this.recognizeResult.seasonCount} 季`
+        : `共 ${this.recognizeResult.episodeCount} 集`);
+    }
+    if (this.recognizeResult.itemEpisode.length > 0) {
+      parts.push(`本集 ${this.recognizeResult.itemEpisode}`);
+    }
+    return parts.join('　');
+  }
+
+  /** 合并行的集数摘要：实际视频数 + 季集范围（无法解析时回退元数据总集数）。 */
+  private recognizeRowEpisodes(row: HarmonyMergedRecognizeRow): string {
+    const parts: string[] = [`${row.videos.length} 个视频文件`];
+    const ranges = formatHarmonyEpisodeRanges(row.videos);
+    if (ranges.length > 0) {
+      parts.push(ranges);
+    } else if (row.episodeCount > 0) {
+      parts.push(`TMDB 共 ${row.episodeCount} 集`);
+    } else if (row.videos.length === 1 && row.itemEpisode.length > 0) {
+      parts.push(`本集 ${row.itemEpisode}`);
+    }
+    return parts.join(' · ');
+  }
+
+  private renameFilePath(): string {
+    return this.renameFile ? this.renameFile.path : '';
+  }
+
+  private renameFileType(): string {
+    return this.renameFile ? this.renameFile.type : 'file';
+  }
+
+  /** 停止等待整理完成通知的轮询。 */
+  private stopTransferWatch(): void {
+    if (this.transferWatchTimer >= 0) {
+      clearInterval(this.transferWatchTimer);
+      this.transferWatchTimer = -1;
+    }
+  }
+
+  /** 提交后轮询消息中心，出现新的整理/入库消息即提示任务完成。 */
+  private watchTransferCompletion(): void {
+    this.stopTransferWatch();
+    const seen: Set<string> = new Set<string>();
+    let rounds = 0;
+    MoviePilotRepository.shared().fetchMessages(1, 20).then((items: MpMessageItem[]) => {
+      items.forEach((m: MpMessageItem) => { seen.add(m.id); });
+      this.transferWatchTimer = setInterval(() => {
+        rounds += 1;
+        if (rounds > 240) {
+          this.stopTransferWatch();
+          return;
+        }
+        MoviePilotRepository.shared().fetchMessages(1, 20).then((list: MpMessageItem[]) => {
+          for (let i = 0; i < list.length; i++) {
+            const m = list[i];
+            const hay = `${m.title} ${m.text}`;
+            if (!seen.has(m.id) && m.action === 1 && /整理|入库/.test(hay)) {
+              this.notice = `任务已完成：${m.title}`;
+              this.stopTransferWatch();
+              return;
+            }
+          }
+        }).catch(() => {});
+      }, 30000);
+    }).catch(() => {});
+  }
+
+  private async scrapeFiles(list: MpStorageFile[]): Promise<void> {
+    const supported = this.supportedTargets(list, true);
+    if (supported.length === 0) { return; }
+    this.notice = '已提交服务器';
+    let failed = 0;
+    let firstError = '';
+    let emptyFolders = 0;
+    try {
+      // 父目录内包含多种剧时，按直接子目录逐个刮削；根目录自身含视频则交给后端递归。
+      const expanded: MpStorageFile[] = [];
+      for (let i = 0; i < supported.length; i++) {
+        const target = supported[i];
+        if (target.type !== 'dir') {
+          expanded.push(target);
+          continue;
+        }
+        const groups = await this.scanStorageFolderGroups(target);
+        if (groups.length === 0) {
+          emptyFolders += 1;
+          continue;
+        }
+        const rootPath = target.path.replace(/[\\/]+$/, '');
+        const containsRoot = groups.some((group: HarmonyRecognizeGroupView) => {
+          return group.directory.path.replace(/[\\/]+$/, '') === rootPath;
+        });
+        if (containsRoot) {
+          expanded.push(target);
+        } else {
+          groups.forEach((group: HarmonyRecognizeGroupView) => {
+            if (group.recognizePath === group.directory.path) {
+              expanded.push(group.directory);
+            } else {
+              // BDMV/VIDEO_TS 结构：刮削提交影片文件夹，而不是 STREAM 片段。
+              const cleanPath = group.recognizePath.replace(/[\\/]+$/, '');
+              expanded.push({
+                name: cleanPath.substring(cleanPath.lastIndexOf('/') + 1),
+                path: group.recognizePath,
+                type: 'dir',
+                sizeBytes: 0,
+                extension: '',
+                storage: this.activeStorage
+              });
+            }
+          });
+        }
+      }
+      if (expanded.length === 0) {
+        this.notice = '所选文件夹内未找到视频文件';
+        return;
+      }
+      failed = emptyFolders;
+      if (emptyFolders > 0) { firstError = '文件夹内未找到视频文件'; }
+      for (let i = 0; i < expanded.length; i++) {
+        const result = await MoviePilotRepository.shared().scrapeStorageItem(expanded[i], this.activeStorage);
+        if (!result.ok) {
+          failed += 1;
+          if (firstError.length === 0) { firstError = result.message; }
+        }
+      }
+      const total = expanded.length + emptyFolders;
+      this.notice = failed === 0
+        ? `任务已完成：已完成刮削 ${expanded.length} 项`
+        : `任务已完成：已刮削 ${total - failed} 项，失败 ${failed} 项${firstError.length > 0 ? '：' + firstError : ''}`;
+      this.exitSelectionMode();
+    } catch {
+      this.notice = '刮削失败';
+    }
+  }
+
+  private beginDelete(list: MpStorageFile[]): void {
+    if (list.length === 0) { return; }
+    this.deleteFiles = list;
+    this.showDeleteConfirm = true;
+  }
+
+  private async confirmDelete(): Promise<void> {
+    if (this.deleteFiles.length === 0) { return; }
+    const targets = this.deleteFiles;
+    this.showDeleteConfirm = false;
+    let failed = 0;
+    let firstError = '';
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const result = await MoviePilotRepository.shared().deleteStorageItem(targets[i], this.activeStorage);
+        if (!result.ok) {
+          failed += 1;
+          if (firstError.length === 0) { firstError = result.message; }
+        }
+      }
+      this.notice = failed === 0
+        ? `已删除 ${targets.length} 项`
+        : `已删除 ${targets.length - failed} 项，失败 ${failed} 项${firstError.length > 0 ? '：' + firstError : ''}`;
+      this.deleteFiles = [];
+      this.exitSelectionMode();
+      await this.loadData();
+    } catch {
+      this.notice = '删除失败';
+    }
+  }
+
+  private openRenameSheet(f: MpStorageFile): void {
+    this.renameFile = f;
+    this.renameName = f.name;
+    this.renameRecursive = false;
+    this.renameBusy = false;
+    this.renamePercent = 0;
+    this.renameProgressText = '';
+    this.renameFeedback = '';
+    this.showRenameSheet = true;
+  }
+
+  private async submitRename(): Promise<void> {
+    const target = this.renameFile;
+    if (!target || this.renameBusy) { return; }
+    const clean = this.renameName.trim();
+    if (clean.length === 0) {
+      this.renameFeedback = '新名称不能为空';
+      return;
+    }
+    this.renameBusy = true;
+    this.renameFeedback = '';
+    const recursiveRename = this.renameRecursive && target.type === 'dir';
+    if (recursiveRename) {
+      this.renamePercent = 0;
+      this.renameProgressText = '正在准备批量重命名…';
+    }
+    let cancelProgress: (() => void) | null = null;
+    if (recursiveRename) {
+      cancelProgress = MoviePilotRepository.shared().startSystemProgressStream('batchrename',
+        (percent: number, text: string) => {
+          this.renamePercent = Math.max(0, Math.min(100, percent));
+          if (text.length > 0 && text !== 'null') { this.renameProgressText = text; }
+        });
+    }
+    try {
+      const result = await MoviePilotRepository.shared().renameStorageItem(
+        target, clean, recursiveRename, this.activeStorage);
+      if (cancelProgress) { cancelProgress(); cancelProgress = null; }
+      if (result.ok) {
+        this.showRenameSheet = false;
+        this.renameFile = null;
+        this.exitSelectionMode();
+        this.notice = result.message;
+        await this.loadData();
+      } else {
+        this.renameFeedback = result.message;
+      }
+    } catch {
+      this.renameFeedback = '重命名失败';
+    } finally {
+      if (cancelProgress) { cancelProgress(); }
+      this.renameBusy = false;
+      this.renamePercent = 0;
+      this.renameProgressText = '';
+    }
+  }
+
+  private openNewFolderSheet(): void {
+    this.newFolderName = '';
+    this.showNewFolderSheet = true;
+  }
+
+  private async submitNewFolder(): Promise<void> {
+    if (this.actionBusy) { return; }
+    const clean = this.newFolderName.trim();
+    if (clean.length === 0) { this.notice = '文件夹名称不能为空'; return; }
+    this.actionBusy = true;
+    try {
+      const directory: MpStorageFile = {
+        name: this.currentPath,
+        path: this.currentPath,
+        type: 'dir',
+        sizeBytes: 0,
+        extension: '',
+        storage: this.activeStorage
+      };
+      const result = await MoviePilotRepository.shared().createStorageFolder(
+        directory, clean, this.activeStorage);
+      this.notice = result.message;
+      if (result.ok) {
+        this.showNewFolderSheet = false;
+        this.newFolderName = '';
+        await this.loadData();
+      }
+    } catch {
+      this.notice = '创建文件夹失败';
+    } finally {
+      this.actionBusy = false;
+    }
+  }
+
+  /** 本机媒体：系统文件选择器选取后复制到沙盒缓存并交给原生播放器。 */
+  private async openLocalMediaPicker(): Promise<void> {
+    try {
+      const docPicker = new picker.DocumentViewPicker();
+      const options: picker.DocumentSelectOptions = {
+        maxSelectNumber: 1,
+        fileSuffixFilters: [
+          '视频|.mp4,.mkv,.avi,.mov,.ts,.m2ts,.webm,.flv',
+          '音频|.mp3,.flac,.m4a,.wav,.aac,.ogg,.opus,.ape'
+        ]
+      };
+      const uris = await docPicker.select(options);
+      if (uris.length === 0) { return; }
+      const uri = uris[0];
+      const rawName = uri.substring(uri.lastIndexOf('/') + 1);
+      const name = decodeURIComponent(rawName) || `local_${Date.now()}`;
+      const kind = RustCoreBridge.detectPlayableMediaKind(name);
+      if (kind.length === 0) {
+        this.notice = '所选文件不是支持的音视频格式';
+        return;
+      }
+      const hostCtx = this.getUIContext().getHostContext();
+      const cacheDir = hostCtx ? hostCtx.cacheDir : '';
+      const src = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      if (cacheDir.length === 0) {
+        fileIo.closeSync(src);
+        this.notice = '无法获取应用缓存目录';
+        return;
+      }
+      const destPath = `${cacheDir}/mp_local_${Date.now()}_${name}`;
+      const dest = fileIo.openSync(destPath,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      await fileIo.copyFile(src.fd, dest.fd);
+      fileIo.closeSync(src);
+      fileIo.closeSync(dest);
+      this.onPlayMedia({
+        url: destPath,
+        title: name,
+        subtitle: '本机媒体',
+        isAudio: kind === 'audio',
+        isSessionBound: false
+      });
+    } catch {
+      this.notice = '未选择本地媒体或无读取权限';
+    }
+  }
+
   private currentFileSortShortLabel(): string {
     for (let i = 0; i < FILE_SORT_OPTIONS.length; i++) {
       if (FILE_SORT_OPTIONS[i].id === this.fileSortId) {
@@ -558,10 +1377,321 @@ export struct HarmonyLibraryPage {
     }
   }
 
+  /** 存储下拉保持 `/storage/options` 原始名称：本地固定第一，本机媒体第二，其余随后。 */
+  private localStorageOption(): MpStorageConfig | null {
+    for (let i = 0; i < this.storages.length; i++) {
+      if (this.storages[i].type === 'local' || storageReference(this.storages[i]) === 'local') {
+        return this.storages[i];
+      }
+    }
+    return this.storages.length > 0 ? this.storages[0] : null;
+  }
+
+  private primaryStorageOption(): MpStorageConfig {
+    const local = this.localStorageOption();
+    return local ? local : { name: '本地', type: 'local' };
+  }
+
+  private otherStorages(): MpStorageConfig[] {
+    const primary = this.primaryStorageOption();
+    const primaryRef = storageReference(primary);
+    return this.storages.filter((st: MpStorageConfig) => storageReference(st) !== primaryRef);
+  }
+
+  private selectStorageFromMenu(st: MpStorageConfig): void {
+    this.exitSelectionMode();
+    this.switchStorage(storageReference(st));
+  }
+
+  @Builder
+  storageMenuBuilder() {
+    Menu() {
+      MenuItem({
+        content: this.activeStorage === storageReference(this.primaryStorageOption())
+          ? `✓ ${this.primaryStorageOption().name}` : this.primaryStorageOption().name
+      })
+        .onClick(() => { this.selectStorageFromMenu(this.primaryStorageOption()); })
+      MenuItem({ content: '本机媒体' })
+        .onClick(() => { this.openLocalMediaPicker().catch(() => {}); })
+      ForEach(this.otherStorages(), (st: MpStorageConfig) => {
+        MenuItem({
+          content: this.activeStorage === storageReference(st) ? `✓ ${st.name}` : st.name
+        })
+          .onClick(() => { this.selectStorageFromMenu(st); })
+      }, (st: MpStorageConfig) => `fm_st_${storageReference(st)}`)
+    }
+  }
+
+  @Builder
+  fileActionMenuBuilder(f: MpStorageFile) {
+    Menu() {
+      if (this.selectMode && this.selectedFiles().length > 1) {
+        MenuItem({ content: `刮削 (${this.selectedFiles().length})` })
+          .onClick(() => { this.scrapeFiles(this.selectedFiles()).catch(() => {}); })
+        MenuItem({ content: `整理 (${this.selectedFiles().length})` })
+          .onClick(() => { this.openBatchManualTransfer(this.selectedFiles()).catch(() => {}); })
+        MenuItem({ content: `删除 (${this.selectedFiles().length})` })
+          .onClick(() => { this.beginDelete(this.selectedFiles()); })
+      } else {
+        if (this.canRecognizeFile(this.actionTargetFor(f))) {
+          MenuItem({ content: '识别' })
+            .onClick(() => { this.recognizeFile(this.actionTargetFor(f)).catch(() => {}); })
+          MenuItem({ content: '刮削' })
+            .onClick(() => { this.scrapeFiles([this.actionTargetFor(f)]).catch(() => {}); })
+        }
+        MenuItem({ content: '重命名' })
+          .onClick(() => { this.openRenameSheet(this.actionTargetFor(f)); })
+        if (this.canTransferFile(this.actionTargetFor(f))) {
+          MenuItem({ content: '整理' })
+            .onClick(() => {
+              const target = this.actionTargetFor(f);
+              this.openManualTransfer(target, null, this.activeStorage, target.name, target.path).catch(() => {});
+            })
+        }
+        MenuItem({ content: '删除' })
+          .onClick(() => { this.beginDelete([this.actionTargetFor(f)]); })
+      }
+    }
+  }
+
+  @Builder
+  renameSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: '重命名',
+        cancelText: '关闭',
+        onCancel: () => {
+          if (!this.renameBusy) { this.showRenameSheet = false; }
+        }
+      })
+      if (this.renameFile !== null) {
+        Text(this.renameFilePath())
+          .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        TextInput({ placeholder: '新文件名或目录名', text: this.renameName })
+          .fontColor(mpPrimaryText(this.isDark))
+          .onChange((v: string) => {
+            this.renameName = v;
+            this.renameFeedback = '';
+          })
+        if (this.renameFileType() === 'dir') {
+          Row({ space: 8 }) {
+            Column({ space: 2 }) {
+              Text('递归智能重命名目录内媒体')
+                .fontSize(14).fontColor(mpPrimaryText(this.isDark))
+              Text('按当前命名规则同步识别并重命名目录内音视频与字幕文件')
+                .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.renameRecursive })
+              .onChange((on: boolean) => { this.renameRecursive = on; })
+          }.width('100%')
+        }
+        if (this.renameBusy && this.renameRecursive && this.renameFileType() === 'dir') {
+          Column({ space: 4 }) {
+            Progress({ value: this.renamePercent, total: 100, type: ProgressType.Linear })
+              .width('100%')
+            Text(this.renameProgressText.length > 0 ? this.renameProgressText : '正在准备批量重命名…')
+              .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(2).width('100%')
+          }.width('100%')
+        }
+        if (this.renameFeedback.length > 0) {
+          Text(this.renameFeedback).fontSize(12).fontColor('#E84855').width('100%')
+        }
+        Row({ space: 10 }) {
+          Button('取消').layoutWeight(1)
+            .onClick(() => { if (!this.renameBusy) { this.showRenameSheet = false; } })
+          Button(this.renameBusy ? '提交中…' : '确认').layoutWeight(1)
+            .enabled(!this.renameBusy && this.renameName.trim().length > 0)
+            .onClick(() => { this.submitRename().catch(() => {}); })
+        }.width('100%')
+      }
+    }.padding({ left: 16, right: 16, top: 12, bottom: 16 })
+  }
+
+  @Builder
+  newFolderSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: '添加文件夹',
+        cancelText: '取消',
+        onCancel: () => { this.showNewFolderSheet = false; }
+      })
+      Text(`将在 ${this.currentPath} 下创建新目录`)
+        .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      TextInput({ placeholder: '文件夹名称', text: this.newFolderName })
+        .fontColor(mpPrimaryText(this.isDark))
+        .onChange((v: string) => { this.newFolderName = v; })
+      Row({ space: 10 }) {
+        Button('取消').layoutWeight(1)
+          .enabled(!this.actionBusy)
+          .onClick(() => { this.showNewFolderSheet = false; })
+        Button(this.actionBusy ? '创建中…' : '创建').layoutWeight(1)
+          .enabled(!this.actionBusy && this.newFolderName.trim().length > 0)
+          .onClick(() => { this.submitNewFolder().catch(() => {}); })
+      }.width('100%')
+    }.padding({ left: 16, right: 16, top: 12, bottom: 16 })
+  }
+
+  @Builder
+  recognizeSheetBuilder() {
+    Column({ space: 10 }) {
+      HarmonySheetHeader({
+        title: '识别媒体信息',
+        cancelText: '关闭',
+        onCancel: () => { this.showRecognizeSheet = false; }
+      })
+      if (this.recognizeScanning) {
+        Row({ space: 10 }) {
+          LoadingProgress().width(20).height(20).color(this.accentHex)
+          Text('正在扫描文件夹并分组…').fontSize(13).fontColor(mpPrimaryText(this.isDark))
+        }.width('100%')
+      } else if (this.recognizeIsFolder && this.recognizeMergedRows.length > 0) {
+        Scroll() {
+          Column({ space: 12 }) {
+            ForEach(this.recognizeMergedRows, (row: HarmonyMergedRecognizeRow) => {
+              Row({ space: 10 }) {
+                if (row.posterUrl.length > 0) {
+                  MpRemoteImage({
+                    src: row.posterUrl,
+                    imgWidth: 52,
+                    imgHeight: 74,
+                    imgRadius: 8,
+                    placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+                  })
+                }
+                Column({ space: 3 }) {
+                  Text(row.directoryNames.join('、'))
+                    .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                  Text(!row.done ? '识别中…'
+                    : (row.recognized && row.title.length > 0 ? row.title : '未识别到媒体信息'))
+                    .fontSize(14).fontWeight(FontWeight.Medium)
+                    .fontColor(!row.done ? mpSecondaryText(this.isDark)
+                      : (row.recognized && row.title.length > 0
+                        ? mpPrimaryText(this.isDark) : '#E84855'))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                  if (row.recognized && (row.typeName.length > 0 || row.year.length > 0)) {
+                    Text([row.typeName, row.year].filter((v: string) => v.length > 0).join(' · '))
+                      .fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  }
+                  if (row.overview.length > 0) {
+                    Text(row.overview)
+                      .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                  }
+                  if (!row.isDiscStructure) {
+                    Text(this.recognizeRowEpisodes(row))
+                      .fontSize(11.5).fontWeight(FontWeight.Medium).fontColor(this.accentHex).width('100%')
+                  }
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              }.width('100%').alignItems(VerticalAlign.Top)
+            }, (row: HarmonyMergedRecognizeRow) => `rg_${row.key}`)
+          }.width('100%')
+        }
+        .width('100%')
+        .height(420)
+        .scrollBar(BarState.Auto)
+        Text(`共 ${this.recognizeMergedRows.length} 个媒体 · 同剧多目录已合并 · 刮削按子目录逐个处理`)
+          .fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      } else if (this.hasRecognizeResult) {
+        Row({ space: 12 }) {
+          if (this.recognizePosterUrl.length > 0) {
+            MpRemoteImage({
+              src: this.recognizePosterUrl,
+              imgWidth: 82,
+              imgHeight: 118,
+              imgRadius: 10,
+              placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+            })
+          }
+          Column({ space: 5 }) {
+            Text(this.recognizeResult.title)
+              .fontSize(17).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+            if (this.recognizeResult.type.length > 0 || this.recognizeResult.year.length > 0) {
+              Text([this.recognizeResult.type, this.recognizeResult.year]
+                .filter((v: string) => v.length > 0).join(' · '))
+                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            }
+            if (this.recognizeEpisodeText().length > 0) {
+              Text(this.recognizeEpisodeText())
+                .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(this.accentHex).width('100%')
+            }
+            if (this.recognizeResult.originalTitle.length > 0
+              && this.recognizeResult.originalTitle !== this.recognizeResult.title) {
+              Text(`原名：${this.recognizeResult.originalTitle}`)
+                .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+            }
+            if (this.recognizeResult.mediaSource.length > 0) {
+              Text(`数据源 ${this.recognizeResult.mediaSource}`)
+                .fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            }
+            if (this.recognizeResult.mediaId.length > 0) {
+              Text(`媒体 ID ${this.recognizeResult.mediaId}`)
+                .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+            }
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').alignItems(VerticalAlign.Top)
+        if (this.recognizeResult.overview.length > 0) {
+          Text(this.recognizeResult.overview)
+            .fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(5)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }
+      } else if (this.recognizeIsFolder) {
+        Text('文件夹内未找到视频文件')
+          .fontSize(13).fontColor('#E84855').width('100%')
+      } else {
+        Text('未识别到媒体信息，请检查文件命名或稍后重试')
+          .fontSize(13).fontColor('#E84855').width('100%')
+      }
+    }.padding({ left: 16, right: 16, top: 12, bottom: 16 })
+  }
+
+  @Builder
+  deleteConfirmSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: '删除项目',
+        cancelText: '取消',
+        onCancel: () => { this.showDeleteConfirm = false; }
+      })
+      Text(`确认删除选中的 ${this.deleteFiles.length} 个项目吗？此操作无法撤销。`)
+        .fontSize(13).fontColor(mpPrimaryText(this.isDark)).width('100%')
+      Row({ space: 10 }) {
+        Button('取消').layoutWeight(1)
+          .onClick(() => { this.showDeleteConfirm = false; })
+        Button(`删除 ${this.deleteFiles.length} 项`).layoutWeight(1)
+          .backgroundColor('#E84855')
+          .onClick(() => { this.confirmDelete().catch(() => {}); })
+      }.width('100%')
+    }.padding({ left: 16, right: 16, top: 12, bottom: 16 })
+  }
+
+  @Builder
+  actionProgressSheetBuilder() {
+    Column({ space: 14 }) {
+      Row({ space: 12 }) {
+        LoadingProgress().width(24).height(24).color(this.accentHex)
+        Text(this.actionProgressText.length > 0 ? this.actionProgressText : '正在处理…')
+          .fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1).maxLines(3)
+      }.width('100%')
+      Text('请保持页面打开，完成后会自动关闭')
+        .fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
+    }.padding({ left: 20, right: 20, top: 20, bottom: 20 })
+  }
+
   /** 完整传递原始文件项并固定两端 ID，提交前再次阻止跨账号链接。 */
   private buildManualPayload(preview: boolean, onlyMatch: boolean = false): string {
     const map: Record<string, Object> = {};
-    if (this.mtFile) {
+    if (this.mtFiles.length > 1) {
+      const items: Record<string, Object>[] = [];
+      for (let i = 0; i < this.mtFiles.length; i++) {
+        items.push(storageFileRequestItem(this.mtFiles[i], this.mtSrcStorage));
+      }
+      map['fileitems'] = items;
+    } else if (this.mtFile) {
       map['fileitem'] = storageFileRequestItem(this.mtFile, this.mtSrcStorage);
     }
     if (this.mtLogId !== null) { map['logid'] = this.mtLogId; }
@@ -601,12 +1731,40 @@ export struct HarmonyLibraryPage {
     srcTitle: string,
     srcPath: string
   ): Promise<void> {
+    const files: MpStorageFile[] = file ? [file] : [];
+    await this.openManualTransferSession(file, files, logId, srcStorage, srcTitle, srcPath);
+  }
+
+  /** 批量整理入口：与单文件共用会话，仅把请求载荷切换为 `fileitems`。 */
+  private async openBatchManualTransfer(files: MpStorageFile[]): Promise<void> {
+    const supported = this.supportedTargets(files, false);
+    if (supported.length === 0) { return; }
+    if (supported.length === 1) {
+      await this.openManualTransfer(supported[0], null, this.activeStorage, supported[0].name, supported[0].path);
+      return;
+    }
+    await this.openManualTransferSession(
+      null, supported, null, this.activeStorage,
+      `已选 ${supported.length} 项`, `批量手动整理（${supported.length} 项）`
+    );
+  }
+
+  /** 单项、批量与历史重新整理共用初始化流程，异步回执始终绑定本次会话代次。 */
+  private async openManualTransferSession(
+    file: MpStorageFile | null,
+    files: MpStorageFile[],
+    logId: number | null,
+    srcStorage: string,
+    srcTitle: string,
+    srcPath: string
+  ): Promise<void> {
     const generation = ++this.transferGeneration;
     this.mtOptionsReady = false;
     this.mtPreviewing = false;
     this.mtSubmitting = false;
     this.mtDirectories = [];
     this.mtFile = file;
+    this.mtFiles = files;
     this.mtLogId = logId;
     this.mtSrcStorage = srcStorage || 'local';
     this.mtSrcTitle = srcTitle;
@@ -652,7 +1810,8 @@ export struct HarmonyLibraryPage {
       if (!this.ownsTransfer(generation)) { return; }
       if (catalog.length === 0) { throw new Error('无法加载存储选项'); }
       this.storages = catalog;
-      this.mtSrcStorage = resolveStorage(catalog, file?.storage || srcStorage || 'local');
+      const primaryStorage = files.length > 0 ? files[0].storage : (file ? file.storage : '');
+      this.mtSrcStorage = resolveStorage(catalog, primaryStorage || srcStorage || 'local');
       this.setTransferTarget(this.mtTargetStorage);
       const directories = await repo.fetchDirectories();
       if (!this.ownsTransfer(generation)) { return; }
@@ -745,7 +1904,12 @@ export struct HarmonyLibraryPage {
         this.mtFeedbackErr = !response.success;
       } else if (response.success) {
         this.closeManualTransfer();
-        this.notice = response.message || '手动整理任务已提交';
+        if (this.mtBackground) {
+          this.notice = '已提交服务器';
+          this.watchTransferCompletion();
+        } else {
+          this.notice = response.message || '整理完成';
+        }
         if (this.activeTabIdx === 1) { await this.loadData(); }
       } else {
         this.mtFeedback = response.message;
@@ -1219,18 +2383,52 @@ export struct HarmonyLibraryPage {
     Column({ space: 10 }) {
       NativeBackHeader({
         title: this.activeTabIdx === 0
-          ? (this.loading ? '文件管理' : `文件管理 (${this.files.length})`)
+          ? (this.selectMode ? `已选 ${this.selectedKeys.length} 项`
+            : (this.loading ? '文件管理' : `文件管理 (${this.files.length})`))
           : (this.loading ? '整理历史' : `整理历史 (${this.history.length})`),
-        trailingSymbol: 'sys.symbol.arrow_clockwise',
-        trailingAccessibility: '刷新列表',
+        subtitle: this.activeTabIdx === 0
+          ? (this.selectMode ? '点击项目切换选中' : this.storageTitle(this.activeStorage)) : '',
+        secondarySymbol: this.activeTabIdx === 0
+          ? (this.selectMode ? 'sys.symbol.checkmark' : 'sys.symbol.folder') : '',
+        secondaryAccessibility: this.selectMode ? '全选' : '添加文件夹',
+        trailingSymbol: this.activeTabIdx === 0
+          ? (this.selectMode ? 'sys.symbol.xmark' : 'sys.symbol.checkmark_circle_fill')
+          : 'sys.symbol.arrow_clockwise',
+        trailingAccessibility: this.selectMode ? '退出多选' : '多选或刷新',
         onBack: () => {
-          if (this.activeTabIdx === 0 && this.currentPath !== '/') {
+          if (this.selectMode) {
+            this.exitSelectionMode();
+          } else if (this.activeTabIdx === 0 && this.currentPath !== '/') {
             this.navigateUpDirectory();
           } else {
             this.onBack();
           }
         },
-        onTrailingClick: () => this.loadData()
+        onSecondaryClick: () => {
+          if (this.activeTabIdx !== 0) { return; }
+          if (!this.selectMode) {
+            this.openNewFolderSheet();
+            return;
+          }
+          const all = this.sortedFiles();
+          const allSelected = all.length > 0 && all.every((f: MpStorageFile) => {
+            return this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0;
+          });
+          this.selectedKeys = allSelected
+            ? [] : all.map((f: MpStorageFile) => this.fileSelectionKey(f));
+        },
+        onTrailingClick: () => {
+          if (this.activeTabIdx !== 0) {
+            this.loadData();
+            return;
+          }
+          if (this.selectMode) {
+            this.exitSelectionMode();
+          } else {
+            this.selectMode = true;
+            this.selectedKeys = [];
+          }
+        }
       })
 
       HarmonyPillTabBar({
@@ -1238,6 +2436,7 @@ export struct HarmonyLibraryPage {
         selectedIndex: this.activeTabIdx,
         onSelect: (idx: number) => {
           this.activeTabIdx = idx;
+          this.exitSelectionMode();
           this.syncBackInterceptFlag();
           this.loadData();
         }
@@ -1248,30 +2447,34 @@ export struct HarmonyLibraryPage {
       }
 
       if (this.activeTabIdx === 0) {
-        // 多存储切换胶囊行（搭载真实存储品牌图标）
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(this.storages, (st: MpStorageConfig) => {
-              HarmonyEntityLogoPill({
-                kind: 'storage',
-                value: st.type,
-                title: st.name,
-                selected: this.activeStorage === storageReference(st),
-                onTap: () => this.switchStorage(storageReference(st))
-              })
-            }, (st: MpStorageConfig) => `lib_st_${storageReference(st)}`)
-          }.padding({ left: 16, right: 16 })
-        }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-
+        // 固定第二行：存储下拉（原始名称） + 路径面包屑 + 排序 + 项目计数
         Row({ space: 8 }) {
+          Row({ space: 5 }) {
+            HarmonyEntityLogo({
+              kind: 'storage',
+              value: this.storageProvider(this.activeStorage),
+              logoSize: 16,
+              cornerRadius: 4
+            })
+            Text(this.storageTitle(this.activeStorage))
+              .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12).fontColor([mpSecondaryText(this.isDark)])
+          }
+          .padding({ left: 9, right: 8, top: 6, bottom: 6 })
+          .borderRadius(10)
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .constraintSize({ maxWidth: 150 })
+          .bindMenu(this.storageMenuBuilder())
+
           Text(this.currentPath)
             .fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.currentPath !== '/') {
-            Text('返回上级')
-              .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
-              .onClick(() => this.navigateUpDirectory())
-          }
+            .onClick(() => {
+              if (this.currentPath !== '/') { this.navigateUpDirectory(); }
+            })
+
           Row({ space: 4 }) {
             Text(this.currentFileSortShortLabel())
               .fontSize(12)
@@ -1285,6 +2488,9 @@ export struct HarmonyLibraryPage {
           .borderRadius(10)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
           .bindMenu(this.fileSortMenuBuilder())
+
+          Text(`${this.sortedFiles().length} 项`)
+            .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
         }.width('100%').padding({ left: 16, right: 16 })
       } else {
         Row() {
@@ -1339,58 +2545,107 @@ export struct HarmonyLibraryPage {
           if (this.activeTabIdx === 0) {
             ForEach(this.sortedFiles(), (f: MpStorageFile) => {
               GridItem() {
-                Column() {
-                  CinematicPanel({ panelPadding: 13, cornerRadius: 16, interactive: true }) {
-                    Row({ space: 10 }) {
-                      SymbolGlyph($r(f.type === 'dir' ? 'sys.symbol.folder_fill' : 'sys.symbol.doc_text'))
-                        .fontSize(22)
-                        .fontColor([f.type === 'dir' ? '#F29B38' : this.accentHex])
-                      Column({ space: 3 }) {
-                        Text(f.name)
-                          .fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                        Text(this.formatFileMeta(f))
-                          .fontSize(11).fontColor(mpSecondaryText(this.isDark))
-                      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                Row({ space: 6 }) {
+                  Column() {
+                    CinematicPanel({ panelPadding: 13, cornerRadius: 16, interactive: true }) {
+                      Row({ space: 10 }) {
+                        if (this.selectMode) {
+                          Stack() {
+                            Circle()
+                              .width(22).height(22)
+                              .fill(this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0
+                                ? this.accentHex : Color.Transparent)
+                              .stroke(this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0
+                                ? this.accentHex : mpSecondaryText(this.isDark))
+                              .strokeWidth(1.5)
+                            if (this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0) {
+                              SymbolGlyph($r('sys.symbol.checkmark'))
+                                .fontSize(13).fontColor([Color.White])
+                            }
+                          }.width(24).height(24)
+                        }
+                        SymbolGlyph($r(f.type === 'dir' ? 'sys.symbol.folder_fill' : 'sys.symbol.doc_text'))
+                          .fontSize(22)
+                          .fontColor([f.type === 'dir' ? '#F29B38' : this.accentHex])
+                        Column({ space: 3 }) {
+                          Text(f.name)
+                            .fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                          Text(this.formatFileMeta(f))
+                            .fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
-                      if (f.type !== 'dir' && RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
-                        NativeAdaptivePill({
-                          title: this.playingStoragePath === f.path ? '缓冲中…' : '播放',
-                          selected: this.playingStoragePath === f.path,
-                          onTap: () => {
-                            this.playStorageFileItem(
-                              f.storage || this.activeStorage,
-                              f.path,
-                              f.name,
-                              f.sizeBytes
-                            ).catch(() => {});
-                          }
-                        })
-                      }
+                        if (!this.selectMode && f.type !== 'dir'
+                          && RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
+                          NativeAdaptivePill({
+                            title: this.playingStoragePath === f.path ? '缓冲中…' : '播放',
+                            selected: this.playingStoragePath === f.path,
+                            onTap: () => {
+                              this.playStorageFileItem(
+                                f.storage || this.activeStorage,
+                                f.path,
+                                f.name,
+                                f.sizeBytes
+                              ).catch(() => {});
+                            }
+                          })
+                        }
 
-                      NativeAdaptivePill({
-                        title: '整理',
-                        selected: false,
-                        onTap: () => this.openManualTransfer(f, null, this.activeStorage, f.name, f.path)
-                      })
-                    }.width('100%')
+                        if (!this.selectMode) {
+                          NativeAdaptivePill({
+                            title: '整理',
+                            selected: false,
+                            onTap: () => this.openManualTransfer(f, null, this.activeStorage, f.name, f.path)
+                          })
+                        }
+                      }.width('100%')
+                    }
                   }
-                }
-                .width('100%')
-                .onClick(() => {
-                  if (f.type === 'dir') {
-                    this.enterDirectory(f);
-                  } else if (RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
-                    this.playStorageFileItem(
-                      f.storage || this.activeStorage,
-                      f.path,
-                      f.name,
-                      f.sizeBytes
-                    ).catch(() => {});
-                  } else {
-                    this.openManualTransfer(f, null, this.activeStorage, f.name, f.path);
-                  }
-                })
+                  .layoutWeight(1)
+                  .borderRadius(16)
+                  .border({
+                    width: this.selectMode
+                      && this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0 ? 1.2 : 0,
+                    color: this.accentHex
+                  })
+                  .onClick(() => {
+                    if (this.selectMode) {
+                      this.toggleFileSelection(f);
+                    } else if (f.type === 'dir') {
+                      this.enterDirectory(f);
+                    } else if (RustCoreBridge.detectPlayableMediaKind(f.name).length > 0) {
+                      this.playStorageFileItem(
+                        f.storage || this.activeStorage,
+                        f.path,
+                        f.name,
+                        f.sizeBytes
+                      ).catch(() => {});
+                    } else {
+                      this.openManualTransfer(f, null, this.activeStorage, f.name, f.path);
+                    }
+                  })
+                  .gesture(LongPressGesture({ repeat: false }).onAction(() => {
+                    if (!this.selectMode) { this.selectMode = true; }
+                    this.toggleFileSelection(f);
+                  }))
+
+                  Text('⋮')
+                    .fontSize(20)
+                    .fontWeight(this.selectMode
+                      && this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0
+                      ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(this.selectMode
+                      && this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0
+                      ? this.accentHex : mpSecondaryText(this.isDark))
+                    .width(30).height(44)
+                    .textAlign(TextAlign.Center)
+                    .borderRadius(15)
+                    .backgroundColor(this.selectMode
+                      && this.selectedKeys.indexOf(this.fileSelectionKey(f)) >= 0
+                      ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '30' : '1A')
+                      : Color.Transparent)
+                    .bindMenu(this.fileActionMenuBuilder(f))
+                }.width('100%').alignItems(VerticalAlign.Center)
               }
             }, (f: MpStorageFile) => JSON.stringify([f.storage, f.path, f.fileId || '', f.name]))
           } else {
@@ -1517,6 +2772,46 @@ export struct HarmonyLibraryPage {
       })
       Blank().width(0).height(0).bindSheet($$this.showDeleteHistorySheet, this.deleteHistorySheetBuilder(), {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showRenameSheet, this.renameSheetBuilder(), {
+        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showNewFolderSheet, this.newFolderSheetBuilder(), {
+        detents: [SheetSize.MEDIUM],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showRecognizeSheet, this.recognizeSheetBuilder(), {
+        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showDeleteConfirm, this.deleteConfirmSheetBuilder(), {
+        detents: [SheetSize.MEDIUM],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.actionBusy, this.actionProgressSheetBuilder(), {
+        detents: [SheetSize.MEDIUM],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,

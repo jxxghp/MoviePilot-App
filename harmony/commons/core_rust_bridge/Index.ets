@@ -88,6 +88,8 @@ export {
   MpResourceItem,
   MpDownloadTask,
   MpStorageFile,
+  MpStorageActionResult,
+  MpStorageRecognizeResult,
   MpTransferHistoryItem,
   MpWorkflowItem,
   MpPluginItem,
