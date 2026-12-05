@@ -58,6 +58,7 @@ private fun encodeNativePluginDraftValue(original: JsonElement?, text: String, f
 
 /** 拒绝解析器接受的未加引号字面量，避免无效多选内容被规范化后悄悄提交。 */
 private fun parseNativePluginContainer(text: String): JsonElement {
+    /** 逐层校验容器里的原始值，避免非标准字面量被宽松解析器接受。 */
     fun validate(value: JsonElement) {
         when (value) {
             is JsonArray -> value.forEach(::validate)

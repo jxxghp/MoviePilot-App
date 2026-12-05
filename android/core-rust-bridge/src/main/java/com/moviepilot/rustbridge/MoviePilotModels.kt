@@ -483,6 +483,16 @@ data class PluginItemDto(
     @SerialName("add_time") val addTime: Int = 0,
     @SerialName("average_rating") val averageRating: Double = 0.0,
     @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("author_url") val authorUrl: String? = null,
+    @SerialName("plugin_readme") val readmeUrl: String? = null,
+    @SerialName("runtime_status") val runtimeState: String? = null,
+    @SerialName("runtime_message") val runtimeMessage: String? = null,
+    @SerialName("is_instance") val isInstance: Boolean = false,
+    @SerialName("instance_mode") val instanceMode: String? = null,
+    @SerialName("is_default_target") val isDefaultTarget: Boolean = false,
+    @SerialName("is_enabled") val isEnabled: Boolean = true,
+    @SerialName("log_level_effective") val logLevelEffective: String? = null,
+    @SerialName("release") val releaseSupported: Boolean = false,
 )
 
 /** 消息中心通知条目。 */
