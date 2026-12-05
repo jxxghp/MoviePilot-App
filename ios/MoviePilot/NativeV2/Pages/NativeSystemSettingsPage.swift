@@ -19,6 +19,7 @@ struct NativeSystemSettingsPage: View {
   @State private var serverUpdateStatus: NativeSystemUpdateStatus?
   @State private var showServerUpdate = false
   @Environment(\.scenePhase) private var scenePhase
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
 
   /// 连续渐变背景、弱化层次分组玻璃卡（网络与代理、媒体与元数据、性能订阅、更新与日志）与原生保存按钮。
   var body: some View {
@@ -294,14 +295,16 @@ struct NativeSystemSettingsPage: View {
             selection: $draft.recognizeSource,
             id: "native-settings-recognize-source"
           )
-          rowDivider
-          menuSettingRow(
-            title: "搜索数据源",
-            value: draft.searchSource == "douban" ? "豆瓣" : "TheMovieDB",
-            options: [("themoviedb", "TheMovieDB"), ("douban", "豆瓣")],
-            selection: $draft.searchSource,
-            id: "native-settings-search-source"
-          )
+          if policyStore.isResourceSearchEnabled {
+            rowDivider
+            menuSettingRow(
+              title: "搜索数据源",
+              value: draft.searchSource == "douban" ? "豆瓣" : "TheMovieDB",
+              options: [("themoviedb", "TheMovieDB"), ("douban", "豆瓣")],
+              selection: $draft.searchSource,
+              id: "native-settings-search-source"
+            )
+          }
           rowDivider
           textSettingRow(
             title: "TheMovieDB API 域名",
@@ -357,14 +360,16 @@ struct NativeSystemSettingsPage: View {
       mutedSectionHeader("性能、订阅与同步")
       CinematicPanel {
         VStack(spacing: 14) {
-          menuSettingRow(
-            title: "订阅模式",
-            value: draft.subscribeMode == "rss" ? "RSS 订阅" : "站点爬虫",
-            options: [("spider", "站点爬虫"), ("rss", "RSS 订阅")],
-            selection: $draft.subscribeMode,
-            id: "native-settings-subscribe-mode"
-          )
-          rowDivider
+          if policyStore.isResourceSearchEnabled {
+            menuSettingRow(
+              title: "订阅模式",
+              value: draft.subscribeMode == "rss" ? "RSS 订阅" : "站点爬虫",
+              options: [("spider", "站点爬虫"), ("rss", "RSS 订阅")],
+              selection: $draft.subscribeMode,
+              id: "native-settings-subscribe-mode"
+            )
+            rowDivider
+          }
           Stepper(value: $draft.subscribeRssInterval, in: 5...720, step: 5) {
             HStack {
               Text("订阅刷新周期").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
@@ -384,22 +389,24 @@ struct NativeSystemSettingsPage: View {
                 .foregroundStyle(.secondary)
             }
           }
-          rowDivider
-          HStack {
-            Text("种子标签").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-            Spacer()
-            TextField(
-              "MOVIEPILOT",
-              text: $draft.torrentTag,
-              prompt: Text("MOVIEPILOT").foregroundColor(.secondary)
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.trailing)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .frame(maxWidth: 160)
-            .accessibilityIdentifier("native-settings-torrent-tag")
+          if policyStore.isResourceSearchEnabled {
+            rowDivider
+            HStack {
+              Text("种子标签").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
+              Spacer()
+              TextField(
+                "MOVIEPILOT",
+                text: $draft.torrentTag,
+                prompt: Text("MOVIEPILOT").foregroundColor(.secondary)
+              )
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.trailing)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+              .frame(maxWidth: 160)
+              .accessibilityIdentifier("native-settings-torrent-tag")
+            }
           }
           rowDivider
           Stepper(value: $draft.transferThreads, in: 1...16) {
@@ -440,12 +447,14 @@ struct NativeSystemSettingsPage: View {
       mutedSectionHeader("更新与日志")
       CinematicPanel {
         VStack(spacing: 14) {
-          toggleSettingRow(
-            "自动检查站点资源更新",
-            isOn: $draft.autoUpdateResource,
-            id: "native-settings-auto-update-resource"
-          )
-          rowDivider
+          if policyStore.isResourceSearchEnabled {
+            toggleSettingRow(
+              "自动检查站点资源更新",
+              isOn: $draft.autoUpdateResource,
+              id: "native-settings-auto-update-resource"
+            )
+            rowDivider
+          }
           toggleSettingRow(
             "自动检查主程序版本更新",
             isOn: $draft.moviePilotAutoUpdate,
@@ -1148,6 +1157,7 @@ struct NativeServerUpdateSheet: View {
   let session: NativeSession
 
   @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var status: NativeSystemUpdateStatus?
   @State private var isLoading = true
   @State private var errorMessage: String?
@@ -1178,12 +1188,14 @@ struct NativeServerUpdateSheet: View {
               item: status.applicationUpdate,
               fallbackState: status.state
             )
-            packageCard(
-              title: "站点资源",
-              subtitle: "认证资源与索引资源",
-              item: status.resourcesUpdate,
-              fallbackState: "idle"
-            )
+            if policyStore.isResourceSearchEnabled {
+              packageCard(
+                title: "站点资源",
+                subtitle: "认证资源与索引资源",
+                item: status.resourcesUpdate,
+                fallbackState: "idle"
+              )
+            }
             if status.supportsBatchUpdate == true, batchVisible(status) {
               VStack(spacing: 6) {
                 Button {
@@ -1260,7 +1272,7 @@ struct NativeServerUpdateSheet: View {
         }
       } message: {
         Text(
-          confirmTarget == "all"
+          confirmTarget == "all" && policyStore.isResourceSearchEnabled
             ? "将重启服务并一次性安装主程序与站点资源更新，重启期间会短暂断连。"
             : "将重启服务并安装所选更新，重启期间会短暂断连。"
         )
@@ -1554,15 +1566,21 @@ struct NativeServerUpdateSheet: View {
   }
 
   private func isDownloading(_ status: NativeSystemUpdateStatus) -> Bool {
-    status.state == "downloading" || (status.updates ?? []).contains { $0.state == "downloading" }
+    if !policyStore.isResourceSearchEnabled {
+      return status.applicationUpdate?.state == "downloading"
+    }
+    return status.state == "downloading"
+      || (status.updates ?? []).contains { $0.state == "downloading" }
   }
 
   private func batchReady(_ status: NativeSystemUpdateStatus) -> Bool {
+    guard policyStore.isResourceSearchEnabled else { return false }
     let items = status.updates ?? []
     return !items.isEmpty && items.allSatisfy { $0.state == "ready" }
   }
 
   private func batchVisible(_ status: NativeSystemUpdateStatus) -> Bool {
+    guard policyStore.isResourceSearchEnabled else { return false }
     let items = status.updates ?? []
     guard items.count >= 2 else { return false }
     return batchReady(status) || items.allSatisfy { $0.state == "available" }

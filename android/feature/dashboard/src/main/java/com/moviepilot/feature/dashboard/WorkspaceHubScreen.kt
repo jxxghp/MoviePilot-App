@@ -42,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,6 +114,9 @@ fun WorkspaceHubScreen(
     val canSearch = permissions?.search != false
     val canManage = permissions?.manage != false
     val isAdmin = permissions?.admin != false
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val canShowResources = canSearch && resourceSearchEnabled
+    val canShowDownloads = canManage && resourceSearchEnabled
 
     val featureItems = buildList {
         if (isAdmin) {
@@ -174,8 +179,8 @@ fun WorkspaceHubScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. 顶部非对称 Bento 拼图（站点资源主卡 + 下载管理/文件管理双叠 + 整理历史横条）
-            if (canSearch && canManage) {
+            // 1. 顶部非对称 Bento 拼图（站点资源主卡 + 下载管理/文件管理双叠 + 整理历史横条；关闭资源搜索时收敛为全宽文件管理 + 整理历史）
+            if (canShowResources && canManage) {
                 item(key = "bento_media_hero") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -213,7 +218,7 @@ fun WorkspaceHubScreen(
                         )
                     }
                 }
-            } else if (canManage) {
+            } else if (canManage && canShowDownloads) {
                 item(key = "bento_manage_only") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -241,7 +246,23 @@ fun WorkspaceHubScreen(
                         )
                     }
                 }
-            } else if (canSearch) {
+            } else if (canManage) {
+                item(key = "bento_files_only") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CompactHorizontalBentoCard(
+                            title = "文件管理",
+                            icon = Icons.Rounded.Folder,
+                            tint = Color(0xFF5CB8FA),
+                            onClick = onOpenFiles,
+                            modifier = Modifier.fillMaxWidth().height(68.dp),
+                        )
+                        HistoryStripBentoCard(
+                            onClick = onOpenHistory,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else if (canShowResources) {
                 item(key = "bento_resources_only") {
                     ResourcesHeroBentoCard(
                         onClick = onOpenResources,

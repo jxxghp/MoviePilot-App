@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -119,6 +120,7 @@ import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.feature.subscribe.SubscribeFilesSheet
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
@@ -154,6 +156,7 @@ fun MediaDetailScreen(
     onOpenMedia: (MediaCardItem) -> Unit = {},
     onOpenServerDetail: ((itemId: String, server: String, title: String) -> Unit)? = null,
     onOpenSeasonDetail: ((seriesItem: MediaCardItem, season: MediaSeasonDto, seriesItemId: String, server: String) -> Unit)? = null,
+    remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -173,6 +176,7 @@ fun MediaDetailScreen(
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
     val scope = rememberCoroutineScope()
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val listState = rememberLazyListState()
 
     var detail by remember(item.resolvedId) { mutableStateOf(item) }
@@ -199,6 +203,7 @@ fun MediaDetailScreen(
     var feedback by remember(item.resolvedId) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(item.resolvedId) { mutableStateOf(false) }
     var isDetailLoading by remember(item.resolvedId) { mutableStateOf(true) }
+    var isLibraryStatusReady by remember(item.resolvedId) { mutableStateOf(false) }
     var loadingSeasons by remember(item.resolvedId) { mutableStateOf<Set<Int>>(emptySet()) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -247,6 +252,7 @@ fun MediaDetailScreen(
             val querySeason = if (resolvedIsTv) (detail.season ?: item.season ?: seasons.firstOrNull()?.seasonNumber ?: 1) else null
             val libStatus = repository.checkMediaInLibraryStatus(detail, season = querySeason)
             libraryStatus = libStatus
+            isLibraryStatusReady = true
             if (resolvedIsTv) {
                 subscribedSeasons = libStatus.subscribedSeasons.keys +
                     (if (libStatus.subscribed && querySeason != null) setOf(querySeason) else emptySet())
@@ -375,7 +381,15 @@ fun MediaDetailScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val remoteNavigation = rememberDetailRemoteNavigation(
+        screenKey = item.resolvedId,
+        listState = listState,
+        active = remoteFocusActive,
+        blocked = showUnsubscribeDialog || activeSubscribeFilesId != null,
+        ready = !isDetailLoading && (detail.inLibrary || isLibraryStatusReady),
+    )
+
+    Box(modifier = Modifier.fillMaxSize().then(remoteNavigation.pageModifier())) {
         // 1. 底层固定沉浸海报 + 滚动正文（仅在绘制阶段更新视差与透明度，零整页重组）
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -714,7 +728,7 @@ fun MediaDetailScreen(
                         }
 
                         Column(
-                            modifier = Modifier.padding(horizontal = margin),
+                            modifier = Modifier.padding(horizontal = margin).then(remoteNavigation.actionsModifier()),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -751,7 +765,7 @@ fun MediaDetailScreen(
                                         contentColor = primaryBtnFg,
                                     ),
                                     shape = CircleShape,
-                                    modifier = Modifier.weight(1f).height(actionBtnHeight),
+                                    modifier = Modifier.weight(1f).height(actionBtnHeight).then(remoteNavigation.actionButtonModifier()),
                                 ) {
                                     Icon(
                                         if (primarySubscribed) Icons.Rounded.CheckCircle else Icons.Outlined.BookmarkBorder,
@@ -776,23 +790,26 @@ fun MediaDetailScreen(
                                     )
                                 }
 
-                                CinematicGlassSurface(
-                                    shape = CircleShape,
-                                    blurRadiusDp = 18.dp,
-                                    useLiveBackdropBlur = false,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(actionBtnHeight)
-                                        .clickable { onSearchResource(detail.title) },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
+                                if (resourceSearchEnabled) {
+                                    CinematicGlassSurface(
+                                        shape = CircleShape,
+                                        blurRadiusDp = 18.dp,
+                                        useLiveBackdropBlur = false,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(actionBtnHeight)
+                                            .then(remoteNavigation.actionButtonModifier())
+                                            .clickable { onSearchResource(detail.title) },
                                     ) {
-                                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(19.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("搜索资源", color = colors.textPrimary, fontSize = if (isCompactLandscape) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Row(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(19.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("搜索资源", color = colors.textPrimary, fontSize = if (isCompactLandscape) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        }
                                     }
                                 }
 
@@ -801,7 +818,7 @@ fun MediaDetailScreen(
                                         onClick = triggerPlayNow,
                                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(actionBtnHeight),
+                                        modifier = Modifier.weight(1f).height(actionBtnHeight).then(remoteNavigation.primaryModifier()),
                                     ) {
                                         if (libraryStatus.server.isNotBlank()) {
                                             NativeEntityLogo(
@@ -831,7 +848,7 @@ fun MediaDetailScreen(
                                     onClick = triggerPlayNow,
                                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
                                     shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp).then(remoteNavigation.primaryModifier()),
                                 ) {
                                     if (libraryStatus.server.isNotBlank()) {
                                         NativeEntityLogo(
@@ -861,7 +878,13 @@ fun MediaDetailScreen(
                     // 3. 剧情简介（去外框裸排，提升正文呼吸感）
                     item {
                         val showOverviewShimmer = isDetailLoading && detail.overview.isBlank()
-                        val overviewText = detail.overview.ifBlank { "暂无剧情简介，可点击上方按钮快速检索站点高清片源或加入自动追剧订阅。" }
+                        val overviewText = detail.overview.ifBlank {
+                            if (resourceSearchEnabled) {
+                                "暂无剧情简介，可点击上方按钮快速检索站点高清片源或加入自动追剧订阅。"
+                            } else {
+                                "暂无剧情简介，可点击上方按钮加入自动追剧订阅。"
+                            }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1262,7 +1285,8 @@ fun MediaDetailScreen(
                         .union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
                 )
-                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
+                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp)
+                .then(remoteNavigation.backModifier()),
         )
     }
 
@@ -1621,6 +1645,7 @@ fun MediaSeasonDetailScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val cardCols = AdaptiveDeviceLayout.cardGridColumns()
     val scope = rememberCoroutineScope()
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     val seasonNum = initialSeason.seasonNumber
     val seasonTitle = initialSeason.name.ifBlank { if (seasonNum == 0) "特别篇" else "第 $seasonNum 季" }
@@ -1896,6 +1921,7 @@ fun MediaSeasonDetailScreen(
                             }
                         },
                         onOpenFiles = { subscribeRecordId?.let { activeSubscribeFilesId = it } },
+                        showSearchSeason = resourceSearchEnabled,
                         onSearchSeason = {
                             onSearchResource("${seriesItem.title} S%02d".format(seasonNum))
                         },
@@ -1994,6 +2020,7 @@ fun MediaSeasonDetailScreen(
                             isPlaying = playingEpisodeNum == ep.episodeNumber,
                             busy = playingEpisodeNum != null,
                             onPlay = { launchEpisodePlayback(ep) },
+                            showSearchEpisode = resourceSearchEnabled,
                             onSearchEpisode = {
                                 onSearchResource("${seriesItem.title} S%02dE%02d".format(seasonNum, ep.episodeNumber))
                             },
@@ -2201,6 +2228,7 @@ private fun SeasonDetailActionRow(
     onPlayFirst: () -> Unit,
     onToggleSubscribe: () -> Unit,
     onOpenFiles: () -> Unit,
+    showSearchSeason: Boolean = true,
     onSearchSeason: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -2217,7 +2245,7 @@ private fun SeasonDetailActionRow(
                     contentColor = colors.primaryButtonFg,
                 ),
                 shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp).remoteFocusHighlight(CircleShape),
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
@@ -2251,7 +2279,7 @@ private fun SeasonDetailActionRow(
                     },
                 ),
                 shape = CircleShape,
-                modifier = Modifier.weight(1f).height(46.dp),
+                modifier = Modifier.weight(1f).height(46.dp).remoteFocusHighlight(CircleShape),
             ) {
                 Icon(
                     imageVector = if (isSubscribed) Icons.Rounded.CheckCircle else Icons.Outlined.BookmarkBorder,
@@ -2289,23 +2317,25 @@ private fun SeasonDetailActionRow(
                 }
             }
 
-            CinematicGlassSurface(
-                shape = CircleShape,
-                blurRadiusDp = 16.dp,
-                useLiveBackdropBlur = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(46.dp)
-                    .clickable(onClick = onSearchSeason),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+            if (showSearchSeason) {
+                CinematicGlassSurface(
+                    shape = CircleShape,
+                    blurRadiusDp = 16.dp,
+                    useLiveBackdropBlur = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clickable(onClick = onSearchSeason),
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("搜索本季", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("搜索本季", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
             }
         }
@@ -2321,6 +2351,7 @@ private fun SeasonDetailEpisodeCard(
     isPlaying: Boolean,
     busy: Boolean,
     onPlay: () -> Unit,
+    showSearchEpisode: Boolean = true,
     onSearchEpisode: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -2459,26 +2490,28 @@ private fun SeasonDetailEpisodeCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isPlayable) {
-                    NativeAdaptivePill(
-                        title = if (isPlaying) "准备播放…" else "播放本集",
-                        selected = true,
-                        icon = Icons.Rounded.PlayArrow,
-                        tint = colors.accent,
-                        onClick = { if (!busy) onPlay() },
-                    )
-                } else {
-                    NativeAdaptivePill(
-                        title = "搜本集",
-                        selected = false,
-                        icon = Icons.Rounded.Search,
-                        onClick = onSearchEpisode,
-                    )
+            if (isPlayable || showSearchEpisode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isPlayable) {
+                        NativeAdaptivePill(
+                            title = if (isPlaying) "准备播放…" else "播放本集",
+                            selected = true,
+                            icon = Icons.Rounded.PlayArrow,
+                            tint = colors.accent,
+                            onClick = { if (!busy) onPlay() },
+                        )
+                    } else if (showSearchEpisode) {
+                        NativeAdaptivePill(
+                            title = "搜本集",
+                            selected = false,
+                            icon = Icons.Rounded.Search,
+                            onClick = onSearchEpisode,
+                        )
+                    }
                 }
             }
         }

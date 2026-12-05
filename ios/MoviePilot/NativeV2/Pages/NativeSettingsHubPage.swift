@@ -36,6 +36,7 @@ struct NativeSettingsHubPage: View {
   @State private var showsLogoutConfirm = false
   @State private var cacheClearedNotice = false
   @Environment(\.scenePhase) private var scenePhase
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
   @AppStorage("nativeV2.playback.aspectFill") private var playbackAspectFill = false
   @AppStorage("nativeV2.playback.defaultRate") private var playbackDefaultRate = 1.0
@@ -116,6 +117,7 @@ struct NativeSettingsHubPage: View {
       }
       .scrollIndicators(.hidden)
       .refreshable {
+        _ = await policyStore.fetchLatestPolicy()
         await loadOverview(forceRefresh: true)
         await loadServerUpdateStatus()
       }
@@ -264,16 +266,18 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  /// 第二行 3 列舒朗状态卡：站点管理、用户管理、渠道授权。
+  /// 第二行状态卡：资源搜索开启时为 3 列（站点管理、用户管理、渠道授权），关闭时隐藏站点管理为 2 列。
   private var adminTopStatusGrid: some View {
     HStack(spacing: 12) {
-      compactStatusCard(
-        title: t("站点管理"),
-        statusText: siteCount.map { "\($0) \(t("启用"))" } ?? t("索引与流量"),
-        symbol: "globe",
-        statusTint: NativeTheme.success,
-        id: "native-workspace-sites"
-      ) { onNavigate(.sites) }
+      if policyStore.isResourceSearchEnabled {
+        compactStatusCard(
+          title: t("站点管理"),
+          statusText: siteCount.map { "\($0) \(t("启用"))" } ?? t("索引与流量"),
+          symbol: "globe",
+          statusTint: NativeTheme.success,
+          id: "native-workspace-sites"
+        ) { onNavigate(.sites) }
+      }
 
       compactStatusCard(
         title: t("用户管理"),
@@ -351,22 +355,24 @@ struct NativeSettingsHubPage: View {
       unit.isEmpty ? "\(count)" : "\(count) \(unit)"
     }
     return settingsGroup(t("基础"), footer: t("底层代理、并发与高级系统参数请在 Web 管理台配置。")) {
-      navRow(
-        title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
-        id: "native-settings-subscribe-search"
-      ) { onNavigate(.subscribeSearchSettings) }
-      settingsRowDivider
-      navRow(
-        title: t("媒体数据源"), subtitle: t("搜索与元数据来源"), symbol: "globe.asia.australia",
-        id: "native-settings-media-sources"
-      ) { onNavigate(.mediaSourceSettings) }
-      settingsRowDivider
-      navRow(
-        title: t("下载器"), subtitle: downloaderCount.map(countFmt) ?? t("新增与管理"),
-        symbol: "arrow.down.circle",
-        id: "native-settings-downloaders"
-      ) { onNavigate(.downloadersManage) }
-      settingsRowDivider
+      if policyStore.isResourceSearchEnabled {
+        navRow(
+          title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
+          id: "native-settings-subscribe-search"
+        ) { onNavigate(.subscribeSearchSettings) }
+        settingsRowDivider
+        navRow(
+          title: t("媒体数据源"), subtitle: t("搜索与元数据来源"), symbol: "globe.asia.australia",
+          id: "native-settings-media-sources"
+        ) { onNavigate(.mediaSourceSettings) }
+        settingsRowDivider
+        navRow(
+          title: t("下载器"), subtitle: downloaderCount.map(countFmt) ?? t("新增与管理"),
+          symbol: "arrow.down.circle",
+          id: "native-settings-downloaders"
+        ) { onNavigate(.downloadersManage) }
+        settingsRowDivider
+      }
       navRow(
         title: t("媒体服务器"), subtitle: mediaServerCount.map(countFmt) ?? t("新增与管理"),
         symbol: "server.rack",
@@ -701,7 +707,9 @@ struct NativeSettingsHubPage: View {
         ep, as: NativeSettingsStorageBrief.self, requiring: .init(category: .admin)
       ).value
     }()
+    let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
     async let sitesTask: [NativeSettingsSiteBrief]? = {
+      guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
       return try? await session.request(
         ep, as: [NativeSettingsSiteBrief].self, requiring: .init(category: .admin)
@@ -722,6 +730,7 @@ struct NativeSettingsHubPage: View {
       ).value
     }()
     async let dlTask: [NativeDownloaderConf]? = {
+      guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["system", "setting", "Downloaders"]) else {
         return nil
       }
@@ -782,6 +791,7 @@ struct NativeChannelAuthorizationPage: View {
   let session: NativeSession
   let isSuperuser: Bool
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var members: [NativeChannelMember] = []
   @State private var channels: [NativeAuthChannel] = []
@@ -990,8 +1000,11 @@ struct NativeChannelAuthorizationPage: View {
                       .font(.caption.monospaced())
                       .foregroundStyle(.secondary)
                       .lineLimit(1)
-                    if !member.scopes.isEmpty {
-                      Text(member.scopes.map(Self.scopeTitle).joined(separator: " · "))
+                    let visibleScopes =
+                      policyStore.isResourceSearchEnabled
+                      ? member.scopes : member.scopes.filter { $0 != "search" }
+                    if !visibleScopes.isEmpty {
+                      Text(visibleScopes.map(Self.scopeTitle).joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(NativeTheme.brand)
                     }
@@ -1062,6 +1075,7 @@ private struct NativeChannelAuthCreateSheet: View {
   let onSaved: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var notificationID = ""
   @State private var senderID = ""
@@ -1123,10 +1137,14 @@ private struct NativeChannelAuthCreateSheet: View {
             }
 
             if role != "admin" {
+              let editableScopes =
+                policyStore.isResourceSearchEnabled
+                ? ["search", "subscribe", "download", "schedule"]
+                : ["subscribe", "download", "schedule"]
               CinematicPanel(padding: 0) {
                 VStack(spacing: 0) {
-                  ForEach(["search", "subscribe", "download", "schedule"], id: \.self) { scope in
-                    if scope != "search" { CinematicFormDivider() }
+                  ForEach(Array(editableScopes.enumerated()), id: \.element) { idx, scope in
+                    if idx > 0 { CinematicFormDivider() }
                     Toggle(
                       NativeChannelAuthorizationPage.scopeTitle(scope),
                       isOn: Binding(
@@ -1218,6 +1236,7 @@ private struct NativeChannelAuthEditSheet: View {
   let onSaved: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var status: String
   @State private var role: String
@@ -1326,10 +1345,14 @@ private struct NativeChannelAuthEditSheet: View {
               }
             }
             if role != "admin" {
+              let editableScopes =
+                policyStore.isResourceSearchEnabled
+                ? ["search", "subscribe", "download", "schedule"]
+                : ["subscribe", "download", "schedule"]
               CinematicPanel(padding: 0) {
                 VStack(spacing: 0) {
-                  ForEach(["search", "subscribe", "download", "schedule"], id: \.self) { scope in
-                    if scope != "search" { CinematicFormDivider() }
+                  ForEach(Array(editableScopes.enumerated()), id: \.element) { idx, scope in
+                    if idx > 0 { CinematicFormDivider() }
                     Toggle(
                       NativeChannelAuthorizationPage.scopeTitle(scope),
                       isOn: Binding(
@@ -1374,7 +1397,11 @@ private struct NativeChannelAuthEditSheet: View {
         Button("确认授权", role: .destructive) { Task { await submit() } }
         Button("取消", role: .cancel) {}
       } message: {
-        Text("授予管理员角色后，该渠道成员将拥有搜索、订阅、下载与定时任务的全部权限。")
+        Text(
+          policyStore.isResourceSearchEnabled
+            ? "授予管理员角色后，该渠道成员将拥有搜索、订阅、下载与定时任务的全部权限。"
+            : "授予管理员角色后，该渠道成员将拥有订阅、下载与定时任务的全部权限。"
+        )
       }
     }
     .nativeGlassSheet()

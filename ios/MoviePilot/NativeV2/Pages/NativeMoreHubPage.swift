@@ -13,6 +13,7 @@ struct NativeMoreHubPage: View {
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var containerWidth: CGFloat = 0
 
@@ -49,7 +50,7 @@ struct NativeMoreHubPage: View {
   }
 
   private var canSearchResources: Bool {
-    snapshot.user.allows(.init(category: .search))
+    snapshot.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
   }
 
   private var canManageDownloads: Bool {
@@ -254,24 +255,34 @@ struct NativeMoreHubPage: View {
       }
     } else if canManageDownloads {
       VStack(spacing: 12) {
-        HStack(alignment: .top, spacing: 12) {
-          compactHorizontalBentoCard(
-            id: "native-workspace-downloads",
-            title: "下载管理",
-            symbol: "arrow.down.circle.fill",
-            tint: NativeTheme.info,
-            height: 68
-          ) { onNavigate(.downloads) }
-          .frame(maxWidth: .infinity)
+        if policyStore.isResourceSearchEnabled {
+          HStack(alignment: .top, spacing: 12) {
+            compactHorizontalBentoCard(
+              id: "native-workspace-downloads",
+              title: "下载管理",
+              symbol: "arrow.down.circle.fill",
+              tint: NativeTheme.info,
+              height: 68
+            ) { onNavigate(.downloads) }
+            .frame(maxWidth: .infinity)
 
+            compactHorizontalBentoCard(
+              id: "native-workspace-files",
+              title: "文件管理",
+              symbol: "folder.fill",
+              tint: Color(red: 0.36, green: 0.72, blue: 0.98),
+              height: 68
+            ) { onNavigate(.files) }
+            .frame(maxWidth: .infinity)
+          }
+        } else {
           compactHorizontalBentoCard(
             id: "native-workspace-files",
             title: "文件管理",
             symbol: "folder.fill",
             tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-            height: 68
+            height: 64
           ) { onNavigate(.files) }
-          .frame(maxWidth: .infinity)
         }
         historyStripCard
       }

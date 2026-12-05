@@ -356,6 +356,7 @@ export struct HarmonyAgentChatPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageProp('mp_agent_pet_name') activePetName: string = '';
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @State private activeSessionId: string = `harmony-${Date.now()}`;
   @State private activeSessionTitle: string = '新对话';
   @State private sessions: MpAgentSessionSummary[] = [];
@@ -382,11 +383,20 @@ export struct HarmonyAgentChatPage {
   onBack: () => void = () => {};
   onOpenPetPicker: () => void = () => {};
 
-  private readonly quickSkills: string[] = [
-    '查看最近入库了哪些电影和剧集',
-    '检查站点连通性与今日整理记录',
-    '看看我当前有哪些正在下载的任务'
-  ];
+  private currentQuickSkills(): string[] {
+    if (this.resourceSearchEnable) {
+      return [
+        '查看最近入库了哪些电影和剧集',
+        '检查站点连通性与今日整理记录',
+        '看看我当前有哪些正在下载的任务'
+      ];
+    }
+    return [
+      '查看最近入库了哪些电影和剧集',
+      '查看今日整理记录与媒体库状态',
+      '看看我当前有哪些正在追更的订阅'
+    ];
+  }
 
   aboutToAppear(): void {
     this.bootstrapAgent();
@@ -899,11 +909,15 @@ export struct HarmonyAgentChatPage {
                 }
                 Text('MoviePilot 智能助手')
                   .fontSize(20).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-                Text('检索资源、创建订阅、管理站点、识别文件与排查下载任务')
+                Text(
+                  this.resourceSearchEnable
+                    ? '检索资源、创建订阅、管理站点、识别文件与排查下载任务'
+                    : '创建订阅、识别文件、查询媒体库与排查整理任务'
+                )
                   .fontSize(13).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
 
                 Column({ space: 10 }) {
-                  ForEach(this.quickSkills, (skill: string) => {
+                  ForEach(this.currentQuickSkills(), (skill: string) => {
                     Column() {
                       CinematicPanel({ panelPadding: 14, cornerRadius: 18, interactive: true }) {
                         Row({ space: 10 }) {

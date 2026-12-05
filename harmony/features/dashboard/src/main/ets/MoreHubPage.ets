@@ -1,3 +1,4 @@
+import { MoviePilotRepository } from '@moviepilot/core_rust_bridge';
 import {
   HarmonyAppearanceStore,
   HarmonyPageHeader,
@@ -31,6 +32,7 @@ export struct HarmonyMoreHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_BREAKPOINT) breakpoint: string = 'sm';
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   onSelectRoute: (routeId: string) => void = () => {};
 
   private baseCardBg(): string {
@@ -252,18 +254,23 @@ export struct HarmonyMoreHubPage {
         Column({ space: 14 }) {
           // 1. 顶部非对称 Bento 拼图（站点资源双高主卡 + 下载管理/文件管理双叠 + 整理历史横条）
           Column({ space: 12 }) {
-            Row({ space: 12 }) {
-              this.resourcesHeroBentoCard()
+            if (this.resourceSearchEnable) {
+              Row({ space: 12 }) {
+                this.resourcesHeroBentoCard()
 
-              Column({ space: 12 }) {
-                this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
-                this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+                Column({ space: 12 }) {
+                  this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
+                  this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+                }
+                .layoutWeight(1)
               }
-              .layoutWeight(1)
-            }
-            .width('100%')
+              .width('100%')
 
-            this.historyStripBentoCard()
+              this.historyStripBentoCard()
+            } else {
+              this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+              this.historyStripBentoCard()
+            }
           }
           .width('100%')
 

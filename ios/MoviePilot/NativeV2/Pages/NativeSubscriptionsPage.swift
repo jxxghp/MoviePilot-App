@@ -41,6 +41,7 @@ struct NativeSubscriptionsPage: View {
   let onOpenGlobalSearch: (() -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -425,9 +426,12 @@ struct NativeSubscriptionsPage: View {
               .font(.caption.monospacedDigit().weight(.medium))
               .foregroundStyle(.secondary)
             } else {
-              Text("自动追踪站点更新并匹配最佳资源")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+              Text(
+                policyStore.isResourceSearchEnabled
+                  ? "自动追踪站点更新并匹配最佳资源" : "自动追踪追剧与媒体订阅状态"
+              )
+              .font(.caption)
+              .foregroundStyle(.secondary)
             }
           }
 
@@ -810,12 +814,14 @@ struct NativeSubscriptionsPage: View {
   /// 订阅卡片长按菜单操作项（对齐 Web `SubscribeCard.vue`）。
   @ViewBuilder
   private func cardMenuActions(for item: NativeSubscribeItem) -> some View {
-    Button {
-      Task { await searchSubscribe(item) }
-    } label: {
-      Label("立即搜索", systemImage: "magnifyingglass")
+    if policyStore.isResourceSearchEnabled {
+      Button {
+        Task { await searchSubscribe(item) }
+      } label: {
+        Label("立即搜索", systemImage: "magnifyingglass")
+      }
+      .disabled(mutatingID != nil)
     }
-    .disabled(mutatingID != nil)
 
     Button {
       viewingFilesItem = item

@@ -24,6 +24,7 @@ struct NativeSubscribeEditorSheet: View {
   let onCreated: ((Int?) -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var loaded: NativeSubscribeDetailDraft?
   @State private var draft = NativeSubscribeDetailDraft()
   @State private var downloaders: [String] = []
@@ -211,13 +212,17 @@ struct NativeSubscribeEditorSheet: View {
               if subscribeID != nil {
                 filesEntrySection
               }
-              if !isDefaultMode { basicIdentityAndEpisodesSection }
+              if !isDefaultMode && (policyStore.isResourceSearchEnabled || isTvSubscribe) {
+                basicIdentityAndEpisodesSection
+              }
               if isMusicSubscribe {
                 musicQualitySection
               } else {
                 videoQualitySection
               }
-              scopeAndDeliverySection
+              if policyStore.isResourceSearchEnabled {
+                scopeAndDeliverySection
+              }
               advancedRulesSection
               if subscribeID != nil {
                 deleteSubscribeSection
@@ -360,15 +365,22 @@ struct NativeSubscribeEditorSheet: View {
   // MARK: - 1. 基础首屏：搜索关键词、总集数、开始集数（对齐 Web 基础页首行）
 
   private var basicIdentityAndEpisodesSection: some View {
-    groupedSection(isTvSubscribe ? "搜索与集数范围" : "搜索关键词") {
-      inputRow(
-        "搜索关键词",
-        text: $draft.keyword,
-        placeholder: "默认使用片名",
-        id: "keyword"
-      )
+    groupedSection(
+      policyStore.isResourceSearchEnabled
+        ? (isTvSubscribe ? "搜索与集数范围" : "搜索关键词") : "集数范围"
+    ) {
+      if policyStore.isResourceSearchEnabled {
+        inputRow(
+          "搜索关键词",
+          text: $draft.keyword,
+          placeholder: "默认使用片名",
+          id: "keyword"
+        )
+      }
       if isTvSubscribe {
-        CinematicFormDivider()
+        if policyStore.isResourceSearchEnabled {
+          CinematicFormDivider()
+        }
         episodeNumberRow(
           label: "总集数",
           value: $draft.totalEpisode,
@@ -421,8 +433,10 @@ struct NativeSubscribeEditorSheet: View {
         CinematicFormDivider()
         toggleRow("全集洗版（仅整季合集包）", isOn: $draft.bestVersionFull, id: "best-version-full")
       }
-      CinematicFormDivider()
-      toggleRow("使用 IMDB ID 精确搜索", isOn: $draft.searchImdbID, id: "search-imdb")
+      if policyStore.isResourceSearchEnabled {
+        CinematicFormDivider()
+        toggleRow("使用 IMDB ID 精确搜索", isOn: $draft.searchImdbID, id: "search-imdb")
+      }
       if isDefaultMode {
         CinematicFormDivider()
         toggleRow("订阅时弹出更多规则编辑框", isOn: $draft.showEditDialog, id: "show-edit-dialog")
@@ -1182,11 +1196,14 @@ struct NativeSubscribeEditorSheet: View {
     errorMessage = nil
     defer { isLoading = false }
     do {
+      let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
       async let clientsTask: [NativeSubscribeClientSummary]? = {
+        guard allowResourceSearchFetch else { return nil }
         guard let ep = try? APIEndpoint(path: ["download", "clients"]) else { return nil }
         return try? await session.request(ep, as: [NativeSubscribeClientSummary].self).value
       }()
       async let sitesTask: [NativeSubSiteOption]? = {
+        guard allowResourceSearchFetch else { return nil }
         if let rssEp = try? APIEndpoint(path: ["site", "rss"]),
           let rssList = try? await session.request(rssEp, as: [NativeSubSiteOption].self).value
         {
@@ -1203,6 +1220,7 @@ struct NativeSubscribeEditorSheet: View {
         return try? await session.request(ep, as: NativeSubRuleGroupsBox.self).value.names
       }()
       async let pathsTask: [NativeSubPathBrief]? = {
+        guard allowResourceSearchFetch else { return nil }
         guard let ep = try? APIEndpoint(path: ["download", "paths"]) else { return nil }
         return try? await session.request(ep, as: [NativeSubPathBrief].self).value
       }()

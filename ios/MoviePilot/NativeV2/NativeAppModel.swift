@@ -278,6 +278,7 @@ final class NativeAppModel: ObservableObject {
     manager.disconnect()
     NativeAgentChatStore.resetAll()
     NativeAgentPetStore.resetAll()
+    NativeGlobalUserPolicyStore.resetAll()
     NativeMediaPlaybackLauncher.shared.dismissSessionBoundPlayer(animated: false)
     NotificationService.shared.attachNative(nil)
     clearSecrets()
@@ -419,6 +420,7 @@ final class NativeAppModel: ObservableObject {
       previousAuthenticatedInstance = nil
       NativeAgentChatStore.resetAll()
       NativeAgentPetStore.resetAll()
+      NativeGlobalUserPolicyStore.resetAll()
       PluginWebViewPool.shared.resetForSessionChange()
       NativePageDataCache.shared.clearAll()
       NativeMediaArtworkCache.shared.clearMemory()
@@ -463,6 +465,7 @@ final class NativeAppModel: ObservableObject {
       if let target { selected = target }
       NativeAgentChatStore.resetAll()
       NativeAgentPetStore.resetAll()
+      NativeGlobalUserPolicyStore.resetAll()
       PluginWebViewPool.shared.resetForSessionChange()
       NativePageDataCache.shared.clearAll()
       NativeMediaArtworkCache.shared.clearMemory()

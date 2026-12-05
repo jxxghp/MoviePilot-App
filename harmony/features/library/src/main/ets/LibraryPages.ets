@@ -27,6 +27,7 @@ import {
   HarmonySegmentedSwitch,
   HarmonySheetHeader,
   HarmonyEntityLogo,
+  HarmonyEntityLogoPill,
   HarmonyAdaptiveLayout,
   HarmonyThemeColors,
   HarmonyAppearanceStore,
@@ -1748,6 +1749,7 @@ export struct HarmonyLibraryPage {
     );
   }
 
+  /** 单项、批量与历史重新整理共用初始化流程，异步回执始终绑定本次会话代次。 */
   private async openManualTransferSession(
     file: MpStorageFile | null,
     files: MpStorageFile[],
@@ -2458,7 +2460,7 @@ export struct HarmonyLibraryPage {
               .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             SymbolGlyph($r('sys.symbol.chevron_down'))
-              .fontSize(11).fontColor([mpSecondaryText(this.isDark)])
+              .fontSize(12).fontColor([mpSecondaryText(this.isDark)])
           }
           .padding({ left: 9, right: 8, top: 6, bottom: 6 })
           .borderRadius(10)

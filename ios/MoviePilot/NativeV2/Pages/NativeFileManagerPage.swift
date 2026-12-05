@@ -414,7 +414,8 @@ struct NativeFileManagerPage: View {
         error: "未识别到媒体信息，请检查文件命名或稍后重试。")
     }
     var lines: [(label: String, value: String)] = [("标题", title)]
-    if let original = nonEmpty(media?.originalTitle) ?? nonEmpty(media?.enTitle), original != title {
+    if let original = nonEmpty(media?.originalTitle) ?? nonEmpty(media?.enTitle), original != title
+    {
       lines.append(("原名", original))
     }
     let typeYear = [nonEmpty(media?.type), nonEmpty(media?.year)]
@@ -630,9 +631,10 @@ struct NativeFileManagerPage: View {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
               Menu {
-                let localStorage = storages.first(where: {
-                  $0.value == "local" || $0.type == "local"
-                }) ?? storages.first
+                let localStorage =
+                  storages.first(where: {
+                    $0.value == "local" || $0.type == "local"
+                  }) ?? storages.first
                 if let localStorage {
                   storageMenuButton(localStorage)
                 }
@@ -1424,6 +1426,7 @@ private struct NativeFileRenameSheet: View {
 /// 支持从文件管理（`fileItem`）或整理历史（`historyLogID`）拉起，自动匹配目标目录、检测历史记录、预览结果与提交整理。
 @MainActor
 struct NativeManualTransferSheet: View {
+  /// 继承目录配置、强制开启与强制关闭的三态选项。
   private enum TriStateChoice: String, CaseIterable, Identifiable {
     case auto = "跟随目录设置"
     case enabled = "开启"
@@ -1534,7 +1537,7 @@ struct NativeManualTransferSheet: View {
     session: NativeSession,
     fileItem: NativeFileItem,
     initialStorages: [NativeStorageOption] = [],
-    onCompleted: @escaping (String) -> Void
+    onCompleted: @escaping (String, Bool) -> Void
   ) {
     self.session = session
     self.fileItem = fileItem
@@ -1556,7 +1559,7 @@ struct NativeManualTransferSheet: View {
     session: NativeSession,
     fileItems: [NativeFileItem],
     initialStorages: [NativeStorageOption] = [],
-    onCompleted: @escaping (String) -> Void
+    onCompleted: @escaping (String, Bool) -> Void
   ) {
     self.session = session
     self.fileItem = fileItems.count == 1 ? fileItems.first : nil
@@ -1586,7 +1589,7 @@ struct NativeManualTransferSheet: View {
     defaultMediaType: String?,
     defaultMediaSource: String?,
     defaultMediaID: String?,
-    onCompleted: @escaping (String) -> Void
+    onCompleted: @escaping (String, Bool) -> Void
   ) {
     self.session = session
     self.fileItem = nil
@@ -3432,6 +3435,7 @@ private struct NativeCompletionNotifyItem: Decodable, Sendable {
 /// 轮询服务端消息，发现新的「整理入库」通知后回调一次完成提示。
 @MainActor
 enum NativeTransferCompletionWatcher {
+  /// 返回可取消的等待任务，仅在收到基线之后的新整理通知时回调。
   static func start(
     session: NativeSession,
     onCompleted: @escaping @MainActor (String) -> Void
@@ -3455,6 +3459,7 @@ enum NativeTransferCompletionWatcher {
     }
   }
 
+  /// 通过发起整理时的固定会话读取消息，读取失败时不推断任务完成。
   private static func fetch(session: NativeSession) async -> [NativeCompletionNotifyItem]? {
     guard
       let endpoint = try? APIEndpoint(
@@ -3467,6 +3472,7 @@ enum NativeTransferCompletionWatcher {
     return try? await session.request(endpoint, as: [NativeCompletionNotifyItem].self).value
   }
 
+  /// 兼容整理通知的类型与历史标题文案。
   private static func isOrganize(_ item: NativeCompletionNotifyItem) -> Bool {
     if item.mtype?.trimmingCharacters(in: .whitespacesAndNewlines) == "整理入库" { return true }
     let haystack = [item.mtype ?? "", item.title ?? "", item.text ?? ""].joined(separator: " ")

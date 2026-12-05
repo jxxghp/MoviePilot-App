@@ -176,6 +176,7 @@ fun AgentChatScreen(
     val json = remember { Json { ignoreUnknownKeys = true; isLenient = true } }
     val prefs = remember(context) { context.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE) }
     val authState = repository.session.collectAsState().value as? com.moviepilot.rustbridge.SessionState.Authenticated
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val accountScopeKey = remember(authState?.serverUrl, authState?.identity?.id, authState?.identity?.name) {
         val srv = authState?.serverUrl?.trim()?.lowercase().orEmpty()
         val uid = authState?.identity?.id?.takeIf { it > 0 }?.toString()
@@ -214,12 +215,27 @@ fun AgentChatScreen(
 
     val messages = remember { mutableStateListOf<AgentChatMessageDto>() }
 
-    fun welcomeMessage(): AgentChatMessageDto = AgentChatMessageDto(
-        id = "welcome-${System.currentTimeMillis()}",
-        role = "assistant",
-        content = "## 智能助手\n\n我可以帮你搜索影片、管理追剧订阅、查看站点流量、上传图片或文件分析，并执行 `/skills` 命令。\n\n1. 发送 `/skills` 查看已安装技能与市场\n2. 询问「查看最近入库和下载队列状态」\n3. 点击左下角 `+` 上传图片/文件，或点击麦克风发送语音",
-        quickOptions = listOf("/skills", "查看最近入库", "检查站点健康状态", "推荐高分 4K 电影"),
-    )
+    fun welcomeMessage(allowResourceSearch: Boolean = resourceSearchEnabled): AgentChatMessageDto = if (allowResourceSearch) {
+        AgentChatMessageDto(
+            id = "welcome-${System.currentTimeMillis()}",
+            role = "assistant",
+            content = "## 智能助手\n\n我可以帮你搜索影片、管理追剧订阅、查看站点流量、上传图片或文件分析，并执行 `/skills` 命令。\n\n1. 发送 `/skills` 查看已安装技能与市场\n2. 询问「查看最近入库和下载队列状态」\n3. 点击左下角 `+` 上传图片/文件，或点击麦克风发送语音",
+            quickOptions = listOf("/skills", "查看最近入库", "检查站点健康状态", "推荐高分 4K 电影"),
+        )
+    } else {
+        AgentChatMessageDto(
+            id = "welcome-${System.currentTimeMillis()}",
+            role = "assistant",
+            content = "## 智能助手\n\n我可以帮你搜索影片、管理追剧订阅、查看整理记录与媒体库状态、上传图片或文件分析，并执行 `/skills` 命令。\n\n1. 发送 `/skills` 查看已安装技能与市场\n2. 询问「查看今日整理记录与媒体库状态」\n3. 点击左下角 `+` 上传图片/文件，或点击麦克风发送语音",
+            quickOptions = listOf("/skills", "查看最近入库", "查看今日整理记录与媒体库状态", "推荐高分 4K 电影"),
+        )
+    }
+
+    LaunchedEffect(resourceSearchEnabled) {
+        if (messages.size == 1 && messages[0].id.startsWith("welcome-")) {
+            messages[0] = welcomeMessage(resourceSearchEnabled)
+        }
+    }
 
     val tts = remember {
         var engine: TextToSpeech? = null

@@ -12,6 +12,7 @@ struct NativeExplorePage: View {
   let initialSource: NativeExploreSourceKind
   @Binding var externalSource: NativeExploreSourceKind?
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var selectedSource: NativeExploreSourceKind
   @State private var extraSources: [NativeExtraDiscoverSource] = []
   @State private var enabledBuiltInSources: Set<NativeExploreSourceKind>?
@@ -485,7 +486,7 @@ struct NativeExplorePage: View {
           } label: {
             Label("查看详情", systemImage: "info.circle")
           }
-          if session.user.allows(.init(category: .search)) {
+          if session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled {
             Button {
               contextResourceItem = item
             } label: {

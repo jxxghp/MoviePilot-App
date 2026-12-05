@@ -643,6 +643,7 @@ final class NativeAgentChatStore: ObservableObject {
 struct NativeAgentChatPage: View {
   let session: NativeSession
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var store: NativeAgentChatStore
   @ObservedObject private var petStore: NativeAgentPetStore
@@ -909,7 +910,7 @@ struct NativeAgentChatPage: View {
         Text("快捷提问")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.secondary)
-        ForEach(Self.quickPrompts, id: \.self) { prompt in
+        ForEach(quickPrompts, id: \.self) { prompt in
           Button {
             sendMessage(prompt)
           } label: {
@@ -1766,12 +1767,15 @@ struct NativeAgentChatPage: View {
     return String(parts[idx + 1])
   }
 
-  private static let quickPrompts: [String] = [
-    "看看我当前有哪些正在下载的任务",
-    "列出我最近添加的订阅状态",
-    "搜索最近热门的高分科幻电影",
-    "检查站点连通性与今日整理记录",
-  ]
+  /// 按当前全局资源搜索开关返回快捷提问提示词，关闭资源搜索时替换涉及站点的示例。
+  private var quickPrompts: [String] {
+    [
+      "看看我当前有哪些正在下载的任务",
+      "列出我最近添加的订阅状态",
+      "搜索最近热门的高分科幻电影",
+      policyStore.isResourceSearchEnabled ? "检查站点连通性与今日整理记录" : "查看今日整理记录与媒体库状态",
+    ]
+  }
 }
 
 // MARK: - 原生 Markdown 与代码块渲染视图

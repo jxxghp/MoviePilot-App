@@ -81,6 +81,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -195,6 +196,7 @@ fun SubscriptionsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     val filterKeys = remember { listOf("all", "movie", "tv", "music") }
     var selectedCategory by rememberSaveable(initialCategory) {
@@ -257,6 +259,7 @@ fun SubscriptionsScreen(
     }
 
     fun triggerSubSearch(sub: SubscribeItemDto) {
+        if (!repository.resourceSearchEnabled.value) return
         if (searchingSubId != null) return
         searchingSubId = sub.id
         scope.launch {
@@ -593,21 +596,23 @@ fun SubscriptionsScreen(
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {
                     Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = searchingSubId == null) {
-                                    actionSheetSub = null
-                                    triggerSubSearch(target)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                            Text("立即搜索", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        if (resourceSearchEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = searchingSubId == null) {
+                                        actionSheetSub = null
+                                        triggerSubSearch(target)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                                Text("立即搜索", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+                            HorizontalDivider(color = colors.divider)
                         }
-                        HorizontalDivider(color = colors.divider)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -795,6 +800,7 @@ fun SubscribeEditorSheet(
     onSave: (SubscribeItemDto) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     var seasonText by remember(item) { mutableStateOf(item.season?.toString().orEmpty()) }
     var totalEpText by remember(item) { mutableStateOf(if (item.totalEpisode > 0) item.totalEpisode.toString() else "") }
     var startEpText by remember(item) { mutableStateOf(item.startEpisode?.toString().orEmpty()) }
@@ -833,22 +839,35 @@ fun SubscribeEditorSheet(
     var allDownloaders by remember { mutableStateOf<List<com.moviepilot.rustbridge.ServiceConfigDto>>(emptyList()) }
     var isLoadingOptions by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resourceSearchEnabled) {
+        if (!resourceSearchEnabled) {
+            showSitesPicker = false
+        }
         isLoadingOptions = true
         coroutineScope {
-            val sitesDef = async { repository.fetchSites().filter { it.isActive } }
+            val sitesDef = if (resourceSearchEnabled) {
+                async { repository.fetchSites().filter { it.isActive } }
+            } else {
+                null
+            }
             val groupsDef = async { repository.fetchSubscribeSearchSettings().filterRuleGroups.map { it.name }.filter { it.isNotBlank() } }
-            val dlsDef = async { repository.fetchDownloaders().filter { it.enabled } }
-            val activeSites = sitesDef.await()
+            val dlsDef = if (resourceSearchEnabled) {
+                async { repository.fetchDownloaders().filter { it.enabled } }
+            } else {
+                null
+            }
+            val activeSites = sitesDef?.await().orEmpty()
             allSites = activeSites
             allRuleGroups = groupsDef.await()
-            allDownloaders = dlsDef.await()
+            allDownloaders = dlsDef?.await().orEmpty()
             isLoadingOptions = false
-            activeSites.forEach { s ->
-                s.iconUrl?.takeIf { it.isNotBlank() }?.let { siteIcons[s.id] = it }
-                launch {
-                    repository.fetchSiteIcon(s.id)?.let { icon ->
-                        repository.resolveImageUrl(icon)?.let { siteIcons[s.id] = it }
+            if (resourceSearchEnabled) {
+                activeSites.forEach { s ->
+                    s.iconUrl?.takeIf { it.isNotBlank() }?.let { siteIcons[s.id] = it }
+                    launch {
+                        repository.fetchSiteIcon(s.id)?.let { icon ->
+                            repository.resolveImageUrl(icon)?.let { siteIcons[s.id] = it }
+                        }
                     }
                 }
             }
@@ -896,8 +915,12 @@ fun SubscribeEditorSheet(
                                 minSampleRate = minSampleRate,
                                 bestVersion = bestVersion,
                                 bestVersionFull = bestVersion && bestVersionFull,
-                                downloader = if (downloader == "默认") "" else downloader,
-                                savePath = savePath.trim(),
+                                downloader = if (resourceSearchEnabled) {
+                                    if (downloader == "默认") "" else downloader
+                                } else {
+                                    item.downloader
+                                },
+                                savePath = if (resourceSearchEnabled) savePath.trim() else item.savePath,
                                 sites = selectedSiteIds.toList().sorted(),
                                 filterGroups = selectedFilterGroups.toList(),
                                 searchImdbId = searchImdbId,
@@ -947,20 +970,31 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 0：搜索与集数范围（对齐 Web 基础页首屏：关键词 + 总集数 + 开始集数）
-            Text(if (item.type == "电视剧") "搜索与集数范围" else "搜索关键词", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-            CinematicPanel(padding = 0.dp, showsShadow = false) {
-                Column {
-                    EditorInlineInputRow("搜索关键词", keyword, "默认使用片名") { keyword = it }
-                    if (item.type == "电视剧") {
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("总集数", totalEpText, "留空自动获取") { totalEpText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("开始集数", startEpText, "从第几集开始订阅") { startEpText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("指定季号", seasonText, "0(特别篇)~100，留空默认") { seasonText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("指定剧集组", episodeGroup, "可选 TMDB 剧集组") { episodeGroup = it }
+            // 分组 0：搜索与集数范围（关闭资源搜索时隐藏关键词；非剧集直接隐藏整组，保存时仍保留原关键词）
+            if (resourceSearchEnabled || item.type == "电视剧") {
+                val group0Title = when {
+                    resourceSearchEnabled && item.type == "电视剧" -> "搜索与集数范围"
+                    resourceSearchEnabled -> "搜索关键词"
+                    else -> "集数范围"
+                }
+                Text(group0Title, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column {
+                        if (resourceSearchEnabled) {
+                            EditorInlineInputRow("搜索关键词", keyword, "默认使用片名") { keyword = it }
+                        }
+                        if (item.type == "电视剧") {
+                            if (resourceSearchEnabled) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                            EditorInlineInputRow("总集数", totalEpText, "留空自动获取") { totalEpText = it.filter(Char::isDigit) }
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            EditorInlineInputRow("开始集数", startEpText, "从第几集开始订阅") { startEpText = it.filter(Char::isDigit) }
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            EditorInlineInputRow("指定季号", seasonText, "0(特别篇)~100，留空默认") { seasonText = it.filter(Char::isDigit) }
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            EditorInlineInputRow("指定剧集组", episodeGroup, "可选 TMDB 剧集组") { episodeGroup = it }
+                        }
                     }
                 }
             }
@@ -1016,102 +1050,111 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 2：下载器与保存路径（带下载器品牌图标）
-            Text("下载与保存", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-            CinematicPanel(padding = 0.dp, showsShadow = false) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("下载器", color = colors.textPrimary, fontSize = 15.sp)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NativeAdaptivePill(
-                                title = "默认",
-                                leadingContent = { NativeEntityLogo("downloader", "default", size = 16.dp, cornerRadius = 4.dp) },
-                                selected = downloader == "默认",
-                                onClick = { downloader = "默认" },
-                            )
-                            allDownloaders.forEach { dl ->
+            // 分组 2：下载器与保存路径（关闭资源搜索时整组隐藏，并在保存时保持原 downloader 与 savePath 不变）
+            if (resourceSearchEnabled) {
+                Text("下载与保存", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("下载器", color = colors.textPrimary, fontSize = 15.sp)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 NativeAdaptivePill(
-                                    title = dl.name,
-                                    leadingContent = {
-                                        NativeEntityLogo("downloader", dl.type.ifBlank { dl.name }, size = 16.dp, cornerRadius = 4.dp)
-                                    },
-                                    selected = downloader == dl.name,
-                                    onClick = { downloader = dl.name },
+                                    title = "默认",
+                                    leadingContent = { NativeEntityLogo("downloader", "default", size = 16.dp, cornerRadius = 4.dp) },
+                                    selected = downloader == "默认",
+                                    onClick = { downloader = "默认" },
                                 )
+                                allDownloaders.forEach { dl ->
+                                    NativeAdaptivePill(
+                                        title = dl.name,
+                                        leadingContent = {
+                                            NativeEntityLogo("downloader", dl.type.ifBlank { dl.name }, size = 16.dp, cornerRadius = 4.dp)
+                                        },
+                                        selected = downloader == dl.name,
+                                        onClick = { downloader = dl.name },
+                                    )
+                                }
                             }
                         }
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
                     }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                    EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
                 }
             }
 
-            // 分组 3：站点与优先级规则（支持真实站点 Favicon + logo_site 兜底多选！）
-            Text("站点与优先级规则", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+            // 分组 3：站点与优先级规则（关闭资源搜索时仅保留优先级规则组，并保持已有站点/IMDB/间隔配置不被清空）
+            Text(
+                if (resourceSearchEnabled) "站点与优先级规则" else "优先级规则",
+                color = colors.textSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 6.dp),
+            )
             CinematicPanel(padding = 0.dp, showsShadow = false) {
                 Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showSitesPicker = !showSitesPicker }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("订阅站点", color = colors.textPrimary, fontSize = 15.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (selectedSiteIds.isEmpty()) "跟随系统设置" else "已选 ${selectedSiteIds.size} 站", color = colors.accent, fontSize = 14.sp)
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(18.dp).rotate(if (showSitesPicker) 90f else 0f),
-                            )
-                        }
-                    }
-                    if (showSitesPicker) {
-                        if (isLoadingOptions && allSites.isEmpty()) {
-                            NativeInlineChipRowSkeleton(
-                                widths = listOf(76.dp, 88.dp, 82.dp, 94.dp),
-                                height = 34.dp,
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                                role = SkeletonSurfaceRole.Bar,
-                            )
-                        } else if (allSites.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    if (resourceSearchEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSitesPicker = !showSitesPicker }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            NativeAdaptivePill("跟随系统", selected = selectedSiteIds.isEmpty(), onClick = { selectedSiteIds = emptySet() })
-                            allSites.forEach { s ->
-                                val picked = s.id in selectedSiteIds
-                                val resolvedIcon = siteIcons[s.id] ?: repository.resolveImageUrl(s.iconUrl)
-                                NativeAdaptivePill(
-                                    title = s.name,
-                                    leadingContent = {
-                                        NativeNetworkEntityLogo(
-                                            imageUrl = resolvedIcon,
-                                            kind = "site",
-                                            value = s.name,
-                                            size = 16.dp,
-                                            cornerRadius = 4.dp,
-                                        )
-                                    },
-                                    selected = picked,
-                                    onClick = {
-                                        selectedSiteIds = if (picked) selectedSiteIds - s.id else selectedSiteIds + s.id
-                                    },
+                            Text("订阅站点", color = colors.textPrimary, fontSize = 15.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (selectedSiteIds.isEmpty()) "跟随系统设置" else "已选 ${selectedSiteIds.size} 站", color = colors.accent, fontSize = 14.sp)
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(18.dp).rotate(if (showSitesPicker) 90f else 0f),
                                 )
                             }
                         }
+                        if (showSitesPicker) {
+                            if (isLoadingOptions && allSites.isEmpty()) {
+                                NativeInlineChipRowSkeleton(
+                                    widths = listOf(76.dp, 88.dp, 82.dp, 94.dp),
+                                    height = 34.dp,
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    role = SkeletonSurfaceRole.Bar,
+                                )
+                            } else if (allSites.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    NativeAdaptivePill("跟随系统", selected = selectedSiteIds.isEmpty(), onClick = { selectedSiteIds = emptySet() })
+                                    allSites.forEach { s ->
+                                        val picked = s.id in selectedSiteIds
+                                        val resolvedIcon = siteIcons[s.id] ?: repository.resolveImageUrl(s.iconUrl)
+                                        NativeAdaptivePill(
+                                            title = s.name,
+                                            leadingContent = {
+                                                NativeNetworkEntityLogo(
+                                                    imageUrl = resolvedIcon,
+                                                    kind = "site",
+                                                    value = s.name,
+                                                    size = 16.dp,
+                                                    cornerRadius = 4.dp,
+                                                )
+                                            },
+                                            selected = picked,
+                                            onClick = {
+                                                selectedSiteIds = if (picked) selectedSiteIds - s.id else selectedSiteIds + s.id
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                     }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1140,52 +1183,54 @@ fun SubscribeEditorSheet(
                                 role = SkeletonSurfaceRole.Bar,
                             )
                         } else if (allRuleGroups.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            NativeAdaptivePill("跟随系统", selected = selectedFilterGroups.isEmpty(), onClick = { selectedFilterGroups = emptySet() })
-                            allRuleGroups.forEach { g ->
-                                val picked = g in selectedFilterGroups
-                                NativeAdaptivePill(g, selected = picked, onClick = {
-                                    selectedFilterGroups = if (picked) selectedFilterGroups - g else selectedFilterGroups + g
-                                })
+                            FlowRow(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                NativeAdaptivePill("跟随系统", selected = selectedFilterGroups.isEmpty(), onClick = { selectedFilterGroups = emptySet() })
+                                allRuleGroups.forEach { g ->
+                                    val picked = g in selectedFilterGroups
+                                    NativeAdaptivePill(g, selected = picked, onClick = {
+                                        selectedFilterGroups = if (picked) selectedFilterGroups - g else selectedFilterGroups + g
+                                    })
+                                }
                             }
                         }
+                    }
+                    if (resourceSearchEnabled) {
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("使用 IMDB ID 精确搜索", color = colors.textPrimary, fontSize = 15.sp)
+                            Switch(checked = searchImdbId, onCheckedChange = { searchImdbId = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
                         }
-                    }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("使用 IMDB ID 精确搜索", color = colors.textPrimary, fontSize = 15.sp)
-                        Switch(checked = searchImdbId, onCheckedChange = { searchImdbId = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                    }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("搜索间隔", color = colors.textPrimary, fontSize = 15.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (intervalHours <= 0) "默认" else "${intervalHours}h", color = colors.textSecondary, fontSize = 14.sp)
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.chipFill)
-                                    .border(0.6.dp, colors.chipBorder, CircleShape),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(onClick = { if (intervalHours > 0) intervalHours-- }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "减少", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                }
-                                Box(Modifier.width(0.8.dp).height(16.dp).background(colors.divider))
-                                IconButton(onClick = { intervalHours++ }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "增加", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("搜索间隔", color = colors.textPrimary, fontSize = 15.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(if (intervalHours <= 0) "默认" else "${intervalHours}h", color = colors.textSecondary, fontSize = 14.sp)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.chipFill)
+                                        .border(0.6.dp, colors.chipBorder, CircleShape),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(onClick = { if (intervalHours > 0) intervalHours-- }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "减少", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                    }
+                                    Box(Modifier.width(0.8.dp).height(16.dp).background(colors.divider))
+                                    IconButton(onClick = { intervalHours++ }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "增加", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }

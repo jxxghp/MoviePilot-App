@@ -249,10 +249,30 @@ private data class BackStackEntry(
     val route: AppRoute,
 )
 
+/** 判断目标路由是否受后端 `APP_RESOURCE_SEARCH_ENABLE` 开关管控。 */
+internal fun isResourceSearchGatedRoute(route: AppRoute): Boolean = when (route) {
+    is AppRoute.Resources,
+    AppRoute.Sites,
+    AppRoute.Downloads,
+    AppRoute.SubscribeSearchSettings,
+    AppRoute.MediaSourcesSettings,
+    AppRoute.DownloadersSettings,
+    -> true
+    else -> false
+}
+
 /**
- * 校验目标路由是否满足当前用户的 `PermissionsFfi` RBAC 权限；返回 `null` 代表放行，非空字符串代表拦截原因。
+ * 校验目标路由是否满足后端 `APP_RESOURCE_SEARCH_ENABLE` 策略及当前用户的 `PermissionsFfi` RBAC 权限；
+ * 返回 `null` 代表放行，非空字符串代表拦截原因。
  */
-internal fun checkRoutePermission(route: AppRoute, perms: PermissionsFfi): String? {
+internal fun checkRoutePermission(
+    route: AppRoute,
+    perms: PermissionsFfi,
+    resourceSearchEnabled: Boolean = true,
+): String? {
+    if (!resourceSearchEnabled && isResourceSearchGatedRoute(route)) {
+        return "当前服务器已关闭 APP 资源搜索功能"
+    }
     if (perms.admin) return null
     return when (route) {
         AppRoute.Users,
@@ -329,6 +349,7 @@ fun MoviePilotRootShell(
     val scope = rememberCoroutineScope()
     val session by repository.session.collectAsState()
     val savedServers by repository.savedServers.collectAsState()
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     // 刮削/整理在服务端完成后，以全局 Snackbar 告知任务已完成。
     LaunchedEffect(Unit) {
@@ -469,7 +490,7 @@ fun MoviePilotRootShell(
         }
         val auth = repository.session.value as? SessionState.Authenticated
         if (auth != null) {
-            val deniedReason = checkRoutePermission(route, auth.permissions)
+            val deniedReason = checkRoutePermission(route, auth.permissions, repository.resourceSearchEnabled.value)
             if (deniedReason != null) {
                 scope.launch { snackbarHostState.showSnackbar(deniedReason) }
                 return
@@ -1135,13 +1156,16 @@ fun MoviePilotRootShell(
         }
     }
 
-    // 回到前台时自动补报：若上次因网络或服务端未就绪失败，无需强杀重启即可重试（成功态仍由 24h 节流保护）
+    // 回到前台时同步全局用户策略并按需补报匿名版本统计（成功态仍由 24h 节流保护）
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, authKey) {
         if (authKey == null) return@DisposableEffect onDispose {}
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                scope.launch { reportUsageIfAdmin(forceLookup = false) }
+                scope.launch {
+                    runCatching { repository.fetchGlobalAgentPolicy() }
+                    reportUsageIfAdmin(forceLookup = false)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1437,6 +1461,11 @@ fun MoviePilotRootShell(
     }
     LaunchedEffect(AndroidAgentPetManager.isAgentEnabled, currentRoute) {
         if (!AndroidAgentPetManager.isAgentEnabled && currentRoute is AppRoute.Agent) {
+            popRoute()
+        }
+    }
+    LaunchedEffect(resourceSearchEnabled, currentRoute) {
+        if (!resourceSearchEnabled && isResourceSearchGatedRoute(currentRoute)) {
             popRoute()
         }
     }
@@ -1743,6 +1772,8 @@ fun MoviePilotRootShell(
                                                                     is AppRoute.MediaDetail -> MediaDetailScreen(
                                                                         item = route.item,
                                                                         repository = repository,
+                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
+                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
                                                                         onPlayMedia = ::startPlayback,
@@ -1771,6 +1802,8 @@ fun MoviePilotRootShell(
                                                                         fallbackTitle = route.fallbackTitle,
                                                                         fallbackPoster = route.fallbackPoster,
                                                                         repository = repository,
+                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
+                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onPlayMedia = ::startPlayback,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },

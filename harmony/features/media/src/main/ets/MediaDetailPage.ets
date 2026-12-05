@@ -53,6 +53,7 @@ export struct HarmonyMediaDetailPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @Prop @Watch('onItemChanged') item: MpMediaItem = {
     id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电影',
     overview: '', vote: 0, posterUrl: '', backdropUrl: '', logoUrl: '', source: 'themoviedb',
@@ -1040,24 +1041,27 @@ export struct HarmonyMediaDetailPage {
             Row({ space: 10 }) {
               this.primarySubscribeButtonBuilder()
 
-              Button() {
-                Row({ space: 6 }) {
-                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                    .fontSize(16)
-                    .fontColor([mpPrimaryText(this.isDark)])
-                  Text('搜索资源')
-                    .fontSize(14.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
+              if (this.resourceSearchEnable) {
+                Button() {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                      .fontSize(16)
+                      .fontColor([mpPrimaryText(this.isDark)])
+                    Text('搜索资源')
+                      .fontSize(14.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                  }
                 }
+                .layoutWeight(1)
+                .height(46)
+                .borderRadius(23)
+                .backgroundColor(Color.Transparent)
+                .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 23, this.accentHex, true, this.dynamicLight))
+                .onClick(() => this.onSearchResource(this.activeMedia().title))
               }
-              .layoutWeight(1)
-              .height(46)
-              .borderRadius(23)
-              .backgroundColor(Color.Transparent)
-              .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 23, this.accentHex, true, this.dynamicLight))
-              .onClick(() => this.onSearchResource(this.activeMedia().title))
             }
+            .width('100%')
           }
           .padding({ left: 16, right: 16 })
 
@@ -1407,6 +1411,7 @@ export struct HarmonyMediaSeasonDetailPage {
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
 
   @Prop seriesItem: MpMediaItem = {
     id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电视剧',
@@ -1820,25 +1825,27 @@ export struct HarmonyMediaSeasonDetailPage {
               .backgroundColor(this.isSubscribed ? '#34C759' : this.accentHex)
               .onClick(() => { this.toggleSeasonSubscribe(); })
 
-              Button() {
-                Row({ space: 6 }) {
-                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                    .fontSize(15)
-                    .fontColor([mpPrimaryText(this.isDark)])
-                  Text('搜索本季')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
+              if (this.resourceSearchEnable) {
+                Button() {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                      .fontSize(15)
+                      .fontColor([mpPrimaryText(this.isDark)])
+                    Text('搜索本季')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(mpPrimaryText(this.isDark))
+                  }
                 }
+                .layoutWeight(1)
+                .height(44)
+                .borderRadius(22)
+                .backgroundColor(Color.Transparent)
+                .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
+                .onClick(() => {
+                  this.onSearchResource(`${this.seriesItem.title} S${String(this.seasonInfo.seasonNumber).padStart(2, '0')}`);
+                })
               }
-              .layoutWeight(1)
-              .height(44)
-              .borderRadius(22)
-              .backgroundColor(Color.Transparent)
-              .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 22, this.accentHex, true, this.dynamicLight))
-              .onClick(() => {
-                this.onSearchResource(`${this.seriesItem.title} S${String(this.seasonInfo.seasonNumber).padStart(2, '0')}`);
-              })
             }
             .width('100%')
           }
@@ -2028,42 +2035,44 @@ export struct HarmonyMediaSeasonDetailPage {
                         }
                         .width('100%')
 
-                        Row({ space: 8 }) {
-                          if (this.isEpisodePlayable(ep.episodeNumber)) {
-                            Row({ space: 5 }) {
-                              SymbolGlyph($r('sys.symbol.play_fill'))
-                                .fontSize(12)
-                                .fontColor([Color.White])
-                              Text(this.playingEpisodeNum === ep.episodeNumber ? '准备播放…' : '播放本集')
-                                .fontSize(12)
-                                .fontWeight(FontWeight.Bold)
-                                .fontColor(Color.White)
+                        if (this.isEpisodePlayable(ep.episodeNumber) || this.resourceSearchEnable) {
+                          Row({ space: 8 }) {
+                            if (this.isEpisodePlayable(ep.episodeNumber)) {
+                              Row({ space: 5 }) {
+                                SymbolGlyph($r('sys.symbol.play_fill'))
+                                  .fontSize(12)
+                                  .fontColor([Color.White])
+                                Text(this.playingEpisodeNum === ep.episodeNumber ? '准备播放…' : '播放本集')
+                                  .fontSize(12)
+                                  .fontWeight(FontWeight.Bold)
+                                  .fontColor(Color.White)
+                              }
+                              .padding({ left: 12, right: 13, top: 6, bottom: 6 })
+                              .borderRadius(15)
+                              .backgroundColor(this.accentHex)
+                              .onClick(() => { this.playEpisode(ep); })
+                            } else if (this.resourceSearchEnable) {
+                              Row({ space: 5 }) {
+                                SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                                  .fontSize(12)
+                                  .fontColor([mpPrimaryText(this.isDark)])
+                                Text('搜本集')
+                                  .fontSize(12)
+                                  .fontWeight(FontWeight.Medium)
+                                  .fontColor(mpPrimaryText(this.isDark))
+                              }
+                              .padding({ left: 11, right: 12, top: 6, bottom: 6 })
+                              .borderRadius(15)
+                              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                              .onClick(() => {
+                                const code = `S${String(this.seasonInfo.seasonNumber).padStart(2, '0')}E${String(ep.episodeNumber).padStart(2, '0')}`;
+                                this.onSearchResource(`${this.seriesItem.title} ${code}`);
+                              })
                             }
-                            .padding({ left: 12, right: 13, top: 6, bottom: 6 })
-                            .borderRadius(15)
-                            .backgroundColor(this.accentHex)
-                            .onClick(() => { this.playEpisode(ep); })
-                          } else {
-                            Row({ space: 5 }) {
-                              SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                                .fontSize(12)
-                                .fontColor([mpPrimaryText(this.isDark)])
-                              Text('搜本集')
-                                .fontSize(12)
-                                .fontWeight(FontWeight.Medium)
-                                .fontColor(mpPrimaryText(this.isDark))
-                            }
-                            .padding({ left: 11, right: 12, top: 6, bottom: 6 })
-                            .borderRadius(15)
-                            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                            .onClick(() => {
-                              const code = `S${String(this.seasonInfo.seasonNumber).padStart(2, '0')}E${String(ep.episodeNumber).padStart(2, '0')}`;
-                              this.onSearchResource(`${this.seriesItem.title} ${code}`);
-                            })
+                            Blank().layoutWeight(1)
                           }
-                          Blank().layoutWeight(1)
+                          .width('100%')
                         }
-                        .width('100%')
                       }
                       .width('100%')
                     }

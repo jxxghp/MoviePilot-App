@@ -102,6 +102,10 @@ class MoviePilotRepository(context: Context) {
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _resourceSearchEnabled = MutableStateFlow(true)
+    /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
+    val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
+
     private val siteIconCache = ConcurrentHashMap<Int, String>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
@@ -148,6 +152,7 @@ class MoviePilotRepository(context: Context) {
         mediaLogoCache.clear()
         multiRatingsCache.clear()
         resourceRawCache.clear()
+        _resourceSearchEnabled.value = true
     }
 
     /**
@@ -256,11 +261,12 @@ class MoviePilotRepository(context: Context) {
         setSession(SessionState.NeedsLogin(activeUrl))
     }
 
-    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片配置并预热短效资源 Cookie。 */
+    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
     suspend fun hydrateAuthenticatedSession() {
         val auth = _session.value as? SessionState.Authenticated ?: return
         refreshGlobalImageSettings(auth.serverUrl)
         primeResourceCookie()
+        fetchGlobalAgentPolicy()
         val meResp = authedRequest(listOf("user", "current")).getOrNull() ?: return
         if (meResp.status in 200..299) {
             val dataObj = extractObject(meResp.body) ?: return
@@ -341,6 +347,7 @@ class MoviePilotRepository(context: Context) {
 
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
+        _resourceSearchEnabled.value = true
         setSession(SessionState.Unconnected)
     }
 
@@ -761,6 +768,7 @@ class MoviePilotRepository(context: Context) {
             )
             _savedServers.value = secretStore.loadServers()
             resourceCookiePrimed = false
+            _resourceSearchEnabled.value = true
             globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
             setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
         }
@@ -3253,10 +3261,15 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
 
-    suspend fun fetchDashboardStats(): DashboardStatsDto {
+    /** 拉取仪表盘核心统计数据；`includeDownloader = false`（或关闭 `APP_RESOURCE_SEARCH_ENABLE`）时跳过下载器实时速率请求。 */
+    suspend fun fetchDashboardStats(includeDownloader: Boolean = _resourceSearchEnabled.value): DashboardStatsDto {
         val statObj = extractObject(authedRequest(listOf("dashboard", "statistic")).getOrNull()?.body)
         val storageObj = extractObject(authedRequest(listOf("dashboard", "storage")).getOrNull()?.body)
-        val dlObj = extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
+        val dlObj = if (includeDownloader) {
+            extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
+        } else {
+            null
+        }
         val transferArr = extractArray(authedRequest(listOf("dashboard", "transfer")).getOrNull()?.body)
         val cpuResp = authedRequest(listOf("dashboard", "cpu")).getOrNull()?.body
         val memObj = extractObject(authedRequest(listOf("dashboard", "memory")).getOrNull()?.body)
@@ -4776,11 +4789,75 @@ class MoviePilotRepository(context: Context) {
         return ok to (obj?.str("message") ?: if (ok) "已复用工作流「${share.shareTitle.ifBlank { share.name }}」" else "复用失败（HTTP ${resp.status}）")
     }
 
+    /** 查询运行时安全命令、动作及服务；pluginId 是运行实例 ID。 */
+    suspend fun fetchPluginRuntimeCapabilities(pluginId: String): Result<PluginRuntimeCapabilitiesDto> =
+        PluginMenuApi(this).capabilities(pluginId)
+
+    /** 只读键名、类型与大小摘要，绝不请求或返回持久化原值。 */
+    suspend fun fetchPluginDataSummary(pluginId: String): Result<PluginDataSummaryDto> =
+        PluginMenuApi(this).summary(pluginId)
+
+    /** 查询源插件全部在册实例，日志等级接口为权威清单，已装列表只补展示字段。 */
+    suspend fun fetchPluginInstanceOverview(pluginId: String): Result<PluginInstanceOverviewDto> =
+        PluginMenuApi(this).overview(pluginId)
+
+    /** 设置或清除默认调用目标；pluginId 必须是源插件而非分身 ID。 */
+    suspend fun setPluginDefaultInstance(pluginId: String, instanceId: String, isDefault: Boolean = true): Result<Unit> =
+        PluginMenuApi(this).defaultInstance(pluginId, instanceId, isDefault)
+
+    /** 启停运行实例并保留配置，与卸载或删除数据不同。 */
+    suspend fun setPluginInstanceEnabled(instanceId: String, enabled: Boolean): Result<Unit> =
+        PluginMenuApi(this).enabled(instanceId, enabled)
+
+    /** 设置日志等级覆盖，level=null 清除覆盖；失效时间必须含时区，null 表示不过期。 */
+    suspend fun setPluginInstanceLogLevel(
+        pluginId: String, instanceId: String, level: String?, expiresAt: String? = null,
+    ): Result<Unit> = PluginMenuApi(this).logLevel(pluginId, instanceId, level, expiresAt)
+
+    /** 查询源插件的全部可恢复停用分身；不发送分页参数。 */
+    suspend fun fetchPluginRestorableInstances(pluginId: String): Result<List<PluginRestorableInstanceDto>> =
+        PluginMenuApi(this).restorable(pluginId)
+
+    /** 从源插件创建或恢复分身；部分成功会返回实例 ID，调用方不得提示再次创建。 */
+    suspend fun clonePlugin(pluginId: String, request: PluginCloneRequestDto): Result<PluginCloneOutcomeDto> =
+        PluginMenuApi(this).clone(pluginId, request)
+
+    /** 读取实例历史详情；文档按可信源插件 ID 探测，市场未安装插件跳过 history。 */
+    suspend fun fetchPluginAbout(
+        pluginId: String, repoUrl: String = "", installed: Boolean = true, sourcePluginId: String = pluginId,
+    ): Result<PluginAboutDto> = PluginMenuApi(this).about(pluginId, repoUrl, installed, sourcePluginId)
+
+    /** 只读插件发布记录，不改变既有安装版本或来源语义。 */
+    suspend fun fetchPluginReleases(
+        pluginId: String, repoUrl: String = "", force: Boolean = false,
+    ): Result<PluginReleasesDto> = PluginMenuApi(this).releases(pluginId, repoUrl, force)
+
+    /** 仅原会话可使插件缓存失效，避免在途旧实例操作清除新会话的快照。 */
+    internal fun invalidatePluginMenuCaches(expectedSession: SessionState.Authenticated): Boolean = synchronized(sessionLock) {
+        if (_session.value !== expectedSession) return@synchronized false
+        cachedInstalledPlugins = null
+        cachedMarketPlugins = null
+        true
+    }
+
     suspend fun fetchPlugins(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto> =
         fetchPluginsOrNull(installedOnly = installedOnly, forceRefresh = forceRefresh).orEmpty()
 
     /** 查询已安装或市场插件列表；网络失败或非 2xx 时返回 `null`，避免把失败误当作空列表覆盖更新标记。 */
     suspend fun fetchPluginsOrNull(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto>? {
+        val auth = _session.value as? SessionState.Authenticated ?: return null
+        suspend fun pluginRequest(
+            segments: List<String>, query: List<Pair<String, String>> = emptyList(), trailingSlash: Boolean = false,
+        ): NativeHttpResponse? = try {
+            currentCoroutineContext().ensureActive()
+            val response = authedRequest(segments, query = query, trailingSlash = trailingSlash, expectedSession = auth).getOrThrow()
+            currentCoroutineContext().ensureActive()
+            response.takeIf { _session.value === auth }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
         if (!forceRefresh) {
             val cached = if (installedOnly) cachedInstalledPlugins else cachedMarketPlugins
             if (!cached.isNullOrEmpty()) return cached
@@ -4788,40 +4865,39 @@ class MoviePilotRepository(context: Context) {
         val state = if (installedOnly) "installed" else "market"
         val (resp, remotesResp, statsAndRatings) = coroutineScope {
             val listDeferred = async {
-                authedRequest(
+                pluginRequest(
                     segments = listOf("plugin"),
                     query = listOf("state" to state),
                     trailingSlash = true,
-                ).getOrNull()
+                )
             }
             val remotesDeferred = async {
                 if (installedOnly) {
-                    runCatching {
-                        authedRequest(
-                            segments = listOf("plugin", "remotes"),
-                            query = listOf("token" to "moviepilot"),
-                        ).getOrNull()
-                    }.getOrNull()
+                    pluginRequest(
+                        segments = listOf("plugin", "remotes"),
+                        query = listOf("token" to "moviepilot"),
+                    )
                 } else {
                     null
                 }
             }
             // 已安装与市场页统一拉取安装量统计与评分快照，对齐 Web `PluginCardListView.vue`。
             val statsDeferred = async {
-                runCatching {
-                    authedRequest(segments = listOf("plugin", "statistic")).getOrNull()
-                }.getOrNull()
+                pluginRequest(segments = listOf("plugin", "statistic"))
             }
             val ratingsDeferred = async {
-                runCatching {
-                    authedRequest(segments = listOf("plugin", "rating")).getOrNull()
-                }.getOrNull()
+                pluginRequest(segments = listOf("plugin", "rating"))
             }
             Triple(listDeferred.await(), remotesDeferred.await(), statsDeferred.await() to ratingsDeferred.await())
         }
-        if (resp == null || resp.status !in 200..299) {
+        currentCoroutineContext().ensureActive()
+        if (_session.value !== auth || resp == null || resp.status !in 200..299) {
             return null
         }
+        // 列表契约为裸数组；业务失败 envelope 或错误 JSON 不可被当成空成功列表。
+        val pluginRows = try {
+            PluginMenuProtocol.checked(resp.status, resp.body, envelope = false) as? JsonArray
+        } catch (_: PluginApiException) { null } ?: return null
         val statsResp = statsAndRatings.first
         val ratingsResp = statsAndRatings.second
         val remoteVueIds = if (remotesResp != null) {
@@ -4854,7 +4930,7 @@ class MoviePilotRepository(context: Context) {
         } else {
             emptyMap()
         }
-        return extractArray(resp.body).mapNotNull { el ->
+        val parsed = pluginRows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val id = obj.str("id") ?: return@mapNotNull null
             val rawSourceId = obj.str("source_plugin_id")
@@ -4903,35 +4979,56 @@ class MoviePilotRepository(context: Context) {
                 addTime = obj.int("add_time") ?: 0,
                 averageRating = rawAvg ?: mergedRatingEntry?.first ?: 0.0,
                 ratingCount = maxOf(rawRatingCount, mergedRatingEntry?.second ?: 0),
+                authorUrl = PluginMenuProtocol.safeUrl(obj.str("author_url")),
+                readmeUrl = PluginMenuProtocol.safeUrl(obj.str("plugin_readme")),
+                runtimeState = obj.str("runtime_status"),
+                runtimeMessage = obj.str("runtime_message"),
+                isInstance = obj.bool("is_instance") ?: false,
+                instanceMode = obj.str("instance_mode"),
+                isDefaultTarget = obj.bool("is_default_target") ?: false,
+                isEnabled = obj.bool("is_enabled") ?: true,
+                logLevelEffective = obj.str("log_level_effective"),
+                releaseSupported = obj.bool("release") ?: false,
             )
-        }.distinctBy { it.id }.also { parsed ->
-            if (installedOnly) {
-                cachedInstalledPlugins = parsed
-            } else {
-                cachedMarketPlugins = parsed
-            }
+        }.distinctBy { it.id }
+        return synchronized(sessionLock) {
+            if (_session.value !== auth) return@synchronized null
+            if (installedOnly) cachedInstalledPlugins = parsed else cachedMarketPlugins = parsed
+            parsed
         }
     }
 
     /** 从市场安装或更新插件（`GET /api/v1/plugin/install/{plugin_id}?repo_url=...&force=...`）。 */
     suspend fun installPlugin(pluginId: String, repoUrl: String = "", force: Boolean = false): Pair<Boolean, String> {
+        val auth = _session.value as? SessionState.Authenticated ?: return false to "未登录"
         val q = buildList {
             if (repoUrl.isNotBlank()) add("repo_url" to repoUrl)
             add("force" to force.toString())
         }
-        val resp = authedRequest(listOf("plugin", "install", pluginId), method = "GET", query = q).getOrNull()
-            ?: return false to "安装请求失败，请检查网络连接"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        if (ok) {
-            cachedInstalledPlugins = cachedInstalledPlugins?.let {
-                PluginUpdateReconciler.markPluginUpdated(it, pluginId)
-            }
-            cachedMarketPlugins = cachedMarketPlugins?.let {
-                PluginUpdateReconciler.markPluginUpdated(it, pluginId)
-            }
+        val resp = try {
+            currentCoroutineContext().ensureActive()
+            authedRequest(listOf("plugin", "install", pluginId), method = "GET", query = q, expectedSession = auth).getOrThrow()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            return false to (error.message ?: "安装请求失败，请检查网络连接")
         }
-        return ok to (obj?.str("message") ?: if (ok) (if (force) "插件更新成功" else "插件安装成功") else "安装失败（HTTP ${resp.status}）")
+        currentCoroutineContext().ensureActive()
+        if (_session.value !== auth) return false to "请求所属会话已切换"
+        try {
+            PluginMenuProtocol.checked(resp.status, resp.body, envelope = true)
+        } catch (error: PluginApiException) {
+            return false to (error.message ?: "插件安装失败")
+        }
+        return synchronized(sessionLock) {
+            if (_session.value !== auth) return@synchronized false to "请求所属会话已切换"
+            // 保持现有无版本参数更新与标记收敛行为，不扩展来源或版本安装语义。
+            cachedInstalledPlugins = cachedInstalledPlugins?.let { PluginUpdateReconciler.markPluginUpdated(it, pluginId) }
+            cachedMarketPlugins = cachedMarketPlugins?.let { PluginUpdateReconciler.markPluginUpdated(it, pluginId) }
+            val obj = PluginMenuProtocol.root(resp.body).asObj()
+            true to (obj?.let { PluginMenuProtocol.text(it, "message") } ?: if (force) "插件更新成功" else "插件安装成功")
+        }
     }
 
     /** 卸载指定插件（`DELETE /api/v1/plugin/{plugin_id}`）。 */
@@ -4960,16 +5057,11 @@ class MoviePilotRepository(context: Context) {
     }
 
     /** 重新加载指定插件运行时（`POST /api/v1/plugin/reload/{plugin_id}`）。 */
-    suspend fun reloadPlugin(pluginId: String): Pair<Boolean, String> {
-        val resp = authedRequest(listOf("plugin", "reload", pluginId), method = "POST", body = "{}").getOrNull()
-            ?: return false to "重新加载请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        if (ok) {
-            cachedInstalledPlugins = null
-        }
-        return ok to (obj?.str("message")?.takeIf { it.isNotBlank() } ?: if (ok) "插件已重新加载" else "重新加载失败（HTTP ${resp.status}）")
-    }
+    suspend fun reloadPlugin(pluginId: String): Pair<Boolean, String> =
+        PluginMenuApi(this).reload(pluginId).fold(
+            onSuccess = { true to it },
+            onFailure = { false to (it.message ?: "重新加载请求失败") },
+        )
 
     /** 读取插件日志快照；用 `length=-1` 避免等待 SSE 结束，本地截取倒序文本中的最新行。 */
     suspend fun fetchPluginLogs(pluginId: String, length: Int = 200): List<String> {
@@ -6662,16 +6754,63 @@ class MoviePilotRepository(context: Context) {
         return resp.status in 200..299
     }
 
-        /** 读取后端全局用户设置中的 Agent 开关与默认形象策略。 */
+    /**
+     * 严格解析 `/api/v1/system/global/user` 中的 `APP_RESOURCE_SEARCH_ENABLE` 字段：
+     * - 缺失键、`JsonNull`、空白字符串或无法识别的值一律向后兼容默认返回 `true`；
+     * - 仅显式布尔 `false`、整数 `0` 或不区分大小写的 `"false"` / `"0"` / `"no"` / `"off"` 返回 `false`；
+     * - 显式布尔 `true`、整数 `1` 或不区分大小写的 `"true"` / `"1"` / `"yes"` / `"on"` 返回 `true`。
+     */
+    internal fun parseResourceSearchEnable(obj: JsonObject?): Boolean {
+        val raw = obj?.get("APP_RESOURCE_SEARCH_ENABLE") ?: return true
+        if (raw is JsonNull) return true
+        val prim = raw.asPrim() ?: return true
+        if (!prim.isString) {
+            prim.booleanOrNull?.let { return it }
+            return when (prim.longOrNull) {
+                0L -> false
+                1L -> true
+                else -> true
+            }
+        }
+        return when (prim.content.trim().lowercase()) {
+            "" -> true
+            "false", "0", "no", "off" -> false
+            "true", "1", "yes", "on" -> true
+            else -> true
+        }
+    }
+
+    /** 读取后端全局用户设置中的 Agent 策略与 `APP_RESOURCE_SEARCH_ENABLE` 开关，并仅在同会话活跃时同步状态流。 */
     suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
+        val (startingAuth, startingGen) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
+        }
         val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return AgentGlobalPolicyDto()
-        return AgentGlobalPolicyDto(
-            enabled = obj.bool("AI_AGENT_ENABLE") == true,
-            hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
-            defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
-        )
+        val obj = extractObject(resp.body)
+        val policy = if (obj == null) {
+            AgentGlobalPolicyDto()
+        } else {
+            AgentGlobalPolicyDto(
+                enabled = obj.bool("AI_AGENT_ENABLE") == true,
+                hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
+                defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
+                resourceSearchEnabled = parseResourceSearchEnable(obj),
+            )
+        }
+        synchronized(sessionLock) {
+            val currentAuth = _session.value as? SessionState.Authenticated
+            if (
+                startingAuth != null &&
+                currentAuth != null &&
+                sessionGeneration == startingGen &&
+                currentAuth.serverUrl == startingAuth.serverUrl &&
+                currentAuth.token == startingAuth.token
+            ) {
+                _resourceSearchEnabled.value = policy.resourceSearchEnabled
+            }
+        }
+        return policy
     }
 
         /** 读取管理员配置的默认助手形象标识。 */

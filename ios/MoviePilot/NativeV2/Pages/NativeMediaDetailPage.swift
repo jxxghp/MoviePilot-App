@@ -506,6 +506,7 @@ struct NativeMediaDetailPage: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
   /// 按当前认证会话直接加载单部影视详情、入库/订阅状态、演职员与推荐；头图采用与发现页一致的沉浸式固定背景、下拉延展、轻视差、渐进柔焦与六段无痕溶解。
@@ -728,9 +729,9 @@ struct NativeMediaDetailPage: View {
     session.user.allows(.init(category: .subscribe))
   }
 
-  /// 当前账号具备 PT 资源搜索权限时展示直达资源搜索入口。
+  /// 当前账号具备 PT 资源搜索权限且后端未关闭资源搜索开关时展示直达资源搜索入口。
   private var canSearchResources: Bool {
-    session.user.allows(.init(category: .search))
+    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
   }
 
   private func smoothstep(_ t: CGFloat) -> CGFloat {
@@ -2448,6 +2449,7 @@ struct NativeMediaSeasonDetailPage: View {
   let serverName: String?
   let onSubscriptionChanged: ((_ subscribed: Bool, _ subscribeID: Int?) -> Void)?
 
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -2508,7 +2510,7 @@ struct NativeMediaSeasonDetailPage: View {
   }
 
   private var canSearchResources: Bool {
-    session.user.allows(.init(category: .search))
+    session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled
   }
 
   private var seasonNumber: Int {

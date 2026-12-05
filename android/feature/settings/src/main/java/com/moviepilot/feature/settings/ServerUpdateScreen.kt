@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,7 @@ fun ServerUpdateScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
     var status by remember { mutableStateOf<SystemUpdateStatusDto?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -139,9 +141,15 @@ fun ServerUpdateScreen(
     }
 
     val applicationUpdate = status?.applicationUpdate
-    val resourcesUpdate = status?.resourcesUpdate
-    val bothAvailable = applicationUpdate?.state == "available" && resourcesUpdate?.state == "available"
-    val bothReady = applicationUpdate?.state == "ready" && resourcesUpdate?.state == "ready"
+    val resourcesUpdate = if (resourceSearchEnabled) status?.resourcesUpdate else null
+    val bothAvailable = resourceSearchEnabled && applicationUpdate?.state == "available" && resourcesUpdate?.state == "available"
+    val bothReady = resourceSearchEnabled && applicationUpdate?.state == "ready" && resourcesUpdate?.state == "ready"
+
+    LaunchedEffect(resourceSearchEnabled) {
+        if (!resourceSearchEnabled && (pendingTarget == "resources" || pendingTarget == "all")) {
+            pendingTarget = null
+        }
+    }
 
     ExpressiveTintedScaffold(
         title = "服务器更新",
@@ -179,17 +187,19 @@ fun ServerUpdateScreen(
                     onCheck = { runAction("检查更新") { repository.checkSystemUpdate() } },
                 )
             }
-            item {
-                UpdatePackageCard(
-                    title = "站点资源",
-                    subtitle = "认证资源与索引资源",
-                    item = resourcesUpdate,
-                    fallbackState = status?.resourcesUpdate?.state ?: "idle",
-                    busyAction = busyAction,
-                    onDownload = { triggerDownload("resources", "下载站点资源") },
-                    onInstall = { pendingTarget = "resources" },
-                    onCheck = { runAction("检查更新") { repository.checkSystemUpdate() } },
-                )
+            if (resourceSearchEnabled) {
+                item {
+                    UpdatePackageCard(
+                        title = "站点资源",
+                        subtitle = "认证资源与索引资源",
+                        item = resourcesUpdate,
+                        fallbackState = status?.resourcesUpdate?.state ?: "idle",
+                        busyAction = busyAction,
+                        onDownload = { triggerDownload("resources", "下载站点资源") },
+                        onInstall = { pendingTarget = "resources" },
+                        onCheck = { runAction("检查更新") { repository.checkSystemUpdate() } },
+                    )
+                }
             }
             if (status?.supportsBatchUpdate == true && (bothAvailable || bothReady)) {
                 item {
@@ -279,8 +289,10 @@ fun ServerUpdateScreen(
             title = { Text("确认安装更新？") },
             text = {
                 Text(
-                    if (target == "all") {
+                    if (target == "all" && resourceSearchEnabled) {
                         "将重启服务并一次性安装主程序与站点资源更新，重启期间会短暂断连。"
+                    } else if (!resourceSearchEnabled) {
+                        "将重启服务并安装主程序更新，重启期间会短暂断连。"
                     } else {
                         "将重启服务并安装所选更新，重启期间会短暂断连。"
                     }

@@ -315,6 +315,18 @@ export class HarmonyAppearanceStore {
     return JSON.stringify(snap);
   }
 
+  /** 将最新「发现」页模块编排同步写入 AppStorage，并返回可供落盘的完整快照 JSON。 */
+  static saveDiscoverModules(modules: CustomModulePref[]): string {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(modules));
+    return HarmonyAppearanceStore.exportSnapshot();
+  }
+
+  /** 将最新「我的」仪表盘模块编排同步写入 AppStorage，并返回可供落盘的完整快照 JSON。 */
+  static saveDashboardModules(modules: CustomModulePref[]): string {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(modules));
+    return HarmonyAppearanceStore.exportSnapshot();
+  }
+
   /** 从持久化 JSON 恢复外观与模块配置；`system` 模式下以当前系统真实深浅状态为准而非陈旧快照。 */
   static importSnapshot(rawJson: string): void {
     if (!rawJson || rawJson.trim().length === 0) {
