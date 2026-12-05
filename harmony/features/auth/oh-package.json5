@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/auth",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "MoviePilot HarmonyOS NEXT auth HAR",
   "main": "Index.ets",
   "dependencies": {

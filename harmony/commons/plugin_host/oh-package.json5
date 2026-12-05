@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/plugin_host",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "MoviePilot HarmonyOS NEXT plugin_host HAR",
   "main": "Index.ets",
   "dependencies": {
