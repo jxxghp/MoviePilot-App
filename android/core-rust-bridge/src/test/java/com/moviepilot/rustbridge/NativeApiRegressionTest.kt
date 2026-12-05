@@ -23,6 +23,108 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 标准 JSON 补丁通过真实 Rust 合并，保留多行规则、未知键与有符号/无符号 64 位整数。 */
+    @Test fun pluginFormRustPatchPreservesMultilineAndLargeIntegers() {
+        val original = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"enabled":false,"spec_text":"rules:\n  - DOMAIN,example.invalid,DIRECT\n","future":{"id":9007199254740993},"min":-9223372036854775808,"max":18446744073709551615}""",
+        ).jsonObject
+        val merged = kotlinx.serialization.json.Json.parseToJsonElement(
+            RustCoreBridge.applyPluginPatch(original.toString(), """{"enabled":true}"""),
+        ).jsonObject
+        assertEquals(original - "enabled", merged - "enabled")
+        assertEquals("true", merged["enabled"]!!.jsonPrimitive.content)
+    }
+
+    /** 仅一次 PUT 完整模型到原端点，HTTP 与业务双成功才返回 true，失败不探测/重试。 */
+    @Test fun pluginFormSaveUsesFullModelAndExplicitReceipt() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            val bodies = CopyOnWriteArrayList<String>()
+            var status = 200
+            var receipt = """{"success":true,"data":null}"""
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                bodies += exchange.requestBody.bufferedReader().readText()
+                exchange.reply(status, receipt)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val model = """{"enabled":true,"spec_text":"rules:\n  - DOMAIN,example.invalid,DIRECT\n","future":{"id":9007199254740993}}"""
+            val cases = listOf(
+                Triple(200, """{"success":true,"data":null}""", true),
+                Triple(200, """{"success":false}""", false),
+                Triple(200, "{}", false), Triple(200, "[]", false),
+                Triple(200, """{"success":"true"}""", false),
+                Triple(200, """{"success":null}""", false),
+                Triple(200, "{broken}", false), Triple(204, "", false),
+                Triple(422, """{"success":true}""", false),
+                Triple(500, """{"success":true}""", false),
+            )
+            for ((code, body, expected) in cases) {
+                status = code; receipt = body
+                val before = requests.size
+                assertEquals(expected, repo.savePluginFormModel("SyntheticPlugin", model, session))
+                assertEquals(before + 1, requests.size)
+                assertEquals("PUT /a/api/v1/plugin/SyntheticPlugin", requests.last())
+                assertEquals(model, bodies.last())
+            }
+        }
+    }
+
+    /** 加载时的表单会话不能在切服、换账号或同实例重新登录后重新绑定。 */
+    @Test fun pluginFormStaleSessionCannotWriteAfterSessionChange() = runBlocking {
+        for ((instance, account) in listOf("a" to 7, "a" to 8, "b" to 7)) {
+            ApiFixture().use { api ->
+                val requests = CopyOnWriteArrayList<String>()
+                api.route = { exchange -> requests += exchange.requestURI.path; exchange.reply(200, """{"success":true}""") }
+                val repo = repository(); api.login(repo, "a")
+                val formSession = repo.capturePluginFormSession()!!
+                repo.logout(); api.login(repo, instance, account)
+                assertFalse(repo.savePluginFormModel("SyntheticPlugin", "{}", formSession))
+                assertNull(repo.fetchPluginFormJson("SyntheticPlugin", formSession))
+                assertTrue(requests.isEmpty())
+            }
+        }
+    }
+
+    /** 旧实例已收到的写入不可撤回，但切服后的迟到成功不能把新页面草稿标成已保存。 */
+    @Test fun pluginFormLateSuccessIsNotAcceptedAfterSwitch() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"success":true}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.savePluginFormModel("SyntheticPlugin", "{}", session) }
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                repo.logout(); api.login(repo, "b")
+            } finally { release.countDown() }
+            assertFalse(pending.await())
+            assertEquals(listOf("/a/api/v1/plugin/SyntheticPlugin"), requests.toList())
+        }
+    }
+
+    /** 同一会话的用户资料水合不应废弃已加载表单，保存仍使用原实例且可以被确认。 */
+    @Test fun pluginFormSessionSurvivesIdentityHydration() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(200, """{"success":true}""") }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            api.currentUser = { it.reply(200, """{"id":7,"name":"member-7","email":"synthetic@example.invalid","is_superuser":true,"permissions":{}}""") }
+            repo.hydrateAuthenticatedSession()
+            assertTrue(repo.isPluginFormSessionCurrent(session))
+            assertTrue(repo.savePluginFormModel("SyntheticPlugin", "{}", session))
+        }
+    }
+
     /** 构造只绑定当前回环实例的公开选项；系统私钥和真实账号均不参与。 */
     private fun nativePasskeyOptions(instance: String): String {
         val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
