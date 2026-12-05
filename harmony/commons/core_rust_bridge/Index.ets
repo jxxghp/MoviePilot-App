@@ -185,6 +185,8 @@ export {
   formatSpeed
 } from './src/main/ets/api/MoviePilotRepository';
 
+export { SubscribeAirSchedule, SubscribeAirSnapshot, SubscribeAirProjection } from './src/main/ets/api/SubscribeAirSchedule';
+
 export {
   HarmonyUsageReporter
 } from './src/main/ets/api/HarmonyUsageReporter';

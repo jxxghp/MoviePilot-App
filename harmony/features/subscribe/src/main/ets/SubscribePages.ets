@@ -1,4 +1,5 @@
 import { pasteboard } from '@kit.BasicServicesKit';
+import { SubscribeAirTimeLine } from './SubscribeAirTimeLine';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -123,6 +124,8 @@ export struct HarmonySubscriptionsPage {
   @State private shares: MpSubscribeShareItem[] = [];
   @State private forkingShareId: number = -1;
   @State private feedbackMsg: string = '';
+  @State private refreshing: boolean = false;
+  @State private airRefreshToken: number = 0;
 
   // 订阅历史状态（对齐 Web SubscribeHistoryDialog）
   @State private historyTypeIndex: number = 0; // 0: 电影, 1: 电视剧, 2: 音乐
@@ -326,6 +329,7 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
+  /** 复用既有订阅加载路径，编辑和状态变更保留排期缓存。 */
   private async loadSubscriptions(): Promise<void> {
     this.loading = true;
     try {
@@ -334,6 +338,13 @@ export struct HarmonySubscriptionsPage {
       this.items = [];
     }
     this.loading = false;
+  }
+
+  /** 手动下拉刷新同时使排期失效，可见卡片重新懒加载。 */
+  private async refreshSubscriptions(): Promise<void> {
+    MoviePilotRepository.shared().invalidateSubscribeAirSchedules();
+    this.airRefreshToken++;
+    try { await this.loadSubscriptions(); } finally { this.refreshing = false; }
   }
 
   private async loadCalendar(): Promise<void> {
@@ -803,6 +814,7 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
+  /** 卡片全部操作统一收纳长按菜单，保留既有确认及搜索策略。 */
   @Builder
   private subscribeCardMenuBuilder(sub: MpSubscribeItem) {
     Menu() {
@@ -812,8 +824,10 @@ export struct HarmonySubscriptionsPage {
       }
       MenuItem({ content: '查看关联文件' })
         .onClick(() => { this.openFilesSheet(sub); })
-      MenuItem({ content: '查看媒体详情' })
-        .onClick(() => { this.openSubMediaDetail(sub); })
+      if (sub.mediaSource && sub.mediaId && (sub.type === '电影' || sub.type === '电视剧')) {
+        MenuItem({ content: '查看媒体详情' })
+          .onClick(() => { this.openSubMediaDetail(sub); })
+      }
       MenuItem({ content: '编辑订阅规则' })
         .onClick(() => { this.openEditor(sub); })
       MenuItem({ content: sub.state === 'S' ? '恢复订阅' : '暂停订阅' })
@@ -821,7 +835,7 @@ export struct HarmonySubscriptionsPage {
           await MoviePilotRepository.shared().toggleSubscribeState(sub);
           await this.loadSubscriptions();
         })
-      MenuItem({ content: '删除订阅' })
+      MenuItem({ content: '取消订阅' })
         .contentFontColor('#E84855')
         .onClick(() => {
           this.confirmDeleteSub = sub;
@@ -2296,6 +2310,7 @@ export struct HarmonySubscriptionsPage {
             .layoutWeight(1)
             .justifyContent(FlexAlign.Center)
           } else {
+            Refresh({ refreshing: $$this.refreshing }) {
             Grid() {
               ForEach(this.filteredItems(), (sub: MpSubscribeItem) => {
                 GridItem() {
@@ -2371,74 +2386,7 @@ export struct HarmonySubscriptionsPage {
                             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                         }
 
-                        Row({ space: 6 }) {
-                          Row({ space: 4 }) {
-                            if (sub.state === 'S') {
-                              SymbolGlyph($r('sys.symbol.play_fill'))
-                                .fontSize(13)
-                                .fontColor([mpPrimaryText(this.isDark)])
-                            } else {
-                              SymbolGlyph($r('sys.symbol.pause_fill'))
-                                .fontSize(13)
-                                .fontColor([mpPrimaryText(this.isDark)])
-                            }
-                            Text(sub.state === 'S' ? '恢复' : '暂停')
-                              .fontSize(12)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(mpPrimaryText(this.isDark))
-                          }
-                          .padding({ left: 9, right: 10, top: 6, bottom: 6 })
-                          .borderRadius(14)
-                          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          .onClick(async () => {
-                            await MoviePilotRepository.shared().toggleSubscribeState(sub);
-                            await this.loadSubscriptions();
-                          })
-
-                          Row({ space: 4 }) {
-                            SymbolGlyph($r('sys.symbol.folder'))
-                              .fontSize(13)
-                              .fontColor([mpPrimaryText(this.isDark)])
-                            Text('文件')
-                              .fontSize(12)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(mpPrimaryText(this.isDark))
-                          }
-                          .padding({ left: 9, right: 10, top: 6, bottom: 6 })
-                          .borderRadius(14)
-                          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          .accessibilityText(`查看 ${sub.name} 文件详情`)
-                          .onClick(() => { this.openFilesSheet(sub); })
-
-                          Row({ space: 4 }) {
-                            SymbolGlyph($r('sys.symbol.square_and_pencil'))
-                              .fontSize(13)
-                              .fontColor([this.accentHex])
-                            Text('编辑')
-                              .fontSize(12)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(this.accentHex)
-                          }
-                          .padding({ left: 9, right: 10, top: 6, bottom: 6 })
-                          .borderRadius(14)
-                          .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '24' : '16'))
-                          .onClick(() => this.openEditor(sub))
-
-                          Blank()
-
-                          Button({ type: ButtonType.Circle }) {
-                            SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                              .fontSize(14)
-                              .fontColor([mpSecondaryText(this.isDark)])
-                          }
-                          .width(32)
-                          .height(32)
-                          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          .accessibilityText('更多订阅操作')
-                          .bindMenu(this.subscribeCardMenuBuilder(sub))
-                        }
-                        .width('100%')
-                        .margin({ top: 4 })
+                        SubscribeAirTimeLine({ sub: sub, refreshToken: this.airRefreshToken })
                       }
                       .layoutWeight(1)
                       .alignItems(HorizontalAlign.Start)
@@ -2449,7 +2397,6 @@ export struct HarmonySubscriptionsPage {
                   .width('100%')
                   .onClick(() => { this.openFilesSheet(sub); })
                   .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
-                  .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                 }
               }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.lackEpisode}`)
             }
@@ -2458,6 +2405,9 @@ export struct HarmonySubscriptionsPage {
             .rowsGap(12)
             .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 40 : 128 })
             .scrollBar(BarState.Off)
+            .height('100%')
+            }
+            .onRefreshing(() => { this.refreshSubscriptions(); })
             .layoutWeight(1)
           }
         } else if (this.mainTabIndex === 1) {

@@ -421,11 +421,14 @@ final class NativeV2EntryTests: XCTestCase {
       XCTAssertTrue(app.scrollViews["native-subscriptions-scroll"].waitForExistence(timeout: 15))
       try await Task.sleep(nanoseconds: 2_500_000_000)
       capture("native-v2-live-subscriptions")
-      let inlineEditRuleBtn = app.buttons.matching(
-        NSPredicate(format: "identifier BEGINSWITH 'native-subscribe-edit-'")
+      let subscriptionCard = app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier BEGINSWITH 'native-subscribe-card-'")
       ).firstMatch
-      if inlineEditRuleBtn.waitForExistence(timeout: 5) {
-        tap(inlineEditRuleBtn, app: app)
+      if subscriptionCard.waitForExistence(timeout: 5) {
+        subscriptionCard.press(forDuration: 1.0)
+        let editRule = app.buttons["编辑订阅规则"]
+        XCTAssertTrue(editRule.waitForExistence(timeout: 5))
+        editRule.tap()
         if app.scrollViews["native-subscribe-editor-scroll"].waitForExistence(timeout: 10) {
           try await Task.sleep(nanoseconds: 1_000_000_000)
           capture("native-v2-live-subscribe-editor")
@@ -1112,9 +1115,13 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["native-subscriptions-scroll"].waitForExistence(timeout: 10))
     let subTicks = app.descendants(matching: .any)["native-subscribe-ticks-702"].firstMatch
     XCTAssertTrue(subTicks.waitForExistence(timeout: 10))
-    let subToggle = app.buttons["native-subscribe-toggle-702"]
-    XCTAssertTrue(subToggle.waitForExistence(timeout: 10))
-    tap(subToggle, app: app)
+    let tvCard = app.descendants(matching: .any)["native-subscribe-card-702"].firstMatch
+    XCTAssertTrue(tvCard.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-subscribe-toggle-702"].exists)
+    tvCard.press(forDuration: 1.0)
+    let subToggle = app.buttons["暂停订阅"]
+    XCTAssertTrue(subToggle.waitForExistence(timeout: 8))
+    subToggle.tap()
     XCTAssertTrue(
       app.descendants(matching: .any)["native-subscriptions-feedback"].firstMatch
         .waitForExistence(timeout: 8))
@@ -1166,6 +1173,59 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["DELETE api/v1/download/abc123def456"], 1)
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/subscribe/calendar"] ?? 0, 2)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 验证卡片真实排期、下拉刷新及完整长按菜单，并通过菜单打开规则编辑页。
+  func testNativeSubscriptionAirTimeAndLongPressMenu() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    tap(tabButton("订阅", app: app), app: app)
+    let scroll = app.scrollViews["native-subscriptions-scroll"]
+    XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+    let movieTime = app.descendants(matching: .any)["native-subscribe-airtime-701"].firstMatch
+    let tvTime = app.descendants(matching: .any)["native-subscribe-airtime-702"].firstMatch
+    XCTAssertTrue(movieTime.waitForExistence(timeout: 10))
+    XCTAssertTrue(tvTime.waitForExistence(timeout: 10))
+    let loaded = NSPredicate { _, _ in
+      movieTime.label.contains("已上映") && tvTime.label.contains("第10集")
+    }
+    let loadedExpectation = expectation(for: loaded, evaluatedWith: nil)
+    await fulfillment(of: [loadedExpectation], timeout: 15)
+    XCTAssertTrue(tvTime.label.contains("3天后"))
+    for kind in ["toggle", "edit", "files"] {
+      XCTAssertFalse(app.buttons["native-subscribe-\(kind)-702"].exists)
+    }
+    capture("native-subscribe-airtime-passed-upcoming")
+    let beforeRefresh = try await stats()
+    // 明确从正文内部慢拉并停留，避免系统快捷 swipe 在短列表上只产生轻微回弹。
+    let pullStart = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.35))
+    let pullEnd = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.85))
+    pullStart.press(
+      forDuration: 0.05, thenDragTo: pullEnd, withVelocity: .slow, thenHoldForDuration: 0.5)
+    let previousTVCount = beforeRefresh["a"]?["GET api/v1/tmdb/111/1"] ?? 0
+    let previousMovieCount = beforeRefresh["a"]?["GET api/v1/media/101"] ?? 0
+    let deadline = Date().addingTimeInterval(12)
+    var counts = try await stats()
+    while ((counts["a"]?["GET api/v1/tmdb/111/1"] ?? 0) <= previousTVCount
+      || (counts["a"]?["GET api/v1/media/101"] ?? 0) <= previousMovieCount)
+      && Date() < deadline
+    {
+      try await Task.sleep(for: .milliseconds(300))
+      counts = try await stats()
+    }
+    XCTAssertGreaterThan(counts["a"]?["GET api/v1/tmdb/111/1"] ?? 0, previousTVCount)
+    XCTAssertGreaterThan(counts["a"]?["GET api/v1/media/101"] ?? 0, previousMovieCount)
+    let card = app.descendants(matching: .any)["native-subscribe-card-702"].firstMatch
+    card.press(forDuration: 1.0)
+    for title in ["立即搜索", "文件详情", "媒体详情", "编辑订阅规则", "暂停订阅", "取消订阅"] {
+      XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5), title)
+    }
+    capture("native-subscribe-airtime-menu")
+    app.buttons["编辑订阅规则"].tap()
+    XCTAssertTrue(app.scrollViews["native-subscribe-editor-scroll"].waitForExistence(timeout: 10))
+    let finalCounts = try await stats()
+    XCTAssertEqual(finalCounts["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// 验证订阅页默认隐藏搜索框与筛选按钮，向下拉后同时展开搜索框及右侧筛选菜单。

@@ -131,6 +131,18 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertFalse(result["data"]["permissions"]["subscribe"])
         self.assertFalse(result["data"]["permissions"]["discovery"])
 
+    def test_subscription_schedule_and_editor_groups_are_reachable(self):
+        """排期与规则编辑使用真实 HTTP 路由，不能因处理器未登记而静默返回 404。"""
+        status, season = self.request("/a/api/v1/tmdb/111/1", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["episode_number"] for item in season["data"]], list(range(1, 13)))
+        self.assertTrue(all(item["air_date"] for item in season["data"]))
+        status, groups = self.request("/a/api/v1/media/groups/111", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(groups["data"][0]["id"], "eg-1")
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["unexpected"], {})
+
     def test_agent_display_snapshot_round_trips_and_checks_token(self):
         """展示快照更新必须实际保存且保持实例鉴权，不能用成功空响应掩盖陈旧夹具。"""
         path = "/a/api/v1/message/agent/sessions/sess-1/display"

@@ -431,8 +431,10 @@ class NativeHandler(BaseHTTPRequestHandler):
                 or re.fullmatch(r"api/v1/site/(?:test|icon)/[0-9]+", endpoint)
                 or re.fullmatch(r"api/v1/search/media/1[0-9]{2}", endpoint)
                 or re.fullmatch(r"api/v1/media/(?:[0-9]+|tt[0-9]+)", endpoint)
+                or re.fullmatch(r"api/v1/media/groups/[A-Za-z0-9_-]+", endpoint)
                 or re.fullmatch(r"api/v1/tmdb/(?:credits|recommend|similar)/[0-9]+/(?:电影|电视剧)", endpoint)
                 or re.fullmatch(r"api/v1/tmdb/person(?:/credits)?/[0-9]{3}", endpoint)
+                or re.fullmatch(r"api/v1/tmdb/[0-9]+/[0-9]+", endpoint)
                 or re.fullmatch(r"api/v1/user/config/[A-Za-z0-9_.-]+", endpoint)
                 or re.fullmatch(r"api/v1/subscribe/[0-9]+", endpoint)
                 or re.fullmatch(r"api/v1/subscribe/media/[A-Za-z0-9_-]+", endpoint)
@@ -1041,6 +1043,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = self.person(person_id, "合成主演" if person_id == 501 else f"合成人物 {person_id}", None)
         elif re.fullmatch(r"api/v1/tmdb/person/credits/[0-9]{3}", endpoint):
             value = [self.media(101, "电影"), self.media(111, "电视剧")]
+        elif re.fullmatch(r"api/v1/tmdb/[0-9]+/[0-9]+", endpoint):
+            # 固定目标第十集为三天后，列表同时覆盖已上映电影与即将播出的剧集。
+            from datetime import date, timedelta
+            value = [{"episode_number": number, "air_date": (date.today() + timedelta(days=number - 7)).isoformat()}
+                     for number in range(1, 13)]
         else:
             raw_id = endpoint.rsplit("/", 1)[-1]
             media_src = query.get("media_source", [""])[0]

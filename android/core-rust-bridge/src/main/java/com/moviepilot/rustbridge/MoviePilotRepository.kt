@@ -98,6 +98,8 @@ class MoviePilotRepository(context: Context) {
     private var sessionGeneration = 0L
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    /** 在恢复会话前创建，登出与切换实例的初始化路径也可安全使排期失效。 */
+    private val subscribeAirScheduleCache = SubscribeAirScheduleCache()
     private val pluginFormSessionOwner = Any()
     private val _pluginFormSession = MutableStateFlow<PluginFormSessionSnapshot?>(null)
     /** 原生插件草稿的认证代次；用户资料水合不会重建表单或丢失输入。 */
@@ -157,6 +159,7 @@ class MoviePilotRepository(context: Context) {
 
     /** 清空当前会话内存数据缓存（在登出、切换实例或遗忘实例时调用）。 */
     fun clearSessionCaches() {
+        subscribeAirScheduleCache.invalidate()
         contentScopeKey?.let(ContentInvalidationTracker::clear)
         cachedDiscover = null
         cachedExplore.clear()
@@ -1561,6 +1564,71 @@ class MoviePilotRepository(context: Context) {
         return parseEpisodeArray(resp.body)
     }
 
+    /** 下拉刷新订阅列表时清空上线排期缓存。 */
+    fun invalidateSubscribeAirSchedules() {
+        subscribeAirScheduleCache.invalidate()
+    }
+
+    /** 读取已缓存的订阅上线排期（不发请求），用于卡片首帧直出。 */
+    fun cachedSubscribeAirSchedule(item: SubscribeItemDto): SubscribeAirScheduleDto? =
+        subscribeAirScheduleKey(item)?.let { subscribeAirScheduleCache.cached(it) }
+
+    /**
+     * 拉取订阅卡片上线排期：电影取 `GET media/{id}` 的 `release_date`；
+     * 电视剧 TMDB 来源直接 `GET tmdb/{id}/{season}`，其它来源先经媒体详情换取 `tmdb_id`。
+     * 失败返回 `null`（界面静默隐藏该行），成功结果按会话缓存。
+     */
+    suspend fun fetchSubscribeAirSchedule(item: SubscribeItemDto): SubscribeAirScheduleDto? {
+        val key = subscribeAirScheduleKey(item) ?: return null
+        return subscribeAirScheduleCache.load(key) {
+            if (subscribeAirScheduleKey(item) != key) null else loadSubscribeAirSchedule(item, key)
+        }?.takeIf { subscribeAirScheduleKey(item) == key }
+    }
+
+    /** 排期按实例及当前认证会话隔离，目标集变化时复用整季数据。 */
+    private fun subscribeAirScheduleKey(item: SubscribeItemDto): String? {
+        val auth = _session.value as? SessionState.Authenticated ?: return null
+        if (item.mediaId.isBlank() || item.type !in setOf("电影", "电视剧")) return null
+        return listOf(
+            auth.serverUrl, synchronized(sessionLock) { sessionGeneration }.toString(), item.mediaSource, item.mediaId,
+            item.type, item.season?.toString() ?: "-", item.episodeGroup.ifBlank { "-" },
+        ).joinToString("|")
+    }
+
+    /** 使用原生鉴权通道查询排期；跨来源换取 TMDB 身份后再次校验会话。 */
+    private suspend fun loadSubscribeAirSchedule(item: SubscribeItemDto, key: String): SubscribeAirScheduleDto? {
+        /** 获取同来源媒体详情，供上映日期或跨来源 TMDB 身份使用。 */
+        suspend fun media(): JsonObject? {
+            val resp = authedRequest(
+                segments = listOf("media", item.mediaId),
+                query = listOf("media_source" to item.mediaSource, "type_name" to item.type),
+            ).getOrNull() ?: return null
+            if (resp.status !in 200..299) return null
+            return extractObject(resp.body)
+        }
+        if (item.type == "电影") {
+            val obj = media() ?: return null
+            return SubscribeAirScheduleDto(releaseDate = obj.str("release_date"))
+        }
+        val season = item.season ?: return null
+        val tmdbId = if (item.mediaSource == "themoviedb") {
+            item.mediaId.substringAfterLast(':').toIntOrNull()
+        } else {
+            media()?.int("tmdb_id")
+        } ?: return null
+        if (subscribeAirScheduleKey(item) != key) return null
+        val query = if (item.episodeGroup.isNotBlank()) listOf("episode_group" to item.episodeGroup) else emptyList()
+        val resp = authedRequest(listOf("tmdb", tmdbId.toString(), season.toString()), query = query).getOrNull()
+            ?: return null
+        if (resp.status !in 200..299) return null
+        val dates = extractArray(resp.body).mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val number = obj.int("episode_number") ?: return@mapNotNull null
+            obj.str("air_date")?.takeIf { it.isNotBlank() }?.let { number to it }
+        }.toMap()
+        return SubscribeAirScheduleDto(episodeAirDates = dates)
+    }
+
     /** 智能拉取单季分集元数据（优先 TMDB，回落已入库条目的 `/api/v1/mediaserver/episode-metadata`）。 */
     suspend fun fetchSeasonEpisodesSmart(
         item: MediaCardItem,
@@ -2079,6 +2147,7 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 订阅 / 日历 / 社区 ====================
 
+    /** 解码订阅身份及逐集事实，兼容旧服务端将 note 存为 JSON 字符串。 */
     private fun parseSubscribeItem(obj: JsonObject): SubscribeItemDto? {
         val name = obj.str("name") ?: return null
         val rawSrc = obj.str("media_source") ?: "themoviedb"
@@ -2124,6 +2193,15 @@ class MoviePilotRepository(context: Context) {
             startEpisode = obj.int("start_episode"),
             downloader = obj.str("downloader") ?: "",
             episodeGroup = obj.str("episode_group") ?: "",
+            completedEpisode = obj.int("completed_episode"),
+            note = (obj["note"].asArr() ?: obj["note"].asPrim()?.content?.let {
+                runCatching { json.parseToJsonElement(it).asArr() }.getOrNull()
+            })?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList(),
+            currentPriority = obj.int("current_priority"),
+            episodePriority = obj["episode_priority"].asObj()
+                ?.mapNotNull { (key, value) -> value.asPrim()?.intOrNull?.let { key to it } }
+                ?.toMap()
+                ?: emptyMap(),
             rawJson = obj.toString(),
         )
     }

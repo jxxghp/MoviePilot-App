@@ -108,6 +108,51 @@ public struct SubscribeProgressProjection: Equatable, Sendable {
     return nil
   }
 
+  /// 返回电视剧订阅逐集（未聚合）获取状态，下标 0 对应第 1 集。
+  ///
+  /// 与刻度格使用同一套分配语义，供「下一集缺集上线时间」等需要逐集定位的场景复用，
+  /// 保证卡片上的缺集提示与刻度格空槽始终指向同一集。`total` 缺失或为 0 时返回空数组。
+  public static func episodeStates(
+    totalEpisode: Int?,
+    startEpisode: Int? = nil,
+    lackEpisode: Int? = nil,
+    completedEpisode: Int? = nil,
+    note: [Int]? = nil,
+    bestVersion: Int? = nil,
+    bestVersionFull: Int? = nil,
+    currentPriority: Int? = nil,
+    episodePriority: [String: Int]? = nil
+  ) -> [SubscribeTickState] {
+    guard let total = totalEpisode, total > 0 else { return [] }
+    let clampedStart = min(max(startEpisode ?? 1, 1), total + 1)
+    let preStartSet = Set(1..<clampedStart)
+    let validNoteSet = Set((note ?? []).filter { $0 >= 1 && $0 <= total })
+    let lack = max(lackEpisode ?? 0, 0)
+    let acquiredFromLack = min(max(total - lack, 0), total)
+    if bestVersion == 1 {
+      let completed = min(max(completedEpisode ?? 0, 0), total)
+      let acquired = min(max(max(acquiredFromLack, completed), 0), total)
+      return buildWashEpisodeStates(
+        total: total,
+        completed: completed,
+        acquired: acquired,
+        preStartSet: preStartSet,
+        noteSet: validNoteSet,
+        isBestVersionFull: bestVersionFull == 1,
+        currentPriority: currentPriority,
+        episodePriority: episodePriority
+      )
+    }
+    let completed = min(max(completedEpisode ?? acquiredFromLack, 0), total)
+    let knownCollected = preStartSet.union(validNoteSet)
+    return buildOrdinaryEpisodeStates(
+      total: total,
+      completed: completed,
+      knownCollected: knownCollected,
+      exactDistribution: knownCollected.count == completed
+    )
+  }
+
   /// 构建电视剧订阅的离散集数刻度投影。
   private static func makeEpisodeProjection(
     total: Int,

@@ -9,6 +9,7 @@ import { CloudflareAccessOAuthManager } from './CloudflareAccessOAuthManager';
 import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
+import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
 
 export interface MpLoginResult {
   success: boolean;
@@ -255,7 +256,8 @@ export interface MpAuthorizationCode {
   message: string;
 }
 
-export interface MpSubscribeItem {
+/** 订阅列表及文件详情共用条目，保留媒体来源与逐集信息以定位首个缺集。 */
+export interface MpSubscribeItem extends SubscribeAirInput {
   id: number;
   name: string;
   year: string;
@@ -283,6 +285,12 @@ export interface MpSubscribeItem {
   mediaCategory?: string;
   startEpisode?: number;
   episodeGroup?: string;
+  mediaSource?: string;
+  mediaId?: string;
+  completedEpisode?: number;
+  note?: number[];
+  currentPriority?: number;
+  episodePriority?: Record<string, number>;
   downloader?: string;
   sites?: number[];
   filterGroups?: string[];
@@ -1927,6 +1935,7 @@ export class MoviePilotRepository {
     this.userAvatar = '';
     this.cachedMediaServers = [];
     this.cachedSubscriptions = null;
+    this.subscribeAirSchedules?.invalidate();
     this.siteIconCache.clear();
     this.danmakuCommentsCache.clear();
     this.imageContextReadyOrigin = '';
@@ -3970,6 +3979,7 @@ export class MoviePilotRepository {
     return this.fetchCommunityMedals(true);
   }
 
+  /** 保留订阅进度原始事实，缺省完成数继续由 total-lack 计算。 */
   private parseSubscribeRecord(r: Record<string, Object> | null): MpSubscribeItem | null {
     if (!r) { return null; }
     const rawSites = asArr(r['sites']);
@@ -3983,6 +3993,15 @@ export class MoviePilotRepository {
     for (let j = 0; j < rawGroups.length; j++) {
       const g = String(rawGroups[j] ?? '').trim();
       if (g.length > 0) { groups.push(g); }
+    }
+    const note = asArr(typeof r['note'] === 'string' ? parseJsonSafe(String(r['note'])) : r['note']);
+    const priorities = asRec(r['episode_priority']);
+    const episodePriority: Record<string, number> = {};
+    if (priorities) {
+      Object.keys(priorities).forEach((key: string) => {
+        const value = Number(priorities[key]);
+        if (Number.isFinite(value)) { episodePriority[key] = value; }
+      });
     }
     return {
       id: numVal(r, 'id'),
@@ -4012,6 +4031,12 @@ export class MoviePilotRepository {
       mediaCategory: strVal(r, 'media_category'),
       startEpisode: numVal(r, 'start_episode', 0),
       episodeGroup: strVal(r, 'episode_group'),
+      mediaSource: strVal(r, 'media_source'),
+      mediaId: strVal(r, 'media_id'),
+      completedEpisode: r['completed_episode'] === undefined || r['completed_episode'] === null ? undefined : numVal(r, 'completed_episode'),
+      note: note.map((value: Object) => Number(value)).filter((value: number) => Number.isInteger(value) && value > 0),
+      currentPriority: numVal(r, 'current_priority', 0),
+      episodePriority: episodePriority,
       downloader: strVal(r, 'downloader'),
       sites: siteIds,
       filterGroups: groups,
@@ -4025,6 +4050,7 @@ export class MoviePilotRepository {
     };
   }
 
+  /** 拉取订阅列表，供列表、编辑及文件弹窗共用。 */
   async fetchSubscriptions(): Promise<MpSubscribeItem[]> {
     const resp = await this.get(['subscribe'], {}, true);
     if (resp.status !== 200) { return []; }
@@ -4036,6 +4062,61 @@ export class MoviePilotRepository {
     }
     this.cachedSubscriptions = out;
     return out;
+  }
+
+  /** 会话内共享排期查询与并发槽。 */
+  private subscribeAirSchedules: SubscribeAirScheduleCache | null = null;
+
+  /** 首次需要排期时创建，避免其它业务初始化订阅专用状态。 */
+  private airScheduleStore(): SubscribeAirScheduleCache {
+    if (this.subscribeAirSchedules === null) { this.subscribeAirSchedules = new SubscribeAirScheduleCache(); }
+    return this.subscribeAirSchedules;
+  }
+
+  /** 手动刷新时清空排期，旧回执不能再次填入缓存。 */
+  invalidateSubscribeAirSchedules(): void { this.subscribeAirSchedules?.invalidate(); }
+
+  /** 排期键按实例、认证代次与媒体身份隔离，不包含随进度变化的目标集。 */
+  private subscribeAirScheduleKey(sub: MpSubscribeItem): string {
+    return JSON.stringify([this.baseUrl, this.nativePasskeySessionGeneration, sub.mediaSource ?? '', sub.mediaId ?? '',
+      sub.type, sub.season, sub.episodeGroup ?? '']);
+  }
+
+  /** 读取已有排期，不发请求。 */
+  cachedSubscribeAirSchedule(sub: MpSubscribeItem): SubscribeAirSnapshot | null {
+    return this.airScheduleStore().cached(this.subscribeAirScheduleKey(sub));
+  }
+
+  /** 电影查上映日期；其它来源的剧集先换取 TMDB 身份，再按季和剧集组读取分集日期。 */
+  async fetchSubscribeAirSchedule(sub: MpSubscribeItem): Promise<SubscribeAirSnapshot | null> {
+    if (!sub.mediaId || !sub.mediaSource || (sub.type !== '电影' && sub.type !== '电视剧')) { return null; }
+    const key = this.subscribeAirScheduleKey(sub);
+    return this.airScheduleStore().load(key, async (): Promise<SubscribeAirSnapshot | null> => {
+      if (this.subscribeAirScheduleKey(sub) !== key) { return null; }
+      let tmdbId = stripKnownMediaPrefix(sub.mediaId ?? '');
+      if (sub.type === '电影' || sub.mediaSource !== 'themoviedb') {
+        const response = await this.get(['media', sub.mediaId ?? ''], { 'media_source': sub.mediaSource ?? '', 'type_name': sub.type });
+        if (response.status !== 200 || this.subscribeAirScheduleKey(sub) !== key) { return null; }
+        const media = unwrapObject(parseJsonSafe(response.body));
+        if (!media) { return null; }
+        if (sub.type === '电影') { return { releaseDate: strVal(media, 'release_date'), episodeAirDates: {} }; }
+        tmdbId = strVal(media, 'tmdb_id');
+      }
+      if (!tmdbId || this.subscribeAirScheduleKey(sub) !== key) { return null; }
+      const query: Record<string, string> = {};
+      if (sub.episodeGroup) { query['episode_group'] = sub.episodeGroup; }
+      const response = await this.get(['tmdb', tmdbId, String(sub.season)], query);
+      if (response.status !== 200 || this.subscribeAirScheduleKey(sub) !== key) { return null; }
+      const episodes = unwrapArray(parseJsonSafe(response.body));
+      const dates: Record<string, string> = {};
+      for (let i = 0; i < episodes.length; i++) {
+        const episode = asRec(episodes[i]);
+        if (!episode) { continue; }
+        const number = numVal(episode, 'episode_number');
+        if (number > 0) { dates[String(number)] = strVal(episode, 'air_date'); }
+      }
+      return { episodeAirDates: dates };
+    });
   }
 
   /**

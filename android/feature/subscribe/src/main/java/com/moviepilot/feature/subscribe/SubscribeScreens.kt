@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -172,7 +171,7 @@ private const val SUBSCRIPTIONS_CONTENT_CONSUMER = "subscriptions"
 /**
  * Android Material 3 我的订阅页面：
  * - `HorizontalPager` 支持左右手势在「全部 / 电影 / 电视剧 / 音乐」分类间丝滑切换 + 原生下拉刷新；
- * - 卡片配备 Android 标准尾部 `⋮` 溢出菜单；暂停/恢复订阅时触发底部非阻塞 Snackbar，支持一键「撤销」；
+ * - 卡片展示上映/播出时间，所有操作通过长按菜单进入；暂停/恢复仍支持 Snackbar「撤销」；
  * - 删除操作使用 Material 3 `AlertDialog` 确认。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -218,7 +217,10 @@ fun SubscriptionsScreen(
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var searchingSubId by remember { mutableStateOf<Int?>(null) }
+    /** 下拉刷新时递增，驱动卡片上线时间条丢弃缓存重新拉取。 */
+    var airRefreshToken by remember { mutableIntStateOf(0) }
 
+    /** 拉取订阅列表，并复用原有刷新与前台补拉生命周期。 */
     suspend fun loadSubs(forceRefresh: Boolean = true) {
         items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
         lastLoadedAtMs = System.currentTimeMillis()
@@ -363,6 +365,8 @@ fun SubscriptionsScreen(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     isRefreshing = true
+                    repository.invalidateSubscribeAirSchedules()
+                    airRefreshToken++
                     scope.launch { loadSubs(forceRefresh = true) }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -513,61 +517,12 @@ fun SubscriptionsScreen(
                                             }
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            NativeAdaptivePill(
-                                                title = if (sub.state == "S") "恢复" else "暂停",
-                                                selected = false,
-                                                icon = if (sub.state == "S") Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                                onClick = { toggleSubWithUndo(sub) },
-                                            )
-                                            NativeAdaptivePill(
-                                                title = "文件",
-                                                selected = false,
-                                                icon = Icons.Rounded.FolderOpen,
-                                                onClick = { viewingFilesItem = sub },
-                                            )
-                                            NativeAdaptivePill(
-                                                title = "编辑",
-                                                selected = false,
-                                                icon = Icons.Rounded.Edit,
-                                                onClick = { editingItem = sub },
-                                            )
-                                            Spacer(Modifier.weight(1f))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.chipFill)
-                                                    .clickable { actionSheetSub = sub },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.MoreVert,
-                                                    contentDescription = "更多订阅操作",
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(17.dp),
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.danger.copy(alpha = if (colors.isDark) 0.16f else 0.11f))
-                                                    .clickable { confirmDeleteItem = sub },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Delete,
-                                                    contentDescription = "删除订阅",
-                                                    tint = colors.danger,
-                                                    modifier = Modifier.size(17.dp),
-                                                )
-                                            }
-                                        }
+                                        // 卡片不再放置操作按钮，全部操作通过长按菜单进入；此处展示上映 / 下一缺集播出时间。
+                                        SubscribeAirTimeLine(
+                                            sub = sub,
+                                            repository = repository,
+                                            refreshToken = airRefreshToken,
+                                        )
                                     }
                                 }
                             }
@@ -628,21 +583,23 @@ fun SubscriptionsScreen(
                             Text("查看关联下载与媒体库文件", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = colors.divider)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    actionSheetSub = null
-                                    onOpenMedia(target.toDetailMediaCard())
-                                }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                            Text("查看影视详情", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        if (target.mediaId.isNotBlank() && target.mediaSource.isNotBlank() && target.type in setOf("电影", "电视剧")) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        actionSheetSub = null
+                                        onOpenMedia(target.toDetailMediaCard())
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                                Text("查看影视详情", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+                            HorizontalDivider(color = colors.divider)
                         }
-                        HorizontalDivider(color = colors.divider)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -695,7 +652,7 @@ fun SubscriptionsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger, modifier = Modifier.size(20.dp))
-                            Text("删除此订阅", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("取消订阅", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
