@@ -136,12 +136,10 @@ struct CloudflareAccessOAuthTests {
     #expect(badCb.code == nil)
   }
 
-  @Test func cookieMergePreservesResourceTokenAndEnforcesSameOrigin() throws {
-    let merged = CloudflareAccessProtocol.mergeCookieHeader(
-      existing: "MoviePilot=res-jwt; CF_Authorization=old; theme=dark",
-      cfToken: "new-cf-token"
-    )
-    #expect(merged == "MoviePilot=res-jwt; theme=dark; CF_Authorization=new-cf-token")
+  @Test func managedOAuthTokenUsesHeaderWithoutBecomingAccessCookie() throws {
+    #expect(
+      CloudflareAccessProtocol.mergeCookieHeader(
+        existing: "MoviePilot=res-cookie", cfToken: "cf-tok-123") == "MoviePilot=res-cookie")
 
     let registry = CloudflareAccessCredentialRegistry()
     let address = try ServerAddress("https://mp.example.com")
@@ -162,9 +160,17 @@ struct CloudflareAccessOAuthTests {
 
     #expect(sameOriginReq.value(forHTTPHeaderField: "Authorization") == "Bearer mp-jwt-token")
     #expect(sameOriginReq.value(forHTTPHeaderField: "cf-access-token") == "cf-tok-123")
+    #expect(sameOriginReq.value(forHTTPHeaderField: "Cookie") == "MoviePilot=res-cookie")
     #expect(
-      sameOriginReq.value(forHTTPHeaderField: "Cookie")
-        == "MoviePilot=res-cookie; CF_Authorization=cf-tok-123")
+      registry.mergedCookieHeader(existing: "MoviePilot=res-cookie", for: address)
+        == "MoviePilot=res-cookie")
+
+    var unauthenticatedRequest = URLRequest(
+      url: URL(string: "https://mp.example.com/api/v1/system/setup-status")!)
+    registry.applyHeaders(to: &unauthenticatedRequest, for: address)
+    #expect(unauthenticatedRequest.value(forHTTPHeaderField: "cf-access-token") == "cf-tok-123")
+    #expect(unauthenticatedRequest.value(forHTTPHeaderField: "Cookie") == nil)
+    #expect(unauthenticatedRequest.value(forHTTPHeaderField: "Authorization") == nil)
 
     var crossOriginReq = URLRequest(url: URL(string: "https://other.example.com/video.mp4")!)
     registry.applyHeaders(to: &crossOriginReq, for: address)
