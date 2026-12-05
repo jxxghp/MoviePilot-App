@@ -101,8 +101,7 @@ const libraryMethods = ['playStorageFileItem', 'aboutToAppear', 'aboutToDisappea
   'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
   'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
   'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'openManualTransferSession', 'ownsTransfer',
-  'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer',
-  'stopTransferWatch']
+  'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer']
 
 /** 使用真实文件页状态和方法，网络回执与容器回调由用例控制。 */
 function library(repo) {
