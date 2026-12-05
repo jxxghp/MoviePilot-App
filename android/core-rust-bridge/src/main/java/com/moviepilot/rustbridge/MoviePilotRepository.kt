@@ -3152,6 +3152,15 @@ class MoviePilotRepository(context: Context) {
             type = media?.str("type") ?: meta?.str("type").orEmpty(),
             year = media?.str("year") ?: meta?.str("year").orEmpty(),
             seasonEpisode = itemEpisode,
+            category = media?.str("library_category")?.takeIf { it.isNotBlank() }
+                ?: media?.str("category")?.takeIf { it.isNotBlank() }
+                ?: meta?.str("category").orEmpty(),
+            resolution = meta?.str("resource_pix").orEmpty(),
+            resourceType = meta?.str("resource_type").orEmpty(),
+            resourceTeam = meta?.str("resource_team").orEmpty(),
+            videoEncode = meta?.str("video_encode").orEmpty(),
+            audioEncode = meta?.str("audio_encode").orEmpty(),
+            webSource = meta?.str("web_source").orEmpty(),
             mediaSource = media?.str("media_source") ?: meta?.str("media_source").orEmpty(),
             mediaId = media?.str("media_id") ?: meta?.str("media_id").orEmpty(),
             overview = media?.str("overview").orEmpty(),

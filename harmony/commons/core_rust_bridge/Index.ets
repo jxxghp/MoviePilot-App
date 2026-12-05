@@ -90,6 +90,7 @@ export {
   MpStorageFile,
   MpStorageActionResult,
   MpStorageRecognizeResult,
+  MpStorageNameRecommendation,
   MpTransferHistoryItem,
   MpWorkflowItem,
   MpPluginItem,
