@@ -23,6 +23,51 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 排期使用真实 HTTP 鉴权通道，保留来源/季/剧集组，刷新后重新拉取且切会话不复用旧结果。 */
+    @Test fun subscribeAirScheduleUsesMediaIdentityAndSessionCache() = runBlocking {
+        ApiFixture().use { api ->
+            val paths = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                paths += path
+                when {
+                    path.endsWith("/subscribe/") -> exchange.reply(200,
+                        """{"success":true,"data":[{"id":1,"name":"合成追剧","type":"电视剧","media_source":"douban","media_id":"123","season":2,"episode_group":"group-1","total_episode":12,"lack_episode":3,"completed_episode":9,"note":"[1,3,7]"}]}""")
+                    path.endsWith("/media/123") -> {
+                        assertEquals("media_source=douban&type_name=%E7%94%B5%E8%A7%86%E5%89%A7", exchange.requestURI.rawQuery)
+                        exchange.reply(200, """{"success":true,"data":{"tmdb_id":"42"}}""")
+                    }
+                    path.endsWith("/tmdb/42/2") -> {
+                        assertEquals("episode_group=group-1", exchange.requestURI.rawQuery)
+                        exchange.reply(200, """{"success":true,"data":[{"episode_number":10,"air_date":"2026-12-08"}]}""")
+                    }
+                    path.endsWith("/media/42") -> exchange.reply(200,
+                        """{"success":true,"data":{"release_date":"2026-12-08"}}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val sub = repo.fetchSubscriptions().single()
+            assertEquals(listOf(1, 3, 7), sub.note)
+            assertEquals(9, sub.completedEpisode)
+            assertEquals("2026-12-08", repo.fetchSubscribeAirSchedule(sub)?.episodeAirDates?.get(10))
+            repo.fetchSubscribeAirSchedule(sub)
+            assertEquals(1, paths.count { it.endsWith("/tmdb/42/2") })
+            repo.invalidateSubscribeAirSchedules()
+            repo.fetchSubscribeAirSchedule(sub)
+            assertEquals(2, paths.count { it.endsWith("/tmdb/42/2") })
+            val movie = sub.copy(type = "电影", mediaSource = "themoviedb", mediaId = "42")
+            assertEquals("2026-12-08", repo.fetchSubscribeAirSchedule(movie)?.releaseDate)
+            val direct = sub.copy(mediaSource = "themoviedb", mediaId = "42")
+            repo.fetchSubscribeAirSchedule(direct)
+            assertEquals(3, paths.count { it.endsWith("/tmdb/42/2") })
+            api.login(repo, "b")
+            assertNull(repo.cachedSubscribeAirSchedule(sub))
+            repo.fetchSubscribeAirSchedule(sub)
+            assertTrue(paths.contains("/b/api/v1/tmdb/42/2"))
+        }
+    }
+
     /** 构造只绑定当前回环实例的公开选项；系统私钥和真实账号均不参与。 */
     private fun nativePasskeyOptions(instance: String): String {
         val encoder = java.util.Base64.getUrlEncoder().withoutPadding()

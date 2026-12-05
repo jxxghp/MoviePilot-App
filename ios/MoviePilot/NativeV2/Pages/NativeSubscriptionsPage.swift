@@ -4,7 +4,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生「订阅」旗舰主页面：顶部呈现追剧全景英雄卡、分类筛选胶囊、离散胶片刻度进度及三键快捷操控，下拉展开搜索框及右侧筛选排序按钮，左上角提供追剧日历与订阅广场入口，右上角提供订阅历史入口。
+/// 原生订阅主页面：展示分类筛选、离散进度及上映/播出时间，保留媒体详情点击与精简长按菜单。
 @MainActor
 struct NativeSubscriptionsPage: View {
   /// 订阅列表的分类筛选维度。
@@ -60,8 +60,8 @@ struct NativeSubscriptionsPage: View {
   @State private var mutatingID: Int?
   @State private var detailDestination: NativeMediaIdentity?
   @State private var detailZoomSourceID: String?
-  @State private var nextScheduleByID: [Int: String] = [:]
-  @State private var scheduleLoadedIDs: Set<Int> = []
+  /// 手动刷新时重新查询可见卡片排期，普通状态变更复用整季缓存。
+  @State private var airRefreshToken = 0
   @State private var pendingDelete: NativeSubscribeItem?
   @State private var feedback: NativeSubscribeFeedback?
   @Namespace private var detailZoomNamespace
@@ -227,6 +227,7 @@ struct NativeSubscriptionsPage: View {
     canRevealPullSearch && (pullSearchState.isRevealed || isSearchActive)
   }
 
+  /// 展示自适应订阅网格，手动下拉时同步重载订阅数据与排期。
   private func mineSubscriptionsScroll(resolvedWidth: CGFloat, margin: CGFloat) -> some View {
     let columnCount = NativeDeviceLayout.cardGridCount(
       for: resolvedWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
@@ -274,7 +275,11 @@ struct NativeSubscriptionsPage: View {
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.interactively)
     .modifier(NativeSubscriptionsVerticalBounce())
-    .refreshable { await load(forceRefresh: true) }
+    .refreshable {
+      NativeSubscribeAirScheduleLoader.shared.invalidateAll()
+      airRefreshToken += 1
+      await load(forceRefresh: true)
+    }
     .modifier(
       NativeSubscriptionsScrollObservation(
         onPullOffsetChanged: handlePullOffsetChanged,
@@ -717,17 +722,21 @@ struct NativeSubscriptionsPage: View {
             }
           }
 
-          if let schedule = nextScheduleByID[item.id] {
-            Text("\(item.type == "电影" ? "上映日期" : "下一集") · \(schedule)")
-              .font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
-          }
-
           if let projection = item.progressProjection {
             subscribeTickStrip(projection, item: item)
               .padding(.top, 1)
           }
 
+          if let request = item.airScheduleRequest {
+            NativeSubscribeAirTimeLine(
+              session: session,
+              request: request,
+              refreshToken: airRefreshToken,
+              tint: item.isPaused ? NativeTheme.badgeMutedText : appearance.accentColor
+            )
+            .padding(.top, 2)
+            .accessibilityIdentifier("native-subscribe-airtime-\(item.id)")
+          }
         }
       }
     }
@@ -737,7 +746,6 @@ struct NativeSubscriptionsPage: View {
       detailZoomSourceID = "sub-card|\(item.id)"
       detailDestination = identity
     }
-    .task(id: "\(item.id)-\(attempt)") { await loadNextSchedule(for: item) }
     .contextMenu {
       cardMenuActions(for: item)
     }
@@ -1061,8 +1069,6 @@ struct NativeSubscriptionsPage: View {
 
   /// 从 `GET /api/v1/subscribe/` 拉取当前用户可见的全部订阅；命中缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
-    scheduleLoadedIDs.removeAll()
-    nextScheduleByID.removeAll()
     let cacheKey = "subscriptions|list"
     if !forceRefresh,
       let cached: [NativeSubscribeItem] = NativePageDataCache.shared.get(cacheKey, session: session)
@@ -1088,77 +1094,6 @@ struct NativeSubscriptionsPage: View {
     } catch {
       if items.isEmpty { loadFailed = true }
     }
-  }
-
-  /// 从已连接服务读取影片上映日期或当前季尚未播出的下一集日期。
-  private func loadNextSchedule(for item: NativeSubscribeItem) async {
-    guard scheduleLoadedIDs.insert(item.id).inserted,
-      let identity = item.detailIdentity,
-      let endpoint = try? APIEndpoint(
-        path: ["media", identity.mediaID],
-        query: [
-          URLQueryItem(name: "media_source", value: identity.source),
-          URLQueryItem(name: "type_name", value: identity.type),
-        ],
-        timeout: 20
-      )
-    else { return }
-    let detail = try? await session.request(
-      endpoint, as: MediaDetailPayload.self, requiring: .init(category: .discovery)
-    ).value
-    guard !Task.isCancelled, let detail else { return }
-    if item.type == "电影" {
-      if let date = Self.normalizedScheduleDate(detail.releaseDate) {
-        nextScheduleByID[item.id] = date
-      }
-      return
-    }
-    guard let season = item.season,
-      let tmdbID = detail.tmdbID,
-      let episodesEndpoint = try? APIEndpoint(
-        path: ["tmdb", String(tmdbID), String(season)], timeout: 20
-      ),
-      let episodes = try? await session.request(
-        episodesEndpoint, as: [NativeSeasonEpisodeDTO].self,
-        requiring: .init(category: .discovery)
-      ).value,
-      !Task.isCancelled
-    else { return }
-    let today = Self.currentScheduleDate()
-    let nextDate = episodes.compactMap { episode -> String? in
-      guard let date = Self.normalizedScheduleDate(episode.airDate), date >= today else {
-        return nil
-      }
-      return date
-    }.sorted().first
-    if let nextDate { nextScheduleByID[item.id] = nextDate }
-  }
-
-  /// 规范化媒体服务返回的日期，并过滤掉不符合 `yyyy-MM-dd` 的值。
-  private static func normalizedScheduleDate(_ value: String?) -> String? {
-    guard let value else { return nil }
-    let date = String(value.prefix(10))
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "yyyy-MM-dd"
-    formatter.isLenient = false
-    guard let parsed = formatter.date(from: date), formatter.string(from: parsed) == date else {
-      return nil
-    }
-    return date
-  }
-
-  /// 将当前本地日期格式化为可直接按字典序比较的 ISO 日历日期。
-  private static func currentScheduleDate() -> String {
-    let components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-    return String(
-      format: "%04d-%02d-%02d",
-      components.year ?? 0,
-      components.month ?? 0,
-      components.day ?? 0
-    )
   }
 
   /// 单次切换订阅暂停/恢复状态（`PUT /api/v1/subscribe/status/{id}?state=S|R`）。
@@ -1236,6 +1171,7 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
   let episodePriority: [String: Int]?
   let totalTracks: Int?
   let completedTracks: Int?
+  let episodeGroup: String?
 
   /// 标题附带季号（供搜索过滤与编辑弹窗标题使用）。
   var displayTitle: String {
@@ -1288,6 +1224,37 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     )
   }
 
+  /// 卡片「上线时间条」请求：电影取上映日期，电视剧取第一集缺集的播出日期；
+  /// 音乐、缺少媒体身份或剧集已无缺集时返回 `nil`（不显示该行）。
+  var airScheduleRequest: NativeSubscribeAirScheduleRequest? {
+    guard let type, ["电影", "电视剧"].contains(type),
+      let source = mediaSource, !source.isEmpty,
+      let mediaID, !mediaID.isEmpty
+    else { return nil }
+    if type == "电影" {
+      return NativeSubscribeAirScheduleRequest(
+        source: source, mediaID: mediaID, type: type, season: nil, episodeGroup: nil,
+        targetEpisode: nil)
+    }
+    guard let season,
+      let episode = SubscribeAirSchedule.targetEpisode(
+        totalEpisode: totalEpisode,
+        startEpisode: startEpisode,
+        lackEpisode: lackEpisode,
+        completedEpisode: completedEpisode,
+        note: note,
+        bestVersion: bestVersion,
+        bestVersionFull: bestVersionFull,
+        currentPriority: currentPriority,
+        episodePriority: episodePriority
+      )
+    else { return nil }
+    return NativeSubscribeAirScheduleRequest(
+      source: source, mediaID: mediaID, type: type, season: season,
+      episodeGroup: episodeGroup?.isEmpty == false ? episodeGroup : nil,
+      targetEpisode: episode)
+  }
+
   /// 容错解码后端扩展字段（如历史字符串型 `note` 或不同版本缺失字段）。
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -1306,13 +1273,22 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     startEpisode = try? container.decodeIfPresent(Int.self, forKey: .startEpisode)
     lackEpisode = try? container.decodeIfPresent(Int.self, forKey: .lackEpisode)
     completedEpisode = try? container.decodeIfPresent(Int.self, forKey: .completedEpisode)
-    note = try? container.decodeIfPresent([Int].self, forKey: .note)
+    if let values = try? container.decodeIfPresent([Int].self, forKey: .note) {
+      note = values
+    } else if let raw = try? container.decodeIfPresent(String.self, forKey: .note),
+      let data = raw.data(using: .utf8)
+    {
+      note = try? JSONDecoder().decode([Int].self, from: data)
+    } else {
+      note = nil
+    }
     bestVersion = try? container.decodeIfPresent(Int.self, forKey: .bestVersion)
     bestVersionFull = try? container.decodeIfPresent(Int.self, forKey: .bestVersionFull)
     currentPriority = try? container.decodeIfPresent(Int.self, forKey: .currentPriority)
     episodePriority = try? container.decodeIfPresent([String: Int].self, forKey: .episodePriority)
     totalTracks = try? container.decodeIfPresent(Int.self, forKey: .totalTracks)
     completedTracks = try? container.decodeIfPresent(Int.self, forKey: .completedTracks)
+    episodeGroup = try? container.decodeIfPresent(String.self, forKey: .episodeGroup)
   }
 
   /// 对应 `_SchemaSubscribe` 字段。
@@ -1339,6 +1315,334 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     case episodePriority = "episode_priority"
     case totalTracks = "total_tracks"
     case completedTracks = "completed_tracks"
+    case episodeGroup = "episode_group"
+  }
+}
+
+// MARK: - 订阅卡片「上线时间条」
+
+/// 卡片上线时间查询参数：同一媒体身份（来源/ID/类型/季/剧集组）共享一份排期缓存。
+struct NativeSubscribeAirScheduleRequest: Hashable, Sendable {
+  let source: String
+  let mediaID: String
+  let type: String
+  let season: Int?
+  let episodeGroup: String?
+  /// 剧集目标集号；电影为 `nil`。
+  let targetEpisode: Int?
+
+  /// 排期缓存键（不含目标集号，目标集变化时直接复用已拉取的整季排期）。
+  var scheduleKey: String {
+    "\(source)|\(mediaID)|\(type)|\(season.map(String.init) ?? "-")|\(episodeGroup ?? "-")"
+  }
+
+  /// 电影查询上映日期，电视剧查询整季分集日期。
+  var isMovie: Bool { type == "电影" }
+}
+
+/// 单个媒体身份的上线排期：电影只有上映日期，电视剧为整季「集号 → 播出日期」。
+struct NativeSubscribeAirScheduleSnapshot: Sendable {
+  let releaseDate: String?
+  let episodeAirDates: [Int: String]
+}
+
+/// 订阅卡片上线排期加载器：会话作用域内存缓存、同键请求合并、最多 3 路并发，
+/// 避免长列表首屏同时触发大量媒体详情查询。
+@MainActor
+final class NativeSubscribeAirScheduleLoader {
+  static let shared = NativeSubscribeAirScheduleLoader()
+
+  private let store = SubscribeAirScheduleCache<NativeSubscribeAirScheduleSnapshot>()
+  private var owner: String?
+
+  /// 所有订阅卡片复用同一实例，避免每张卡独立创建并发闸门。
+  private init() {}
+
+  /// 下拉刷新时清空排期缓存，下次出现的卡片重新拉取。
+  func invalidateAll() {
+    store.invalidate()
+  }
+
+  /// 读取已缓存的排期（不发起请求），用于卡片首帧直出。
+  func cached(_ request: NativeSubscribeAirScheduleRequest, session: NativeSession)
+    -> NativeSubscribeAirScheduleSnapshot?
+  {
+    ensureOwner(session)
+    return store.cached(request.scheduleKey)
+  }
+
+  /// 读取或拉取排期；失败返回 `nil`，由界面静默隐藏该行。
+  func load(_ request: NativeSubscribeAirScheduleRequest, session: NativeSession) async
+    -> NativeSubscribeAirScheduleSnapshot?
+  {
+    ensureOwner(session)
+    return await store.load(request.scheduleKey) {
+      await Self.fetch(request, session: session)
+    }
+  }
+
+  /// 切换实例或账号时丢弃旧会话的排期缓存。
+  private func ensureOwner(_ session: NativeSession) {
+    let current =
+      "\(session.scope.instanceID.uuidString)|\(session.scope.userID)|\(session.scope.generation)"
+    if owner != current {
+      invalidateAll()
+      owner = current
+    }
+  }
+
+  /// 电影：`GET media/{id}` 取 `release_date`；
+  /// 电视剧：TMDB 来源直接 `GET tmdb/{id}/{season}`，其它来源先经媒体详情换取 `tmdb_id`。
+  private static func fetch(
+    _ request: NativeSubscribeAirScheduleRequest, session: NativeSession
+  ) async -> NativeSubscribeAirScheduleSnapshot? {
+    if request.isMovie {
+      guard let media = await fetchMedia(request, session: session) else { return nil }
+      return NativeSubscribeAirScheduleSnapshot(
+        releaseDate: media.releaseDate, episodeAirDates: [:])
+    }
+    guard let season = request.season else { return nil }
+    let tmdbID: String
+    if request.source == "themoviedb" {
+      tmdbID = request.mediaID.split(separator: ":").last.map(String.init) ?? request.mediaID
+    } else {
+      guard let media = await fetchMedia(request, session: session), let id = media.tmdbID
+      else { return nil }
+      tmdbID = String(id)
+    }
+    var query: [URLQueryItem] = []
+    if let group = request.episodeGroup {
+      query.append(URLQueryItem(name: "episode_group", value: group))
+    }
+    guard
+      let endpoint = try? APIEndpoint(
+        path: ["tmdb", tmdbID, String(season)], query: query, timeout: 20),
+      let episodes = try? await session.request(
+        endpoint, as: [NativeSubscribeAirEpisodeDTO].self,
+        requiring: .init(category: .subscribe)
+      ).value
+    else { return nil }
+    var dates: [Int: String] = [:]
+    for episode in episodes {
+      guard let number = episode.episodeNumber else { continue }
+      if let air = episode.airDate, !air.isEmpty { dates[number] = air }
+    }
+    return NativeSubscribeAirScheduleSnapshot(
+      releaseDate: nil, episodeAirDates: dates)
+  }
+
+  /// 通过当前会话的原生鉴权请求读取媒体详情，不另建网络或权限通道。
+  private static func fetchMedia(
+    _ request: NativeSubscribeAirScheduleRequest, session: NativeSession
+  ) async -> NativeSubscribeAirMediaDTO? {
+    guard
+      let endpoint = try? APIEndpoint(
+        path: ["media", request.mediaID],
+        query: [
+          URLQueryItem(name: "media_source", value: request.source),
+          URLQueryItem(name: "type_name", value: request.type),
+        ],
+        timeout: 20)
+    else { return nil }
+    return try? await session.request(
+      endpoint, as: NativeSubscribeAirMediaDTO.self, requiring: .init(category: .subscribe)
+    ).value
+  }
+}
+
+/// 媒体详情中上线时间相关字段。
+private struct NativeSubscribeAirMediaDTO: Decodable, Sendable {
+  let releaseDate: String?
+  let tmdbID: Int?
+
+  /// 上映日期与来源转换使用后端媒体字段名。
+  private enum CodingKeys: String, CodingKey {
+    case releaseDate = "release_date"
+    case tmdbID = "tmdb_id"
+  }
+
+  /// 兼容元数据提供方返回字符串或数字型 TMDB 身份。
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    releaseDate = try? c.decodeIfPresent(String.self, forKey: .releaseDate)
+    if let number = try? c.decodeIfPresent(Int.self, forKey: .tmdbID) {
+      tmdbID = number
+    } else {
+      tmdbID = (try? c.decodeIfPresent(String.self, forKey: .tmdbID)).flatMap(Int.init)
+    }
+  }
+}
+
+/// TMDB 季分集中上线时间相关字段。
+private struct NativeSubscribeAirEpisodeDTO: Decodable, Sendable {
+  let episodeNumber: Int?
+  let airDate: String?
+
+  /// 后端单集字段映射。
+  private enum CodingKeys: String, CodingKey {
+    case episodeNumber = "episode_number"
+    case airDate = "air_date"
+  }
+
+  /// 日期可为空，保留目标集以展示待定状态。
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    episodeNumber = try? c.decodeIfPresent(Int.self, forKey: .episodeNumber)
+    airDate = try? c.decodeIfPresent(String.self, forKey: .airDate)
+  }
+}
+
+/// 订阅卡片「上线时间条」：即将上线为强调色胶囊 + 倒计时，今天上线更醒目，
+/// 已过弱化为无底色次要文字，无日期时为虚线待定胶囊；加载中显示小骨架，失败静默隐藏。
+struct NativeSubscribeAirTimeLine: View {
+  let session: NativeSession
+  let request: NativeSubscribeAirScheduleRequest
+  let refreshToken: Int
+  /// 强调色；暂停订阅时由调用方传入中性弱化色。
+  let tint: Color
+
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var snapshot: NativeSubscribeAirScheduleSnapshot?
+  @State private var failed = false
+  @State private var loadedKey: String?
+
+  var body: some View {
+    Group {
+      if let snapshot, loadedKey == request.scheduleKey {
+        content(projection(from: snapshot))
+      } else if !failed {
+        Capsule()
+          .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+          .frame(width: 128, height: 24)
+          .accessibilityHidden(true)
+      }
+    }
+    .task(id: "\(request.scheduleKey)|\(refreshToken)") {
+      let loader = NativeSubscribeAirScheduleLoader.shared
+      if let hit = loader.cached(request, session: session) {
+        snapshot = hit
+        loadedKey = request.scheduleKey
+        failed = false
+        return
+      }
+      snapshot = nil
+      failed = false
+      let result = await loader.load(request, session: session)
+      guard !Task.isCancelled else { return }
+      snapshot = result
+      loadedKey = result == nil ? nil : request.scheduleKey
+      failed = result == nil
+    }
+  }
+
+  /// 从整季缓存选择当前首个缺集；进度变化无需重复请求排期。
+  private func projection(from snapshot: NativeSubscribeAirScheduleSnapshot)
+    -> SubscribeAirProjection
+  {
+    let date =
+      request.targetEpisode.map { snapshot.episodeAirDates[$0] } ?? snapshot.releaseDate
+    return SubscribeAirSchedule.project(episode: request.targetEpisode, dateString: date)
+  }
+
+  /// 合并朗读整条排期，长标题保留单行截断。
+  @ViewBuilder
+  private func content(_ projection: SubscribeAirProjection) -> some View {
+    let phase = projection.phase
+    HStack(spacing: 5) {
+      Image(systemName: symbol(for: phase))
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(iconColor(for: phase))
+      Text(projection.title)
+        .font(.caption.weight(titleWeight(for: phase)).monospacedDigit())
+        .foregroundStyle(titleColor(for: phase))
+        .lineLimit(1)
+        .truncationMode(.tail)
+      if let relative = projection.relativeText {
+        relativeBadge(relative, phase: phase)
+      }
+    }
+    .padding(.leading, phase == .passed ? 0 : 8)
+    .padding(.trailing, phase == .passed ? 0 : (projection.relativeText == nil ? 9 : 3))
+    .frame(minHeight: 24)
+    .background { background(for: phase) }
+    .fixedSize(horizontal: false, vertical: true)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(projection.accessibilityText)
+  }
+
+  /// 阶段对应的原生符号，兼顾颜色之外的辨识。
+  private func symbol(for phase: SubscribeAirPhase) -> String {
+    switch phase {
+    case .upcoming: "calendar.badge.clock"
+    case .today: "sparkles"
+    case .passed: "checkmark.circle"
+    case .pending: "calendar.badge.exclamationmark"
+    }
+  }
+
+  /// 暂停状态由调用方注入中性色，仅未上线与今天使用强调色。
+  private func iconColor(for phase: SubscribeAirPhase) -> Color {
+    switch phase {
+    case .upcoming, .today: tint
+    case .passed, .pending: .secondary
+    }
+  }
+
+  /// 已过与待定弱化，今天采用强调色。
+  private func titleColor(for phase: SubscribeAirPhase) -> Color {
+    switch phase {
+    case .upcoming: .primary.opacity(0.88)
+    case .today: tint
+    case .passed, .pending: .secondary
+    }
+  }
+
+  /// 今天上线提高文字字重。
+  private func titleWeight(for phase: SubscribeAirPhase) -> Font.Weight {
+    switch phase {
+    case .upcoming: .medium
+    case .today: .semibold
+    case .passed, .pending: .regular
+    }
+  }
+
+  /// 即将上线的倒计时使用实心胶囊，已过的相对日期弱化。
+  @ViewBuilder
+  private func relativeBadge(_ text: String, phase: SubscribeAirPhase) -> some View {
+    if phase == .upcoming {
+      Text(text)
+        .font(.caption2.weight(.bold).monospacedDigit())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background { Capsule().fill(tint) }
+    } else {
+      Text(text)
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(Color.secondary.opacity(0.8))
+    }
+  }
+
+  /// 待定采用虚线描边，已过日期无底色。
+  @ViewBuilder
+  private func background(for phase: SubscribeAirPhase) -> some View {
+    switch phase {
+    case .upcoming:
+      Capsule()
+        .fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
+        .overlay { Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6) }
+    case .today:
+      Capsule()
+        .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.20))
+        .overlay { Capsule().strokeBorder(tint.opacity(0.50), lineWidth: 0.8) }
+    case .pending:
+      Capsule()
+        .strokeBorder(
+          Color.secondary.opacity(0.4),
+          style: StrokeStyle(lineWidth: 0.8, dash: [3, 2.5]))
+    case .passed:
+      EmptyView()
+    }
   }
 }
 

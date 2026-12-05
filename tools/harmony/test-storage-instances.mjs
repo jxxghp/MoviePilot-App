@@ -394,15 +394,13 @@ test('设置中心不再包含整理目录页面与保存入口', () => {
   assert.match(settingsSource, /播放偏好/)
 })
 
-test('订阅卡片只保留详情与长按状态操作，并显示媒体排期', () => {
+test('订阅卡片只保留详情与长按状态操作', () => {
   assert.doesNotMatch(subscribeSource, /openFilesSheet|filesSheetBuilder|openEditor|editorSheetBuilder|查看关联文件|编辑订阅规则/)
   assert.match(subscribeSource, /this\.openSubMediaDetail\(sub\)/)
   assert.match(subscribeSource, /\.bindContextMenu\(this\.subscribeCardMenuBuilder\(sub\), ResponseType\.LongPress\)/)
   assert.match(subscribeSource, /toggleSubscribeState\(sub\)/)
   assert.match(subscribeSource, /取消订阅/)
-  assert.match(subscribeSource, /fetchSeasonEpisodesSmart/)
-  assert.match(subscribeSource, /上映日期/)
-  assert.match(subscribeSource, /下一集上线/)
+  // 排期日期、请求和缓存行为由 test-subscribe-airtime.mjs 执行实际模块验证。
 })
 
 test('文件页播放切换账号后忽略旧票据；原生公共播放入口固定首项后再发请求', async () => {

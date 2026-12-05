@@ -1,3 +1,4 @@
+import { SubscribeAirTimeLine } from './SubscribeAirTimeLine';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -53,8 +54,9 @@ export struct HarmonySubscriptionsPage {
   @State private loadingSquare: boolean = false;
   @State private loadingCalendar: boolean = false;
   @State private items: MpSubscribeItem[] = [];
-  @State private nextScheduleById: Map<string, string> = new Map<string, string>();
-  @State private scheduleLoadedIds: number[] = [];
+  /** 手动刷新使旧排期失效并驱动可见卡片重载。 */
+  @State private refreshing: boolean = false;
+  @State private airRefreshToken: number = 0;
   @State private calendarItems: MpCalendarEpisodeItem[] = [];
   @State private popularMovies: MpMediaItem[] = [];
   @State private popularTvs: MpMediaItem[] = [];
@@ -219,17 +221,22 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
-  /** 刷新当前订阅列表并清空与旧订阅对应的排期缓存。 */
+  /** 加载当前订阅列表，状态变更保留会话内整季排期缓存。 */
   private async loadSubscriptions(): Promise<void> {
     this.loading = true;
-    this.nextScheduleById = new Map<string, string>();
-    this.scheduleLoadedIds = [];
     try {
       this.items = await MoviePilotRepository.shared().fetchSubscriptions();
     } catch {
       this.items = [];
     }
     this.loading = false;
+  }
+
+  /** 下拉刷新同步更新列表和排期，旧回执不能回填。 */
+  private async refreshSubscriptions(): Promise<void> {
+    MoviePilotRepository.shared().invalidateSubscribeAirSchedules();
+    this.airRefreshToken++;
+    try { await this.loadSubscriptions(); } finally { this.refreshing = false; }
   }
 
   private async loadCalendar(): Promise<void> {
@@ -332,38 +339,6 @@ export struct HarmonySubscriptionsPage {
   /** 打开订阅记录对应的媒体详情。 */
   private openSubMediaDetail(sub: MpSubscribeItem): void {
     this.onOpenMedia(this.buildSubMediaDetailItem(sub));
-  }
-
-  /** 读取电影上映日期或剧集当前季的下一集上线日期并缓存结果。 */
-  private async loadNextSchedule(sub: MpSubscribeItem): Promise<void> {
-    if (sub.type === '音乐' || this.scheduleLoadedIds.includes(sub.id)) { return; }
-    this.scheduleLoadedIds = [...this.scheduleLoadedIds, sub.id];
-    const repository = MoviePilotRepository.shared();
-    try {
-      const detail = await repository.fetchMediaDetailBundle(this.buildSubMediaDetailItem(sub));
-      if (!detail) { return; }
-      let schedule = '';
-      if (sub.type === '电影') {
-        schedule = detail.item.releaseDate?.substring(0, 10) ?? '';
-      } else {
-        const seasonNumber = sub.season > 0 ? sub.season : 1;
-        const episodes = await repository.fetchSeasonEpisodesSmart(detail.item, seasonNumber);
-        const now = new Date();
-        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        const nextDates = episodes
-          .map((episode) => episode.airDate.substring(0, 10))
-          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= today)
-          .sort();
-        schedule = nextDates.length > 0 ? nextDates[0] : '';
-      }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(schedule)) {
-        const next = new Map<string, string>(this.nextScheduleById);
-        next.set(String(sub.id), schedule);
-        this.nextScheduleById = next;
-      }
-    } catch {
-      // 日期不可用时保留订阅卡片其他信息。
-    }
   }
 
   /** 优先复用订阅的完整来源身份，避免把豆瓣或 Bangumi 订阅误认为 TMDB。 */
@@ -1090,6 +1065,7 @@ export struct HarmonySubscriptionsPage {
             .layoutWeight(1)
             .justifyContent(FlexAlign.Center)
           } else {
+            Refresh({ refreshing: $$this.refreshing }) {
             Grid() {
               ForEach(this.filteredItems(), (sub: MpSubscribeItem) => {
                 GridItem() {
@@ -1151,12 +1127,7 @@ export struct HarmonySubscriptionsPage {
                         }
                         .width('100%')
 
-                        if (this.nextScheduleById.has(String(sub.id))) {
-                          Text(`${sub.type === '电影' ? '上映日期' : '下一集上线'} · ${this.nextScheduleById.get(String(sub.id)) ?? ''}`)
-                            .fontSize(11.5)
-                            .fontColor(mpSecondaryText(this.isDark))
-                            .width('100%')
-                        }
+                        SubscribeAirTimeLine({ sub: sub, refreshToken: this.airRefreshToken })
 
                         if (sub.totalEpisode > 0) {
                           Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(sub.totalEpisode, sub.lackEpisode).label}`)
@@ -1181,7 +1152,6 @@ export struct HarmonySubscriptionsPage {
                   }
                   .width('100%')
                   .onClick(() => { this.openSubMediaDetail(sub); })
-                  .onAppear(() => { this.loadNextSchedule(sub); })
                   .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                 }
               }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.lackEpisode}`)
@@ -1191,6 +1161,9 @@ export struct HarmonySubscriptionsPage {
             .rowsGap(12)
             .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 40 : 128 })
             .scrollBar(BarState.Off)
+            .height('100%')
+            }
+            .onRefreshing(() => { this.refreshSubscriptions(); })
             .layoutWeight(1)
           }
         } else if (this.mainTabIndex === 1) {

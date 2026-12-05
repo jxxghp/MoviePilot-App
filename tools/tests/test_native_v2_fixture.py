@@ -131,6 +131,35 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertFalse(result["data"]["permissions"]["subscribe"])
         self.assertFalse(result["data"]["permissions"]["discovery"])
 
+    def test_subscription_schedule_is_reachable(self):
+        """排期使用真实 HTTP 路由，不能因处理器未登记而静默返回 404。"""
+        status, season = self.request("/a/api/v1/tmdb/111/1", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["episode_number"] for item in season["data"]], list(range(1, 13)))
+        self.assertTrue(all(item["air_date"] for item in season["data"]))
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_subscription_detail_remote_episodes_use_raw_season_map(self):
+        """订阅卡片进入详情后可查询已入库单集，保持原始映射、季筛选与实例鉴权。"""
+        path = "/a/api/v1/mediaserver/exists_remote"
+        payload = {"type": "电视剧", "title": "合成追剧", "media_source": "themoviedb", "media_id": "111"}
+        body = json.dumps(payload).encode()
+        self.assertEqual(self.request(path, body, token="synthetic-native-b")[0], 401)
+        status, seasons = self.request(path, body, token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(seasons, {"1": list(range(1, 10))})
+        for season, expected in [(1, list(range(1, 10))), (2, [])]:
+            status, seasons = self.request(path, json.dumps({**payload, "season": season}).encode(), token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            self.assertEqual(seasons, {str(season): expected})
+        _, seasons = self.request(path, json.dumps({**payload, "media_id": "999"}).encode(), token="synthetic-native-a")
+        self.assertEqual(seasons, {})
+        for invalid in [b"not-json", b"[]", json.dumps({**payload, "season": "1"}).encode()]:
+            self.assertEqual(self.request(path, invalid, token="synthetic-native-a")[0], 422)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["unexpected"], {})
+
     def test_agent_display_snapshot_round_trips_and_checks_token(self):
         """展示快照更新必须实际保存且保持实例鉴权，不能用成功空响应掩盖陈旧夹具。"""
         path = "/a/api/v1/message/agent/sessions/sess-1/display"

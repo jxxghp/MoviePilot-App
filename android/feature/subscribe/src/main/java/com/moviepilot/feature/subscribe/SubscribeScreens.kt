@@ -171,7 +171,7 @@ private const val SUBSCRIPTIONS_CONTENT_CONSUMER = "subscriptions"
 /**
  * Android Material 3 我的订阅页面：
  * - `HorizontalPager` 支持左右手势在「全部 / 电影 / 电视剧 / 音乐」分类间丝滑切换 + 原生下拉刷新；
- * - 卡片配备 Android 标准尾部 `⋮` 溢出菜单；暂停/恢复订阅时触发底部非阻塞 Snackbar，支持一键「撤销」；
+ * - 卡片显示上映/首个缺集的播出时间，点击查看媒体详情，长按仅暂停/恢复或取消订阅；暂停/恢复支持 Snackbar「撤销」；
  * - 删除操作使用 Material 3 `AlertDialog` 确认。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -213,8 +213,10 @@ fun SubscriptionsScreen(
     var isAutoReloading by remember { mutableStateOf(false) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
-    var nextScheduleById by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    /** 手动刷新时使可见卡片重新读取排期。 */
+    var airRefreshToken by remember { mutableIntStateOf(0) }
 
+    /** 拉取订阅列表，普通状态变化保留整季排期缓存。 */
     suspend fun loadSubs(forceRefresh: Boolean = true) {
         items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
         lastLoadedAtMs = System.currentTimeMillis()
@@ -340,6 +342,8 @@ fun SubscriptionsScreen(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     isRefreshing = true
+                    repository.invalidateSubscribeAirSchedules()
+                    airRefreshToken++
                     scope.launch { loadSubs(forceRefresh = true) }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -391,25 +395,6 @@ fun SubscriptionsScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(filtered, key = { "${selectedCategory}-${it.id}-${it.name}" }) { sub ->
-                            LaunchedEffect(sub.id, sub.mediaId, sub.season) {
-                                if (sub.id !in nextScheduleById && sub.canOpenMediaDetail()) {
-                                    val seed = sub.toDetailMediaCard()
-                                    val detail = repository.fetchMediaDetail(seed) ?: seed
-                                    val schedule = if (sub.type == "电影") {
-                                        detail.releaseDate?.let(::validScheduleDate)
-                                    } else {
-                                        val season = sub.season ?: 1
-                                        repository.fetchSeasonEpisodesSmart(detail, season)
-                                            .mapNotNull { episode -> validScheduleDate(episode.airDate) }
-                                            .filter { date ->
-                                                runCatching { !java.time.LocalDate.parse(date).isBefore(java.time.LocalDate.now()) }
-                                                    .getOrDefault(false)
-                                            }
-                                            .minOrNull()
-                                    }
-                                    if (schedule != null) nextScheduleById = nextScheduleById + (sub.id to schedule)
-                                }
-                            }
                             val progress = remember(sub.totalEpisode, sub.lackEpisode) {
                                 RustCoreBridge.subscribeProgress(sub.totalEpisode, sub.lackEpisode)
                             }
@@ -492,13 +477,11 @@ fun SubscriptionsScreen(
                                             }
                                         }
 
-                                        nextScheduleById[sub.id]?.let { date ->
-                                            Text(
-                                                text = "${if (sub.type == "电影") "上映" else "下一集上线"} · $date",
-                                                color = colors.textSecondary,
-                                                fontSize = 12.sp,
-                                            )
-                                        }
+                                        SubscribeAirTimeLine(
+                                            sub = sub,
+                                            repository = repository,
+                                            refreshToken = airRefreshToken,
+                                        )
 
                                         if (sub.type == "电视剧" && sub.totalEpisode > 0) {
                                             Text("已更新 ${progress.completed} / ${progress.total} 集", color = colors.textSecondary, fontSize = 12.sp)
@@ -3006,12 +2989,6 @@ private fun SubscribeItemDto.toDetailMediaCard(): MediaCardItem = MediaCardItem(
     mediaId = mediaId,
     season = season,
 )
-
-/** 校验并规范化媒体来源的日历日期，忽略空值和无法解析的格式。 */
-private fun validScheduleDate(raw: String?): String? {
-    val date = raw?.take(10)?.takeIf(String::isNotBlank) ?: return null
-    return runCatching { java.time.LocalDate.parse(date).toString() }.getOrNull()
-}
 
 private fun SubscribeItemDto.toHistoryMediaCardOrNull(): MediaCardItem? {
     if (type == "音乐") return null

@@ -433,6 +433,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 or re.fullmatch(r"api/v1/media/(?:[0-9]+|tt[0-9]+)", endpoint)
                 or re.fullmatch(r"api/v1/tmdb/(?:credits|recommend|similar)/[0-9]+/(?:电影|电视剧)", endpoint)
                 or re.fullmatch(r"api/v1/tmdb/person(?:/credits)?/[0-9]{3}", endpoint)
+                or re.fullmatch(r"api/v1/tmdb/[0-9]+/[0-9]+", endpoint)
                 or re.fullmatch(r"api/v1/user/config/[A-Za-z0-9_.-]+", endpoint)
                 or re.fullmatch(r"api/v1/subscribe/[0-9]+", endpoint)
                 or re.fullmatch(r"api/v1/subscribe/media/[A-Za-z0-9_-]+", endpoint)
@@ -500,6 +501,9 @@ class NativeHandler(BaseHTTPRequestHandler):
         if name in self.server.profiles and self.command == "POST":
             if endpoint == "api/v1/media/status":
                 self.media_status_endpoint(name, body)
+                return
+            if endpoint == "api/v1/mediaserver/exists_remote":
+                self.mediaserver_exists_remote_endpoint(name, body)
                 return
             if endpoint == "api/v1/download/add":
                 self.download_add_endpoint(name, body)
@@ -1041,6 +1045,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = self.person(person_id, "合成主演" if person_id == 501 else f"合成人物 {person_id}", None)
         elif re.fullmatch(r"api/v1/tmdb/person/credits/[0-9]{3}", endpoint):
             value = [self.media(101, "电影"), self.media(111, "电视剧")]
+        elif re.fullmatch(r"api/v1/tmdb/[0-9]+/[0-9]+", endpoint):
+            # 固定目标第十集为三天后，列表同时覆盖已上映电影与即将播出的剧集。
+            from datetime import date, timedelta
+            value = [{"episode_number": number, "air_date": (date.today() + timedelta(days=number - 7)).isoformat()}
+                     for number in range(1, 13)]
         else:
             raw_id = endpoint.rsplit("/", 1)[-1]
             media_src = query.get("media_source", [""])[0]
@@ -1088,6 +1097,34 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "seasons": seasons,
             })
         self.reply(200, {"success": True, "message": "", "data": results}, self.resource_headers(name))
+
+    def mediaserver_exists_remote_endpoint(self, name, body):
+        """按后端原始季集映射合同返回合成追剧的九集入库状态，并验证实例令牌。"""
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"]["POST api/v1/mediaserver/exists_remote"] += 1
+            mode = profile["mode"]
+        if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False})
+            return
+        try:
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("expected media object")
+            season = payload.get("season")
+            if season is not None and (type(season) is not int or season < 0):
+                raise ValueError("invalid season")
+        except (ValueError, TypeError):
+            self.reply(422, {"success": False})
+            return
+        is_synthetic_series = payload.get("type") == "电视剧" and (
+            (payload.get("media_source") == "themoviedb" and str(payload.get("media_id")) == "111")
+            or payload.get("tmdbid") == 111
+        )
+        seasons = {"1": list(range(1, 10))} if is_synthetic_series else {}
+        if season is not None and is_synthetic_series:
+            seasons = {str(season): seasons.get(str(season), [])}
+        self.reply(200, seasons)
 
     def subscribe_create_endpoint(self, name, body):
         """单次记录合成订阅，测试确认与错误保留而不产生真实副作用。"""

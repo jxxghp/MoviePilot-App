@@ -37,6 +37,8 @@ function load(name, mocks) {
     exports, Uint8Array, canIUse: () => mocks.supported !== false,
     require: name => {
       if (mocks.imports?.[name]) return mocks.imports[name]
+      // 排期缓存按需初始化，通行密钥用例无需启动订阅专用模块。
+      if (name === './SubscribeAirSchedule') return {}
       if (name === '@kit.ArkTS') return { util: {
         TextEncoder: class { encodeInto(value) { return new TextEncoder().encode(value) } },
         Base64Helper: class {

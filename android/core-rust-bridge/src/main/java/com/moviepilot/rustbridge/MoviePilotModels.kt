@@ -134,7 +134,26 @@ data class SubscribeItemDto(
     val startEpisode: Int? = null,
     val downloader: String = "",
     val episodeGroup: String = "",
+    /** 已完成集数（洗版模式为已达标集数）；后端未返回时为 `null`。 */
+    val completedEpisode: Int? = null,
+    /** 已下载集号列表（后端 `note`），用于精确定位跳集缺口。 */
+    val note: List<Int> = emptyList(),
+    /** 洗版当前优先级。 */
+    val currentPriority: Int? = null,
+    /** 洗版时逐集优先级状态（集号字符串 → 优先级）。 */
+    val episodePriority: Map<String, Int> = emptyMap(),
     val rawJson: String = "",
+)
+
+/**
+ * 订阅卡片上线排期：电影只有上映日期，电视剧为整季「集号 → 播出日期」。
+ *
+ * @property releaseDate 电影 `release_date`。
+ * @property episodeAirDates 电视剧本季有日期的分集。
+ */
+data class SubscribeAirScheduleDto(
+    val releaseDate: String? = null,
+    val episodeAirDates: Map<Int, String> = emptyMap(),
 )
 
 /** 正在下载任务条目。 */
