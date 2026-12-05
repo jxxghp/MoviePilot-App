@@ -39,6 +39,7 @@ class RoutePermissionTest {
             AppRoute.Downloads,
             AppRoute.SubscribeSearchSettings,
             AppRoute.MediaSourcesSettings,
+            AppRoute.DownloadersSettings,
         )
         val nonGatedRoutes = listOf(
             AppRoute.Files(),

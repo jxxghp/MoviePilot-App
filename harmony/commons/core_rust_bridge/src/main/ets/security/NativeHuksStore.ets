@@ -101,6 +101,7 @@ export class NativeHuksStore {
   private pref: preferences.Preferences | null = null;
   private huksAvailable: boolean = false;
   private memoryFallback: Map<string, string> = new Map<string, string>();
+  private appearanceSaveChain: Promise<void> = Promise.resolve();
 
   /** 获取全局共享安全存储单例。 */
   static shared(): NativeHuksStore {
@@ -446,9 +447,15 @@ export class NativeHuksStore {
     return filtered;
   }
 
-  /** 保存主题外观与模块配置 JSON。 */
+  /** 保存主题外观与模块配置 JSON（串行化落盘，防止连续切换开关时旧快照乱序覆盖新快照）。 */
   async saveAppearanceJson(json: string): Promise<void> {
-    await this.saveString(NativeHuksStore.KEY_APPEARANCE_JSON, json);
+    const task = this.appearanceSaveChain
+      .catch((): void => {})
+      .then(async (): Promise<void> => {
+        await this.saveString(NativeHuksStore.KEY_APPEARANCE_JSON, json);
+      });
+    this.appearanceSaveChain = task;
+    await task;
   }
 
   /** 读取主题外观与模块配置 JSON。 */

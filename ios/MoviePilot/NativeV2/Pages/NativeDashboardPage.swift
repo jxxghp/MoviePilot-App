@@ -14,6 +14,7 @@ struct NativeDashboardPage: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @AppStorage("nativeV2.dashboardWidgets.v2") private var storedWidgetsJSON = ""
   @State private var reloadID = UUID()
   @State private var statistics: NativeDashboardStatistics?
@@ -51,6 +52,7 @@ struct NativeDashboardPage: View {
     self.snapshot = snapshot
     self.currentLanguage = currentLanguage
     self.onOpenMessages = onOpenMessages
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     let realtimeModel = NativeDashboardRealtimeModel()
     if let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
       "dashboard|overview.v3", session: session)
@@ -73,11 +75,22 @@ struct NativeDashboardPage: View {
     _realtime = State(initialValue: realtimeModel)
   }
 
+  /// 判断某项仪表盘组件在当前全局用户策略下是否允许展示。
+  private func isWidgetAllowed(_ item: NativeDashboardWidgetConfig) -> Bool {
+    if item.id == "downloader" {
+      return policyStore.isResourceSearchEnabled
+    }
+    return true
+  }
+
   /// 是否已有任意已载入的仪表盘数据块。
   private var hasAnyContent: Bool {
-    statistics != nil || storage != nil || !recentImports.isEmpty
-      || realtimePresence.hasDownloader
-      || !activeDownloads.isEmpty || realtimePresence.hasCPU || realtimePresence.hasMemory
+    let hasDownloaderContent =
+      policyStore.isResourceSearchEnabled
+      && (realtimePresence.hasDownloader || !activeDownloads.isEmpty)
+    return statistics != nil || storage != nil || !recentImports.isEmpty
+      || hasDownloaderContent
+      || realtimePresence.hasCPU || realtimePresence.hasMemory
       || realtimePresence.hasNetwork || !transferTrend.isEmpty || schedules != nil
       || systemInfo != nil || !pluginWidgets.isEmpty
       || (communityProfile?.hasEarnedMedals == true)
@@ -125,7 +138,7 @@ struct NativeDashboardPage: View {
             if useTwoColumns {
               dashboardAdaptiveBentoContent
             } else {
-              ForEach(widgetItems.filter(\.enabled)) { item in
+              ForEach(widgetItems.filter { $0.enabled && isWidgetAllowed($0) }) { item in
                 dashboardWidgetView(for: item)
               }
             }
@@ -163,7 +176,10 @@ struct NativeDashboardPage: View {
       }
       .scrollIndicators(.hidden)
       .modifier(NativeSoftTopScrollEdge())
-      .refreshable { await load(forceRefresh: true) }
+      .refreshable {
+        _ = await policyStore.fetchLatestPolicy()
+        await load(forceRefresh: true)
+      }
       .accessibilityIdentifier("native-dashboard-scroll")
     }
     .nativeTrackContainerWidth($containerWidth)
@@ -186,8 +202,16 @@ struct NativeDashboardPage: View {
         await pollRealtimeMetrics(includeMemory: tick % 2 == 0)
       }
     }
+    .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
+      if enabled, isPageVisible, hasLoadedOnce {
+        Task { await loadDownloaderTelemetryIfNeeded() }
+      }
+    }
     .sheet(isPresented: $showsWidgetEditor) {
-      NativeDashboardWidgetsSheet(initialItems: widgetItems) { updated in
+      NativeDashboardWidgetsSheet(
+        initialItems: widgetItems,
+        hiddenIDs: policyStore.isResourceSearchEnabled ? [] : ["downloader"]
+      ) { updated in
         widgetItems = updated
         saveWidgetsToStorage(updated)
       }
@@ -228,7 +252,8 @@ struct NativeDashboardPage: View {
     case "recentImports":
       return true
     case "downloader":
-      return realtimePresence.hasDownloader || !activeDownloads.isEmpty
+      return policyStore.isResourceSearchEnabled
+        && (realtimePresence.hasDownloader || !activeDownloads.isEmpty)
     case "cpu":
       return realtimePresence.hasCPU
     case "memory":
@@ -249,7 +274,9 @@ struct NativeDashboardPage: View {
   /// 宽屏 iPad 仪表盘 Bento 排布：社区徽章与媒体库统计独占通栏，其余模块保持用户自定义顺序并自动按双列并排，大幅减少空白浪费与纵向滚动距离。
   @ViewBuilder
   private var dashboardAdaptiveBentoContent: some View {
-    let visibleItems = widgetItems.filter { $0.enabled && hasRenderableWidgetContent(for: $0) }
+    let visibleItems = widgetItems.filter {
+      $0.enabled && isWidgetAllowed($0) && hasRenderableWidgetContent(for: $0)
+    }
     let fullWidthIDs: Set<String> = ["communityMedals", "statistics"]
     let chunks = Self.groupDashboardBentoChunks(visibleItems, fullWidthIDs: fullWidthIDs)
     ForEach(chunks) { chunk in
@@ -324,7 +351,11 @@ struct NativeDashboardPage: View {
     case "recentImports":
       recentImportsSummary
     case "downloader":
-      if realtimePresence.hasDownloader || !activeDownloads.isEmpty { downloaderSummary }
+      if policyStore.isResourceSearchEnabled
+        && (realtimePresence.hasDownloader || !activeDownloads.isEmpty)
+      {
+        downloaderSummary
+      }
     case "cpu":
       if realtimePresence.hasCPU { cpuSummary }
     case "memory":
@@ -951,11 +982,15 @@ struct NativeDashboardPage: View {
     loading = true
     defer { loading = false }
 
+    let allowDownloaderFetch = policyStore.isResourceSearchEnabled
     async let statsTask = readDashboard("statistic", as: NativeDashboardStatistics.self)
     async let storageTask = readDashboard("storage", as: NativeDashboardStorage.self)
     async let recentTask = loadRecentImports()
-    async let downloaderTask = readDashboard("downloader", as: NativeDashboardDownloaderInfo.self)
-    async let downloadsTask = loadActiveDownloads()
+    async let downloaderTask: NativeDashboardDownloaderInfo? =
+      allowDownloaderFetch
+      ? readDashboard("downloader", as: NativeDashboardDownloaderInfo.self) : nil
+    async let downloadsTask: [NativeDashboardDownloadTask]? =
+      allowDownloaderFetch ? loadActiveDownloads() : nil
     async let cpuTask = readDashboard("cpu", as: Double.self)
     async let memTask = readDashboard("memory", as: NativeDashboardMemoryInfo.self)
     async let netTask = readDashboard("network", as: [Double].self)
@@ -993,13 +1028,29 @@ struct NativeDashboardPage: View {
     saveCache(cacheKey)
   }
 
+  /// 策略重新开启时补拉下载器遥测与活跃任务，确保卡片即时恢复而无需等待下轮全量刷新。
+  private func loadDownloaderTelemetryIfNeeded() async {
+    guard session.user.isSuperuser, policyStore.isResourceSearchEnabled, !Task.isCancelled else {
+      return
+    }
+    async let downloaderTask = readDashboard("downloader", as: NativeDashboardDownloaderInfo.self)
+    async let downloadsTask = loadActiveDownloads()
+    let (newDownloader, newDownloads) = await (downloaderTask, downloadsTask)
+    guard session.user.isSuperuser, policyStore.isResourceSearchEnabled, !Task.isCancelled else {
+      return
+    }
+    if let newDownloads { activeDownloads = newDownloads }
+    realtime.apply(cpu: nil, network: nil, downloader: newDownloader, memory: nil)
+    syncRealtimePresence()
+  }
+
   /// 轻量轮询实时遥测（仅对当前启用的组件发起请求，节省电量与流量）。
   private func pollRealtimeMetrics(includeMemory: Bool) async {
     guard session.user.isSuperuser, !Task.isCancelled else { return }
     let enabledIDs = Set(widgetItems.filter(\.enabled).map(\.id))
     let needCPU = enabledIDs.contains("cpu")
     let needNet = enabledIDs.contains("network")
-    let needDL = enabledIDs.contains("downloader")
+    let needDL = enabledIDs.contains("downloader") && policyStore.isResourceSearchEnabled
     let needMem = includeMemory && enabledIDs.contains("memory")
     guard needCPU || needNet || needDL || needMem else { return }
 
@@ -1095,7 +1146,9 @@ struct NativeDashboardPage: View {
   }
 
   private func loadActiveDownloads() async -> [NativeDashboardDownloadTask]? {
-    guard session.user.isSuperuser, !Task.isCancelled else { return nil }
+    guard session.user.isSuperuser, policyStore.isResourceSearchEnabled, !Task.isCancelled else {
+      return nil
+    }
     do {
       let ep = try APIEndpoint(path: ["download"], trailingSlash: true)
       return try await session.request(
@@ -2069,10 +2122,11 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
   }
 }
 
-/// 仪表盘组件编排弹层：支持开关显隐与拖拽排序。
+/// 仪表盘组件编排弹层：支持开关显隐与拖拽排序；受策略隐藏的组件不在列表中展示，但保存时保留其原始开关与顺序。
 @MainActor
 private struct NativeDashboardWidgetsSheet: View {
   let initialItems: [NativeDashboardWidgetConfig]
+  let hiddenIDs: Set<String>
   let onSave: ([NativeDashboardWidgetConfig]) -> Void
 
   @State private var items: [NativeDashboardWidgetConfig]
@@ -2082,11 +2136,28 @@ private struct NativeDashboardWidgetsSheet: View {
 
   init(
     initialItems: [NativeDashboardWidgetConfig],
+    hiddenIDs: Set<String> = [],
     onSave: @escaping ([NativeDashboardWidgetConfig]) -> Void
   ) {
     self.initialItems = initialItems
+    self.hiddenIDs = hiddenIDs
     self.onSave = onSave
-    _items = State(initialValue: initialItems)
+    _items = State(initialValue: initialItems.filter { !hiddenIDs.contains($0.id) })
+  }
+
+  /// 将被策略隐藏的组件按原始位置回填至保存结果中，确保策略恢复后沿用用户原有设置。
+  private static func mergePreservingHidden(
+    editedVisible: [NativeDashboardWidgetConfig],
+    initialItems: [NativeDashboardWidgetConfig],
+    hiddenIDs: Set<String>
+  ) -> [NativeDashboardWidgetConfig] {
+    guard !hiddenIDs.isEmpty else { return editedVisible }
+    var merged = editedVisible
+    for (originalIndex, item) in initialItems.enumerated() where hiddenIDs.contains(item.id) {
+      let insertionIndex = min(originalIndex, merged.count)
+      merged.insert(item, at: insertionIndex)
+    }
+    return merged
   }
 
   var body: some View {
@@ -2138,7 +2209,9 @@ private struct NativeDashboardWidgetsSheet: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("保存") {
-            onSave(items)
+            onSave(
+              Self.mergePreservingHidden(
+                editedVisible: items, initialItems: initialItems, hiddenIDs: hiddenIDs))
             dismiss()
           }
           .fontWeight(.semibold)

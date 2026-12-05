@@ -673,7 +673,7 @@ export struct HarmonySubscriptionsPage {
     try {
       const res = await Promise.all([
         (!this.resourceSearchEnable || this.allSites.length > 0) ? Promise.resolve(this.allSites) : repo.fetchSites(),
-        this.allDownloaders.length > 0 ? Promise.resolve(this.allDownloaders) : repo.fetchDownloaders(),
+        (!this.resourceSearchEnable || this.allDownloaders.length > 0) ? Promise.resolve(this.allDownloaders) : repo.fetchDownloaders(),
         this.allRuleGroups.length > 0 ? Promise.resolve(this.allRuleGroups) : repo.fetchFilterRuleGroups()
       ]);
       this.allSites = res[0];
@@ -1047,36 +1047,38 @@ export struct HarmonySubscriptionsPage {
           }
 
           // 3. 下载与保存（搭载真实下载器品牌图标）
-          Text('下载与保存').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
-            Column({ space: 10 }) {
-              Text('下载器').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                HarmonyEntityLogoPill({
-                  kind: 'downloader',
-                  value: 'downloader',
-                  title: '默认',
-                  selected: this.edDownloader.length === 0,
-                  onTap: () => { this.edDownloader = ''; }
-                })
-                ForEach(this.allDownloaders, (dl: MpServiceConfig) => {
+          if (this.resourceSearchEnable) {
+            Text('下载与保存').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+              Column({ space: 10 }) {
+                Text('下载器').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
                   HarmonyEntityLogoPill({
                     kind: 'downloader',
-                    value: dl.type || dl.name,
-                    title: dl.name,
-                    selected: this.edDownloader === dl.name,
-                    onTap: () => { this.edDownloader = dl.name; }
+                    value: 'downloader',
+                    title: '默认',
+                    selected: this.edDownloader.length === 0,
+                    onTap: () => { this.edDownloader = ''; }
                   })
-                }, (dl: MpServiceConfig) => dl.name)
-              }
+                  ForEach(this.allDownloaders, (dl: MpServiceConfig) => {
+                    HarmonyEntityLogoPill({
+                      kind: 'downloader',
+                      value: dl.type || dl.name,
+                      title: dl.name,
+                      selected: this.edDownloader === dl.name,
+                      onTap: () => { this.edDownloader = dl.name; }
+                    })
+                  }, (dl: MpServiceConfig) => dl.name)
+                }
 
-              Text('保存路径').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              TextInput({ placeholder: '留空遵循目录配置', text: this.edSavePath })
-                .fontColor(mpPrimaryText(this.isDark))
-                .placeholderColor(mpSecondaryText(this.isDark))
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                .borderRadius(10)
-                .onChange((v: string) => { this.edSavePath = v; })
+                Text('保存路径').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                TextInput({ placeholder: '留空遵循目录配置', text: this.edSavePath })
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(10)
+                  .onChange((v: string) => { this.edSavePath = v; })
+              }
             }
           }
 

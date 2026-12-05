@@ -1809,6 +1809,58 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 关闭 `APP_RESOURCE_SEARCH_ENABLE` 时 `fetchDashboardStats` 跳过 `/dashboard/downloader`，开启时正常请求。 */
+    @Test fun fetchDashboardStatsSkipsDownloaderEndpointWhenResourceSearchDisabled() = runBlocking {
+        ApiFixture().use { api ->
+            var policyEnabled = false
+            val requestedPaths = mutableListOf<String>()
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                requestedPaths += path
+                when {
+                    path.endsWith("/system/global/user") ->
+                        exchange.reply(200, """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":$policyEnabled}}""")
+                    path.endsWith("/dashboard/statistic") ->
+                        exchange.reply(200, """{"movie_count":12,"tv_count":4}""")
+                    path.endsWith("/dashboard/storage") ->
+                        exchange.reply(200, """{"used_storage":1024,"total_storage":4096}""")
+                    path.endsWith("/dashboard/downloader") ->
+                        exchange.reply(200, """{"download_speed":2048,"upload_speed":512,"download_size":8192}""")
+                    path.endsWith("/dashboard/transfer") ->
+                        exchange.reply(200, """[1,2,3,4,5,6,7]""")
+                    path.endsWith("/dashboard/cpu") ->
+                        exchange.reply(200, """15.5""")
+                    path.endsWith("/dashboard/memory") ->
+                        exchange.reply(200, """{"usage":42.0}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+
+            repo.fetchGlobalAgentPolicy()
+            assertFalse(repo.resourceSearchEnabled.value)
+            requestedPaths.clear()
+
+            val gatedStats = repo.fetchDashboardStats()
+            assertEquals(12, gatedStats.movieCount)
+            assertEquals(0.0, gatedStats.downloadSpeed, 0.0)
+            assertEquals(0.0, gatedStats.uploadSpeed, 0.0)
+            assertFalse(requestedPaths.any { it.endsWith("/dashboard/downloader") })
+
+            policyEnabled = true
+            repo.fetchGlobalAgentPolicy()
+            assertTrue(repo.resourceSearchEnabled.value)
+            requestedPaths.clear()
+
+            val fullStats = repo.fetchDashboardStats()
+            assertEquals(2048.0, fullStats.downloadSpeed, 0.0)
+            assertEquals(512.0, fullStats.uploadSpeed, 0.0)
+            assertEquals(8192.0, fullStats.totalDownloadBytes, 0.0)
+            assertTrue(requestedPaths.any { it.endsWith("/dashboard/downloader") })
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

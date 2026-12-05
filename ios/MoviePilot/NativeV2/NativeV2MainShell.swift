@@ -1529,6 +1529,9 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         snapshot: snapshot,
         currentLanguage: currentLanguage,
         onNavigate: { next in
+          guard policyStore.isResourceSearchEnabled || !Self.isResourceSearchGated(next) else {
+            return
+          }
           if selectedTab != .more {
             selectedTab = .more
             morePath = [.settingsHub, next]
@@ -1709,7 +1712,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   private static func isResourceSearchGated(_ destination: NativeWorkspaceDestination) -> Bool {
     switch destination {
     case .resources, .resourcesQuery, .sites, .downloads, .subscribeSearchSettings,
-      .mediaSourceSettings, .systemModule(.siteScope):
+      .mediaSourceSettings, .downloadersManage, .systemModule(.siteScope):
       true
     default:
       false
@@ -1719,7 +1722,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   /// 判断某项系统深链目标是否需要先完成全局策略同步再评估资源搜索门控。
   private static func requiresResourceSearchPolicy(_ target: AppDeepLink) -> Bool {
     switch target {
-    case .resources, .sites, .downloads, .subscribeSearchSettings, .mediaSourceSettings:
+    case .resources, .sites, .downloads, .subscribeSearchSettings, .mediaSourceSettings,
+      .downloadersManage:
       true
     case .systemModule(let rawDomain):
       Self.systemModuleDomain(for: rawDomain) == .siteScope
@@ -2017,6 +2021,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       openSettingsDestination(.mediaSourceSettings)
 
     case .downloadersManage:
+      guard policyStore.isResourceSearchEnabled else {
+        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+        return
+      }
       guard snapshot.user.isSuperuser else {
         routeHub.postBanner(t("仅管理员可访问下载器管理。"))
         return

@@ -1615,6 +1615,7 @@ data class DashboardSessionSnapshot(
     val schedules: List<ScheduledServiceDto> = emptyList(),
     val pluginMetas: List<PluginDashboardMetaDto> = emptyList(),
     val pluginWidgets: Map<String, String> = emptyMap(),
+    val includesDownloaderStats: Boolean = true,
 )
 
 /** 工作台内存会话快照。 */

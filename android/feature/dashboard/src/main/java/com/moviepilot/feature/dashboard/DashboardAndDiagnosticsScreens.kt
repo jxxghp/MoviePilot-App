@@ -172,6 +172,7 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val session by repository.session.collectAsState()
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin != false
     val dashboardScopeKey = auth?.let {
@@ -210,6 +211,12 @@ fun DashboardScreen(
     var isInitialLoading by remember(dashboardScopeKey) { mutableStateOf(initialCache == null) }
     var isRefreshing by remember(dashboardScopeKey) { mutableStateOf(false) }
     var dashboardRefreshRevision by remember(dashboardScopeKey) { mutableIntStateOf(0) }
+    var lastLoadedRevision by remember(dashboardScopeKey) {
+        mutableIntStateOf(if (initialCache != null) 0 else -1)
+    }
+    var loadedDownloaderStats by remember(dashboardScopeKey) {
+        mutableStateOf(initialCache?.includesDownloaderStats == true)
+    }
     val modules = remember(dashboardScopeKey) {
         mutableStateListOf<DashboardModuleToggle>().apply {
             addAll(mergeDashboardModules(savedModules, pluginMetas))
@@ -274,9 +281,10 @@ fun DashboardScreen(
     }
 
     suspend fun loadDashboard(requestRevision: Int) {
+        val allowDownloader = repository.resourceSearchEnabled.value
         try {
             coroutineScope {
-                val statsDef = async { repository.fetchDashboardStats() }
+                val statsDef = async { repository.fetchDashboardStats(includeDownloader = allowDownloader) }
                 val medalDef = async { repository.fetchCommunityProfileJson() }
                 val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
                 val metaDef = async { repository.fetchPluginDashboardMetas() }
@@ -294,6 +302,8 @@ fun DashboardScreen(
                 }
                 bgServices = loadedServices
                 pluginMetas = metas
+                lastLoadedRevision = requestRevision
+                loadedDownloaderStats = allowDownloader
 
                 val mergedModules = mergeDashboardModules(savedModules, metas)
                 modules.clear()
@@ -311,6 +321,7 @@ fun DashboardScreen(
                     schedules = loadedServices,
                     pluginMetas = metas,
                     pluginWidgets = widgetMap,
+                    includesDownloaderStats = allowDownloader,
                 )
             }
         } finally {
@@ -321,10 +332,12 @@ fun DashboardScreen(
         }
     }
 
-    LaunchedEffect(dashboardScopeKey, dashboardRefreshRevision) {
+    LaunchedEffect(dashboardScopeKey, dashboardRefreshRevision, resourceSearchEnabled) {
         if (auth == null) return@LaunchedEffect
-        if (initialCache == null || dashboardRefreshRevision > 0) {
-            isRefreshing = initialCache != null || dashboardRefreshRevision > 0
+        val needsRevisionLoad = dashboardRefreshRevision > lastLoadedRevision
+        val needsDownloaderLoad = resourceSearchEnabled && !loadedDownloaderStats
+        if (needsRevisionLoad || needsDownloaderLoad) {
+            isRefreshing = !isInitialLoading
             loadDashboard(dashboardRefreshRevision)
         } else {
             fetchMissingEnabledPluginWidgets()
@@ -555,12 +568,13 @@ fun DashboardScreen(
             }
 
             fun isPairableModule(id: String): Boolean = when (id) {
-                "storage", "downloader", "cpu", "memory", "trend" -> true
+                "storage", "cpu", "memory", "trend" -> true
+                DOWNLOADER_DASHBOARD_MODULE_ID -> resourceSearchEnabled
                 "bg_services" -> bgServices.isNotEmpty()
                 else -> false
             }
 
-            val enabledModules = modules.filter { it.enabled }
+            val enabledModules = visibleDashboardModules(modules, resourceSearchEnabled).filter { it.enabled }
 
             if (isInitialLoading) {
                 NativeDashboardSkeleton()
@@ -784,19 +798,26 @@ fun DashboardScreen(
                         title = "恢复默认",
                         selected = false,
                         onClick = {
+                            val reset = resetDashboardModulesPreservingGated(
+                                previousModules = modules.toList(),
+                                previousSaved = savedModules,
+                                pluginMetas = pluginMetas,
+                                resourceSearchEnabled = resourceSearchEnabled,
+                            )
                             modules.clear()
-                            modules.addAll(defaultDashboardModules(pluginMetas))
+                            modules.addAll(reset)
                             persistVisibleModules(resetToDefaults = true)
                             scope.launch { fetchMissingEnabledPluginWidgets() }
                         },
                     )
                 }
+                val editableModules = visibleDashboardModules(modules, resourceSearchEnabled)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 ) {
-                    items(modules.size, key = { modules[it].id }) { idx ->
-                        val mod = modules[idx]
+                    items(editableModules.size, key = { editableModules[it].id }) { visibleIdx ->
+                        val mod = editableModules[visibleIdx]
                         CinematicPanel(padding = 12.dp, showsShadow = false) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -824,47 +845,58 @@ fun DashboardScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx > 0) {
-                                            val item = modules.removeAt(idx)
-                                            modules.add(idx - 1, item)
-                                            persistVisibleModules()
-                                        }
+                                        val reordered = moveVisibleDashboardModule(
+                                            modules = modules.toList(),
+                                            moduleId = mod.id,
+                                            moveUp = true,
+                                            resourceSearchEnabled = resourceSearchEnabled,
+                                        )
+                                        modules.clear()
+                                        modules.addAll(reordered)
+                                        persistVisibleModules()
                                     },
-                                    enabled = idx > 0,
+                                    enabled = visibleIdx > 0,
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
                                         contentDescription = "上移",
-                                        tint = if (idx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (visibleIdx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx < modules.lastIndex) {
-                                            val item = modules.removeAt(idx)
-                                            modules.add(idx + 1, item)
-                                            persistVisibleModules()
-                                        }
+                                        val reordered = moveVisibleDashboardModule(
+                                            modules = modules.toList(),
+                                            moduleId = mod.id,
+                                            moveUp = false,
+                                            resourceSearchEnabled = resourceSearchEnabled,
+                                        )
+                                        modules.clear()
+                                        modules.addAll(reordered)
+                                        persistVisibleModules()
                                     },
-                                    enabled = idx < modules.lastIndex,
+                                    enabled = visibleIdx < editableModules.lastIndex,
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
                                         contentDescription = "下移",
-                                        tint = if (idx < modules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (visibleIdx < editableModules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 Switch(
                                     checked = mod.enabled,
                                     onCheckedChange = { checked ->
-                                        modules[idx] = mod.copy(enabled = checked)
-                                        persistVisibleModules()
-                                        if (checked && mod.pluginMeta != null) {
-                                            scope.launch { fetchMissingEnabledPluginWidgets() }
+                                        val rawIdx = modules.indexOfFirst { it.id == mod.id }
+                                        if (rawIdx >= 0) {
+                                            modules[rawIdx] = mod.copy(enabled = checked)
+                                            persistVisibleModules()
+                                            if (checked && mod.pluginMeta != null) {
+                                                scope.launch { fetchMissingEnabledPluginWidgets() }
+                                            }
                                         }
                                     },
                                     colors = SwitchDefaults.colors(

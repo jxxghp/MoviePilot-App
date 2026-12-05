@@ -1,6 +1,7 @@
 import { promptAction } from '@kit.ArkUI';
 import {
   MoviePilotRepository,
+  NativeHuksStore,
   MpMediaItem,
   mediaServerUnplayedEpisodeCount,
   mediaServerShowsWatchedBadge,
@@ -317,7 +318,7 @@ export struct HarmonyDiscoverPage {
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackSyncRevisionChanged') playbackSyncRevision: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
-  @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) modulesRaw: string = '';
+  @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @State private loading: boolean = true;
@@ -340,6 +341,7 @@ export struct HarmonyDiscoverPage {
   @State private showMusicAlbumSheet: boolean = false;
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
+  private hasLoadedRecommendSources: boolean = false;
   private scroller: Scroller = new Scroller();
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenExplore: (src: string) => void = () => {};
@@ -370,9 +372,29 @@ export struct HarmonyDiscoverPage {
     }).catch(() => {});
   }
 
+  /** 当启动水合或外部同步更新发现页模块配置时，及时刷新本地模块列表。 */
+  private onModulesRawChanged(): void {
+    if (this.modulesRaw.length === 0 || JSON.stringify(this.modules) === this.modulesRaw) {
+      return;
+    }
+    this.modules = this.hasLoadedRecommendSources
+      ? HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, this.extraRecommendSources)
+      : HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES);
+  }
+
+  /** 将当前发现页模块显隐与排序写入 AppStorage 并异步落盘，防止重启恢复默认。 */
+  private flushModulesToDisk(): void {
+    const snapshot = HarmonyAppearanceStore.saveDiscoverModules(this.modules);
+    NativeHuksStore.shared().saveAppearanceJson(snapshot).catch(() => {});
+  }
+
   private persistModules(next: CustomModulePref[]): void {
+    const serialized = JSON.stringify(next);
     this.modules = next;
-    this.modulesRaw = JSON.stringify(next);
+    if (this.modulesRaw !== serialized) {
+      this.modulesRaw = serialized;
+    }
+    this.flushModulesToDisk();
     this.loadOptionalModulesIfNeeded();
   }
 
@@ -399,6 +421,7 @@ export struct HarmonyDiscoverPage {
       this.popularTvs = res[5].slice(0, 14);
       this.musicAlbums = res[6].slice(0, 14);
       this.extraRecommendSources = res[7];
+      this.hasLoadedRecommendSources = true;
       this.modules = HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, res[7]);
     } catch {
       // keep existing state
@@ -487,6 +510,9 @@ export struct HarmonyDiscoverPage {
   }
 
   private toggleModule(idx: number, enabled: boolean): void {
+    if (idx < 0 || idx >= this.modules.length || this.modules[idx].enabled === enabled) {
+      return;
+    }
     const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref, i: number): CustomModulePref =>
       this.cloneModulePref(m, i === idx ? enabled : m.enabled)
     );
@@ -626,7 +652,10 @@ export struct HarmonyDiscoverPage {
         title: '编辑发现模块',
         cancelText: '完成',
         actionText: '恢复默认',
-        onCancel: () => { this.showModulesSheet = false; },
+        onCancel: () => {
+          this.flushModulesToDisk();
+          this.showModulesSheet = false;
+        },
         onAction: () => {
           this.persistModules(
             HarmonyAppearanceStore.mergeDiscoverModules('', this.extraRecommendSources, true)

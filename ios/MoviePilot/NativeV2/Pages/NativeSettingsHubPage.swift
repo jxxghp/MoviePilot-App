@@ -366,13 +366,13 @@ struct NativeSettingsHubPage: View {
           id: "native-settings-media-sources"
         ) { onNavigate(.mediaSourceSettings) }
         settingsRowDivider
+        navRow(
+          title: t("下载器"), subtitle: downloaderCount.map(countFmt) ?? t("新增与管理"),
+          symbol: "arrow.down.circle",
+          id: "native-settings-downloaders"
+        ) { onNavigate(.downloadersManage) }
+        settingsRowDivider
       }
-      navRow(
-        title: t("下载器"), subtitle: downloaderCount.map(countFmt) ?? t("新增与管理"),
-        symbol: "arrow.down.circle",
-        id: "native-settings-downloaders"
-      ) { onNavigate(.downloadersManage) }
-      settingsRowDivider
       navRow(
         title: t("媒体服务器"), subtitle: mediaServerCount.map(countFmt) ?? t("新增与管理"),
         symbol: "server.rack",
@@ -707,9 +707,9 @@ struct NativeSettingsHubPage: View {
         ep, as: NativeSettingsStorageBrief.self, requiring: .init(category: .admin)
       ).value
     }()
-    let allowSiteFetch = policyStore.isResourceSearchEnabled
+    let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
     async let sitesTask: [NativeSettingsSiteBrief]? = {
-      guard allowSiteFetch else { return nil }
+      guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
       return try? await session.request(
         ep, as: [NativeSettingsSiteBrief].self, requiring: .init(category: .admin)
@@ -730,6 +730,7 @@ struct NativeSettingsHubPage: View {
       ).value
     }()
     async let dlTask: [NativeDownloaderConf]? = {
+      guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["system", "setting", "Downloaders"]) else {
         return nil
       }

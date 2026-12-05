@@ -44,6 +44,7 @@ function createRepoHarness(getHandler) {
     shared: () => ({
       loadString: async () => '',
       saveString: async () => {},
+      saveWidgetSnapshot: async () => {},
     }),
   }
   const cfAccess = {
@@ -171,9 +172,59 @@ test('fetchGlobalAgentPolicy 与 clearSession：正确解析并同步 AppStorage
   assert.equal(storage.get(key), true)
 })
 
-test('源码接线约束：根壳路由/深链、更多页、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
+test('fetchDashboardStats：资源搜索禁用时跳过 dashboard/downloader 请求，启用时正常拉取下载器速率', async () => {
+  const requestedPaths = []
+  const { repo, MoviePilotRepository, storage } = createRepoHarness(async segments => {
+    const joined = segments.join('/')
+    requestedPaths.push(joined)
+    if (joined === 'dashboard/downloader') {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          download_speed: 2048,
+          upload_speed: 1024,
+          download_size: 4096,
+          upload_size: 512,
+        }),
+      }
+    }
+    return { status: 200, body: '{}' }
+  })
+  const key = MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE
+
+  // 默认启用：拉取 dashboard/downloader
+  let stats = await repo.fetchDashboardStats()
+  assert.ok(requestedPaths.includes('dashboard/downloader'))
+  assert.equal(stats.downloadSpeed, 2048)
+  assert.equal(stats.uploadSpeed, 1024)
+
+  // AppStorage 关闭时：自动跳过 dashboard/downloader
+  requestedPaths.length = 0
+  storage.set(key, false)
+  stats = await repo.fetchDashboardStats()
+  assert.ok(!requestedPaths.includes('dashboard/downloader'))
+  assert.equal(stats.downloadSpeed, 0)
+  assert.equal(stats.uploadSpeed, 0)
+  assert.equal(stats.downloadSize, 0)
+  assert.equal(stats.uploadSize, 0)
+
+  // 显式传参 false 同样跳过，传参 true 正常请求
+  requestedPaths.length = 0
+  storage.set(key, true)
+  stats = await repo.fetchDashboardStats(false)
+  assert.ok(!requestedPaths.includes('dashboard/downloader'))
+  assert.equal(stats.downloadSpeed, 0)
+
+  requestedPaths.length = 0
+  stats = await repo.fetchDashboardStats(true)
+  assert.ok(requestedPaths.includes('dashboard/downloader'))
+  assert.equal(stats.downloadSpeed, 2048)
+})
+
+test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
   const moreSrc = read('harmony/features/dashboard/src/main/ets/MoreHubPage.ets')
+  const dashboardSrc = read('harmony/features/dashboard/src/main/ets/DashboardPages.ets')
   const mediaDetailSrc = read('harmony/features/media/src/main/ets/MediaDetailPage.ets')
   const mediaServerDetailSrc = read('harmony/features/media/src/main/ets/MediaServerDetailPage.ets')
   const subscribeSrc = read('harmony/features/subscribe/src/main/ets/SubscribePages.ets')
@@ -205,31 +256,50 @@ test('源码接线约束：根壳路由/深链、更多页、媒体详情、订�
   assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*TextInput\(\{\s*placeholder:\s*'搜索关键词（留空跟随默认规则）'/)
   assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
 
-  // 5. SubscribePages.ets 隐藏立即搜索、跳过站点请求、隐藏搜索/站点表单项并保留原字段值
+  // 5. SubscribePages.ets 隐藏立即搜索、跳过站点与下载器请求、隐藏搜索/站点/下载与保存表单项并保留原字段值
   assert.match(subscribeSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(subscribeSrc, /if \(!this\.resourceSearchEnable \|\| this\.searchingSubId !== -1\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*MenuItem\(\{\s*content:\s*'立即搜索'\s*\}\)/)
   assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allSites\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allSites\)\s*:\s*repo\.fetchSites\(\)/)
+  assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allDownloaders\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allDownloaders\)\s*:\s*repo\.fetchDownloaders\(\)/)
   assert.match(subscribeSrc, /this\.resourceSearchEnable \? '搜索与集数范围' : '集数范围'/)
+  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*Text\('下载与保存'\)[\s\S]*?Text\('下载器'\)[\s\S]*?kind:\s*'downloader'[\s\S]*?Text\('保存路径'\)/)
   assert.match(subscribeSrc, /Text\(this\.resourceSearchEnable \? '站点与优先级规则' : '优先级规则'\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('订阅站点'\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('使用 IMDB ID 精确搜索'\)[\s\S]*?Text\('搜索间隔'\)/)
   assert.match(subscribeSrc, /keyword:\s*this\.edKeyword\.trim\(\)/)
+  assert.match(subscribeSrc, /savePath:\s*this\.edSavePath\.trim\(\)/)
+  assert.match(subscribeSrc, /downloader:\s*this\.edDownloader/)
   assert.match(subscribeSrc, /sites:\s*this\.edSites/)
   assert.match(subscribeSrc, /searchImdbid:\s*this\.edSearchImdb/)
   assert.match(subscribeSrc, /interval:\s*this\.edInterval/)
 
-  // 6. SettingsPages.ets 跳过站点请求、隐藏站点管理/订阅与搜索/权限项/站点资源更新卡
+  // 6. SettingsPages.ets 跳过站点与下载器请求、隐藏站点管理/订阅与搜索/下载器/权限项/站点资源更新卡，并拦截弹窗与 CRUD 入口
   assert.match(settingsSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)/)
+  assert.match(settingsSrc, /repo\.fetchDashboardStats\(this\.resourceSearchEnable\)/)
   assert.match(settingsSrc, /this\.resourceSearchEnable \? repo\.fetchSites\(\) : Promise\.resolve<MpSiteItem\[\]>\(\[\]\)/)
+  assert.match(settingsSrc, /this\.resourceSearchEnable \? repo\.fetchDownloaders\(\) : Promise\.resolve<MpServiceConfig\[\]>\(\[\]\)/)
+  assert.match(settingsSrc, /this\.showDownloadersSheet = false;[\s\S]*?if \(this\.showCrudEditor && this\.crudKind === 'downloader'\)\s*\{\s*this\.showCrudEditor = false;/)
+  assert.match(settingsSrc, /private openDownloadersSheet\(\):\s*void\s*\{\s*if \(this\.resourceSearchEnable === false\)\s*\{\s*return;\s*\}\s*this\.showDownloadersSheet = true;\s*\}/)
+  assert.match(settingsSrc, /private openServiceCrud\(kind:\s*string,\s*item:\s*MpServiceConfig \| null\):\s*void\s*\{\s*if \(kind === 'downloader' && this\.resourceSearchEnable === false\)\s*\{\s*return;\s*\}/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable && u\.permSearch !== false\)\s*\{\s*labels\.push\('搜索'\);\s*\}/)
   assert.match(settingsSrc, /private async openSubscribeSearchSettings\(\):\s*Promise<void>\s*\{\s*if \(this\.resourceSearchEnable === false\)\s*\{\s*return;\s*\}/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点资源搜索'\)/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdatePackageCard\(\s*'站点资源'/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点管理'\)/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'订阅与搜索'/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'下载器'[\s\S]*?onTap:\s*\(\)\s*=>\s*\{\s*this\.openDownloadersSheet\(\);\s*\}[\s\S]*?Divider\(\)/)
 
-  // 7. AgentChatPage.ets 切换快捷指令与空态副标题文案
+  // 7. DashboardPages.ets 隐藏下载器统计卡、跳过下载器速率请求并在模块定制弹窗隐藏下载器条目同时保留持久化配置
+  assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
+  assert.match(dashboardSrc, /repo\.fetchDashboardStats\(this\.resourceSearchEnable\)/)
+  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{\s*return this\.resourceSearchEnable \|\| modId !== 'downloader';\s*\}/)
+  assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable\)\s*\{/)
+  assert.match(dashboardSrc, /modulesSheetBuilder\(\)[\s\S]*?ForEach\(this\.visibleDashboardModules\(\)/)
+  assert.match(dashboardSrc, /private moveVisibleModule\(modId:\s*string,\s*delta:\s*number\):\s*void/)
+  assert.match(dashboardSrc, /private toggleModuleById\(modId:\s*string,\s*enabled:\s*boolean\):\s*void/)
+
+  // 8. AgentChatPage.ets 切换快捷指令与空态副标题文案
   assert.match(agentSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(agentSrc, /currentQuickSkills\(\):\s*string\[\][\s\S]*?if \(this\.resourceSearchEnable\)/)
   assert.match(agentSrc, /this\.resourceSearchEnable[\s\S]*?'检索资源、创建订阅、管理站点、识别文件与排查下载任务'[\s\S]*?'创建订阅、识别文件、查询媒体库与排查整理任务'/)
