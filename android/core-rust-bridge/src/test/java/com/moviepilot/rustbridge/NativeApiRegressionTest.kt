@@ -1529,6 +1529,286 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 插件新菜单以运行实例读能力/摘要，以源 ID 读实例清单/恢复项；仅请求摘要而非存储原值。 */
+    @Test fun pluginMenuReadsRealBackendContractsAndMetadata() = runBlocking {
+        ApiFixture().use { api ->
+            val paths = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                paths += path
+                when {
+                    path.endsWith("/plugin/") -> exchange.reply(200, """[
+                      {"id":"Demo","plugin_name":"源插件","installed":true,"author_url":"https://example.invalid/author",
+                       "runtime_status":"active","is_enabled":true,"release":true},
+                      {"id":"Demo_Copy","source_plugin_id":"Demo","is_instance":true,"instance_mode":"virtual",
+                       "plugin_name":"我的分身","is_default_target":true,"is_enabled":false,"runtime_status":"ready",
+                       "runtime_message":"等待加载","log_level_effective":"DEBUG"}]""")
+                    path.endsWith("/runtime/capabilities") -> {
+                        val query = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                            .encodedQuery(exchange.requestURI.rawQuery).build()
+                        assertEquals("Demo_Copy", query.queryParameter("plugin_id"))
+                        exchange.reply(200, """{"success":true,"data":{"commands":[{"cmd":"/check","plugin_id":"Demo_Copy"}],"actions":[],"services":[]}}""")
+                    }
+                    path.endsWith("/runtime/Demo_Copy/data/summary") -> exchange.reply(200,
+                        """{"success":true,"data":{"plugin_id":"Demo_Copy","count":1,"total_chars":8,"keys":[],"keys_truncated":false}}""")
+                    path.endsWith("/loglevel/Demo") -> exchange.reply(200, """{"success":true,"data":{"plugin_id":"Demo","instances":[
+                      {"instance_id":"Demo","effective_level":"INFO"},{"instance_id":"demo_copy","configured_level":"DEBUG","effective_level":"DEBUG"}]}}""")
+                    path.endsWith("/clone/Demo/restorable") -> exchange.reply(200,
+                        """[{"instance_id":"Demo_Old","suffix":"Old","plugin_name":"旧分身","has_config":true}]""")
+                    path.endsWith("/history/Demo") -> exchange.reply(200,
+                        """{"id":"Demo","plugin_name":"源插件","plugin_version":"2.0","history":{"2.0":"改进实例"}}""")
+                    path.endsWith("/readme/Demo") -> exchange.reply(200, """{"url":"https://example.invalid/readme"}""")
+                    path.endsWith("/releases/Demo") -> exchange.reply(200,
+                        """{"release_supported":true,"latest_version":"2.0","current_version":"1.0","items":[]}""")
+                    path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    path.endsWith("/plugin/statistic") || path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val plugins = repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)!!
+            assertEquals("https://example.invalid/author", plugins.first().authorUrl)
+            assertTrue(plugins.first().releaseSupported)
+            assertEquals("ready", plugins.last().runtimeState)
+            assertEquals("等待加载", plugins.last().runtimeMessage)
+            assertTrue(plugins.last().isInstance)
+            assertEquals("Demo", plugins.last().sourcePluginId)
+            assertFalse(plugins.last().isEnabled)
+            assertEquals("virtual", plugins.last().instanceMode)
+            assertEquals("DEBUG", plugins.last().logLevelEffective)
+            assertEquals("/check", repo.fetchPluginRuntimeCapabilities("Demo_Copy").getOrThrow().commands.single().cmd)
+            assertEquals("Demo_Copy", repo.fetchPluginDataSummary("Demo_Copy").getOrThrow().pluginId)
+            assertFalse(paths.any { it.endsWith("/runtime/Demo_Copy/data") })
+            val overview = repo.fetchPluginInstanceOverview("Demo").getOrThrow()
+            assertEquals("我的分身", overview.instances.last().displayName)
+            assertFalse(overview.instances.last().isDefaultTarget)
+            assertFalse(overview.instances.last().isEnabled)
+            assertTrue(overview.instances.last().enabledStateKnown)
+            assertEquals("Old", repo.fetchPluginRestorableInstances("Demo").getOrThrow().single().suffix)
+            val about = repo.fetchPluginAbout("Demo", "https://example.invalid/repo").getOrThrow()
+            assertEquals("改进实例", about.history["2.0"])
+            assertEquals("https://example.invalid/readme", about.readmeUrl)
+            assertEquals("1.0", repo.fetchPluginReleases("Demo").getOrThrow().currentVersion)
+            val before = paths.size
+            assertTrue(repo.fetchPluginInstanceOverview("Demo_Copy").isFailure)
+            assertTrue(repo.clonePlugin("Demo_Copy", PluginCloneRequestDto()).isFailure)
+            assertEquals(before, paths.size)
+        }
+    }
+
+    /** 默认目标、启停与日志覆盖走精确方法与请求体；HTTP错误或缺失success不得清缓存。 */
+    @Test fun pluginMenuWritesRequireBothHttpAndBusinessSuccessAndInvalidateCaches() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var payload = """{"success":true}"""
+            val requests = CopyOnWriteArrayList<Triple<String, String, String>>()
+            api.route = { exchange ->
+                requests += Triple(exchange.requestMethod, exchange.requestURI.path, exchange.requestBody.bufferedReader().readText())
+                exchange.reply(status, payload)
+            }
+            val repo = repository(); api.login(repo, "a")
+            requests.clear()
+            fun seed() {
+                repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "Demo"))
+                repo.cachedMarketPlugins = listOf(PluginItemDto(id = "Demo"))
+            }
+            seed()
+            repo.setPluginDefaultInstance("Demo", "Demo_Copy").getOrThrow()
+            assertEquals("PUT", requests.last().first)
+            assertTrue(requests.last().second.endsWith("/plugin/instances/Demo/Demo_Copy/default_target"))
+            assertNull(repo.cachedInstalledPlugins); assertNull(repo.cachedMarketPlugins)
+            repo.setPluginDefaultInstance("Demo", "Demo_Copy", false).getOrThrow()
+            assertEquals("DELETE", requests.last().first)
+            seed()
+            repo.setPluginInstanceEnabled("Demo_Copy", false).getOrThrow()
+            assertEquals("POST", requests.last().first)
+            assertTrue(requests.last().second.endsWith("/plugin/instance/Demo_Copy/enabled"))
+            assertEquals("false", kotlinx.serialization.json.Json.parseToJsonElement(requests.last().third).jsonObject["enabled"]?.jsonPrimitive?.content)
+            assertNull(repo.cachedInstalledPlugins)
+            repo.setPluginInstanceLogLevel("Demo", "Demo_Copy", "debug", "2026-12-05T00:00:00+08:00").getOrThrow()
+            assertEquals("PUT", requests.last().first)
+            val body = kotlinx.serialization.json.Json.parseToJsonElement(requests.last().third).jsonObject
+            assertEquals("DEBUG", body["level"]?.jsonPrimitive?.content)
+            assertEquals("2026-12-05T00:00:00+08:00", body["expires_at"]?.jsonPrimitive?.content)
+            repo.setPluginInstanceLogLevel("Demo", "Demo_Copy", null).getOrThrow()
+            assertEquals("DELETE", requests.last().first)
+            val before = requests.size
+            assertTrue(repo.setPluginInstanceLogLevel("Demo", "Demo_Copy", "DEBUG", "2026-12-05T00:00:00").isFailure)
+            assertEquals(before, requests.size)
+            for ((code, result) in listOf(500 to """{"success":true,"message":"拒绝变更"}""",
+                200 to """{"message":"缺少success"}""", 200 to """{"success":false,"message":"运行时正忙"}""")) {
+                status = code; payload = result; seed()
+                assertTrue(repo.setPluginDefaultInstance("Demo", "Demo_Copy").isFailure)
+                assertNotNull(repo.cachedInstalledPlugins)
+                assertFalse(repo.installPlugin("Demo", force = true).first)
+                assertEquals("GET", requests.last().first)
+                assertNotNull(repo.cachedInstalledPlugins)
+            }
+            payload = """{"success":true}"""; status = 500
+            assertFalse(repo.reloadPlugin("Demo").first)
+            assertEquals("POST", requests.last().first)
+            assertNotNull(repo.cachedInstalledPlugins)
+            status = 200
+            assertTrue(repo.reloadPlugin("Demo").first)
+            assertNull(repo.cachedInstalledPlugins); assertNull(repo.cachedMarketPlugins)
+        }
+    }
+
+    /** 克隆自动分配/恢复、部分注册失败和422字段错误分别处理，旧后端404不崩溃。 */
+    @Test fun pluginCloneHandlesRestorePartial422AndOldBackend() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var payload = """{"success":true,"data":{"instance_id":"Demo_21"}}"""
+            val bodies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/plugin/clone/Demo")) {
+                    assertEquals("POST", exchange.requestMethod)
+                    bodies += exchange.requestBody.bufferedReader().readText()
+                    exchange.reply(status, payload)
+                } else exchange.reply(404, """{"detail":"功能端点不存在"}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "Demo"))
+            val created = repo.clonePlugin("Demo", PluginCloneRequestDto()).getOrThrow()
+            assertEquals("Demo_21", created.instanceId)
+            assertFalse(created.partialSuccess)
+            val automatic = kotlinx.serialization.json.Json.parseToJsonElement(bodies.last()).jsonObject
+            assertEquals(kotlinx.serialization.json.JsonNull, automatic["suffix"])
+            assertEquals("true", automatic["restore_previous"]?.jsonPrimitive?.content)
+            assertFalse(automatic.containsKey("version"))
+            assertNull(repo.cachedInstalledPlugins)
+            payload = """{"success":false,"message":"实例已创建但注册失败","data":{"instance_id":"Demo_Old"}}"""
+            repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "Demo"))
+            val partial = repo.clonePlugin("Demo", PluginCloneRequestDto(suffix = " Old ", restorePrevious = false)).getOrThrow()
+            assertTrue(partial.partialSuccess)
+            assertEquals("Demo_Old", partial.instanceId)
+            assertEquals("实例已创建但注册失败", partial.message)
+            val restore = kotlinx.serialization.json.Json.parseToJsonElement(bodies.last()).jsonObject
+            assertEquals("Old", restore["suffix"]?.jsonPrimitive?.content)
+            assertEquals("false", restore["restore_previous"]?.jsonPrimitive?.content)
+            assertNull(repo.cachedInstalledPlugins)
+            status = 422
+            payload = """{"detail":[{"loc":["body","name"],"msg":"名称被拒绝"}]}"""
+            val error = repo.clonePlugin("Demo", PluginCloneRequestDto()).exceptionOrNull() as PluginApiException
+            assertEquals(listOf("名称被拒绝"), error.fieldErrors["name"])
+            assertTrue(error.message!!.contains("名称被拒绝"))
+            payload = """{"success":false,"message":"请求参数验证失败","data":[
+              {"location":["body","suffix"],"message":"后缀格式错误","error_type":"string_pattern_mismatch"}]}"""
+            val wrapped = repo.clonePlugin("Demo", PluginCloneRequestDto()).exceptionOrNull() as PluginApiException
+            assertEquals(listOf("后缀格式错误"), wrapped.fieldErrors["suffix"])
+            assertEquals("请求参数验证失败", wrapped.message)
+            val old = repo.fetchPluginRestorableInstances("Demo").exceptionOrNull() as PluginApiException
+            assertEquals(404, old.status)
+            assertEquals("功能端点不存在", old.message)
+        }
+    }
+
+    /** 说明入口网络或业务失败不丢失历史详情，其失败说明单列保留供原生UI提示。 */
+    @Test fun pluginAboutKeepsHistoryWhenDocumentationFails() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/history/Demo") -> exchange.reply(200,
+                        """{"id":"Demo","plugin_name":"演示","history":{"1.0":"初始版本"}}""")
+                    exchange.requestURI.path.endsWith("/readme/Demo") -> exchange.reply(503, """{"detail":"文档入口暂时不可用"}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val about = repo.fetchPluginAbout("Demo").getOrThrow()
+            assertEquals("初始版本", about.history["1.0"])
+            assertTrue(about.documentationUnavailable)
+            assertEquals("文档入口暂时不可用", about.documentationError)
+        }
+    }
+
+    /** 分身历史保留实例寻址，但 README 探测必须使用明确的源插件 ID。 */
+    @Test fun pluginCloneAboutReadsDocumentationBySourceIdentity() = runBlocking {
+        ApiFixture().use { api ->
+            val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+            api.route = { exchange ->
+                paths += exchange.requestURI.path
+                when {
+                    exchange.requestURI.path.endsWith("/history/Demo_Copy") -> exchange.reply(200,
+                        """{"id":"Demo","plugin_name":"演示","history":{"1.0":"初始版本"}}""")
+                    exchange.requestURI.path.endsWith("/readme/Demo") -> exchange.reply(200,
+                        """{"url":"https://example.invalid/source-readme"}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val about = repo.fetchPluginAbout("Demo_Copy", sourcePluginId = "Demo").getOrThrow()
+            assertEquals("https://example.invalid/source-readme", about.readmeUrl)
+            assertTrue(paths.any { it.endsWith("/history/Demo_Copy") })
+            assertTrue(paths.any { it.endsWith("/readme/Demo") })
+            assertFalse(paths.any { it.endsWith("/readme/Demo_Copy") })
+        }
+    }
+
+    /** 旧会话在途成功不能清除新实例缓存；取消仍向上传播而不是包成Result失败供UI误报。 */
+    @Test fun pluginMenuRejectsLateSessionResultsAndPropagatesCancellation() = runBlocking {
+        ApiFixture().use { api ->
+            var entered = CountDownLatch(1)
+            var release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/plugin/instance/Demo_Copy/enabled")) {
+                    entered.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"success":true}""")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.setPluginInstanceEnabled("Demo_Copy", false) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                repo.logout(); api.login(repo, "b")
+                repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "NewServer"))
+            } finally { release.countDown() }
+            val late = pending.await()
+            assertTrue(late.isFailure)
+            assertTrue(late.exceptionOrNull()!!.message!!.contains("会话"))
+            assertEquals("NewServer", repo.cachedInstalledPlugins!!.single().id)
+
+            entered = CountDownLatch(1); release = CountDownLatch(1)
+            val cancelled = async(kotlinx.coroutines.Dispatchers.IO) { repo.setPluginInstanceEnabled("Demo_Copy", true) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                cancelled.cancel()
+            } finally { release.countDown() }
+            var cancellationThrown = false
+            try { cancelled.await() } catch (_: kotlinx.coroutines.CancellationException) { cancellationThrown = true }
+            assertTrue(cancellationThrown)
+            assertEquals("NewServer", repo.cachedInstalledPlugins!!.single().id)
+        }
+    }
+
+    /** 切服发生在实例清单两阶段读取之间时，旧操作不向新实例发送安装列表请求。 */
+    @Test fun pluginMenuCompositeRequestNeverRebindsOverlayAfterServerSwitch() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val overlays = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/plugin/loglevel/Demo") -> {
+                        entered.countDown(); check(release.await(8, TimeUnit.SECONDS))
+                        exchange.reply(200, """{"success":true,"data":{"plugin_id":"Demo","instances":[]}}""")
+                    }
+                    exchange.requestURI.path.endsWith("/plugin/") -> { overlays += exchange.requestURI.path; exchange.reply(200, "[]") }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchPluginInstanceOverview("Demo") }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                repo.logout(); api.login(repo, "b")
+            } finally { release.countDown() }
+            assertTrue(pending.await().isFailure)
+            assertTrue(overlays.isEmpty())
+        }
+    }
+
     /** 关闭 `APP_RESOURCE_SEARCH_ENABLE` 时 `fetchDashboardStats` 跳过 `/dashboard/downloader`，开启时正常请求。 */
     @Test fun fetchDashboardStatsSkipsDownloaderEndpointWhenResourceSearchDisabled() = runBlocking {
         ApiFixture().use { api ->
