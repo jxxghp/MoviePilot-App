@@ -6,13 +6,14 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /** GitHub Release 中可安装的 Android 客户端版本信息。 */
@@ -34,9 +35,20 @@ class AppUpdateRepository(context: Context) {
         recordBlockedUntilMs = { preferences.edit().putLong(KEY_RATE_LIMIT_UNTIL, it).apply() },
     )
 
+    /** 是否允许自动检查；手动与自动检查继续共用本机 GitHub 限流窗口。 */
     var automaticChecksEnabled: Boolean
         get() = preferences.getBoolean(KEY_AUTOMATIC_CHECKS, false)
         set(value) { preferences.edit().putBoolean(KEY_AUTOMATIC_CHECKS, value).apply() }
+
+    /** 仅作用于版本、SHA 和 APK 请求的本机代理；空值保留系统代理和 VPN，不同步到实例。 */
+    var updateProxyUrl: String
+        get() = preferences.getString(KEY_UPDATE_PROXY_URL, "").orEmpty()
+        set(value) { preferences.edit().putString(KEY_UPDATE_PROXY_URL, normalizeProxyUrl(value)).apply() }
+
+    /** 宿主启动时回收进程中断遗留的过期安装包；在途下载和安装器仍持有的文件不受影响。 */
+    suspend fun pruneAbandonedApks() = withContext(Dispatchers.IO) {
+        AppUpdateApkCache.prune(File(appContext.cacheDir, "app_updates"))
+    }
 
     /** 判断当前应用是否获准启动 Android 系统 APK 安装确认页。 */
     fun canRequestPackageInstalls(): Boolean =
@@ -53,10 +65,21 @@ class AppUpdateRepository(context: Context) {
     }
 
     /** 查询最新稳定版；仅接受 GitHub 官方 API 发布的 HTTPS 资源。 */
-    suspend fun fetchLatestRelease(): AppReleaseInfo = withContext(Dispatchers.IO) {
+    suspend fun fetchLatestRelease(): AppReleaseInfo {
+        // 在每次调用入口重新读取；已长期持有的自动检查 Repository 也能获取新偏好。
+        val proxySnapshot = updateProxyUrl
+        return appUpdateWithinDeadline(CHECK_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) { fetchLatestRelease(proxySnapshot) }
+        }
+    }
+
+    /** 在同一限流互斥区内查询官方元数据，并使用调用入口的代理快照。 */
+    private suspend fun fetchLatestRelease(proxySnapshot: String): AppReleaseInfo {
         val json = releaseRequestMutex.withLock {
             rateLimit.requireAllowed()
-            readHttpsText(RELEASE_API_URL, MAX_METADATA_BYTES, rateLimit)
+            AppUpdateNetwork(proxySnapshot).use { network ->
+                network.readText(RELEASE_API_URL, MAX_METADATA_BYTES, rateLimit)
+            }
         }
         val release = JSONObject(json)
         val tag = release.optString("tag_name").trim().removePrefix("v")
@@ -79,7 +102,7 @@ class AppUpdateRepository(context: Context) {
         }
         val selectedApk = apk ?: error("Release 中没有适用于此设备架构的 APK")
         val checksumAsset = checksum ?: error("Release 未提供 SHA256SUMS，已停止安装以保护设备")
-        AppReleaseInfo(
+        return AppReleaseInfo(
             version = tag,
             notes = release.optString("body").trim().take(MAX_RELEASE_NOTES_CHARS),
             releaseUrl = requireGithubUrl(release.optString("html_url")),
@@ -89,59 +112,106 @@ class AppUpdateRepository(context: Context) {
         )
     }
 
-    /** 将已校验的 APK 下载到应用私有缓存，并显式交给 Android 安装确认界面。 */
-    suspend fun downloadAndInstall(release: AppReleaseInfo, currentVersion: String) = withContext(Dispatchers.IO) {
-        require(isNewerVersion(release.version, currentVersion)) { "当前已是最新版本" }
-        val parsedChecksumsUrl = URL(release.checksumsUrl)
-        require(parsedChecksumsUrl.protocol == "https" && parsedChecksumsUrl.host.equals("github.com", true)) {
-            "SHA256SUMS 链接必须来自 GitHub HTTPS"
-        }
-        val checksums = readGithubReleaseAsset(release.checksumsUrl, MAX_METADATA_BYTES)
-        val expectedHash = parseSha256(checksums, release.apkName)
-        val directory = File(appContext.cacheDir, "app_updates").apply { mkdirs() }
-        val apkFile = File(directory, release.apkName)
-        require(apkFile.canonicalFile.parentFile == directory.canonicalFile) { "无效的安装包名称" }
-        downloadHttpsFile(release.apkUrl, apkFile)
-        val actualHash = sha256(apkFile)
-        if (!actualHash.equals(expectedHash, ignoreCase = true)) {
-            apkFile.delete()
-            error("安装包校验失败，已删除下载文件")
-        }
-        val packageInfo = appContext.packageManager.getPackageArchiveInfo(
-            apkFile.absolutePath,
-            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
-        ) ?: error("下载文件不是有效 APK")
-        require(packageInfo.packageName == appContext.packageName) { "APK 包名与当前客户端不一致" }
-        require(packageInfo.versionName?.removePrefix("v") == release.version) { "APK 版本与 Release 标签不一致" }
-        val installedSigners = appContext.packageManager.getPackageInfo(
-            appContext.packageName,
-            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
-        ).signingInfo?.apkContentsSigners.orEmpty().map { signer -> sha256(signer.toByteArray()) }.toSet()
-        val downloadedSigners = packageInfo.signingInfo?.apkContentsSigners.orEmpty().map { signer -> sha256(signer.toByteArray()) }.toSet()
-        require(installedSigners.isNotEmpty() && installedSigners == downloadedSigners) {
-            "APK 签名与当前安装版本不一致，已停止安装"
-        }
-        withContext(Dispatchers.Main) {
-            val apkUri: Uri = FileProvider.getUriForFile(
-                appContext,
-                "${appContext.packageName}.fileprovider",
-                apkFile,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, APK_MIME_TYPE)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    /** 完成下载和校验后由前台宿主启动安装器；宿主须通过结果回调释放交接的缓存文件。 */
+    @Suppress("DEPRECATION")
+    suspend fun downloadAndInstall(
+        release: AppReleaseInfo,
+        currentVersion: String,
+        launchInstaller: suspend (Intent, File) -> Unit,
+        onProgress: (AppUpdateProgress) -> Unit = {},
+        beforeInstall: suspend () -> Unit = {},
+    ) {
+        val proxySnapshot = updateProxyUrl
+        appUpdateWithinDeadline(INSTALL_TIMEOUT_MS) {
+            downloadMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    require(isNewerVersion(release.version, currentVersion)) { "当前已是最新版本" }
+                    require(AppUpdateUrls.source(release.checksumsUrl).host == "github.com") { "SHA256SUMS 链接必须来自 GitHub HTTPS" }
+                    AppUpdateUrls.source(release.apkUrl)
+                    AppUpdateNetwork(proxySnapshot).use { network ->
+                        onProgress(AppUpdateProgress(AppUpdateStage.CHECKSUM))
+                        val checksums = network.readText(release.checksumsUrl, MAX_METADATA_BYTES)
+                        val expectedHash = parseSha256(checksums, release.apkName)
+                        withAppUpdateTemporaryApk(File(appContext.cacheDir, "app_updates")) { apkFile ->
+                            network.download(release.apkUrl, apkFile, MAX_APK_BYTES, onProgress)
+                            currentCoroutineContext().ensureActive()
+                            onProgress(AppUpdateProgress(AppUpdateStage.VERIFYING))
+                            if (!sha256(apkFile).equals(expectedHash, ignoreCase = true)) {
+                                throw AppUpdateVerificationException(AppUpdateVerificationFailure.CHECKSUM)
+                            }
+                            verifyPackage(apkFile, release.version)
+                            currentCoroutineContext().ensureActive()
+                            withContext(Dispatchers.Main) {
+                                currentCoroutineContext().ensureActive()
+                                onProgress(AppUpdateProgress(AppUpdateStage.INSTALLER))
+                                // 下载可在后台继续，但系统安装器只能在前台宿主恢复后交接。
+                                beforeInstall()
+                                currentCoroutineContext().ensureActive()
+                                val apkUri: Uri = FileProvider.getUriForFile(
+                                    appContext,
+                                    "${appContext.packageName}.fileprovider",
+                                    apkFile,
+                                )
+                                // 显式请求安装结果；不使用 NEW_TASK，以免系统提前返回取消而仍在读取 APK。
+                                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                                    setDataAndType(apkUri, APK_MIME_TYPE)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                                }
+                                // 必须紧邻安装交接再次检查，防止取消后排队的主线程回调启动安装器。
+                                currentCoroutineContext().ensureActive()
+                                launchInstaller(intent, apkFile)
+                            }
+                        }
+                    }
+                }
             }
-            appContext.startActivity(intent)
         }
+    }
+
+    /** 对 APK 包名、发布版本和当前安装签名逐项校验，阻塞平台调用前后检查取消。 */
+    private suspend fun verifyPackage(apkFile: File, version: String) {
+        // PackageManager 解析和 Binder 调用无法保证平台即时中断；前后均检查取消，
+        // 即便底层晚返回也绝不会继续安装，随后 finally 删除该次独占 APK。
+        val packageInfo = try {
+            runInterruptible(Dispatchers.IO) {
+                appContext.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+            }
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw AppUpdateVerificationException(AppUpdateVerificationFailure.INVALID_APK)
+        } ?: throw AppUpdateVerificationException(AppUpdateVerificationFailure.INVALID_APK)
+        currentCoroutineContext().ensureActive()
+        if (packageInfo.packageName != appContext.packageName) throw AppUpdateVerificationException(AppUpdateVerificationFailure.PACKAGE_NAME)
+        if (packageInfo.versionName?.removePrefix("v") != version) throw AppUpdateVerificationException(AppUpdateVerificationFailure.VERSION)
+        val installedSigners = runInterruptible(Dispatchers.IO) {
+            appContext.packageManager.getPackageInfo(
+                appContext.packageName,
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+        }.signingInfo?.apkContentsSigners.orEmpty().map { signer -> sha256(signer.toByteArray()) }.toSet()
+        currentCoroutineContext().ensureActive()
+        val downloadedSigners = packageInfo.signingInfo?.apkContentsSigners.orEmpty().map { signer -> sha256(signer.toByteArray()) }.toSet()
+        if (installedSigners.isEmpty() || installedSigners != downloadedSigners) {
+            throw AppUpdateVerificationException(AppUpdateVerificationFailure.SIGNATURE)
+        }
+        currentCoroutineContext().ensureActive()
     }
 
     companion object {
         private const val PREFERENCES = "moviepilot_app_update_v1"
         private const val KEY_AUTOMATIC_CHECKS = "automatic_checks_enabled"
         private const val KEY_RATE_LIMIT_UNTIL = "github_rate_limit_until_ms"
+        private const val KEY_UPDATE_PROXY_URL = "update_proxy_url"
         private val releaseRequestMutex = Mutex()
+        private val downloadMutex = Mutex()
+        private const val CHECK_TIMEOUT_MS = 90_000L
+        private const val INSTALL_TIMEOUT_MS = 15 * 60_000L
         private const val RELEASE_API_URL = "https://api.github.com/repos/jxxghp/MoviePilot-App/releases/latest"
-        private const val MAX_METADATA_BYTES = 2 * 1024 * 1024
+        private const val MAX_METADATA_BYTES = 2L * 1024L * 1024L
         private const val MAX_APK_BYTES = 250L * 1024L * 1024L
         private const val MAX_RELEASE_NOTES_CHARS = 12_000
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
@@ -165,152 +235,47 @@ class AppUpdateRepository(context: Context) {
                 val match = SHA256_LINE.matchEntire(line.trim()) ?: return@mapNotNull null
                 val name = match.groupValues[2].removePrefix("*")
                 match.groupValues[1].takeIf { name == fileName }
-            }.singleOrNull() ?: error("SHA256SUMS 中没有唯一的安装包校验值")
+            }.singleOrNull() ?: throw AppUpdateVerificationException(AppUpdateVerificationFailure.CHECKSUM_MANIFEST)
         }
 
         private val SHA256_LINE = Regex("^([a-fA-F0-9]{64})\\s+(.+)$")
 
+        /** 仅解析稳定版数字版本，拒绝预发布、异常段数和数值溢出。 */
         private fun parseVersion(value: String): List<Long>? {
             val normalized = value.trim().removePrefix("v")
             if (!normalized.matches(Regex("\\d+(?:\\.\\d+){1,3}"))) return null
             return normalized.split('.').map { it.toLongOrNull() ?: return null }
         }
 
-        private fun requireGithubUrl(raw: String): String {
-            val url = URL(raw)
-            require(url.protocol == "https" && url.host.equals("github.com", true) ||
-                url.protocol == "https" && url.host.equals("api.github.com", true)) {
-                "GitHub Release 返回了非可信链接"
-            }
-            return url.toString()
-        }
+        /** 校验并规范化更新专用代理，空字符串表示系统默认；错误信息不包含原始输入。 */
+        fun normalizeProxyUrl(raw: String): String = AppUpdateProxy.normalize(raw)
 
-        private fun readGithubReleaseAsset(rawUrl: String, maxBytes: Int): String {
-            val connection = openTrustedGithubConnection(rawUrl, mapOf("User-Agent" to "MoviePilot-Android-App"))
-            try {
-                check(connection.responseCode in 200..299) { "GitHub 请求失败（HTTP ${connection.responseCode}）" }
-                check(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "GitHub 响应超出大小限制" }
-                val bytes = connection.inputStream.use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= maxBytes) { "GitHub 响应超出大小限制" }
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                }
-                return bytes.toString(Charsets.UTF_8)
-            } finally {
-                connection.disconnect()
-            }
-        }
+        /** 保留官方 GitHub HTTPS 源地址，禁止把镜像或未校验重定向持久化。 */
+        private fun requireGithubUrl(raw: String): String = AppUpdateUrls.source(raw).toString()
 
-        private fun openTrustedGithubConnection(rawUrl: String, headers: Map<String, String>): HttpURLConnection {
-            val allowedHosts = setOf("github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
-            var current = URL(rawUrl)
-            repeat(6) { redirectCount ->
-                require(current.protocol == "https" && current.host.lowercase() in allowedHosts) {
-                    "GitHub Release 请求包含非可信地址"
-                }
-                val connection = (current.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    instanceFollowRedirects = false
-                    headers.forEach { (name, value) -> setRequestProperty(name, value) }
-                }
-                val status = connection.responseCode
-                if (status in 300..399) {
-                    val location = connection.getHeaderField("Location")
-                    connection.disconnect()
-                    check(redirectCount < 5 && !location.isNullOrBlank()) { "GitHub Release 重定向异常" }
-                    current = URL(current, location)
-                } else {
-                    return connection
-                }
-            }
-            error("GitHub Release 重定向次数超限")
-        }
-
-        private fun readHttpsText(rawUrl: String, maxBytes: Int, rateLimit: AppUpdateRateLimit): String {
-            val connection = openTrustedGithubConnection(
-                rawUrl,
-                mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "MoviePilot-Android-App"),
-            )
-            try {
-                val status = connection.responseCode
-                rateLimit.recordResponse(
-                    status = status,
-                    retryAfter = connection.getHeaderField("Retry-After"),
-                    remaining = connection.getHeaderField("X-RateLimit-Remaining"),
-                    reset = connection.getHeaderField("X-RateLimit-Reset"),
-                )
-                if (status == 403 || status == 429) rateLimit.requireAllowed()
-                check(status in 200..299) { "GitHub 请求失败（HTTP $status）" }
-                check(connection.contentLengthLong <= maxBytes || connection.contentLengthLong < 0) { "GitHub 响应超出大小限制" }
-                val bytes = connection.inputStream.use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= maxBytes) { "GitHub 响应超出大小限制" }
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                }
-                return bytes.toString(Charsets.UTF_8)
-            } finally {
-                connection.disconnect()
-            }
-        }
-
-        private fun downloadHttpsFile(rawUrl: String, destination: File) {
-            val connection = openTrustedGithubConnection(rawUrl, mapOf("User-Agent" to "MoviePilot-Android-App"))
-            try {
-                check(connection.responseCode in 200..299) { "APK 下载失败（HTTP ${connection.responseCode}）" }
-                check(connection.contentLengthLong in 1..MAX_APK_BYTES) { "APK 文件大小无效或超过限制" }
-                connection.inputStream.use { input -> destination.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= MAX_APK_BYTES) { "APK 超出大小限制" }
-                        output.write(buffer, 0, count)
-                    }
-                    check(total == connection.contentLengthLong) { "APK 下载不完整" }
-                } }
-            } catch (error: Throwable) {
-                destination.delete()
-                throw error
-            } finally {
-                connection.disconnect()
-            }
-        }
-
+        /** 对签名证书等内存字节计算固定长度 SHA256 摘要。 */
         private fun sha256(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
 
-        private fun sha256(file: File): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
+        /** 分块计算安装包摘要，避免大文件占用内存并及时响应取消。 */
+        private suspend fun sha256(file: File): String {
+            val context = currentCoroutineContext()
+            return runInterruptible(Dispatchers.IO) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        context.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
+                    }
                 }
+                context.ensureActive()
+                digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             }
-            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
     }
 }
