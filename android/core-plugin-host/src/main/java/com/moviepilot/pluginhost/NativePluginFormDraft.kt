@@ -132,6 +132,7 @@ internal data class NativePluginFormSaveState(
 internal suspend fun coordinateNativePluginFormSave(
     submit: suspend () -> Boolean,
     isCurrent: () -> Boolean,
+    onSaved: () -> Unit = {},
     finish: (success: Boolean, publish: Boolean) -> Unit,
 ): Boolean {
     var success = false
@@ -140,11 +141,13 @@ internal suspend fun coordinateNativePluginFormSave(
         val accepted = submit()
         currentCoroutineContext().ensureActive()
         success = accepted && isCurrent()
-        return success
     } finally {
         val publish = currentCoroutineContext().isActive && isCurrent()
         finish(success && publish, publish)
     }
+    // 先发布 saving=false/dirty，再通知宿主，避免同步刷新把成功中的表单提前卸载。
+    if (success && currentCoroutineContext().isActive && isCurrent()) onSaved()
+    return success
 }
 
 /** 标记一个渲染实例的寿命，旧请求不能更新新草稿的状态。 */

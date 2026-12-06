@@ -748,6 +748,7 @@ data class VuePluginSessionPayload(
  * 动态插件表单原生渲染宿主（1:1 对齐 iOS `NativePluginFormView.swift` + 100% JsonNull 免疫）：
  * - 消费 Rust `planPluginForm` 规划树 + `analyzeCron` + `applyPluginPatch` 无损合并完整服务端模型；
  * - 支持 `VSwitch`/`VCheckbox`/`VCronField`/`VSelect`(单选与多选)/`VAutocomplete`/`VCombobox`/`VSlider`/`VAlert`/`VAceEditor`/`VTextarea`/`VTextField`/`VBtn`(同源动作调用)；
+ * - 成功保存先发布 saving/dirty 再通知 `onSaved`；`documentVersion` 使相同 JSON 的权威重取也重置草稿。
  * - 若插件声明 `render_mode == "vue"` 或存在自定义不支持组件，支持无缝切换至免登隔离 Vue 模块联邦 WebView。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -761,6 +762,9 @@ fun NativePluginFormRenderer(
     onTriggerAction: (suspend (api: String, method: String, paramsJson: String?) -> Pair<Boolean, String>)? = null,
     onDirtyChanged: ((Boolean) -> Unit)? = null,
     onSavingChanged: ((Boolean) -> Unit)? = null,
+    onSaved: (() -> Unit)? = null,
+    documentVersion: Long = 0,
+    saveEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -818,15 +822,16 @@ fun NativePluginFormRenderer(
     val initialModel = remember(originalModelJson) {
         runCatching { json.parseToJsonElement(originalModelJson).safeObj() }.getOrNull() ?: JsonObject(emptyMap())
     }
-    val draftValues = remember(pluginId, documentJson) {
+    val draftValues = remember(pluginId, documentJson, documentVersion) {
         mutableStateMapOf<String, String>().apply {
             initialModel.forEach { (k, v) -> put(k, nativePluginDraftText(v)) }
         }
     }
-    val typedEdits = remember(pluginId, documentJson) { mutableStateMapOf<String, JsonElement>() }
-    var saveState by remember(pluginId, documentJson) { mutableStateOf(NativePluginFormSaveState()) }
-    var saveJob by remember(pluginId, documentJson) { mutableStateOf<Job?>(null) }
-    val lifetime = remember(pluginId, documentJson, vueSession.serverUrl, vueSession.authToken) { NativePluginFormLifetime() }
+    val typedEdits = remember(pluginId, documentJson, documentVersion) { mutableStateMapOf<String, JsonElement>() }
+    var saveState by remember(pluginId, documentJson, documentVersion) { mutableStateOf(NativePluginFormSaveState()) }
+    var saveJob by remember(pluginId, documentJson, documentVersion) { mutableStateOf<Job?>(null) }
+    // 同文档也可能是服务端复位一次性开关后的新快照，只重建编辑状态，不重建滚动容器。
+    val lifetime = remember(pluginId, documentJson, documentVersion, vueSession.serverUrl, vueSession.authToken) { NativePluginFormLifetime() }
     DisposableEffect(lifetime) {
         onDispose {
             lifetime.dispose()
@@ -1126,9 +1131,9 @@ fun NativePluginFormRenderer(
         }
         Spacer(Modifier.height(6.dp))
         Button(
-            enabled = !saveState.isSaving,
+            enabled = saveEnabled && !saveState.isSaving,
             onClick = {
-                if (!saveState.isSaving) {
+                if (saveEnabled && !saveState.isSaving) {
                     val submittedDraft = draftValues.toMap()
                     val submittedTypes = typedEdits.toMap()
                     saveState = saveState.beginSave()
@@ -1155,6 +1160,7 @@ fun NativePluginFormRenderer(
                                         onDirtyChanged?.invoke(saveState.isDirty)
                                     }
                                 },
+                                onSaved = { onSaved?.invoke() },
                             )
                             if (lifetime.isCurrent) {
                                 actionFeedback = success to when {

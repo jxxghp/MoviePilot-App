@@ -170,6 +170,163 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 成功保存/动作后重取两个真实端点，一次性开关可以返回与初始完全相同的文档。 */
+    @Test fun pluginMutationReloadsAuthoritativePageAndFormWithoutRepeatingWrites() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            var version = 0
+            val form = """{"conf":[{"component":"VSwitch","props":{"model":"run_once"}}],"model":{"run_once":false}}"""
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                requests += "${exchange.requestMethod} $path"
+                when {
+                    path.endsWith("/plugin/form/SyntheticPlugin") -> exchange.reply(200, form)
+                    path.endsWith("/plugin/page/SyntheticPlugin") -> exchange.reply(200, """{"page":[{"component":"VAlert","text":"version-$version"}]}""")
+                    path.endsWith("/plugin/SyntheticPlugin/run") -> { version += 1; exchange.reply(200, """{"success":true,"message":"已执行","data":{}}""") }
+                    path.endsWith("/plugin/SyntheticPlugin") -> {
+                        assertEquals("PUT", exchange.requestMethod)
+                        assertEquals("""{"run_once":true}""", exchange.requestBody.bufferedReader().readText())
+                        version += 1
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val initial = repo.fetchPluginFormJson("SyntheticPlugin", session)
+            assertTrue(repo.fetchPluginPageJson("SyntheticPlugin", session)!!.contains("version-0"))
+            assertTrue(repo.savePluginFormModel("SyntheticPlugin", """{"run_once":true}""", session))
+            assertEquals(initial, repo.fetchPluginFormJson("SyntheticPlugin", session))
+            assertTrue(repo.fetchPluginPageJson("SyntheticPlugin", session)!!.contains("version-1"))
+            assertTrue(repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", "{}", session).first)
+            assertEquals(initial, repo.fetchPluginFormJson("SyntheticPlugin", session))
+            assertTrue(repo.fetchPluginPageJson("SyntheticPlugin", session)!!.contains("version-2"))
+            assertEquals(1, requests.count { it == "PUT /a/api/v1/plugin/SyntheticPlugin" })
+            assertEquals(1, requests.count { it == "POST /a/api/v1/plugin/SyntheticPlugin/run" })
+            assertEquals(3, requests.count { it == "GET /a/api/v1/plugin/form/SyntheticPlugin" })
+            assertEquals(3, requests.count { it == "GET /a/api/v1/plugin/page/SyntheticPlugin" })
+        }
+    }
+
+    /** 动作只有 HTTP/业务双成功才触发刷新；根错误含 data 时也不能被解包掩盖。 */
+    @Test fun pluginActionChecksBusinessReceiptWithoutRetryingTheOperation() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            var status = 200
+            var body = "{}"
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertEquals("""{"value":1}""", exchange.requestBody.bufferedReader().readText())
+                exchange.reply(status, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            for ((code, receipt, expected) in listOf(
+                Triple(200, """{"success":true,"message":"完成","data":{}}""", true),
+                Triple(200, """{"success":false,"message":"拒绝","data":{"success":true}}""", false),
+                Triple(200, """{"success":"true"}""", false),
+                Triple(500, """{"success":true}""", false),
+                Triple(200, """{"custom":"ok"}""", true),
+            )) {
+                status = code; body = receipt
+                val before = requests.size
+                assertEquals(expected, repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", """{"value":1}""", session).first)
+                assertEquals(before + 1, requests.size)
+                assertEquals("POST /a/api/v1/plugin/SyntheticPlugin/run", requests.last())
+            }
+        }
+    }
+
+    /** 同实例重登/换账号/切服后的旧页面操作均不能重新绑定新凭据发送。 */
+    @Test fun pluginActionRejectsStaleGenerationBeforeSending() = runBlocking {
+        for ((instance, account) in listOf("a" to 7, "a" to 8, "b" to 7)) {
+            ApiFixture().use { api ->
+                val requests = CopyOnWriteArrayList<String>()
+                api.route = { exchange -> requests += exchange.requestURI.path; exchange.reply(200, """{"success":true}""") }
+                val repo = repository(); api.login(repo, "a")
+                val old = repo.capturePluginFormSession()!!
+                repo.logout(); api.login(repo, instance, account)
+                assertFalse(repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", "{}", old).first)
+                assertTrue(requests.isEmpty())
+            }
+        }
+    }
+
+    /** 已送达旧实例的动作不能撤回，但其迟到成功不可刷新新页面。 */
+    @Test fun pluginActionRejectsLateSuccessAfterSwitch() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"success":true}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", "{}", session) }
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                repo.logout(); api.login(repo, "b")
+            } finally { release.countDown() }
+            assertFalse(pending.await().first)
+            assertEquals(listOf("/a/api/v1/plugin/SyntheticPlugin/run"), requests.toList())
+        }
+    }
+
+    /** 动作取消必须向上传播，不作失败提示或成功刷新，也不得自动重发。 */
+    @Test fun pluginActionPropagatesCancellationWithoutRetry() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"success":true}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", "{}", session) }
+            try {
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                pending.cancel()
+            } finally { release.countDown() }
+            var cancelled = false
+            try { pending.await() } catch (_: kotlinx.coroutines.CancellationException) { cancelled = true }
+            assertTrue(cancelled)
+            assertEquals(listOf("/a/api/v1/plugin/SyntheticPlugin/run"), requests.toList())
+        }
+    }
+
+    /** 重新读取拒绝失败文档；动作与 GET 仍容许同一认证代次的用户资料水合。 */
+    @Test fun pluginRefreshRejectsInvalidDocumentAndKeepsHydratedSession() = runBlocking {
+        ApiFixture().use { api ->
+            var body = "{}"
+            api.route = { exchange -> exchange.reply(200, body) }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            api.currentUser = { it.reply(200, """{"id":7,"name":"hydrated","is_superuser":true,"permissions":{}}""") }
+            repo.hydrateAuthenticatedSession()
+            assertTrue(repo.isPluginFormSessionCurrent(session))
+            for (invalid in listOf("<html>gateway</html>", "{broken}", "null", """{"success":false,"data":{"conf":[]}}""", """{"success":true,"data":null}""")) {
+                body = invalid
+                assertNull(repo.fetchPluginFormJson("SyntheticPlugin", session))
+                assertNull(repo.fetchPluginPageJson("SyntheticPlugin", session))
+            }
+            body = """{"success":true,"data":{"conf":[],"model":{}}}"""
+            assertEquals(body, repo.fetchPluginFormJson("SyntheticPlugin", session))
+            body = """{"success":true,"data":[]}"""
+            assertEquals(body, repo.fetchPluginPageJson("SyntheticPlugin", session))
+            body = """{"success":true}"""
+            assertTrue(repo.triggerPluginAction("plugin/SyntheticPlugin/run", "GET", expectedSession = session).first)
+        }
+    }
+
     /** 构造只绑定当前回环实例的公开选项；系统私钥和真实账号均不参与。 */
     private fun nativePasskeyOptions(instance: String): String {
         val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
