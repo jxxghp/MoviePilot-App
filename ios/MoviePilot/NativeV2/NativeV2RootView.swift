@@ -123,8 +123,12 @@ struct NativeV2RootView: View {
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
                 .frame(maxWidth: 680)
-                .onChange(of: authenticated) { _ in scroll.scrollTo("native-v2-top", anchor: .top) }
-                .onChange(of: model.form) { _ in scroll.scrollTo("native-v2-top", anchor: .top) }
+                .onChange(of: authenticated) { _ in
+                  if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+                }
+                .onChange(of: model.form) { _ in
+                  if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+                }
               }
             }
             .navigationTitle("")

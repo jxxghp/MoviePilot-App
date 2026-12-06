@@ -658,7 +658,6 @@ final class NativeAgentPetWindowCoordinator {
       return
     }
     self.hostMainWindow = mainWindow
-    syncSafeAreaAndModalState()
 
     if let existingWindow = overlayWindow, existingWindow.windowScene === scene,
       hostingController != nil, sameAnchor
@@ -687,9 +686,10 @@ final class NativeAgentPetWindowCoordinator {
       self.hostingController = hc
       applyDesiredHitRegion()
     }
-    // UIViewRepresentable 更新期间不发布 SwiftUI 状态；按主线程顺序交付最新快照。
+    // UIViewRepresentable 更新期间不发布 SwiftUI 状态；按主线程顺序交付安全区、模态态与最新快照。
     DispatchQueue.main.async { [weak self, weak anchor] in
       guard let self, let anchor, self.anchorView === anchor else { return }
+      self.syncSafeAreaAndModalState()
       if self.windowState.presentation != presentation {
         self.windowState.presentation = presentation
       }
@@ -859,7 +859,9 @@ private final class NativeAgentPetWindowMountProbeView: UIView {
     if window != nil {
       onWindowChanged?()
     } else {
-      NativeAgentPetWindowCoordinator.shared.syncSafeAreaAndModalState()
+      DispatchQueue.main.async {
+        NativeAgentPetWindowCoordinator.shared.syncSafeAreaAndModalState()
+      }
     }
   }
 }

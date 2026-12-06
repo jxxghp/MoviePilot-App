@@ -537,7 +537,7 @@ struct NativeDashboardPage: View {
         }
       } else {
         CinematicPanel(padding: 0) {
-          LazyVStack(spacing: 0) {
+          VStack(spacing: 0) {
             ForEach(Array(recentImports.prefix(6).enumerated()), id: \.element.id) { index, item in
               if index > 0 { CinematicFormDivider() }
               Group {
