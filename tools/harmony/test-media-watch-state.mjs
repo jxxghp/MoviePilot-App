@@ -418,6 +418,17 @@ test('订阅模式显式传递普通、自动洗版和全集洗版，电影不�
   assert.equal(payload.season, undefined)
 })
 
+const prePlaySource = fs.readFileSync(path.join(root, 'harmony/features/media/src/main/ets/MediaServerPrePlayState.ets'), 'utf8')
+const compiledPrePlay = ts.transpileModule(prePlaySource, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true })
+assert.equal(compiledPrePlay.diagnostics?.length ?? 0, 0)
+const prePlayExports = {}
+vm.runInNewContext(compiledPrePlay.outputText, {
+  exports: prePlayExports,
+  module: { exports: prePlayExports },
+  require: () => ({ isChineseLanguageTrack: () => false }),
+  Map, Set, Number, String, Boolean, Array, Object, parseInt,
+})
+
 const detailSource = fs.readFileSync(path.join(root, 'harmony/features/media/src/main/ets/MediaServerDetailPage.ets'), 'utf8')
 const detailLogic = detailSource.slice(detailSource.indexOf('export struct HarmonyMediaServerDetailPage {'), detailSource.indexOf('  @Builder'))
   .replace('export struct HarmonyMediaServerDetailPage', 'export class HarmonyMediaServerDetailPage')
@@ -430,7 +441,9 @@ assert.equal(compiledDetail.diagnostics?.length ?? 0, 0)
 function subscriptionDetail(repo) {
   const exports = {}
   vm.runInNewContext(compiledDetail.outputText, { exports, MoviePilotRepository: { shared: () => repo },
-    HarmonyAppearanceStore: {}, PLAYBACK_SYNC_REVISION_KEY: 'revision', Scroller: class {} })
+    HarmonyAppearanceStore: {}, PLAYBACK_SYNC_REVISION_KEY: 'revision', Scroller: class {},
+    HarmonyMediaServerPrePlayState: prePlayExports.HarmonyMediaServerPrePlayState,
+    PlaybackPreferencesStore: { getPreferZhSub: () => true } })
   const page = new exports.HarmonyMediaServerDetailPage()
   page.item = { title: '合成剧集', type: '电视剧', year: '2026', mediaId: '101' }
   page.showToastSafe = () => {}
