@@ -98,7 +98,6 @@ struct NativeSettingsHubPage: View {
             }
             adminTopStatusGrid
             coreWorkflowSection
-            serverMaintenanceSection
           } else {
             memberAccountBindingSection
             memberPlaybackSection
@@ -406,20 +405,6 @@ struct NativeSettingsHubPage: View {
     return "\(fill) · \(rate)"
   }
 
-  // MARK: - 2.5 分组：服务器维护（管理员专属）
-
-  /// 管理员专属「服务器维护」入口，与 Android / 鸿蒙设置主页对齐，展示服务端版本与更新状态并拉起更新面板。
-  private var serverMaintenanceSection: some View {
-    settingsGroup(t("服务器维护")) {
-      navRow(
-        title: t("服务器更新"),
-        subtitle: serverUpdateStatus?.entrySummary ?? t("检查服务端版本与更新"),
-        symbol: "arrow.clockwise.circle",
-        id: "native-settings-hub-server-update"
-      ) { showsServerUpdate = true }
-    }
-  }
-
   /// 仅在管理员会话下静默读取服务端更新状态，切换会话时清空旧值；失败或旧服务端 404 时保留入口可点击查看原因。
   private func loadServerUpdateStatus(resetBeforeLoad: Bool = false) async {
     guard snapshot.user.isSuperuser else {
@@ -546,6 +531,17 @@ struct NativeSettingsHubPage: View {
   private var accountAndServerSection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("服务与账号")) {
+      if snapshot.user.isSuperuser {
+        navRow(
+          title: t("服务器更新"),
+          subtitle: serverUpdateStatus?.entrySummary(
+            resourceSearchEnabled: policyStore.isResourceSearchEnabled
+          ) ?? t("检查服务端版本与更新"),
+          symbol: "arrow.clockwise.circle",
+          id: "native-settings-hub-server-update"
+        ) { showsServerUpdate = true }
+        settingsRowDivider
+      }
       if NativePasskeyAuthenticator.isAvailable {
         navRow(
           title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",

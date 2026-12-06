@@ -285,7 +285,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable && u\.permSearch !== false\)\s*\{\s*labels\.push\('搜索'\);\s*\}/)
   assert.match(settingsSrc, /private async openSubscribeSearchSettings\(\):\s*Promise<void>\s*\{\s*if \(this\.resourceSearchEnable === false\)\s*\{\s*return;\s*\}/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点资源搜索'\)/)
-  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdatePackageCard\(\s*'站点资源'/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdateVersionRow\(\s*'认证资源'/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点管理'\)/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'订阅与搜索'/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'下载器'[\s\S]*?onTap:\s*\(\)\s*=>\s*\{\s*this\.openDownloadersSheet\(\);\s*\}[\s\S]*?Divider\(\)/)

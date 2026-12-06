@@ -318,16 +318,9 @@ fun SettingsHubScreen(
     }
 
     val showInlineShimmer = isLoading && !isRefreshing
-    val updateSnapshot = serverUpdate
-    val serverUpdateSummary = when {
-        updateSnapshot == null -> "检查服务端版本与更新"
-        updateSnapshot.state == "available" -> "${formatServerVersionLabel(updateSnapshot.currentVersion)} · 有可用更新"
-        updateSnapshot.state == "downloading" -> "正在下载更新 ${updateSnapshot.progress}%"
-        updateSnapshot.state == "ready" -> "待安装 · ${formatServerVersionLabel(updateSnapshot.version)}"
-        updateSnapshot.state == "installing" -> "正在安装更新…"
-        updateSnapshot.state == "failed" -> "更新失败 · 点击查看"
-        else -> "${formatServerVersionLabel(updateSnapshot.currentVersion)} · 已是最新"
-    }
+    val serverUpdateSummary = serverUpdate?.let {
+        formatServerUpdateEntrySummary(it, resourceSearchEnabled = resourceSearchEnabled)
+    } ?: "检查服务端版本与更新"
     val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.02f, 1f) else 0f
     val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
 
@@ -485,20 +478,6 @@ fun SettingsHubScreen(
                     }
                 }
 
-                if (isAdmin) {
-                    // 3.1 服务器维护：状态由服务端自动检查维护，入口直接展示更新结果
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("服务器维护", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-                            CinematicPanel(padding = 0.dp, showsShadow = false) {
-                                Column {
-                                    SettingsRow(Icons.Rounded.Refresh, "服务器更新", serverUpdateSummary, onOpenServerUpdate)
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // 4. 通知与个性化
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -625,42 +604,49 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 5. 账号与版本信息
+                // 5. 服务与账号
                 item {
-                    CinematicPanel(padding = 0.dp, showsShadow = false) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("客户端版本", color = colors.textSecondary, fontSize = 14.sp)
-                            }
-                            AppUpdateSettingsPanel(
-                                updateRepository = remember(context) { AppUpdateRepository(context) },
-                                onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
-                            )
-                            HorizontalDivider(color = colors.divider)
-                            SettingsRow(Icons.Outlined.Key, "通行密钥", "管理当前账号的登录密钥", onClick = { showPasskeySettings = true })
-                            if (onSwitchServer != null) {
-                                HorizontalDivider(color = colors.divider)
-                                SettingsRow(
-                                    icon = Icons.Outlined.Dns,
-                                    title = "切换服务",
-                                    value = serverUrl.ifBlank { "选择或连接其他 MoviePilot 实例" },
-                                    onClick = onSwitchServer,
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("服务与账号", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                        CinematicPanel(padding = 0.dp, showsShadow = false) {
+                            Column {
+                                if (isAdmin) {
+                                    SettingsRow(Icons.Rounded.Refresh, "服务器更新", serverUpdateSummary, onOpenServerUpdate)
+                                    HorizontalDivider(color = colors.divider)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("客户端版本", color = colors.textSecondary, fontSize = 14.sp)
+                                }
+                                AppUpdateSettingsPanel(
+                                    updateRepository = remember(context) { AppUpdateRepository(context) },
+                                    onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
                                 )
-                            }
-                            HorizontalDivider(color = colors.divider)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(onClick = onLogout)
-                                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = colors.danger, modifier = Modifier.size(20.dp))
-                                Text("退出登录（$userName）", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                HorizontalDivider(color = colors.divider)
+                                SettingsRow(Icons.Outlined.Key, "通行密钥", "管理当前账号的登录密钥", onClick = { showPasskeySettings = true })
+                                if (onSwitchServer != null) {
+                                    HorizontalDivider(color = colors.divider)
+                                    SettingsRow(
+                                        icon = Icons.Outlined.Dns,
+                                        title = "切换服务",
+                                        value = serverUrl.ifBlank { "选择或连接其他 MoviePilot 实例" },
+                                        onClick = onSwitchServer,
+                                    )
+                                }
+                                HorizontalDivider(color = colors.divider)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClick = onLogout)
+                                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = colors.danger, modifier = Modifier.size(20.dp))
+                                    Text("退出登录（$userName）", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

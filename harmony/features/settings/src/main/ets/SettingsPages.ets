@@ -2157,8 +2157,7 @@ export struct HarmonySettingsHubPage {
   @State private serverUpdateLoading: boolean = false;
   @State private serverUpdateBusy: string = '';
   @State private serverUpdateError: string = '';
-  @State private serverUpdateApplicationNotesExpanded: boolean = false;
-  @State private serverUpdateResourcesNotesExpanded: boolean = false;
+  @State private serverUpdateNotesExpanded: boolean = false;
   private serverUpdatePollTimer: number = -1;
   @State private showMediaServerBindingsSheet: boolean = false;
   @State private mediaServerBindings: MpMediaServerAccountBinding[] = [];
@@ -4380,14 +4379,14 @@ export struct HarmonySettingsHubPage {
 
   /** 安装会重启服务，先弹出确认。 */
   private confirmInstallServerUpdate(target: string): void {
-    const installAllMessage = this.resourceSearchEnable
+    const message = target === 'all' && this.resourceSearchEnable
       ? '将重启服务并一次性安装主程序与站点资源更新，重启期间会短暂断连。'
-      : '将重启服务并安装主程序更新，重启期间会短暂断连。';
+      : (target === 'resources'
+        ? '将重启服务并安装站点资源更新，重启期间会短暂断连。'
+        : '将重启服务并安装主程序更新，重启期间会短暂断连。');
     AlertDialog.show({
       title: '确认安装更新？',
-      message: target === 'all'
-        ? installAllMessage
-        : '将重启服务并安装所选更新，重启期间会短暂断连。',
+      message: message,
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -4403,9 +4402,9 @@ export struct HarmonySettingsHubPage {
           }
           this.serverUpdateBusy = '安装更新';
           MoviePilotRepository.shared().installSystemUpdate(target)
-            .then((message: string) => {
+            .then((resultMsg: string) => {
               this.serverUpdateBusy = '';
-              this.notice = message;
+              this.notice = resultMsg;
             })
             .catch((err: Error) => {
               this.serverUpdateBusy = '';
@@ -4433,21 +4432,40 @@ export struct HarmonySettingsHubPage {
 
   /** 按当前策略过滤可展示的服务器更新项（资源搜索关闭时隐藏站点资源包）。 */
   private visibleServerUpdatesOf(snapshot: MpSystemUpdateStatus): MpSystemUpdateItem[] {
-    if (this.resourceSearchEnable) {
-      return snapshot.updates;
+    const app = this.applicationUpdateOf(snapshot);
+    const res = this.resourceSearchEnable ? this.resourcesUpdateOf(snapshot) : null;
+    const result: MpSystemUpdateItem[] = [];
+    if (app !== null) {
+      result.push(app);
     }
-    return snapshot.updates.filter((item: MpSystemUpdateItem) => item.type !== 'resources');
+    if (res !== null) {
+      result.push(res);
+    }
+    return result;
   }
 
-  /** 当前有效更新状态；资源搜索关闭时仅反映主程序更新状态。 */
+  /** 单卡片统一聚合状态：installing > downloading > failed > available > ready > idle。 */
   private effectiveServerUpdateState(snapshot: MpSystemUpdateStatus): string {
-    if (!this.resourceSearchEnable) {
-      const appItem = this.applicationUpdateOf(snapshot);
-      if (appItem !== null) {
-        return appItem.state;
-      }
+    const visible = this.visibleServerUpdatesOf(snapshot);
+    if (visible.length === 0) {
+      return snapshot.state;
     }
-    return snapshot.state;
+    if (visible.some((item: MpSystemUpdateItem) => item.state === 'installing')) {
+      return 'installing';
+    }
+    if (visible.some((item: MpSystemUpdateItem) => item.state === 'downloading')) {
+      return 'downloading';
+    }
+    if (visible.some((item: MpSystemUpdateItem) => item.state === 'failed')) {
+      return 'failed';
+    }
+    if (visible.some((item: MpSystemUpdateItem) => item.state === 'available')) {
+      return 'available';
+    }
+    if (visible.some((item: MpSystemUpdateItem) => item.state === 'ready')) {
+      return 'ready';
+    }
+    return 'idle';
   }
 
   /** 入口副标题与服务端状态保持一致，不做客户端本地判断。 */
@@ -4456,15 +4474,10 @@ export struct HarmonySettingsHubPage {
     if (snapshot === null) {
       return '检查服务端版本与更新';
     }
-    const appItem = !this.resourceSearchEnable ? this.applicationUpdateOf(snapshot) : null;
     const effectiveState = this.effectiveServerUpdateState(snapshot);
-    const currentVersion = (appItem !== null && appItem.currentVersion.length > 0)
-      ? appItem.currentVersion
-      : snapshot.currentVersion;
-    const targetVersion = (appItem !== null && appItem.version.length > 0)
-      ? appItem.version
-      : snapshot.version;
-    const progress = appItem !== null ? appItem.progress : snapshot.progress;
+    const currentVersion = this.serverUpdateCurrentVersion(snapshot);
+    const targetVersion = this.serverUpdateTargetVersion(snapshot);
+    const progress = this.serverUpdateProgressPercent();
     if (effectiveState === 'available') {
       return `${this.formatServerVersionLabel(currentVersion)} · 有可用更新`;
     }
@@ -4472,7 +4485,9 @@ export struct HarmonySettingsHubPage {
       return `正在下载更新 ${progress}%`;
     }
     if (effectiveState === 'ready') {
-      return `待安装 · ${this.formatServerVersionLabel(targetVersion)}`;
+      return targetVersion.length > 0
+        ? `待安装 · ${this.formatServerVersionLabel(targetVersion)}`
+        : '更新包已就绪 · 待安装';
     }
     if (effectiveState === 'installing') {
       return '正在安装更新…';
@@ -4483,6 +4498,28 @@ export struct HarmonySettingsHubPage {
     return `${this.formatServerVersionLabel(currentVersion)} · 已是最新`;
   }
 
+  /** 主程序当前版本号。 */
+  private serverUpdateCurrentVersion(snapshot: MpSystemUpdateStatus): string {
+    const app = this.applicationUpdateOf(snapshot);
+    if (app !== null && app.currentVersion.length > 0) {
+      return app.currentVersion;
+    }
+    return snapshot.currentVersion;
+  }
+
+  /** 待安装目标主程序版本号（仅站点资源待安装时返回空）。 */
+  private serverUpdateTargetVersion(snapshot: MpSystemUpdateStatus): string {
+    const app = this.applicationUpdateOf(snapshot);
+    if (app !== null && app.version.length > 0) {
+      return app.version;
+    }
+    const res = this.resourceSearchEnable ? this.resourcesUpdateOf(snapshot) : null;
+    if (snapshot.version.length > 0 && (!this.resourceSearchEnable || res === null || res.state !== 'ready')) {
+      return snapshot.version;
+    }
+    return '';
+  }
+
   /** 主程序更新项。 */
   private applicationUpdateOf(snapshot: MpSystemUpdateStatus): MpSystemUpdateItem | null {
     return snapshot.updates.find((item: MpSystemUpdateItem) => item.type === 'application') ?? null;
@@ -4491,11 +4528,6 @@ export struct HarmonySettingsHubPage {
   /** 站点资源更新项。 */
   private resourcesUpdateOf(snapshot: MpSystemUpdateStatus): MpSystemUpdateItem | null {
     return snapshot.updates.find((item: MpSystemUpdateItem) => item.type === 'resources') ?? null;
-  }
-
-  /** 单类更新状态，缺失时回退到聚合状态。 */
-  private serverUpdateItemState(item: MpSystemUpdateItem | null, fallbackState: string): string {
-    return item !== null ? item.state : fallbackState;
   }
 
   /** 状态标签文案。 */
@@ -4516,6 +4548,15 @@ export struct HarmonySettingsHubPage {
     return '#34C759';
   }
 
+  /** 判断目标版本相对当前版本是否存在升级。 */
+  private serverUpdateHasUpgrade(current: string, target: string): boolean {
+    const targetText = (target || '').trim();
+    if (targetText.length === 0) {
+      return false;
+    }
+    return targetText !== (current || '').trim();
+  }
+
   /** 组合当前版本与目标版本。 */
   private serverUpdateVersionText(current: string, target: string): string {
     const currentText = current.length > 0 ? current : '--';
@@ -4530,82 +4571,166 @@ export struct HarmonySettingsHubPage {
     return raw.replace('T', ' ').substring(0, 16);
   }
 
-  /** 更新动作目标：站点资源卡对应 resources，其余为 application。 */
-  private serverUpdateTargetOf(item: MpSystemUpdateItem | null): string {
-    return item !== null && item.type === 'resources' ? 'resources' : 'application';
-  }
-
-  /** 下载按钮文案，有总量时附带大小。 */
-  private serverUpdateDownloadLabel(item: MpSystemUpdateItem | null): string {
-    if (item !== null && item.totalBytes > 0) {
-      return `下载更新 · ${formatByteSize(item.totalBytes)}`;
-    }
-    return '下载更新';
-  }
-
-  /** 主程序与站点资源都可用或都已就绪时提供批量操作。 */
-  private serverUpdateBatchVisible(snapshot: MpSystemUpdateStatus): boolean {
-    if (!this.resourceSearchEnable) {
-      return false;
-    }
+  /** 计算统一更新下载目标：主程序与站点资源同时需要下载且服务端支持批量时使用 all。 */
+  private serverUpdateDownloadTarget(snapshot: MpSystemUpdateStatus): string {
     const visible = this.visibleServerUpdatesOf(snapshot);
-    if (visible.length < 2) {
-      return false;
+    if (visible.length === 0) {
+      const state = snapshot.state;
+      return (state === 'available' || state === 'failed') ? 'application' : '';
     }
-    return this.serverUpdateBatchReady(snapshot) ||
-      visible.every((item: MpSystemUpdateItem) => item.state === 'available');
-  }
-
-  /** 全部可见更新包是否都已下载完成。 */
-  private serverUpdateBatchReady(snapshot: MpSystemUpdateStatus): boolean {
-    const visible = this.visibleServerUpdatesOf(snapshot);
-    return visible.length > 0 &&
-      visible.every((item: MpSystemUpdateItem) => item.state === 'ready');
-  }
-
-  /** 下载单类更新。 */
-  private handleServerUpdateDownload(item: MpSystemUpdateItem | null): void {
-    const target = this.serverUpdateTargetOf(item);
-    this.runServerUpdateAction(
-      target === 'resources' ? '下载站点资源' : '下载主程序更新',
-      () => MoviePilotRepository.shared().downloadSystemUpdate(target)
+    const needsDownload = visible.filter(
+      (item: MpSystemUpdateItem) => item.state === 'available' || item.state === 'failed'
     );
+    if (needsDownload.length >= 2) {
+      return snapshot.supportsBatchUpdate ? 'all' : 'application';
+    }
+    return needsDownload.length === 1 ? needsDownload[0].type : '';
   }
 
-  /** 安装单类更新。 */
-  private handleServerUpdateInstall(item: MpSystemUpdateItem | null): void {
-    this.confirmInstallServerUpdate(this.serverUpdateTargetOf(item));
+  /** 计算统一重启安装目标：全部可见待更新项均就绪时合并一次重启安装。 */
+  private serverUpdateInstallTarget(snapshot: MpSystemUpdateStatus): string {
+    const visible = this.visibleServerUpdatesOf(snapshot);
+    if (visible.length === 0) {
+      return snapshot.state === 'ready' ? 'application' : '';
+    }
+    const needsDownload = visible.some(
+      (item: MpSystemUpdateItem) => item.state === 'available' || item.state === 'failed'
+    );
+    if (needsDownload) {
+      return '';
+    }
+    const readyItems = visible.filter((item: MpSystemUpdateItem) => item.state === 'ready');
+    if (readyItems.length >= 2) {
+      return snapshot.supportsBatchUpdate ? 'all' : 'application';
+    }
+    return readyItems.length === 1 ? readyItems[0].type : '';
   }
 
-  /** 手动触发服务端检查。 */
-  private handleServerUpdateCheck(): void {
-    this.runServerUpdateAction('检查更新', () => MoviePilotRepository.shared().checkSystemUpdate());
+  /** 是否同时包含主程序与站点资源更新。 */
+  private serverUpdateUpdatesBoth(snapshot: MpSystemUpdateStatus): boolean {
+    if (!this.resourceSearchEnable || !snapshot.supportsBatchUpdate) {
+      return false;
+    }
+    const activeCount = this.visibleServerUpdatesOf(snapshot)
+      .filter((item: MpSystemUpdateItem) => item.state !== 'idle').length;
+    return activeCount >= 2;
   }
 
-  /** 批量下载或批量安装。 */
-  private handleServerUpdateBatch(): void {
-    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
-    if (snapshot === null) {
+  /** 统一更新下载按钮文案，有总量时附带字节大小。 */
+  private serverUpdateUnifiedDownloadLabel(snapshot: MpSystemUpdateStatus): string {
+    const visible = this.visibleServerUpdatesOf(snapshot);
+    let total = 0;
+    if (visible.length === 0) {
+      total = snapshot.totalBytes > 0 ? snapshot.totalBytes : 0;
+    } else {
+      for (const item of visible) {
+        if ((item.state === 'available' || item.state === 'failed') && item.totalBytes > 0) {
+          total += item.totalBytes;
+        }
+      }
+    }
+    const base = this.serverUpdateUpdatesBoth(snapshot) ? '同时下载更新' : '下载更新';
+    return total > 0 ? `${base} · ${formatByteSize(total)}` : base;
+  }
+
+  /** 合并可见更新项的更新日志。 */
+  private serverUpdateMergedNotes(snapshot: MpSystemUpdateStatus): string {
+    const app = this.applicationUpdateOf(snapshot);
+    const res = this.resourceSearchEnable ? this.resourcesUpdateOf(snapshot) : null;
+    const appNotes = (app !== null && app.releaseNotes.length > 0 ? app.releaseNotes : snapshot.releaseNotes).trim();
+    const resNotes = res !== null ? res.releaseNotes.trim() : '';
+    if (appNotes.length > 0 && resNotes.length > 0) {
+      return `【主程序】\n${appNotes}\n\n【站点资源】\n${resNotes}`;
+    }
+    if (appNotes.length > 0) {
+      return appNotes;
+    }
+    return resNotes;
+  }
+
+  /** 获取当前可见作用域内的错误信息。 */
+  private serverUpdateEffectiveError(snapshot: MpSystemUpdateStatus): string {
+    if (!this.resourceSearchEnable) {
+      const app = this.applicationUpdateOf(snapshot);
+      if (app !== null) {
+        return app.error;
+      }
+      return snapshot.error;
+    }
+    const visible = this.visibleServerUpdatesOf(snapshot);
+    for (const item of visible) {
+      if (item.error.length > 0) {
+        return item.error;
+      }
+    }
+    return snapshot.error;
+  }
+
+  /** 触发统一更新下载（多类可用时自动合并下载）。 */
+  private handleServerUpdateDownloadUnified(snapshot: MpSystemUpdateStatus, customLabel: string = ''): void {
+    const target = this.serverUpdateDownloadTarget(snapshot);
+    if (target.length === 0) {
       return;
     }
-    const batchTarget = this.resourceSearchEnable ? 'all' : 'application';
-    if (this.serverUpdateBatchReady(snapshot)) {
-      this.confirmInstallServerUpdate(batchTarget);
-    } else {
-      this.runServerUpdateAction(
-        this.resourceSearchEnable ? '全部下载' : '下载主程序更新',
-        () => MoviePilotRepository.shared().downloadSystemUpdate(batchTarget)
-      );
-    }
+    const label = customLabel.length > 0 ? customLabel : this.serverUpdateUnifiedDownloadLabel(snapshot);
+    this.runServerUpdateAction(label, () => MoviePilotRepository.shared().downloadSystemUpdate(target));
   }
 
-  /** 切换单类更新日志的展开状态。 */
-  private toggleServerUpdateNotes(type: string): void {
-    if (type === 'resources') {
-      this.serverUpdateResourcesNotesExpanded = !this.serverUpdateResourcesNotesExpanded;
-    } else {
-      this.serverUpdateApplicationNotesExpanded = !this.serverUpdateApplicationNotesExpanded;
+  /** 触发统一重启安装。 */
+  private handleServerUpdateInstallUnified(snapshot: MpSystemUpdateStatus): void {
+    const target = this.serverUpdateInstallTarget(snapshot);
+    if (target.length === 0) {
+      return;
     }
+    this.confirmInstallServerUpdate(target);
+  }
+
+  /** 手动触发服务端检测。 */
+  private handleServerUpdateCheck(): void {
+    if (this.serverUpdateStatus === null && this.serverUpdateError.length > 0) {
+      this.reloadServerUpdate(true);
+      return;
+    }
+    this.runServerUpdateAction('检测更新', () => MoviePilotRepository.shared().checkSystemUpdate());
+  }
+
+  /** 主程序或站点资源任一下载中时轮询（资源搜索关闭时仅统计主程序）。 */
+  private isServerUpdateDownloading(): boolean {
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
+    if (snapshot === null) {
+      return false;
+    }
+    return this.effectiveServerUpdateState(snapshot) === 'downloading';
+  }
+
+  /** 聚合下载百分比。 */
+  private serverUpdateProgressPercent(): number {
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
+    if (snapshot === null) {
+      return 0;
+    }
+    if (!this.resourceSearchEnable) {
+      const app = this.applicationUpdateOf(snapshot);
+      if (app !== null) {
+        return app.progress;
+      }
+    }
+    return snapshot.progress;
+  }
+
+  /** 聚合下载字节文案。 */
+  private serverUpdateBytesText(): string {
+    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
+    if (snapshot === null) {
+      return '';
+    }
+    if (!this.resourceSearchEnable) {
+      const app = this.applicationUpdateOf(snapshot);
+      if (app !== null) {
+        return `${formatByteSize(app.downloadedBytes)} / ${formatByteSize(app.totalBytes)}`;
+      }
+    }
+    return `${formatByteSize(snapshot.downloadedBytes)} / ${formatByteSize(snapshot.totalBytes)}`;
   }
 
   @Builder
@@ -4621,56 +4746,11 @@ export struct HarmonySettingsHubPage {
       })
       Scroll() {
         Column({ space: 14 }) {
-          if (this.serverUpdateLoading) {
-            Row({ space: 8 }) {
-              LoadingProgress().width(18).height(18).color(this.accentHex)
-              Text('正在读取服务端更新状态…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
-            }
+          this.serverUpdateUnifiedCard()
+          Text('状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。')
+            .fontSize(12)
+            .fontColor(mpSecondaryText(this.isDark))
             .width('100%')
-          } else if (this.serverUpdateError.length > 0) {
-            Text(this.serverUpdateError).fontSize(13).fontColor('#E8463A').width('100%')
-          } else if (this.serverUpdateStatus !== null) {
-            this.serverUpdateSummaryCard(this.serverUpdateStatus)
-            this.serverUpdatePackageCard(
-              '主程序',
-              '后端与配套前端',
-              this.applicationUpdateOf(this.serverUpdateStatus),
-              this.serverUpdateStatus.state,
-              this.serverUpdateApplicationNotesExpanded,
-              'application'
-            )
-            if (this.resourceSearchEnable) {
-              this.serverUpdatePackageCard(
-                '站点资源',
-                '认证资源与索引资源',
-                this.resourcesUpdateOf(this.serverUpdateStatus),
-                'idle',
-                this.serverUpdateResourcesNotesExpanded,
-                'resources'
-              )
-            }
-            if (this.serverUpdateStatus.supportsBatchUpdate && this.serverUpdateBatchVisible(this.serverUpdateStatus)) {
-              Button(this.serverUpdateBatchReady(this.serverUpdateStatus) ? '立即重启安装' : '全部下载')
-                .width('100%')
-                .backgroundColor(this.accentHex)
-                .fontColor('#FFFFFF')
-                .enabled(this.serverUpdateBusy.length === 0)
-                .onClick(() => { this.handleServerUpdateBatch(); })
-              if (this.serverUpdateBatchReady(this.serverUpdateStatus)) {
-                Text('重启期间服务会短暂中断，完成后自动恢复新版本。')
-                  .fontSize(12)
-                  .fontColor('#F29B38')
-                  .width('100%')
-              }
-            }
-            if (this.isServerUpdateDownloading()) {
-              this.serverUpdateBatchProgressCard()
-            }
-            Text('状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。')
-              .fontSize(12)
-              .fontColor(mpSecondaryText(this.isDark))
-              .width('100%')
-          }
         }
         .width('100%')
         .padding({ bottom: 24 })
@@ -4684,232 +4764,42 @@ export struct HarmonySettingsHubPage {
     .height('100%')
   }
 
-  /** 主程序或站点资源任一下载中时展示底部总进度（资源搜索关闭时仅统计主程序）。 */
-  private isServerUpdateDownloading(): boolean {
-    const snapshot: MpSystemUpdateStatus | null = this.serverUpdateStatus;
-    if (snapshot === null) {
-      return false;
-    }
-    if (!this.resourceSearchEnable) {
-      const appItem = this.applicationUpdateOf(snapshot);
-      return appItem !== null ? appItem.state === 'downloading' : snapshot.state === 'downloading';
-    }
-    return snapshot.state === 'downloading' ||
-      snapshot.updates.some((item: MpSystemUpdateItem) => item.state === 'downloading');
-  }
-
-  /** 聚合下载百分比。 */
-  private serverUpdateProgressPercent(): number {
-    return this.serverUpdateStatus !== null ? this.serverUpdateStatus.progress : 0;
-  }
-
-  /** 聚合下载字节文案。 */
-  private serverUpdateBytesText(): string {
-    if (this.serverUpdateStatus === null) {
-      return '';
-    }
-    return `${formatByteSize(this.serverUpdateStatus.downloadedBytes)} / ` +
-      `${formatByteSize(this.serverUpdateStatus.totalBytes)}`;
-  }
-
+  /** 唯一聚合更新卡片：服务器状态、版本号、组件明细、更新日志、总进度与统一操作按钮。 */
   @Builder
-  serverUpdateBatchProgressCard() {
-    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-      Column({ space: 8 }) {
-        Row() {
-          Text('总进度').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-          Blank()
-          Text(`${this.serverUpdateProgressPercent()}%`).fontSize(12).fontColor(this.accentHex)
-        }
-        .width('100%')
-        Progress({
-          value: this.serverUpdateProgressPercent(),
-          total: 100,
-          type: ProgressType.Linear
-        })
-          .color(this.accentHex)
-          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-        Text(this.serverUpdateBytesText())
-          .fontSize(12)
-          .fontColor(mpSecondaryText(this.isDark))
-          .width('100%')
-        Button(`下载中 ${this.serverUpdateProgressPercent()}%`)
-          .width('100%')
-          .enabled(false)
-      }
-      .width('100%')
-    }
-  }
-
-  @Builder
-  serverUpdateSummaryCard(snapshot: MpSystemUpdateStatus) {
-    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-      Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          Circle().width(8).height(8).fill('#34C759')
-          Text('MoviePilot 服务器')
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(mpPrimaryText(this.isDark))
-            .layoutWeight(1)
-          NativeAdaptiveBadge({
-            text: this.serverUpdateStateLabel(this.effectiveServerUpdateState(snapshot)),
-            tintHex: this.serverUpdateStateTint(this.effectiveServerUpdateState(snapshot))
-          })
-          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-            .fontSize(16)
-            .fontColor([mpSecondaryText(this.isDark)])
-            .onClick(() => { this.handleServerUpdateCheck(); })
-        }
-        .width('100%')
-
-        Text(this.formatServerVersionLabel(snapshot.currentVersion))
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(mpPrimaryText(this.isDark))
-          .width('100%')
-
-        Row() {
-          Text(`上次检查：${this.formatServerUpdateTime(snapshot.checkedAt)}`)
-            .fontSize(12)
-            .fontColor(mpSecondaryText(this.isDark))
-          Blank()
-          Text(snapshot.autoUpdate ? '服务端自动检查已开启' : '服务端自动检查未开启')
-            .fontSize(12)
-            .fontColor(snapshot.autoUpdate ? this.accentHex : mpSecondaryText(this.isDark))
-        }
-        .width('100%')
-
-        if (snapshot.error.length > 0) {
-          Text(snapshot.error).fontSize(12).fontColor('#E8463A').width('100%')
-        }
-      }
-      .width('100%')
-    }
-  }
-
-  @Builder
-  serverUpdatePackageCard(
-    title: string,
-    subtitle: string,
-    item: MpSystemUpdateItem | null,
-    fallbackState: string,
-    notesExpanded: boolean,
-    notesType: string
-  ) {
-    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-      Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
-            Text(title)
+  serverUpdateUnifiedCard() {
+    CinematicPanel({ panelPadding: 16, cornerRadius: 16 }) {
+      if (this.serverUpdateLoading && this.serverUpdateStatus === null) {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Circle().width(8).height(8).fill('#34C759')
+            Text('MoviePilot 服务器')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpPrimaryText(this.isDark))
-            Text(subtitle).fontSize(12).fontColor(mpSecondaryText(this.isDark))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-          NativeAdaptiveBadge({
-            text: this.serverUpdateStateLabel(this.serverUpdateItemState(item, fallbackState)),
-            tintHex: this.serverUpdateStateTint(this.serverUpdateItemState(item, fallbackState))
-          })
-        }
-        .width('100%')
-
-        if (item !== null && item.type === 'resources') {
-          this.serverUpdateVersionRow('认证资源', this.serverUpdateVersionText(item.currentAuthVersion, item.authVersion))
-          this.serverUpdateVersionRow('索引资源', this.serverUpdateVersionText(item.currentIndexerVersion, item.indexerVersion))
-        } else {
-          this.serverUpdateVersionRow(
-            '后端',
-            this.serverUpdateVersionText(item !== null ? item.currentVersion : '', item !== null ? item.version : '')
-          )
-          this.serverUpdateVersionRow(
-            '配套前端',
-            item !== null && item.frontendVersion.length > 0 ? item.frontendVersion : '随主程序'
-          )
-        }
-
-        if (item !== null && item.releaseNotes.length > 0) {
-          Row({ space: 6 }) {
-            Text('更新内容').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
-            SymbolGlyph($r(notesExpanded ? 'sys.symbol.chevron_up' : 'sys.symbol.chevron_down'))
-              .fontSize(12)
-              .fontColor([mpSecondaryText(this.isDark)])
+              .layoutWeight(1)
           }
           .width('100%')
-          .padding({ top: 2, bottom: 2 })
-          .onClick(() => { this.toggleServerUpdateNotes(notesType); })
-
-          if (notesExpanded) {
-            Scroll() {
-              Text(item.releaseNotes)
-                .fontSize(12)
-                .fontColor(mpSecondaryText(this.isDark))
-                .width('100%')
-                .padding(10)
-            }
-            .width('100%')
-            .constraintSize({ maxHeight: 200 })
-            .borderRadius(10)
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .scrollBar(BarState.Auto)
+          Row({ space: 8 }) {
+            LoadingProgress().width(18).height(18).color(this.accentHex)
+            Text('正在读取服务端更新状态…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
           }
+          .width('100%')
         }
-
-        if (this.serverUpdateItemState(item, fallbackState) === 'downloading') {
-          Progress({
-            value: item !== null ? item.progress : 0,
-            total: 100,
-            type: ProgressType.Linear
-          })
-            .color(this.accentHex)
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-          Text(
-            `${formatByteSize(item !== null ? item.downloadedBytes : 0)} / ` +
-            `${formatByteSize(item !== null ? item.totalBytes : 0)} · ${item !== null ? item.progress : 0}%`
-          )
-            .fontSize(12)
-            .fontColor(mpSecondaryText(this.isDark))
-            .width('100%')
-        }
-
-        if (item !== null && item.error.length > 0 &&
-          this.serverUpdateItemState(item, fallbackState) === 'failed') {
-          Text(item.error).fontSize(12).fontColor('#E8463A').width('100%')
-        }
-
-        if (this.serverUpdateItemState(item, fallbackState) === 'available') {
-          Button(this.serverUpdateDownloadLabel(item))
-            .width('100%')
-            .backgroundColor(this.accentHex)
-            .fontColor('#FFFFFF')
-            .enabled(this.serverUpdateBusy.length === 0)
-            .onClick(() => { this.handleServerUpdateDownload(item); })
-        } else if (this.serverUpdateItemState(item, fallbackState) === 'downloading') {
-          Button(`下载中 ${item !== null ? item.progress : 0}%`)
-            .width('100%')
-            .enabled(false)
-        } else if (this.serverUpdateItemState(item, fallbackState) === 'ready') {
-          Button('安装（需重启）')
-            .width('100%')
-            .backgroundColor(this.accentHex)
-            .fontColor('#FFFFFF')
-            .enabled(this.serverUpdateBusy.length === 0)
-            .onClick(() => { this.handleServerUpdateInstall(item); })
-        } else if (this.serverUpdateItemState(item, fallbackState) === 'installing') {
-          Button('正在安装…')
-            .width('100%')
-            .enabled(false)
-        } else if (this.serverUpdateItemState(item, fallbackState) === 'failed') {
-          Button('重试下载')
-            .width('100%')
-            .backgroundColor(this.accentHex)
-            .fontColor('#FFFFFF')
-            .enabled(this.serverUpdateBusy.length === 0)
-            .onClick(() => { this.handleServerUpdateDownload(item); })
-        } else {
-          Button('检查更新')
+        .width('100%')
+      } else if (this.serverUpdateStatus === null && this.serverUpdateError.length > 0) {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Circle().width(8).height(8).fill('#E8463A')
+            Text('MoviePilot 服务器')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+              .layoutWeight(1)
+            NativeAdaptiveBadge({ text: '更新失败', tintHex: '#E8463A' })
+          }
+          .width('100%')
+          Text(this.serverUpdateError).fontSize(13).fontColor('#E8463A').width('100%')
+          Button('检测更新')
             .width('100%')
             .backgroundColor(Color.Transparent)
             .fontColor(this.accentHex)
@@ -4917,17 +4807,246 @@ export struct HarmonySettingsHubPage {
             .enabled(this.serverUpdateBusy.length === 0)
             .onClick(() => { this.handleServerUpdateCheck(); })
         }
+        .width('100%')
+      } else if (this.serverUpdateStatus !== null) {
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Circle()
+              .width(8)
+              .height(8)
+              .fill(this.serverUpdateStateTint(this.effectiveServerUpdateState(this.serverUpdateStatus)))
+            Text('MoviePilot 服务器')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+              .layoutWeight(1)
+            NativeAdaptiveBadge({
+              text: this.serverUpdateStateLabel(this.effectiveServerUpdateState(this.serverUpdateStatus)),
+              tintHex: this.serverUpdateStateTint(this.effectiveServerUpdateState(this.serverUpdateStatus))
+            })
+          }
+          .width('100%')
+
+          Column({ space: 6 }) {
+            Text(this.formatServerVersionLabel(this.serverUpdateCurrentVersion(this.serverUpdateStatus)))
+              .fontSize(24)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .width('100%')
+
+            Row() {
+              Text(`上次检查：${this.formatServerUpdateTime(this.serverUpdateStatus.checkedAt)}`)
+                .fontSize(12)
+                .fontColor(mpSecondaryText(this.isDark))
+              Blank()
+              Text(this.serverUpdateStatus.autoUpdate ? '自动检查已开启' : '自动检查未开启')
+                .fontSize(12)
+                .fontColor(this.serverUpdateStatus.autoUpdate ? this.accentHex : mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+          }
+          .width('100%')
+
+          Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+          Column({ space: 8 }) {
+            this.serverUpdateVersionRow(
+              '主程序后端',
+              this.serverUpdateVersionText(
+                this.serverUpdateCurrentVersion(this.serverUpdateStatus),
+                this.applicationUpdateOf(this.serverUpdateStatus)?.version ?? ''
+              ),
+              this.serverUpdateHasUpgrade(
+                this.serverUpdateCurrentVersion(this.serverUpdateStatus),
+                this.applicationUpdateOf(this.serverUpdateStatus)?.version ?? ''
+              )
+            )
+            this.serverUpdateVersionRow(
+              '配套前端',
+              (this.applicationUpdateOf(this.serverUpdateStatus)?.frontendVersion ?? '').length > 0
+                ? (this.applicationUpdateOf(this.serverUpdateStatus)?.frontendVersion ?? '')
+                : '随主程序',
+              (this.applicationUpdateOf(this.serverUpdateStatus)?.frontendVersion ?? '').length > 0
+            )
+            if (this.resourceSearchEnable) {
+              this.serverUpdateVersionRow(
+                '认证资源',
+                this.serverUpdateVersionText(
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.currentAuthVersion ?? '',
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.authVersion ?? ''
+                ),
+                this.serverUpdateHasUpgrade(
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.currentAuthVersion ?? '',
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.authVersion ?? ''
+                )
+              )
+              this.serverUpdateVersionRow(
+                '索引资源',
+                this.serverUpdateVersionText(
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.currentIndexerVersion ?? '',
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.indexerVersion ?? ''
+                ),
+                this.serverUpdateHasUpgrade(
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.currentIndexerVersion ?? '',
+                  this.resourcesUpdateOf(this.serverUpdateStatus)?.indexerVersion ?? ''
+                )
+              )
+            }
+          }
+          .width('100%')
+
+          if (this.serverUpdateMergedNotes(this.serverUpdateStatus).length > 0) {
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+            Row({ space: 6 }) {
+              Text('更新内容').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+              SymbolGlyph($r(this.serverUpdateNotesExpanded ? 'sys.symbol.chevron_up' : 'sys.symbol.chevron_down'))
+                .fontSize(12)
+                .fontColor([mpSecondaryText(this.isDark)])
+            }
+            .width('100%')
+            .padding({ top: 2, bottom: 2 })
+            .onClick(() => { this.serverUpdateNotesExpanded = !this.serverUpdateNotesExpanded; })
+
+            if (this.serverUpdateNotesExpanded) {
+              Scroll() {
+                Text(this.serverUpdateMergedNotes(this.serverUpdateStatus))
+                  .fontSize(12)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width('100%')
+                  .padding(10)
+              }
+              .width('100%')
+              .constraintSize({ maxHeight: 200 })
+              .borderRadius(10)
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .scrollBar(BarState.Auto)
+            }
+          }
+
+          if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'downloading') {
+            Column({ space: 6 }) {
+              Progress({
+                value: this.serverUpdateProgressPercent(),
+                total: 100,
+                type: ProgressType.Linear
+              })
+                .color(this.accentHex)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              Row() {
+                Text(this.serverUpdateBytesText())
+                  .fontSize(12)
+                  .fontColor(mpSecondaryText(this.isDark))
+                Blank()
+                Text(`${this.serverUpdateProgressPercent()}%`)
+                  .fontSize(12)
+                  .fontColor(this.accentHex)
+              }
+              .width('100%')
+            }
+            .width('100%')
+          }
+
+          if (this.serverUpdateEffectiveError(this.serverUpdateStatus).length > 0) {
+            Text(this.serverUpdateEffectiveError(this.serverUpdateStatus))
+              .fontSize(12)
+              .fontColor('#E8463A')
+              .width('100%')
+          }
+
+          Column({ space: 8 }) {
+            if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'available' &&
+              this.serverUpdateDownloadTarget(this.serverUpdateStatus).length > 0) {
+              Button(this.serverUpdateUnifiedDownloadLabel(this.serverUpdateStatus))
+                .width('100%')
+                .backgroundColor(this.accentHex)
+                .fontColor('#FFFFFF')
+                .enabled(this.serverUpdateBusy.length === 0)
+                .onClick(() => {
+                  if (this.serverUpdateStatus !== null) {
+                    this.handleServerUpdateDownloadUnified(this.serverUpdateStatus);
+                  }
+                })
+              this.serverUpdateSecondaryRecheckButton()
+            } else if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'downloading') {
+              Button(`下载中 ${this.serverUpdateProgressPercent()}%`)
+                .width('100%')
+                .enabled(false)
+            } else if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'ready' &&
+              this.serverUpdateInstallTarget(this.serverUpdateStatus).length > 0) {
+              Button('立即重启安装')
+                .width('100%')
+                .backgroundColor(this.accentHex)
+                .fontColor('#FFFFFF')
+                .enabled(this.serverUpdateBusy.length === 0)
+                .onClick(() => {
+                  if (this.serverUpdateStatus !== null) {
+                    this.handleServerUpdateInstallUnified(this.serverUpdateStatus);
+                  }
+                })
+              Text('重启期间服务会短暂中断，完成后自动恢复新版本。')
+                .fontSize(12)
+                .fontColor('#F29B38')
+                .width('100%')
+              this.serverUpdateSecondaryRecheckButton()
+            } else if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'installing') {
+              Button('正在安装…')
+                .width('100%')
+                .enabled(false)
+            } else if (this.effectiveServerUpdateState(this.serverUpdateStatus) === 'failed' &&
+              this.serverUpdateDownloadTarget(this.serverUpdateStatus).length > 0) {
+              Button('重试下载')
+                .width('100%')
+                .backgroundColor(this.accentHex)
+                .fontColor('#FFFFFF')
+                .enabled(this.serverUpdateBusy.length === 0)
+                .onClick(() => {
+                  if (this.serverUpdateStatus !== null) {
+                    this.handleServerUpdateDownloadUnified(this.serverUpdateStatus, '重试下载');
+                  }
+                })
+              this.serverUpdateSecondaryRecheckButton()
+            } else {
+              Button(this.serverUpdateBusy === '检测更新' ? '正在检测…' : '检测更新')
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .fontColor(this.accentHex)
+                .border({ width: 1, color: HarmonyThemeColors.divider(this.isDark) })
+                .enabled(this.serverUpdateBusy.length === 0)
+                .onClick(() => { this.handleServerUpdateCheck(); })
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
       }
-      .width('100%')
     }
   }
 
+  /** 有更新或失败状态下提供的轻量重新检测文字按钮。 */
   @Builder
-  serverUpdateVersionRow(label: string, value: string) {
+  serverUpdateSecondaryRecheckButton() {
+    Text(this.serverUpdateBusy === '检测更新' ? '正在检测…' : '重新检测')
+      .fontSize(13)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(mpSecondaryText(this.isDark))
+      .padding({ top: 4, bottom: 4, left: 12, right: 12 })
+      .opacity(this.serverUpdateBusy.length === 0 ? 1 : 0.45)
+      .onClick(() => {
+        if (this.serverUpdateBusy.length === 0) {
+          this.handleServerUpdateCheck();
+        }
+      })
+  }
+
+  @Builder
+  serverUpdateVersionRow(label: string, value: string, highlighted: boolean = false) {
     Row() {
       Text(label).fontSize(12).fontColor(mpSecondaryText(this.isDark))
       Blank()
-      Text(value).fontSize(12).fontColor(mpPrimaryText(this.isDark))
+      Text(value)
+        .fontSize(12)
+        .fontWeight(highlighted ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(highlighted ? this.accentHex : mpPrimaryText(this.isDark))
     }
     .width('100%')
   }
@@ -6359,22 +6478,6 @@ export struct HarmonySettingsHubPage {
               }
             }
 
-            if (this.isSuperuser) {
-              // 服务器维护：状态由服务端自动检查维护，入口直接展示更新结果
-              Text('服务器维护').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-                Column() {
-                  HarmonySettingsRow({
-                    title: '服务器更新',
-                    sub: this.serverUpdateSummaryText(),
-                    symbolName: 'sys.symbol.arrow_down_circle',
-                    symbolTint: this.accentHex,
-                    onTap: () => { this.openServerUpdateSheet(); }
-                  })
-                }
-              }
-            }
-
             // 通知与个性化
             Text(this.isSuperuser ? '通知与个性化' : '个性化').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
@@ -6409,14 +6512,20 @@ export struct HarmonySettingsHubPage {
               }
             }
 
-          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-            HarmonySettingsRow({ title: '通行密钥', sub: '管理当前账号的登录密钥', symbolName: 'sys.symbol.key',
-              symbolTint: this.accentHex, onTap: () => { this.showPasskeySettingsSheet = true; } })
-          }
-
-          // 账号与版本
+          // 服务与账号
+          Text('服务与账号').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
             Column() {
+              if (this.isSuperuser) {
+                HarmonySettingsRow({
+                  title: '服务器更新',
+                  sub: this.serverUpdateSummaryText(),
+                  symbolName: 'sys.symbol.arrow_down_circle',
+                  symbolTint: this.accentHex,
+                  onTap: () => { this.openServerUpdateSheet(); }
+                })
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+              }
               Row({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   SymbolGlyph($r('sys.symbol.checkmark_shield')).fontSize(16).fontColor([this.accentHex])
@@ -6427,6 +6536,14 @@ export struct HarmonySettingsHubPage {
                 Text('客户端版本').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                 NativeAdaptiveBadge({ text: `v${resolveHarmonyAppVersion()}`, tintHex: this.accentHex })
               }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+              HarmonySettingsRow({
+                title: '通行密钥',
+                sub: '管理当前账号的登录密钥',
+                symbolName: 'sys.symbol.key',
+                symbolTint: this.accentHex,
+                onTap: () => { this.showPasskeySettingsSheet = true; }
+              })
               Divider().color(HarmonyThemeColors.divider(this.isDark))
               Row({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
