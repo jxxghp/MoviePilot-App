@@ -264,6 +264,8 @@ export interface MpSubscribeItem extends SubscribeAirInput {
   year: string;
   type: string;
   season: number;
+  /** 后端是否明确返回季号，区分特别篇（`0`）与缺失季号（`null`）。 */
+  hasSeason?: boolean;
   totalEpisode: number;
   lackEpisode: number;
   state: string;
@@ -3847,6 +3849,7 @@ export class MoviePilotRepository {
       year: strVal(r, 'year'),
       type: strVal(r, 'type', '电影'),
       season: numVal(r, 'season', 0),
+      hasSeason: r['season'] !== undefined && r['season'] !== null && String(r['season']).trim().length > 0,
       totalEpisode: numVal(r, 'total_episode', 0),
       lackEpisode: numVal(r, 'lack_episode', 0),
       state: strVal(r, 'state', 'R'),
@@ -3928,11 +3931,13 @@ export class MoviePilotRepository {
   /** 电影查上映日期；其它来源的剧集先换取 TMDB 身份，再按季和剧集组读取分集日期。 */
   async fetchSubscribeAirSchedule(sub: MpSubscribeItem): Promise<SubscribeAirSnapshot | null> {
     if (!sub.mediaId || !sub.mediaSource || (sub.type !== '电影' && sub.type !== '电视剧')) { return null; }
+    if (sub.type === '电视剧' && (sub.hasSeason === false || sub.season < 0)) { return null; }
     const key = this.subscribeAirScheduleKey(sub);
     return this.airScheduleStore().load(key, async (): Promise<SubscribeAirSnapshot | null> => {
       if (this.subscribeAirScheduleKey(sub) !== key) { return null; }
       let tmdbId = stripKnownMediaPrefix(sub.mediaId ?? '');
-      if (sub.type === '电影' || sub.mediaSource !== 'themoviedb') {
+      const normalizedSource = (sub.mediaSource ?? '').trim().toLowerCase();
+      if (sub.type === '电影' || (normalizedSource !== 'themoviedb' && normalizedSource !== 'tmdb')) {
         const response = await this.get(['media', sub.mediaId ?? ''], { 'media_source': sub.mediaSource ?? '', 'type_name': sub.type });
         if (response.status !== 200 || this.subscribeAirScheduleKey(sub) !== key) { return null; }
         const media = unwrapObject(parseJsonSafe(response.body));

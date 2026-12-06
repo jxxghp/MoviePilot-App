@@ -191,10 +191,23 @@ test('查询失败静默隐藏，切换会话拦截旧结果，订阅解析保�
   assert.equal(repo.cachedSubscribeAirSchedule(movie), null)
   repo.get = async () => ({ status: 503, body: '{}' })
   assert.equal(await repo.fetchSubscribeAirSchedule(movie), null)
-  const parsed = repo.parseSubscribeRecord({ id: 1, name: '示例', type: '电视剧', total_episode: 10, lack_episode: 3,
+  const parsed = repo.parseSubscribeRecord({ id: 1, name: '示例', type: '电视剧', season: 2, total_episode: 10, lack_episode: 3,
     note: '[1,3,7]', completed_episode: 7, media_source: 'douban', media_id: '123', episode_group: 'g' })
   assert.equal(parsed.completedEpisode, 7)
   assert.deepEqual(Array.from(parsed.note), [1, 3, 7])
   assert.equal(parsed.mediaSource, 'douban')
   assert.equal(parsed.episodeGroup, 'g')
+  assert.equal(parsed.hasSeason, true)
+  const noSeason = repo.parseSubscribeRecord({ id: 2, name: '无季号剧集', type: '电视剧', season: null, total_episode: 10, lack_episode: 3,
+    media_source: 'themoviedb', media_id: '42' })
+  assert.equal(noSeason.hasSeason, false)
+  let seasonZeroCalled = false
+  repo.get = async () => { seasonZeroCalled = true; return { status: 200, body: '[]' } }
+  assert.equal(await repo.fetchSubscribeAirSchedule(noSeason), null)
+  assert.equal(seasonZeroCalled, false)
+  const specials = repo.parseSubscribeRecord({ id: 3, name: '特别篇', type: '电视剧', season: 0, total_episode: 2, lack_episode: 1,
+    media_source: 'themoviedb', media_id: '42' })
+  assert.equal(specials.hasSeason, true)
+  assert.ok(await repo.fetchSubscribeAirSchedule(specials))
+  assert.equal(seasonZeroCalled, true)
 })

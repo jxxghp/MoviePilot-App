@@ -7,7 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -40,7 +40,7 @@ internal fun SubscribeAirTimeLine(sub: SubscribeItemDto, repository: MoviePilotR
         )
     }
     if (sub.mediaId.isBlank() || sub.mediaSource.isBlank() ||
-        (sub.type != "电影" && (sub.type != "电视剧" || episode == null))
+        (sub.type != "电影" && (sub.type != "电视剧" || sub.season == null || episode == null))
     ) return
     val key = listOf(sub.mediaSource, sub.mediaId, sub.type, sub.season, sub.episodeGroup)
     var snapshot by remember(key, refreshToken) { mutableStateOf(repository.cachedSubscribeAirSchedule(sub)) }
@@ -61,15 +61,22 @@ internal fun SubscribeAirTimeLine(sub: SubscribeItemDto, repository: MoviePilotR
     val phase = projection.phase
     val accent = if (sub.state == "S") colors.textMuted else colors.accent
     val active = phase == SubscribeAirPhase.UPCOMING || phase == SubscribeAirPhase.TODAY
-    val border = if (active) accent.copy(alpha = 0.3f) else colors.textMuted.copy(alpha = 0.35f)
+    val hasUpcomingPill = phase == SubscribeAirPhase.UPCOMING && projection.relativeText != null
+    val fill = when (phase) {
+        SubscribeAirPhase.UPCOMING -> accent.copy(alpha = if (colors.isDark) 0.14f else 0.10f)
+        SubscribeAirPhase.TODAY -> accent.copy(alpha = if (colors.isDark) 0.24f else 0.18f)
+        SubscribeAirPhase.PASSED -> colors.textPrimary.copy(alpha = if (colors.isDark) 0.055f else 0.04f)
+        SubscribeAirPhase.PENDING -> accent.copy(alpha = 0f)
+    }
+    val border = when (phase) {
+        SubscribeAirPhase.TODAY -> accent.copy(alpha = 0.50f)
+        SubscribeAirPhase.UPCOMING -> accent.copy(alpha = 0.30f)
+        else -> colors.textMuted.copy(alpha = 0.40f)
+    }
     Row(
         modifier = Modifier
             .heightIn(min = 24.dp)
-            .background(accent.copy(alpha = when (phase) {
-                SubscribeAirPhase.UPCOMING -> 0.12f
-                SubscribeAirPhase.TODAY -> 0.20f
-                else -> 0f
-            }), CircleShape)
+            .background(fill, CircleShape)
             .drawBehind {
                 if (phase != SubscribeAirPhase.PASSED) drawRoundRect(
                     color = border, cornerRadius = CornerRadius(size.height / 2),
@@ -77,7 +84,7 @@ internal fun SubscribeAirTimeLine(sub: SubscribeItemDto, repository: MoviePilotR
                         PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null),
                 )
             }
-            .padding(horizontal = if (phase == SubscribeAirPhase.PASSED) 0.dp else 8.dp, vertical = 3.dp)
+            .padding(start = 8.dp, end = if (hasUpcomingPill) 4.dp else 9.dp, top = 3.dp, bottom = 3.dp)
             .clearAndSetSemantics { contentDescription = projection.accessibilityText },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -86,13 +93,18 @@ internal fun SubscribeAirTimeLine(sub: SubscribeItemDto, repository: MoviePilotR
             when (phase) {
                 SubscribeAirPhase.UPCOMING -> Icons.Rounded.CalendarMonth
                 SubscribeAirPhase.TODAY -> Icons.Rounded.AutoAwesome
-                SubscribeAirPhase.PASSED -> Icons.Rounded.CheckCircle
+                // 已过使用时间回溯图标，避免与剧集「已入库」勾选语义混淆。
+                SubscribeAirPhase.PASSED -> Icons.Rounded.History
                 SubscribeAirPhase.PENDING -> Icons.AutoMirrored.Rounded.HelpOutline
             }, null, Modifier.size(13.dp), tint = if (active) accent else colors.textSecondary,
         )
         Text(
             projection.title, fontSize = 12.sp,
-            fontWeight = if (phase == SubscribeAirPhase.TODAY) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = when (phase) {
+                SubscribeAirPhase.TODAY -> FontWeight.SemiBold
+                SubscribeAirPhase.UPCOMING -> FontWeight.Medium
+                else -> FontWeight.Normal
+            },
             color = when (phase) {
                 SubscribeAirPhase.TODAY -> accent
                 SubscribeAirPhase.UPCOMING -> colors.textPrimary
@@ -100,11 +112,22 @@ internal fun SubscribeAirTimeLine(sub: SubscribeItemDto, repository: MoviePilotR
             }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
         )
         projection.relativeText?.let { relative ->
-            Text(
-                relative, fontSize = 10.sp, maxLines = 1,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                color = if (active) accent else colors.textMuted,
-            )
+            if (phase == SubscribeAirPhase.UPCOMING) {
+                Text(
+                    relative, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier
+                        .background(accent.copy(alpha = if (colors.isDark) 0.24f else 0.16f), CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            } else {
+                Text(
+                    "· $relative", fontSize = 11.sp, maxLines = 1, softWrap = false,
+                    fontWeight = FontWeight.Normal,
+                    color = colors.textMuted,
+                )
+            }
         }
     }
 }

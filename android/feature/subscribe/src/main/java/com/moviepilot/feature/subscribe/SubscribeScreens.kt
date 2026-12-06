@@ -402,9 +402,11 @@ fun SubscriptionsScreen(
                             CinematicPanel(
                                 padding = 14.dp,
                                 modifier = Modifier.combinedClickable(
+                                    onClickLabel = "查看影视详情",
                                     onClick = {
                                         if (sub.canOpenMediaDetail()) onOpenMedia(sub.toDetailMediaCard())
                                     },
+                                    onLongClickLabel = "更多订阅操作",
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         actionSheetSub = sub
@@ -477,12 +479,6 @@ fun SubscriptionsScreen(
                                             }
                                         }
 
-                                        SubscribeAirTimeLine(
-                                            sub = sub,
-                                            repository = repository,
-                                            refreshToken = airRefreshToken,
-                                        )
-
                                         if (sub.type == "电视剧" && sub.totalEpisode > 0) {
                                             Text("已更新 ${progress.completed} / ${progress.total} 集", color = colors.textSecondary, fontSize = 12.sp)
                                             Box(
@@ -501,6 +497,12 @@ fun SubscriptionsScreen(
                                                 )
                                             }
                                         }
+
+                                        SubscribeAirTimeLine(
+                                            sub = sub,
+                                            repository = repository,
+                                            refreshToken = airRefreshToken,
+                                        )
 
                                     }
                                 }
