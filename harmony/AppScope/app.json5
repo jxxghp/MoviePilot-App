@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.moviepilot.app",
     "vendor": "MoviePilot",
-    "versionCode": 2010147,
-    "versionName": "2.1.1",
+    "versionCode": 2010248,
+    "versionName": "2.1.2",
     "icon": "$media:appicon",
     "label": "$string:app_name"
   }

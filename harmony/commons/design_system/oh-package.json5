@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/design_system",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "MoviePilot HarmonyOS NEXT design_system HAR",
   "main": "Index.ets",
   "dependencies": {}
