@@ -5313,7 +5313,7 @@ class MoviePilotRepository(context: Context) {
         val resp = authedRequest(segments, expectedSession = auth).getOrNull()
         currentCoroutineContext().ensureActive()
         return synchronized(sessionLock) {
-            if (pluginFormAuth(snapshot) != null && resp != null && resp.status in 200..299) resp.body else null
+            if (pluginFormAuth(snapshot) != null && resp != null) validPluginDocumentOrNull(resp.status, resp.body) else null
         }
     }
 
@@ -6481,9 +6481,15 @@ class MoviePilotRepository(context: Context) {
         )
     }
 
-    /** 执行插件页面/表单按钮声明的同源 API 动作（对齐 iOS `triggerPluginAction`）。 */
-    suspend fun triggerPluginAction(api: String, method: String = "GET", paramsJson: String? = null): Pair<Boolean, String> {
-        val auth = _session.value as? SessionState.Authenticated ?: return false to "未登录"
+    /** 执行同源按钮动作；绑定加载页面的认证代次，取消或迟到成功不得刷新新会话。 */
+    suspend fun triggerPluginAction(
+        api: String,
+        method: String = "GET",
+        paramsJson: String? = null,
+        expectedSession: PluginFormSessionSnapshot? = capturePluginFormSession(),
+    ): Pair<Boolean, String> {
+        currentCoroutineContext().ensureActive()
+        val auth = synchronized(sessionLock) { pluginFormAuth(expectedSession) } ?: return false to "页面会话已失效，请重新打开插件"
         val cleanApi = api.trim()
         val targetUrl = when {
             cleanApi.startsWith("http://") || cleanApi.startsWith("https://") -> {
@@ -6494,16 +6500,24 @@ class MoviePilotRepository(context: Context) {
             cleanApi.startsWith("/") -> "${auth.serverUrl.trimEnd('/')}/api/v1$cleanApi"
             else -> "${auth.serverUrl.trimEnd('/')}/api/v1/$cleanApi"
         }
-        val resp = runCatching {
+        val resp = try {
             transport.execute(
                 url = targetUrl,
                 method = method.uppercase(),
                 token = auth.token,
                 body = if (method.uppercase() in listOf("POST", "PUT", "PATCH")) paramsJson ?: "{}" else null,
             )
-        }.getOrNull() ?: return false to "请求失败"
-        val msg = extractObject(resp.body)?.str("message") ?: if (resp.status in 200..299) "操作已执行" else "操作失败 (HTTP ${resp.status})"
-        return (resp.status in 200..299) to msg
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            return false to "请求失败"
+        }
+        currentCoroutineContext().ensureActive()
+        return synchronized(sessionLock) {
+            if (pluginFormAuth(expectedSession) == null) return@synchronized false to "页面会话已失效，请重新打开插件"
+            pluginActionReceipt(resp.status, resp.body)
+        }
     }
 
     /** 返回当前同源鉴权头（Authorization + Cookie + Cloudflare Access 网关令牌），专供 Media3 / MPV 播放与字幕预取复用。 */

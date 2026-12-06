@@ -180,8 +180,11 @@ import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SystemUpdateStatusDto
 import com.moviepilot.rustcore.PermissionsFfi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -2463,30 +2466,73 @@ private fun PluginDetailContent(
     var usingLegacyVueFallback by remember(plugin.id) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAdvancedMenu by remember(plugin.id) { mutableStateOf(false) }
-    var hasUnsavedChanges by remember { mutableStateOf(false) }
-    var isSavingConfig by remember { mutableStateOf(false) }
+    var refreshState by remember(plugin.id) { mutableStateOf(PluginDetailRefreshState()) }
+    val hasUnsavedChanges = refreshState.formDirty
+    val isSavingConfig = refreshState.formSaving
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
     var showPluginLogSheet by remember { mutableStateOf(false) }
     val vueChrome = remember(plugin.id) { VuePluginChromeController(plugin.name) }
 
-    /** 只加载当前认证代次的表单，保留未保存草稿与在途提交。 */
-    suspend fun loadPluginResources() {
-        if (!isInstalled) {
-            isLoading = false
-            return
+    /** 请求下一代刷新；由详情自己的生命周期执行，不挂在即将更新的表单协程上。 */
+    fun requestPluginRefresh() {
+        if (isInstalled && formSession != null && repository.isPluginFormSessionCurrent(formSession)) {
+            refreshState = refreshState.request()
         }
-        if (hasUnsavedChanges || isSavingConfig || formSession == null || !repository.isPluginFormSessionCurrent(formSession)) return
-        isLoading = true
-        if (hasDataPage) {
-            pageJson = repository.fetchPluginPageJson(plugin.id, expectedSession = formSession)
-        }
-        formJson = repository.fetchPluginFormJson(plugin.id, expectedSession = formSession)
-        isLoading = false
     }
 
-    LaunchedEffect(plugin.id, isInstalled) { loadPluginResources() }
+    /** 现有文档静默更新，避免用骨架屏卸载草稿、焦点和正在发布成功回执的表单。 */
+    val pageTicket = refreshState.pageTicket
+    val formTicket = refreshState.formTicket
+    LaunchedEffect(isInstalled, formSession, pageTicket) {
+        val ticket = pageTicket ?: return@LaunchedEffect
+        val session = formSession ?: return@LaunchedEffect
+        if (!isInstalled || !repository.isPluginFormSessionCurrent(session)) return@LaunchedEffect
+        val document = try {
+            if (hasDataPage) repository.fetchPluginPageJson(plugin.id, expectedSession = session) else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        if (repository.isPluginFormSessionCurrent(session) && refreshState.acceptsPage(ticket)) {
+            if (!document.isNullOrBlank()) pageJson = document
+            refreshState = refreshState.completePage(ticket)
+        }
+    }
+    LaunchedEffect(isInstalled, formSession, formTicket) {
+        val ticket = formTicket ?: return@LaunchedEffect
+        val session = formSession ?: return@LaunchedEffect
+        if (!isInstalled || !repository.isPluginFormSessionCurrent(session)) return@LaunchedEffect
+        val document = try {
+            repository.fetchPluginFormJson(plugin.id, expectedSession = session)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        currentCoroutineContext().ensureActive()
+        if (repository.isPluginFormSessionCurrent(session) && refreshState.acceptsForm(ticket)) {
+            if (!document.isNullOrBlank()) formJson = document
+            refreshState = refreshState.completeForm(ticket, received = !document.isNullOrBlank())
+        }
+    }
+    LaunchedEffect(isInstalled, refreshState.pageAttempted, refreshState.formAttempted) {
+        if (!isInstalled || (refreshState.pageAttempted > 0 && refreshState.formAttempted > 0)) isLoading = false
+    }
+
+    /** HTTP/业务成功且仍属当前认证代次的动作才使页面失效。 */
+    suspend fun triggerPluginAction(api: String, method: String, params: String?): Pair<Boolean, String> {
+        val result = repository.triggerPluginAction(api, method, params, expectedSession = formSession)
+        currentCoroutineContext().ensureActive()
+        if (result.first) requestPluginRefresh()
+        scope.launch { snackbar?.showSnackbar(result.second) }
+        return result
+    }
 
     LaunchedEffect(vueChrome.shouldDismiss) {
         if (vueChrome.shouldDismiss) {
@@ -2494,8 +2540,14 @@ private fun PluginDetailContent(
         }
     }
 
-    val detectedVuePlugin = remember(plugin.renderMode, pageJson, formJson) {
-        isDetectedFederationVuePlugin(plugin.renderMode, pageJson, formJson)
+    var detectedVuePlugin by remember(plugin.id, plugin.renderMode) {
+        mutableStateOf(isDetectedFederationVuePlugin(plugin.renderMode, null, null))
+    }
+    LaunchedEffect(pageJson, formJson, hasUnsavedChanges, isSavingConfig) {
+        // 数据页可以静默更新，但未保存输入期间不能因 render_mode 变化切走整个原生表单。
+        if (!hasUnsavedChanges && !isSavingConfig) {
+            detectedVuePlugin = isDetectedFederationVuePlugin(plugin.renderMode, pageJson, formJson)
+        }
     }
     val openInVueWebView = isInstalled && (forceVueWebMode || detectedVuePlugin)
     val hideAppTopBar = shouldHideAppPluginTopBar(
@@ -2630,7 +2682,7 @@ private fun PluginDetailContent(
                                         isInstallingOrMutating = false
                                         if (ok) {
                                             hasUpdate = false
-                                            loadPluginResources()
+                                            requestPluginRefresh()
                                         }
                                         snackbar?.showSnackbar(msg)
                                     }
@@ -2671,7 +2723,7 @@ private fun PluginDetailContent(
                                     isInstallingOrMutating = true
                                     val (ok, msg) = repository.reloadPlugin(plugin.id)
                                     isInstallingOrMutating = false
-                                    if (ok) loadPluginResources()
+                                    if (ok) requestPluginRefresh()
                                     snackbar?.showSnackbar(msg)
                                 }
                             },
@@ -2682,7 +2734,7 @@ private fun PluginDetailContent(
                             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
-                                scope.launch { loadPluginResources() }
+                                scope.launch { requestPluginRefresh() }
                             },
                         )
                         DropdownMenuItem(
@@ -2837,9 +2889,7 @@ private fun PluginDetailContent(
                                 rawPageJson = raw,
                                 resolveImageUrl = { repository.resolveImageUrl(it) },
                                 onTriggerAction = { api, method, params ->
-                                    val res = repository.triggerPluginAction(api, method, params)
-                                    scope.launch { snackbar?.showSnackbar(res.second) }
-                                    res
+                                    triggerPluginAction(api, method, params)
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -2870,7 +2920,7 @@ private fun PluginDetailContent(
                                                 title = "重新加载",
                                                 selected = true,
                                                 icon = Icons.Rounded.Refresh,
-                                                onClick = { scope.launch { loadPluginResources() } },
+                                                onClick = { scope.launch { requestPluginRefresh() } },
                                             )
                                             NativeAdaptivePill(
                                                 title = "网页视图查看",
@@ -2888,16 +2938,16 @@ private fun PluginDetailContent(
                                 pluginName = plugin.name,
                                 documentJson = realFormJson,
                                 vueSession = vueSession,
+                                documentVersion = refreshState.formDocumentVersion,
                                 onSaveFullModel = { fullModel ->
                                     repository.savePluginFormModel(plugin.id, fullModel, expectedSession = formSession)
                                 },
                                 onTriggerAction = { api, method, params ->
-                                    val res = repository.triggerPluginAction(api, method, params)
-                                    scope.launch { snackbar?.showSnackbar(res.second) }
-                                    res
+                                    triggerPluginAction(api, method, params)
                                 },
-                                onDirtyChanged = { hasUnsavedChanges = it },
-                                onSavingChanged = { isSavingConfig = it },
+                                onDirtyChanged = { refreshState = refreshState.dirtyChanged(it) },
+                                onSavingChanged = { refreshState = refreshState.savingChanged(it) },
+                                onSaved = { requestPluginRefresh() },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -2914,7 +2964,7 @@ private fun PluginDetailContent(
             page = page,
             repository = repository,
             onDismiss = { managementPage = null },
-            onChanged = { scope.launch { loadPluginResources() } },
+            onChanged = { scope.launch { requestPluginRefresh() } },
         )
     }
 
@@ -2943,8 +2993,10 @@ private fun PluginDetailContent(
                             val (ok, msg) = repository.resetPlugin(plugin.id)
                             isInstallingOrMutating = false
                             if (ok) {
-                                hasUnsavedChanges = false
-                                loadPluginResources()
+                                // 用户已明确确认重置，旧草稿不再代表服务端；重取失败也不可再提交它。
+                                formJson = null
+                                refreshState = refreshState.dirtyChanged(false)
+                                requestPluginRefresh()
                             }
                             snackbar?.showSnackbar(msg)
                         }
@@ -2974,7 +3026,7 @@ private fun PluginDetailContent(
                             isInstallingOrMutating = false
                             snackbar?.showSnackbar(msg)
                             if (ok) {
-                                hasUnsavedChanges = false
+                                refreshState = refreshState.dirtyChanged(false)
                                 onBack()
                             }
                         }
@@ -3028,7 +3080,7 @@ private fun PluginDetailContent(
             confirmButton = {
                 TextButton(onClick = {
                     showDiscardDialog = false
-                    hasUnsavedChanges = false
+                    refreshState = refreshState.dirtyChanged(false)
                     onBack()
                 }) {
                     Text("放弃修改", color = colors.danger)
