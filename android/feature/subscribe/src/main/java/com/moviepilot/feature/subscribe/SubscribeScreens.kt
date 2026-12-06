@@ -425,7 +425,9 @@ fun SubscriptionsScreen(
                             CinematicPanel(
                                 padding = 14.dp,
                                 modifier = Modifier.combinedClickable(
+                                    onClickLabel = "查看关联下载与媒体库文件",
                                     onClick = { viewingFilesItem = sub },
+                                    onLongClickLabel = "更多订阅操作",
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         actionSheetSub = sub

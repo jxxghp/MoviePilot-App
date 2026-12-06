@@ -774,6 +774,9 @@ struct NativeSubscriptionsPage: View {
           if let projection = item.progressProjection {
             subscribeTickStrip(projection, item: item)
               .padding(.top, 1)
+          } else if item.airScheduleRequest != nil {
+            // 电影或无刻度条卡片将时间条轻锚定在海报底部，避免右侧下半区留白偏空。
+            Spacer(minLength: 4)
           }
 
           if let request = item.airScheduleRequest {
@@ -787,6 +790,7 @@ struct NativeSubscriptionsPage: View {
             .accessibilityIdentifier("native-subscribe-airtime-\(item.id)")
           }
         }
+        .frame(minHeight: 114, alignment: .top)
       }
     }
     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1535,7 +1539,10 @@ final class NativeSubscribeAirScheduleLoader {
     }
     guard let season = request.season else { return nil }
     let tmdbID: String
-    if request.source == "themoviedb" {
+    let normalizedSource = request.source
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    if normalizedSource == "themoviedb" || normalizedSource == "tmdb" {
       tmdbID = request.mediaID.split(separator: ":").last.map(String.init) ?? request.mediaID
     } else {
       guard let media = await fetchMedia(request, session: session), let id = media.tmdbID
@@ -1624,8 +1631,8 @@ private struct NativeSubscribeAirEpisodeDTO: Decodable, Sendable {
   }
 }
 
-/// 订阅卡片「上线时间条」：即将上线为强调色胶囊 + 倒计时，今天上线更醒目，
-/// 已过弱化为无底色次要文字，无日期时为虚线待定胶囊；加载中显示小骨架，失败静默隐藏。
+/// 订阅卡片「上线时间条」：即将上线为强调色胶囊 + 内嵌倒计时标签，今天上线更醒目，
+/// 已过弱化为极淡无边框中性标签，无日期时为虚线待定胶囊；加载中显示小骨架，失败静默隐藏。
 struct NativeSubscribeAirTimeLine: View {
   let session: NativeSession
   let request: NativeSubscribeAirScheduleRequest
@@ -1676,10 +1683,11 @@ struct NativeSubscribeAirTimeLine: View {
     return SubscribeAirSchedule.project(episode: request.targetEpisode, dateString: date)
   }
 
-  /// 合并朗读整条排期，长标题保留单行截断。
+  /// 合并朗读整条排期，长标题单行截断且保护右侧倒计时不被压缩换行。
   @ViewBuilder
   private func content(_ projection: SubscribeAirProjection) -> some View {
     let phase = projection.phase
+    let hasUpcomingPill = phase == .upcoming && projection.relativeText != nil
     HStack(spacing: 5) {
       Image(systemName: symbol(for: phase))
         .font(.caption2.weight(.semibold))
@@ -1693,8 +1701,9 @@ struct NativeSubscribeAirTimeLine: View {
         relativeBadge(relative, phase: phase)
       }
     }
-    .padding(.leading, phase == .passed ? 0 : 8)
-    .padding(.trailing, phase == .passed ? 0 : (projection.relativeText == nil ? 9 : 3))
+    .padding(.leading, 8)
+    .padding(.trailing, hasUpcomingPill ? 4 : 9)
+    .padding(.vertical, 3)
     .frame(minHeight: 24)
     .background { background(for: phase) }
     .fixedSize(horizontal: false, vertical: true)
@@ -1702,12 +1711,12 @@ struct NativeSubscribeAirTimeLine: View {
     .accessibilityLabel(projection.accessibilityText)
   }
 
-  /// 阶段对应的原生符号，兼顾颜色之外的辨识。
+  /// 阶段对应的原生符号：已过采用时间回溯图标，避免与「已入库」勾选语义混淆。
   private func symbol(for phase: SubscribeAirPhase) -> String {
     switch phase {
     case .upcoming: "calendar.badge.clock"
     case .today: "sparkles"
-    case .passed: "checkmark.circle"
+    case .passed: "clock.arrow.circlepath"
     case .pending: "calendar.badge.exclamationmark"
     }
   }
@@ -1738,34 +1747,40 @@ struct NativeSubscribeAirTimeLine: View {
     }
   }
 
-  /// 即将上线的倒计时使用实心胶囊，已过的相对日期弱化。
+  /// 即将上线的倒计时使用高对比柔和底色标签（兼顾暂停态与浅强调色），已过的相对日期轻量分隔。
   @ViewBuilder
   private func relativeBadge(_ text: String, phase: SubscribeAirPhase) -> some View {
     if phase == .upcoming {
       Text(text)
-        .font(.caption2.weight(.bold).monospacedDigit())
-        .foregroundStyle(.white)
+        .font(.caption2.weight(.semibold).monospacedDigit())
+        .foregroundStyle(tint)
+        .lineLimit(1)
+        .fixedSize()
         .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
-        .background { Capsule().fill(tint) }
+        .padding(.vertical, 2)
+        .background {
+          Capsule().fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.16))
+        }
     } else {
-      Text(text)
+      Text("· \(text)")
         .font(.caption2.monospacedDigit())
-        .foregroundStyle(Color.secondary.opacity(0.8))
+        .foregroundStyle(Color.secondary.opacity(0.82))
+        .lineLimit(1)
+        .fixedSize()
     }
   }
 
-  /// 待定采用虚线描边，已过日期无底色。
+  /// 即将上线与今天使用强调描边胶囊，待定采用虚线描边，已过使用极淡无边框中性底色与正文区分。
   @ViewBuilder
   private func background(for phase: SubscribeAirPhase) -> some View {
     switch phase {
     case .upcoming:
       Capsule()
-        .fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
+        .fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.10))
         .overlay { Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6) }
     case .today:
       Capsule()
-        .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.20))
+        .fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.18))
         .overlay { Capsule().strokeBorder(tint.opacity(0.50), lineWidth: 0.8) }
     case .pending:
       Capsule()
@@ -1773,7 +1788,8 @@ struct NativeSubscribeAirTimeLine: View {
           Color.secondary.opacity(0.4),
           style: StrokeStyle(lineWidth: 0.8, dash: [3, 2.5]))
     case .passed:
-      EmptyView()
+      Capsule()
+        .fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
     }
   }
 }

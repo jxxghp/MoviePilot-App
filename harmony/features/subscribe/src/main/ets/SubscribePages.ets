@@ -2398,7 +2398,7 @@ export struct HarmonySubscriptionsPage {
                   .onClick(() => { this.openFilesSheet(sub); })
                   .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                 }
-              }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.lackEpisode}`)
+              }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.season}_${sub.hasSeason ? 1 : 0}_${sub.totalEpisode}_${sub.lackEpisode}_${sub.completedEpisode ?? -1}_${sub.startEpisode ?? 0}_${sub.bestVersion ? 1 : 0}_${sub.episodeGroup ?? ''}_${(sub.note ?? []).join(',')}`)
             }
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
             .columnsGap(12)
