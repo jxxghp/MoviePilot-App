@@ -388,7 +388,7 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    /** 执行账号密码（及可选 OTP 二次验证码）登录。 */
+    /** 密码登录前去除复制口令的分组空白并校验六位数字；每次提交仅发起一次认证请求。 */
     suspend fun login(
         serverUrl: String,
         username: String,
@@ -399,10 +399,15 @@ class MoviePilotRepository(context: Context) {
             RustCoreBridge.buildEndpointUrl(serverUrl, listOf("login", "access-token"))
         }.getOrElse { return LoginOutcome.Failure("服务地址无效：${it.message}") }
 
+        // 验证器可能复制为「012 345」或使用不换行空格；保留前导零，不截断或丢弃非空白字符。
+        val otp = otpPassword.filterNot { it.isWhitespace() }
+        if (otp.isNotEmpty() && (otp.length != 6 || otp.any { it !in '0'..'9' })) {
+            return LoginOutcome.Failure("请输入 6 位数字动态验证码")
+        }
         val form = buildString {
             append("username=").append(URLEncoder.encode(username.trim(), "UTF-8"))
             append("&password=").append(URLEncoder.encode(password, "UTF-8"))
-            append("&otp_password=").append(URLEncoder.encode(otpPassword.trim(), "UTF-8"))
+            append("&otp_password=").append(URLEncoder.encode(otp, "UTF-8"))
         }
         cloudflareOAuth.refreshIfNeeded(serverUrl)
         val resp = runCatching {
@@ -426,6 +431,10 @@ class MoviePilotRepository(context: Context) {
                 return LoginOutcome.OtpRequired("该账号已启用动态口令（OTP），请输入 6 位验证码")
             }
             val msg = root?.str("detail") ?: root?.str("message") ?: "用户名、密码或验证码错误"
+            // 后端也用密码错误表示 OTP 校验失败，不能让已提交口令的用户误以为只需修改密码。
+            if (otp.isNotEmpty() && msg == "用户名或密码错误") {
+                return LoginOutcome.Failure("用户名、密码或动态验证码错误，请使用最新验证码重试")
+            }
             return LoginOutcome.Failure(msg)
         }
         if (resp.status !in 200..299 || root == null) {

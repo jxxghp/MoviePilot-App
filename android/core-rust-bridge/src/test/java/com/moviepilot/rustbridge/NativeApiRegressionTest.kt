@@ -23,6 +23,84 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 密码挑战后首次提交验证码即可登录；复制分组空白不能改变六位口令或丢失前导零。 */
+    @Test fun passwordLoginAcceptsFirstOtpSubmissionIncludingGroupedCopies() = runBlocking {
+        for (input in listOf("012345", "012 345", "\t012\u00a0345\n", "012\u202f345")) {
+            ApiFixture().use { api ->
+                val forms = CopyOnWriteArrayList<okhttp3.HttpUrl>()
+                api.passwordLogin = { exchange ->
+                    assertEquals("POST", exchange.requestMethod)
+                    assertNull(exchange.requestHeaders["Authorization"])
+                    val form = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                        .encodedQuery(exchange.requestBody.bufferedReader().readText()).build()
+                    forms += form
+                    assertEquals("member+7", form.queryParameter("username"))
+                    assertEquals(" synthetic&password+ ", form.queryParameter("password"))
+                    when (form.queryParameter("otp_password")) {
+                        "" -> exchange.reply(401,
+                            """{"success":false,"message":"需要二次验证","data":{"mfa_methods":["otp"]}}""")
+                        "012345" -> exchange.reply(200,
+                            """{"access_token":"synthetic-otp","user_name":"member+7","super_user":true,"permissions":{}}""")
+                        else -> exchange.reply(401, """{"detail":"用户名或密码错误"}""")
+                    }
+                }
+                val repo = repository()
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                assertTrue(repo.login(url, " member+7 ", " synthetic&password+ ") is LoginOutcome.OtpRequired)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+                assertTrue(repo.login(url, " member+7 ", " synthetic&password+ ", input) is LoginOutcome.Success)
+                assertEquals(listOf("", "012345"), forms.map { it.queryParameter("otp_password") })
+                assertEquals("synthetic-otp", (repo.session.value as SessionState.Authenticated).token)
+            }
+        }
+    }
+
+    /** 不完整、超长或混入非数字的验证码须在本机拒绝，不能消耗后端登录失败次数。 */
+    @Test fun malformedOtpDoesNotSendPasswordRequests() = runBlocking {
+        ApiFixture().use { api ->
+            var attempts = 0
+            api.passwordLogin = { exchange ->
+                attempts++
+                exchange.reply(401, """{"detail":"用户名或密码错误"}""")
+            }
+            val repo = repository()
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            for (input in listOf("01234", "0123456", "012x45", "012-345")) {
+                val result = repo.login(url, "member-7", "synthetic", input)
+                assertTrue(result is LoginOutcome.Failure)
+                assertTrue((result as LoginOutcome.Failure).message.contains("6 位数字"))
+            }
+            assertEquals(0, attempts)
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+        }
+    }
+
+    /** 后端合并了密码与 OTP 失败原因；提示须包含验证码且不能自动重放已提交的口令。 */
+    @Test fun rejectedOtpHasAccurateHintWithoutAutomaticRetry() = runBlocking {
+        ApiFixture().use { api ->
+            var attempts = 0
+            var detail = "用户名或密码错误"
+            api.passwordLogin = { exchange ->
+                attempts++
+                exchange.reply(401, """{"detail":"$detail"}""")
+            }
+            val repo = repository()
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val result = repo.login(url, "member-7", "synthetic", "012345") as LoginOutcome.Failure
+            assertTrue(result.message.contains("验证码"))
+            assertTrue(result.message.contains("最新"))
+            assertEquals(1, attempts)
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+
+            val passwordOnly = repo.login(url, "member-7", "synthetic") as LoginOutcome.Failure
+            assertEquals(detail, passwordOnly.message)
+            detail = "账号已被停用"
+            val disabled = repo.login(url, "member-7", "synthetic", "012345") as LoginOutcome.Failure
+            assertEquals(detail, disabled.message)
+            assertEquals(3, attempts)
+        }
+    }
+
     /** 排期使用真实 HTTP 鉴权通道，保留来源/季/剧集组，刷新后重新拉取且切会话不复用旧结果。 */
     @Test fun subscribeAirScheduleUsesMediaIdentityAndSessionCache() = runBlocking {
         ApiFixture().use { api ->
@@ -2235,6 +2313,7 @@ private class ApiFixture : AutoCloseable {
     private val handlerErrors = CopyOnWriteArrayList<Throwable>()
     var currentUser: ((TestExchange) -> Unit)? = null
     var systemGlobal: ((TestExchange) -> Unit)? = null
+    var passwordLogin: ((TestExchange) -> Unit)? = null
     var account = 7
     var route: (TestExchange) -> Unit = { it.reply(404, "{}") }
 
@@ -2246,8 +2325,11 @@ private class ApiFixture : AutoCloseable {
             val exchange = TestExchange(request)
             val instance = exchange.requestURI.path.split('/').getOrNull(1).orEmpty()
             when {
-                exchange.requestURI.path.endsWith("/login/access-token") -> exchange.reply(200,
-                    """{"access_token":"synthetic-$instance-$account","user_name":"member-$account","user_id":$account,"super_user":true,"permissions":{}}""")
+                exchange.requestURI.path.endsWith("/login/access-token") -> {
+                    val handler = passwordLogin
+                    if (handler != null) handler(exchange) else exchange.reply(200,
+                        """{"access_token":"synthetic-$instance-$account","user_name":"member-$account","user_id":$account,"super_user":true,"permissions":{}}""")
+                }
                 exchange.requestURI.path.endsWith("/user/current") -> {
                     val handler = currentUser
                     if (handler != null) handler(exchange) else exchange.reply(200,

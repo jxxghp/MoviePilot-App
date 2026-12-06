@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -73,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -496,6 +498,7 @@ fun LoginScreen(
         }
     }
 
+    /** 密码与二次验证码共享提交入口；提示用户使用当前有效口令。 */
     @Composable
     fun LoginFormColumn() {
         Column(
@@ -564,6 +567,7 @@ fun LoginScreen(
                                     value = otpCode,
                                     onValueChange = { otpCode = it },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                     cursorBrush = SolidColor(colors.accent),
                                     modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
@@ -610,7 +614,11 @@ fun LoginScreen(
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = notice ?: "密码仅在本机安全保存，验证码不会保存。",
+                text = notice ?: if (showOtpField) {
+                    "请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。"
+                } else {
+                    "密码仅在本机安全保存，验证码不会保存。"
+                },
                 color = if (notice != null) colors.warning else colors.textMuted,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
