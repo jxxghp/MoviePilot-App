@@ -68,6 +68,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @State private var showsMessagesSheet = false
   @State private var restoredCapsuleSheetTarget: MinimizedPluginSession?
   @State private var deepLinkPluginTarget: DeepLinkPluginTarget?
+  @State private var quickSubscribeEditorTarget: NativeQuickSubscribeEditorTarget?
   @State private var userTabAvatar: UIImage?
   @State private var userTabAvatarInactive: UIImage?
   @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
@@ -151,7 +152,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             session: session,
             petStore: petStore,
             isVisible: !showsMessagesSheet && !showsPetPickerSheet && !showsModuleSheet
-              && restoredCapsuleSheetTarget == nil && deepLinkPluginTarget == nil,
+              && restoredCapsuleSheetTarget == nil && deepLinkPluginTarget == nil
+              && quickSubscribeEditorTarget == nil,
             panelOpen: showsAgentSheet,
             dockVisible: !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar,
             thinking: NativeAgentChatStore.shared(for: session).isSending,
@@ -274,6 +276,22 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         session: session, avatar: snapshot.user.avatar)
       userTabAvatar = pair?.active
       userTabAvatarInactive = pair?.inactive
+    }
+    .sheet(item: $quickSubscribeEditorTarget) { target in
+      NativeSubscribeEditorSheet(
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          routeHub.postBanner("订阅规则已更新。")
+        },
+        onDeleted: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          routeHub.postBanner("已取消订阅「\(target.title)」。")
+        }
+      )
+      .nativeAdaptiveSheetSizing()
     }
     .sheet(isPresented: $showsMessagesSheet) {
       NavigationStack {
@@ -2932,9 +2950,21 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       let body = try JSONSerialization.data(withJSONObject: payload)
       let endpoint = try APIEndpoint(
         path: ["subscribe"], method: .post, body: body, trailingSlash: true)
-      try await session.perform(endpoint, requiring: .init(category: .subscribe))
+      let created = try await session.request(
+        endpoint, as: NativeQuickSubscribeCreatedPayload?.self,
+        requiring: .init(category: .subscribe)
+      ).value
       NativePageDataCache.shared.remove("subscriptions|list", session: session)
       routeHub.postBanner("已添加订阅「\(media.title)」。")
+      if let createdID = created?.id, createdID > 0,
+        await NativeSubscribeEditorSheet.shouldPresentAfterSubscribe(
+          session: session, mediaType: identity.type)
+      {
+        let editorTitle =
+          identity.type == "电视剧" ? "\(media.title) S01" : media.title
+        quickSubscribeEditorTarget = NativeQuickSubscribeEditorTarget(
+          subscribeID: createdID, title: editorTitle)
+      }
     } catch {
       routeHub.postBanner("添加订阅「\(media.title)」失败，请稍后重试。")
     }
@@ -4924,4 +4954,16 @@ struct NativeLaunchSplashView: View {
     .ignoresSafeArea()
     .accessibilityIdentifier("native-launch-splash")
   }
+}
+
+/// 发现卡片快捷订阅新增成功返回的订阅主键载荷。
+private struct NativeQuickSubscribeCreatedPayload: Decodable, Sendable {
+  let id: Int?
+}
+
+/// 发现卡片快捷订阅后打开规则编辑器的目标载体。
+private struct NativeQuickSubscribeEditorTarget: Identifiable {
+  let subscribeID: Int
+  let title: String
+  var id: Int { subscribeID }
 }

@@ -746,7 +746,7 @@ fun SubscriptionsScreen(
     }
 }
 
-/** 全量订阅编辑弹窗（1:1 对齐 iOS：基础集数 / 画质洗版 / 下载保存 / 多选站点与规则组 / 过滤识别规则）。 */
+/** 全量订阅编辑弹窗（1:1 对齐 iOS：基础集数 / 画质洗版 / 下载保存 / 多选站点与规则组 / 过滤识别规则 / 默认订阅规则）。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SubscribeEditorSheet(
@@ -755,6 +755,7 @@ fun SubscribeEditorSheet(
     onDismiss: () -> Unit,
     onOpenFiles: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    isDefaultRule: Boolean = false,
     isSaving: Boolean = false,
     onSave: (SubscribeItemDto) -> Unit,
 ) {
@@ -784,6 +785,7 @@ fun SubscribeEditorSheet(
     var showSitesPicker by remember { mutableStateOf(false) }
     var showGroupsPicker by remember { mutableStateOf(false) }
     var searchImdbId by remember(item) { mutableStateOf(item.searchImdbId) }
+    var showEditDialog by remember(item) { mutableStateOf(item.showEditDialog) }
     var intervalHours by remember(item) { mutableIntStateOf(item.searchInterval ?: 0) }
 
     var keyword by remember(item) { mutableStateOf(item.keyword) }
@@ -845,7 +847,11 @@ fun SubscribeEditorSheet(
             ) {
                 NativeAdaptivePill("取消", selected = false, onClick = onDismiss)
                 Text(
-                    text = "${if (item.id > 0) "编辑订阅" else if (item.bestVersion) "洗版订阅" else "添加订阅"} · ${item.name}",
+                    text = if (isDefaultRule) {
+                        "默认订阅规则 · ${item.type}"
+                    } else {
+                        "${if (item.id > 0) "编辑订阅" else if (item.bestVersion) "洗版订阅" else "添加订阅"} · ${item.name}"
+                    },
                     color = colors.textPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -855,7 +861,7 @@ fun SubscribeEditorSheet(
                     textAlign = TextAlign.Center,
                 )
                 NativeAdaptivePill(
-                    title = if (isSaving) "保存中…" else if (item.id > 0) "保存" else "确认添加",
+                    title = if (isSaving) "保存中…" else if (isDefaultRule || item.id > 0) "保存" else "确认添加",
                     selected = true,
                     onClick = {
                         if (!isSaving) onSave(
@@ -883,6 +889,7 @@ fun SubscribeEditorSheet(
                                 sites = selectedSiteIds.toList().sorted(),
                                 filterGroups = selectedFilterGroups.toList(),
                                 searchImdbId = searchImdbId,
+                                showEditDialog = showEditDialog,
                                 searchInterval = intervalHours.takeIf { it > 0 },
                                 keyword = keyword,
                                 include = includeWord,
@@ -903,7 +910,7 @@ fun SubscribeEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
 
-            if (onOpenFiles != null) {
+            if (!isDefaultRule && onOpenFiles != null) {
                 CinematicPanel(
                     padding = 14.dp,
                     showsShadow = false,
@@ -929,8 +936,8 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 0：搜索与集数范围（关闭资源搜索时隐藏关键词；非剧集直接隐藏整组，保存时仍保留原关键词）
-            if (resourceSearchEnabled || item.type == "电视剧") {
+            // 分组 0：搜索与集数范围（默认规则模式下隐藏；关闭资源搜索时隐藏关键词；非剧集直接隐藏整组，保存时仍保留原关键词）
+            if (!isDefaultRule && (resourceSearchEnabled || item.type == "电视剧")) {
                 val group0Title = when {
                     resourceSearchEnabled && item.type == "电视剧" -> "搜索与集数范围"
                     resourceSearchEnabled -> "搜索关键词"
@@ -1004,6 +1011,21 @@ fun SubscribeEditorSheet(
                         ) {
                             Text("全集洗版（仅整季合集）", color = colors.textPrimary, fontSize = 15.sp)
                             Switch(checked = bestVersionFull, onCheckedChange = { bestVersionFull = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                        }
+                    }
+                    if (isDefaultRule) {
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("订阅时弹出更多规则编辑框", color = colors.textPrimary, fontSize = 15.sp)
+                            Switch(
+                                checked = showEditDialog,
+                                onCheckedChange = { showEditDialog = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
+                            )
                         }
                     }
                 }
@@ -1204,16 +1226,18 @@ fun SubscribeEditorSheet(
                     EditorInlineInputRow("包含规则", includeWord, "正则，如 中字|简繁") { includeWord = it }
                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                     EditorInlineInputRow("排除规则", excludeWord, "正则，如 枪版|CAM") { excludeWord = it }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                    EditorInlineInputRow("自定义类别", mediaCategory, "留空自动识别") { mediaCategory = it }
-                    if (item.type != "音乐") {
+                    if (!isDefaultRule) {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("自定义识别词", customWords, "支持多条或 @global") { customWords = it }
+                        EditorInlineInputRow("自定义类别", mediaCategory, "留空自动识别") { mediaCategory = it }
+                        if (item.type != "音乐") {
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            EditorInlineInputRow("自定义识别词", customWords, "支持多条或 @global") { customWords = it }
+                        }
                     }
                 }
             }
 
-            if (onDelete != null) {
+            if (!isDefaultRule && onDelete != null) {
                 Button(
                     onClick = onDelete,
                     colors = ButtonDefaults.buttonColors(

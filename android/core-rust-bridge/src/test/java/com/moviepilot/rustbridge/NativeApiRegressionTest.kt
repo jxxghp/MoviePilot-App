@@ -1179,6 +1179,62 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 默认订阅规则「订阅时弹出更多规则编辑框」须覆盖电影/电视剧/音乐三类配置读写、布尔/数字/字符串开关及新增返回订阅 ID。 */
+    @Test fun defaultSubscribeShowEditDialogContractRoundTrip() = runBlocking {
+        ApiFixture().use { api ->
+            var savedTvPayload: kotlinx.serialization.json.JsonObject? = null
+            api.route = { exchange ->
+                when (exchange.requestURI.path.removePrefix("/a")) {
+                    "/api/v1/system/setting/public/DefaultMovieSubscribeConfig" ->
+                        exchange.reply(200, """{"success":true,"data":{"value":{"show_edit_dialog":true,"quality":"Remux"}}}""")
+                    "/api/v1/system/setting/public/DefaultTvSubscribeConfig" ->
+                        exchange.reply(200, """{"success":true,"data":{"value":{"show_edit_dialog":1,"best_version":true,"best_version_full":true}}}""")
+                    "/api/v1/system/setting/public/DefaultMusicSubscribeConfig" ->
+                        exchange.reply(200, """{"success":true,"data":{"value":{"show_edit_dialog":"true"}}}""")
+                    "/api/v1/system/setting/DefaultTvSubscribeConfig" -> {
+                        savedTvPayload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        exchange.reply(200, """{"success":true,"message":"saved"}""")
+                    }
+                    "/api/v1/subscribe/" ->
+                        exchange.reply(200, """{"success":true,"message":"ok","data":{"id":908}}""")
+                    "/api/v1/subscribe/908" ->
+                        exchange.reply(200, """{"id":908,"name":"星际穿越","type":"电影","year":"2014","media_source":"themoviedb","media_id":"157336","quality":"Remux"}""")
+                    else -> error("Unexpected synthetic endpoint: ${exchange.requestURI.path}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            assertTrue(repo.shouldShowEditDialogOnSubscribe("电影"))
+            assertTrue(repo.shouldShowEditDialogOnSubscribe("电视剧"))
+            assertTrue(repo.shouldShowEditDialogOnSubscribe("音乐"))
+            assertFalse(repo.shouldShowEditDialogOnSubscribe("unknown"))
+
+            val tvDefault = repo.fetchDefaultSubscribeConfig("电视剧")
+            assertTrue(tvDefault.showEditDialog)
+            assertTrue(tvDefault.bestVersion)
+            assertTrue(tvDefault.bestVersionFull)
+
+            val (savedOk, _) = repo.saveDefaultSubscribeConfig("电视剧", tvDefault.copy(showEditDialog = false))
+            assertTrue(savedOk)
+            assertEquals("false", savedTvPayload?.get("show_edit_dialog")?.toString())
+
+            val (quickOk, _, quickId) = repo.quickSubscribeMediaCardFull(
+                MediaCardItem(title = "星际穿越", type = "电影", source = "themoviedb", mediaId = "157336", year = "2014"),
+            )
+            assertTrue(quickOk)
+            assertEquals(908, quickId)
+
+            val loaded = repo.fetchSubscriptionDetail(908)
+            assertEquals("星际穿越", loaded?.name)
+            assertEquals("Remux", loaded?.quality)
+
+            val (musicOk, _, musicId) = repo.subscribeMusicAlbumFull(
+                title = "范特西", mediaSource = "musicbrainz", mediaId = "alb-908", year = "2001", totalTracks = 10,
+            )
+            assertTrue(musicOk)
+            assertEquals(908, musicId)
+        }
+    }
+
     /** 电影与合集分库的首屏、续页使用同一类型和筛选条件，33 项全部可达。 */
     @Test fun mediaLibraryQueriesKeepTheirScopeOnEveryPage() = runBlocking {
         ApiFixture().use { api ->

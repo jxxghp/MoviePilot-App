@@ -113,6 +113,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
+import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicGlassSurface
 import com.moviepilot.designsystem.CinematicPanel
@@ -327,6 +328,8 @@ fun DiscoverScreen(
         }
     }
     var selectedAlbum by remember { mutableStateOf<MusicAlbumDto?>(null) }
+    var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingQuickEditor by remember { mutableStateOf(false) }
     val heroLogos = remember {
         mutableStateMapOf<String, String>().apply {
             initialSnapshot?.heroLogos?.let { putAll(it) }
@@ -386,8 +389,19 @@ fun DiscoverScreen(
             onClick = {
                 dismiss()
                 scope.launch {
-                    val (_, msg) = repository.quickSubscribeMediaCard(item)
+                    val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                     snackbar?.showSnackbar(msg)
+                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
+                        activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: SubscribeItemDto(
+                            id = subId,
+                            name = item.title,
+                            year = item.year,
+                            type = item.type,
+                            season = if (item.type == "电视剧") (item.season ?: 1) else null,
+                            mediaSource = item.source,
+                            mediaId = item.mediaId.orEmpty(),
+                        )
+                    }
                 }
             },
         )
@@ -1731,10 +1745,19 @@ fun DiscoverScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(
-                                    SubscribeItemDto(name = album.title, year = album.year, type = "音乐", mediaSource = album.source, mediaId = album.id),
+                                val seedSub = SubscribeItemDto(
+                                    name = album.title,
+                                    year = album.year,
+                                    type = "音乐",
+                                    mediaSource = album.source,
+                                    mediaId = album.id,
                                 )
+                                val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(seedSub)
                                 subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                    selectedAlbum = null
+                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: seedSub.copy(id = subId)
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHigh, contentColor = colors.textPrimary),
@@ -1794,6 +1817,43 @@ fun DiscoverScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+
+    activeQuickSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingQuickEditor,
+            onDismiss = { if (!isSavingQuickEditor) activeQuickSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingQuickEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingQuickEditor = false
+                        if (ok) {
+                            activeQuickSubscribeEditor = null
+                            snackbar?.showSnackbar("已取消订阅「${editing.name}」")
+                        } else {
+                            snackbar?.showSnackbar("取消订阅失败，请稍后重试")
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingQuickEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingQuickEditor = false
+                    if (ok) {
+                        activeQuickSubscribeEditor = null
+                        snackbar?.showSnackbar("订阅规则已更新")
+                    } else {
+                        snackbar?.showSnackbar(msg)
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -1981,6 +2041,8 @@ fun ExploreScreen(
     var items by remember(cacheKey) { mutableStateOf(initialCached?.items.orEmpty()) }
     var musicAlbums by remember(cacheKey) { mutableStateOf(initialCached?.musicAlbums.orEmpty()) }
     var selectedAlbum by remember { mutableStateOf<MusicAlbumDto?>(null) }
+    var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingQuickEditor by remember { mutableStateOf(false) }
 
     suspend fun reloadCurrent(showMainLoader: Boolean = true) {
         if (showMainLoader) isLoading = true
@@ -2303,8 +2365,19 @@ fun ExploreScreen(
                                         onClick = {
                                             dismiss()
                                             scope.launch {
-                                                val (_, msg) = repository.quickSubscribeMediaCard(item)
+                                                val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                                                 snackbar?.showSnackbar(msg)
+                                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
+                                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: SubscribeItemDto(
+                                                        id = subId,
+                                                        name = item.title,
+                                                        year = item.year,
+                                                        type = item.type,
+                                                        season = if (item.type == "电视剧") (item.season ?: 1) else null,
+                                                        mediaSource = item.source,
+                                                        mediaId = item.mediaId.orEmpty(),
+                                                    )
+                                                }
                                             }
                                         },
                                     )
@@ -2355,10 +2428,19 @@ fun ExploreScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(
-                                    SubscribeItemDto(name = album.title, year = album.year, type = "音乐", mediaSource = album.source, mediaId = album.id),
+                                val seedSub = SubscribeItemDto(
+                                    name = album.title,
+                                    year = album.year,
+                                    type = "音乐",
+                                    mediaSource = album.source,
+                                    mediaId = album.id,
                                 )
+                                val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(seedSub)
                                 subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                    selectedAlbum = null
+                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: seedSub.copy(id = subId)
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -2430,6 +2512,43 @@ fun ExploreScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+
+    activeQuickSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingQuickEditor,
+            onDismiss = { if (!isSavingQuickEditor) activeQuickSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingQuickEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingQuickEditor = false
+                        if (ok) {
+                            activeQuickSubscribeEditor = null
+                            snackbar?.showSnackbar("已取消订阅「${editing.name}」")
+                        } else {
+                            snackbar?.showSnackbar("取消订阅失败，请稍后重试")
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingQuickEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingQuickEditor = false
+                    if (ok) {
+                        activeQuickSubscribeEditor = null
+                        snackbar?.showSnackbar("订阅规则已更新")
+                    } else {
+                        snackbar?.showSnackbar(msg)
+                    }
+                }
+            },
+        )
     }
 }
 

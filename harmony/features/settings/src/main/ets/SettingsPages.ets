@@ -41,8 +41,10 @@ import {
   MpDanmakuCacheClearResult,
   MpRemoteImage,
   MpSubscribeRuleSettings,
+  MpSubscribeItem,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
+import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   HARMONY_PALETTES,
   HarmonyPalettePreset,
@@ -2142,6 +2144,8 @@ export struct HarmonySettingsHubPage {
   @State private showAuthorizationSheet: boolean = false;
   @State private showMediaSourcesSheet: boolean = false;
   @State private showSubscribeSearchSheet: boolean = false;
+  @State private showDefaultSubscribeRuleSheet: boolean = false;
+  @State private defaultSubscribeRuleDraft: MpSubscribeItem | null = null;
   @State private showDownloadersSheet: boolean = false;
   @State private showMediaServersSheet: boolean = false;
   @State private showDirectoriesSheet: boolean = false;
@@ -3225,9 +3229,71 @@ export struct HarmonySettingsHubPage {
               }.width('100%')
             }
           }
+
+          Text('默认订阅规则').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 12 }) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text('电影默认订阅规则').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text('画质、洗版与订阅时弹出编辑框预设').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+              }
+              .width('100%')
+              .onClick(() => { this.openDefaultSubscribeRuleEditor('电影'); })
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text('电视剧默认订阅规则').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text('画质、全集洗版与订阅时弹出编辑框预设').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+              }
+              .width('100%')
+              .onClick(() => { this.openDefaultSubscribeRuleEditor('电视剧'); })
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text('音乐默认订阅规则').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text('音质与订阅时弹出编辑框预设').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+              }
+              .width('100%')
+              .onClick(() => { this.openDefaultSubscribeRuleEditor('音乐'); })
+            }
+          }
         }.padding({ bottom: 24 })
       }.scrollBar(BarState.Off).layoutWeight(1)
     }.padding(20).width('100%').height('100%')
+  }
+
+  private async openDefaultSubscribeRuleEditor(mediaType: string): Promise<void> {
+    const draft = await MoviePilotRepository.shared().fetchDefaultSubscribeConfig(mediaType);
+    this.defaultSubscribeRuleDraft = draft;
+    this.showDefaultSubscribeRuleSheet = true;
+  }
+
+  @Builder
+  defaultSubscribeRuleSheetBuilder() {
+    if (this.defaultSubscribeRuleDraft !== null) {
+      HarmonySubscribeEditorSheet({
+        item: this.defaultSubscribeRuleDraft,
+        isDefaultRule: true,
+        onDismiss: () => {
+          this.showDefaultSubscribeRuleSheet = false;
+          this.defaultSubscribeRuleDraft = null;
+        },
+        onSaved: (_updated: MpSubscribeItem, msg: string) => {
+          this.notice = msg;
+        }
+      })
+    }
   }
 
   @Builder
@@ -6448,6 +6514,14 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showSubscribeSearchSheet, this.subscribeSearchSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showDefaultSubscribeRuleSheet, this.defaultSubscribeRuleSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

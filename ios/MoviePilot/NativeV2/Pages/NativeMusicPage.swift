@@ -304,6 +304,7 @@ struct NativeMusicAlbumDetailPage: View {
   @State private var isSubscribed = false
   @State private var isMutatingSubscribe = false
   @State private var showsCancelConfirm = false
+  @State private var activeEditorTarget: NativeMusicSubscribeEditTarget?
   @State private var feedback: NativeMusicFeedback?
 
   /// 是否允许订阅。
@@ -361,6 +362,23 @@ struct NativeMusicAlbumDetailPage: View {
       Button("保留", role: .cancel) {}
     } message: {
       Text("确认取消订阅专辑「\(resolvedTitle)」吗？")
+    }
+    .sheet(item: $activeEditorTarget) { target in
+      NativeSubscribeEditorSheet(
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedback = NativeMusicFeedback(isError: false, message: "专辑订阅规则已更新。")
+        },
+        onDeleted: {
+          isSubscribed = false
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedback = NativeMusicFeedback(isError: false, message: "已取消专辑订阅。")
+        }
+      )
+      .nativeAdaptiveSheetSizing()
     }
   }
 
@@ -679,9 +697,24 @@ struct NativeMusicAlbumDetailPage: View {
       let body = try JSONSerialization.data(withJSONObject: payload)
       let endpoint = try APIEndpoint(
         path: ["subscribe"], method: .post, body: body, trailingSlash: true)
-      try await session.perform(endpoint, requiring: .init(category: .subscribe))
+      let created = try await session.request(
+        endpoint, as: NativeMusicSubscribeCreatedPayload?.self,
+        requiring: .init(category: .subscribe)
+      ).value
+      try Task.checkCancellation()
       isSubscribed = true
+      NativePageDataCache.shared.remove("subscriptions|list", session: session)
       feedback = NativeMusicFeedback(isError: false, message: "已添加专辑订阅。")
+      if let createdID = created?.id, createdID > 0,
+        await NativeSubscribeEditorSheet.shouldPresentAfterSubscribe(
+          session: session, mediaType: "音乐"),
+        !Task.isCancelled
+      {
+        activeEditorTarget = NativeMusicSubscribeEditTarget(
+          subscribeID: createdID, title: resolvedTitle)
+      }
+    } catch is CancellationError {
+      return
     } catch {
       feedback = NativeMusicFeedback(isError: true, message: "添加音乐订阅失败，请稍后重试。")
     }
@@ -1022,4 +1055,16 @@ private struct NativeMusicArtistRaw: Decodable, Sendable {
     case imageURL = "image_url"
     case posterPath = "poster_path"
   }
+}
+
+/// 专辑订阅新增成功返回的订阅主键载荷。
+private struct NativeMusicSubscribeCreatedPayload: Decodable, Sendable {
+  let id: Int?
+}
+
+/// 专辑详情页打开订阅规则编辑器的目标载体。
+private struct NativeMusicSubscribeEditTarget: Identifiable {
+  let subscribeID: Int
+  let title: String
+  var id: Int { subscribeID }
 }

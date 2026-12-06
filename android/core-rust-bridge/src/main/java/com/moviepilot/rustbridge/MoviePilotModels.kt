@@ -121,6 +121,7 @@ data class SubscribeItemDto(
     val sites: List<Int> = emptyList(),
     val filterGroups: List<String> = emptyList(),
     val searchImdbId: Boolean = false,
+    val showEditDialog: Boolean = false,
     val searchInterval: Int? = null,
     val keyword: String = "",
     val savePath: String = "",

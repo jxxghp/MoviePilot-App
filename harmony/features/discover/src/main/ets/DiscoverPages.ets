@@ -15,9 +15,11 @@ import {
   MpVideoStreamInfo,
   MpMusicAlbum,
   MpRecommendSource,
+  MpSubscribeItem,
   MpRemoteImage,
   PLAYBACK_SYNC_REVISION_KEY
 } from '@moviepilot/core_rust_bridge';
+import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   CinematicPanel,
   CustomModulePref,
@@ -166,6 +168,8 @@ struct PosterCard {
   @Prop showWatchState: boolean = false;
   onTap: () => void = () => {};
   private readonly zoomAnchorId: string = HarmonyMediaZoomStore.nextAnchorId('poster');
+  @State private activeQuickEditor: MpSubscribeItem | null = null;
+  @State private showQuickEditorSheet: boolean = false;
 
   /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
   private unplayedEpisodeCount(): number | undefined {
@@ -188,8 +192,32 @@ struct PosterCard {
       if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
         MenuItem({ content: '快捷添加订阅' })
           .onClick(async () => {
-            const res = await MoviePilotRepository.shared().quickSubscribeMedia(this.item);
+            const repo = MoviePilotRepository.shared();
+            const res = await repo.quickSubscribeMediaWithId(this.item);
             try { promptAction.showToast({ message: res.message, duration: 2000 }); } catch { /* ignore */ }
+            if (res.ok && res.id > 0 && await repo.shouldShowEditDialogOnSubscribe(this.item.type)) {
+              const loadedSub = await repo.fetchSubscriptionDetail(res.id);
+              this.activeQuickEditor = loadedSub ?? {
+                id: res.id,
+                name: this.item.title,
+                year: this.item.year,
+                type: this.item.type,
+                season: this.item.type === '电视剧' ? 1 : 0,
+                totalEpisode: 0,
+                lackEpisode: 0,
+                state: 'R',
+                posterUrl: this.item.posterUrl,
+                backdropUrl: this.item.backdropUrl,
+                vote: this.item.vote,
+                description: this.item.overview,
+                savePath: '',
+                quality: '',
+                resolution: '',
+                mediaSource: this.item.source,
+                mediaId: this.item.mediaId || this.item.tmdbId || this.item.doubanId || this.item.id
+              };
+              this.showQuickEditorSheet = true;
+            }
           })
       }
     }
@@ -304,6 +332,32 @@ struct PosterCard {
       this.onTap();
     })
     .bindContextMenu(this.posterContextMenuBuilder(), ResponseType.LongPress)
+    .bindSheet($$this.showQuickEditorSheet, this.quickEditorSheetBuilder(), {
+      detents: [SheetSize.LARGE],
+      preferType: SheetType.BOTTOM,
+      showClose: false,
+      backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+    })
+  }
+
+  @Builder
+  private quickEditorSheetBuilder() {
+    if (this.activeQuickEditor !== null) {
+      HarmonySubscribeEditorSheet({
+        item: this.activeQuickEditor,
+        isDefaultRule: false,
+        onDismiss: () => {
+          this.showQuickEditorSheet = false;
+          this.activeQuickEditor = null;
+        },
+        onSaved: (_updated: MpSubscribeItem, msg: string) => {
+          try { promptAction.showToast({ message: msg, duration: 2000 }); } catch { /* ignore */ }
+        },
+        onDeleted: (deleted: MpSubscribeItem) => {
+          try { promptAction.showToast({ message: `已取消订阅「${deleted.name}」`, duration: 2000 }); } catch { /* ignore */ }
+        }
+      })
+    }
   }
 }
 

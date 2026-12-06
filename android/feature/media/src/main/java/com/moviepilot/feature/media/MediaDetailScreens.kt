@@ -102,6 +102,7 @@ import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.MultiSourceRatingsRow
 import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
@@ -195,6 +196,8 @@ fun MediaDetailScreen(
     var pendingUnsubscribeSeason by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
     var showUnsubscribeDialog by remember(item.resolvedId) { mutableStateOf(false) }
     var activeSubscribeFilesId by remember(item.resolvedId) { mutableStateOf<Int?>(null) }
+    var activeSubscribeEditor by remember(item.resolvedId) { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingSubscribeEditor by remember(item.resolvedId) { mutableStateOf(false) }
     var isMutatingSubscribe by remember(item.resolvedId) { mutableStateOf(false) }
     var libraryStatus by remember(item.resolvedId) { mutableStateOf(MediaLibraryStatusDto(inLibrary = item.inLibrary)) }
     var playableEpisodesBySeason by remember(item.resolvedId) { mutableStateOf<Map<Int, Map<Int, String>>>(emptyMap()) }
@@ -349,17 +352,17 @@ fun MediaDetailScreen(
             imdbId = detail.imdbId,
             tvdbId = detail.tvdbId,
         )
-        val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(
-            SubscribeItemDto(
-                name = detail.title,
-                year = detail.year,
-                type = if (isTv) "电视剧" else "电影",
-                season = if (isTv) (targetSeason ?: 1) else null,
-                totalEpisode = totalEps,
-                mediaSource = canonicalIdentity?.first ?: "themoviedb",
-                mediaId = canonicalIdentity?.second.orEmpty(),
-            ),
+        val mediaType = if (isTv) "电视剧" else "电影"
+        val createdSeed = SubscribeItemDto(
+            name = detail.title,
+            year = detail.year,
+            type = mediaType,
+            season = if (isTv) (targetSeason ?: 1) else null,
+            totalEpisode = totalEps,
+            mediaSource = canonicalIdentity?.first ?: "themoviedb",
+            mediaId = canonicalIdentity?.second.orEmpty(),
         )
+        val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(createdSeed)
         isMutatingSubscribe = false
         if (ok) {
             if (isTv) {
@@ -375,6 +378,9 @@ fun MediaDetailScreen(
                 feedback = "已添加到我的订阅"
             }
             feedbackIsError = false
+            if (subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(mediaType)) {
+                activeSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: createdSeed.copy(id = subId)
+            }
         } else {
             feedbackIsError = true
             feedback = msg
@@ -385,7 +391,7 @@ fun MediaDetailScreen(
         screenKey = item.resolvedId,
         listState = listState,
         active = remoteFocusActive,
-        blocked = showUnsubscribeDialog || activeSubscribeFilesId != null,
+        blocked = showUnsubscribeDialog || activeSubscribeFilesId != null || activeSubscribeEditor != null,
         ready = !isDetailLoading && (detail.inLibrary || isLibraryStatusReady),
     )
 
@@ -1367,6 +1373,74 @@ fun MediaDetailScreen(
         )
     }
 
+    activeSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingSubscribeEditor,
+            onDismiss = { if (!isSavingSubscribeEditor) activeSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingSubscribeEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingSubscribeEditor = false
+                        if (ok) {
+                            activeSubscribeEditor = null
+                            if (isTv) {
+                                val deletedSeason = editing.season
+                                if (deletedSeason != null) {
+                                    userSeasonOverrides[deletedSeason] = false
+                                    subscribedSeasons = subscribedSeasons - deletedSeason
+                                    seasonSubscribeIds.remove(deletedSeason)
+                                    feedback = "已取消第 $deletedSeason 季订阅"
+                                } else {
+                                    feedback = "已取消订阅"
+                                }
+                            } else {
+                                userMovieOverride = false
+                                subscribedMovie = false
+                                movieSubscribeId = null
+                                feedback = "已取消订阅"
+                            }
+                            feedbackIsError = false
+                        } else {
+                            feedbackIsError = true
+                            feedback = "取消订阅失败，请稍后重试"
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingSubscribeEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingSubscribeEditor = false
+                    if (ok) {
+                        if (isTv && editing.season != updated.season) {
+                            editing.season?.let { oldSeason ->
+                                userSeasonOverrides[oldSeason] = false
+                                subscribedSeasons = subscribedSeasons - oldSeason
+                                seasonSubscribeIds.remove(oldSeason)
+                            }
+                            updated.season?.let { newSeason ->
+                                userSeasonOverrides[newSeason] = true
+                                subscribedSeasons = subscribedSeasons + newSeason
+                                if (updated.id > 0) seasonSubscribeIds[newSeason] = updated.id
+                            }
+                        }
+                        activeSubscribeEditor = null
+                        feedbackIsError = false
+                        feedback = "订阅规则已更新"
+                    } else {
+                        feedbackIsError = true
+                        feedback = msg
+                    }
+                }
+            },
+        )
+    }
+
     activeSubscribeFilesId?.let { subId ->
         SubscribeFilesSheet(
             subscribeId = subId,
@@ -1665,6 +1739,8 @@ fun MediaSeasonDetailScreen(
     var expandOverview by remember { mutableStateOf(false) }
     var showUnsubscribeConfirm by remember { mutableStateOf(false) }
     var activeSubscribeFilesId by remember { mutableStateOf<Int?>(null) }
+    var activeSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingSubscribeEditor by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
     var reloadTrigger by remember { mutableStateOf(0) }
@@ -1896,23 +1972,25 @@ fun MediaSeasonDetailScreen(
                                         imdbId = seriesItem.imdbId,
                                         tvdbId = seriesItem.tvdbId,
                                     )
-                                    val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(
-                                        SubscribeItemDto(
-                                            name = seriesItem.title,
-                                            year = seriesItem.year,
-                                            type = "电视剧",
-                                            season = seasonNum,
-                                            totalEpisode = maxOf(seasonInfo.episodeCount, episodes.size),
-                                            mediaSource = identity?.first ?: "themoviedb",
-                                            mediaId = identity?.second.orEmpty(),
-                                        ),
+                                    val createdSeed = SubscribeItemDto(
+                                        name = seriesItem.title,
+                                        year = seriesItem.year,
+                                        type = "电视剧",
+                                        season = seasonNum,
+                                        totalEpisode = maxOf(seasonInfo.episodeCount, episodes.size),
+                                        mediaSource = identity?.first ?: "themoviedb",
+                                        mediaId = identity?.second.orEmpty(),
                                     )
+                                    val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(createdSeed)
                                     isMutatingSub = false
                                     if (ok) {
                                         isSubscribed = true
                                         if (subId != null && subId > 0) subscribeRecordId = subId
                                         feedbackIsError = false
                                         feedback = "已订阅 $seasonTitle"
+                                        if (subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("电视剧")) {
+                                            activeSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: createdSeed.copy(id = subId)
+                                        }
                                     } else {
                                         feedbackIsError = true
                                         feedback = msg
@@ -2062,6 +2140,53 @@ fun MediaSeasonDetailScreen(
             dismissButton = {
                 TextButton(onClick = { showUnsubscribeConfirm = false }) {
                     Text("保留")
+                }
+            },
+        )
+    }
+
+    activeSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingSubscribeEditor,
+            onDismiss = { if (!isSavingSubscribeEditor) activeSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingSubscribeEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingSubscribeEditor = false
+                        if (ok) {
+                            activeSubscribeEditor = null
+                            isSubscribed = false
+                            subscribeRecordId = null
+                            feedbackIsError = false
+                            feedback = "已取消 $seasonTitle 订阅"
+                        } else {
+                            feedbackIsError = true
+                            feedback = "取消订阅失败，请稍后重试"
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingSubscribeEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingSubscribeEditor = false
+                    if (ok) {
+                        if (updated.season != seasonNum) {
+                            isSubscribed = false
+                            subscribeRecordId = null
+                        }
+                        activeSubscribeEditor = null
+                        feedbackIsError = false
+                        feedback = "本季订阅规则已更新"
+                    } else {
+                        feedbackIsError = true
+                        feedback = msg
+                    }
                 }
             },
         )

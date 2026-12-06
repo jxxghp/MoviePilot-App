@@ -493,7 +493,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "api/v1/system/update/status",
                 "api/v1/system/global/user",
                 "api/v1/media/recognize",
-            } or re.fullmatch(r"api/v1/system/(?:setting|moduletest)/[A-Za-z0-9_]+", endpoint):
+            } or re.fullmatch(
+                r"api/v1/system/(?:setting(?:/public)?|moduletest)/[A-Za-z0-9_]+", endpoint
+            ):
                 self.system_setting_read_endpoint(name, endpoint)
                 return
             if endpoint in {"api/v1/system/img/0", "api/v1/system/img/1", "api/v1/system/cache/image"}:
@@ -1557,7 +1559,7 @@ class NativeHandler(BaseHTTPRequestHandler):
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
             return
-        if name != "a":
+        if name != "a" and not endpoint.startswith("api/v1/system/setting/public/"):
             self.reply(403, {"success": False})
             return
         if endpoint == "api/v1/system/update/status":

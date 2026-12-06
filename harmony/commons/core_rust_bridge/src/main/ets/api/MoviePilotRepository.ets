@@ -300,6 +300,7 @@ export interface MpSubscribeItem extends SubscribeAirInput {
   exclude?: string;
   customWords?: string;
   searchImdbid?: boolean;
+  showEditDialog?: boolean;
   interval?: number;
   date?: string;
   rawJson?: string;
@@ -571,6 +572,64 @@ export interface MpSubscribeCreateOptions {
 }
 
 /** 当前缺失清单是完整性的权威来源；未知或失败不能被当作完整。 */
+/** 将媒体类型映射到公开系统默认订阅配置键；无法识别时返回空字符串。 */
+export function defaultSubscribeConfigKey(mediaType: string): string {
+  const normalized = (mediaType ?? '').trim().toLowerCase();
+  if (normalized === '电影' || normalized === 'movie' || normalized === 'movies') {
+    return 'DefaultMovieSubscribeConfig';
+  }
+  if (normalized === '电视剧' || normalized === 'tv' || normalized === 'series' || normalized === 'show') {
+    return 'DefaultTvSubscribeConfig';
+  }
+  if (normalized === '音乐' || normalized === 'music' || normalized === 'album' || normalized === 'recording') {
+    return 'DefaultMusicSubscribeConfig';
+  }
+  return '';
+}
+
+/** 兼容布尔、数字 `1` 与字符串 `"1"`/`"true"` 三种形式的开关值判定。 */
+export function isEnabledSubscribeFlag(raw: Object | null | undefined): boolean {
+  if (raw === null || raw === undefined) {
+    return false;
+  }
+  if (typeof raw === 'boolean') {
+    return raw;
+  }
+  if (typeof raw === 'number') {
+    return raw === 1;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase();
+    return trimmed === '1' || trimmed === 'true';
+  }
+  return false;
+}
+
+/**
+ * 解析 `GET /api/v1/system/setting/public/Default*SubscribeConfig` 响应中的 `show_edit_dialog` 开关。
+ * 兼容 `{ success: true, data: { value: { show_edit_dialog: ... } } }` 与直接 `{ value: ... }` 包装。
+ */
+export function shouldShowEditDialogFromSettingPayload(parsed: Object | null | undefined): boolean {
+  if (parsed === null || parsed === undefined || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return false;
+  }
+  const root = parsed as Record<string, Object>;
+  if (root['success'] === false) {
+    return false;
+  }
+  let outer: Record<string, Object> = root;
+  const dataField = root['data'];
+  if (dataField !== null && dataField !== undefined && typeof dataField === 'object' && !Array.isArray(dataField)) {
+    outer = dataField as Record<string, Object>;
+  }
+  let configObj: Record<string, Object> = outer;
+  const valueField = outer['value'];
+  if (valueField !== null && valueField !== undefined && typeof valueField === 'object' && !Array.isArray(valueField)) {
+    configObj = valueField as Record<string, Object>;
+  }
+  return isEnabledSubscribeFlag(configObj['show_edit_dialog']);
+}
+
 export function mediaSubscriptionIsComplete(parsed: Object | null, season?: number): boolean | undefined {
   const root = asRec(parsed);
   if (root && root['success'] === false) { return undefined; }
@@ -4047,6 +4106,7 @@ export class MoviePilotRepository {
       exclude: strVal(r, 'exclude'),
       customWords: strVal(r, 'custom_words'),
       searchImdbid: boolVal(r, 'search_imdbid', false),
+      showEditDialog: isEnabledSubscribeFlag(r['show_edit_dialog']),
       interval: numVal(r, 'search_interval', numVal(r, 'interval', 0)),
       date: strVal(r, 'date'),
       rawJson: JSON.stringify(r)
@@ -4065,6 +4125,111 @@ export class MoviePilotRepository {
     }
     this.cachedSubscriptions = out;
     return out;
+  }
+
+  /** 按订阅 ID 拉取单条订阅完整规则（`GET /api/v1/subscribe/{id}`）。 */
+  async fetchSubscriptionDetail(subId: number): Promise<MpSubscribeItem | null> {
+    if (subId <= 0) { return null; }
+    const resp = await this.get(['subscribe', String(subId)]);
+    if (resp.status < 200 || resp.status >= 300) { return null; }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) { return null; }
+    const dataRec = asRec(root['data']) ?? root;
+    return this.parseSubscribeRecord(dataRec);
+  }
+
+  /** 查询默认订阅配置中是否开启「订阅时弹出更多规则编辑框」（对齐 Web `show_edit_dialog`）。 */
+  async shouldShowEditDialogOnSubscribe(mediaType: string): Promise<boolean> {
+    const key = defaultSubscribeConfigKey(mediaType);
+    if (key.length === 0) { return false; }
+    const resp = await this.get(['system', 'setting', 'public', key]);
+    if (resp.status < 200 || resp.status >= 300) { return false; }
+    return shouldShowEditDialogFromSettingPayload(parseJsonSafe(resp.body));
+  }
+
+  /** 读取指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则配置。 */
+  async fetchDefaultSubscribeConfig(mediaType: string): Promise<MpSubscribeItem> {
+    const canonical = normalizeMediaTypeForV3(mediaType);
+    const key = defaultSubscribeConfigKey(canonical) || 'DefaultMovieSubscribeConfig';
+    const resp = await this.get(['system', 'setting', 'public', key]);
+    const root = resp.status >= 200 && resp.status < 300 ? asRec(parseJsonSafe(resp.body)) : null;
+    const dataRec = root ? (asRec(root['data']) ?? root) : null;
+    const valRec = dataRec ? (asRec(dataRec['value']) ?? dataRec) : null;
+    const merged: Record<string, Object> = {};
+    if (valRec) {
+      const keys = Object.keys(valRec);
+      for (let i = 0; i < keys.length; i++) {
+        merged[keys[i]] = valRec[keys[i]];
+      }
+    }
+    merged['name'] = canonical;
+    merged['type'] = canonical;
+    const parsed = this.parseSubscribeRecord(merged);
+    if (parsed) {
+      parsed.id = 0;
+      parsed.name = canonical;
+      parsed.type = canonical;
+      parsed.rawJson = '';
+      return parsed;
+    }
+    return {
+      id: 0,
+      name: canonical,
+      year: '',
+      type: canonical,
+      season: 0,
+      totalEpisode: 0,
+      lackEpisode: 0,
+      state: 'R',
+      posterUrl: '',
+      backdropUrl: '',
+      vote: 0,
+      description: '',
+      savePath: '',
+      quality: '',
+      resolution: '',
+      effect: '',
+      showEditDialog: false
+    };
+  }
+
+  /** 保存指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则。 */
+  async saveDefaultSubscribeConfig(mediaType: string, item: MpSubscribeItem): Promise<MpOperationOutcome> {
+    const canonical = normalizeMediaTypeForV3(mediaType);
+    const key = defaultSubscribeConfigKey(canonical);
+    if (key.length === 0) {
+      return { ok: false, message: '不支持的媒体类型' };
+    }
+    const payload: Record<string, Object | null> = {
+      'type': canonical,
+      'sites': item.sites ?? [],
+      'filter_groups': item.filterGroups ?? [],
+      'best_version': Boolean(item.bestVersion),
+      'best_version_full': Boolean(item.bestVersion && item.bestVersionFull),
+      'search_imdbid': Boolean(item.searchImdbid),
+      'show_edit_dialog': Boolean(item.showEditDialog),
+      'downloader': (item.downloader ?? '').trim(),
+      'save_path': (item.savePath ?? '').trim().length > 0 ? (item.savePath ?? '').trim() : null,
+      'search_interval': (item.interval ?? 0) > 0 ? (item.interval ?? 0) : null,
+      'include': (item.include ?? '').trim(),
+      'exclude': (item.exclude ?? '').trim()
+    };
+    if (canonical === '音乐') {
+      payload['audio_quality'] = (item.audioQuality ?? '').trim().length > 0 ? (item.audioQuality ?? '').trim() : null;
+      payload['audio_format'] = (item.audioFormat ?? '').trim().length > 0 ? (item.audioFormat ?? '').trim() : null;
+      payload['min_bitrate'] = (item.minBitrate ?? 0) > 0 ? (item.minBitrate ?? 0) : null;
+      payload['min_bit_depth'] = (item.minBitDepth ?? 0) > 0 ? (item.minBitDepth ?? 0) : null;
+      payload['min_sample_rate'] = (item.minSampleRate ?? 0) > 0 ? (item.minSampleRate ?? 0) : null;
+    } else {
+      payload['quality'] = MoviePilotRepository.normalizeSubscribeFilterOption('quality', item.quality ?? '');
+      payload['resolution'] = MoviePilotRepository.normalizeSubscribeFilterOption('resolution', item.resolution ?? '');
+      payload['effect'] = MoviePilotRepository.normalizeSubscribeFilterOption('effect', item.effect ?? '');
+    }
+    const resp = await this.postJson(['system', 'setting', key], JSON.stringify(payload));
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec === null || rec['success'] !== false);
+    const msg = strVal(rec, 'message') || (ok ? `${canonical}默认订阅规则已保存` : `保存默认订阅规则失败（HTTP ${resp.status}）`);
+    return { ok: ok, message: msg };
   }
 
   /** 会话内共享排期查询与并发槽。 */
@@ -5295,8 +5460,8 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 从海报卡片快捷订阅影视/音乐条目（`POST /api/v1/subscribe/`）。 */
-  async quickSubscribeMedia(item: MpMediaItem): Promise<MpOperationOutcome> {
+  /** 从海报卡片快捷订阅影视/音乐条目（`POST /api/v1/subscribe/`），并返回新建订阅 ID。 */
+  async quickSubscribeMediaWithId(item: MpMediaItem): Promise<MpSubscribeMutationResult> {
     const ident = this.resolveCanonicalMediaIdentity(item);
     const mtype = normalizeMediaTypeForV3(item.type);
     const payload: Record<string, Object> = {};
@@ -5325,11 +5490,19 @@ export class MoviePilotRepository {
     const ok = rec && rec['success'] !== undefined
       ? boolVal(rec, 'success', false)
       : (resp.status >= 200 && resp.status < 300);
+    const dataRec = rec ? asRec(rec['data']) : null;
+    const subId = numVal(dataRec, 'id', 0);
     if (ok) {
       this.cachedSubscriptions = null;
     }
     const msg = strVal(rec, 'message') || (ok ? `已添加订阅「${item.title}」` : `添加订阅失败（HTTP ${resp.status}）`);
-    return { ok: ok, message: msg };
+    return { ok: ok, message: msg, id: subId };
+  }
+
+  /** 从海报卡片快捷订阅影视/音乐条目（`POST /api/v1/subscribe/`）。 */
+  async quickSubscribeMedia(item: MpMediaItem): Promise<MpOperationOutcome> {
+    const res = await this.quickSubscribeMediaWithId(item);
+    return { ok: res.ok, message: res.message };
   }
 
   private sanitizeRelativeRecommendApiPath(raw: string): string {
@@ -6003,10 +6176,10 @@ export class MoviePilotRepository {
     return boolVal(first, 'subscribed', false);
   }
 
-  /** 添加音乐专辑订阅（`POST /api/v1/subscribe/`）。 */
-  async subscribeMusicAlbum(album: MpMusicAlbumDetail): Promise<boolean> {
+  /** 添加音乐专辑订阅（`POST /api/v1/subscribe/`），并返回新建订阅 ID。 */
+  async subscribeMusicAlbumWithId(album: MpMusicAlbumDetail): Promise<MpSubscribeMutationResult> {
     const cleanId = stripKnownMediaPrefix(album.mediaId || album.id);
-    if (!cleanId) { return false; }
+    if (!cleanId) { return { ok: false, message: '专辑缺少有效媒体标识', id: 0 }; }
     const payload: Record<string, Object> = {
       'name': album.title,
       'type': '音乐',
@@ -6021,11 +6194,21 @@ export class MoviePilotRepository {
       payload['total_tracks'] = album.totalTracks;
     }
     const resp = await this.postJson(['subscribe'], JSON.stringify(payload), true);
-    if (resp.status >= 200 && resp.status < 300) {
+    const rec = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (rec === null || rec['success'] !== false);
+    const dataRec = rec ? asRec(rec['data']) : null;
+    const subId = numVal(dataRec, 'id', 0);
+    if (ok) {
       this.invalidateSubscriptionsCache();
-      return true;
     }
-    return false;
+    const msg = strVal(rec, 'message') || (ok ? '已添加音乐专辑订阅' : '订阅专辑失败');
+    return { ok: ok, message: msg, id: subId };
+  }
+
+  /** 添加音乐专辑订阅（`POST /api/v1/subscribe/`）。 */
+  async subscribeMusicAlbum(album: MpMusicAlbumDetail): Promise<boolean> {
+    const res = await this.subscribeMusicAlbumWithId(album);
+    return res.ok;
   }
 
   /** 取消音乐专辑订阅（`DELETE /api/v1/subscribe/media/{id}`）。 */
@@ -7463,13 +7646,21 @@ export class MoviePilotRepository {
     if (sub.searchImdbid !== undefined) { payloadObj['search_imdbid'] = sub.searchImdbid ? 1 : 0; }
     payloadObj['search_interval'] = (sub.interval ?? 0) > 0 ? (sub.interval ?? 0) : '';
     const resp = await this.putJson(['subscribe'], JSON.stringify(payloadObj), true);
-    return resp.status >= 200 && resp.status < 300;
+    const ok = resp.status >= 200 && resp.status < 300;
+    if (ok) {
+      this.invalidateSubscriptionsCache();
+    }
+    return ok;
   }
 
   /** 删除指定订阅。 */
   async deleteSubscribe(subId: number): Promise<boolean> {
     const resp = await this.deleteReq(['subscribe', String(subId)]);
-    return resp.status >= 200 && resp.status < 300;
+    const ok = resp.status >= 200 && resp.status < 300;
+    if (ok) {
+      this.invalidateSubscriptionsCache();
+    }
+    return ok;
   }
 
   /** 分页拉取订阅历史记录（`GET /api/v1/subscribe/history/{mtype}?page=&count=`）。 */

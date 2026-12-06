@@ -21,6 +21,7 @@ struct NativeSubscribeEditorSheet: View {
   let session: NativeSession
   let mode: Mode
   let onSaved: () -> Void
+  let onDeleted: (() -> Void)?
   let onCreated: ((Int?) -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -99,11 +100,13 @@ struct NativeSubscribeEditorSheet: View {
     session: NativeSession,
     subscribeID: Int,
     title: String,
-    onSaved: @escaping () -> Void
+    onSaved: @escaping () -> Void,
+    onDeleted: (() -> Void)? = nil
   ) {
     self.session = session
     self.mode = .subscribe(id: subscribeID, title: title)
     self.onSaved = onSaved
+    self.onDeleted = onDeleted
     self.onCreated = nil
   }
 
@@ -112,6 +115,7 @@ struct NativeSubscribeEditorSheet: View {
     self.session = session
     self.mode = .create(seed)
     self.onSaved = {}
+    self.onDeleted = nil
     self.onCreated = onSaved
   }
 
@@ -124,6 +128,7 @@ struct NativeSubscribeEditorSheet: View {
     self.session = session
     self.mode = .defaultRule(mediaType: defaultMediaType)
     self.onSaved = onSaved
+    self.onDeleted = nil
     self.onCreated = nil
   }
 
@@ -1181,13 +1186,21 @@ struct NativeSubscribeEditorSheet: View {
 
   // MARK: - 网络加载与保存
 
-    /// 根据媒体类型选择后端默认订阅配置键。
+  /// 根据媒体类型选择后端默认订阅配置键。
   private static func defaultConfigSettingKey(for mediaType: String) -> String {
-    switch mediaType {
-    case "电影": return "DefaultMovieSubscribeConfig"
-    case "电视剧": return "DefaultTvSubscribeConfig"
-    default: return "DefaultMusicSubscribeConfig"
+    DefaultSubscribeEditDialogPolicy.settingKey(for: mediaType) ?? "DefaultMusicSubscribeConfig"
+  }
+
+  /// 查询默认订阅配置，判断是否需要在新增订阅后弹出更多规则编辑弹层（对齐 Web `show_edit_dialog`）。
+  static func shouldPresentAfterSubscribe(session: NativeSession, mediaType: String) async -> Bool {
+    guard let key = DefaultSubscribeEditDialogPolicy.settingKey(for: mediaType),
+      let endpoint = try? APIEndpoint(
+        path: ["system", "setting", "public", key], responseContract: .payload),
+      let data = try? await session.requestPayload(endpoint).value
+    else {
+      return false
     }
+    return DefaultSubscribeEditDialogPolicy.shouldShowEditDialog(from: data)
   }
 
   private func load() async {
@@ -1372,7 +1385,11 @@ struct NativeSubscribeEditorSheet: View {
     do {
       let ep = try APIEndpoint(path: ["subscribe", String(subID)], method: .delete)
       try await session.perform(ep, requiring: .init(category: .subscribe))
-      onSaved()
+      if let onDeleted {
+        onDeleted()
+      } else {
+        onSaved()
+      }
       dismiss()
     } catch {
       errorMessage = "取消订阅失败，请稍后重试。"
@@ -1688,6 +1705,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
       showEditDialog = boolDialog
     } else if let intDialog = try? c.decode(Int.self, forKey: .showEditDialog) {
       showEditDialog = intDialog == 1
+    } else if let strDialog = try? c.decode(String.self, forKey: .showEditDialog) {
+      let lower = strDialog.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      showEditDialog = lower == "1" || lower == "true"
     } else {
       showEditDialog = nil
     }

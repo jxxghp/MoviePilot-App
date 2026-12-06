@@ -82,6 +82,7 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeGlassSheet
+import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.PlaybackPreferencesStore
@@ -453,6 +454,8 @@ fun SubscribeSearchSettingsScreen(
     var isLoading by remember { mutableStateOf(true) }
     val siteIcons = remember { mutableStateMapOf<Int, String>() }
     var pickerTarget by remember { mutableStateOf<String?>(null) } // "rss" | "indexer"
+    var defaultRuleDraft by remember { mutableStateOf<com.moviepilot.rustbridge.SubscribeItemDto?>(null) }
+    var isSavingDefaultRule by remember { mutableStateOf(false) }
     var savedNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -581,9 +584,52 @@ fun SubscribeSearchSettingsScreen(
                             }
                         }
                     }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("默认订阅规则", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                Column {
+                                    SimpleSettingRow("电影默认订阅规则", "画质与过滤预设") {
+                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("电影") }
+                                    }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("电视剧默认订阅规则", "画质与洗版预设") {
+                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("电视剧") }
+                                    }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("音乐默认订阅规则", "音质与码率预设") {
+                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("音乐") }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    defaultRuleDraft?.let { ruleDraft ->
+        SubscribeEditorSheet(
+            item = ruleDraft,
+            repository = repository,
+            isDefaultRule = true,
+            isSaving = isSavingDefaultRule,
+            onDismiss = { if (!isSavingDefaultRule) defaultRuleDraft = null },
+            onSave = { updated ->
+                scope.launch {
+                    isSavingDefaultRule = true
+                    try {
+                        val (ok, msg) = repository.saveDefaultSubscribeConfig(ruleDraft.type, updated)
+                        savedNotice = msg
+                        if (ok) defaultRuleDraft = null
+                    } finally {
+                        isSavingDefaultRule = false
+                    }
+                }
+            },
+        )
     }
 
     rulePickerTarget?.let { target ->

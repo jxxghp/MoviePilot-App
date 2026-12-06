@@ -1932,15 +1932,15 @@ class MoviePilotRepository(context: Context) {
         return first.bool("subscribed") ?: false
     }
 
-    /** 提交音乐专辑订阅（`POST /api/v1/subscribe/`）。 */
-    suspend fun subscribeMusicAlbum(
+    /** 提交音乐专辑订阅（`POST /api/v1/subscribe/`），返回 `(是否成功, 提示文案, 订阅ID)`。 */
+    suspend fun subscribeMusicAlbumFull(
         title: String,
         mediaSource: String,
         mediaId: String,
         year: String = "",
         totalTracks: Int = 0,
-    ): Pair<Boolean, String> {
-        if (mediaId.isBlank()) return false to "专辑缺少有效媒体标识"
+    ): Triple<Boolean, String, Int?> {
+        if (mediaId.isBlank()) return Triple(false, "专辑缺少有效媒体标识", null)
         val fields = mutableListOf(
             """"name":"${esc(title)}"""",
             """"type":"音乐"""",
@@ -1955,10 +1955,26 @@ class MoviePilotRepository(context: Context) {
             method = "POST",
             body = "{${fields.joinToString(",")}}",
             trailingSlash = true,
-        ).getOrNull() ?: return false to "网络请求失败"
-        val msg = extractObject(resp.body)?.str("message")
-            ?: if (resp.status in 200..299) "已添加专辑订阅" else "添加音乐订阅失败 (HTTP ${resp.status})"
-        return (resp.status in 200..299) to msg
+        ).getOrNull() ?: return Triple(false, "网络请求失败", null)
+        val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = resp.status in 200..299 && (rootObj?.bool("success") != false)
+        val createdId = rootObj?.get("data").asObj()?.int("id")
+        if (ok) invalidateSubscriptionCache()
+        val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "已添加专辑订阅" else "添加音乐订阅失败 (HTTP ${resp.status})"
+        return Triple(ok, msg, createdId)
+    }
+
+    /** 提交音乐专辑订阅（`POST /api/v1/subscribe/`）。 */
+    suspend fun subscribeMusicAlbum(
+        title: String,
+        mediaSource: String,
+        mediaId: String,
+        year: String = "",
+        totalTracks: Int = 0,
+    ): Pair<Boolean, String> {
+        val (ok, msg, _) = subscribeMusicAlbumFull(title, mediaSource, mediaId, year, totalTracks)
+        return ok to msg
     }
 
     /** 取消音乐专辑订阅（`DELETE /api/v1/subscribe/media/{mediaId}`）。 */
@@ -2180,6 +2196,7 @@ class MoviePilotRepository(context: Context) {
             sites = obj["sites"].asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList(),
             filterGroups = obj["filter_groups"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } } ?: emptyList(),
             searchImdbId = (obj.int("search_imdbid") ?: 0) == 1 || obj.bool("search_imdbid") == true,
+            showEditDialog = isEnabledFlag(obj["show_edit_dialog"]),
             searchInterval = obj.int("search_interval"),
             keyword = obj.str("keyword") ?: "",
             savePath = obj.str("save_path") ?: "",
@@ -2218,6 +2235,80 @@ class MoviePilotRepository(context: Context) {
         cachedSubscriptions = parsed
         cachedSubscriptionsAtMs = System.currentTimeMillis()
         return parsed
+    }
+
+    /** 按订阅 ID 拉取单条订阅完整规则详情（`GET /api/v1/subscribe/{id}`）。 */
+    suspend fun fetchSubscriptionDetail(id: Int): SubscribeItemDto? {
+        if (id <= 0) return null
+        val resp = authedRequest(listOf("subscribe", id.toString())).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val obj = extractObject(resp.body) ?: return null
+        return parseSubscribeItem(obj)
+    }
+
+    /** 查询指定媒体类型的默认订阅规则中是否开启「订阅时弹出更多规则编辑框」（对齐 Web `show_edit_dialog`）。 */
+    suspend fun shouldShowEditDialogOnSubscribe(mediaType: String): Boolean {
+        val key = defaultSubscribeConfigKey(mediaType) ?: return false
+        val resp = authedRequest(listOf("system", "setting", "public", key)).getOrNull() ?: return false
+        if (resp.status !in 200..299) return false
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull() ?: return false
+        if (root.bool("success") == false) return false
+        val dataObj = root["data"].asObj() ?: root
+        val valueObj = dataObj["value"].asObj() ?: dataObj
+        return isEnabledFlag(valueObj["show_edit_dialog"])
+    }
+
+    /** 读取指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则配置。 */
+    suspend fun fetchDefaultSubscribeConfig(mediaType: String): SubscribeItemDto {
+        val canonical = canonicalMediaType(mediaType)
+        val key = defaultSubscribeConfigKey(canonical) ?: "DefaultMovieSubscribeConfig"
+        val resp = authedRequest(listOf("system", "setting", "public", key)).getOrNull()
+        val setting = if (resp != null && resp.status in 200..299) extractObject(resp.body) else null
+        val defaults = (setting?.get("value").asObj() ?: setting).orEmpty().toMutableMap()
+        defaults["name"] = JsonPrimitive(canonical)
+        val parsed = parseSubscribeItem(JsonObject(defaults)) ?: SubscribeItemDto()
+        return parsed.copy(id = 0, name = canonical, type = canonical, rawJson = "")
+    }
+
+    /** 保存指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则（`POST /api/v1/system/setting/Default*SubscribeConfig`）。 */
+    suspend fun saveDefaultSubscribeConfig(mediaType: String, item: SubscribeItemDto): Pair<Boolean, String> {
+        val canonical = canonicalMediaType(mediaType)
+        val key = defaultSubscribeConfigKey(canonical) ?: return false to "不支持的媒体类型"
+        val bodyMap = mutableMapOf<String, JsonElement>(
+            "type" to JsonPrimitive(canonical),
+            "sites" to JsonArray(item.sites.sorted().map { JsonPrimitive(it) }),
+            "filter_groups" to JsonArray(item.filterGroups.map { JsonPrimitive(it) }),
+            "best_version" to JsonPrimitive(item.bestVersion),
+            "best_version_full" to JsonPrimitive(item.bestVersion && item.bestVersionFull),
+            "search_imdbid" to JsonPrimitive(item.searchImdbId),
+            "show_edit_dialog" to JsonPrimitive(item.showEditDialog),
+            "downloader" to JsonPrimitive(item.downloader.trim()),
+            "save_path" to if (item.savePath.trim().isEmpty()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.savePath.trim()),
+            "search_interval" to if ((item.searchInterval ?: 0) > 0) JsonPrimitive(item.searchInterval!!) else kotlinx.serialization.json.JsonNull,
+            "include" to JsonPrimitive(item.include.trim()),
+            "exclude" to JsonPrimitive(item.exclude.trim()),
+        )
+        if (canonical == "音乐") {
+            bodyMap["audio_quality"] = if (item.audioQuality.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioQuality)
+            bodyMap["audio_format"] = if (item.audioFormat.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioFormat)
+            bodyMap["min_bitrate"] = if (item.minBitrate > 0) JsonPrimitive(item.minBitrate) else kotlinx.serialization.json.JsonNull
+            bodyMap["min_bit_depth"] = if (item.minBitDepth > 0) JsonPrimitive(item.minBitDepth) else kotlinx.serialization.json.JsonNull
+            bodyMap["min_sample_rate"] = if (item.minSampleRate > 0) JsonPrimitive(item.minSampleRate) else kotlinx.serialization.json.JsonNull
+        } else {
+            bodyMap["quality"] = JsonPrimitive(normalizeSubscribeFilterOption("quality", item.quality))
+            bodyMap["resolution"] = JsonPrimitive(normalizeSubscribeFilterOption("resolution", item.resolution))
+            bodyMap["effect"] = JsonPrimitive(normalizeSubscribeFilterOption("effect", item.effect))
+        }
+        val resp = authedRequest(
+            segments = listOf("system", "setting", key),
+            method = "POST",
+            body = JsonObject(bodyMap).toString(),
+        ).getOrNull() ?: return false to "网络请求失败"
+        val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = resp.status in 200..299 && (rootObj?.bool("success") != false)
+        val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
+            ?: if (ok) "${canonical}默认订阅规则已保存" else "保存默认订阅规则失败（HTTP ${resp.status}）"
+        return ok to msg
     }
 
     /** 拉取订阅关联的下载与入库文件详情（`GET /api/v1/subscribe/files/{subscribe_id}`）。 */
@@ -5218,8 +5309,8 @@ class MoviePilotRepository(context: Context) {
         return fetchMediaList(parsed.first, parsed.second)
     }
 
-    /** 从海报卡片长按菜单一键快捷添加订阅（`POST /api/v1/subscribe/`）。 */
-    suspend fun quickSubscribeMediaCard(item: MediaCardItem): Pair<Boolean, String> {
+    /** 从海报卡片长按菜单一键快捷添加订阅（`POST /api/v1/subscribe/`），返回 `(是否成功, 提示文案, 订阅ID)`。 */
+    suspend fun quickSubscribeMediaCardFull(item: MediaCardItem): Triple<Boolean, String, Int?> {
         val identity = normalizeCanonicalMediaIdentity(
             source = item.source,
             mediaId = item.mediaId,
@@ -5238,7 +5329,13 @@ class MoviePilotRepository(context: Context) {
             mediaSource = identity?.first ?: item.source.ifBlank { "themoviedb" },
             mediaId = identity?.second ?: item.mediaId.orEmpty(),
         )
-        return createOrUpdateSubscriptionWithMessage(sub, isUpdate = false)
+        return createOrUpdateSubscriptionFull(sub, isUpdate = false)
+    }
+
+    /** 从海报卡片长按菜单一键快捷添加订阅（`POST /api/v1/subscribe/`）。 */
+    suspend fun quickSubscribeMediaCard(item: MediaCardItem): Pair<Boolean, String> {
+        val (ok, msg, _) = quickSubscribeMediaCardFull(item)
+        return ok to msg
     }
 
     private fun sanitizeRelativeRecommendApiPath(raw: String): String? {
@@ -7222,6 +7319,24 @@ class MoviePilotRepository(context: Context) {
     }
 
     companion object {
+        /** 将媒体类型映射到公开系统默认订阅配置键（对齐 Web `useMediaSubscribe.ts`）。 */
+        fun defaultSubscribeConfigKey(mediaType: String): String? =
+            when (mediaType.trim().lowercase()) {
+                "电影", "movie", "movies" -> "DefaultMovieSubscribeConfig"
+                "电视剧", "tv", "series", "show" -> "DefaultTvSubscribeConfig"
+                "音乐", "music", "album", "recording" -> "DefaultMusicSubscribeConfig"
+                else -> null
+            }
+
+        /** 兼容后端布尔、整数 `1` 与字符串 `"1"`/`"true"` 三种形式的开关值判定。 */
+        fun isEnabledFlag(element: JsonElement?): Boolean {
+            val prim = element as? JsonPrimitive ?: return false
+            prim.booleanOrNull?.let { return it }
+            prim.intOrNull?.let { return it == 1 }
+            val trimmed = prim.content.trim().lowercase()
+            return trimmed == "1" || trimmed == "true"
+        }
+
         /** 解码 `.strm` 字节数组（兼容 UTF-8 BOM、UTF-16 LE/BE 与 GB18030）。 */
         fun decodeStrmBytes(bytes: ByteArray): String? {
             if (bytes.isEmpty() || bytes.size > 65_536) return null

@@ -700,11 +700,23 @@ struct NativeMediaDetailPage: View {
     }
     .sheet(item: $activeEditorTarget) { target in
       NativeSubscribeEditorSheet(
-        session: session, subscribeID: target.subscribeID, title: target.title
-      ) {
-        NativePageDataCache.shared.remove("subscriptions|list", session: session)
-        actionFeedback = NativeDetailActionFeedback(isError: false, message: "订阅规则已更新。")
-      }
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          actionFeedback = NativeDetailActionFeedback(isError: false, message: "订阅规则已更新。")
+          Task { await refreshStatusAfterSubscribeEdit() }
+        },
+        onDeleted: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          applyLocalSubscribeDeletion(season: target.season, subscribeID: target.subscribeID)
+          actionFeedback = NativeDetailActionFeedback(
+            isError: false,
+            message: target.season.map { "已取消第 \($0) 季订阅。" } ?? "已取消订阅。")
+          Task { await refreshStatusAfterSubscribeEdit(removedSeason: target.season) }
+        }
+      )
       .nativeAdaptiveSheetSizing()
     }
     .alert(
@@ -1121,7 +1133,8 @@ struct NativeMediaDetailPage: View {
                       Button {
                         activeEditorTarget = NativeMediaSubscribeEditTarget(
                           subscribeID: subID,
-                          title: "\(detail.title ?? "剧集") S\(String(format: "%02d", targetSeason))"
+                          title: "\(detail.title ?? "剧集") S\(String(format: "%02d", targetSeason))",
+                          season: targetSeason
                         )
                       } label: {
                         Label("编辑订阅规则", systemImage: "slider.horizontal.3")
@@ -2114,7 +2127,8 @@ struct NativeMediaDetailPage: View {
         endpoint, as: NativeSubscribeCreatedPayload?.self, requiring: .init(category: .subscribe)
       ).value
       try Task.checkCancellation()
-      if let createdID = created?.id, createdID > 0 {
+      let createdID = created?.id
+      if let createdID, createdID > 0 {
         subscribedRecordIDs[tv ? (season ?? -1) : -1] = createdID
       }
 
@@ -2127,7 +2141,17 @@ struct NativeMediaDetailPage: View {
       syncDetailCache()
       NativePageDataCache.shared.remove("subscriptions|list", session: session)
 
-      if let refreshed = await loadMediaStatus(detail) {
+      let mediaTypeForConfig = tv ? "电视剧" : (detail.type ?? identity.type)
+      async let refreshedStatusTask = loadMediaStatus(detail)
+      async let shouldOpenEditTask: Bool = {
+        guard let createdID, createdID > 0 else { return false }
+        return await NativeSubscribeEditorSheet.shouldPresentAfterSubscribe(
+          session: session, mediaType: mediaTypeForConfig)
+      }()
+      let (refreshed, shouldOpenEdit) = await (refreshedStatusTask, shouldOpenEditTask)
+      try Task.checkCancellation()
+
+      if let refreshed {
         if let itemID = refreshed.itemID, !itemID.isEmpty {
           next.itemID = itemID
         }
@@ -2147,6 +2171,17 @@ struct NativeMediaDetailPage: View {
       actionFeedback = NativeDetailActionFeedback(
         isError: false,
         message: (tv ? season : nil).map { "已添加第 \($0) 季订阅。" } ?? "已添加订阅。")
+      if shouldOpenEdit, let createdID, createdID > 0 {
+        let editorTitle =
+          tv
+          ? "\(detail.title ?? "剧集") S\(String(format: "%02d", season ?? 1))"
+          : (detail.title ?? "订阅")
+        activeEditorTarget = NativeMediaSubscribeEditTarget(
+          subscribeID: createdID,
+          title: editorTitle,
+          season: tv ? season : nil
+        )
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -2223,6 +2258,48 @@ struct NativeMediaDetailPage: View {
       actionFeedback = NativeDetailActionFeedback(
         isError: true, message: "取消订阅失败，请稍后重试。")
     }
+  }
+
+  /// 在规则编辑弹层中删除订阅后，即时更新详情页本地订阅状态与记录映射。
+  private func applyLocalSubscribeDeletion(season: Int?, subscribeID: Int) {
+    var next = status
+    if let season {
+      next.seasons.removeValue(forKey: season)
+      subscribedRecordIDs.removeValue(forKey: season)
+      next.subscribed = !next.seasons.isEmpty
+    } else {
+      next.seasons.removeAll()
+      subscribedRecordIDs = subscribedRecordIDs.filter { $0.value != subscribeID }
+      next.subscribed = false
+    }
+    status = next
+    syncDetailCache()
+  }
+
+  /// 在规则编辑弹层保存或删除后刷新媒体库与订阅状态（对齐 Web 变更季号或删订后状态同步）。
+  private func refreshStatusAfterSubscribeEdit(removedSeason: Int? = nil) async {
+    guard let detail else { return }
+    guard let refreshed = await loadMediaStatus(detail), !Task.isCancelled else { return }
+    var next = status
+    if let itemID = refreshed.itemID, !itemID.isEmpty {
+      next.itemID = itemID
+    }
+    if let server = refreshed.server, !server.isEmpty {
+      next.server = server
+    }
+    if isTelevision(detail) {
+      var mergedSeasons = refreshed.seasons
+      if let removedSeason {
+        mergedSeasons.removeValue(forKey: removedSeason)
+      }
+      next.seasons = mergedSeasons
+      next.subscribed = !mergedSeasons.isEmpty
+    } else {
+      next.subscribed = refreshed.subscribed
+      next.seasons = refreshed.seasons
+    }
+    status = next
+    syncDetailCache()
   }
 
   /// 区分电视剧与电影布局分支。
@@ -2571,11 +2648,22 @@ struct NativeMediaSeasonDetailPage: View {
     }
     .sheet(item: $activeEditorTarget) { target in
       NativeSubscribeEditorSheet(
-        session: session, subscribeID: target.subscribeID, title: target.title
-      ) {
-        NativePageDataCache.shared.remove("subscriptions|list", session: session)
-        feedback = NativeDetailActionFeedback(isError: false, message: "本季订阅规则已更新。")
-      }
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedback = NativeDetailActionFeedback(isError: false, message: "本季订阅规则已更新。")
+        },
+        onDeleted: {
+          isSubscribed = false
+          subscribeRecordID = nil
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          onSubscriptionChanged?(false, nil)
+          feedback = NativeDetailActionFeedback(
+            isError: false, message: "已取消\(seasonInfo.displayTitle)订阅。")
+        }
+      )
       .nativeAdaptiveSheetSizing()
     }
     .alert("取消订阅", isPresented: $showUnsubscribeConfirm) {
@@ -3595,13 +3683,25 @@ struct NativeMediaSeasonDetailPage: View {
       ).value
       try Task.checkCancellation()
       isSubscribed = true
-      if let cid = created?.id, cid > 0 {
+      let createdID = created?.id
+      if let cid = createdID, cid > 0 {
         subscribeRecordID = cid
       }
       NativePageDataCache.shared.remove("subscriptions|list", session: session)
       onSubscriptionChanged?(true, subscribeRecordID)
       feedback = NativeDetailActionFeedback(
         isError: false, message: "已添加\(seasonInfo.displayTitle)订阅。")
+      if let cid = createdID, cid > 0,
+        await NativeSubscribeEditorSheet.shouldPresentAfterSubscribe(
+          session: session, mediaType: "电视剧"),
+        !Task.isCancelled
+      {
+        activeEditorTarget = NativeMediaSubscribeEditTarget(
+          subscribeID: cid,
+          title: "\(seriesDetail.title ?? "剧集") S\(String(format: "%02d", seasonNumber))",
+          season: seasonNumber
+        )
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -4058,6 +4158,7 @@ private struct NativeSeasonCancelTarget: Identifiable {
 private struct NativeMediaSubscribeEditTarget: Identifiable {
   let subscribeID: Int
   let title: String
+  var season: Int? = nil
   var id: Int { subscribeID }
 }
 
