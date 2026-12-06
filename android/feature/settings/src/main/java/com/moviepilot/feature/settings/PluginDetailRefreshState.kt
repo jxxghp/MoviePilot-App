@@ -20,6 +20,14 @@ internal data class PluginDetailRefreshState(
     /** 成功变更或显式刷新推进代次；多个未处理请求合并为最新一次读取。 */
     fun request(): PluginDetailRefreshState = copy(revision = revision + 1)
 
+    /** 明确重置成功已丢弃旧表单：宿主同步释放旧 saving，不能等待已作废 renderer 的回调。 */
+    fun resetCompleted(): PluginDetailRefreshState = copy(
+        revision = revision + 1,
+        editRevision = editRevision + 1,
+        formDirty = false,
+        formSaving = false,
+    )
+
     /** 每次编辑都推进水位，即使草稿本来已经是 dirty。 */
     fun dirtyChanged(dirty: Boolean): PluginDetailRefreshState =
         copy(formDirty = dirty, editRevision = editRevision + if (dirty) 1 else 0)

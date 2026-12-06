@@ -2739,7 +2739,7 @@ private fun PluginDetailContent(
                         )
                         DropdownMenuItem(
                             text = { Text("重置插件数据") },
-                            enabled = !isSavingConfig,
+                            enabled = !isSavingConfig && !isInstallingOrMutating,
                             leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
@@ -2939,8 +2939,11 @@ private fun PluginDetailContent(
                                 documentJson = realFormJson,
                                 vueSession = vueSession,
                                 documentVersion = refreshState.formDocumentVersion,
+                                saveEnabled = !isInstallingOrMutating,
                                 onSaveFullModel = { fullModel ->
-                                    repository.savePluginFormModel(plugin.id, fullModel, expectedSession = formSession)
+                                    // 读取最新宿主状态，防止重组前的旧点击与重置请求交错发送。
+                                    if (isInstallingOrMutating) false
+                                    else repository.savePluginFormModel(plugin.id, fullModel, expectedSession = formSession)
                                 },
                                 onTriggerAction = { api, method, params ->
                                     triggerPluginAction(api, method, params)
@@ -2986,19 +2989,24 @@ private fun PluginDetailContent(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isSavingConfig && !isInstallingOrMutating,
                     onClick = {
+                        if (isSavingConfig || isInstallingOrMutating) return@TextButton
                         showResetConfirm = false
+                        // 点击时同步占用门控，不等协程调度或下一次重组。
+                        isInstallingOrMutating = true
                         scope.launch {
-                            isInstallingOrMutating = true
-                            val (ok, msg) = repository.resetPlugin(plugin.id)
-                            isInstallingOrMutating = false
-                            if (ok) {
-                                // 用户已明确确认重置，旧草稿不再代表服务端；重取失败也不可再提交它。
-                                formJson = null
-                                refreshState = refreshState.dirtyChanged(false)
-                                requestPluginRefresh()
+                            try {
+                                val (ok, msg) = repository.resetPlugin(plugin.id)
+                                if (ok) {
+                                    // 旧 renderer 即将作废，宿主必须自行释放 saving/dirty。
+                                    formJson = null
+                                    refreshState = refreshState.resetCompleted()
+                                }
+                                snackbar?.showSnackbar(msg)
+                            } finally {
+                                isInstallingOrMutating = false
                             }
-                            snackbar?.showSnackbar(msg)
                         }
                     },
                 ) {

@@ -233,6 +233,46 @@ class PluginDetailRefreshStateTest {
         }
     }
 
+    /** 重置成功必须自行释放被作废表单的 saving，不能依赖不再发布的保存收尾。 */
+    @Test fun successfulResetReleasesSavingAndDirtyAndSchedulesFreshDocuments() {
+        val old = loadedState().dirtyChanged(true).savingChanged(true)
+        assertNull(old.formTicket)
+        val reset = old.resetCompleted()
+        assertFalse(reset.formSaving)
+        assertFalse(reset.formDirty)
+        assertEquals(old.revision + 1L, reset.revision)
+        assertEquals(old.editRevision + 1L, reset.editRevision)
+        assertEquals(old.formDocumentVersion, reset.formDocumentVersion)
+        assertNotNull(reset.pageTicket)
+        assertNotNull(reset.formTicket)
+    }
+
+    /** 重置后读取失败消耗请求但不锁住返回或重试，也不得恢复旧草稿状态。 */
+    @Test fun failedReloadAfterResetDoesNotLeaveSavingOrDirtyStuck() {
+        val reset = loadedState().dirtyChanged(true).savingChanged(true).resetCompleted()
+        val ticket = checkNotNull(reset.formTicket)
+        val failed = reset.completeForm(ticket, received = false)
+        assertFalse(failed.formSaving)
+        assertFalse(failed.formDirty)
+        assertNull(failed.formTicket)
+        assertEquals(reset.formDocumentVersion, failed.formDocumentVersion)
+        assertNotNull(failed.request().formTicket)
+    }
+
+    /** 重置前的在途 GET 不得把旧服务端快照重新挂回已丢弃的表单。 */
+    @Test fun resetRejectsInFlightPreResetPageAndFormDocuments() {
+        val old = loadedState().request()
+        val pageTicket = checkNotNull(old.pageTicket)
+        val formTicket = checkNotNull(old.formTicket)
+        val reset = old.resetCompleted()
+        assertFalse(reset.acceptsPage(pageTicket))
+        assertFalse(reset.acceptsForm(formTicket))
+        assertSame(reset, reset.completePage(pageTicket))
+        assertSame(reset, reset.completeForm(formTicket, received = true))
+        assertNotNull(reset.pageTicket)
+        assertNotNull(reset.formTicket)
+    }
+
     /** 两次刷新无论旧响应先到还是后到，都只能发布最新页和表单且只推进一次版本。 */
     @Test fun twoRefreshesRejectOlderResponsesInEitherCompletionOrder() {
         for (newerFirst in listOf(false, true)) {

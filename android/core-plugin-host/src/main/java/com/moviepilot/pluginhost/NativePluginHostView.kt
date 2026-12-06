@@ -764,6 +764,7 @@ fun NativePluginFormRenderer(
     onSavingChanged: ((Boolean) -> Unit)? = null,
     onSaved: (() -> Unit)? = null,
     documentVersion: Long = 0,
+    saveEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -1130,9 +1131,9 @@ fun NativePluginFormRenderer(
         }
         Spacer(Modifier.height(6.dp))
         Button(
-            enabled = !saveState.isSaving,
+            enabled = saveEnabled && !saveState.isSaving,
             onClick = {
-                if (!saveState.isSaving) {
+                if (saveEnabled && !saveState.isSaving) {
                     val submittedDraft = draftValues.toMap()
                     val submittedTypes = typedEdits.toMap()
                     saveState = saveState.beginSave()
