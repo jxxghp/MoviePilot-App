@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -32,6 +33,9 @@ import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceMode
 import com.moviepilot.designsystem.NativeAppearanceStore
+import com.moviepilot.feature.settings.AppUpdateDialogHost
+import com.moviepilot.feature.settings.AppUpdatePromptCoordinator
+import com.moviepilot.feature.settings.AppUpdateRepository
 import com.moviepilot.media.LocalMediaMetadataExtractor
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackPipBridge
@@ -51,6 +55,16 @@ import okio.Buffer
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MoviePilotRepository
     private lateinit var appearanceStore: NativeAppearanceStore
+    private val notificationUpdateChecker by lazy {
+        NotificationAppUpdateChecker(
+            currentVersion = {
+                packageManager.getPackageInfo(packageName, 0).versionName.orEmpty().removePrefix("v")
+            },
+            fetchLatestRelease = { AppUpdateRepository(applicationContext).fetchLatestRelease() },
+            requestManualPrompt = AppUpdatePromptCoordinator::requestManual,
+            reportMessage = AppUpdatePromptCoordinator::reportMessage,
+        )
+    }
 
     private var pendingDeepLink by mutableStateOf<String?>(null)
     private var pendingDeepLinkOrigin by mutableStateOf<String?>(null)
@@ -109,7 +123,7 @@ class MainActivity : ComponentActivity() {
                 .build(),
         )
         appearanceStore = NativeAppearanceStore(applicationContext)
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null || AppUpdateNotificationRoute.isUpdateRequest(intent?.action)) {
             handleIntent(intent)
         }
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -133,6 +147,7 @@ class MainActivity : ComponentActivity() {
                     controller.isAppearanceLightStatusBars = !isDark
                     controller.isAppearanceLightNavigationBars = !isDark
                 }
+                val updateRepository = remember(applicationContext) { AppUpdateRepository(applicationContext) }
                 MoviePilotRootShell(
                     repository = repository,
                     incomingDeepLink = pendingDeepLink,
@@ -144,6 +159,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onConsumeExternalMedia = { pendingExternalMedia = null },
                 )
+                AppUpdateDialogHost(updateRepository = updateRepository)
             }
         }
     }
@@ -171,6 +187,7 @@ class MainActivity : ComponentActivity() {
     /** 处理已存在 Activity 收到的新入口。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
@@ -183,6 +200,15 @@ class MainActivity : ComponentActivity() {
     /** 分发通知、深链和用户授权的本地媒体。 */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        if (AppUpdateNotificationRoute.isUpdateRequest(intent.action)) {
+            // 不读取任何通知 Release/URL Extra；显式手动查询绕过自动关闭和普通冷却。
+            lifecycleScope.launch {
+                val accepted = notificationUpdateChecker.check()
+                // 仅成功完成（含已向 Host 交付错误提示）后消费；旋转取消仍可重新查询。
+                if (accepted && this@MainActivity.intent === intent) intent.action = null
+            }
+            return
+        }
         // 支持验收测试通过显式 Extra 切换外观深浅色（不引入任何硬编码业务数据）
         intent.getStringExtra("appearance_mode")?.let { modeId ->
             appearanceStore.updateMode(NativeAppearanceMode.fromId(modeId))
