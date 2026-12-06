@@ -609,7 +609,8 @@ struct NativeDiscoverPage: View {
   private func orderedSections(
     populatedRails: [NativeDiscoverRail], hasLibrary: Bool
   ) -> some View {
-    let railsByID = Dictionary(uniqueKeysWithValues: populatedRails.map { ($0.id, $0) })
+    let railsByID = Dictionary(
+      populatedRails.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let activeModules = content.moduleOrder.filter { module in
       switch module {
       case .continueWatching: !content.continueWatching.isEmpty

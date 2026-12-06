@@ -592,6 +592,7 @@ final class NativeAgentPetWindowCoordinator {
   private var hostingController: UIHostingController<AnyView>?
   private weak var hostMainWindow: UIWindow?
   private weak var anchorView: UIView?
+  private var pendingAttachToken: UUID?
   private var modalWatchTimer: Timer?
   private var desiredCaptureEnabled: Bool = false
   private var desiredInteractiveRect: CGRect? = nil
@@ -646,7 +647,16 @@ final class NativeAgentPetWindowCoordinator {
     overlayWindow.forceFullCapture = (desiredForceFullCapture || isContextMenuVisible) && !occluded
   }
 
-  /// 挂载或更新与锚点关联的助手浮层窗口。
+  /// 优先使用主窗口实际尺寸，避免 iPad 台前调度或分屏下悬浮窗口越界到整屏坐标。
+  private static func overlayBounds(for mainWindow: UIWindow, in scene: UIWindowScene) -> CGRect {
+    let windowBounds = mainWindow.bounds
+    if windowBounds.width > 0, windowBounds.height > 0 {
+      return windowBounds
+    }
+    return scene.coordinateSpace.bounds
+  }
+
+  /// 挂载或更新与锚点关联的助手浮层窗口；推迟至下一主线程周期提交，避免在 SwiftUI 视图更新中重入创建第二窗口与发布状态。
   func attachOrUpdate<Content: View>(
     anchor: UIView,
     presentation: NativeAgentPetPresentationState,
@@ -659,42 +669,60 @@ final class NativeAgentPetWindowCoordinator {
     }
     self.hostMainWindow = mainWindow
 
-    if let existingWindow = overlayWindow, existingWindow.windowScene === scene,
-      hostingController != nil, sameAnchor
-    {
-      if existingWindow.frame != scene.screen.bounds {
-        existingWindow.frame = scene.screen.bounds
-      }
-      existingWindow.isHidden = false
-    } else {
-      detachWindowOnly()
-      let win = NativeAgentPetPassthroughWindow(windowScene: scene)
-      win.frame = scene.screen.bounds
-      win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
-      win.backgroundColor = .clear
-      win.isOpaque = false
+    let reusesExistingWindow =
+      overlayWindow != nil && overlayWindow?.windowScene === scene
+      && hostingController != nil && sameAnchor
+    let needsWindowCreation = !reusesExistingWindow
+    let rootView: AnyView? = needsWindowCreation ? AnyView(content()) : nil
+    let token = UUID()
+    pendingAttachToken = token
 
-      let hc = UIHostingController(rootView: AnyView(content()))
-      hc.view.backgroundColor = .clear
-      hc.view.isOpaque = false
-      if #available(iOS 16.4, *) {
-        hc.safeAreaRegions = []
-      }
-      win.rootViewController = hc
-      win.isHidden = false
-      self.overlayWindow = win
-      self.hostingController = hc
-      applyDesiredHitRegion()
-    }
-    // UIViewRepresentable 更新期间不发布 SwiftUI 状态；按主线程顺序交付安全区、模态态与最新快照。
     DispatchQueue.main.async { [weak self, weak anchor] in
-      guard let self, let anchor, self.anchorView === anchor else { return }
+      guard let self, let anchor,
+        self.pendingAttachToken == token,
+        self.anchorView === anchor,
+        let liveMainWindow = anchor.window,
+        let liveScene = liveMainWindow.windowScene
+      else { return }
+      self.hostMainWindow = liveMainWindow
+      let targetBounds = Self.overlayBounds(for: liveMainWindow, in: liveScene)
+
+      if let existingWindow = self.overlayWindow,
+        existingWindow.windowScene === liveScene,
+        self.hostingController != nil,
+        !needsWindowCreation
+      {
+        if existingWindow.frame != targetBounds {
+          existingWindow.frame = targetBounds
+        }
+        existingWindow.isHidden = false
+      } else if let rootView {
+        self.detachWindowOnly()
+        let win = NativeAgentPetPassthroughWindow(windowScene: liveScene)
+        win.frame = targetBounds
+        win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        win.backgroundColor = .clear
+        win.isOpaque = false
+
+        let hc = UIHostingController(rootView: rootView)
+        hc.view.backgroundColor = .clear
+        hc.view.isOpaque = false
+        if #available(iOS 16.4, *) {
+          hc.safeAreaRegions = []
+        }
+        win.rootViewController = hc
+        win.isHidden = false
+        self.overlayWindow = win
+        self.hostingController = hc
+        self.applyDesiredHitRegion()
+      }
+
       self.syncSafeAreaAndModalState()
       if self.windowState.presentation != presentation {
         self.windowState.presentation = presentation
       }
+      self.startModalWatchTimerIfNeeded()
     }
-    startModalWatchTimerIfNeeded()
   }
 
   /// 按锚点身份拆除关联的助手浮层窗口。
@@ -702,6 +730,7 @@ final class NativeAgentPetWindowCoordinator {
     if let anchor, let current = self.anchorView, anchor !== current {
       return
     }
+    pendingAttachToken = nil
     self.anchorView = nil
     self.hostMainWindow = nil
     isContextMenuVisible = false
@@ -743,10 +772,11 @@ final class NativeAgentPetWindowCoordinator {
     if windowState.isSceneActive != sceneActive {
       windowState.isSceneActive = sceneActive
     }
-    if let overlayWindow, let scene = mainWindow.windowScene,
-      overlayWindow.frame != scene.screen.bounds
-    {
-      overlayWindow.frame = scene.screen.bounds
+    if let overlayWindow, let scene = mainWindow.windowScene {
+      let targetBounds = Self.overlayBounds(for: mainWindow, in: scene)
+      if overlayWindow.frame != targetBounds {
+        overlayWindow.frame = targetBounds
+      }
     }
     let ui = mainWindow.safeAreaInsets
     let nextSafe = EdgeInsets(top: ui.top, leading: ui.left, bottom: ui.bottom, trailing: ui.right)
@@ -1156,9 +1186,20 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
             motionActive: motionActive,
             dockVisible: dockVisible,
             onInteractiveFrameChange: { rect, dragging in
-              fallbackMascotRect = rect
-              isDraggingFallbackMascot = dragging
-              syncWindowHitRegion(size: size, safeArea: safeArea)
+              let activeNow = isVisible && !panelOpen
+              if !controller.isMounted {
+                NativeAgentPetWindowCoordinator.shared.updateHitRegion(
+                  isCaptureEnabled: activeNow,
+                  interactiveRect: rect,
+                  forceFullCapture: dragging
+                )
+              }
+              if fallbackMascotRect != rect || isDraggingFallbackMascot != dragging {
+                DispatchQueue.main.async {
+                  fallbackMascotRect = rect
+                  isDraggingFallbackMascot = dragging
+                }
+              }
             }
           )
           .opacity(0.95)

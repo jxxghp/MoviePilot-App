@@ -246,6 +246,7 @@ enum CommunityMedalEngraver {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
+    format.preferredRange = .standard
     let renderer = UIGraphicsImageRenderer(size: size, format: format)
 
     return renderer.image { ctx in
@@ -652,6 +653,7 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
+    format.preferredRange = .standard
     let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
       let cg = ctx.cgContext
       // 深影棚底色（复刻 Web #24282e 环境球）
@@ -682,16 +684,18 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
       }
     }
 
-    // 柔化影棚条带以形成丝滑金属反光
+    // 柔化影棚条带以形成丝滑金属反光，强制输出标准 8-bit sRGB RGBA8，避免宽色域 iPad 上触发 SceneKit Metal 像素格式断言崩溃
     let finalEnv: UIImage
     if let ci = CIImage(image: image),
-      let filter = CIFilter(name: "CIGaussianBlur")
+      let filter = CIFilter(name: "CIGaussianBlur"),
+      let srgb = CGColorSpace(name: CGColorSpace.sRGB)
     {
       filter.setValue(ci, forKey: kCIInputImageKey)
       filter.setValue(22.0, forKey: kCIInputRadiusKey)
-      let ciContext = CIContext(options: nil)
+      let ciContext = CIContext(options: [.workingColorSpace: srgb])
       if let out = filter.outputImage?.cropped(to: ci.extent),
-        let cgOut = ciContext.createCGImage(out, from: ci.extent)
+        let cgOut = ciContext.createCGImage(
+          out, from: ci.extent, format: .RGBA8, colorSpace: srgb)
       {
         finalEnv = UIImage(cgImage: cgOut)
       } else {
@@ -770,13 +774,13 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
     }
 
     let built = CommunityMedalRenderBundle(
-      frontDiffuse: finalFrontDiffuse,
+      frontDiffuse: metalSafeRGBA8Image(finalFrontDiffuse),
       frontNormal: finalFrontNormal,
       frontMetalness: finalFrontMetal,
-      frontOuterDiffuse: outerDiffuse,
+      frontOuterDiffuse: outerDiffuse.map(metalSafeRGBA8Image),
       frontOuterNormal: outerNormal,
       frontOuterMetalness: outerMetal,
-      backDiffuse: engravedBack,
+      backDiffuse: metalSafeRGBA8Image(engravedBack),
       backNormal: backNormal,
       backMetalness: backMetal,
       frontOutline: frontOutline,
@@ -817,7 +821,7 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
     ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
 
     var normalBytes = [UInt8](repeating: 255, count: dim * dim * 4)
-    var metalBytes = [UInt8](repeating: 0, count: dim * dim)
+    var metalBytes = [UInt8](repeating: 255, count: dim * dim * 4)
 
     for y in 0..<dim {
       let y0 = max(0, y - 1)
@@ -846,7 +850,11 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
         // 1:1 对齐 Web communityMedalRelief.ts：smoothstep(0.26, 0.45, h)，珐琅与铭牌严格为 0（零额外反光）
         let t = max(0, min(1, (hC - 0.26) / (0.45 - 0.26)))
         let smooth = t * t * (3.0 - 2.0 * t)
-        metalBytes[y * dim + x] = UInt8(max(0, min(255, smooth * 255.0)))
+        let metalByte = UInt8(max(0, min(255, smooth * 255.0)))
+        metalBytes[outIdx] = metalByte
+        metalBytes[outIdx + 1] = metalByte
+        metalBytes[outIdx + 2] = metalByte
+        metalBytes[outIdx + 3] = 255
       }
     }
 
@@ -856,20 +864,21 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
         let outCG = CGImage(
           width: dim, height: dim, bitsPerComponent: 8, bitsPerPixel: 32,
           bytesPerRow: dim * 4, space: space,
-          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         )
       else { return nil }
       return UIImage(cgImage: outCG)
     }()
 
+    // 使用标准 32-bit RGBA8 sRGB 承载金属度单通道（着色器采样 `.r`），规避 SceneKit 在 Metal 上将 8-bit linearGray 映射为非法像素格式导致 SIGABRT。
     let metalImage: UIImage? = {
-      guard let space = CGColorSpace(name: CGColorSpace.linearGray),
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
         let provider = CGDataProvider(data: Data(metalBytes) as CFData),
         let outCG = CGImage(
-          width: dim, height: dim, bitsPerComponent: 8, bitsPerPixel: 8,
-          bytesPerRow: dim, space: space,
-          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+          width: dim, height: dim, bitsPerComponent: 8, bitsPerPixel: 32,
+          bytesPerRow: dim * 4, space: space,
+          bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
           provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
         )
       else { return nil }
@@ -877,6 +886,34 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
     }()
 
     return (normalImage, metalImage)
+  }
+
+  /// 确保传入 SceneKit 材质的漫反射位图始终为 Metal 安全支持的 8-bit sRGB RGBA8 格式。
+  private func metalSafeRGBA8Image(_ image: UIImage) -> UIImage {
+    guard let cg = image.cgImage else { return image }
+    let isStandard8BitRGBA =
+      cg.bitsPerComponent == 8 && cg.bitsPerPixel == 32 && cg.colorSpace?.model == .rgb
+      && !cg.bitmapInfo.contains(.floatComponents)
+    if isStandard8BitRGBA {
+      return image
+    }
+    let w = cg.width
+    let h = cg.height
+    guard w > 0, h > 0,
+      let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+      let ctx = CGContext(
+        data: nil,
+        width: w,
+        height: h,
+        bitsPerComponent: 8,
+        bytesPerRow: w * 4,
+        space: srgb,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    else { return image }
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let normalized = ctx.makeImage() else { return image }
+    return UIImage(cgImage: normalized, scale: 1, orientation: .up)
   }
 
   /// 采样正面向内 4% 金属唇缘颜色作为 3D 侧边厚度材质颜色。
@@ -954,6 +991,7 @@ final class CommunityMedalRenderCache: @unchecked Sendable {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
+    format.preferredRange = .standard
 
     let inner = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
       let cgCtx = ctx.cgContext
@@ -1378,6 +1416,7 @@ struct NativeMedal3DStageView: UIViewRepresentable {
       let format = UIGraphicsImageRendererFormat()
       format.scale = 1
       format.opaque = true
+      format.preferredRange = .standard
       return UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2), format: format).image { ctx in
         UIColor.black.setFill()
         ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))

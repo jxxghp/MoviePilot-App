@@ -292,6 +292,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         }
       )
       .nativeAdaptiveSheetSizing()
+      .environmentObject(policyStore)
     }
     .sheet(isPresented: $showsMessagesSheet) {
       NavigationStack {
@@ -341,6 +342,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       .presentationDragIndicator(.visible)
       .nativeAdaptiveSheetSizing()
       .nativeGlassSheet()
+      .environmentObject(policyStore)
     }
     .sheet(
       isPresented: $showsModuleSheet,

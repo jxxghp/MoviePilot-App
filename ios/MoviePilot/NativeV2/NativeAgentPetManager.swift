@@ -296,7 +296,8 @@ final class NativeAgentPetStore: ObservableObject {
     let (pets, selection) = await (petsTask, selectionTask)
     guard !Task.isCancelled else { return }
     if let pets {
-      let oldMap = Dictionary(uniqueKeysWithValues: declarations.map { ($0.id, $0) })
+      let oldMap = Dictionary(
+        declarations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       declarations = pets
       // 若某个之前失败过的插件形象已升级或重新启用，允许重新尝试加载
       for pet in pets {
