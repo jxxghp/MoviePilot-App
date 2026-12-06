@@ -104,6 +104,51 @@ class MoviePilotRepository(context: Context) {
     private val _pluginFormSession = MutableStateFlow<PluginFormSessionSnapshot?>(null)
     /** 原生插件草稿的认证代次；用户资料水合不会重建表单或丢失输入。 */
     val pluginFormSession: StateFlow<PluginFormSessionSnapshot?> = _pluginFormSession.asStateFlow()
+    private val _pluginInstalledListSync = MutableStateFlow<PluginInstalledListSyncState?>(null)
+    /** 已安装插件列表的变更/读取水位；同一认证会话的页面可独立观察并静默强刷。 */
+    val pluginInstalledListSync: StateFlow<PluginInstalledListSyncState?> = _pluginInstalledListSync.asStateFlow()
+
+    private fun invalidateInstalledPluginListLocked(expectedSession: PluginFormSessionSnapshot?): Boolean {
+        if (pluginFormAuth(expectedSession) == null) return false
+        val current = _pluginInstalledListSync.value
+        val state = current?.takeIf { it.session == expectedSession }
+            ?: PluginInstalledListSyncState(checkNotNull(expectedSession), snapshot = cachedInstalledPlugins)
+        _pluginInstalledListSync.value = state.invalidate()
+        return true
+    }
+
+    private fun invalidateInstalledPluginListForAuthLocked(auth: SessionState.Authenticated): Boolean {
+        if (_session.value !== auth) return false
+        return invalidateInstalledPluginListLocked(_pluginFormSession.value)
+    }
+
+    private fun beginInstalledPluginListReadLocked(expectedSession: PluginFormSessionSnapshot): PluginInstalledListReadTicket? {
+        if (pluginFormAuth(expectedSession) == null) return null
+        val current = _pluginInstalledListSync.value
+        val state = current?.takeIf { it.session == expectedSession }
+            ?: PluginInstalledListSyncState(expectedSession)
+        val (next, ticket) = state.beginRead()
+        _pluginInstalledListSync.value = next
+        return ticket
+    }
+
+    private fun completeInstalledPluginListReadLocked(
+        ticket: PluginInstalledListReadTicket,
+        parsed: List<PluginItemDto>,
+    ): Boolean {
+        val state = _pluginInstalledListSync.value ?: return false
+        if (pluginFormAuth(ticket.session) == null || !state.accepts(ticket)) return false
+        cachedInstalledPlugins = parsed
+        _pluginInstalledListSync.value = state.complete(ticket, parsed)
+        return true
+    }
+
+    /** 最近一次权威已安装快照；待同步和读取失败均不丢弃，展示层只读投影。 */
+    fun installedPluginSnapshot(expectedSession: PluginFormSessionSnapshot?): List<PluginItemDto>? = synchronized(sessionLock) {
+        if (pluginFormAuth(expectedSession) == null) return@synchronized null
+        _pluginInstalledListSync.value?.takeIf { it.session == expectedSession }?.snapshot
+    }
+
 
     /** 捕获加载表单的认证代次，之后不可将旧草稿绑定到另一个登录会话。 */
     fun capturePluginFormSession(): PluginFormSessionSnapshot? = synchronized(sessionLock) { _pluginFormSession.value }
@@ -225,7 +270,12 @@ class MoviePilotRepository(context: Context) {
 
     /** 序列化会话替换并递增代次，包含同实例重新登录，旧请求不得注销新代次。 */
     private fun setSession(next: SessionState, advancesGeneration: Boolean = true) = synchronized(sessionLock) {
-        if (advancesGeneration) sessionGeneration++
+        if (advancesGeneration) {
+            sessionGeneration++
+            _pluginInstalledListSync.value = null
+            cachedInstalledPlugins = null
+            cachedMarketPlugins = null
+        }
         _session.value = next
         _pluginFormSession.value = if (next is SessionState.Authenticated) {
             PluginFormSessionSnapshot(pluginFormSessionOwner, sessionGeneration)
@@ -5040,35 +5090,59 @@ class MoviePilotRepository(context: Context) {
         pluginId: String, repoUrl: String = "", force: Boolean = false,
     ): Result<PluginReleasesDto> = PluginMenuApi(this).releases(pluginId, repoUrl, force)
 
-    /** 仅原会话可使插件缓存失效，避免在途旧实例操作清除新会话的快照。 */
+    /** 当前认证代次的插件变更保留旧列表供失败回退，并通知插件中心强刷。 */
     internal fun invalidatePluginMenuCaches(expectedSession: SessionState.Authenticated): Boolean = synchronized(sessionLock) {
         if (_session.value !== expectedSession) return@synchronized false
-        cachedInstalledPlugins = null
         cachedMarketPlugins = null
-        true
+        invalidateInstalledPluginListForAuthLocked(expectedSession)
     }
 
     suspend fun fetchPlugins(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto> =
         fetchPluginsOrNull(installedOnly = installedOnly, forceRefresh = forceRefresh).orEmpty()
 
-    /** 查询已安装或市场插件列表；网络失败或非 2xx 时返回 `null`，避免把失败误当作空列表覆盖更新标记。 */
+    /** 查询已安装或市场插件列表；失败返回 null，旧数据不被伪装成空成功结果。 */
     suspend fun fetchPluginsOrNull(installedOnly: Boolean, forceRefresh: Boolean = false): List<PluginItemDto>? {
-        val auth = _session.value as? SessionState.Authenticated ?: return null
-        suspend fun pluginRequest(
-            segments: List<String>, query: List<Pair<String, String>> = emptyList(), trailingSlash: Boolean = false,
-        ): NativeHttpResponse? = try {
-            currentCoroutineContext().ensureActive()
-            val response = authedRequest(segments, query = query, trailingSlash = trailingSlash, expectedSession = auth).getOrThrow()
-            currentCoroutineContext().ensureActive()
-            response.takeIf { _session.value === auth }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
+        val expectedSession = capturePluginFormSession() ?: return null
+        val auth = synchronized(sessionLock) { pluginFormAuth(expectedSession) } ?: return null
+        val installedReadTicket = if (installedOnly) {
+            var cachedSnapshot: List<PluginItemDto>? = null
+            val ticket = synchronized(sessionLock) {
+                if (pluginFormAuth(expectedSession) == null) return@synchronized null
+                val session = expectedSession
+                val current = _pluginInstalledListSync.value?.takeIf { it.session == session }
+                    ?: PluginInstalledListSyncState(session, snapshot = cachedInstalledPlugins).also { _pluginInstalledListSync.value = it }
+                val snapshot = cachedInstalledPlugins
+                if (!forceRefresh && !current.isPending && snapshot != null) {
+                    cachedSnapshot = snapshot
+                    return@synchronized null
+                }
+                beginInstalledPluginListReadLocked(session)
+            }
+            if (cachedSnapshot != null) return cachedSnapshot
+            ticket ?: return null
+        } else {
+            if (!forceRefresh) {
+                val cached = synchronized(sessionLock) {
+                    if (pluginFormAuth(expectedSession) != null) cachedMarketPlugins else null
+                }
+                if (cached != null) return cached
+            }
             null
         }
-        if (!forceRefresh) {
-            val cached = if (installedOnly) cachedInstalledPlugins else cachedMarketPlugins
-            if (!cached.isNullOrEmpty()) return cached
+        suspend fun pluginRequest(
+            segments: List<String>, query: List<Pair<String, String>> = emptyList(), trailingSlash: Boolean = false,
+        ): NativeHttpResponse? {
+            return try {
+                currentCoroutineContext().ensureActive()
+                if (!isPluginFormSessionCurrent(expectedSession)) return null
+                val response = authedRequest(segments, query = query, trailingSlash = trailingSlash, expectedSession = auth).getOrThrow()
+                currentCoroutineContext().ensureActive()
+                response.takeIf { isPluginFormSessionCurrent(expectedSession) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         }
         val state = if (installedOnly) "installed" else "market"
         val (resp, remotesResp, statsAndRatings) = coroutineScope {
@@ -5099,7 +5173,7 @@ class MoviePilotRepository(context: Context) {
             Triple(listDeferred.await(), remotesDeferred.await(), statsDeferred.await() to ratingsDeferred.await())
         }
         currentCoroutineContext().ensureActive()
-        if (_session.value !== auth || resp == null || resp.status !in 200..299) {
+        if (!isPluginFormSessionCurrent(expectedSession) || resp == null || resp.status !in 200..299) {
             return null
         }
         // 列表契约为裸数组；业务失败 envelope 或错误 JSON 不可被当成空成功列表。
@@ -5200,8 +5274,13 @@ class MoviePilotRepository(context: Context) {
             )
         }.distinctBy { it.id }
         return synchronized(sessionLock) {
-            if (_session.value !== auth) return@synchronized null
-            if (installedOnly) cachedInstalledPlugins = parsed else cachedMarketPlugins = parsed
+            if (pluginFormAuth(expectedSession) == null) return@synchronized null
+            if (installedOnly) {
+                val ticket = installedReadTicket ?: return@synchronized null
+                if (!completeInstalledPluginListReadLocked(ticket, parsed)) return@synchronized null
+            } else {
+                cachedMarketPlugins = parsed
+            }
             parsed
         }
     }
@@ -5234,34 +5313,49 @@ class MoviePilotRepository(context: Context) {
             // 保持现有无版本参数更新与标记收敛行为，不扩展来源或版本安装语义。
             cachedInstalledPlugins = cachedInstalledPlugins?.let { PluginUpdateReconciler.markPluginUpdated(it, pluginId) }
             cachedMarketPlugins = cachedMarketPlugins?.let { PluginUpdateReconciler.markPluginUpdated(it, pluginId) }
+            _pluginInstalledListSync.value?.let { sync ->
+                _pluginInstalledListSync.value = sync.copy(snapshot = cachedInstalledPlugins)
+            }
+            invalidateInstalledPluginListForAuthLocked(auth)
             val obj = PluginMenuProtocol.root(resp.body).asObj()
             true to (obj?.let { PluginMenuProtocol.text(it, "message") } ?: if (force) "插件更新成功" else "插件安装成功")
         }
     }
 
-    /** 卸载指定插件（`DELETE /api/v1/plugin/{plugin_id}`）。 */
-    suspend fun uninstallPlugin(pluginId: String): Pair<Boolean, String> {
-        val resp = authedRequest(listOf("plugin", pluginId), method = "DELETE").getOrNull()
-            ?: return false to "卸载请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        if (ok) {
-            cachedInstalledPlugins = null
-            cachedMarketPlugins = null
-        }
-        return ok to (obj?.str("message") ?: if (ok) "插件已卸载" else "卸载失败（HTTP ${resp.status}）")
-    }
+    /** 卸载指定插件；成功通知列表重拉，迟到的旧会话回执不能清除当前快照。 */
+    suspend fun uninstallPlugin(pluginId: String): Pair<Boolean, String> = pluginListMutation(
+        segments = listOf("plugin", pluginId), method = "DELETE",
+        successMessage = "插件已卸载", failureMessage = "卸载失败", invalidatesMarket = true,
+    )
 
-    /** 重置指定插件配置与运行数据（`GET /api/v1/plugin/reset/{plugin_id}`）。 */
-    suspend fun resetPlugin(pluginId: String): Pair<Boolean, String> {
-        val resp = authedRequest(listOf("plugin", "reset", pluginId), method = "GET").getOrNull()
-            ?: return false to "重置请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        if (ok) {
-            cachedInstalledPlugins = null
+    /** 重置指定插件配置与运行数据；与保存/动作共用已安装列表失效水位。 */
+    suspend fun resetPlugin(pluginId: String): Pair<Boolean, String> = pluginListMutation(
+        segments = listOf("plugin", "reset", pluginId), method = "GET",
+        successMessage = "插件已重置", failureMessage = "重置失败",
+    )
+
+    private suspend fun pluginListMutation(
+        segments: List<String>, method: String, successMessage: String, failureMessage: String,
+        invalidatesMarket: Boolean = false,
+    ): Pair<Boolean, String> {
+        currentCoroutineContext().ensureActive()
+        val expectedSession = capturePluginFormSession()
+        val auth = synchronized(sessionLock) { pluginFormAuth(expectedSession) } ?: return false to "未登录"
+        val resp = authedRequest(segments, method = method, expectedSession = auth).getOrNull()
+        currentCoroutineContext().ensureActive()
+        return synchronized(sessionLock) {
+            if (pluginFormAuth(expectedSession) == null) return@synchronized false to "请求所属会话已切换"
+            if (resp == null) return@synchronized false to "${failureMessage}，请检查网络连接"
+            val obj = PluginMenuProtocol.root(resp.body) as? JsonObject
+            try {
+                PluginMenuProtocol.checked(resp.status, resp.body, envelope = true)
+            } catch (error: PluginApiException) {
+                return@synchronized false to (error.message ?: "$failureMessage（HTTP ${resp.status}）")
+            }
+            if (invalidatesMarket) cachedMarketPlugins = null
+            invalidateInstalledPluginListLocked(expectedSession)
+            true to (obj?.let { PluginMenuProtocol.text(it, "message") } ?: successMessage)
         }
-        return ok to (obj?.str("message") ?: if (ok) "插件已重置" else "重置失败（HTTP ${resp.status}）")
     }
 
     /** 重新加载指定插件运行时（`POST /api/v1/plugin/reload/{plugin_id}`）。 */
@@ -5439,8 +5533,10 @@ class MoviePilotRepository(context: Context) {
         ).getOrNull()
         currentCoroutineContext().ensureActive()
         return synchronized(sessionLock) {
-            pluginFormAuth(expectedSession) != null &&
-                resp != null && isPluginFormSaveSuccessful(resp.status, resp.body)
+            if (pluginFormAuth(expectedSession) == null || resp == null || !isPluginFormSaveSuccessful(resp.status, resp.body)) {
+                return@synchronized false
+            }
+            invalidateInstalledPluginListLocked(expectedSession)
         }
     }
 
@@ -6622,7 +6718,9 @@ class MoviePilotRepository(context: Context) {
         currentCoroutineContext().ensureActive()
         return synchronized(sessionLock) {
             if (pluginFormAuth(expectedSession) == null) return@synchronized false to "页面会话已失效，请重新打开插件"
-            pluginActionReceipt(resp.status, resp.body)
+            val receipt = pluginActionReceipt(resp.status, resp.body)
+            if (receipt.first) invalidateInstalledPluginListLocked(expectedSession)
+            receipt
         }
     }
 

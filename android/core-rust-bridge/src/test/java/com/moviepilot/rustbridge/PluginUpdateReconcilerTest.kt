@@ -66,4 +66,16 @@ class PluginUpdateReconcilerTest {
         assertEquals("https://repo.test/b-v2", authoritative.first { it.id == "PluginB" }.repoUrl)
         assertTrue(authoritative.first { it.id == "PluginC_Clone" }.hasUpdate)
     }
+
+    @Test
+    fun updateProjectionNeverChangesAuthoritativeEnabledState() {
+        val serverState = PluginItemDto(id = "PluginA", installed = true, state = false, hasUpdate = false)
+        val market = listOf(PluginItemDto(id = "PluginA", hasUpdate = true, state = true))
+        val result = PluginUpdateReconciler.reconcileInstalledUpdates(
+            installed = listOf(serverState),
+            freshMarket = market,
+        ).single()
+        assertFalse(result.state)
+        assertTrue(result.hasUpdate)
+    }
 }

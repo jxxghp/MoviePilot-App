@@ -195,6 +195,229 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 成功保存/动作即使不显式强刷也绕缓存；列表失败保留旧快照和待同步水位。 */
+    @Test fun installedPluginListRefreshesAfterFormSaveAndActionOnlyOnSuccess() = runBlocking {
+        ApiFixture().use { api ->
+            val state = java.util.concurrent.atomic.AtomicBoolean(false)
+            val listFailure = java.util.concurrent.atomic.AtomicReference<Pair<Int, String>?>(null)
+            val writeFailures = java.util.concurrent.atomic.AtomicBoolean(false)
+            val listRequests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                when {
+                    path.endsWith("/plugin/") -> {
+                        assertEquals("GET", exchange.requestMethod)
+                        assertEquals("state=installed", exchange.requestURI.rawQuery)
+                        listRequests += path
+                        val failure = listFailure.get()
+                        if (failure != null) exchange.reply(failure.first, failure.second) else
+                            exchange.reply(200, """[{"id":"StatePlugin","plugin_name":"State","installed":true,"state":${state.get()}}]""")
+                    }
+                    path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    path.endsWith("/plugin/statistic") || path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    path.endsWith("/plugin/StatePlugin/run") -> {
+                        state.set(false)
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    path.endsWith("/plugin/StatePlugin") && exchange.requestMethod == "PUT" -> {
+                        if (writeFailures.get()) exchange.reply(500, """{"success":false}""") else {
+                            state.set(true)
+                            exchange.reply(200, """{"success":true}""")
+                        }
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val initial = repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = false)!!
+            assertFalse(initial.single().state)
+            val initialSync = repo.pluginInstalledListSync.value!!
+            assertEquals(session, initialSync.session)
+            assertEquals(initialSync.revision, initialSync.syncedRevision)
+            assertSame(initial, repo.installedPluginSnapshot(session))
+            assertSame(initial, repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = false))
+            assertEquals(1, listRequests.size)
+
+            assertTrue(repo.savePluginFormModel("StatePlugin", """{"enabled":true}""", session))
+            assertEquals(initialSync.copy(revision = initialSync.revision + 1), repo.pluginInstalledListSync.value)
+            assertTrue(repo.pluginInstalledListSync.value!!.isPending)
+            assertSame(initial, repo.installedPluginSnapshot(session))
+            assertTrue(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = false)!!.single().state)
+            assertEquals(2, listRequests.size)
+            val savedSync = repo.pluginInstalledListSync.value!!
+            assertEquals(savedSync.revision, savedSync.syncedRevision)
+            assertEquals(initialSync.requestSequence + 1, savedSync.requestSequence)
+            assertFalse(savedSync.isPending)
+
+            assertTrue(repo.triggerPluginAction("plugin/StatePlugin/run", "POST", "{}", session).first)
+            assertEquals(savedSync.copy(revision = savedSync.revision + 1), repo.pluginInstalledListSync.value)
+            assertTrue(repo.pluginInstalledListSync.value!!.isPending)
+            val lastGood = repo.installedPluginSnapshot(session)!!
+            for (failure in listOf(
+                503 to "{}", 200 to """{"success":false,"data":[]}""",
+                200 to """{"success":true,"data":null}""", 200 to "{broken}",
+            )) {
+                listFailure.set(failure)
+                val before = repo.pluginInstalledListSync.value!!
+                val requestsBefore = listRequests.size
+                assertNull(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = false))
+                assertEquals(requestsBefore + 1, listRequests.size)
+                assertEquals(before.copy(requestSequence = before.requestSequence + 1), repo.pluginInstalledListSync.value)
+                assertSame(lastGood, repo.cachedInstalledPlugins)
+                assertSame(lastGood, repo.installedPluginSnapshot(session))
+                assertTrue(repo.pluginInstalledListSync.value!!.isPending)
+            }
+            listFailure.set(null)
+            val readsBeforeRetry = listRequests.size
+            assertFalse(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = false)!!.single().state)
+            assertEquals(readsBeforeRetry + 1, listRequests.size)
+            val synced = repo.pluginInstalledListSync.value!!
+            assertEquals(synced.revision, synced.syncedRevision)
+            assertFalse(synced.isPending)
+
+            writeFailures.set(true)
+            assertFalse(repo.savePluginFormModel("StatePlugin", "{}", session))
+            assertSame(synced, repo.pluginInstalledListSync.value)
+            assertSame(synced.snapshot, repo.installedPluginSnapshot(session))
+            assertFalse(repo.pluginInstalledListSync.value!!.isPending)
+        }
+    }
+
+    /** 变更前在途的同会话列表响应不能覆盖写入后的状态，下一次权威强刷才能提交。 */
+    @Test fun installedPluginListRejectsResponseThatArrivesAfterSuccessfulWrite() = runBlocking {
+        ApiFixture().use { api ->
+            val state = java.util.concurrent.atomic.AtomicBoolean(false)
+            val listEntered = CountDownLatch(1)
+            val releaseList = CountDownLatch(1)
+            val delayNextList = java.util.concurrent.atomic.AtomicBoolean(false)
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                when {
+                    path.endsWith("/plugin/") -> {
+                        val capturedState = state.get()
+                        if (delayNextList.compareAndSet(true, false)) {
+                            listEntered.countDown()
+                            check(releaseList.await(8, TimeUnit.SECONDS))
+                        }
+                        exchange.reply(200, """[{"id":"StatePlugin","plugin_name":"State","installed":true,"state":$capturedState}]""")
+                    }
+                    path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    path.endsWith("/plugin/statistic") || path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    path.endsWith("/plugin/StatePlugin") && exchange.requestMethod == "PUT" -> {
+                        state.set(true)
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            assertFalse(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)!!.single().state)
+            val oldRead = async(kotlinx.coroutines.Dispatchers.IO) {
+                delayNextList.set(true)
+                repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)
+            }
+            try {
+                assertTrue(listEntered.await(5, TimeUnit.SECONDS))
+                assertTrue(repo.savePluginFormModel("StatePlugin", "{}", session))
+            } finally { releaseList.countDown() }
+            assertNull(oldRead.await())
+            assertFalse(repo.cachedInstalledPlugins!!.single().state)
+            assertTrue(repo.pluginInstalledListSync.value!!.isPending)
+            assertTrue(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)!!.single().state)
+            assertFalse(repo.pluginInstalledListSync.value!!.isPending)
+        }
+    }
+
+    /** 重置、卸载严格确认成功后才推进水位，成功空数组是权威快照而非失败。 */
+    @Test fun installedListResetAndUninstallRetainSnapshotUntilEmptyAuthoritativeSuccess() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var receipt = """{"success":true}"""
+            var empty = false
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                requests += "${exchange.requestMethod} $path"
+                when {
+                    path.endsWith("/plugin/") -> exchange.reply(200, if (empty) "[]" else
+                        """[{"id":"StatePlugin","installed":true,"state":true}]""")
+                    path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    path.endsWith("/plugin/statistic") || path.endsWith("/plugin/rating") -> exchange.reply(200, "{}")
+                    else -> exchange.reply(status, receipt)
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            val initial = repo.fetchPluginsOrNull(installedOnly = true)!!
+            for (reset in listOf(true, false)) {
+                for ((code, body, expected) in listOf(
+                    Triple(200, """{"success":false}""", false),
+                    Triple(500, """{"success":true}""", false),
+                    Triple(200, "{}", false),
+                    Triple(200, """{"success":true}""", true),
+                )) {
+                    status = code; receipt = body
+                    val before = repo.pluginInstalledListSync.value!!
+                    val ok = if (reset) repo.resetPlugin("StatePlugin").first else repo.uninstallPlugin("StatePlugin").first
+                    assertEquals(expected, ok)
+                    assertEquals(before.revision + if (expected) 1L else 0L, repo.pluginInstalledListSync.value!!.revision)
+                    assertSame(initial, repo.cachedInstalledPlugins)
+                    assertSame(initial, repo.installedPluginSnapshot(session))
+                }
+            }
+            assertTrue(requests.any { it.endsWith("/plugin/reset/StatePlugin") && it.startsWith("GET ") })
+            assertTrue(requests.any { it.endsWith("/plugin/StatePlugin") && it.startsWith("DELETE ") })
+            empty = true
+            assertTrue(repo.fetchPluginsOrNull(installedOnly = true)!!.isEmpty())
+            assertTrue(repo.installedPluginSnapshot(session)!!.isEmpty())
+            assertFalse(repo.pluginInstalledListSync.value!!.isPending)
+            val listCalls = requests.count { it.endsWith("/plugin/") }
+            assertTrue(repo.fetchPluginsOrNull(installedOnly = true)!!.isEmpty())
+            assertEquals(listCalls, requests.count { it.endsWith("/plugin/") })
+        }
+    }
+
+    /** 同一变更水位下新读取先完成；更早请求迟到不能覆盖新状态或清除新快照。 */
+    @Test fun installedListNewerReadWinsAndOldGenerationNeverRebinds() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val delayNext = java.util.concurrent.atomic.AtomicBoolean(false)
+            val enabled = java.util.concurrent.atomic.AtomicBoolean(false)
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/plugin/") -> {
+                        val captured = enabled.get()
+                        if (delayNext.compareAndSet(true, false)) {
+                            entered.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                        }
+                        exchange.reply(200, """[{"id":"StatePlugin","installed":true,"state":$captured}]""")
+                    }
+                    exchange.requestURI.path.endsWith("/plugin/remotes") -> exchange.reply(200, "[]")
+                    else -> exchange.reply(200, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.capturePluginFormSession()!!
+            repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)
+            delayNext.set(true)
+            val old = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                enabled.set(true)
+                assertTrue(repo.fetchPluginsOrNull(installedOnly = true, forceRefresh = true)!!.single().state)
+            } finally { release.countDown() }
+            val accepted = repo.installedPluginSnapshot(session)
+            assertNull(old.await())
+            assertSame(accepted, repo.installedPluginSnapshot(session))
+            repo.logout(); api.login(repo, "b")
+            assertNull(repo.installedPluginSnapshot(session))
+            assertNull(repo.pluginInstalledListSync.value)
+        }
+    }
+
     /** 加载时的表单会话不能在切服、换账号或同实例重新登录后重新绑定。 */
     @Test fun pluginFormStaleSessionCannotWriteAfterSessionChange() = runBlocking {
         for ((instance, account) in listOf("a" to 7, "a" to 8, "b" to 7)) {
@@ -231,6 +454,8 @@ class NativeApiRegressionTest {
                 repo.logout(); api.login(repo, "b")
             } finally { release.countDown() }
             assertFalse(pending.await())
+            assertNull(repo.pluginInstalledListSync.value)
+            assertNull(repo.installedPluginSnapshot(session))
             assertEquals(listOf("/a/api/v1/plugin/SyntheticPlugin"), requests.toList())
         }
     }
@@ -309,7 +534,9 @@ class NativeApiRegressionTest {
             )) {
                 status = code; body = receipt
                 val before = requests.size
+                val beforeRevision = repo.pluginInstalledListSync.value?.revision ?: 0L
                 assertEquals(expected, repo.triggerPluginAction("plugin/SyntheticPlugin/run", "POST", """{"value":1}""", session).first)
+                assertEquals(beforeRevision + if (expected) 1L else 0L, repo.pluginInstalledListSync.value?.revision ?: 0L)
                 assertEquals(before + 1, requests.size)
                 assertEquals("POST /a/api/v1/plugin/SyntheticPlugin/run", requests.last())
             }
@@ -351,6 +578,8 @@ class NativeApiRegressionTest {
                 repo.logout(); api.login(repo, "b")
             } finally { release.countDown() }
             assertFalse(pending.await().first)
+            assertNull(repo.pluginInstalledListSync.value)
+            assertNull(repo.installedPluginSnapshot(session))
             assertEquals(listOf("/a/api/v1/plugin/SyntheticPlugin/run"), requests.toList())
         }
     }
@@ -2054,7 +2283,7 @@ class NativeApiRegressionTest {
             repo.setPluginDefaultInstance("Demo", "Demo_Copy").getOrThrow()
             assertEquals("PUT", requests.last().first)
             assertTrue(requests.last().second.endsWith("/plugin/instances/Demo/Demo_Copy/default_target"))
-            assertNull(repo.cachedInstalledPlugins); assertNull(repo.cachedMarketPlugins)
+            assertNotNull(repo.cachedInstalledPlugins); assertTrue(repo.pluginInstalledListSync.value!!.isPending); assertNull(repo.cachedMarketPlugins)
             repo.setPluginDefaultInstance("Demo", "Demo_Copy", false).getOrThrow()
             assertEquals("DELETE", requests.last().first)
             seed()
@@ -2062,7 +2291,7 @@ class NativeApiRegressionTest {
             assertEquals("POST", requests.last().first)
             assertTrue(requests.last().second.endsWith("/plugin/instance/Demo_Copy/enabled"))
             assertEquals("false", kotlinx.serialization.json.Json.parseToJsonElement(requests.last().third).jsonObject["enabled"]?.jsonPrimitive?.content)
-            assertNull(repo.cachedInstalledPlugins)
+            assertNotNull(repo.cachedInstalledPlugins); assertTrue(repo.pluginInstalledListSync.value!!.isPending)
             repo.setPluginInstanceLogLevel("Demo", "Demo_Copy", "debug", "2026-12-05T00:00:00+08:00").getOrThrow()
             assertEquals("PUT", requests.last().first)
             val body = kotlinx.serialization.json.Json.parseToJsonElement(requests.last().third).jsonObject
@@ -2088,7 +2317,7 @@ class NativeApiRegressionTest {
             assertNotNull(repo.cachedInstalledPlugins)
             status = 200
             assertTrue(repo.reloadPlugin("Demo").first)
-            assertNull(repo.cachedInstalledPlugins); assertNull(repo.cachedMarketPlugins)
+            assertNotNull(repo.cachedInstalledPlugins); assertTrue(repo.pluginInstalledListSync.value!!.isPending); assertNull(repo.cachedMarketPlugins)
         }
     }
 
@@ -2114,7 +2343,7 @@ class NativeApiRegressionTest {
             assertEquals(kotlinx.serialization.json.JsonNull, automatic["suffix"])
             assertEquals("true", automatic["restore_previous"]?.jsonPrimitive?.content)
             assertFalse(automatic.containsKey("version"))
-            assertNull(repo.cachedInstalledPlugins)
+            assertNotNull(repo.cachedInstalledPlugins); assertTrue(repo.pluginInstalledListSync.value!!.isPending)
             payload = """{"success":false,"message":"实例已创建但注册失败","data":{"instance_id":"Demo_Old"}}"""
             repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "Demo"))
             val partial = repo.clonePlugin("Demo", PluginCloneRequestDto(suffix = " Old ", restorePrevious = false)).getOrThrow()
@@ -2124,7 +2353,7 @@ class NativeApiRegressionTest {
             val restore = kotlinx.serialization.json.Json.parseToJsonElement(bodies.last()).jsonObject
             assertEquals("Old", restore["suffix"]?.jsonPrimitive?.content)
             assertEquals("false", restore["restore_previous"]?.jsonPrimitive?.content)
-            assertNull(repo.cachedInstalledPlugins)
+            assertNotNull(repo.cachedInstalledPlugins); assertTrue(repo.pluginInstalledListSync.value!!.isPending)
             status = 422
             payload = """{"detail":[{"loc":["body","name"],"msg":"名称被拒绝"}]}"""
             val error = repo.clonePlugin("Demo", PluginCloneRequestDto()).exceptionOrNull() as PluginApiException

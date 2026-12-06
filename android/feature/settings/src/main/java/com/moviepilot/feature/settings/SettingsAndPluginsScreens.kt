@@ -1196,15 +1196,20 @@ fun PluginsCenterScreen(
     val snackbar = LocalSnackbarHostState.current
     val pagerState = rememberPagerState(initialPage = if (initialInstalledOnly) 0 else 1, pageCount = { 2 })
 
-    val initialInstalledCache = remember { repository.cachedInstalledPlugins }
-    val initialMarketCache = remember { repository.cachedMarketPlugins }
-    var installedPlugins by remember { mutableStateOf(initialInstalledCache.orEmpty()) }
-    var marketPlugins by remember { mutableStateOf(initialMarketCache.orEmpty()) }
+    val pluginSession by repository.pluginFormSession.collectAsState()
+    val installedListSync by repository.pluginInstalledListSync.collectAsState()
+    val initialInstalledCache = remember(repository, pluginSession) { repository.installedPluginSnapshot(pluginSession) }
+    val initialMarketCache = remember(repository, pluginSession) { repository.cachedMarketPlugins }
+    var marketPlugins by remember(repository, pluginSession) { mutableStateOf(initialMarketCache.orEmpty()) }
     // 尚未取得快照不等于市场为空；失败请求不能清掉恢复的筛选选择。
-    var hasMarketSnapshot by remember { mutableStateOf(initialMarketCache != null) }
-    var isLoadingInstalled by remember { mutableStateOf(initialInstalledCache == null) }
-    var isLoadingMarket by remember { mutableStateOf(initialMarketCache == null) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    var hasMarketSnapshot by remember(repository, pluginSession) { mutableStateOf(initialMarketCache != null) }
+    var marketSnapshotIsFresh by remember(repository, pluginSession) { mutableStateOf(initialMarketCache != null) }
+    var completedUpdateIds by remember(repository, pluginSession) { mutableStateOf<Set<String>>(emptySet()) }
+    var readState by remember(repository, pluginSession) { mutableStateOf(PluginCenterReadState()) }
+    var startedInitialRead by remember(repository, pluginSession) { mutableStateOf(false) }
+    var isLoadingInstalled by remember(repository, pluginSession) { mutableStateOf(initialInstalledCache == null) }
+    var isLoadingMarket by remember(repository, pluginSession) { mutableStateOf(initialMarketCache == null) }
+    var isRefreshing by remember(repository, pluginSession) { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val facetSession by repository.session.collectAsState()
     val facetScope = (facetSession as? SessionState.Authenticated)?.let {
@@ -1228,43 +1233,60 @@ fun PluginsCenterScreen(
     var pendingResetPlugin by remember { mutableStateOf<PluginItemDto?>(null) }
     var pendingUninstallPlugin by remember { mutableStateOf<PluginItemDto?>(null) }
 
-    fun mergeMarketUpdates(
-        installed: List<PluginItemDto>,
-        freshMarket: List<PluginItemDto>?,
-        fallbackMarket: List<PluginItemDto> = marketPlugins,
-        previousInstalled: List<PluginItemDto> = installedPlugins,
-        completedUpdateIds: Set<String> = emptySet(),
-    ): List<PluginItemDto> =
+    // 只投影仓库已接纳的权威列表。网络返回值不直接写界面，也不把 UI 投影回写为权威缓存。
+    // 因而即使 reloadBoth 的市场请求较慢、列表失败或被新读取取代，也无法回放旧 state。
+    val authoritativeInstalled = installedListSync?.takeIf { it.session == pluginSession }?.snapshot
+        ?: initialInstalledCache.orEmpty()
+    val installedPlugins = remember(authoritativeInstalled, marketPlugins, marketSnapshotIsFresh, completedUpdateIds) {
         com.moviepilot.rustbridge.PluginUpdateReconciler.reconcileInstalledUpdates(
-            installed = installed,
-            freshMarket = freshMarket,
-            fallbackMarket = fallbackMarket,
-            previousInstalled = previousInstalled,
+            installed = authoritativeInstalled,
+            freshMarket = marketPlugins.takeIf { marketSnapshotIsFresh },
+            fallbackMarket = marketPlugins,
             completedUpdateIds = completedUpdateIds,
         )
+    }
+
+    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean) {
+        val expectedSession = pluginSession ?: return
+        if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+        val (next, ticket) = readState.begin(installed, market)
+        readState = next
+        isRefreshing = true
+        if (installed) isLoadingInstalled = true
+        if (market) isLoadingMarket = true
+        try {
+            val loadedMarket = coroutineScope {
+                val installedRead = async {
+                    if (installed) repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) else null
+                }
+                val marketRead = async {
+                    if (market) repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh) else null
+                }
+                installedRead.await()
+                marketRead.await()
+            }
+            if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+            if (readState.acceptsMarket(ticket)) {
+                marketSnapshotIsFresh = loadedMarket != null
+                if (loadedMarket != null) {
+                    marketPlugins = loadedMarket
+                    hasMarketSnapshot = true
+                    completedUpdateIds = emptySet()
+                }
+            }
+        } finally {
+            // 取消也释放本次票据；旧页面/旧认证代次不能触碰新页面的状态。
+            if (repository.isPluginFormSessionCurrent(expectedSession)) {
+                readState = readState.finish(ticket)
+                isLoadingInstalled = readState.isLoadingInstalled
+                isLoadingMarket = readState.isLoadingMarket
+                isRefreshing = readState.isRefreshing
+            }
+        }
+    }
 
     suspend fun loadTab(installedOnly: Boolean, forceRefresh: Boolean = true) {
-        if (installedOnly) {
-            val loadedInstalled = repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh)
-            if (loadedInstalled != null) {
-                installedPlugins = mergeMarketUpdates(
-                    installed = loadedInstalled,
-                    freshMarket = marketPlugins.takeIf { it.isNotEmpty() },
-                )
-                repository.cachedInstalledPlugins = installedPlugins
-            }
-            isLoadingInstalled = false
-        } else {
-            val loadedMarket = repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh)
-            if (loadedMarket != null) {
-                marketPlugins = loadedMarket
-                hasMarketSnapshot = true
-                installedPlugins = mergeMarketUpdates(installed = installedPlugins, freshMarket = loadedMarket)
-                repository.cachedInstalledPlugins = installedPlugins
-            }
-            isLoadingMarket = false
-        }
-        isRefreshing = false
+        readLists(installed = installedOnly, market = !installedOnly, forceRefresh = forceRefresh)
     }
 
     suspend fun reloadBoth(
@@ -1272,57 +1294,30 @@ fun PluginsCenterScreen(
         updatedPluginId: String? = null,
         updatedSourcePluginId: String = "",
     ) {
-        val completedIds = buildSet {
-            updatedPluginId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-            updatedSourcePluginId.trim().takeIf { it.isNotEmpty() }?.let(::add)
-        }
         if (!updatedPluginId.isNullOrBlank()) {
-            installedPlugins = com.moviepilot.rustbridge.PluginUpdateReconciler.markPluginUpdated(
-                items = installedPlugins,
-                pluginId = updatedPluginId,
-                sourcePluginId = updatedSourcePluginId,
-            )
+            completedUpdateIds = completedUpdateIds + buildSet {
+                add(updatedPluginId.trim())
+                updatedSourcePluginId.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
             marketPlugins = com.moviepilot.rustbridge.PluginUpdateReconciler.markPluginUpdated(
                 items = marketPlugins,
                 pluginId = updatedPluginId,
                 sourcePluginId = updatedSourcePluginId,
             )
-            repository.cachedInstalledPlugins = installedPlugins
-            repository.cachedMarketPlugins = marketPlugins
         }
-        val previousInstalled = installedPlugins
-        val fallbackMarket = marketPlugins
-        val (loadedInstalled, loadedMarket) = coroutineScope {
-            val instDef = async { repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) }
-            val mktDef = async { repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh) }
-            instDef.await() to mktDef.await()
-        }
-        if (loadedMarket != null) {
-            marketPlugins = loadedMarket
-            hasMarketSnapshot = true
-        }
-        val nextInstalledBase = loadedInstalled ?: previousInstalled
-        installedPlugins = mergeMarketUpdates(
-            installed = nextInstalledBase,
-            freshMarket = loadedMarket,
-            fallbackMarket = fallbackMarket,
-            previousInstalled = previousInstalled,
-            completedUpdateIds = completedIds,
-        )
-        repository.cachedInstalledPlugins = installedPlugins
-        isLoadingInstalled = false
-        isLoadingMarket = false
-        isRefreshing = false
+        readLists(installed = true, market = true, forceRefresh = forceRefresh)
     }
 
-    LaunchedEffect(Unit) {
-        if (initialInstalledCache == null || initialMarketCache == null) {
-            reloadBoth(forceRefresh = false)
-        } else {
-            installedPlugins = mergeMarketUpdates(
-                installed = initialInstalledCache,
-                freshMarket = initialMarketCache.takeIf { it.isNotEmpty() },
-            )
+    LaunchedEffect(repository, pluginSession, installedListSync?.revision ?: 0L) {
+        val currentSession = pluginSession ?: return@LaunchedEffect
+        val sync = repository.pluginInstalledListSync.value?.takeIf { it.session == currentSession }
+        if (!startedInitialRead || sync?.isPending == true) {
+            startedInitialRead = true
+            val needsInstalled = initialInstalledCache == null || sync?.isPending == true
+            val needsMarket = !hasMarketSnapshot
+            if (needsInstalled || needsMarket) {
+                readLists(installed = needsInstalled, market = needsMarket, forceRefresh = sync?.isPending == true)
+            }
         }
     }
 
