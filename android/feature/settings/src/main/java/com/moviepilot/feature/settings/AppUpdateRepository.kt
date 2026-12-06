@@ -45,6 +45,11 @@ class AppUpdateRepository(context: Context) {
         get() = preferences.getString(KEY_UPDATE_PROXY_URL, "").orEmpty()
         set(value) { preferences.edit().putString(KEY_UPDATE_PROXY_URL, normalizeProxyUrl(value)).apply() }
 
+    /** 宿主启动时回收进程中断遗留的过期安装包；在途下载和安装器仍持有的文件不受影响。 */
+    suspend fun pruneAbandonedApks() = withContext(Dispatchers.IO) {
+        AppUpdateApkCache.prune(File(appContext.cacheDir, "app_updates"))
+    }
+
     /** 判断当前应用是否获准启动 Android 系统 APK 安装确认页。 */
     fun canRequestPackageInstalls(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()
@@ -68,6 +73,7 @@ class AppUpdateRepository(context: Context) {
         }
     }
 
+    /** 在同一限流互斥区内查询官方元数据，并使用调用入口的代理快照。 */
     private suspend fun fetchLatestRelease(proxySnapshot: String): AppReleaseInfo {
         val json = releaseRequestMutex.withLock {
             rateLimit.requireAllowed()
@@ -106,10 +112,12 @@ class AppUpdateRepository(context: Context) {
         )
     }
 
-    /** 下载并完成四阶段校验后交接系统安装器；取消或任一失败均清理独占缓存 APK。 */
+    /** 完成下载和校验后由前台宿主启动安装器；宿主须通过结果回调释放交接的缓存文件。 */
+    @Suppress("DEPRECATION")
     suspend fun downloadAndInstall(
         release: AppReleaseInfo,
         currentVersion: String,
+        launchInstaller: suspend (Intent, File) -> Unit,
         onProgress: (AppUpdateProgress) -> Unit = {},
         beforeInstall: suspend () -> Unit = {},
     ) {
@@ -144,13 +152,15 @@ class AppUpdateRepository(context: Context) {
                                     "${appContext.packageName}.fileprovider",
                                     apkFile,
                                 )
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                // 显式请求安装结果；不使用 NEW_TASK，以免系统提前返回取消而仍在读取 APK。
+                                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                                     setDataAndType(apkUri, APK_MIME_TYPE)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
                                 }
-                                // 必须紧邻 startActivity 再次检查，防止取消后排队的主线程回调启动安装器。
+                                // 必须紧邻安装交接再次检查，防止取消后排队的主线程回调启动安装器。
                                 currentCoroutineContext().ensureActive()
-                                appContext.startActivity(intent)
+                                launchInstaller(intent, apkFile)
                             }
                         }
                     }
@@ -159,6 +169,7 @@ class AppUpdateRepository(context: Context) {
         }
     }
 
+    /** 对 APK 包名、发布版本和当前安装签名逐项校验，阻塞平台调用前后检查取消。 */
     private suspend fun verifyPackage(apkFile: File, version: String) {
         // PackageManager 解析和 Binder 调用无法保证平台即时中断；前后均检查取消，
         // 即便底层晚返回也绝不会继续安装，随后 finally 删除该次独占 APK。
@@ -229,6 +240,7 @@ class AppUpdateRepository(context: Context) {
 
         private val SHA256_LINE = Regex("^([a-fA-F0-9]{64})\\s+(.+)$")
 
+        /** 仅解析稳定版数字版本，拒绝预发布、异常段数和数值溢出。 */
         private fun parseVersion(value: String): List<Long>? {
             val normalized = value.trim().removePrefix("v")
             if (!normalized.matches(Regex("\\d+(?:\\.\\d+){1,3}"))) return null
@@ -238,13 +250,16 @@ class AppUpdateRepository(context: Context) {
         /** 校验并规范化更新专用代理，空字符串表示系统默认；错误信息不包含原始输入。 */
         fun normalizeProxyUrl(raw: String): String = AppUpdateProxy.normalize(raw)
 
+        /** 保留官方 GitHub HTTPS 源地址，禁止把镜像或未校验重定向持久化。 */
         private fun requireGithubUrl(raw: String): String = AppUpdateUrls.source(raw).toString()
 
+        /** 对签名证书等内存字节计算固定长度 SHA256 摘要。 */
         private fun sha256(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
 
+        /** 分块计算安装包摘要，避免大文件占用内存并及时响应取消。 */
         private suspend fun sha256(file: File): String {
             val context = currentCoroutineContext()
             return runInterruptible(Dispatchers.IO) {

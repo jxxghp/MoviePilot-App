@@ -30,9 +30,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -49,44 +52,125 @@ internal data class AppUpdateDialogState(
     val error: String? = null,
 )
 
+/** 仅绑定当前组合中的安装器；下载闭包不捕获可能因旋转而销毁的 Activity。 */
+private data class AppUpdateHostState(
+    val resumed: Boolean = false,
+    val installerOwner: Any? = null,
+    val launchInstaller: ((Intent) -> Unit)? = null,
+)
+
 /** 仅由显式点击开始下载；取消完成前保持互斥，避免旧下载在重试后迟到拉起安装器。 */
 internal class AppUpdateDialogViewModel : ViewModel() {
     private val mutableState = MutableStateFlow(AppUpdateDialogState())
     val state = mutableState.asStateFlow()
     private var download: Job? = null
-    private val foregroundReady = MutableStateFlow(false)
+    private var installerApk: File? = null
+    private val host = MutableStateFlow(AppUpdateHostState())
 
-    fun setHostResumed(resumed: Boolean) { foregroundReady.value = resumed }
+    /** 同步真实 Activity 生命周期，后台完成校验时先等待宿主恢复。 */
+    fun setHostResumed(resumed: Boolean) { host.update { it.copy(resumed = resumed) } }
 
-    internal suspend fun awaitForeground() { foregroundReady.first { it } }
+    /** 仅在前台恢复后开始安装交接准备。 */
+    internal suspend fun awaitForeground() { host.first { it.resumed } }
 
+    /** 当前组合注册结果启动器，旋转后的新窗口可以替换旧窗口的回调。 */
+    internal fun bindInstallerHost(owner: Any, launch: (Intent) -> Unit) {
+        host.update { it.copy(installerOwner = owner, launchInstaller = launch) }
+    }
+
+    /** 旧窗口的迟到销毁不能解绑新窗口，且不长期持有已销毁 Activity 的启动器。 */
+    internal fun unbindInstallerHost(owner: Any) {
+        host.update {
+            if (it.installerOwner === owner) it.copy(installerOwner = null, launchInstaller = null) else it
+        }
+    }
+
+    /** 等待前台且已绑定的当前启动器；恢复后重新读取，排除等待期间失效的窗口。 */
+    internal suspend fun awaitInstallerLauncher(): (Intent) -> Unit {
+        while (true) {
+            host.first { it.resumed && it.launchInstaller != null }
+            val current = host.value
+            val launcher = current.launchInstaller
+            if (current.resumed && launcher != null) return launcher
+        }
+    }
+
+    /** 切换窗口时初始化状态，同一个窗口重组或旋转不会重置下载与授权票据。 */
     fun show(id: Long) {
         if (mutableState.value.visibleId != id && !mutableState.value.busy) {
             mutableState.value = AppUpdateDialogState(visibleId = id)
         }
     }
 
+    /** 将授权结果绑定到发起请求的窗口，避免回调误操作后来的更新。 */
     fun awaitPermission(id: Long) {
         mutableState.update { it.copy(permissionId = id, error = null) }
     }
 
+    /** 一次性消费安装来源授权票据。 */
     fun consumePermission(): Long? {
         val id = mutableState.value.permissionId
         mutableState.update { it.copy(permissionId = null) }
         return id
     }
 
+    /** 展示安全错误文案并解除等待授权状态。 */
     fun error(message: String) {
         mutableState.update { it.copy(error = message, permissionId = null) }
     }
 
-    fun start(repository: AppUpdateRepository, prompt: AppUpdatePrompt, currentVersion: String) {
+    /** 由可接收结果的前台 Activity 启动安装器，缓存所有权保留到系统界面返回。 */
+    fun start(
+        repository: AppUpdateRepository,
+        prompt: AppUpdatePrompt,
+        currentVersion: String,
+    ) {
         if (prompt.release == null) return
         start(prompt) { onProgress ->
-            repository.downloadAndInstall(prompt.release, currentVersion, onProgress, beforeInstall = { awaitForeground() })
+            repository.downloadAndInstall(
+                prompt.release,
+                currentVersion,
+                launchInstaller = { intent, apk ->
+                    val launcher = awaitInstallerLauncher()
+                    currentCoroutineContext().ensureActive()
+                    handoffInstaller(apk) { launcher(intent) }
+                },
+                onProgress = onProgress,
+                beforeInstall = { awaitForeground() },
+            )
         }
     }
 
+    /** 先登记交接文件再启动系统界面，旋转后仍由同一个 ViewModel 接收安装结果。 */
+    internal fun handoffInstaller(apk: File, launch: () -> Unit) {
+        check(installerApk == null) { "上一次安装尚未返回" }
+        AppUpdateApkCache.retainForInstaller(apk)
+        installerApk = apk
+        try {
+            launch()
+        } catch (error: Exception) {
+            installerApk = null
+            AppUpdateApkCache.release(apk)
+            throw error
+        }
+    }
+
+    /** 安装成功、失败和用户取消都代表系统界面已返回，此时可以安全删除 APK。 */
+    fun finishInstaller() {
+        val apk = installerApk ?: return
+        installerApk = null
+        AppUpdateApkCache.release(apk)
+    }
+
+    /** Activity 最终销毁时保留外部读取所需文件，交由缓存过期规则处理丢失的结果。 */
+    override fun onCleared() {
+        host.value = AppUpdateHostState()
+        installerApk?.let(AppUpdateApkCache::abandon)
+        installerApk = null
+        super.onCleared()
+    }
+
+    /** 在清理结束前保持 busy，禁止重试与旧下载交错。 */
     internal fun start(prompt: AppUpdatePrompt, operation: suspend ((AppUpdateProgress) -> Unit) -> Unit) {
         if (mutableState.value.busy || prompt.release == null || mutableState.value.visibleId != prompt.id) return
         mutableState.update { it.copy(busy = true, cancelling = false, permissionId = null, error = null, progress = null) }
@@ -116,6 +200,7 @@ internal class AppUpdateDialogViewModel : ViewModel() {
         }
     }
 
+    /** 主动取消底层操作，保持窗口直到临时文件清理完成。 */
     fun cancel() {
         if (!mutableState.value.busy) return
         mutableState.update { it.copy(cancelling = true) }
@@ -126,6 +211,7 @@ internal class AppUpdateDialogViewModel : ViewModel() {
 /** 在主 Activity 中放置一次，手动检查、前台自动检查和通知点击复用相同更新确认窗口。 */
 @Composable
 fun AppUpdateDialogHost(updateRepository: AppUpdateRepository) {
+    LaunchedEffect(updateRepository) { updateRepository.pruneAbandonedApks() }
     val prompt by AppUpdatePromptCoordinator.pending.collectAsState()
     val model: AppUpdateDialogViewModel = viewModel()
     val state by model.state.collectAsState()
@@ -134,6 +220,7 @@ fun AppUpdateDialogHost(updateRepository: AppUpdateRepository) {
     val lifecycleState by owner.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     DisposableEffect(owner, model) {
+        /** 将原生生命周期事件同步至下载任务，不依赖 Compose 重组时机。 */
         fun sync() = model.setHostResumed(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, _ -> sync() }
         owner.lifecycle.addObserver(observer)
@@ -143,6 +230,14 @@ fun AppUpdateDialogHost(updateRepository: AppUpdateRepository) {
     val currentVersion = remember(context) {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull()?.removePrefix("v").orEmpty()
+    }
+    val installerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.finishInstaller()
+    }
+    DisposableEffect(model, installerLauncher) {
+        val binding = Any()
+        model.bindInstallerHost(binding) { installerLauncher.launch(it) }
+        onDispose { model.unbindInstallerHost(binding) }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val permissionId = model.consumePermission()
@@ -207,7 +302,9 @@ fun AppUpdateDialogHost(updateRepository: AppUpdateRepository) {
             if (release != null) TextButton(
                 enabled = !state.busy && state.permissionId == null,
                 onClick = {
-                    if (updateRepository.canRequestPackageInstalls()) model.start(updateRepository, current, currentVersion)
+                    if (updateRepository.canRequestPackageInstalls()) {
+                        model.start(updateRepository, current, currentVersion)
+                    }
                     else {
                         model.awaitPermission(current.id)
                         try {
@@ -229,6 +326,7 @@ fun AppUpdateDialogHost(updateRepository: AppUpdateRepository) {
     )
 }
 
+/** 为每个更新阶段提供固定且不泄漏远端地址的状态文案。 */
 private fun AppUpdateProgress.label(): String = when (stage) {
     AppUpdateStage.CHECKSUM -> "正在获取校验清单…"
     AppUpdateStage.DOWNLOADING -> "正在下载安装包…"
@@ -236,4 +334,5 @@ private fun AppUpdateProgress.label(): String = when (stage) {
     AppUpdateStage.INSTALLER -> "安装包已校验，等待前台交接系统安装器…"
 }
 
+/** 使用一致的 MiB 单位显示下载字节数。 */
 private fun formatBytes(bytes: Long): String = String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024.0))

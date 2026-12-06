@@ -73,6 +73,7 @@ build_variant_apk() {
       :core-media:testDebugUnitTest
       :core-rust-bridge:testDebugUnitTest
       :feature:auth:testDebugUnitTest
+      :feature:settings:testDebugUnitTest
       :core-plugin-host:testDebugUnitTest
       :widget:testDebugUnitTest
     )

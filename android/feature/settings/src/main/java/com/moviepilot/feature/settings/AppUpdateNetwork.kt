@@ -50,6 +50,7 @@ internal object AppUpdateUrls {
         require(uri.rawUserInfo == null && '@' !in uri.rawAuthority.orEmpty()) { "GitHub Release 地址不能包含认证信息" }
     }
 
+    /** 统一检查协议、主机、端口和凭据信息，防止解析规范化绕过白名单。 */
     private fun trusted(raw: String, allowed: Set<String>): HttpUrl {
         requireNoCredentials(raw)
         val url = raw.toHttpUrlOrNull()
@@ -97,6 +98,7 @@ internal class AppUpdateNetwork(
         }
     }
 
+    /** 逐跳校验后执行有界 GET，绝不自动向白名单之外的主机发送请求。 */
     private suspend fun <T> transfer(rawUrl: String, rateLimit: AppUpdateRateLimit?, read: suspend (Response) -> T): T {
         var current = sourceUrl(rawUrl)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
@@ -131,6 +133,7 @@ internal class AppUpdateNetwork(
         error("GitHub Release 重定向次数超限")
     }
 
+    /** 将协程取消绑定到专用 Call，确保阻塞读取不会拖延关闭 socket。 */
     private suspend fun <T> withCall(request: Request, read: suspend (Response) -> T): T = coroutineScope {
         val call = client.newCall(request)
         // 取消监听器只执行 Call.cancel；Unconfined 使父任务取消时立即关闭 socket，
@@ -152,6 +155,7 @@ internal class AppUpdateNetwork(
         }
     }
 
+    /** 以相同字节口径实施大小限制、完整性检查和单调下载进度。 */
     private suspend fun copyBody(
         response: Response,
         output: OutputStream,
@@ -191,8 +195,11 @@ internal class AppUpdateNetwork(
         client.dispatcher.executorService.shutdown()
     }
 
+    /** 区分已验证的重定向与最终响应结果，避免读取或请求未经验证的下一跳。 */
     private sealed interface TransferResult<out T> {
+        /** 下一次请求前已经通过可信地址校验的重定向。 */
         data class Redirect(val url: HttpUrl) : TransferResult<Nothing>
+        /** 最终响应经有界读取后产生的操作结果。 */
         data class Value<T>(val value: T) : TransferResult<T>
     }
 
@@ -251,10 +258,9 @@ internal suspend fun <T> appUpdateWithinDeadline(timeoutMillis: Long, block: sus
 /** 区分可空操作结果与本次 deadline 到期。 */
 private data class AppUpdateDeadlineResult<T>(val value: T)
 
-/** 独占随机 APK 文件；取消、校验或安装交接任一失败均删除，只有成功交接才保留供系统读取。 */
+/** 独占随机 APK；交接前失败立即删除，交接后由安装器结果或过期回收释放。 */
 internal suspend fun <T> withAppUpdateTemporaryApk(directory: File, block: suspend (File) -> T): T {
-    check(directory.isDirectory || directory.mkdirs()) { "无法创建更新缓存目录" }
-    val file = File.createTempFile("MoviePilot-update-", ".apk", directory)
+    val file = AppUpdateApkCache.create(directory)
     var handedOff = false
     try {
         val result = block(file)
@@ -262,6 +268,6 @@ internal suspend fun <T> withAppUpdateTemporaryApk(directory: File, block: suspe
         handedOff = true
         return result
     } finally {
-        if (!handedOff) file.delete()
+        if (!handedOff) AppUpdateApkCache.releaseDownload(file)
     }
 }

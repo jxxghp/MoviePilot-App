@@ -58,7 +58,6 @@ fun AppUpdateSettingsPanel(
     var proxyDraft by remember { mutableStateOf("") }
     var proxySaved by remember(updateRepository) { mutableStateOf(updateRepository.updateProxyUrl) }
     var proxyError by remember { mutableStateOf<String?>(null) }
-    var checkMessage by remember { mutableStateOf<String?>(null) }
     var notificationsAllowed by remember { mutableStateOf(AndroidAppUpdateNotifications.canPost(context)) }
     val currentVersion = remember(context) {
         runCatching {
@@ -72,6 +71,7 @@ fun AppUpdateSettingsPanel(
         // 前台弹窗不依赖通知权限；拒绝通知仅影响后台提醒。
     }
 
+    /** 手动检查的所有结果交给全局队列，避免与自动检查或通知点击结果叠窗。 */
     suspend fun checkForUpdates(showUpToDate: Boolean) {
         if (isChecking) return
         isChecking = true
@@ -80,12 +80,12 @@ fun AppUpdateSettingsPanel(
             if (AppUpdateRepository.isNewerVersion(release.version, currentVersion)) {
                 AppUpdatePromptCoordinator.requestManual(release)
             } else if (showUpToDate) {
-                checkMessage = "当前已是最新版本（v$currentVersion）"
+                AppUpdatePromptCoordinator.reportMessage("当前已是最新版本（v$currentVersion）")
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (showUpToDate) checkMessage = "检查更新失败，请检查更新代理或网络后重试"
+            if (showUpToDate) AppUpdatePromptCoordinator.reportMessage("检查更新失败，请检查更新代理或网络后重试")
         } finally {
             isChecking = false
         }
@@ -208,19 +208,12 @@ fun AppUpdateSettingsPanel(
             dismissButton = { TextButton(onClick = { showProxyDialog = false }) { Text("取消") } },
         )
     }
-    checkMessage?.let { message ->
-        AlertDialog(
-            onDismissRequest = { checkMessage = null },
-            title = { Text("检查更新") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { checkMessage = null }) { Text("知道了") } },
-        )
-    }
 }
 
 
 /** 检查 Android 状态栏通知权限和应用级通知开关。 */
 private object AndroidAppUpdateNotifications {
+    /** 同时检查运行时通知授权与系统的应用通知开关。 */
     fun canPost(context: android.content.Context): Boolean =
         (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             androidx.core.content.ContextCompat.checkSelfPermission(
