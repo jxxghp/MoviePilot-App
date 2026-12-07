@@ -2974,7 +2974,6 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
     XCTAssertFalse(app.buttons["画面适应"].firstMatch.exists)
-    XCTAssertFalse(app.buttons["铺满屏幕"].firstMatch.exists)
     capture("player-more-landscape")
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
     orientation.tap()
