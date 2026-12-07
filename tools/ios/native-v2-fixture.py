@@ -276,7 +276,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
-                    "agent-disabled", "agent-entry-hidden", "resource-search-disabled",
+                    "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -857,6 +857,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                 value = []
         elif endpoint == "api/v1/media/source":
             value = [{"name": "TMDB", "media_source": "themoviedb", "media_types": ["电影", "电视剧"]}]
+            if mode == "music-ready":
+                value.append({"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]})
         elif endpoint == "api/v1/media/category":
             value = {"电影": ["动画电影", "外语电影"], "电视剧": ["国产剧", "欧美剧", "日韩动漫"]}
         elif re.fullmatch(r"api/v1/media/groups/[A-Za-z0-9_-]+", endpoint):
@@ -1630,6 +1632,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
                         "AI_AGENT_PET": "",
                         "APP_RESOURCE_SEARCH_ENABLE": mode != "resource-search-disabled",
+                        **({"MUSIC_ENABLE": False} if mode == "music-disabled" else {}),
                     },
                 },
             )

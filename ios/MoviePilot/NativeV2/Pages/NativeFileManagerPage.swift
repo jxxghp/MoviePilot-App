@@ -1824,6 +1824,7 @@ private struct NativeFileBatchRenameSheet: View {
 /// 支持从文件管理（`fileItem`）或整理历史（`historyLogID`）拉起，自动匹配目标目录、检测历史记录、预览结果与提交整理。
 @MainActor
 struct NativeManualTransferSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 继承目录配置、强制开启与强制关闭的三态选项。
   private enum TriStateChoice: String, CaseIterable, Identifiable {
     case auto = "跟随目录设置"
@@ -2060,7 +2061,11 @@ struct NativeManualTransferSheet: View {
           .tint(.primary)
         }
       }
-      .task { await bootstrap() }
+      .task {
+        await bootstrap()
+        reconcileMusicPolicy()
+      }
+      .onChange(of: policyStore.isMusicEnabled) { _ in reconcileMusicPolicy() }
       .onChange(of: targetStorage) { _ in
         if !availableTransferTypes.contains(where: { $0.value == transferType }) {
           transferType = ""
@@ -2351,7 +2356,8 @@ struct NativeManualTransferSheet: View {
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
           Menu {
-            ForEach(mediaTypes, id: \.value) { option in
+            ForEach(mediaTypes.filter { policyStore.policy.allowsMediaType($0.value) }, id: \.value)
+            { option in
               Button {
                 mediaType = option.value
               } label: {
@@ -2373,7 +2379,9 @@ struct NativeManualTransferSheet: View {
           CinematicFormDivider()
 
           Menu {
-            ForEach(mediaSources, id: \.value) { option in
+            ForEach(
+              mediaSources.filter { policyStore.policy.allowsMediaSource($0.value) }, id: \.value
+            ) { option in
               Button {
                 mediaSource = option.value
               } label: {
@@ -2469,7 +2477,7 @@ struct NativeManualTransferSheet: View {
             compactField(title: "集数偏移", placeholder: "如 EP+12", text: $episodeOffset)
           }
 
-          if mediaType == "音乐" {
+          if policyStore.isMusicEnabled && mediaType == "音乐" {
             CinematicFormDivider()
             Menu {
               Button {
@@ -2720,7 +2728,9 @@ struct NativeManualTransferSheet: View {
   /// 按解析后的实例过滤目录，同路径的兄弟账号不会参与选择。
   private var filteredLibraryDirectories: [NativeTransferDirectoryOption] {
     libraryDirectories.filter { dir in
-      guard !dir.libraryPath.isEmpty else { return false }
+      guard !dir.libraryPath.isEmpty, policyStore.policy.allowsMediaType(dir.mediaType) else {
+        return false
+      }
       return dir.libraryStorage.isEmpty
         || NativeStorageOption.resolve(dir.libraryStorage, in: storages) == targetStorage
     }
@@ -2917,6 +2927,19 @@ struct NativeManualTransferSheet: View {
     }
   }
 
+  /// 撤销关闭前选中的音乐身份，后续自动识别由后端按当前策略处理。
+  private func reconcileMusicPolicy() {
+    guard
+      !policyStore.policy.allowsMediaType(mediaType)
+        || !policyStore.policy.allowsMediaSource(mediaSource)
+    else { return }
+    mediaType = ""
+    mediaSource = ""
+    mediaID = ""
+    selectedMediaTitle = nil
+    showingMediaPicker = false
+  }
+
   /// 所有请求均使用本弹窗固定的实例身份，不改写历史或调用方文件项。
   private func buildRequestPayload(preview: Bool, onlyForMatch: Bool = false)
     -> NativeManualTransferPayload
@@ -2945,11 +2968,16 @@ struct NativeManualTransferSheet: View {
       logid: historyLogID,
       targetStorage: targetStorage.isEmpty ? nil : targetStorage,
       targetPath: onlyForMatch || trimmedTargetPath.isEmpty ? nil : trimmedTargetPath,
-      mediaSource: mediaSource.isEmpty ? nil : mediaSource,
-      mediaID: trimmedMediaID.isEmpty ? nil : trimmedMediaID,
-      musicType: (mediaType == "音乐" && !musicType.isEmpty) ? musicType : nil,
-      musicTrackMatch: (mediaType == "音乐" && musicType == "album") ? musicTrackMatch : "strict",
-      typeName: mediaType.isEmpty ? nil : mediaType,
+      mediaSource: mediaSource.isEmpty || !policyStore.policy.allowsMediaSource(mediaSource)
+        ? nil : mediaSource,
+      mediaID: trimmedMediaID.isEmpty || !policyStore.policy.allowsMediaType(mediaType)
+        || !policyStore.policy.allowsMediaSource(mediaSource) ? nil : trimmedMediaID,
+      musicType: (policyStore.isMusicEnabled && mediaType == "音乐" && !musicType.isEmpty)
+        ? musicType : nil,
+      musicTrackMatch: (policyStore.isMusicEnabled && mediaType == "音乐" && musicType == "album")
+        ? musicTrackMatch : "strict",
+      typeName: mediaType.isEmpty || !policyStore.policy.allowsMediaType(mediaType)
+        ? nil : mediaType,
       season: parsedSeason,
       transferType: !transferType.isEmpty
         && availableTransferTypes.contains(where: { $0.value == transferType })
@@ -3048,6 +3076,7 @@ struct NativeManualTransferSheet: View {
 /// 手动整理内的媒体快速搜索选择器（`GET /api/v1/media/search`）。
 @MainActor
 private struct NativeManualTransferMediaPickerSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   struct PickedMedia {
     let source: String
     let mediaID: String
@@ -3135,7 +3164,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
 
           Picker("范围", selection: $searchScope) {
             Text("影视").tag("media")
-            Text("音乐").tag("music")
+            if policyStore.isMusicEnabled { Text("音乐").tag("music") }
           }
           .pickerStyle(.segmented)
           .padding(.horizontal, CinematicStyle.margin)
@@ -3261,6 +3290,12 @@ private struct NativeManualTransferMediaPickerSheet: View {
           }
         }
       }
+      .onChange(of: policyStore.isMusicEnabled) { enabled in
+        if !enabled {
+          searchScope = "media"
+          results = []
+        }
+      }
       .alert("直接输入媒体 ID", isPresented: $showsDirectIDAlert) {
         TextField("TMDB / 豆瓣 / Bangumi / MusicBrainz ID", text: $directIDInput)
           .textInputAutocapitalization(.never)
@@ -3283,7 +3318,10 @@ private struct NativeManualTransferMediaPickerSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 按实时音乐策略搜索，关闭前发起的音乐回执不能重新写回。
   private func runSearch() async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled || searchScope != "music" else { return }
     let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     isSearching = true
@@ -3300,7 +3338,10 @@ private struct NativeManualTransferMediaPickerSheet: View {
         ],
         timeout: 25)
       let loaded = try await session.request(endpoint, as: [NativeManualMediaCandidate].self).value
-      results = loaded.filter { !$0.resolvedMediaID.isEmpty }
+      results = loaded.filter {
+        !$0.resolvedMediaID.isEmpty && policyStore.policy.allowsMediaType($0.type)
+          && policyStore.policy.allowsMediaSource($0.resolvedSource)
+      }
       if results.isEmpty {
         errorMessage = "未找到匹配的媒体结果，请简化关键词重试。"
       }

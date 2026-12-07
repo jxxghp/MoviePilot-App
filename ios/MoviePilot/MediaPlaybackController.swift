@@ -1573,6 +1573,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       self?.showError(L10n.text("暂时无法开启画中画，请等待视频开始播放后重试。"))
     })
 
+  /// 供全局音乐策略关闭时识别并停止服务绑定的音频播放器。
+  var isMusicPlayback: Bool { isAudioPlayback }
+
   /// 清单显式声明音频时展示音乐播放器；兼容旧服务响应仍按视频处理。
   private var isAudioPlayback: Bool { manifest.mediaType == "audio" }
 

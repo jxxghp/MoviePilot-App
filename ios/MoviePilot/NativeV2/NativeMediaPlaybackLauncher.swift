@@ -239,6 +239,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0
   ) async -> String? {
+    let policy = await NativeGlobalUserPolicyStore.shared(for: session).ensureLoaded()
+    guard policy.isMusicEnabled else { return "当前服务器已关闭音乐功能。" }
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
@@ -338,6 +340,19 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       minimizedPlayer = nil
       miniMusicState = nil
       dismissController(mini, animated: animated)
+    }
+  }
+
+  /// 音乐关闭后结束服务会话绑定的音频，独立文件和影视播放器继续运行。
+  func dismissSessionBoundMusic() {
+    if let player = activePlayer, player.isSessionBound && player.isMusicPlayback {
+      activePlayer = nil
+      dismissController(player, animated: false)
+    }
+    if let mini = minimizedPlayer, mini.isSessionBound {
+      minimizedPlayer = nil
+      miniMusicState = nil
+      dismissController(mini, animated: false)
     }
   }
 

@@ -143,6 +143,7 @@ function recognizeMediaTypeLabel(raw: string): string {
  */
 @Component
 export struct HarmonyLibraryPage {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -355,6 +356,18 @@ export struct HarmonyLibraryPage {
       if (!this.pageActive || generation !== this.loadGeneration) { return; }
       this.playingStoragePath = '';
       this.notice = '启动存储媒体播放失败';
+    }
+  }
+
+  /** 关闭音乐后清除整理弹层中的音乐身份与在途搜索。 */
+  private onMusicPolicyChanged(): void {
+    if (!MoviePilotRepository.allowsMediaType(this.mtMediaType) || !MoviePilotRepository.allowsMediaSource(this.mtMediaSource)) {
+      this.mtMediaType = '';
+      this.mtMediaSource = '';
+      this.mtMediaId = '';
+      this.mtSelectedMediaTitle = '';
+      this.mtSearchResults = [];
+      this.transferGeneration += 1;
     }
   }
 
@@ -1568,11 +1581,12 @@ export struct HarmonyLibraryPage {
     if (this.mtLogId !== null) { map['logid'] = this.mtLogId; }
     if (this.mtTargetStorage.length > 0) { map['target_storage'] = this.mtTargetStorage; }
     if (!onlyMatch && this.mtTargetPath.trim().length > 0) { map['target_path'] = this.mtTargetPath.trim(); }
-    if (this.mtMediaSource.length > 0) { map['media_source'] = this.mtMediaSource; }
-    if (this.mtMediaId.trim().length > 0) { map['media_id'] = this.mtMediaId.trim(); }
-    if (this.mtMediaType.length > 0) { map['type_name'] = this.mtMediaType; }
-    if (this.mtMediaType === '音乐' && this.mtMusicType.length > 0) { map['music_type'] = this.mtMusicType; }
-    if (this.mtMediaType === '音乐' && this.mtMusicType === 'album') { map['music_track_match'] = this.mtMusicMatch; }
+    const identityAllowed = MoviePilotRepository.allowsMediaType(this.mtMediaType) && MoviePilotRepository.allowsMediaSource(this.mtMediaSource);
+    if (identityAllowed && this.mtMediaSource.length > 0) { map['media_source'] = this.mtMediaSource; }
+    if (identityAllowed && this.mtMediaId.trim().length > 0) { map['media_id'] = this.mtMediaId.trim(); }
+    if (identityAllowed && this.mtMediaType.length > 0) { map['type_name'] = this.mtMediaType; }
+    if (this.musicEnabled && this.mtMediaType === '音乐' && this.mtMusicType.length > 0) { map['music_type'] = this.mtMusicType; }
+    if (this.musicEnabled && this.mtMediaType === '音乐' && this.mtMusicType === 'album') { map['music_track_match'] = this.mtMusicMatch; }
     const sn = Number(this.mtSeason);
     if (this.mtSeason.trim().length > 0 && Number.isFinite(sn)) { map['season'] = Math.round(sn); }
     if (this.mtTransferType.length > 0 && (['link', 'softlink', 'reflink'].indexOf(this.mtTransferType) < 0
@@ -1962,7 +1976,7 @@ export struct HarmonyLibraryPage {
           // 3. 媒体识别与数据源品牌图标
           Text('媒体识别').fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-            ForEach(MEDIA_TYPES, (m: string[]) => {
+            ForEach(MEDIA_TYPES.filter((item: string[]) => this.musicEnabled || MoviePilotRepository.allowsMediaType(item[0])), (m: string[]) => {
               NativeAdaptivePill({
                 title: m[1],
                 selected: this.mtMediaType === m[0],
@@ -1972,7 +1986,7 @@ export struct HarmonyLibraryPage {
           }.width('100%')
 
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-            ForEach(MEDIA_SOURCES, (s: string[]) => {
+            ForEach(MEDIA_SOURCES.filter((item: string[]) => this.musicEnabled || MoviePilotRepository.allowsMediaSource(item[0])), (s: string[]) => {
               if (s[0].length === 0) {
                 NativeAdaptivePill({
                   title: s[1],
@@ -2116,7 +2130,7 @@ export struct HarmonyLibraryPage {
                 }.width('100%')
               }
             }
-          } else if (this.mtMediaType === '音乐') {
+          } else if (this.musicEnabled && this.mtMediaType === '音乐') {
             CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
               Column({ space: 8 }) {
                 Text('音乐整理参数').fontSize(13).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')

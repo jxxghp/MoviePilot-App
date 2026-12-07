@@ -1655,8 +1655,18 @@ function boolVal(obj: Record<string, Object> | null, key: string, fallback: bool
 
 /** 解析后端 `APP_RESOURCE_SEARCH_ENABLE` 全局开关；缺省、空值或旧后端默认返回 `true`，仅显式禁用值返回 `false`。 */
 export function parseResourceSearchEnable(root: Record<string, Object> | null): boolean {
+  return parseDefaultEnabledFeature(root, 'APP_RESOURCE_SEARCH_ENABLE');
+}
+
+/** 解析默认开启的音乐策略，旧后端不提供字段时保留原有行为。 */
+export function parseMusicEnable(root: Record<string, Object> | null): boolean {
+  return parseDefaultEnabledFeature(root, 'MUSIC_ENABLE');
+}
+
+/** 解析显式关闭值，避免缺失或无效配置误关业务。 */
+function parseDefaultEnabledFeature(root: Record<string, Object> | null, key: string): boolean {
   if (!root) { return true; }
-  const v = root['APP_RESOURCE_SEARCH_ENABLE'];
+  const v = root[key];
   if (v === null || v === undefined) { return true; }
   if (typeof v === 'boolean') { return v; }
   if (typeof v === 'number') { return v !== 0; }
@@ -1733,6 +1743,8 @@ export function formatSpeed(bytesPerSec: number): string {
 export class MoviePilotRepository {
   /** AppStorage 键：后端全局资源搜索开关（默认 `true`，兼容未下发该字段的旧后端）。 */
   static readonly KEY_APP_RESOURCE_SEARCH_ENABLE: string = 'mp_app_resource_search_enable';
+  /** 当前实例音乐策略的响应式存储键，默认开启。 */
+  static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
   private storagePlaybackSequence: number = 0;
   readonly transport: NativeRcpTransport = new NativeRcpTransport();
@@ -1785,6 +1797,16 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 更新实例音乐策略，兼容无 ArkUI 的测试环境。 */
+  private static setMusicEnabled(enabled: boolean): void {
+    try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_MUSIC_ENABLE, enabled); } catch { }
+  }
+
+  /** 读取当前实例音乐开关，缺省为开启。 */
+  static isMusicEnabled(): boolean {
+    try { return AppStorage.get<boolean>(MoviePilotRepository.KEY_MUSIC_ENABLE) !== false; } catch { return true; }
+  }
+
   /** 读取当前生效的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认 `true`）。 */
   static isResourceSearchEnabled(): boolean {
     try {
@@ -1795,6 +1817,41 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 音乐关闭时排除音频与音乐分类，影视及自动类型继续沿用原流程。 */
+  static allowsMediaType(type: string): boolean {
+    return MoviePilotRepository.isMusicEnabled() || !['音乐', '音频', 'music', 'audio', 'musicalbum'].includes(type.trim().toLowerCase());
+  }
+
+  /** 纯音乐来源受开关约束，豆瓣等影视混合来源保留。 */
+  static allowsMediaSource(source: string): boolean {
+    return MoviePilotRepository.isMusicEnabled() || !['musicbrainz', 'theaudiodb', 'doubanmusic', 'douban_music', 'listenbrainz'].includes(source.trim().toLowerCase());
+  }
+
+  /** 使用原始目录媒体类型筛选，隐藏目录的持久配置不变。 */
+  static allowsDirectory(directory: MpDirectoryConfig): boolean {
+    const raw = parseJsonSafe(directory.rawJson) as Record<string, Object> | null;
+    return MoviePilotRepository.allowsMediaType(raw ? strVal(raw, 'media_type') : '');
+  }
+
+  /** 宿主音乐接口统一门禁，覆盖保留弹层与关闭前已排队的操作。 */
+  private musicRequestDisabled(segments: string[], query: Record<string, string> = {}): boolean {
+    if (MoviePilotRepository.isMusicEnabled()) { return false; }
+    if (segments[0] === 'music' || (segments[0] === 'mediaserver' && segments[1] === 'stream-info' && segments[2] === 'music')) { return true; }
+    if (['discover', 'recommend'].includes(segments[0]) && (segments[1] ?? '').startsWith('music_')) { return true; }
+    return ['type', 'mtype', 'type_name', 'media_type', 'item_type'].some((key: string) => !MoviePilotRepository.allowsMediaType(query[key] ?? '')) ||
+      !MoviePilotRepository.allowsMediaSource(query['media_source'] ?? '');
+  }
+
+  /** 仅校验业务 JSON 的媒体身份，系统配置中的音乐偏好仍可原样保存。 */
+  private musicPayloadDisabled(segments: string[], payload: string): boolean {
+    if (MoviePilotRepository.isMusicEnabled() || !['media', 'subscribe', 'transfer'].includes(segments[0] ?? '')) { return false; }
+    const parsed = parseJsonSafe(payload) as Record<string, Object> | null;
+    if (!parsed) { return false; }
+    return ['type', 'mtype', 'type_name', 'media_type'].some((key: string) => !MoviePilotRepository.allowsMediaType(strVal(parsed, key))) ||
+      !MoviePilotRepository.allowsMediaSource(strVal(parsed, 'media_source'));
+  }
+
+  /** 返回会话仓库并初始化默认开启的实例功能策略。 */
   static shared(): MoviePilotRepository {
     if (!MoviePilotRepository.instance) {
       const repo = new MoviePilotRepository();
@@ -1802,6 +1859,9 @@ export class MoviePilotRepository {
         return CloudflareAccessOAuthManager.shared().getAccessTokenForUrl(requestUrl);
       };
       try {
+        if (AppStorage.get<boolean>(MoviePilotRepository.KEY_MUSIC_ENABLE) === undefined) {
+          MoviePilotRepository.setMusicEnabled(true);
+        }
         if (AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) === undefined) {
           AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
         }
@@ -1953,6 +2013,7 @@ export class MoviePilotRepository {
     if (originChanged) {
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setMusicEnabled(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
     this.token = token;
@@ -1974,6 +2035,7 @@ export class MoviePilotRepository {
     if (originChanged) {
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setMusicEnabled(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
   }
@@ -2003,6 +2065,7 @@ export class MoviePilotRepository {
     this.imageContextInflight = null;
     this.transport.clearCookies();
     MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+    MoviePilotRepository.setMusicEnabled(true);
   }
 
   private normalizeExternalImageUrl(rawUrl: string): string {
@@ -2180,6 +2243,7 @@ export class MoviePilotRepository {
     trailingSlash: boolean = false,
     extraHeaders?: Record<string, string>
   ): Promise<NativeHttpResponse> {
+    if (this.musicRequestDisabled(segments, query)) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const url = this.buildEndpointUrlSafe(segments, query, trailingSlash);
     return this.transport.execute(url, 'GET', this.token, '', 'application/json', extraHeaders);
   }
@@ -2191,6 +2255,11 @@ export class MoviePilotRepository {
     trailingSlash: boolean = false,
     extraHeaders?: Record<string, string>
   ): Promise<NativeHttpResponse> {
+    if (this.musicRequestDisabled(segments) || queryPairs.some((pair: string[]) => {
+      const query: Record<string, string> = {};
+      if (pair.length >= 2) { query[pair[0]] = pair[1]; }
+      return this.musicRequestDisabled(segments, query);
+    })) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const cleanBase = RustCoreBridge.normalizeServerAddress(this.baseUrl);
     const encodedPath = segments.map((s: string) => encodeURIComponent(s)).join('/');
     let url = `${cleanBase}/api/v1/${encodedPath}${trailingSlash ? '/' : ''}`;
@@ -2209,23 +2278,28 @@ export class MoviePilotRepository {
     return this.transport.execute(url, 'GET', this.token, '', 'application/json', extraHeaders);
   }
 
+  /** 执行业务 JSON 请求前复核当前音乐策略。 */
   async postJson(
     segments: string[],
     payload: string,
     trailingSlash: boolean = false,
     extraHeaders?: Record<string, string>
   ): Promise<NativeHttpResponse> {
+    if (this.musicRequestDisabled(segments) || this.musicPayloadDisabled(segments, payload)) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const url = this.buildEndpointUrlSafe(segments, {}, trailingSlash);
     return this.transport.execute(url, 'POST', this.token, payload, 'application/json', extraHeaders);
   }
 
   /** 将查询参数与 JSON 请求体分别编码，保留存储操作的原始文件定位信息。 */
   async postJsonQuery(segments: string[], query: Record<string, string>, payload: string, trailingSlash: boolean = false): Promise<NativeHttpResponse> {
+    if (this.musicRequestDisabled(segments, query) || this.musicPayloadDisabled(segments, payload)) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const url = this.buildEndpointUrlSafe(segments, query, trailingSlash);
     return this.transport.execute(url, 'POST', this.token, payload, 'application/json');
   }
 
+  /** 更新业务前复核策略；隐藏音乐配置仍可随系统配置原样保存。 */
   async putJson(segments: string[], payload: string, trailingSlash: boolean = false): Promise<NativeHttpResponse> {
+    if (this.musicRequestDisabled(segments) || this.musicPayloadDisabled(segments, payload)) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const url = this.buildEndpointUrlSafe(segments, {}, trailingSlash);
     return this.transport.execute(url, 'PUT', this.token, payload, 'application/json');
   }
@@ -8663,7 +8737,7 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 读取后端全局用户设置中的 Agent 与 App 资源搜索策略，并同步到 `AppStorage`。 */
+  /** 读取智能助手、资源搜索和音乐策略，仅向仍活跃的原会话同步状态。 */
   async fetchGlobalAgentPolicy(): Promise<MpAgentGlobalPolicy | null> {
     const requestGeneration = this.nativePasskeySessionGeneration;
     const requestOrigin = this.baseUrl;
@@ -8682,10 +8756,12 @@ export class MoviePilotRepository {
     const root = unwrapObject(parseJsonSafe(resp.body));
     if (!root) {
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setMusicEnabled(true);
       return { enabled: false, hideEntry: false, defaultPetId: '', resourceSearchEnable: true };
     }
     const resourceSearchEnable = parseResourceSearchEnable(root);
     MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
+    MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
     return {
       enabled: boolVal(root, 'AI_AGENT_ENABLE', false),
       hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),

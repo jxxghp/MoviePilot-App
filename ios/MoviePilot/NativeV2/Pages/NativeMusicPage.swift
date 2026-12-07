@@ -7,6 +7,7 @@ import SwiftUI
 /// 原生音乐探索页：支持热门专辑、近期新发、豆瓣音乐与本周榜单多来源浏览，直达专辑曲目与艺术家详情。
 @MainActor
 struct NativeMusicPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 音乐探索分区来源。
   enum Feed: String, CaseIterable, Identifiable {
     case douban = "豆瓣音乐"
@@ -52,6 +53,7 @@ struct NativeMusicPage: View {
 /// 可嵌入「探索」页或独立「音乐探索」页的音乐榜单与专辑网格组件。
 @MainActor
 struct NativeMusicExploreSection: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   var searchText: String = ""
   var reloadToken: Int = 0
@@ -234,6 +236,8 @@ struct NativeMusicExploreSection: View {
 
   /// 拉取当前所选音乐榜单；命中页面缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     let cacheKey = "music|\(selectedFeed.rawValue)"
     if !forceRefresh,
       let cached: [NativeMusicCardItem] = NativePageDataCache.shared.get(cacheKey, session: session)
@@ -296,6 +300,7 @@ struct NativeMusicExploreSection: View {
 /// 原生音乐专辑详情页：呈现 1:1 封面、艺人跳转、流派标签、音乐订阅操作与完整曲目列表。
 @MainActor
 struct NativeMusicAlbumDetailPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let seed: NativeMusicCardItem
 
@@ -637,6 +642,8 @@ struct NativeMusicAlbumDetailPage: View {
 
   /// 拉取专辑详情并同步当前订阅状态。
   private func load() async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     isLoading = true
     defer { isLoading = false }
     guard !seed.albumLookupID.isEmpty else { return }
@@ -744,6 +751,7 @@ struct NativeMusicAlbumDetailPage: View {
 /// 原生音乐艺术家详情页：展示圆形头像、地区与活跃年代、简介及专辑作品网格。
 @MainActor
 struct NativeMusicArtistDetailPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let artistID: String
   let artistName: String
@@ -890,6 +898,8 @@ struct NativeMusicArtistDetailPage: View {
 
   /// 并发拉取艺术家资料与其专辑作品列表。
   private func load() async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     isLoading = true
     defer { isLoading = false }
     let query = [URLQueryItem(name: "media_source", value: source)]

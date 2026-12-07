@@ -686,6 +686,8 @@ data class AgentGlobalPolicyDto(
     val hideEntry: Boolean = false,
     val defaultPetId: String = "",
     val resourceSearchEnabled: Boolean = true,
+    /** 音乐全局开关，旧后端缺省时保持开启。 */
+    val musicEnabled: Boolean = true,
 ) {
     /** 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。 */
     val canShowFloatingAssistant: Boolean get() = enabled && !hideEntry

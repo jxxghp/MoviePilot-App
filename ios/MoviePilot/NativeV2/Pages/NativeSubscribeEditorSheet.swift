@@ -307,7 +307,15 @@ struct NativeSubscribeEditorSheet: View {
       }
     }
     .nativeGlassSheet()
-    .task { await load() }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled && isMusicSubscribe { dismiss() }
+    }
+    .task {
+      await policyStore.ensureLoaded()
+      guard policyStore.isMusicEnabled || !isMusicSubscribe else { dismiss(); return }
+      await load()
+      if !policyStore.isMusicEnabled && isMusicSubscribe { dismiss() }
+    }
   }
 
   // MARK: - 0. 关联文件入口

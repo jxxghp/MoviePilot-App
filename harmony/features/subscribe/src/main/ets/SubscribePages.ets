@@ -101,6 +101,7 @@ function hasPresetOption(options: SubscribeFilterOption[], current: string): boo
  */
 @Component
 export struct HarmonySubscriptionsPage {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -213,7 +214,7 @@ export struct HarmonySubscriptionsPage {
     if (this.initialMode === 'history') {
       if (this.initialHistoryType === '电视剧') {
         this.historyTypeIndex = 1;
-      } else if (this.initialHistoryType === '音乐') {
+      } else if (this.musicEnabled && this.initialHistoryType === '音乐') {
         this.historyTypeIndex = 2;
       } else {
         this.historyTypeIndex = 0;
@@ -222,6 +223,15 @@ export struct HarmonySubscriptionsPage {
       return;
     }
     this.loadSubscriptions();
+  }
+
+  /** 音乐关闭后清理分类、历史与正在编辑的音乐弹层。 */
+  private onMusicPolicyChanged(): void {
+    if (!this.musicEnabled) {
+      if (this.filter === '音乐') { this.filter = '全部'; }
+      if (this.historyTypeIndex === 2) { this.historyTypeIndex = 0; this.reloadHistoryFirstPage(); }
+      this.historyItems = this.historyItems.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type));
+    }
   }
 
   private onSubscriptionsRefreshRevChanged(): void {
@@ -774,7 +784,7 @@ export struct HarmonySubscriptionsPage {
     if (this.initialMode === 'calendar') {
       return this.calendarFallbackTvItems();
     }
-    if (this.filter === '全部') { return this.items; }
+    if (this.filter === '全部') { return this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type)); }
     return this.items.filter((i: MpSubscribeItem) => i.type === this.filter);
   }
 
@@ -1994,7 +2004,7 @@ export struct HarmonySubscriptionsPage {
     Column({ space: 10 }) {
       Column() {
         HarmonySegmentedSwitch({
-          options: ['电影', '电视剧', '音乐'],
+          options: ['电影', '电视剧', '音乐'].filter((type: string) => this.musicEnabled || MoviePilotRepository.allowsMediaType(type)),
           selectedIndex: this.historyTypeIndex,
           onSelect: (idx: number) => {
             if (this.historyTypeIndex !== idx) {
@@ -2282,7 +2292,7 @@ export struct HarmonySubscriptionsPage {
         if (this.mainTabIndex === 0) {
           Scroll() {
             Row({ space: 8 }) {
-              ForEach(['全部', '电影', '电视剧', '音乐'], (tab: string) => {
+              ForEach(['全部', '电影', '电视剧', '音乐'].filter((type: string) => this.musicEnabled || MoviePilotRepository.allowsMediaType(type)), (tab: string) => {
                 NativeAdaptivePill({
                   title: (this.loading && this.items.length === 0) ? tab : `${tab} ${this.countByType(tab)}`,
                   selected: this.filter === tab,

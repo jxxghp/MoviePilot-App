@@ -2068,6 +2068,7 @@ struct HarmonySettingsRow {
  */
 @Component
 export struct HarmonySettingsHubPage {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) appearanceMode: string = 'dark';
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
@@ -2286,6 +2287,11 @@ export struct HarmonySettingsHubPage {
 
   onPendingSettingsSheetChanged(): void {
     this.consumePendingSettingsSheet();
+  }
+
+  /** 关闭音乐时退出默认音乐规则编辑，隐藏配置保留在原始草稿中。 */
+  private onMusicPolicyChanged(): void {
+    if (!this.musicEnabled) { this.showDefaultSubscribeRuleSheet = false; }
   }
 
   private onResourceSearchPolicyChanged(): void {
@@ -3088,8 +3094,8 @@ export struct HarmonySettingsHubPage {
                 HarmonyEntityLogo({ kind: 'media_source', value: 'tmdb', logoSize: 26, cornerRadius: 6 })
                 HarmonyEntityLogo({ kind: 'media_source', value: 'douban', logoSize: 26, cornerRadius: 6 })
                 HarmonyEntityLogo({ kind: 'media_source', value: 'bangumi', logoSize: 26, cornerRadius: 6 })
-                HarmonyEntityLogo({ kind: 'media_source', value: 'musicbrainz', logoSize: 26, cornerRadius: 6 })
-                Text('影视 · 番剧 · MusicBrainz 音乐').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+                if (this.musicEnabled) { HarmonyEntityLogo({ kind: 'media_source', value: 'musicbrainz', logoSize: 26, cornerRadius: 6 }) }
+                Text(this.musicEnabled ? '影视 · 番剧 · MusicBrainz 音乐' : '影视 · 番剧').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
               }.width('100%')
 
               Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -3165,11 +3171,13 @@ export struct HarmonySettingsHubPage {
                 selected: this.searchSource === 'bangumi',
                 onTap: () => { this.searchSource = 'bangumi'; }
               })
+              if (this.musicEnabled) {
               HarmonyEntityLogoPill({
                 kind: 'media_source', value: 'musicbrainz', title: 'MusicBrainz',
                 selected: this.searchSource === 'musicbrainz',
                 onTap: () => { this.searchSource = 'musicbrainz'; }
               })
+              }
             }.width('100%')
           }
 
@@ -3256,6 +3264,7 @@ export struct HarmonySettingsHubPage {
 
               Divider().color(HarmonyThemeColors.divider(this.isDark))
 
+              if (this.musicEnabled) {
               Row() {
                 Column({ space: 2 }) {
                   Text('音乐默认订阅规则').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
@@ -3265,6 +3274,7 @@ export struct HarmonySettingsHubPage {
               }
               .width('100%')
               .onClick(() => { this.openDefaultSubscribeRuleEditor('音乐'); })
+              }
             }
           }
         }.padding({ bottom: 24 })
@@ -3552,7 +3562,7 @@ export struct HarmonySettingsHubPage {
           } else if (this.mediaServers.length === 0) {
             Text('暂未配置媒体服务器，点击右上角「新增」添加').fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
           } else {
-            ForEach(this.mediaServers, (ms: MpServiceConfig) => {
+            ForEach(this.mediaServers.filter((item: MpServiceConfig) => this.musicEnabled || item.type.toLowerCase() !== 'navidrome'), (ms: MpServiceConfig) => {
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Row({ space: 10 }) {
                   HarmonyEntityLogo({
@@ -3617,7 +3627,7 @@ export struct HarmonySettingsHubPage {
               bottomPadding: 8
             })
           }
-          ForEach(this.directories, (d: MpDirectoryConfig) => {
+          ForEach(this.directories.filter((item: MpDirectoryConfig) => this.musicEnabled || MoviePilotRepository.allowsDirectory(item)), (d: MpDirectoryConfig) => {
             CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
               Column({ space: 6 }) {
                 Row({ space: 8 }) {
@@ -5078,7 +5088,7 @@ export struct HarmonySettingsHubPage {
                   ? '系统原生 AVPlayer，起播最快、省电且支持画中画小窗。'
                   : (this.playbackVideoEngine === 'enhanced'
                     ? '全能增强内核（IJK FFmpeg），原生补齐 MKV / TS / FLV 与 DTS / TrueHD / AC3 / EAC3 音轨及软解。'
-                    : '常规 MP4/HLS 与音乐走系统 AVPlayer 省电秒开；MKV、多声道原盘或强制软解自动切至 IJK 增强内核。')
+                    : '常规 MP4/HLS 走系统 AVPlayer 省电秒开；MKV、多声道原盘或强制软解自动切至 IJK 增强内核。')
               )
                 .fontSize(11.5)
                 .fontColor(mpSecondaryText(this.isDark))
@@ -5251,6 +5261,7 @@ export struct HarmonySettingsHubPage {
 
               Divider().color(HarmonyThemeColors.divider(this.isDark))
 
+              if (this.musicEnabled) {
               Row() {
                 Column({ space: 2 }) {
                   Text('返回时收起为悬浮迷你播放条').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
@@ -5259,6 +5270,7 @@ export struct HarmonySettingsHubPage {
                 Toggle({ type: ToggleType.Switch, isOn: this.playbackKeepMiniBar }).selectedColor(this.accentHex)
                   .onChange((v: boolean) => { PlaybackPreferencesStore.setKeepMiniBar(v); })
               }.width('100%')
+              }
             }
             .width('100%')
           }
@@ -5300,7 +5312,7 @@ export struct HarmonySettingsHubPage {
                 .padding(16)
             } else {
               Column() {
-                ForEach(this.mediaServerBindings, (binding: MpMediaServerAccountBinding, idx: number) => {
+                ForEach(this.mediaServerBindings.filter((item: MpMediaServerAccountBinding) => this.musicEnabled || item.serverType.toLowerCase() !== 'navidrome'), (binding: MpMediaServerAccountBinding, idx: number) => {
                   Column() {
                     if (idx > 0) {
                       Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 16, right: 16 })
@@ -6036,7 +6048,7 @@ export struct HarmonySettingsHubPage {
                 .padding(16)
             } else {
               Column() {
-                ForEach(this.mediaServerBindings, (binding: MpMediaServerAccountBinding, idx: number) => {
+                ForEach(this.mediaServerBindings.filter((item: MpMediaServerAccountBinding) => this.musicEnabled || item.serverType.toLowerCase() !== 'navidrome'), (binding: MpMediaServerAccountBinding, idx: number) => {
                   Column() {
                     if (idx > 0) {
                       Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 16, right: 16 })

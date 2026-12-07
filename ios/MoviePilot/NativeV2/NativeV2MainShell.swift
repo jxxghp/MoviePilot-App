@@ -133,7 +133,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .zIndex(40)
         }
-        if let miniMusic = playbackLauncher.miniMusicState {
+        if policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
           floatingMiniMusicBar(miniMusic)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(45)
@@ -219,6 +219,46 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       if !enabled {
         purgeResourceSearchGatedRoutes()
       }
+    }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled {
+        morePath.removeAll { Self.isMusicDestination($0) }
+        minePath.removeAll { Self.isMusicDestination($0) }
+        subscriptionsPath.removeAll { Self.isMusicDestination($0) }
+        discoverPath = []
+        searchPath = []
+        if case .sidebarWorkspace(let destination) = selectedTab,
+          Self.isMusicDestination(destination)
+        {
+          selectedTab = .mine
+        }
+        playbackLauncher.dismissSessionBoundMusic()
+        let musicRailIDs = Set(
+          discoverModules.filter {
+            $0.id == .doubanMusic
+              || ["音乐", "music"].contains($0.customCategory?.lowercased() ?? "")
+          }.map { $0.id.rawValue })
+        discovery = NativeDiscoverContent(
+          featuredItems: discovery.featuredItems,
+          rails: discovery.rails.filter { !musicRailIDs.contains($0.id) }.map { rail in
+            NativeDiscoverRail(
+              id: rail.id, title: rail.title,
+              items: rail.items.filter {
+                policyStore.policy.allowsMediaType($0.mediaServerItemType)
+              }, hasMore: rail.hasMore, style: rail.style)
+          },
+          continueWatching: discovery.continueWatching.filter {
+            policyStore.policy.allowsMediaType($0.media.mediaServerItemType)
+          },
+          providers: discovery.providers.filter {
+            policyStore.policy.allowsMediaType($0.libraryType)
+              && $0.serverType?.lowercased() != "navidrome"
+          },
+          categories: discovery.categories.filter { $0.id != "music" },
+          moduleOrder: discovery.moduleOrder.filter { !musicRailIDs.contains($0.rawValue) })
+        musicSeeds = [:]
+      }
+      discoveryAttempt += 1
     }
     .onChange(of: petStore.canShowFloatingAssistant) { allowed in
       if !allowed {
@@ -935,7 +975,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
 
       TabSection(t("快捷工具")) {
-        if canDiscover {
+        if canDiscover && policyStore.isMusicEnabled {
           Tab(t("音乐"), systemImage: "music.note.list", value: Page.sidebarWorkspace(.music)) {
             sidebarWorkspaceTab(.music)
           }
@@ -1371,6 +1411,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         },
         onOpenCategory: { categoryID in
           let source = NativeExploreSourceKind(rawValue: categoryID) ?? .tmdbMovies
+          guard policyStore.isMusicEnabled || source != .music else { return }
           discoverPath.append(.explore(source))
         },
         onPlayContinueWatching: { item in
@@ -1502,7 +1543,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     case .explore(let source):
       NativeExplorePage(session: session, initialSource: source)
     case .music:
-      NativeMusicPage(session: session)
+      if policyStore.isMusicEnabled { NativeMusicPage(session: session) }
     case .subscriptions:
       NativeSubscriptionsPage(
         session: session,
@@ -1549,6 +1590,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         snapshot: snapshot,
         currentLanguage: currentLanguage,
         onNavigate: { next in
+          guard policyStore.isMusicEnabled || !Self.isMusicDestination(next) else { return }
           guard policyStore.isResourceSearchEnabled || !Self.isResourceSearchGated(next) else {
             return
           }
@@ -1717,7 +1759,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeMediaPlaybackLauncher.shared.dismissFullScreenPlayerIfNeeded(animated: false)
     }
     runAfterModalDismissal(for: target) {
-      if Self.requiresResourceSearchPolicy(target), !policyStore.hasLoadedOnce {
+      if !policyStore.hasLoadedOnce {
         Task { @MainActor in
           _ = await policyStore.ensureLoaded()
           applySystemRouteTarget(target)
@@ -1728,25 +1770,20 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     }
   }
 
+  /// 识别全局音乐开关约束的工作台页面与分类订阅。
+  private static func isMusicDestination(_ destination: NativeWorkspaceDestination) -> Bool {
+    switch destination {
+    case .music, .explore(.music), .subscriptionsFiltered(.music): true
+    default: false
+    }
+  }
+
   /// 判断某项工作台路由是否受后端 `APP_RESOURCE_SEARCH_ENABLE` 开关门控。
   private static func isResourceSearchGated(_ destination: NativeWorkspaceDestination) -> Bool {
     switch destination {
     case .resources, .resourcesQuery, .sites, .downloads, .subscribeSearchSettings,
       .mediaSourceSettings, .downloadersManage, .systemModule(.siteScope):
       true
-    default:
-      false
-    }
-  }
-
-  /// 判断某项系统深链目标是否需要先完成全局策略同步再评估资源搜索门控。
-  private static func requiresResourceSearchPolicy(_ target: AppDeepLink) -> Bool {
-    switch target {
-    case .resources, .sites, .downloads, .subscribeSearchSettings, .mediaSourceSettings,
-      .downloadersManage:
-      true
-    case .systemModule(let rawDomain):
-      Self.systemModuleDomain(for: rawDomain) == .siteScope
     default:
       false
     }
@@ -1785,6 +1822,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         return
       }
       let source = rawSource.flatMap(NativeExploreSourceKind.init(rawValue:)) ?? .tmdbMovies
+      guard policyStore.isMusicEnabled || source != .music else { return }
       selectedTab = .discover
       discoverPath = [.explore(source)]
 
@@ -1804,7 +1842,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
       searchPath = []
       pendingSearchQuery = query
-      pendingSearchKind = kind
+      pendingSearchKind = !policyStore.isMusicEnabled && kind == "music" ? nil : kind
       selectedTab = .search
 
     case .mediaDetail(let source, let mediaID, let mediaType):
@@ -1959,7 +1997,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       showsAgentSheet = true
 
     case .music:
-      guard canDiscover else {
+      guard canDiscover && policyStore.isMusicEnabled else {
         routeHub.postBanner(t("当前账号没有访问音乐中心的权限。"))
         return
       }
@@ -2282,6 +2320,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
 
   /// 从 MoviePilot 发现、推荐与媒体服务器端点读取真实海报与进度，已加载过则静默复用缓存，仅显式刷新时重拉。
   private func loadDiscovery(forceRefresh: Bool = false) async {
+    _ = await policyStore.ensureLoaded()
     if !forceRefresh && hasLoadedDiscoveryOnce && !discovery.rails.isEmpty {
       return
     }
@@ -2312,13 +2351,15 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     extraRecommendSources = loadedExtraSources
     let resolvedModules = NativeDiscoverModuleItem.merged(
       saved: loadedModules ?? discoverModules,
-      extraSources: loadedExtraSources
+      extraSources: loadedExtraSources, musicEnabled: policyStore.isMusicEnabled
     )
     discoverModules = resolvedModules
     let enabledSet = Set(resolvedModules.filter(\.enabled).map(\.id))
 
     let enabledPluginSources: [(NativeDiscoverModuleID, RecommendSource)] =
-      loadedExtraSources
+      loadedExtraSources.filter {
+        policyStore.isMusicEnabled || !["音乐", "music"].contains($0.type.lowercased())
+      }
       .compactMap { src in
         let modID = NativeDiscoverModuleID.pluginRecommend(src.apiPath)
         return enabledSet.contains(modID) ? (modID, src) : nil
@@ -2326,7 +2367,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     async let pluginRailsTask = fetchEnabledPluginRecommendRails(enabledPluginSources)
 
     async let doubanMusicTask: [NativeDiscoverMusicItem]? =
-      enabledSet.contains(.doubanMusic)
+      policyStore.isMusicEnabled && enabledSet.contains(.doubanMusic)
       ? (try? requestRecommendMusic("music_douban", page: 1)) : nil
     async let doubanShowingTask: [NativeDiscoverAPIItem]? =
       enabledSet.contains(.doubanShowing)
@@ -2477,7 +2518,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         posterReference: doubanMusic?.first?.coverURL
           ?? doubanMusic?.first?.posterPath
           ?? projectedMovies?.dropFirst(2).first?.posterReference),
-    ]
+    ].filter { policyStore.isMusicEnabled || $0.id != NativeExploreSourceKind.music.rawValue }
 
     let heroPool: [(NativeDiscoverAPIItem, String)] =
       (trending?.isEmpty == false
@@ -2976,6 +3017,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   private func requestRecommendMusic(
     _ source: String, page: Int
   ) async throws -> [NativeDiscoverMusicItem] {
+    guard policyStore.isMusicEnabled else { return [] }
     let endpoint = try APIEndpoint(
       path: ["recommend", source], query: [URLQueryItem(name: "page", value: String(page))])
     return try await session.request(
@@ -3064,7 +3106,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   private func projectContinueWatching(_ item: NativeMediaServerPlayItem, server: String)
     -> NativeDiscoverProgress?
   {
-    guard let title = item.title, !title.isEmpty else { return nil }
+    guard policyStore.policy.allowsMediaType(item.type), let title = item.title, !title.isEmpty
+    else { return nil }
     let rawItemID = item.itemID?.value ?? item.id?.value
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
@@ -3093,7 +3136,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   private func projectLatestItem(_ item: NativeMediaServerPlayItem, server: String)
     -> NativeDiscoverMedia?
   {
-    guard let title = item.title, !title.isEmpty else { return nil }
+    guard policyStore.policy.allowsMediaType(item.type), let title = item.title, !title.isEmpty
+    else { return nil }
     let rawItemID = item.itemID?.value ?? item.id?.value
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)

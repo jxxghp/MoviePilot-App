@@ -106,4 +106,28 @@ struct GlobalUserPolicyTests {
     #expect(defaultParsed.isResourceSearchEnabled == true)
     #expect(defaultParsed.canShowFloatingAssistant == false)
   }
+  /// 音乐开关默认开启，明确关闭时涵盖中英文类型与纯音乐来源。
+  @Test("音乐默认开启，兼容旧后端并按显式值关闭")
+  func musicPolicyDefaultsAndFilters() {
+    for payload: [String: Any] in [
+      [:], ["MUSIC_ENABLE": NSNull()], ["MUSIC_ENABLE": "unknown"], ["MUSIC_ENABLE": true],
+    ] {
+      let policy = GlobalUserPolicy.parse(from: payload)
+      #expect(policy.isMusicEnabled)
+      #expect(policy.allowsMediaType("音乐"))
+      #expect(policy.allowsMediaSource("musicbrainz"))
+    }
+    for value: Any in [false, 0, "false", "OFF", "no"] {
+      let policy = GlobalUserPolicy.parse(from: ["data": ["MUSIC_ENABLE": value]])
+      #expect(!policy.isMusicEnabled)
+      for type in ["音乐", "Music", "audio"] { #expect(!policy.allowsMediaType(type)) }
+      for source in ["musicbrainz", "doubanmusic", "theaudiodb"] {
+        #expect(!policy.allowsMediaSource(source))
+      }
+      #expect(policy.allowsMediaType("电影"))
+      #expect(policy.allowsMediaType(nil))
+      #expect(policy.allowsMediaSource("douban"))
+    }
+  }
+
 }

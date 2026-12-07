@@ -417,11 +417,12 @@ export class HarmonyAppearanceStore {
     }
   }
 
-  /** 将已保存的发现页模块顺序与服务端插件动态注册的 `RecommendSource` 列表合并，自动剔除已撤销插件源。 */
+  /** 合并已保存的发现模块与插件榜单；关闭音乐时保留被服务端暂时隐藏的音乐偏好。 */
   static mergeDiscoverModules(
     rawJson: string,
     extraSources: ExtraDiscoverRecommendMeta[],
-    resetDefaults: boolean = false
+    resetDefaults: boolean = false,
+    musicEnabled: boolean = true
   ): CustomModulePref[] {
     const base = resetDefaults
       ? DEFAULT_DISCOVER_MODULES.map((m: CustomModulePref): CustomModulePref => ({ id: m.id, title: m.title, enabled: m.enabled }))
@@ -437,6 +438,9 @@ export class HarmonyAppearanceStore {
       if (item.id.startsWith('plugin_recommend:')) {
         const matched = extraById.get(item.id);
         if (!matched) {
+          if (!musicEnabled && ['音乐', 'music', '音频', 'audio'].includes((item.subtitle ?? '').toLowerCase())) {
+            out.push(item);
+          }
           continue;
         }
         seen.add(item.id);
