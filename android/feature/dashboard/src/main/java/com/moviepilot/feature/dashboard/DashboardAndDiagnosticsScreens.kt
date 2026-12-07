@@ -72,6 +72,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -99,6 +100,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicGlassSurface
@@ -121,6 +125,7 @@ import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.medal3d.CommunityProfile
 import com.moviepilot.medal3d.NativeCommunityMedalsWidget
 import com.moviepilot.pluginhost.NativePluginDataPageView
+import com.moviepilot.rustbridge.DashboardResourceSessionSnapshot
 import com.moviepilot.rustbridge.DashboardSessionSnapshot
 import com.moviepilot.rustbridge.DashboardStatsDto
 import com.moviepilot.rustbridge.MediaCardItem
@@ -160,6 +165,7 @@ fun DashboardScreen(
     onOpenDiagnosticTab: (String) -> Unit,
     onOpenMedalShowcase: (CommunityProfile, String) -> Unit,
     permissions: PermissionsFfi? = null,
+    isVisible: Boolean = true,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
@@ -223,6 +229,48 @@ fun DashboardScreen(
             addAll(mergeDashboardModules(savedModules, pluginMetas))
         }
     }
+
+    // 保活的主 Tab 不一定实际可见；资源采样必须同时受页面、前台生命周期和模块开关门控。
+    val resourceSession by repository.dashboardResourceSession.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val resourceMonitor = remember(repository, scope) {
+        DashboardResourceMonitor<DashboardResourceSessionSnapshot>(
+            scope = scope,
+            fetch = { expected, cpu, memory -> repository.fetchDashboardResourceUsage(expected, cpu, memory) },
+            isSessionCurrent = repository::isDashboardResourceSessionCurrent,
+            nowMs = System::currentTimeMillis,
+        )
+    }
+    val resourceState by resourceMonitor.readings.collectAsState()
+    val includeCpu = modules.any { it.id == "cpu" && it.enabled }
+    val includeMemory = modules.any { it.id == "memory" && it.enabled }
+    var resourceForeground by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(resourceMonitor) {
+        onDispose { resourceMonitor.close() }
+    }
+    DisposableEffect(resourceMonitor, lifecycleOwner, resourceSession, isVisible, includeCpu, includeMemory, dashboardRefreshRevision) {
+        fun updateResourceTarget() {
+            resourceForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            resourceMonitor.update(
+                session = resourceSession,
+                visible = isVisible,
+                foreground = resourceForeground,
+                includeCpu = includeCpu,
+                includeMemory = includeMemory,
+                refreshRevision = dashboardRefreshRevision,
+            )
+        }
+        val observer = LifecycleEventObserver { _, _ -> updateResourceTarget() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        updateResourceTarget()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            resourceMonitor.update(resourceSession, visible = false, foreground = false, includeCpu, includeMemory, dashboardRefreshRevision)
+        }
+    }
+    val resourcesActive = isVisible && resourceForeground && resourceSession != null
 
     fun isCurrentSessionScope(): Boolean {
         val currentAuth = repository.session.value as? SessionState.Authenticated ?: return false
@@ -458,20 +506,25 @@ fun DashboardScreen(
                             CinematicPanel(padding = 16.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
-                                        String.format("%.1f%%", stats.cpuPercent),
-                                        color = if (stats.cpuPercent >= 85.0) colors.warning else colors.accent,
+                                        dashboardResourcePercentLabel(resourceState.cpu.value),
+                                        color = if ((resourceState.cpu.value ?: 0.0) >= 85.0) colors.warning else colors.accent,
                                         fontSize = 22.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                     )
                                     Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.chipFill)) {
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth((stats.cpuPercent / 100.0).toFloat().coerceIn(0.03f, 1f))
+                                                .fillMaxWidth(dashboardResourceProgress(resourceState.cpu.value))
                                                 .height(7.dp)
                                                 .clip(CircleShape)
                                                 .background(Brush.horizontalGradient(listOf(colors.accent, colors.pink))),
                                         )
                                     }
+                                    Text(
+                                        dashboardResourceStatusLabel(resourceState.cpu, resourcesActive),
+                                        color = if (resourceState.cpu.failed) colors.warning else colors.textMuted,
+                                        fontSize = 11.sp,
+                                    )
                                 }
                             }
                         }
@@ -481,16 +534,21 @@ fun DashboardScreen(
                             NativeSectionHeader(title = "内存占用")
                             CinematicPanel(padding = 16.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(String.format("%.1f%%", stats.memoryPercent), color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(dashboardResourcePercentLabel(resourceState.memory.value), color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                                     Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.chipFill)) {
                                         Box(
                                             modifier = Modifier
-                                                .fillMaxWidth((stats.memoryPercent / 100.0).toFloat().coerceIn(0.03f, 1f))
+                                                .fillMaxWidth(dashboardResourceProgress(resourceState.memory.value))
                                                 .height(7.dp)
                                                 .clip(CircleShape)
                                                 .background(Brush.horizontalGradient(listOf(colors.accent, colors.pink))),
                                         )
                                     }
+                                    Text(
+                                        dashboardResourceStatusLabel(resourceState.memory, resourcesActive),
+                                        color = if (resourceState.memory.failed) colors.warning else colors.textMuted,
+                                        fontSize = 11.sp,
+                                    )
                                 }
                             }
                         }

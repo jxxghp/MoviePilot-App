@@ -2568,6 +2568,245 @@ class NativeApiRegressionTest {
     }
 
 
+    /** 仅两个精确 GET 资源端点；选择开关生效，轮询不写整页、设置或小组件缓存。 */
+    @Test fun dashboardResourcesUseOnlySelectedEndpointsWithoutCacheWrites() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertNull(exchange.requestURI.rawQuery)
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                when (exchange.requestURI.path) {
+                    "/a/api/v1/dashboard/cpu" -> exchange.reply(200, """{"success":true,"data":12.5}""")
+                    "/a/api/v1/dashboard/memory" -> exchange.reply(200, """{"data":{"used":1,"total":4}}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val context = MemoryContext.create()
+            val repo = MoviePilotRepository(context).also {
+                it.secretStore.keepLogin = false
+                it.secretStore.rememberCredentials = false
+            }
+            api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val auth = repo.session.value
+            val dashboard = DashboardSessionSnapshot(stats = DashboardStatsDto(cpuPercent = 88.0))
+            val settings = SettingsSummarySnapshot(DashboardStatsDto(memoryPercent = 77.0))
+            repo.cachedDashboard = dashboard
+            repo.cachedSettingsSummary = settings
+            val widgetPrefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            widgetPrefs.edit().putString("overview", "synthetic-widget-sentinel").putInt("movies", 91).apply()
+            val widgetBefore = widgetPrefs.all.toMap()
+
+            assertEquals(DashboardResourceUsageResult(12.5, 25.0), repo.fetchDashboardResourceUsage(session))
+            assertEquals(setOf("GET /a/api/v1/dashboard/cpu", "GET /a/api/v1/dashboard/memory"), requests.toSet())
+            assertEquals(2, requests.size)
+            requests.clear()
+            assertEquals(DashboardResourceUsageResult(12.5, null),
+                repo.fetchDashboardResourceUsage(session, includeMemory = false))
+            assertEquals(listOf("GET /a/api/v1/dashboard/cpu"), requests.toList())
+            requests.clear()
+            assertEquals(DashboardResourceUsageResult(null, 25.0),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false))
+            assertEquals(listOf("GET /a/api/v1/dashboard/memory"), requests.toList())
+            requests.clear()
+            assertEquals(DashboardResourceUsageResult(),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false))
+            assertTrue(requests.isEmpty())
+            assertSame(auth, repo.session.value)
+            assertSame(session, repo.dashboardResourceSession.value)
+            assertSame(dashboard, repo.cachedDashboard)
+            assertSame(settings, repo.cachedSettingsSummary)
+            assertEquals(widgetBefore, widgetPrefs.all)
+        }
+    }
+
+    /** HTTP、业务和解析失败逐指标置空；有效零值保留，普通错误不改变认证会话。 */
+    @Test fun dashboardResourceFailuresAreNullableAndIndependent() = runBlocking {
+        ApiFixture().use { api ->
+            var cpuStatus = 500
+            var cpuBody = "25"
+            var memoryStatus = 200
+            var memoryBody = """{"usage":0}"""
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                if (exchange.requestURI.path.endsWith("/cpu")) exchange.reply(cpuStatus, cpuBody)
+                else exchange.reply(memoryStatus, memoryBody)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val auth = repo.session.value
+            assertEquals(DashboardResourceUsageResult(null, 0.0), repo.fetchDashboardResourceUsage(session))
+            cpuStatus = 200; cpuBody = "0"; memoryStatus = 503
+            assertEquals(DashboardResourceUsageResult(0.0, null), repo.fetchDashboardResourceUsage(session))
+            memoryStatus = 200
+            for ((cpu, memory) in listOf(
+                """{"success":false,"data":25}""" to """{"success":false,"data":{"usage":25}}""",
+                "{broken}" to """{"used":0}""",
+                "101" to """{"usage":1e309}""",
+            )) {
+                cpuBody = cpu; memoryBody = memory
+                assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(session))
+            }
+            assertEquals(10, requests.size)
+            assertTrue(requests.all { it in setOf("/a/api/v1/dashboard/cpu", "/a/api/v1/dashboard/memory") })
+            assertSame(auth, repo.session.value)
+            assertSame(session, repo.dashboardResourceSession.value)
+        }
+    }
+
+    /** 水合还会访问全局策略，故仅统计指标端点；保持同代快照但拒绝跨代资源请求。 */
+    @Test fun dashboardResourceSessionIsStableOnlyWithinAuthenticatedGeneration() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.contains("/dashboard/")) requests += exchange.requestURI.path
+                exchange.reply(200, "0")
+            }
+            val repo = repository()
+            assertNull(repo.dashboardResourceSession.value)
+            api.login(repo, "a")
+            val original = repo.dashboardResourceSession.value!!
+            api.currentUser = { it.reply(200, """{"id":7,"name":"hydrated-member","is_superuser":true,"permissions":{}}""") }
+            repo.hydrateAuthenticatedSession()
+            assertSame(original, repo.dashboardResourceSession.value)
+            assertTrue(repo.isDashboardResourceSessionCurrent(original))
+            api.login(repo, "a")
+            val relogged = repo.dashboardResourceSession.value!!
+            assertNotEquals(original, relogged)
+            assertFalse(repo.isDashboardResourceSessionCurrent(original))
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(original))
+            val otherRepo = repository(); api.login(otherRepo, "a")
+            assertFalse(otherRepo.isDashboardResourceSessionCurrent(relogged))
+            assertEquals(DashboardResourceUsageResult(), otherRepo.fetchDashboardResourceUsage(relogged))
+            api.login(repo, "b")
+            val switched = repo.dashboardResourceSession.value!!
+            assertNotEquals(relogged, switched)
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(relogged))
+            repo.logout()
+            assertNull(repo.dashboardResourceSession.value)
+            assertFalse(repo.isDashboardResourceSessionCurrent(switched))
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(switched))
+            assertTrue(requests.isEmpty())
+        }
+    }
+
+    /** 两个慢指标确实并行；切服后的迟到成功整轮丢弃，不向新实例补发旧轮请求。 */
+    @Test fun dashboardResourcesDiscardLateResultsAfterSessionSwitch() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(2)
+            val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(200, if (exchange.requestURI.path.endsWith("/cpu")) "25" else """{"usage":50}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchDashboardResourceUsage(session) }
+            try {
+                assertTrue("CPU 和内存应同时进入网络层", entered.await(4, TimeUnit.SECONDS))
+                api.login(repo, "b")
+            } finally { release.countDown() }
+            assertEquals(DashboardResourceUsageResult(), pending.await())
+            assertEquals(setOf("/a/api/v1/dashboard/cpu", "/a/api/v1/dashboard/memory"), requests.toSet())
+            assertEquals(2, requests.size)
+            assertEquals("${api.base}/b", (repo.session.value as SessionState.Authenticated).serverUrl)
+        }
+    }
+
+    /** 同服同令牌重新登录也有新代次；旧指标 401 不可注销新会话。 */
+    @Test fun dashboardResourceLateUnauthorizedCannotLogoutReloggedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            api.route = { exchange ->
+                assertEquals("/a/api/v1/dashboard/cpu", exchange.requestURI.path)
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(401, """{"detail":"synthetic expired token"}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                repo.fetchDashboardResourceUsage(original, includeMemory = false)
+            }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                assertNotEquals(original, repo.dashboardResourceSession.value)
+            } finally { release.countDown() }
+            assertEquals(DashboardResourceUsageResult(), pending.await())
+            assertTrue(repo.session.value is SessionState.Authenticated)
+            assertTrue(repo.isDashboardResourceSessionCurrent(repo.dashboardResourceSession.value!!))
+        }
+    }
+
+    /** 页面取消必须立即结束两个在途调用，不等待服务器返回，也不能折叠为双 null 成功。 */
+    @Test fun dashboardResourceCancellationStopsBothInflightCallsPromptly() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(2)
+            val release = CountDownLatch(1)
+            api.route = { exchange ->
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(200, if (exchange.requestURI.path.endsWith("/cpu")) "25" else """{"usage":50}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchDashboardResourceUsage(session) }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                pending.cancel()
+                kotlinx.coroutines.withTimeout(1_500L) { pending.join() }
+                assertTrue(pending.isCancelled)
+                try {
+                    pending.await()
+                    fail("已取消读取不能作为失败成功值返回")
+                } catch (_: kotlinx.coroutines.CancellationException) { }
+                assertSame(session, repo.dashboardResourceSession.value)
+            } finally {
+                release.countDown()
+                pending.cancel()
+            }
+        }
+    }
+
+    /** 资源入口必须传入已固定的代次回调，不能在 IO 调度后重新向 provider 捕获新会话。 */
+    @Test fun dashboardResourcesNeverRecaptureAuthHandlerInTransport() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(401, """{"detail":"synthetic expired token"}""") }
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.dashboardResourceSession.value!!
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ ->
+                recaptures.incrementAndGet()
+                error("resource handler must be pinned before IO dispatch")
+            }
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(original, includeMemory = false))
+            assertEquals(0, recaptures.get())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.dashboardResourceSession.value)
+        }
+    }
+
+    /** 非 2xx 的指标响应即便含合法数字也不能作为读数，失效认证仍遵循统一安全退出。 */
+    @Test fun dashboardResourceAuthFailuresInvalidateSessionWithoutPublishingZeros() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(401, """{"detail":"synthetic expired token"}""") }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(session, includeMemory = false))
+            assertNull(repo.dashboardResourceSession.value)
+            assertFalse(repo.isDashboardResourceSessionCurrent(session))
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

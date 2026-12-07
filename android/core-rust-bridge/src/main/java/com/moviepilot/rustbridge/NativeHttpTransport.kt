@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
@@ -18,6 +22,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
@@ -390,7 +397,10 @@ class NativeHttpTransport(
         return builder.build()
     }
 
-    /** 执行常规 REST JSON/Form 请求。 */
+    /**
+     * 执行常规 REST JSON/Form 请求，默认保持原有同步传输行为。
+     * 显式启用 cancellable 时协程取消会调用 OkHttp.cancel；callTimeoutSeconds 限制整次调用。
+     */
     suspend fun execute(
         url: String,
         method: String = "GET",
@@ -399,8 +409,12 @@ class NativeHttpTransport(
         contentType: String = "application/json; charset=utf-8",
         extraHeaders: Map<String, String> = emptyMap(),
         readTimeoutSeconds: Long? = null,
+        callTimeoutSeconds: Long? = null,
+        cancellable: Boolean = false,
+        authFailureHandlerOverride: (() -> Unit)? = null,
     ): NativeHttpResponse = withContext(Dispatchers.IO) {
-        val onAuthFailure = authFailureHandler(url, token)
+        // 资源请求在仓库锁内固定代次；禁止延迟到 IO 调度后按同 URL/token 重新绑定新会话。
+        val onAuthFailure = authFailureHandlerOverride ?: authFailureHandler(url, token)
         val reqBuilder = Request.Builder().url(url)
         if (!token.isNullOrBlank()) {
             reqBuilder.header("Authorization", "Bearer $token")
@@ -416,12 +430,45 @@ class NativeHttpTransport(
             "PATCH" -> reqBuilder.patch(requestBody ?: "".toRequestBody(contentType.toMediaType()))
             else -> reqBuilder.method(method.uppercase(), requestBody)
         }
-        val callClient = if (readTimeoutSeconds != null) {
-            client().newBuilder().readTimeout(readTimeoutSeconds, TimeUnit.SECONDS).build()
+        val callClient = if (readTimeoutSeconds != null || callTimeoutSeconds != null) {
+            client().newBuilder().apply {
+                if (readTimeoutSeconds != null) readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                if (callTimeoutSeconds != null) callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            }.build()
         } else {
             client()
         }
-        callClient.newCall(reqBuilder.build()).execute().use { resp ->
+        val call = callClient.newCall(reqBuilder.build())
+        if (cancellable) return@withContext suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                /** 取消后的网络失败不再投递；活动调用正常向协程传播异常。 */
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                /** 在 OkHttp 回调线程读完并关闭响应体，不阻塞主线程或取消调用方。 */
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val snapshot = response.use { resp ->
+                            if (!continuation.isActive) return
+                            val bodyText = resp.body?.string().orEmpty()
+                            if (!continuation.isActive) return
+                            notifyAuthDecision(onAuthFailure, resp.code, bodyText)
+                            NativeHttpResponse(
+                                status = resp.code,
+                                body = bodyText,
+                                headers = resp.headers.names().associateWith { resp.headers[it].orEmpty() },
+                            )
+                        }
+                        if (continuation.isActive) continuation.resume(snapshot)
+                    } catch (failure: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(failure)
+                    }
+                }
+            })
+        }
+        call.execute().use { resp ->
             val headersMap = resp.headers.names().associateWith { resp.headers[it].orEmpty() }
             val bodyText = resp.body?.string().orEmpty()
             notifyAuthDecision(onAuthFailure, resp.code, bodyText)

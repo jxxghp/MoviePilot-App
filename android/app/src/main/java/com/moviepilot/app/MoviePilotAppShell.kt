@@ -1662,6 +1662,8 @@ fun MoviePilotRootShell(
                                                                 onOpenDiagnosticTab = { tabName -> pushRoute(AppRoute.Diagnostics(tabName)) },
                                                                 onOpenMedalShowcase = { profile, key -> activeMedalShowcase = profile to key },
                                                                 permissions = s.permissions,
+                                                                isVisible = isActiveRoot && activePlayerRequest == null &&
+                                                                    activeMedalShowcase == null && !isInPipMode,
                                                             )
                                                             MainTab.Workspace -> WorkspaceHubScreen(
                                                                 repository = repository,

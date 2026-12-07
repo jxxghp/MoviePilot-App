@@ -98,6 +98,22 @@ class MoviePilotRepository(context: Context) {
     private var sessionGeneration = 0L
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val dashboardResourceSessionOwner = Any()
+    private val _dashboardResourceSession = MutableStateFlow<DashboardResourceSessionSnapshot?>(null)
+    /** 仪表盘实时指标的认证代次；资料水合不重启轮询，登出或切换登录使旧轮次失效。 */
+    val dashboardResourceSession: StateFlow<DashboardResourceSessionSnapshot?> = _dashboardResourceSession.asStateFlow()
+
+    /** 在会话锁内核验资源结果仍属于当前仓库和认证代次。 */
+    fun isDashboardResourceSessionCurrent(snapshot: DashboardResourceSessionSnapshot): Boolean = synchronized(sessionLock) {
+        dashboardResourceAuth(snapshot) != null
+    }
+
+    /** 调用方持有 sessionLock；允许同代资料水合，但不允许凭据或实例换代。 */
+    private fun dashboardResourceAuth(snapshot: DashboardResourceSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== dashboardResourceSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
     /** 在恢复会话前创建，登出与切换实例的初始化路径也可安全使排期失效。 */
     private val subscribeAirScheduleCache = SubscribeAirScheduleCache()
     private val pluginFormSessionOwner = Any()
@@ -282,6 +298,10 @@ class MoviePilotRepository(context: Context) {
             cachedMarketPlugins = null
         }
         _session.value = next
+        _dashboardResourceSession.value = if (next is SessionState.Authenticated) {
+            _dashboardResourceSession.value?.takeIf { !advancesGeneration }
+                ?: DashboardResourceSessionSnapshot(dashboardResourceSessionOwner, sessionGeneration)
+        } else null
         _pluginFormSession.value = if (next is SessionState.Authenticated) {
             PluginFormSessionSnapshot(pluginFormSessionOwner, sessionGeneration)
         } else null
@@ -913,6 +933,9 @@ class MoviePilotRepository(context: Context) {
         extraHeaders: Map<String, String> = emptyMap(),
         expectedSession: SessionState.Authenticated? = null,
         readTimeoutSeconds: Long? = null,
+        callTimeoutSeconds: Long? = null,
+        cancellable: Boolean = false,
+        expectedResourceSession: DashboardResourceSessionSnapshot? = null,
     ): Result<NativeHttpResponse> {
         if (!musicEnabled.value && (
                 segments.firstOrNull() == "music" ||
@@ -951,7 +974,20 @@ class MoviePilotRepository(context: Context) {
                 RustCoreBridge.buildEndpointUrl(auth.serverUrl, segments, query, trailingSlash)
             }.getOrElse { return Result.failure(it) }
         }
-        val onAuthFailure = captureAuthFailureHandler(url, auth.token)
+        val onAuthFailure = if (expectedResourceSession != null) {
+            synchronized(sessionLock) {
+                val expectedAuth = dashboardResourceAuth(expectedResourceSession)
+                if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
+                    return Result.failure(IllegalStateException("请求所属会话已切换"))
+                }
+                val handler: () -> Unit = {
+                    synchronized(sessionLock) {
+                        if (dashboardResourceAuth(expectedResourceSession) != null) logout("登录状态已过期，请重新登录")
+                    }
+                }
+                handler
+            }
+        } else captureAuthFailureHandler(url, auth.token)
         val resp = runCatching {
             transport.execute(
                 url = url,
@@ -960,6 +996,9 @@ class MoviePilotRepository(context: Context) {
                 body = body,
                 extraHeaders = extraHeaders,
                 readTimeoutSeconds = readTimeoutSeconds,
+                callTimeoutSeconds = callTimeoutSeconds,
+                cancellable = cancellable,
+                authFailureHandlerOverride = if (expectedResourceSession != null) onAuthFailure else null,
             )
         }.getOrElse { return Result.failure(it) }
 
@@ -3554,6 +3593,48 @@ class MoviePilotRepository(context: Context) {
     }
 
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
+
+    /**
+     * 只读取所选 CPU/内存指标，不刷新整页、不写缓存或桌面小组件。
+     * 每个请求固定认证信息并限制读超时 5 秒、总调用 6 秒；取消会中止底层请求并向上传播。
+     * 会话失效或指标失败返回 null，调用方保留最后成功值，不能将失败解释为零占用。
+     */
+    suspend fun fetchDashboardResourceUsage(
+        expectedSession: DashboardResourceSessionSnapshot,
+        includeCpu: Boolean = true,
+        includeMemory: Boolean = true,
+    ): DashboardResourceUsageResult = coroutineScope {
+        currentCoroutineContext().ensureActive()
+        val auth = synchronized(sessionLock) { dashboardResourceAuth(expectedSession) }
+            ?: return@coroutineScope DashboardResourceUsageResult()
+
+        suspend fun readMetric(metric: String, parse: (String?) -> Double?): Double? {
+            currentCoroutineContext().ensureActive()
+            if (!isDashboardResourceSessionCurrent(expectedSession)) return null
+            val response = authedRequest(
+                segments = listOf("dashboard", metric),
+                expectedSession = auth,
+                readTimeoutSeconds = 5L,
+                callTimeoutSeconds = 6L,
+                cancellable = true,
+                expectedResourceSession = expectedSession,
+            ).getOrElse { failure ->
+                if (failure is CancellationException) throw failure
+                currentCoroutineContext().ensureActive()
+                return null
+            }
+            currentCoroutineContext().ensureActive()
+            return if (response.status in 200..299) parse(response.body) else null
+        }
+
+        val cpu = if (includeCpu) async { readMetric("cpu", DashboardResourceUsageParser::cpuPercent) } else null
+        val memory = if (includeMemory) async { readMetric("memory", DashboardResourceUsageParser::memoryPercent) } else null
+        val result = DashboardResourceUsageResult(cpu?.await(), memory?.await())
+        currentCoroutineContext().ensureActive()
+        synchronized(sessionLock) {
+            if (dashboardResourceAuth(expectedSession) != null) result else DashboardResourceUsageResult()
+        }
+    }
 
     /** 拉取仪表盘核心统计数据；`includeDownloader = false`（或关闭 `APP_RESOURCE_SEARCH_ENABLE`）时跳过下载器实时速率请求。 */
     suspend fun fetchDashboardStats(includeDownloader: Boolean = _resourceSearchEnabled.value): DashboardStatsDto {
