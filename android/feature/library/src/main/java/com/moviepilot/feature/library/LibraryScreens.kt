@@ -2234,6 +2234,7 @@ fun ManualTransferSheet(
     onDismiss: () -> Unit,
     onCompleted: (String) -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
 
@@ -2300,11 +2301,12 @@ fun ManualTransferSheet(
         if (historyLogId != null) map["logid"] = JsonPrimitive(historyLogId)
         if (targetStorage.isNotBlank()) map["target_storage"] = JsonPrimitive(targetStorage)
         if (!onlyForMatch && targetPath.trim().isNotBlank()) map["target_path"] = JsonPrimitive(targetPath.trim())
-        if (mediaSource.isNotBlank()) map["media_source"] = JsonPrimitive(mediaSource)
-        if (mediaId.trim().isNotBlank()) map["media_id"] = JsonPrimitive(mediaId.trim())
-        if (mediaType == "音乐" && musicType.isNotBlank()) map["music_type"] = JsonPrimitive(musicType)
-        if (mediaType == "音乐" && musicType == "album") map["music_track_match"] = JsonPrimitive(musicTrackMatch)
-        if (mediaType.isNotBlank()) map["type_name"] = JsonPrimitive(mediaType)
+        val identityAllowed = repository.allowsMediaType(mediaType) && repository.allowsMediaSource(mediaSource)
+        if (mediaSource.isNotBlank() && identityAllowed) map["media_source"] = JsonPrimitive(mediaSource)
+        if (identityAllowed && mediaId.trim().isNotBlank()) map["media_id"] = JsonPrimitive(mediaId.trim())
+        if (musicFeatureEnabled && mediaType == "音乐" && musicType.isNotBlank()) map["music_type"] = JsonPrimitive(musicType)
+        if (musicFeatureEnabled && mediaType == "音乐" && musicType == "album") map["music_track_match"] = JsonPrimitive(musicTrackMatch)
+        if (identityAllowed && mediaType.isNotBlank()) map["type_name"] = JsonPrimitive(mediaType)
         seasonText.trim().toIntOrNull()?.let { map["season"] = JsonPrimitive(it) }
         if (transferType.isNotBlank() && (transferType !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage))) {
             map["transfer_type"] = JsonPrimitive(transferType)
@@ -2365,6 +2367,15 @@ fun ManualTransferSheet(
         storageOptionsReady = true
     }
 
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!repository.allowsMediaType(mediaType) || !repository.allowsMediaSource(mediaSource)) {
+            mediaType = ""
+            mediaSource = ""
+            mediaId = ""
+            mediaSearchResults = emptyList()
+        }
+    }
+
     LaunchedEffect(sourceStorage, targetStorage) {
         if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage)) transferType = ""
     }
@@ -2415,7 +2426,7 @@ fun ManualTransferSheet(
             }
             if (libraryDirs.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    libraryDirs.filter { it.libraryPath.isNotBlank() && StorageIdentity.resolve(storages, it.libraryStorage) == targetStorage }.take(6).forEach { dir ->
+                    libraryDirs.filter { repository.allowsDirectory(it) && it.libraryPath.isNotBlank() && StorageIdentity.resolve(storages, it.libraryStorage) == targetStorage }.take(6).forEach { dir ->
                         NativeAdaptivePill(
                             title = "${dir.name} · ${storageLabel(dir.libraryStorage, storages)}",
                             leadingContent = {
@@ -2470,7 +2481,7 @@ fun ManualTransferSheet(
             HorizontalDivider(color = colors.divider)
             Text("媒体识别", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("" to "自动识别", "电影" to "电影", "电视剧" to "电视剧", "音乐" to "音乐").forEach { (k, lbl) ->
+                listOf("" to "自动识别", "电影" to "电影", "电视剧" to "电视剧", "音乐" to "音乐").filter { repository.allowsMediaType(it.first) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(lbl, selected = mediaType == k, onClick = { mediaType = k })
                 }
             }
@@ -2481,7 +2492,7 @@ fun ManualTransferSheet(
                     "douban" to "豆瓣",
                     "bangumi" to "Bangumi",
                     "musicbrainz" to "MusicBrainz",
-                ).forEach { (k, lbl) ->
+                ).filter { repository.allowsMediaSource(it.first) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(
                         title = lbl,
                         leadingContent = if (k.isNotBlank()) {
@@ -2585,7 +2596,7 @@ fun ManualTransferSheet(
             }
 
             // 音乐专属参数
-            if (mediaType == "音乐") {
+            if (musicFeatureEnabled && mediaType == "音乐") {
                 Text("音乐整理模式", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("" to "自动", "album" to "按专辑", "track" to "按单曲").forEach { (k, lbl) ->

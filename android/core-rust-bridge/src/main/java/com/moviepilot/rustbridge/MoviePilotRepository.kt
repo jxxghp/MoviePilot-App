@@ -167,6 +167,10 @@ class MoviePilotRepository(context: Context) {
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _musicEnabled = MutableStateFlow(true)
+    /** 实例音乐全局开关；切服及登出时重置为兼容默认开启。 */
+    val musicEnabled: StateFlow<Boolean> = _musicEnabled.asStateFlow()
+
     private val _resourceSearchEnabled = MutableStateFlow(true)
     /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
     val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
@@ -219,6 +223,7 @@ class MoviePilotRepository(context: Context) {
         multiRatingsCache.clear()
         resourceRawCache.clear()
         _resourceSearchEnabled.value = true
+        _musicEnabled.value = true
     }
 
     /**
@@ -422,6 +427,7 @@ class MoviePilotRepository(context: Context) {
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
         _resourceSearchEnabled.value = true
+        _musicEnabled.value = true
         setSession(SessionState.Unconnected)
     }
 
@@ -852,6 +858,7 @@ class MoviePilotRepository(context: Context) {
             _savedServers.value = secretStore.loadServers()
             resourceCookiePrimed = false
             _resourceSearchEnabled.value = true
+            _musicEnabled.value = true
             globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
             setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
         }
@@ -883,6 +890,19 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
+    /** 统一判断音乐媒体类型，兼容服务端中英文枚举。 */
+    fun allowsMediaType(type: String?): Boolean = musicEnabled.value ||
+        type.orEmpty().trim().lowercase() !in setOf("音乐", "音频", "music", "audio", "musicalbum")
+
+    /** 隐藏纯音乐元数据来源，保留支持影视的混合来源。 */
+    fun allowsMediaSource(source: String): Boolean = musicEnabled.value ||
+        source.trim().lowercase() !in setOf("musicbrainz", "theaudiodb", "doubanmusic", "douban_music", "listenbrainz")
+
+    /** 目录使用原始媒体类型字段过滤，保存时仍保留完整原始 JSON。 */
+    fun allowsDirectory(directory: DirectoryConfigDto): Boolean = allowsMediaType(
+        runCatching { (Json.parseToJsonElement(directory.rawJson) as? JsonObject)?.str("media_type") }.getOrNull(),
+    )
+
     /** 统一带认证请求执行器：经 Rust 判定 401/令牌失效 403 自动清缓存退登录。 */
     suspend fun authedRequest(
         segments: List<String>,
@@ -894,6 +914,22 @@ class MoviePilotRepository(context: Context) {
         expectedSession: SessionState.Authenticated? = null,
         readTimeoutSeconds: Long? = null,
     ): Result<NativeHttpResponse> {
+        if (!musicEnabled.value && (
+                segments.firstOrNull() == "music" ||
+                segments.take(2) in listOf(listOf("mediaserver", "stream-info")) && segments.getOrNull(2) == "music" ||
+                segments.firstOrNull() in setOf("discover", "recommend") && segments.getOrNull(1)?.startsWith("music_") == true ||
+                query.any { (key, value) ->
+                    key in setOf("type", "mtype", "type_name", "media_type", "item_type") && !allowsMediaType(value) ||
+                        key == "media_source" && !allowsMediaSource(value)
+                } ||
+                segments.firstOrNull() in setOf("media", "subscribe", "transfer") && body?.let { raw ->
+                    val payload = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    payload != null && (setOf("type", "mtype", "type_name", "media_type").any { !allowsMediaType(payload.str(it)) } ||
+                        !allowsMediaSource(payload.str("media_source").orEmpty()))
+                } == true
+            )) {
+            return Result.failure(IllegalStateException("当前服务器已关闭音乐功能"))
+        }
         val current = _session.value as? SessionState.Authenticated
             ?: return Result.failure(IllegalStateException("未登录"))
         val auth = expectedSession ?: current
@@ -7111,8 +7147,12 @@ class MoviePilotRepository(context: Context) {
      * - 仅显式布尔 `false`、整数 `0` 或不区分大小写的 `"false"` / `"0"` / `"no"` / `"off"` 返回 `false`；
      * - 显式布尔 `true`、整数 `1` 或不区分大小写的 `"true"` / `"1"` / `"yes"` / `"on"` 返回 `true`。
      */
-    internal fun parseResourceSearchEnable(obj: JsonObject?): Boolean {
-        val raw = obj?.get("APP_RESOURCE_SEARCH_ENABLE") ?: return true
+    internal fun parseResourceSearchEnable(obj: JsonObject?): Boolean =
+        parseDefaultEnabledFeature(obj, "APP_RESOURCE_SEARCH_ENABLE")
+
+    /** 解析默认开启的全局布尔策略，未知字段和值保持旧后端兼容。 */
+    private fun parseDefaultEnabledFeature(obj: JsonObject?, key: String): Boolean {
+        val raw = obj?.get(key) ?: return true
         if (raw is JsonNull) return true
         val prim = raw.asPrim() ?: return true
         if (!prim.isString) {
@@ -7131,7 +7171,7 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    /** 读取后端全局用户设置中的 Agent 策略与 `APP_RESOURCE_SEARCH_ENABLE` 开关，并仅在同会话活跃时同步状态流。 */
+    /** 读取智能助手、资源搜索和音乐策略，仅在原会话仍活跃时同步状态流。 */
     suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
         val (startingAuth, startingGen) = synchronized(sessionLock) {
             (_session.value as? SessionState.Authenticated) to sessionGeneration
@@ -7147,6 +7187,7 @@ class MoviePilotRepository(context: Context) {
                 hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
                 defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
                 resourceSearchEnabled = parseResourceSearchEnable(obj),
+                musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
             )
         }
         synchronized(sessionLock) {
@@ -7159,6 +7200,7 @@ class MoviePilotRepository(context: Context) {
                 currentAuth.token == startingAuth.token
             ) {
                 _resourceSearchEnabled.value = policy.resourceSearchEnabled
+                _musicEnabled.value = policy.musicEnabled
             }
         }
         return policy

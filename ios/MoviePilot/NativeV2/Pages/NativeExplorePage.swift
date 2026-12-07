@@ -66,7 +66,7 @@ struct NativeExplorePage: View {
 
   /// 当前是否处于音乐探索模式。
   private var isMusicSelected: Bool {
-    selectedExtraID == nil && selectedSource == .music
+    policyStore.isMusicEnabled && selectedExtraID == nil && selectedSource == .music
   }
 
   /// 连续紫玫瑰渐变背景、来源切换胶囊、精简筛选标签栏与自动翻页海报/专辑网格。
@@ -138,6 +138,10 @@ struct NativeExplorePage: View {
       }
       Task { await loadExtraSources() }
     }
+    .onChange(of: policyStore.isMusicEnabled) { _ in
+      syncSourceConfigs()
+      Task { await loadExtraSources() }
+    }
     .onChange(of: externalSource) { targetSource in
       guard let targetSource else { return }
       externalSource = nil
@@ -200,7 +204,9 @@ struct NativeExplorePage: View {
 
   /// 横向带品牌 Logo 的一级来源小卡片导航：卡片形态、图标徽标与主题高亮边界，与下方紧凑筛选胶囊形成鲜明视觉层次区分。
   private var sourceCardBar: some View {
-    let enabledConfigs = sourceConfigs.filter(\.enabled)
+    let enabledConfigs = sourceConfigs.filter {
+      $0.enabled && (policyStore.isMusicEnabled || $0.id != NativeExploreSourceKind.music.rawValue)
+    }
     let accent = NativeAppearanceStore.shared.accentColor
     return ScrollView(.horizontal) {
       HStack(spacing: 10) {
@@ -342,7 +348,9 @@ struct NativeExplorePage: View {
 
   /// 若当前选中的来源已被用户关闭，自动切换到首个已开启来源。
   private func ensureActiveSourceEnabled() {
-    let enabled = sourceConfigs.filter(\.enabled)
+    let enabled = sourceConfigs.filter {
+      $0.enabled && (policyStore.isMusicEnabled || $0.id != NativeExploreSourceKind.music.rawValue)
+    }
     guard !enabled.isEmpty else { return }
     let currentKey = selectedExtraID.map { "extra:\($0)" } ?? selectedSource.rawValue
     guard !enabled.contains(where: { $0.id == currentKey }) else { return }
@@ -536,6 +544,7 @@ struct NativeExplorePage: View {
   /// 并行拉取后端已启用媒体模块目录（`GET /api/v1/media/source`）与插件扩展发现源（`GET /api/v1/discover/source`），
   /// 自动隐藏后台高级设置中已关闭的内置探索来源（如 Bangumi / 豆瓣 / 音乐）。
   private func loadExtraSources() async {
+    await policyStore.ensureLoaded()
     async let mediaSourcesTask: [NativeExploreMediaSourceInfo]? = {
       guard let endpoint = try? APIEndpoint(path: ["media", "source"]) else { return nil }
       return try? await session.request(endpoint, as: [NativeExploreMediaSourceInfo].self).value
@@ -562,7 +571,7 @@ struct NativeExplorePage: View {
       if sourceIDs.contains("bangumi") {
         allowed.insert(.bangumi)
       }
-      if hasMusic {
+      if hasMusic && policyStore.isMusicEnabled {
         allowed.insert(.music)
       }
       enabledBuiltInSources = allowed
@@ -571,6 +580,8 @@ struct NativeExplorePage: View {
       let builtInPrefixes: Set<String> = ["tmdb", "douban", "bangumi", "anilist", "music"]
       extraSources = loadedExtras.filter { source in
         !source.apiPath.isEmpty && !builtInPrefixes.contains(source.prefix.lowercased())
+          && (policyStore.isMusicEnabled
+            || !["音乐", "music"].contains((source.type ?? "").lowercased()))
       }
     }
     syncSourceConfigs()
@@ -578,7 +589,8 @@ struct NativeExplorePage: View {
 
   /// 重置分页并加载首页探索结果；命中页面缓存时静默复用，下拉刷新强制重拉。
   private func reload(forceRefresh: Bool = false) async {
-    guard !isMusicSelected else { return }
+    await policyStore.ensureLoaded()
+    guard !isMusicSelected, policyStore.isMusicEnabled || selectedSource != .music else { return }
     let key = cacheKey
     if !forceRefresh,
       let cached: NativeExplorePageCacheEntry = NativePageDataCache.shared.get(
@@ -861,12 +873,13 @@ private struct NativeExtraDiscoverSource: Decodable, Sendable, Identifiable {
   let name: String
   let prefix: String
   let apiPath: String
+  let type: String?
 
   /// 使用前缀与路径构造稳定标识。
   var id: String { prefix.isEmpty ? apiPath : prefix }
 
   private enum CodingKeys: String, CodingKey {
-    case name
+    case name, type
     case prefix = "mediaid_prefix"
     case apiPath = "api_path"
   }

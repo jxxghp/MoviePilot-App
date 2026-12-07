@@ -260,6 +260,15 @@ internal fun isResourceSearchGatedRoute(route: AppRoute): Boolean = when (route)
     else -> false
 }
 
+/** 全局音乐策略覆盖导航、专辑/艺人详情及分类订阅深链。 */
+internal fun isMusicRoute(route: AppRoute): Boolean = when (route) {
+    AppRoute.Music, is AppRoute.MusicAlbumDetail, is AppRoute.MusicArtistDetail -> true
+    is AppRoute.Explore -> route.source == "music"
+    is AppRoute.Subscriptions -> route.category == "music"
+    is AppRoute.SubscribeHistory -> route.initialType == "音乐"
+    else -> false
+}
+
 /**
  * 校验目标路由是否满足后端 `APP_RESOURCE_SEARCH_ENABLE` 策略及当前用户的 `PermissionsFfi` RBAC 权限；
  * 返回 `null` 代表放行，非空字符串代表拦截原因。
@@ -268,7 +277,9 @@ internal fun checkRoutePermission(
     route: AppRoute,
     perms: PermissionsFfi,
     resourceSearchEnabled: Boolean = true,
+    musicEnabled: Boolean = true,
 ): String? {
+    if (!musicEnabled && isMusicRoute(route)) return "当前服务器已关闭音乐功能"
     if (!resourceSearchEnabled && isResourceSearchGatedRoute(route)) {
         return "当前服务器已关闭 APP 资源搜索功能"
     }
@@ -349,6 +360,7 @@ fun MoviePilotRootShell(
     val session by repository.session.collectAsState()
     val savedServers by repository.savedServers.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val saveableStateHolder = rememberSaveableStateHolder()
     val localHistoryStore = remember(context) { LocalPlaybackHistoryStore(context) }
@@ -485,7 +497,7 @@ fun MoviePilotRootShell(
         }
         val auth = repository.session.value as? SessionState.Authenticated
         if (auth != null) {
-            val deniedReason = checkRoutePermission(route, auth.permissions, repository.resourceSearchEnabled.value)
+            val deniedReason = checkRoutePermission(route, auth.permissions, repository.resourceSearchEnabled.value, repository.musicEnabled.value)
             if (deniedReason != null) {
                 scope.launch { snackbarHostState.showSnackbar(deniedReason) }
                 return
@@ -1185,6 +1197,7 @@ fun MoviePilotRootShell(
                 runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull()
             }
             val kind = obj?.get("kind")?.jsonPrimitive?.content
+            if (session is SessionState.Authenticated) repository.fetchGlobalAgentPolicy()
 
             if (kind == "playDirect") {
                 activeMedalShowcase = null
@@ -1467,7 +1480,17 @@ fun MoviePilotRootShell(
     val isTopLevelTab = currentRoute == AppRoute.TabRoot
     val showWideRail = isWideCanvas && authSession != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
     val showBottomNav = authSession != null && !isSwitchingServer && isTopLevelTab && !isWideCanvas && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
-    val showMiniMusicBar = bgAudioRequest != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled) {
+            tabStacks.keys.toList().forEach { tab ->
+                val kept = tabStacks[tab].orEmpty().filterNot { isMusicRoute(it.route) }
+                tabStacks[tab] = kept
+            }
+            if (bgAudioRequest?.isSessionBound == true) releaseBackgroundAudio(reportStopped = false)
+            if (activePlayerRequest?.let { it.isSessionBound && it.isAudio } == true) activePlayerRequest = null
+        }
+    }
+    val showMiniMusicBar = (musicFeatureEnabled || bgAudioRequest?.isSessionBound == false) && bgAudioRequest != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomOverlayInset = when {

@@ -2528,6 +2528,46 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 音乐默认开启，关闭后阻止网络分支，影视请求保持可用并在切换会话时复原。 */
+    @Test fun musicPolicyPreservesCompatibilityAndStopsRequests() = runBlocking {
+        ApiFixture().use { api ->
+            var payload = """{"success":true,"data":{}}"""
+            var musicRequests = 0
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/system/global/user")) {
+                    exchange.reply(200, payload)
+                } else {
+                    if (exchange.requestURI.path.contains("/music/")) musicRequests++
+                    exchange.reply(200, "[]")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            assertTrue(repo.fetchGlobalAgentPolicy()!!.musicEnabled)
+            for (value in listOf("false", "0", "\"OFF\"", "\"no\"")) {
+                payload = """{"success":true,"data":{"MUSIC_ENABLE":$value}}"""
+                assertFalse(repo.fetchGlobalAgentPolicy()!!.musicEnabled)
+                assertFalse(repo.musicEnabled.value)
+            }
+            assertFalse(repo.allowsMediaType("音乐"))
+            assertTrue(repo.allowsMediaType("电影"))
+            assertFalse(repo.allowsMediaSource("musicbrainz"))
+            assertTrue(repo.allowsMediaSource("douban"))
+            assertTrue(repo.authedRequest(listOf("music", "album", "fixture")).isFailure)
+            assertTrue(repo.authedRequest(listOf("mediaserver", "stream-info", "music"), method = "POST").isFailure)
+            assertTrue(repo.authedRequest(listOf("media", "search"), query = listOf("type" to "media", "type" to "music")).isFailure)
+            assertTrue(repo.authedRequest(listOf("mediaserver", "items"), query = listOf("item_type" to "MusicAlbum")).isFailure)
+            assertTrue(repo.authedRequest(listOf("subscribe"), method = "POST", body = """{"type":"音乐"}""").isFailure)
+            assertTrue(repo.authedRequest(listOf("transfer", "manual"), method = "POST", body = """{"media_source":"musicbrainz"}""").isFailure)
+            assertEquals(0, musicRequests)
+            assertTrue(repo.authedRequest(listOf("system", "setting"), method = "POST", body = """{"type":"音乐","media_source":"musicbrainz"}""").isSuccess)
+            assertTrue(repo.authedRequest(listOf("discover", "tmdb_movies")).isSuccess)
+            repo.clearSessionCaches()
+            assertTrue(repo.musicEnabled.value)
+        }
+    }
+
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
@@ -2658,4 +2698,5 @@ private fun memoryPreferences(): SharedPreferences {
             else -> if (method.name.startsWith("get")) values[args!![0]] ?: args[1] else null
         }
     } as SharedPreferences
+
 }

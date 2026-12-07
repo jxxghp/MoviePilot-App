@@ -1806,9 +1806,43 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// P3.5：验证原生音乐探索、专辑曲目详情、音乐订阅与艺术家详情跳转，零 WebView。
+  /// 冷启动读取音乐关闭策略后，发现、搜索和默认规则入口均隐藏且不发起音乐请求。
+  func testNativeMusicDisabledHidesDiscoverySearchAndSettings() async throws {
+    let app = try await signInToNativeBusiness(mode: "music-disabled")
+    defer { app.terminate() }
+
+    tap(tabButton("发现", app: app), app: app)
+    let movieCategory = app.buttons["native-discover-category-tmdb_movies"]
+    reveal(movieCategory, app: app)
+    XCTAssertTrue(movieCategory.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-discover-category-music"].exists)
+
+    tap(tabButton("搜索", app: app), app: app)
+    XCTAssertTrue(app.textFields["native-media-search-query"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-media-search-kind-music"].exists)
+
+    openSettingsHub(app: app)
+    let subscribeSettings = app.buttons["native-settings-subscribe-search"]
+    reveal(subscribeSettings, app: app)
+    XCTAssertTrue(subscribeSettings.waitForExistence(timeout: 10))
+    tap(subscribeSettings, app: app)
+    let movieRule = app.buttons["native-settings-default-rule-movie"]
+    reveal(movieRule, app: app)
+    XCTAssertTrue(movieRule.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-settings-default-rule-music"].exists)
+    capture("native-v2-music-disabled-settings")
+
+    let counts = try await stats()
+    let musicRequests = counts["a", default: [:]].filter { key, _ in
+      key.contains("api/v1/music/") || key.contains("api/v1/recommend/music_")
+    }
+    XCTAssertTrue(musicRequests.isEmpty)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 缺省音乐策略保持开启，并通过统一探索页验证专辑曲目、订阅与艺术家详情，零 WebView。
   func testNativeMusicDiscoveryAlbumArtistAndSubscribe() async throws {
-    let app = try await signInToNativeBusiness()
+    let app = try await signInToNativeBusiness(mode: "music-ready")
     defer { app.terminate() }
 
     tap(tabButton("发现", app: app), app: app)
@@ -1816,7 +1850,7 @@ final class NativeV2EntryTests: XCTestCase {
     reveal(musicCategory, app: app)
     XCTAssertTrue(musicCategory.waitForExistence(timeout: 10))
     tap(musicCategory, app: app)
-    XCTAssertTrue(app.scrollViews["native-music-scroll"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.scrollViews["native-explore-scroll"].waitForExistence(timeout: 10))
 
     let chartTab = app.buttons["native-music-feed-热门专辑"]
     XCTAssertTrue(chartTab.waitForExistence(timeout: 10))
@@ -1842,7 +1876,8 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
 
     let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["GET api/v1/recommend/music_douban"], 1)
+    // 发现推荐和统一探索页分别加载豆瓣榜单；详情、榜单切换及订阅写入仍要求单次请求。
+    XCTAssertGreaterThan(counts["a"]?["GET api/v1/recommend/music_douban"] ?? 0, 0)
     XCTAssertEqual(counts["a"]?["GET api/v1/music/explore"], 1)
     XCTAssertEqual(counts["a"]?["GET api/v1/music/album/alb-201"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/subscribe/"], 1)

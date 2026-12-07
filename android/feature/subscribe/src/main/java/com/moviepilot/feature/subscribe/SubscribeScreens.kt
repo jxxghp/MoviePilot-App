@@ -187,6 +187,7 @@ fun SubscriptionsScreen(
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
     onOpenServerItem: ((itemId: String, server: String, fallbackTitle: String) -> Unit)? = null,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val haptic = LocalHapticFeedback.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -197,7 +198,7 @@ fun SubscriptionsScreen(
     val listState = rememberLazyListState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
 
-    val filterKeys = remember { listOf("all", "movie", "tv", "music") }
+    val filterKeys = remember(musicFeatureEnabled) { listOf("all", "movie", "tv", "music").filter { musicFeatureEnabled || it != "music" } }
     var selectedCategory by rememberSaveable(initialCategory) {
         mutableStateOf(if (initialCategory in filterKeys) initialCategory!! else "all")
     }
@@ -217,6 +218,14 @@ fun SubscriptionsScreen(
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var searchingSubId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled) {
+            if (selectedCategory == "music") selectedCategory = "all"
+            if (editingItem?.type == "音乐") editingItem = null
+            if (viewingFilesItem?.type == "音乐") viewingFilesItem = null
+            if (actionSheetSub?.type == "音乐") actionSheetSub = null
+        }
+    }
     /** 下拉刷新时递增，驱动卡片上线时间条丢弃缓存重新拉取。 */
     var airRefreshToken by remember { mutableIntStateOf(0) }
 
@@ -333,17 +342,17 @@ fun SubscriptionsScreen(
         val musicCnt = items.count { it.type == "音乐" }
         val showCounts = !isLoading || items.isNotEmpty()
         val filterChips = listOf(
-            "all" to if (showCounts) "全部 ${items.size}" else "全部",
+            "all" to if (showCounts) "全部 ${items.count { repository.allowsMediaType(it.type) }}" else "全部",
             "movie" to if (showCounts) "电影 $movieCnt" else "电影",
             "tv" to if (showCounts) "电视剧 $tvCnt" else "电视剧",
             "music" to if (showCounts) "音乐 $musicCnt" else "音乐",
-        )
-        val filtered = remember(items, selectedCategory) {
+        ).filter { musicFeatureEnabled || it.first != "music" }
+        val filtered = remember(items, selectedCategory, musicFeatureEnabled) {
             when (selectedCategory) {
                 "movie" -> items.filter { it.type == "电影" }
                 "tv" -> items.filter { it.type == "电视剧" }
                 "music" -> items.filter { it.type == "音乐" }
-                else -> items
+                else -> items.filter { repository.allowsMediaType(it.type) }
             }
         }
 
@@ -759,6 +768,11 @@ fun SubscribeEditorSheet(
     isSaving: Boolean = false,
     onSave: (SubscribeItemDto) -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    LaunchedEffect(musicFeatureEnabled, item.type) {
+        if (!repository.allowsMediaType(item.type)) onDismiss()
+    }
+    if (!repository.allowsMediaType(item.type)) return
     val colors = LocalMoviePilotColors.current
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     var seasonText by remember(item) { mutableStateOf(item.season?.toString().orEmpty()) }
@@ -2887,6 +2901,7 @@ fun SubscribeHistoryScreen(
     onBack: () -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit = {},
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val haptic = LocalHapticFeedback.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -2895,8 +2910,9 @@ fun SubscribeHistoryScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
 
+    val historyTypes = SUBSCRIBE_HISTORY_TYPES.filter { repository.allowsMediaType(it) }
     var selectedType by rememberSaveable(initialType) {
-        mutableStateOf(if (initialType in SUBSCRIBE_HISTORY_TYPES) initialType else "电影")
+        mutableStateOf(if (initialType in historyTypes) initialType else "电影")
     }
     var items by remember { mutableStateOf<List<SubscribeItemDto>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(1) }
@@ -2910,7 +2926,12 @@ fun SubscribeHistoryScreen(
     var reSubscribingId by remember { mutableIntStateOf(-1) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
 
+    /** 音乐策略改变时退出保留的历史页签并废弃旧请求。 */
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled && selectedType == "音乐") { selectedType = "电影"; items = emptyList(); generation += 1 }
+    }
     suspend fun loadFirstPage(targetType: String, showSkeleton: Boolean) {
+        if (!repository.allowsMediaType(targetType)) { selectedType = "电影"; return }
         generation += 1
         val myGen = generation
         if (showSkeleton) isLoading = true
@@ -2980,9 +3001,9 @@ fun SubscribeHistoryScreen(
         },
         headerExtra = {
             ExpressivePillTabRow(
-                tabs = SUBSCRIBE_HISTORY_TYPES,
-                selectedIndex = SUBSCRIBE_HISTORY_TYPES.indexOf(selectedType).coerceAtLeast(0),
-                onSelect = { idx -> selectedType = SUBSCRIBE_HISTORY_TYPES[idx] },
+                tabs = historyTypes,
+                selectedIndex = historyTypes.indexOf(selectedType).coerceAtLeast(0),
+                onSelect = { idx -> selectedType = historyTypes[idx] },
                 onTintedHeader = true,
             )
         },

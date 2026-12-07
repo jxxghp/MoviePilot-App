@@ -53,7 +53,7 @@ assert.equal(compiledPage.diagnostics?.length ?? 0, 0)
 function libraryPage(repo, libraries = [{ id: 'tv', name: '合成剧集库', type: '电视剧', serverName: 'Home' }]) {
   const exports = {}
   vm.runInNewContext(compiledPage.outputText, {
-    exports, MoviePilotRepository: { shared: () => repo },
+    exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: type => !["音乐", "music", "audio"].includes(String(type).toLowerCase()) || repo.musicEnabled !== false },
   })
   const page = new exports.HarmonyMediaServerLibraryPage()
   page.libraries = libraries
@@ -440,7 +440,7 @@ assert.equal(compiledDetail.diagnostics?.length ?? 0, 0)
 /** 只替换系统对象和仓库单例，运行真实详情页的草稿打开、取消与确认代码。 */
 function subscriptionDetail(repo) {
   const exports = {}
-  vm.runInNewContext(compiledDetail.outputText, { exports, MoviePilotRepository: { shared: () => repo },
+  vm.runInNewContext(compiledDetail.outputText, { exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: type => !["音乐", "music", "audio"].includes(String(type).toLowerCase()) || repo.musicEnabled !== false },
     HarmonyAppearanceStore: {}, PLAYBACK_SYNC_REVISION_KEY: 'revision', Scroller: class {},
     HarmonyMediaServerPrePlayState: prePlayExports.HarmonyMediaServerPrePlayState,
     PlaybackPreferencesStore: { getPreferZhSub: () => true } })

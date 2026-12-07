@@ -418,10 +418,12 @@ struct NativeDashboardPage: View {
           title: "剧集单集", count: values.episodeCount, added: values.episodeCountMonth,
           symbol: "rectangle.stack", tint: NativeTheme.cyan,
           accessibilityIdentifier: "native-dashboard-metric-episodes")
-        metricCard(
-          title: "音乐", count: values.musicCount, added: values.musicCountMonth,
-          symbol: "music.note", tint: NativeTheme.pink,
-          accessibilityIdentifier: "native-dashboard-metric-music")
+        if policyStore.isMusicEnabled {
+          metricCard(
+            title: "音乐", count: values.musicCount, added: values.musicCountMonth,
+            symbol: "music.note", tint: NativeTheme.pink,
+            accessibilityIdentifier: "native-dashboard-metric-music")
+        }
       }
     }
     .accessibilityElement(children: .contain)
@@ -538,7 +540,11 @@ struct NativeDashboardPage: View {
       } else {
         CinematicPanel(padding: 0) {
           VStack(spacing: 0) {
-            ForEach(Array(recentImports.prefix(6).enumerated()), id: \.element.id) { index, item in
+            ForEach(
+              Array(
+                recentImports.filter { policyStore.policy.allowsMediaType($0.type) }.prefix(6)
+                  .enumerated()), id: \.element.id
+            ) { index, item in
               if index > 0 { CinematicFormDivider() }
               Group {
                 if let identity = item.mediaIdentity {

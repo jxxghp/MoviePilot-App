@@ -61,7 +61,8 @@ const compiledRepo = compile(repoSource)
 function repository() {
   const exports = {}
   const rust = { detectPlayableMediaKind: () => 'video', buildV3EndpointUrl: (base, parts) => `${base}/${parts.join('/')}` }
-  vm.runInNewContext(compiledRepo, { exports, Date: { now: () => 1700000000000 }, require: module => {
+  const storage = new Map();
+  vm.runInNewContext(compiledRepo, { exports, AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) }, Date: { now: () => 1700000000000 }, require: module => {
     if (module === '@kit.ArkTS') return { JSON: {
       BigIntMode: { PARSE_AS_BIGINT: 1 },
       parse(raw, reviver, options) { assert.equal(reviver, undefined); assert.equal(options.bigIntMode, 1); return parseNative(raw) },
@@ -72,7 +73,7 @@ function repository() {
   } })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.storagePlaybackSequence = 0
-  return { repo, api: exports }
+  return { repo, api: exports, storage }
 }
 
 /** 提取实际完整方法；声明式 ArkUI Builder 交给 HAP 构建校验。 */
@@ -97,22 +98,24 @@ function pageHarness(source, className, names, globals, withFields = false) {
   return new exports[className]()
 }
 
-const libraryMethods = ['playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
+const libraryMethods = ['onMusicPolicyChanged', 'playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
   'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
   'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
   'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'openManualTransferSession', 'ownsTransfer',
   'closeManualTransfer', 'setTransferTarget', 'availableTransferModes', 'availableTransferDirectories', 'runManualTransfer']
 
 /** 使用真实文件页状态和方法，网络回执与容器回调由用例控制。 */
-function library(repo) {
-  const { api } = repository()
+function library(repo, musicEnabled = true) {
+  const { api, storage } = repository()
+  storage.set(api.MoviePilotRepository.KEY_MUSIC_ENABLE, musicEnabled)
   const page = pageHarness(librarySource, 'HarmonyLibraryPage', libraryMethods, {
-    ...api, MoviePilotRepository: { shared: () => repo }, HarmonyAppearanceStore: {}, AppStorage: { setOrCreate() {} },
+    ...api, MoviePilotRepository: { shared: () => repo, allowsMediaType: api.MoviePilotRepository.allowsMediaType, allowsMediaSource: api.MoviePilotRepository.allowsMediaSource }, HarmonyAppearanceStore: {}, AppStorage: { setOrCreate() {} },
     TRANSFER_MODES: [['', '自动'], ['link', '硬链接'], ['softlink', '软链接'], ['reflink', '写时复制'], ['copy', '复制']],
     RustCoreBridge: { detectPlayableMediaKind: () => 'video', isStrmPath: value => value.endsWith('.strm') },
     formatByteSize: String, buildPlaybackRequestFromStreamInfo: stream => stream,
   }, true)
   page.pageActive = true
+  page.musicEnabled = musicEnabled
   return page
 }
 
@@ -521,3 +524,25 @@ test('文件页播放切换账号后忽略旧票据；原生公共播放入口�
   await entry.playStorageFileByPath('smb', '/media.mp4', '')
   assert.deepEqual(requests, [home])
 })
+
+/** 真实文件页丢弃已关闭音乐类型的选中身份，并在构造请求时再次校验。 */
+test('关闭音乐时手动整理清理遗留音乐身份，保留所选文件', () => {
+  const page = library({}, false);
+  page.mtMediaType = '音乐';
+  page.mtMediaSource = 'musicbrainz';
+  page.mtMediaId = 'synthetic-album';
+  page.mtMusicType = 'album';
+  page.mtSearchResults = [{ type: '音乐' }];
+  const blocked = JSON.parse(page.buildManualPayload(false));
+  assert.equal(blocked.media_id, undefined);
+  assert.equal(blocked.type_name, undefined);
+  assert.equal(blocked.music_type, undefined);
+  const file = { storage: 'local', path: '/fixture.flac' };
+  page.mtFile = file;
+  page.onMusicPolicyChanged();
+  assert.equal(page.mtMediaType, '');
+  assert.equal(page.mtMediaSource, '');
+  assert.equal(page.mtMediaId, '');
+  assert.equal(page.mtSearchResults.length, 0);
+  assert.equal(page.mtFile, file);
+});

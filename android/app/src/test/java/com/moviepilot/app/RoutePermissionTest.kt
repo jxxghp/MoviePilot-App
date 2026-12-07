@@ -60,4 +60,15 @@ class RoutePermissionTest {
             assertNull("关闭开关时非受控路由应保持放行 $route", checkRoutePermission(route, adminPermissions, resourceSearchEnabled = false))
         }
     }
+    /** 关闭音乐时管理员同样不能通过深链进入音乐页，影视与设置入口保持可用。 */
+    @Test fun musicPolicyGatesRoutesBeforeAdministratorBypass() {
+        val admin = PermissionsFfi(true, true, true, true, true)
+        for (route in listOf(AppRoute.Music, AppRoute.Explore("music"), AppRoute.Subscriptions("music"), AppRoute.SubscribeHistory("音乐"))) {
+            assertNotNull(checkRoutePermission(route, admin, musicEnabled = false))
+            assertNull(checkRoutePermission(route, admin))
+        }
+        assertNull(checkRoutePermission(AppRoute.Explore("tmdb_movies"), admin, musicEnabled = false))
+        assertNull(checkRoutePermission(AppRoute.SettingsHub, admin, musicEnabled = false))
+    }
+
 }

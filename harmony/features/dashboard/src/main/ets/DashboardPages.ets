@@ -134,6 +134,7 @@ const WORD_CATEGORIES: WordCategoryDef[] = [
  */
 @Component
 export struct HarmonyDashboardPage {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
@@ -827,24 +828,26 @@ export struct HarmonyDashboardPage {
               }.alignItems(HorizontalAlign.Start)
             }
           }
-          GridItem() {
-            CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
-              Column({ space: 6 }) {
-                Row() {
-                  Text(this.formatCount(this.stats.musicCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Stack({ alignContent: Alignment.Center }) {
-                    SymbolGlyph($r('sys.symbol.music_fill')).fontSize(16).fontColor(['#EE6896'])
+          if (this.musicEnabled) {
+            GridItem() {
+              CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
+                Column({ space: 6 }) {
+                  Row() {
+                    Text(this.formatCount(this.stats.musicCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                    Stack({ alignContent: Alignment.Center }) {
+                      SymbolGlyph($r('sys.symbol.music_fill')).fontSize(16).fontColor(['#EE6896'])
+                    }
+                    .width(30).height(30).borderRadius(10)
+                    .backgroundColor(HarmonyAppearanceStore.withAlpha('#EE6896', this.isDark ? '26' : '18'))
+                  }.width('100%')
+                  Text('音乐').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                  if ((this.stats.musicCount ?? 0) > 0 || (this.stats.musicMonthly ?? 0) > 0) {
+                    NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.musicMonthly, '音乐库'), tintHex: '#EE6896' })
+                  } else {
+                    Text('暂无曲目').fontSize(11).fontColor(mpSecondaryText(this.isDark)).padding({ top: 3, bottom: 3 })
                   }
-                  .width(30).height(30).borderRadius(10)
-                  .backgroundColor(HarmonyAppearanceStore.withAlpha('#EE6896', this.isDark ? '26' : '18'))
-                }.width('100%')
-                Text('音乐').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                if ((this.stats.musicCount ?? 0) > 0 || (this.stats.musicMonthly ?? 0) > 0) {
-                  NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.musicMonthly, '音乐库'), tintHex: '#EE6896' })
-                } else {
-                  Text('暂无曲目').fontSize(11).fontColor(mpSecondaryText(this.isDark)).padding({ top: 3, bottom: 3 })
-                }
-              }.alignItems(HorizontalAlign.Start)
+                }.alignItems(HorizontalAlign.Start)
+              }
             }
           }
         }
@@ -926,12 +929,12 @@ export struct HarmonyDashboardPage {
           }
         }
       }
-    } else if (modId === 'recent' && this.recentItems.length > 0) {
+    } else if (modId === 'recent' && this.recentItems.some((item: MpMediaItem) => this.musicEnabled || MoviePilotRepository.allowsMediaType(item.type))) {
       Column({ space: 10 }) {
         Text('近期入库').fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         Scroll() {
           Row({ space: 10 }) {
-            ForEach(this.recentItems, (it: MpMediaItem) => {
+            ForEach(this.recentItems.filter((item: MpMediaItem) => this.musicEnabled || MoviePilotRepository.allowsMediaType(item.type)), (it: MpMediaItem) => {
               Column({ space: 5 }) {
                 MpRemoteImage({
                   src: it.posterUrl,
@@ -1104,6 +1107,7 @@ const HEALTH_STATUS_FILTERS: string[] = ['全部', '异常', '正常', '未启�
  */
 @Component
 export struct HarmonyDiagnosticsPage {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -1489,7 +1493,7 @@ export struct HarmonyDiagnosticsPage {
     const repo = MoviePilotRepository.shared();
     try {
       if (this.testModeIdx === 0) {
-        const res = await repo.recognizeTitle(title, subtitle, this.selectedMediaSource, this.recCustomWords.trim());
+        const res = await repo.recognizeTitle(title, subtitle, MoviePilotRepository.allowsMediaSource(this.selectedMediaSource) ? this.selectedMediaSource : '', this.recCustomWords.trim());
         if (this.disposed) { return; }
         if (res) {
           this.recResult = res;
@@ -2106,7 +2110,7 @@ export struct HarmonyDiagnosticsPage {
                           .backgroundColor(this.selectedMediaSource.length === 0 ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
                           .onClick(() => { this.selectedMediaSource = ''; })
 
-                        ForEach(this.mediaSources, (src: MpMediaSearchSource) => {
+                        ForEach(this.mediaSources.filter((src: MpMediaSearchSource) => this.musicEnabled || MoviePilotRepository.allowsMediaSource(src.id)), (src: MpMediaSearchSource) => {
                           Text(src.displayName)
                             .fontSize(12)
                             .fontWeight(this.selectedMediaSource === src.id ? FontWeight.Bold : FontWeight.Medium)

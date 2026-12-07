@@ -176,7 +176,8 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
   /// - 已卸载或停用插件撤销的推荐源自动从当前可见列表中剔除。
   static func merged(
     saved: [NativeDiscoverModuleItem]?,
-    extraSources: [RecommendSource]
+    extraSources: [RecommendSource],
+    musicEnabled: Bool = true
   ) -> [NativeDiscoverModuleItem] {
     let base = normalized(saved)
     let extraByID: [NativeDiscoverModuleID: RecommendSource] = Dictionary(
@@ -191,6 +192,10 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
     for var item in base {
       if item.id.isPluginRecommend {
         guard let matched = extraByID[item.id] else {
+          if !musicEnabled && ["音乐", "music"].contains(item.customCategory?.lowercased() ?? "") {
+            result.append(item)
+            seen.insert(item.id)
+          }
           continue
         }
         item.customTitle = matched.name
@@ -210,8 +215,8 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
         customTitle: source.name,
         customCategory: source.type
       )
-      if let anchorIdx = result.firstIndex(where: { $0.id == .mediaLibrary || $0.id == .categories })
-      {
+      if let anchorIdx = result.firstIndex(where: { $0.id == .mediaLibrary || $0.id == .categories }
+      ) {
         result.insert(newItem, at: anchorIdx)
       } else {
         result.append(newItem)
@@ -225,6 +230,7 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
 /// 参照视觉参考 10 的原生“管理模块”编排弹层：支持原生开关控制显隐、右侧手柄拖拽排序与单次服务端持久化。
 @MainActor
 struct NativeDiscoverModulesSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let initialModules: [NativeDiscoverModuleItem]
   let onSave: ([NativeDiscoverModuleItem]) async -> Bool
 
@@ -267,7 +273,13 @@ struct NativeDiscoverModulesSheet: View {
           }
 
           Section {
-            ForEach($modules) { $item in
+            ForEach(
+              $modules.filter {
+                policyStore.isMusicEnabled
+                  || ($0.wrappedValue.id != .doubanMusic
+                    && !["音乐", "music"].contains($0.wrappedValue.customCategory?.lowercased() ?? ""))
+              }
+            ) { $item in
               HStack(spacing: 12) {
                 Image(systemName: item.id.symbol)
                   .font(.body.weight(.medium))
@@ -297,7 +309,14 @@ struct NativeDiscoverModulesSheet: View {
               .deleteDisabled(true)
             }
             .onMove { source, destination in
-              modules.move(fromOffsets: source, toOffset: destination)
+              let visible = modules.indices.filter { index in
+                policyStore.isMusicEnabled
+                  || (modules[index].id != .doubanMusic
+                    && !["音乐", "music"].contains(modules[index].customCategory?.lowercased() ?? ""))
+              }
+              var reordered = visible.map { modules[$0] }
+              reordered.move(fromOffsets: source, toOffset: destination)
+              for (index, item) in zip(visible, reordered) { modules[index] = item }
             }
           } header: {
             Text("开启或拖动调整模块顺序")

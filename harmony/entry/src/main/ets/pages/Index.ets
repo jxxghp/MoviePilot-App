@@ -99,6 +99,7 @@ struct Index {
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageProp('mp_pending_deeplink') @Watch('onPendingDeepLinkChanged') pendingDeepLink: string = '';
   @StorageProp('mp_pending_media_uri') @Watch('onPendingMediaUriChanged') pendingMediaUri: string = '';
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageProp('mp_audio_is_playing') audioIsPlaying: boolean = false;
 
   @State private hydratingSession: boolean = true;
@@ -184,6 +185,18 @@ struct Index {
     if (!this.agentEnabled && this.currentRoute() === 'agent') {
       this.popRoute();
     }
+  }
+
+  /** 关闭音乐后退出当前音乐探索并停止服务绑定的音乐播放。 */
+  private onMusicPolicyChanged(): void {
+    if (this.musicEnabled) { return; }
+    if (this.exploreSource === 'music') { this.exploreSource = 'tmdb_movies'; }
+    if (this.subscribeHistoryType === '音乐') { this.subscribeHistoryType = '电影'; }
+    if (HarmonyAudioSession.shared().isSessionBound()) {
+      HarmonyAudioSession.shared().stopAndRelease();
+      this.miniMusic = null;
+    }
+    if (this.activePlayer?.isAudio && this.activePlayer.isSessionBound !== false) { this.activePlayer = null; }
   }
 
   private isResourceSearchRoute(route: string): boolean {
@@ -330,7 +343,7 @@ struct Index {
       if (String(peek['kind'] ?? '') === 'playDirect') {
         AppStorage.setOrCreate('mp_pending_deeplink', '');
         AppStorage.setOrCreate('mp_pending_deeplink_origin', '');
-        this.applyDeepLinkJson(rawDl);
+        MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
         return;
       }
     } catch {
@@ -354,7 +367,7 @@ struct Index {
     if (this.serverSwitchReturnStage === 'main') {
       this.serverSwitchReturnStage = '';
     }
-    this.applyDeepLinkJson(rawDl);
+    MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
   }
 
   /** 原生深链保留文件实例与路径，并通过代次支持相同入口重复打开。 */
@@ -432,7 +445,7 @@ struct Index {
         if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
           this.routeStack = ['agent'];
         }
-      } else if (kind === 'music') {
+      } else if (kind === 'music' && this.musicEnabled) {
         this.exploreSource = 'music';
         this.routeStack = ['explore'];
       } else if (kind === 'playbackSettings') {

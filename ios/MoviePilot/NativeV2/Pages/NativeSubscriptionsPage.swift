@@ -152,6 +152,12 @@ struct NativeSubscriptionsPage: View {
     .onAppear {
       consumeExternalRequestsIfNeeded()
     }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled {
+        if filter == .music { filter = .all }
+        if editingItem?.type == "音乐" { editingItem = nil }
+      }
+    }
     .onChange(of: requestedFilter) { _ in
       consumeExternalRequestsIfNeeded()
     }
@@ -236,7 +242,7 @@ struct NativeSubscriptionsPage: View {
   /// 消费来自深链或小组件的分类筛选请求。
   private func consumeExternalRequestsIfNeeded() {
     if let targetFilter = requestedFilter {
-      filter = targetFilter
+      filter = !policyStore.isMusicEnabled && targetFilter == .music ? .all : targetFilter
       requestedFilter = nil
     }
   }
@@ -634,6 +640,7 @@ struct NativeSubscriptionsPage: View {
   private var filteredItems: [NativeSubscribeItem] {
     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let matched = items.filter { item in
+      guard policyStore.isMusicEnabled || item.type != "音乐" else { return false }
       let matchesKind: Bool =
         switch filter {
         case .all: true
@@ -672,7 +679,7 @@ struct NativeSubscriptionsPage: View {
   private var filterBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
-        ForEach(Filter.allCases) { option in
+        ForEach(Filter.allCases.filter { policyStore.isMusicEnabled || $0 != .music }) { option in
           let count = countFor(option)
           let selected = filter == option
           Button {
@@ -1803,6 +1810,7 @@ struct NativeSubscribeAirTimeLine: View {
 /// 原生「订阅历史」页面：对齐 Web `SubscribeHistoryDialog`，按「电影 / 电视剧 / 音乐」分页浏览已完成订阅记录，支持查看详情、重新订阅与删除记录。
 @MainActor
 struct NativeSubscribeHistoryPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 后端 `GET /api/v1/subscribe/history/{mtype}` 支持的媒体类型分类。
   enum MediaType: String, CaseIterable, Identifiable, Hashable {
     case movie = "电影"
@@ -1911,6 +1919,9 @@ struct NativeSubscribeHistoryPage: View {
     .navigationTitle(L10n.text("订阅历史"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled && selectedType == .music { selectedType = .movie }
+    }
     .task(id: "\(selectedType.rawValue)|\(reloadToken)") {
       await reloadFromFirstPage()
     }
@@ -1950,7 +1961,7 @@ struct NativeSubscribeHistoryPage: View {
   /// 顶部媒体类型胶囊切换栏（电影 / 电视剧 / 音乐）。
   private var typeSwitcher: some View {
     HStack(spacing: 8) {
-      ForEach(MediaType.allCases) { option in
+      ForEach(MediaType.allCases.filter { policyStore.isMusicEnabled || $0 != .music }) { option in
         let selected = selectedType == option
         Button {
           guard selectedType != option else { return }
@@ -2197,7 +2208,13 @@ struct NativeSubscribeHistoryPage: View {
 
   // MARK: - 订阅历史 API 请求
 
+  /// 音乐关闭时切换到电影历史，避免冷启动或保留页签请求音乐分支。
   private func reloadFromFirstPage() async {
+    await policyStore.ensureLoaded()
+    if !policyStore.isMusicEnabled && selectedType == .music {
+      selectedType = .movie
+      return
+    }
     loadGeneration += 1
     let generation = loadGeneration
     let targetType = selectedType

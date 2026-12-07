@@ -1437,8 +1437,10 @@ private struct NativeChannelAuthEditSheet: View {
 
 // MARK: - 2. 订阅与搜索设置页（站点范围 + 规则组 + 订阅模式）
 
+/// 订阅与搜索配置页，音乐规则入口随服务端全局策略显隐。
 @MainActor
 struct NativeSubscribeSearchSettingsPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -1569,14 +1571,16 @@ struct NativeSubscribeSearchSettingsPage: View {
                   }
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-settings-default-rule-tv")
-                  CinematicFormDivider()
-                  Button {
-                    editingDefaultRuleType = "音乐"
-                  } label: {
-                    pickerRow("音乐默认订阅规则", value: "音质与码率预设")
+                  if policyStore.isMusicEnabled {
+                    CinematicFormDivider()
+                    Button {
+                      editingDefaultRuleType = "音乐"
+                    } label: {
+                      pickerRow("音乐默认订阅规则", value: "音质与码率预设")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("native-settings-default-rule-music")
                   }
-                  .buttonStyle(.plain)
-                  .accessibilityIdentifier("native-settings-default-rule-music")
                 }
               }
             }
@@ -1666,7 +1670,10 @@ struct NativeSubscribeSearchSettingsPage: View {
     }
     .sheet(
       isPresented: Binding(
-        get: { editingDefaultRuleType != nil },
+        get: {
+          editingDefaultRuleType != nil
+            && (policyStore.isMusicEnabled || editingDefaultRuleType != "音乐")
+        },
         set: { if !$0 { editingDefaultRuleType = nil } }
       )
     ) {
@@ -1777,8 +1784,10 @@ struct NativeSubscribeSearchSettingsPage: View {
 
 // MARK: - 2.5 独立媒体数据源设置页（动态读取后端已启用数据源 + 优先级排序）
 
+/// 媒体来源选择与排序页，隐藏音乐时保留完整来源偏好。
 @MainActor
 struct NativeMediaSourceSettingsPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -1819,11 +1828,24 @@ struct NativeMediaSourceSettingsPage: View {
       NativeBrandChoiceItem(id: "doubanmusic", title: "豆瓣音乐", subtitle: "中文音乐专辑与评分"),
     ].map { ($0.id, $0) })
 
+  /// 展示源目录仅包含当前策略允许的来源，隐藏设置仍保留在草稿中。
+  private var visibleChoices: [NativeBrandChoiceItem] {
+    availableChoices.filter { policyStore.policy.allowsMediaSource($0.id) }
+  }
+
+  /// 使用可见来源计算数量和排序，避免空白行及隐藏来源计数。
+  private var visibleSelection: [String] {
+    orderedSelection.filter { id in visibleChoices.contains { $0.id == id } }
+  }
+
+  /// 修改可见勾选项时保留音乐关闭期间隐藏的数据源配置。
   private var selectionSetBinding: Binding<Set<String>> {
     Binding(
-      get: { Set(orderedSelection) },
+      get: { Set(visibleSelection) },
       set: { nextSet in
-        var updated = orderedSelection.filter { nextSet.contains($0) }
+        var updated = orderedSelection.filter { id in
+          nextSet.contains(id) || !visibleChoices.contains(where: { $0.id == id })
+        }
         for choice in availableChoices
         where nextSet.contains(choice.id) && !updated.contains(choice.id) {
           updated.append(choice.id)
@@ -1862,7 +1884,7 @@ struct NativeMediaSourceSettingsPage: View {
                 NativeSkeletonBlock(width: 52, height: 12, cornerRadius: 5)
                   .nativeSkeletonShimmer()
               } else {
-                Text(orderedSelection.isEmpty ? "未选择" : "已选 \(orderedSelection.count) 个")
+                Text(visibleSelection.isEmpty ? "未选择" : "已选 \(visibleSelection.count) 个")
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
@@ -1875,7 +1897,7 @@ struct NativeMediaSourceSettingsPage: View {
             } else {
               NativeBrandMultiOptionGrid(
                 kind: .mediaSource,
-                items: availableChoices,
+                items: visibleChoices,
                 selection: selectionSetBinding,
                 columns: 1
               )
@@ -1887,7 +1909,7 @@ struct NativeMediaSourceSettingsPage: View {
               .padding(.horizontal, 8)
           }
 
-          if !isLoading && orderedSelection.count > 1 {
+          if !isLoading && visibleSelection.count > 1 {
             VStack(alignment: .leading, spacing: 10) {
               Text("搜索优先级顺序")
                 .font(.subheadline.weight(.medium))
@@ -1895,7 +1917,7 @@ struct NativeMediaSourceSettingsPage: View {
                 .padding(.horizontal, 8)
               CinematicPanel(padding: 0) {
                 VStack(spacing: 0) {
-                  ForEach(Array(orderedSelection.enumerated()), id: \.element) { idx, sourceID in
+                  ForEach(Array(visibleSelection.enumerated()), id: \.element) { idx, sourceID in
                     if idx > 0 { CinematicFormDivider() }
                     let title =
                       availableChoices.first(where: { $0.id == sourceID })?.title ?? sourceID
@@ -1915,7 +1937,7 @@ struct NativeMediaSourceSettingsPage: View {
                       HStack(spacing: 4) {
                         Button {
                           guard idx > 0 else { return }
-                          orderedSelection.swapAt(idx, idx - 1)
+                          moveVisibleSource(sourceID, offset: -1)
                         } label: {
                           Image(systemName: "chevron.up")
                             .font(.caption.weight(.semibold))
@@ -1927,8 +1949,8 @@ struct NativeMediaSourceSettingsPage: View {
                         .disabled(idx == 0)
 
                         Button {
-                          guard idx < orderedSelection.count - 1 else { return }
-                          orderedSelection.swapAt(idx, idx + 1)
+                          guard idx < visibleSelection.count - 1 else { return }
+                          moveVisibleSource(sourceID, offset: 1)
                         } label: {
                           Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
@@ -1937,10 +1959,10 @@ struct NativeMediaSourceSettingsPage: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(
-                          idx < orderedSelection.count - 1
+                          idx < visibleSelection.count - 1
                             ? Color.primary : Color.secondary.opacity(0.3)
                         )
-                        .disabled(idx >= orderedSelection.count - 1)
+                        .disabled(idx >= visibleSelection.count - 1)
                       }
                     }
                     .padding(.horizontal, 14)
@@ -1980,6 +2002,17 @@ struct NativeMediaSourceSettingsPage: View {
     .task { await load() }
   }
 
+  /// 调整可见来源的相邻优先级，隐藏来源位置及配置保持不变。
+  private func moveVisibleSource(_ id: String, offset: Int) {
+    guard let visibleIndex = visibleSelection.firstIndex(of: id),
+      visibleSelection.indices.contains(visibleIndex + offset),
+      let first = orderedSelection.firstIndex(of: id),
+      let second = orderedSelection.firstIndex(of: visibleSelection[visibleIndex + offset])
+    else { return }
+    orderedSelection.swapAt(first, second)
+  }
+
+  /// 同步后端目录与完整持久设置，关闭音乐时仍保留未下发的音乐来源。
   private func load() async {
     isLoading = true
     defer { isLoading = false }
@@ -2015,11 +2048,10 @@ struct NativeMediaSourceSettingsPage: View {
       }
     }
 
-    let validIDs = Set(availableChoices.map(\.id))
     let parsed = (rawSetting ?? "")
       .split(separator: ",")
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-      .filter { !$0.isEmpty && validIDs.contains($0) }
+      .filter { !$0.isEmpty }
     var unique: [String] = []
     for item in parsed where !unique.contains(item) {
       unique.append(item)
@@ -2564,8 +2596,10 @@ private struct NativeDownloaderEditorSheet: View {
 
 // MARK: - 4. 媒体服务器管理页（全量增删改，iOS 原生分组列表风格）
 
+/// 媒体服务器管理页，按全局策略隐藏纯音乐服务配置。
 @MainActor
 struct NativeMediaServersManagePage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
 
   @State private var items: [NativeMediaServerConf] = []
@@ -2605,7 +2639,11 @@ struct NativeMediaServersManagePage: View {
           } else {
             CinematicPanel(padding: 0) {
               VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                ForEach(
+                  Array(items.enumerated()).filter {
+                    policyStore.isMusicEnabled || $0.element.type.lowercased() != "navidrome"
+                  }, id: \.offset
+                ) { idx, item in
                   if idx > 0 { CinematicFormDivider() }
                   Button {
                     editingIndex = idx
@@ -2754,8 +2792,10 @@ struct NativeMediaServersManagePage: View {
   }
 }
 
+/// 媒体服务器编辑弹层，只提供当前策略允许的服务器类型。
 @MainActor
 private struct NativeMediaServerEditorSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   private static let serverTypes: [NativeBrandChoiceItem] = [
     NativeBrandChoiceItem(id: "emby", title: "Emby"),
     NativeBrandChoiceItem(id: "jellyfin", title: "Jellyfin"),
@@ -2815,7 +2855,9 @@ private struct NativeMediaServerEditorSheet: View {
                 .padding(.horizontal, 6)
               NativeBrandOptionGrid(
                 kind: .mediaServer,
-                items: Self.serverTypes,
+                items: Self.serverTypes.filter {
+                  policyStore.isMusicEnabled || $0.id != "navidrome"
+                },
                 selection: $type,
                 columns: 3
               )
@@ -2936,8 +2978,10 @@ private struct NativeMediaServerEditorSheet: View {
 
 // MARK: - 5. 播放偏好设置页（本机高频偏好 + 媒体服务器进度同步账号绑定）
 
+/// 原生播放偏好页，音乐专属设置随全局策略显隐。
 @MainActor
 struct NativePlaybackPreferencesPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
 
   @AppStorage("nativeV2.playback.aspectFill") private var aspectFill = false
@@ -3040,7 +3084,7 @@ struct NativePlaybackPreferencesPage: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("native-playback-video-engine")
                   }
-                  Text("常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核")
+                  Text("常规媒体走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -3254,14 +3298,16 @@ struct NativePlaybackPreferencesPage: View {
             }
           }
 
-          VStack(alignment: .leading, spacing: 10) {
-            Text("音乐播放").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-              .padding(.horizontal, 8)
-            CinematicPanel(padding: 0) {
-              Toggle("返回时收起为悬浮迷你播放条", isOn: $keepMusicMiniBar)
-                .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(minHeight: 54)
+          if policyStore.isMusicEnabled {
+            VStack(alignment: .leading, spacing: 10) {
+              Text("音乐播放").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+              CinematicPanel(padding: 0) {
+                Toggle("返回时收起为悬浮迷你播放条", isOn: $keepMusicMiniBar)
+                  .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
+                  .padding(.horizontal, 16).padding(.vertical, 12)
+                  .frame(minHeight: 54)
+              }
             }
           }
 
@@ -3369,8 +3415,10 @@ struct NativeMediaServerAccountBindingsPage: View {
 }
 
 /// 个人媒体服务器账号绑定列表与绑定/解绑交互区块（供独立「绑定媒体服务器账号」页与「播放偏好」页共同复用）。
+/// 媒体服务器个人账号绑定区，只投影当前可用的媒体服务。
 @MainActor
 private struct NativeMediaServerAccountBindingsSection: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let showSectionHeader: Bool
   var externalReloadToken: Int = 0
@@ -3452,7 +3500,12 @@ private struct NativeMediaServerAccountBindingsSection: View {
             .padding(16)
         } else {
           VStack(spacing: 0) {
-            ForEach(Array(accountBindings.enumerated()), id: \.element.id) { index, item in
+            ForEach(
+              Array(
+                accountBindings.filter {
+                  policyStore.isMusicEnabled || $0.serverType.lowercased() != "navidrome"
+                }.enumerated()), id: \.element.id
+            ) { index, item in
               if index > 0 {
                 CinematicFormDivider()
               }

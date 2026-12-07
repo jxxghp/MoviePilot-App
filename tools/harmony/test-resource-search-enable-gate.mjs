@@ -80,6 +80,7 @@ function createRepoHarness(getHandler) {
     repo,
     MoviePilotRepository: exports.MoviePilotRepository,
     parseResourceSearchEnable: exports.parseResourceSearchEnable,
+    parseMusicEnable: exports.parseMusicEnable,
     storage,
   }
 }
@@ -304,3 +305,36 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(agentSrc, /currentQuickSkills\(\):\s*string\[\][\s\S]*?if \(this\.resourceSearchEnable\)/)
   assert.match(agentSrc, /this\.resourceSearchEnable[\s\S]*?'检索资源、创建订阅、管理站点、识别文件与排查下载任务'[\s\S]*?'创建订阅、识别文件、查询媒体库与排查整理任务'/)
 })
+
+/** 共享策略解析默认开启；关闭后音乐请求不进入 transport，登出后复原。 */
+test('MUSIC_ENABLE 默认开启，显式关闭后隔离音乐请求并保持影视可用', async () => {
+  let payload = { success: true, data: {} };
+  const { repo, MoviePilotRepository, parseMusicEnable, storage } = createRepoHarness(async () => ({ status: 200, body: JSON.stringify(payload) }));
+  for (const value of [undefined, null, '', 'unknown', true, 1]) assert.equal(parseMusicEnable({ MUSIC_ENABLE: value }), true);
+  for (const value of [false, 0, 'false', 'OFF', 'no']) assert.equal(parseMusicEnable({ MUSIC_ENABLE: value }), false);
+  assert.equal(MoviePilotRepository.isMusicEnabled(), true);
+  payload = { success: true, data: { MUSIC_ENABLE: false } };
+  await repo.fetchGlobalAgentPolicy();
+  assert.equal(storage.get(MoviePilotRepository.KEY_MUSIC_ENABLE), false);
+  assert.equal(MoviePilotRepository.allowsMediaType('音乐'), false);
+  assert.equal(MoviePilotRepository.allowsMediaType('电影'), true);
+  assert.equal(MoviePilotRepository.allowsMediaSource('musicbrainz'), false);
+  assert.equal(MoviePilotRepository.allowsMediaSource('douban'), true);
+  let requests = 0;
+  repo.transport.execute = async () => { requests++; return { status: 200, body: '{}' }; };
+  delete repo.get;
+  assert.equal((await repo.get(['music', 'album', 'fixture'])).status, 403);
+  assert.equal((await repo.postJson(['mediaserver', 'stream-info', 'music'], '{}')).status, 403);
+  assert.equal((await repo.getMultiQuery(['media', 'search'], [['type', 'media'], ['type', 'music']])).status, 403);
+  assert.equal((await repo.get(['mediaserver', 'items'], { item_type: 'MusicAlbum' })).status, 403);
+  assert.equal((await repo.postJson(['subscribe'], '{"type":"音乐"}')).status, 403);
+  assert.equal((await repo.postJsonQuery(['transfer', 'manual'], {}, '{"media_source":"musicbrainz"}')).status, 403);
+  assert.equal((await repo.putJson(['subscribe', '1'], '{"type":"音乐"}')).status, 403);
+  assert.equal(requests, 0);
+  assert.equal((await repo.get(['discover', 'tmdb_movies'])).status, 200);
+  assert.equal(requests, 1);
+  assert.equal((await repo.postJson(['system', 'setting'], '{"type":"音乐","media_source":"musicbrainz"}')).status, 200);
+  assert.equal(requests, 2);
+  repo.clearSession();
+  assert.equal(MoviePilotRepository.isMusicEnabled(), true);
+});

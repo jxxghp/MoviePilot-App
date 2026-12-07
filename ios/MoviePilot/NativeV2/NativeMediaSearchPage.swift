@@ -411,6 +411,7 @@ private enum NativeMediaSearchResultKind: String, CaseIterable, Sendable {
 /// Cinematic 原生媒体搜索页，直接请求当前账号实例的搜索与来源 API。
 @MainActor
 struct NativeMediaSearchPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let zoomNamespace: Namespace.ID?
   let onSelect: (String, String?, String?) -> Void
@@ -557,6 +558,16 @@ struct NativeMediaSearchPage: View {
     }
     .onChange(of: externalSearchKind) { _ in
       consumeExternalSearchIfNeeded()
+    }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled {
+        if kind == .music { kind = .media }
+        if libraryFilter == .music { libraryFilter = .all }
+        selectedMusicAlbum = nil
+        selectedMusicArtist = nil
+        clearResults()
+      }
+      sourceLoadAttempt = UUID()
     }
     .onDisappear(perform: cancelSearch)
     .onChange(of: query) { value in
@@ -839,7 +850,9 @@ struct NativeMediaSearchPage: View {
   /// 媒体库分类筛选菜单（全部 / 电视剧 / 音乐）。
   private var libraryFilterMenu: some View {
     Menu {
-      ForEach(NativeLibrarySearchFilter.allCases) { option in
+      ForEach(
+        NativeLibrarySearchFilter.allCases.filter { policyStore.isMusicEnabled || $0 != .music }
+      ) { option in
         Button {
           guard libraryFilter != option else { return }
           libraryFilter = option
@@ -876,7 +889,9 @@ struct NativeMediaSearchPage: View {
 
   /// 后端动态来源筛选可多选，选择改变后重置页码并取消之前请求。
   private var sourceMenu: some View {
-    let options = sources.filter { $0.supports(kind) }
+    let options = sources.filter {
+      $0.supports(kind) && policyStore.policy.allowsMediaSource($0.mediaSource)
+    }
     return Menu {
       if sourceFailure {
         Button {
@@ -941,8 +956,11 @@ struct NativeMediaSearchPage: View {
 
   /// 按后端已启用媒体模块过滤可用的搜索分类；模块列表尚未返回时先展示全部避免闪烁。
   private var availableKinds: [NativeMediaSearchType] {
-    guard !sources.isEmpty else { return NativeMediaSearchType.allCases }
-    return NativeMediaSearchType.allCases.filter { candidate in
+    let enabledKinds = NativeMediaSearchType.allCases.filter {
+      policyStore.isMusicEnabled || $0 != .music
+    }
+    guard !sources.isEmpty else { return enabledKinds }
+    return enabledKinds.filter { candidate in
       if candidate == .library { return true }
       return sources.contains { $0.supports(candidate) }
     }
@@ -1402,6 +1420,7 @@ struct NativeMediaSearchPage: View {
 
   /// 提交时同步记录关键词、类型和来源，后续页面不会混入编辑中的条件。
   private func submitSearch() {
+    guard policyStore.isMusicEnabled || kind != .music else { return }
     guard !trimmedQuery.isEmpty else { return }
     searchFocused = false
     recordRecentQuery(trimmedQuery)
@@ -1478,7 +1497,9 @@ struct NativeMediaSearchPage: View {
 
   /// 同步占用加载状态再启动请求，同一页不能被连续点击重复发出。
   private func startRequest(for criteria: NativeMediaSearchQuery, page: Int) {
-    guard committedQuery == criteria, !isSearching else { return }
+    guard committedQuery == criteria, !isSearching,
+      policyStore.isMusicEnabled || criteria.kind != .music
+    else { return }
     let generation = UUID()
     searchGeneration = generation
     isSearching = true
@@ -1493,10 +1514,13 @@ struct NativeMediaSearchPage: View {
       do {
         if criteria.kind == .library {
           let loadedLibrary = try await fetchLibraryResults(
-            term: criteria.term, types: criteria.libraryFilter.queryTypes, limit: 40)
+            term: criteria.term,
+            types: criteria.libraryFilter.queryTypes.filter {
+              policyStore.policy.allowsMediaType($0)
+            }, limit: 40)
           try session.checkActive(requiring: discoveryPermission)
           guard searchGeneration == generation, committedQuery == criteria else { return }
-          libraryResults = loadedLibrary
+          libraryResults = loadedLibrary.filter { policyStore.policy.allowsMediaType($0.type) }
           loadedPage = 1
           hasMore = false
           return
@@ -1514,7 +1538,9 @@ struct NativeMediaSearchPage: View {
           endpoint, as: [NativeMediaSearchItem].self, requiring: discoveryPermission)
         try session.checkActive(requiring: discoveryPermission)
         guard searchGeneration == generation, committedQuery == criteria else { return }
-        let values = response.value
+        let values = response.value.filter {
+          policyStore.isMusicEnabled || ![.music, .artist].contains($0.resultKind)
+        }
         var existing = Set(results.map(\.id))
         let additions = values.filter { existing.insert($0.id).inserted }
         results += additions
@@ -1563,6 +1589,7 @@ struct NativeMediaSearchPage: View {
 
   /// 获取真实来源目录并自动剪除后台高级设置中已关闭的模块；目录失败不阻止未筛选的核心搜索。
   private func loadSources() async {
+    await policyStore.ensureLoaded()
     let attempt = sourceLoadAttempt
     isLoadingSources = true
     defer {

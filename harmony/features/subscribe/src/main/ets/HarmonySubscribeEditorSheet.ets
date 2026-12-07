@@ -69,6 +69,7 @@ function hasEditorPreset(options: SubscribeEditorFilterOption[], current: string
  */
 @Component
 export struct HarmonySubscribeEditorSheet {
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#E50914';
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
@@ -110,11 +111,19 @@ export struct HarmonySubscribeEditorSheet {
   @State private deletingSubscribe: boolean = false;
   @State private errorTip: string = '';
 
+  /** 首次打开前核对媒体类型，关闭音乐时不发起辅助请求。 */
   aboutToAppear(): void {
+    if (!MoviePilotRepository.allowsMediaType(this.item.type)) { this.onDismiss(); return; }
     this.hydrateFromItem();
     this.loadAuxiliaryOptions();
   }
 
+  /** 撤销已经打开的音乐编辑器，原订阅与草稿不写回服务器。 */
+  private onMusicPolicyChanged(): void {
+    if (!MoviePilotRepository.allowsMediaType(this.item.type)) { this.onDismiss(); }
+  }
+
+  /** 将原订阅完整投影到编辑草稿。 */
   private hydrateFromItem(): void {
     const sub = this.item;
     this.edQuality = MoviePilotRepository.normalizeSubscribeFilterOption('quality', sub.quality ?? '');

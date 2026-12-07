@@ -125,6 +125,7 @@ fun MediaServerLibraryScreen(
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
     onOpenServerDetail: ((itemId: String, server: String, title: String, poster: String?) -> Unit)? = null,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
@@ -168,7 +169,7 @@ fun MediaServerLibraryScreen(
         MediaServerBrowsePager { startIndex -> query.fetchPage(repository, startIndex) }
     }
     val browseState by pager.state.collectAsState()
-    val items = browseState.items
+    val items = browseState.items.filter { repository.allowsMediaType(it.type) }
     val totalCount = browseState.totalCount
     val isLoading = browseState.isLoading
     val isLoadingMore = browseState.isLoadingMore
@@ -176,13 +177,14 @@ fun MediaServerLibraryScreen(
     var isRefreshing by remember(pager) { mutableStateOf(false) }
     var statusTip by remember { mutableStateOf<String?>(null) }
 
-    val isMusicLib = activeLibraryType.equals("音乐", ignoreCase = true) ||
-        activeLibraryType.equals("music", ignoreCase = true)
+    val isMusicLib = !repository.allowsMediaType(activeLibraryType) || activeLibraryType.equals("音乐", ignoreCase = true) ||
+        activeLibraryType.equals("music", ignoreCase = true) || activeServerType.equals("navidrome", ignoreCase = true)
     val columns = if (isMusicLib) AdaptiveDeviceLayout.squareGridColumns() else AdaptiveDeviceLayout.posterGridColumns()
 
     /** 刷新时替换整页条目，重新读取当前服务器用户的观看状态。 */
     suspend fun reload(showSpinner: Boolean = true) {
         try {
+            if (!musicFeatureEnabled && isMusicLib) return
             pager.reload(showSpinner)
             lastReloadAtMs = System.currentTimeMillis()
         } finally {
@@ -221,10 +223,11 @@ fun MediaServerLibraryScreen(
         if (foregroundRevision > 0) reloadIfContentInvalidated()
     }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, musicFeatureEnabled) {
+        if (!musicFeatureEnabled && isMusicLib) { onBack(); return@LaunchedEffect }
         coroutineScope {
             isLoadingLibraries = true
-            clients = repository.fetchMediaServerClients()
+            clients = repository.fetchMediaServerClients().filter { musicFeatureEnabled || it.type.lowercase() != "navidrome" }
             if (clients.isNotEmpty() && clients.none { it.name == activeServer }) {
                 val matched = clients.firstOrNull { it.name.equals(activeServer, ignoreCase = true) }
                     ?: clients.firstOrNull { it.type.equals(activeServer, ignoreCase = true) }
@@ -234,7 +237,7 @@ fun MediaServerLibraryScreen(
             } else {
                 clients.firstOrNull { it.name == activeServer }?.let { activeServerType = it.type }
             }
-            libraries = repository.fetchMediaServerLibraries(activeServer.ifBlank { null })
+            libraries = repository.fetchMediaServerLibraries(activeServer.ifBlank { null }).filter { repository.allowsMediaType(it.type) }
             isLoadingLibraries = false
             if (activeLibraryId.isBlank() && libraries.isNotEmpty()) {
                 activeLibraryId = libraries.first().id
@@ -252,8 +255,8 @@ fun MediaServerLibraryScreen(
         committedSearch = trimmed
     }
 
-    LaunchedEffect(pager, isLoadingLibraries) {
-        if (!isLoadingLibraries) {
+    LaunchedEffect(pager, isLoadingLibraries, musicFeatureEnabled) {
+        if (!isLoadingLibraries && (musicFeatureEnabled || !isMusicLib)) {
             gridState.scrollToItem(0)
             filterOptions = repository.fetchMediaServerFilters(query.server, query.libraryId)
             reload()
@@ -261,7 +264,8 @@ fun MediaServerLibraryScreen(
     }
 
     // 在页面作用域观察触底，避免网格单元的重组、回收或加载标记变化取消网络请求。
-    LaunchedEffect(pager, gridState) {
+    LaunchedEffect(pager, gridState, musicFeatureEnabled) {
+        if (!musicFeatureEnabled && isMusicLib) return@LaunchedEffect
         combine(pager.state, snapshotFlow {
             val layout = gridState.layoutInfo
             (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) to layout.totalItemsCount
@@ -376,7 +380,7 @@ fun MediaServerLibraryScreen(
                                             selectedYear = null
                                             scope.launch {
                                                 isLoadingLibraries = true
-                                                libraries = repository.fetchMediaServerLibraries(cli.name)
+                                                libraries = repository.fetchMediaServerLibraries(cli.name).filter { repository.allowsMediaType(it.type) }
                                                 isLoadingLibraries = false
                                                 libraries.firstOrNull()?.let { first ->
                                                     activeLibraryId = first.id

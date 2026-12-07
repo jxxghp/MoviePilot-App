@@ -161,6 +161,7 @@ fun DashboardScreen(
     onOpenMedalShowcase: (CommunityProfile, String) -> Unit,
     permissions: PermissionsFfi? = null,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -661,14 +662,16 @@ fun DashboardScreen(
                                             tint = colors.cyan,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        StatGridCard(
-                                            count = formatNumber(stats.musicCount),
-                                            label = "音乐",
-                                            delta = "本月 +${stats.musicCountMonth}",
-                                            icon = Icons.Rounded.MusicNote,
-                                            tint = colors.pink,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        if (musicFeatureEnabled) {
+                                            StatGridCard(
+                                                count = formatNumber(stats.musicCount),
+                                                label = "音乐",
+                                                delta = "本月 +${stats.musicCountMonth}",
+                                                icon = Icons.Rounded.MusicNote,
+                                                tint = colors.pink,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 } else {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -698,14 +701,16 @@ fun DashboardScreen(
                                             tint = colors.cyan,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        StatGridCard(
-                                            count = formatNumber(stats.musicCount),
-                                            label = "音乐",
-                                            delta = "本月 +${stats.musicCountMonth}",
-                                            icon = Icons.Rounded.MusicNote,
-                                            tint = colors.pink,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        if (musicFeatureEnabled) {
+                                            StatGridCard(
+                                                count = formatNumber(stats.musicCount),
+                                                label = "音乐",
+                                                delta = "本月 +${stats.musicCountMonth}",
+                                                icon = Icons.Rounded.MusicNote,
+                                                tint = colors.pink,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }

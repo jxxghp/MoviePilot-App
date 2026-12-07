@@ -689,7 +689,11 @@ struct NativeSystemModulesPage: View {
       if directories.isEmpty {
         emptyCard("暂无目录映射配置，点击右上角「+」新增整理目录。")
       } else {
-        ForEach(Array(directories.enumerated()), id: \.offset) { idx, dir in
+        ForEach(
+          Array(directories.enumerated()).filter {
+            policyStore.policy.allowsMediaType($0.element.mediaType)
+          }, id: \.offset
+        ) { idx, dir in
           Button {
             editingDirectoryIndex = idx
           } label: {
@@ -846,7 +850,9 @@ struct NativeSystemModulesPage: View {
       if mediaservers.isEmpty {
         emptyCard("暂无已配置媒体服务器")
       } else {
-        ForEach(mediaservers) { item in
+        ForEach(
+          mediaservers.filter { policyStore.isMusicEnabled || $0.type.lowercased() != "navidrome" }
+        ) { item in
           serviceRowCard(item, iconKind: .mediaServer)
         }
       }
@@ -2124,6 +2130,7 @@ private struct NativeNotificationEditorSheet: View {
 /// 目录编辑保持实例身份与品牌分离，显式保存时才固定旧类型首项。
 @MainActor
 private struct NativeDirectoryEditorSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let initial: NativeDirectoryConfig?
   let storages: [NativeStorageConfig]
   var onDelete: (() -> Void)? = nil
@@ -2306,7 +2313,9 @@ private struct NativeDirectoryEditorSheet: View {
           dirMenuRow(
             title: "媒体类型",
             value: mediaType.isEmpty ? "全部" : mediaType,
-            options: [("", "全部"), ("电影", "电影"), ("电视剧", "电视剧"), ("音乐", "音乐")],
+            options: [("", "全部"), ("电影", "电影"), ("电视剧", "电视剧"), ("音乐", "音乐")].filter {
+              policyStore.isMusicEnabled || $0.0 != "音乐"
+            },
             selection: $mediaType
           )
           CinematicFormDivider()

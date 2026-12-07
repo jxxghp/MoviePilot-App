@@ -7,6 +7,7 @@ import SwiftUI
 /// 原生捷径与诊断工具集：覆盖系统检查、网络测试、名称识别与规则测试、词表管理、结构化实时日志与定时服务。
 @MainActor
 struct NativeDiagnosticsToolsPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 诊断与快捷工具分区。
   enum Tool: String, CaseIterable, Identifiable {
     case health = "系统检查"
@@ -220,6 +221,9 @@ struct NativeDiagnosticsToolsPage: View {
         trailingAction
           .tint(.primary)
       }
+    }
+    .onChange(of: policyStore.isMusicEnabled) { _ in
+      if !policyStore.policy.allowsMediaSource(selectedMediaSource) { selectedMediaSource = "" }
     }
     .task(id: tool) { await loadCurrentTool() }
     .task(id: "\(tool.rawValue)|\(liveFollow)") {
@@ -621,7 +625,8 @@ struct NativeDiagnosticsToolsPage: View {
                   Text("系统默认")
                 }
               }
-              ForEach(mediaSources) { src in
+              ForEach(mediaSources.filter { policyStore.policy.allowsMediaSource($0.mediaSource) })
+              { src in
                 Button {
                   selectedMediaSource = src.mediaSource
                 } label: {

@@ -442,6 +442,7 @@ fun SubscribeSearchSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -597,9 +598,11 @@ fun SubscribeSearchSettingsScreen(
                                     SimpleSettingRow("电视剧默认订阅规则", "画质与洗版预设") {
                                         scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("电视剧") }
                                     }
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("音乐默认订阅规则", "音质与码率预设") {
-                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("音乐") }
+                                    if (musicFeatureEnabled) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                        SimpleSettingRow("音乐默认订阅规则", "音质与码率预设") {
+                                            scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("音乐") }
+                                        }
                                     }
                                 }
                             }
@@ -610,7 +613,7 @@ fun SubscribeSearchSettingsScreen(
         }
     }
 
-    defaultRuleDraft?.let { ruleDraft ->
+    defaultRuleDraft?.takeIf { musicFeatureEnabled || repository.allowsMediaType(it.type) }?.let { ruleDraft ->
         SubscribeEditorSheet(
             item = ruleDraft,
             repository = repository,
@@ -732,6 +735,7 @@ fun MediaSourcesSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -771,7 +775,7 @@ fun MediaSourcesSettingsScreen(
 
     ExpressiveTintedScaffold(
         title = "媒体数据源",
-        subtitle = if (isLoading) "正在同步搜索与刮削来源…" else "已启用 ${selected.size} 个搜索与刮削来源",
+        subtitle = if (isLoading) "正在同步搜索与刮削来源…" else "已启用 ${selected.count { repository.allowsMediaSource(it) }} 个搜索与刮削来源",
         onBack = onBack,
         actions = {
             Surface(
@@ -825,7 +829,7 @@ fun MediaSourcesSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(allSources, key = { it.id }) { src ->
+                    items(allSources.filter { musicFeatureEnabled || repository.allowsMediaSource(it.id) }, key = { it.id }) { src ->
                         val isSel = src.id in selected
                         CinematicPanel(
                             padding = 14.dp,
@@ -1133,6 +1137,7 @@ fun MediaServersSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -1197,7 +1202,7 @@ fun MediaServersSettingsScreen(
                         }
                     }
                 }
-                items(list, key = { it.name }) { ms ->
+                items(list.filter { musicFeatureEnabled || it.type.lowercase() != "navidrome" }, key = { it.name }) { ms ->
                     CinematicPanel(
                         padding = 16.dp,
                         modifier = Modifier.clickable {
@@ -1370,6 +1375,7 @@ fun DirectoriesStorageSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -1452,7 +1458,7 @@ fun DirectoriesStorageSettingsScreen(
                             scrollable = false,
                         )
                     } else {
-                    dirs.forEach { d ->
+                    dirs.filter { musicFeatureEnabled || repository.allowsDirectory(it) }.forEach { d ->
                         val transferLabel = when (d.transferType.lowercase()) {
                             "link" -> "硬链接"
                             "softlink" -> "软链接"
@@ -2468,6 +2474,7 @@ fun PlaybackPreferencesScreen(
     repository: MoviePilotRepository? = null,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled = repository?.musicEnabled?.collectAsState()?.value ?: true
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val store = remember(context) { PlaybackPreferencesStore(context) }
@@ -2527,7 +2534,7 @@ fun PlaybackPreferencesScreen(
     val resizeModes = remember { listOf(0 to "等比适应", 1 to "裁切铺满", 2 to "拉伸全屏") }
     val engineChoices = remember {
         listOf(
-            Triple("auto", "自动选择（推荐）", "常规影片与音乐走 Media3 省电秒开；MKV、多声道原盘或特效字幕自动切换 MPV 全能内核"),
+            Triple("auto", "自动选择（推荐）", "常规媒体走 Media3 省电秒开；MKV、多声道原盘或特效字幕自动切换 MPV 全能内核"),
             Triple("native", "系统原生（Media3）", "起播最快、最省电，原生支持画中画与 MediaCodec 硬解"),
             Triple("enhanced", "全能增强（MPV）", "全格式直播，支持视频软解、完整 ASS 动漫特效与 PGS 蓝光字幕"),
         )
@@ -2838,20 +2845,22 @@ fun PlaybackPreferencesScreen(
                             )
                         }
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("音乐返回保留迷你播控条", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                Text("音频全屏页按返回键收起为底部悬浮迷你条，关闭则直接停止", color = colors.textMuted, fontSize = 12.sp)
+                        if (musicFeatureEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("音乐返回保留迷你播控条", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Text("音频全屏页按返回键收起为底部悬浮迷你条，关闭则直接停止", color = colors.textMuted, fontSize = 12.sp)
+                                }
+                                Switch(
+                                    checked = store.keepMusicMiniBar,
+                                    onCheckedChange = { store.updateKeepMusicMiniBar(it) },
+                                    colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
+                                )
                             }
-                            Switch(
-                                checked = store.keepMusicMiniBar,
-                                onCheckedChange = { store.updateKeepMusicMiniBar(it) },
-                                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
-                            )
                         }
                     }
                 }
@@ -2874,7 +2883,7 @@ fun PlaybackPreferencesScreen(
                         HorizontalDivider(color = colors.divider)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("默认视频倍速", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("仅对视频生效，音乐固定以 1.0x 原速启动", color = colors.textMuted, fontSize = 12.sp)
+                            Text("默认播放速度仅对视频生效", color = colors.textMuted, fontSize = 12.sp)
                             Spacer(Modifier.height(2.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 speeds.forEach { (spd, label) ->
@@ -2966,7 +2975,7 @@ fun PlaybackPreferencesScreen(
                                 }
                                 else -> {
                                     Column {
-                                        bindings.forEachIndexed { idx, item ->
+                                        bindings.filter { musicFeatureEnabled || it.serverType.lowercase() != "navidrome" }.forEachIndexed { idx, item ->
                                             if (idx > 0) {
                                                 HorizontalDivider(
                                                     color = colors.divider,
@@ -3609,6 +3618,7 @@ fun MediaServerAccountBindingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -3708,7 +3718,7 @@ fun MediaServerAccountBindingsScreen(
                             }
                             else -> {
                                 Column {
-                                    bindings.forEachIndexed { idx, item ->
+                                    bindings.filter { musicFeatureEnabled || it.serverType.lowercase() != "navidrome" }.forEachIndexed { idx, item ->
                                         if (idx > 0) {
                                             HorizontalDivider(
                                                 color = colors.divider,
