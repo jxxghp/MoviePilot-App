@@ -108,6 +108,45 @@ fun AppUpdateSettingsPanel(
 
     CinematicPanel(padding = 0.dp, showsShadow = false) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            NativeSettingsItemRow(
+                icon = Icons.Outlined.Info,
+                title = "当前版本",
+                subtitle = if (isChecking) "正在检查最新版本…" else "v$currentVersion",
+                onClick = if (!isChecking && !isInstalling) {
+                    { scope.launch { checkForUpdates(showUpToDate = true) } }
+                } else {
+                    null
+                },
+                trailing = {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.secondaryContainer.copy(
+                                    alpha = if (!isChecking && !isInstalling) 0.78f else 0.42f,
+                                ),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = if (isChecking) "检查中" else "检查更新",
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                },
+            )
+            NativeSettingsDivider()
             NativeSettingsToggleRow(
                 icon = Icons.Rounded.SystemUpdateAlt,
                 title = "自动检查更新",
@@ -161,45 +200,6 @@ fun AppUpdateSettingsPanel(
                     }
                 } else {
                     null
-                },
-            )
-            NativeSettingsDivider()
-            NativeSettingsItemRow(
-                icon = Icons.Outlined.Info,
-                title = "当前版本",
-                subtitle = if (isChecking) "正在检查最新版本…" else "v$currentVersion",
-                onClick = if (!isChecking && !isInstalling) {
-                    { scope.launch { checkForUpdates(showUpToDate = true) } }
-                } else {
-                    null
-                },
-                trailing = {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                MaterialTheme.colorScheme.secondaryContainer.copy(
-                                    alpha = if (!isChecking && !isInstalling) 0.78f else 0.42f,
-                                ),
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (isChecking) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = if (isChecking) "检查中" else "检查更新",
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
                 },
             )
         }
