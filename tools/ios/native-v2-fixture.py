@@ -19,6 +19,9 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 class NativeFixture(ThreadingHTTPServer):
     """四个部署子路径模拟隔离实例，控制端点只保存合成状态与请求计数。"""
 
+    # 主壳会并发读取多组业务与图片；默认 5 个待接入连接会被突发请求挤满，导致夹具自身重置连接。
+    request_queue_size = 128
+
     def __init__(self, port):
         """绑定 IPv4 回环；允许测试使用系统分配端口，不暴露局域网服务。"""
         self.lock = threading.Lock()

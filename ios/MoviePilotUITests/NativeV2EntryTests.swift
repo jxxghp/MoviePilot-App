@@ -1093,6 +1093,38 @@ final class NativeV2EntryTests: XCTestCase {
     }
   }
 
+  /// 全权限 iPad 登录后与横竖屏冷启动均能构建完整侧栏；配合 1 MB 模拟器主线程栈复现真机导航构建边界。
+  func testIPadLoginAndColdLaunchWithSidebarTabs() async throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else {
+      throw XCTSkip("仅在 iPad 模拟器验证完整自适应侧栏。")
+    }
+    let app = try await signInToNativeBusiness()
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    XCTAssertTrue(app.buttons["native-discover-more-热门电影"].waitForExistence(timeout: 15))
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      app.terminate()
+      XCUIDevice.shared.orientation = orientation
+      // 移除实例选择器的启动覆盖，让 App 通过持久化的会话完成真实冷启动恢复。
+      app.launchArguments = arguments
+      app.launch()
+      XCTAssertTrue(app.buttons["native-discover-more-热门电影"].waitForExistence(timeout: 15))
+      let mine = sidebarOrTabElement("我的", app: app)
+      XCTAssertTrue(mine.waitForExistence(timeout: 8))
+      mine.tap()
+      XCTAssertTrue(app.scrollViews["native-dashboard-scroll"].waitForExistence(timeout: 12))
+      let discover = sidebarOrTabElement("发现", app: app)
+      XCTAssertTrue(discover.waitForExistence(timeout: 8))
+      discover.tap()
+      XCTAssertTrue(app.buttons["native-discover-more-热门电影"].waitForExistence(timeout: 12))
+      XCTAssertEqual(app.webViews.count, 0)
+    }
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/login/access-token"], 1)
+  }
+
   /// 从发现栏打开全部、加载下一页并进入选中作品；图片只由当前服务代理。
   func testNativeDiscoverLoadsArtworkAndPaginatedDetail() async throws {
     let app = try await signInToNativeBusiness()
@@ -1101,6 +1133,9 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(more.waitForExistence(timeout: 12))
     try await waitForArtwork("a", minimum: 4)
     captureDiscoverScrollPhases(app, prefix: "native-v2-discover")
+    // iPad 宽屏缓冲区可能已为首页横向栏目预取第二页；单独核验进入网格后的分页请求。
+    let beforeGrid = try await stats()
+    let previousSecondPageCount = beforeGrid["a"]?["discover:tmdb_movies:2"] ?? 0
     tap(more, app: app)
     let added = app.buttons["native-discover-grid-poster-themoviedb|113|电影"]
     for _ in 0..<6 where !added.exists { app.swipeUp() }
@@ -1114,7 +1149,7 @@ final class NativeV2EntryTests: XCTestCase {
     capture("native-v2-discover-detail")
     XCTAssertEqual(app.webViews.count, 0)
     let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["discover:tmdb_movies:2"], 1)
+    XCTAssertEqual((counts["a"]?["discover:tmdb_movies:2"] ?? 0) - previousSecondPageCount, 1)
     XCTAssertEqual(counts["a"]?["GET api/v1/media/113"], 1)
     XCTAssertGreaterThan(counts["a"]?["image-served"] ?? 0, 0)
     XCTAssertNil(counts["a"]?["image-auth-rejected"])
@@ -4575,7 +4610,7 @@ final class NativeV2EntryTests: XCTestCase {
   private func dismissSystemPasswordSavePrompt(
     _ app: XCUIApplication, timeout: TimeInterval = 5
   ) {
-    let prompt = systemPasswordSavePromptSheet(app)
+    let prompt = systemPasswordSavePrompt(app)
     guard prompt.waitForExistence(timeout: timeout) else { return }
     dismissMatchedPasswordPrompt(prompt)
   }
@@ -4583,16 +4618,19 @@ final class NativeV2EntryTests: XCTestCase {
   /// 零等待检查并关闭晚到的系统密码保存弹窗，供后续滚动揭示与点击流程兜底调用。
   @discardableResult
   private func dismissSystemPasswordSavePromptIfPresent(_ app: XCUIApplication) -> Bool {
-    let prompt = systemPasswordSavePromptSheet(app)
+    let prompt = systemPasswordSavePrompt(app)
     guard prompt.exists else { return false }
     return dismissMatchedPasswordPrompt(prompt)
   }
 
-  /// 仅识别系统密码保存提示，避免误关闭业务 Sheet 或助手菜单。
-  private func systemPasswordSavePromptSheet(_ app: XCUIApplication) -> XCUIElement {
-    app.sheets.matching(
+  /// 系统密码保存提示在 iPadOS 27 上以 Alert 呈现；统一匹配 Sheet 与 Alert，仍只拒绝系统保存合成密码的提示。
+  private func systemPasswordSavePrompt(_ app: XCUIApplication) -> XCUIElement {
+    let types = [XCUIElement.ElementType.sheet.rawValue, XCUIElement.ElementType.alert.rawValue]
+    return app.descendants(matching: .any).matching(
       NSPredicate(
-        format: "label CONTAINS[c] 'Password' OR label CONTAINS '密码' OR label CONTAINS '密碼'"
+        format:
+          "elementType IN %@ AND (label CONTAINS[c] 'Password' OR label CONTAINS '密码' OR label CONTAINS '密碼')",
+        types
       )
     ).firstMatch
   }

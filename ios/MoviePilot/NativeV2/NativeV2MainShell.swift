@@ -6,6 +6,22 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
+/// 为 iPad 标签提供固定大小的类型边界，避免 TabSection 在真机约 1 MB 的主线程栈上同时展开全部业务导航树。
+@MainActor
+private struct NativeIPadTabRoot: View {
+  private let makeContent: () -> AnyView
+
+  /// 只保存页面构建闭包，待标签根视图求值时再构建业务导航栈，释放 TabView / TabSection 的构建栈帧。
+  init<Content: View>(@ViewBuilder content: @escaping () -> Content) {
+    makeContent = { AnyView(content()) }
+  }
+
+  /// 在标签自己的更新阶段构建页面，并截断庞大导航树向 TabContent 泛型类型的传播。
+  var body: some View {
+    makeContent()
+  }
+}
+
 /// 已认证 MoviePilot 的原生主导航：统一 4+1 主架构（发现 / 订阅 / 我的 / 更多 + 右侧独立动态或全局搜索按钮），跨 iPhone、iPad 与 iPhone Duo 自适应呈现。
 @MainActor
 struct NativeV2MainShell<PluginDestination: View>: View {
@@ -856,18 +872,18 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     TabView(selection: tabSelection) {
       if canDiscover {
         Tab(t("发现"), image: "DiscoverCards", value: Page.discover) {
-          discoveryTab
+          NativeIPadTabRoot { discoveryTab }
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
       if canSubscribe {
         Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
-          subscriptionsTab
+          NativeIPadTabRoot { subscriptionsTab }
         }
         .accessibilityIdentifier("native-v2-tab-订阅")
       }
       Tab(value: Page.mine) {
-        mineTab
+        NativeIPadTabRoot { mineTab }
       } label: {
         if let avatar = displayedMineTabAvatar {
           Label {
@@ -882,7 +898,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       .accessibilityIdentifier("native-v2-tab-我的")
 
       Tab(t("更多"), systemImage: "square.grid.2x2", value: Page.more) {
-        moreTab
+        NativeIPadTabRoot { moreTab }
       }
       .accessibilityIdentifier("native-v2-tab-更多")
 
@@ -893,7 +909,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           value: Page.search,
           role: trailingTabRole
         ) {
-          searchTab
+          NativeIPadTabRoot { searchTab }
         }
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
@@ -905,7 +921,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("我的订阅"), systemImage: "bookmark.fill",
               value: Page.sidebarWorkspace(.subscriptions)
             ) {
-              sidebarWorkspaceTab(.subscriptions)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.subscriptions) }
             }
             .accessibilityIdentifier("native-sidebar-subscriptions")
 
@@ -913,7 +929,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("订阅日历"), systemImage: "calendar",
               value: Page.sidebarWorkspace(.calendar)
             ) {
-              sidebarWorkspaceTab(.calendar)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.calendar) }
             }
             .accessibilityIdentifier("native-sidebar-calendar")
           }
@@ -922,7 +938,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("站点资源"), systemImage: "magnifyingglass.circle.fill",
               value: Page.sidebarWorkspace(.resources)
             ) {
-              sidebarWorkspaceTab(.resources)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.resources) }
             }
             .accessibilityIdentifier("native-sidebar-resources")
           }
@@ -932,7 +948,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
                 t("下载"), systemImage: "arrow.down.circle.fill",
                 value: Page.sidebarWorkspace(.downloads)
               ) {
-                sidebarWorkspaceTab(.downloads)
+                NativeIPadTabRoot { sidebarWorkspaceTab(.downloads) }
               }
               .accessibilityIdentifier("native-sidebar-downloads")
             }
@@ -941,7 +957,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("文件管理"), systemImage: "folder.fill",
               value: Page.sidebarWorkspace(.files)
             ) {
-              sidebarWorkspaceTab(.files)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.files) }
             }
             .accessibilityIdentifier("native-sidebar-files")
 
@@ -949,7 +965,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("整理历史"), systemImage: "clock.arrow.circlepath",
               value: Page.sidebarWorkspace(.history)
             ) {
-              sidebarWorkspaceTab(.history)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.history) }
             }
             .accessibilityIdentifier("native-sidebar-history")
 
@@ -957,7 +973,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("工作流"), systemImage: "flowchart",
               value: Page.sidebarWorkspace(.workflows)
             ) {
-              sidebarWorkspaceTab(.workflows)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.workflows) }
             }
             .accessibilityIdentifier("native-sidebar-workflows")
           }
@@ -966,7 +982,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               t("插件"), systemImage: "puzzlepiece.extension.fill",
               value: Page.sidebarWorkspace(.pluginMarket)
             ) {
-              sidebarWorkspaceTab(.pluginMarket)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.pluginMarket) }
             }
             .accessibilityIdentifier("native-sidebar-plugins")
           }
@@ -977,17 +993,17 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       TabSection(t("快捷工具")) {
         if canDiscover && policyStore.isMusicEnabled {
           Tab(t("音乐"), systemImage: "music.note.list", value: Page.sidebarWorkspace(.music)) {
-            sidebarWorkspaceTab(.music)
+            NativeIPadTabRoot { sidebarWorkspaceTab(.music) }
           }
           .accessibilityIdentifier("native-sidebar-music")
         }
         Tab(t("消息中心"), systemImage: "bell.fill", value: Page.sidebarWorkspace(.messages)) {
-          sidebarWorkspaceTab(.messages)
+          NativeIPadTabRoot { sidebarWorkspaceTab(.messages) }
         }
         .accessibilityIdentifier("native-sidebar-messages")
 
         Tab(t("智能助手"), systemImage: "text.bubble", value: Page.sidebarWorkspace(.agent)) {
-          sidebarWorkspaceTab(.agent)
+          NativeIPadTabRoot { sidebarWorkspaceTab(.agent) }
         }
         .accessibilityIdentifier("native-sidebar-agent")
       }
