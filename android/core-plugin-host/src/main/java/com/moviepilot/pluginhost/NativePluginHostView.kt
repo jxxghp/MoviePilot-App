@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -272,10 +274,6 @@ internal data class NativePluginGridRow(
     val slots: List<NativePluginRowSlot>,
     val fullWidthSingle: Boolean = false,
 )
-
-/** 读取节点子节点列表，兼容 MoviePilot 标准 `content` 与部分文档示例使用的 `children`。 */
-private fun JsonObject.vuetifyChildren(): JsonArray =
-    this["content"].safeArr() ?: this["children"].safeArr() ?: JsonArray(emptyList())
 
 /** 解析正数像素/dp 尺寸，显式忽略百分比（如 `100%`）与 `auto`。 */
 internal fun parseVuetifyDimensionDp(raw: String?): Float? {
@@ -1291,11 +1289,10 @@ private fun RenderVuetifyNode(
         return
     }
     val obj = element.safeObj() ?: return
-    val comp = obj.safeStr("component") ?: return
+    val comp = normalizeVuetifyDataComponent(obj.safeStr("component") ?: return)
     val compLower = comp.lowercase()
     if (compLower in setOf("style", "script", "link", "meta", "vdialogclosebtn")) return
     val props = obj["props"].safeObj() ?: JsonObject(emptyMap())
-    val events = obj["events"].safeObj()
     val children = obj.vuetifyChildren()
     val ownText = obj.safeStr("text") ?: props.safeStr("text") ?: props.safeStr("title")
 
@@ -1303,17 +1300,29 @@ private fun RenderVuetifyNode(
         "VApexChart", "VChart" -> RenderApexChart(props)
 
         "VBtn" -> {
-            val clickEv = events?.get("click").safeObj()
-            val api = clickEv?.safeStr("api") ?: props.safeStr("api")
-            val method = clickEv?.safeStr("method") ?: props.safeStr("method") ?: "GET"
-            val params = clickEv?.get("params")?.toString()
-            val txt = ownText ?: collectAllText(children).ifBlank { "执行" }
-            Button(
-                onClick = { if (!api.isNullOrBlank()) onInvokeApi(api, method, params) },
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent.copy(alpha = 0.24f), contentColor = colors.textPrimary),
-                shape = CircleShape,
-            ) {
-                Text(txt, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            val plan = planVuetifyButtonNode(obj)
+            if (plan.children.isNotEmpty()) {
+                // 图片链接不套 Material Button 的默认内边距/最小高度，也不把 tooltip 当作可见标题。
+                // 仍仅在用户点击时触发既有 API，不将 href 自动变成浏览器或实例导航。
+                val contentModifier = if (!plan.api.isNullOrBlank()) {
+                    Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        onInvokeApi(plan.api, plan.method, plan.paramsJson)
+                    }
+                } else {
+                    Modifier
+                }
+                Column(modifier = contentModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    plan.text?.takeIf(String::isNotBlank)?.let { Text(it, color = colors.textPrimary, fontSize = 13.sp) }
+                    plan.children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
+                }
+            } else {
+                Button(
+                    onClick = { if (!plan.api.isNullOrBlank()) onInvokeApi(plan.api, plan.method, plan.paramsJson) },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent.copy(alpha = 0.24f), contentColor = colors.textPrimary),
+                    shape = CircleShape,
+                ) {
+                    Text(plan.text.orEmpty(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -1402,7 +1411,12 @@ private fun RenderVuetifyNode(
                 }
             } else if (css.contains("d-flex") && !css.contains("flex-column") && children.size in 2..4 && !obj.toString().contains("VApexChart")) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = if (isVuetifyCenteredContent(props)) Modifier.fillMaxWidth() else Modifier,
+                    horizontalArrangement = if (isVuetifyCenteredContent(props)) {
+                        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(8.dp)
+                    },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (!ownText.isNullOrBlank()) {
@@ -1411,7 +1425,11 @@ private fun RenderVuetifyNode(
                     children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = if (isVuetifyCenteredContent(props)) Modifier.fillMaxWidth() else Modifier,
+                    horizontalAlignment = if (isVuetifyCenteredContent(props)) Alignment.CenterHorizontally else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     if (!ownText.isNullOrBlank()) {
                         Text(ownText, color = colors.textPrimary, fontSize = 14.sp)
                     }
@@ -1481,17 +1499,28 @@ private fun RenderVuetifyNode(
             }
         }
 
-        "VImg" -> {
-            val rawSrc = props.safeStr("src")
-            val resolved = resolveImageUrl(rawSrc)
-            if (!resolved.isNullOrBlank() && isAllowedVuetifyImageSource(rawSrc)) {
-                val imageSpec = parseVuetifyImage(props)
-                AsyncImage(
-                    model = resolved,
-                    contentDescription = props.safeStr("alt"),
-                    contentScale = if (imageSpec.cover) ContentScale.Crop else ContentScale.Fit,
-                    modifier = vuetifyImageModifier(imageSpec),
-                )
+        "VImg" -> RenderVuetifyImage(props, resolveImageUrl)
+
+        "VCarousel" -> {
+            val items = remember(props, children) { planVuetifyCarouselItems(props, children) }
+            if (items.isNotEmpty()) {
+                val pager = rememberPagerState(pageCount = { items.size })
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { index ->
+                        RenderVuetifyNode(items[index], resolveImageUrl, onInvokeApi)
+                    }
+                    if (items.size > 1) {
+                        Text("${pager.currentPage + 1} / ${items.size}", color = colors.textSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        "VCarouselItem" -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RenderVuetifyImage(props, resolveImageUrl)
+                if (!ownText.isNullOrBlank()) Text(ownText, color = colors.textPrimary, fontSize = 14.sp)
+                children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
             }
         }
 
@@ -1511,15 +1540,7 @@ private fun RenderVuetifyNode(
                 modifier = Modifier.size(avatarSpec.sizeDp.dp).clip(shape).background(bgColor),
                 contentAlignment = Alignment.Center,
             ) {
-                val resolved = if (isAllowedVuetifyImageSource(avatarSpec.imageSrc)) {
-                    resolveImageUrl(avatarSpec.imageSrc)
-                } else {
-                    resolveImageUrl(avatarSpec.imageSrc)?.takeIf {
-                        it.startsWith("http://", ignoreCase = true) ||
-                            it.startsWith("https://", ignoreCase = true) ||
-                            it.startsWith("data:image/", ignoreCase = true)
-                    }
-                }
+                val resolved = resolveVuetifyImageSource(avatarSpec.imageSrc, resolveImageUrl)
                 if (!resolved.isNullOrBlank()) {
                     AsyncImage(
                         model = resolved,
@@ -1563,23 +1584,36 @@ private fun RenderVuetifyNode(
             }
         }
 
-        "VTable" -> RenderVuetifyTable(children)
+        "VTable" -> RenderVuetifyTable(children, resolveImageUrl, onInvokeApi)
         "VDivider" -> HorizontalDivider(color = colors.divider)
 
         "span", "p", "a", "h1", "h2", "h3", "h4", "h5", "h6" -> {
-            val txt = ownText ?: collectAllText(children)
-            if (txt.isNotBlank()) {
-                val css = props.safeStr("class").orEmpty()
-                val isBig = css.contains("text-h5") || css.contains("text-h6") || comp in listOf("h1", "h2", "h3", "h4")
-                val isMuted = css.contains("text-caption") || css.contains("text-medium-emphasis")
-                Text(
-                    text = txt,
-                    color = if (comp == "a") colors.accent else if (isMuted) colors.textSecondary else colors.textPrimary,
-                    fontSize = if (isBig) 20.sp else if (isMuted) 12.sp else 14.sp,
-                    fontWeight = if (isBig) FontWeight.ExtraBold else FontWeight.Medium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            val plan = planVuetifyTextNode(obj)
+            val css = props.safeStr("class").orEmpty()
+            val isBig = css.contains("text-h5") || css.contains("text-h6") || comp in listOf("h1", "h2", "h3", "h4")
+            val isMuted = css.contains("text-caption") || css.contains("text-medium-emphasis")
+            val alignment = when {
+                css.contains("justify-center") || css.contains("text-center") -> Alignment.CenterHorizontally
+                css.contains("justify-end") || css.contains("text-right") -> Alignment.End
+                else -> Alignment.Start
+            }
+            // 富内容不再 collectAllText；自身文字与原始子节点各渲染一次，也不自动执行 href。
+            Column(
+                modifier = if (alignment != Alignment.Start) Modifier.fillMaxWidth() else Modifier,
+                horizontalAlignment = alignment,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                plan.text?.takeIf(String::isNotBlank)?.let { txt ->
+                    Text(
+                        text = txt,
+                        color = if (comp == "a") colors.accent else if (isMuted) colors.textSecondary else colors.textPrimary,
+                        fontSize = if (isBig) 20.sp else if (isMuted) 12.sp else 14.sp,
+                        fontWeight = if (isBig) FontWeight.ExtraBold else FontWeight.Medium,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                plan.children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
             }
         }
 
@@ -1588,6 +1622,40 @@ private fun RenderVuetifyNode(
                 Text(ownText, color = colors.textPrimary, fontSize = 14.sp)
             }
             children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
+        }
+    }
+}
+
+/** 共用图片加载入口：不记录图片 URL 或内联 payload，加载中及失败时保留尺寸和可访问占位。 */
+@Composable
+private fun RenderVuetifyImage(props: JsonObject, resolveImageUrl: (String?) -> String?) {
+    val rawSrc = props.safeStr("src")?.takeIf(String::isNotBlank) ?: return
+    val resolved = remember(rawSrc, resolveImageUrl) { resolveVuetifyImageSource(rawSrc, resolveImageUrl) }
+    val imageSpec = remember(props) { parseVuetifyImage(props) }
+    val colors = LocalMoviePilotColors.current
+    var loading by remember(resolved) { mutableStateOf(resolved != null) }
+    var failed by remember(resolved) { mutableStateOf(resolved == null) }
+    Box(modifier = vuetifyImageModifier(imageSpec), contentAlignment = Alignment.Center) {
+        if (resolved != null) {
+            AsyncImage(
+                model = resolved,
+                contentDescription = props.safeStr("alt"),
+                contentScale = if (imageSpec.cover) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+                onLoading = { loading = true; failed = false },
+                onSuccess = { loading = false; failed = false },
+                onError = { loading = false; failed = true },
+            )
+        }
+        if (loading || failed) {
+            Box(modifier = Modifier.fillMaxSize().background(colors.chipFill), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (failed) Icons.Rounded.Warning else Icons.Rounded.Image,
+                    contentDescription = if (failed) "图片加载失败" else "图片加载中",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -1816,74 +1884,50 @@ private fun RenderApexChart(props: JsonObject) {
     }
 }
 
+/** 表格保留原始单元格节点；纯文字仍用紧凑列样式，富内容通过同一渲染器显示图片。 */
 @Composable
-private fun RenderVuetifyTable(children: JsonArray) {
+private fun RenderVuetifyTable(
+    children: JsonArray,
+    resolveImageUrl: (String?) -> String?,
+    onInvokeApi: (api: String, method: String, paramsJson: String?) -> Unit,
+) {
     val colors = LocalMoviePilotColors.current
-    val rows = remember(children) {
-        val out = mutableListOf<List<String>>()
-        fun extractRows(arr: JsonArray) {
-            arr.forEach { el ->
-                val o = el.safeObj() ?: return@forEach
-                val c = o.safeStr("component").orEmpty().lowercase()
-                val ch = o["content"].safeArr() ?: JsonArray(emptyList())
-                if (c == "tr") {
-                    val cells = ch.mapNotNull { cell ->
-                        val co = cell.safeObj() ?: return@mapNotNull null
-                        co.safeStr("text") ?: collectAllText(co["content"].safeArr() ?: JsonArray(emptyList()))
-                    }
-                    if (cells.isNotEmpty()) out += cells
-                } else {
-                    extractRows(ch)
-                }
-            }
-        }
-        extractRows(children)
-        out
-    }
+    val rows = remember(children) { extractVuetifyTableRows(children) }
+    val columnWidths = remember(rows) { planVuetifyTableColumnWidths(rows) }
     if (rows.isEmpty()) return
     CinematicPanel(padding = 12.dp, cornerRadius = 18.dp, showsShadow = false) {
         Column(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            rows.take(15).forEachIndexed { rIdx, cells ->
+            rows.forEachIndexed { rIdx, cells ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                    cells.take(6).forEach { cell ->
-                        Text(
-                            text = cell,
-                            color = if (rIdx == 0) colors.textPrimary else colors.textSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (rIdx == 0) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(88.dp),
-                        )
+                    cells.forEachIndexed { cIdx, cell ->
+                        val cellWidth = columnWidths[cIdx].dp
+                        if (containsVuetifyVisualContent(cell.vuetifyChildren())) {
+                            Column(modifier = Modifier.width(cellWidth), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                cell.safeStr("text")?.takeIf(String::isNotBlank)?.let {
+                                    Text(it, color = colors.textSecondary, fontSize = 12.sp)
+                                }
+                                cell.vuetifyChildren().forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
+                            }
+                        } else {
+                            Text(
+                                text = cell.safeStr("text") ?: collectAllText(cell.vuetifyChildren()),
+                                color = if (rIdx == 0) colors.textPrimary else colors.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (rIdx == 0) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(cellWidth),
+                            )
+                        }
                     }
                 }
                 if (rIdx == 0) HorizontalDivider(color = colors.divider)
             }
         }
     }
-}
-
-private fun collectAllText(arr: JsonArray): String {
-    val parts = mutableListOf<String>()
-    arr.forEach { el ->
-        val prim = el.safePrim()?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
-        if (prim != null) {
-            parts += prim
-            return@forEach
-        }
-        val o = el.safeObj() ?: return@forEach
-        val compLower = o.safeStr("component")?.lowercase().orEmpty()
-        if (compLower in setOf("style", "script", "link", "meta", "vicon", "v-icon")) return@forEach
-        o.safeStr("text")?.takeIf { it.isNotBlank() }?.let { parts += it }
-        o.vuetifyChildren().takeIf { it.isNotEmpty() }?.let {
-            val nested = collectAllText(it)
-            if (nested.isNotBlank()) parts += nested
-        }
-    }
-    return parts.joinToString(" ").trim()
 }
 
 /** 提取原始 Vuetify 节点树中各 `model` 字段挂载的显隐表达式（支持父级容器继承 `show` / `v-show` / `v-if`）。 */
