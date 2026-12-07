@@ -133,6 +133,22 @@ class AppUpdateDialogHostTest {
         }
     }
 
+    /** 手动检查行紧接版本分组标题，并排在自动检查与代理配置之前。 */
+    @Test fun manualCheckAppearsBeforeAutomaticChecksAndProxy() {
+        renderSettings()
+        compose.onAllNodesWithText("当前版本").assertCountEquals(1)
+        compose.onAllNodesWithText("检查更新").assertCountEquals(1)
+        compose.onNodeWithText("检查更新").assertIsDisplayed()
+        val versionTitleTop = compose.onNodeWithText("客户端版本").fetchSemanticsNode().boundsInRoot.top
+        val manualTop = compose.onNodeWithText("当前版本").fetchSemanticsNode().boundsInRoot.top
+        val automaticTop = compose.onNodeWithText("自动检查更新").fetchSemanticsNode().boundsInRoot.top
+        val proxyTop = compose.onNodeWithText("更新专用代理").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("手动检查应紧接客户端版本标题之后", versionTitleTop < manualTop)
+        assertTrue("手动检查应位于自动检查之前", manualTop < automaticTop)
+        assertTrue("自动检查应位于更新代理之前", automaticTop < proxyTop)
+        capture("update-settings-order")
+    }
+
     /** 代理设置复用正式输入组件，截图核对说明、输入框与保存操作在手机上可见。 */
     @Test fun updateProxyConfigurationRemainsUsable() {
         renderSettings()
@@ -149,7 +165,7 @@ class AppUpdateDialogHostTest {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 36.dp)) {
-                            Text("客户端更新", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(bottom = 20.dp))
+                            Text("客户端版本", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
                             AppUpdateSettingsPanel(repository, onAutomaticChecksChanged = {})
                         }
                         AppUpdateDialogHost(repository)
