@@ -20,6 +20,23 @@ struct NativeSubscribeFilesTarget: Identifiable, Hashable, Sendable {
   let subscribeID: Int?
   let mediaLookup: NativeSubscribeMediaLookup?
   let fallbackTitle: String
+  let seedPoster: String?
+  let seedBackdrop: String?
+
+  /// 创建订阅文件详情弹窗目标，可选附带首帧海报与剧照种子以消除打开瞬间空白。
+  init(
+    subscribeID: Int?,
+    mediaLookup: NativeSubscribeMediaLookup?,
+    fallbackTitle: String,
+    seedPoster: String? = nil,
+    seedBackdrop: String? = nil
+  ) {
+    self.subscribeID = subscribeID
+    self.mediaLookup = mediaLookup
+    self.fallbackTitle = fallbackTitle
+    self.seedPoster = seedPoster
+    self.seedBackdrop = seedBackdrop
+  }
 
   var id: String {
     if let subscribeID, subscribeID > 0 {
@@ -32,7 +49,7 @@ struct NativeSubscribeFilesTarget: Identifiable, Hashable, Sendable {
   }
 }
 
-/// 原生订阅文件详情弹层：消费 `GET /api/v1/subscribe/files/{subscribe_id}`，按集展示下载种子文件与媒体库入库文件、进度统计、路径复制与一键播放。
+/// 原生订阅文件详情弹层：全窗口沉浸式海报背景 + 悬浮玻璃进度条，消费 `GET /api/v1/subscribe/files/{subscribe_id}`，按集展示下载种子文件与媒体库入库文件、进度统计、路径复制与一键播放。
 @MainActor
 struct NativeSubscribeFilesSheet: View {
   /// 文件展示维度切换。
@@ -78,11 +95,17 @@ struct NativeSubscribeFilesSheet: View {
   let initialSubscribeID: Int?
   let mediaLookup: NativeSubscribeMediaLookup?
   let fallbackTitle: String
-  /// 点击顶部摘要卡进入影片详情页的回调；为 `nil` 时摘要卡不可点击（如弹窗本身从影片详情页打开）。
+  let seedPoster: String?
+  let seedBackdrop: String?
+  let seedMediaSource: String?
+  /// 点击顶部摘要区进入影片详情页的回调；为 `nil` 时不展示跳转入口（如弹窗本身从影片详情页打开）。
   let onOpenMediaDetail: (() -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.dismiss) private var dismiss
 
   @State private var resolvedSubscribeID: Int?
@@ -95,16 +118,27 @@ struct NativeSubscribeFilesSheet: View {
   @State private var loadFailed = false
   @State private var isLaunchingPlayback = false
   @State private var bannerFeedback: (message: String, isError: Bool)?
+  @State private var heroFadeColor: Color?
+  @State private var scrollOffset: CGFloat = 0
+  @Namespace private var modeSwitchNamespace
 
   /// 使用已知订阅编号初始化文件详情弹窗。
   init(
-    session: NativeSession, subscribeID: Int, fallbackTitle: String,
+    session: NativeSession,
+    subscribeID: Int,
+    fallbackTitle: String,
+    seedPoster: String? = nil,
+    seedBackdrop: String? = nil,
+    seedMediaSource: String? = nil,
     onOpenMediaDetail: (() -> Void)? = nil
   ) {
     self.session = session
     self.initialSubscribeID = subscribeID
     self.mediaLookup = nil
     self.fallbackTitle = fallbackTitle
+    self.seedPoster = seedPoster
+    self.seedBackdrop = seedBackdrop
+    self.seedMediaSource = seedMediaSource
     self.onOpenMediaDetail = onOpenMediaDetail
     _resolvedSubscribeID = State(initialValue: subscribeID > 0 ? subscribeID : nil)
   }
@@ -115,6 +149,9 @@ struct NativeSubscribeFilesSheet: View {
     self.initialSubscribeID = target.subscribeID
     self.mediaLookup = target.mediaLookup
     self.fallbackTitle = target.fallbackTitle
+    self.seedPoster = target.seedPoster
+    self.seedBackdrop = target.seedBackdrop
+    self.seedMediaSource = target.mediaLookup?.mediaSource
     self.onOpenMediaDetail = nil
     _resolvedSubscribeID = State(
       initialValue: (target.subscribeID ?? 0) > 0 ? target.subscribeID : nil)
@@ -122,40 +159,56 @@ struct NativeSubscribeFilesSheet: View {
 
   var body: some View {
     NavigationStack {
-      ZStack {
+      ZStack(alignment: .top) {
         CinematicBackground()
-        ScrollView {
-          VStack(alignment: .leading, spacing: 16) {
-            if let bannerFeedback {
-              feedbackBanner(bannerFeedback.message, isError: bannerFeedback.isError)
-            }
-            if isLoading && payload == nil {
-              VStack(alignment: .leading, spacing: 16) {
-                summaryHeaderSkeletonCard
+
+        // 全窗口沉浸式海报背景：铺满整个弹窗安全区与导航栏底面，随滚动平滑过渡景深。
+        GeometryReader { fullBounds in
+          immersiveWindowBackdrop(size: fullBounds.size)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+
+        GeometryReader { viewport in
+          let heroShowcaseHeight = heroTopSpacerHeight(for: viewport.size)
+          let progress = scrollProgress(for: heroShowcaseHeight)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+              if let bannerFeedback {
+                feedbackBanner(bannerFeedback.message, isError: bannerFeedback.isError)
+              }
+              if isLoading && payload == nil {
+                Color.clear.frame(height: heroShowcaseHeight)
+                heroIdentitySkeleton
+                progressSummarySkeletonStrip
                 modeAndFilterBar
                   .allowsHitTesting(false)
                 episodeFilesSkeletonList
+              } else if loadFailed && payload == nil {
+                Color.clear.frame(height: max(heroShowcaseHeight * 0.45, 48))
+                failureCard
+              } else {
+                Color.clear.frame(height: heroShowcaseHeight)
+                heroIdentitySection
+                progressSummaryStrip
+                modeAndFilterBar
+                episodesListSection
               }
-              .transition(.opacity)
-            } else if loadFailed && payload == nil {
-              failureCard
-            } else {
-              summaryHeaderCard
-              modeAndFilterBar
-              episodesListSection
             }
+            .frame(maxWidth: 680)
+            .padding(.horizontal, CinematicStyle.margin)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
           }
-          .frame(maxWidth: 680)
-          .padding(.horizontal, CinematicStyle.margin)
-          .padding(.vertical, 14)
-          .frame(maxWidth: .infinity)
+          .scrollIndicators(.hidden)
+          .refreshable { await load(force: true) }
+          .modifier(NativeSoftTopScrollEdge(isActive: progress > 0.04))
+          .modifier(SubscribeFilesScrollObservation(offset: $scrollOffset))
+          .accessibilityIdentifier("native-subscribe-files-scroll")
         }
-        .scrollIndicators(.hidden)
-        .refreshable { await load(force: true) }
-        .modifier(NativeSoftTopScrollEdge())
-        .accessibilityIdentifier("native-subscribe-files-scroll")
       }
-      .navigationTitle("订阅文件详情")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -168,6 +221,14 @@ struct NativeSubscribeFilesSheet: View {
           .tint(.primary)
           .accessibilityLabel("关闭")
           .accessibilityIdentifier("native-subscribe-files-close")
+        }
+        ToolbarItem(placement: .principal) {
+          Text(resolvedDisplayTitle)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(heroPrimaryTextColor)
+            .lineLimit(1)
+            .opacity(scrolledNavTitleOpacity)
+            .accessibilityHidden(scrolledNavTitleOpacity < 0.5)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -185,6 +246,189 @@ struct NativeSubscribeFilesSheet: View {
     .nativeGlassSheet()
     .task { await load(force: false) }
     .task { await loadStorageOptions() }
+  }
+
+  // MARK: - 沉浸式全窗口海报背景
+
+  private var resolvedMediaSource: String {
+    payload?.subscribe?.mediaSource ?? mediaLookup?.mediaSource ?? seedMediaSource ?? "themoviedb"
+  }
+
+  private var resolvedPosterRef: String? {
+    let raw = payload?.subscribe?.poster ?? seedPoster
+    return Self.resolveMediaArtwork(raw, source: resolvedMediaSource, tmdbSize: "w780")
+  }
+
+  private var resolvedBackdropRef: String? {
+    let raw = payload?.subscribe?.backdrop ?? seedBackdrop
+    return Self.resolveMediaArtwork(raw, source: resolvedMediaSource, tmdbSize: "w1280")
+  }
+
+  private var resolvedDisplayTitle: String {
+    if let name = payload?.subscribe?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !name.isEmpty
+    {
+      return name
+    }
+    return fallbackTitle
+  }
+
+  /// 上滑后渐显顶部导航栏标题，首屏保持海报顶部 100% 通透无遮挡。
+  private var scrolledNavTitleOpacity: Double {
+    let raw = (-scrollOffset - 150) / 56
+    return min(max(Double(raw), 0), 1)
+  }
+
+  /// 按窗口尺寸与大字体档位计算顶部纯净海报留白高度，兼顾首屏海报完整展示与下方分集可见性。
+  private func heroTopSpacerHeight(for size: CGSize) -> CGFloat {
+    let isCompactLandscape = size.width > size.height && size.height < 520
+    if isCompactLandscape {
+      return 78
+    }
+    let isWide = size.width >= 680
+    if isWide {
+      return min(max(size.height * 0.22, 130), 190)
+    }
+    let ratio: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0.19 : 0.27
+    return min(max(size.height * ratio, 165), 228)
+  }
+
+  /// 计算顶部滚动过渡进度（0 位于顶端，1 已滚过主标题区）。
+  private func scrollProgress(for heroHeight: CGFloat) -> CGFloat {
+    let denom = max(heroHeight + 48, 120)
+    return min(max(-scrollOffset / denom, 0), 1)
+  }
+
+  /// 渲染铺满整个弹窗窗口的多层沉浸式海报背景：底层全幅柔焦色光延续至窗口底边，上层高清海报无缝羽化融入丝绒渐变。
+  @ViewBuilder
+  private func immersiveWindowBackdrop(size: CGSize) -> some View {
+    let isLandscape = size.width > size.height
+    let heroRef =
+      isLandscape
+      ? (resolvedBackdropRef ?? resolvedPosterRef) : (resolvedPosterRef ?? resolvedBackdropRef)
+    let isLight = colorScheme == .light
+    let velvetBase: Color =
+      isLight
+      ? NativeTheme.topVeilColor(for: .light, appearance: appearance)
+      : (appearance.pureBlackDark
+        ? Color.black
+        : (heroFadeColor ?? Color(red: 14 / 255, green: 15 / 255, blue: 22 / 255)))
+
+    if let heroRef {
+      let pullDown = max(scrollOffset, 0)
+      let scrollUp = max(-scrollOffset, 0)
+      let progress = min(max(scrollUp / 240, 0), 1)
+      let parallax: CGFloat = reduceMotion ? 0 : -min(scrollUp, 260) * 0.10
+      let pullScale: CGFloat = reduceMotion ? 1.0 : (1.0 + min(pullDown / 480, 0.08))
+      // 清晰主角海报按窗口宽度自然比例裁剪至上半主视窗（竖屏约 426pt，自动居中聚焦 2:3 海报主体，不因拉满整屏高度而过度放大裁切左右或把主体压到下方列表背后）。
+      let heroFrameHeight: CGFloat =
+        isLandscape
+        ? min(size.height * 0.62, size.width * 0.56)
+        : min(size.height * 0.55, size.width * 1.06)
+
+      ZStack(alignment: .top) {
+        velvetBase
+
+        // 1. 全窗口柔焦海报气氛层：铺满整个弹窗高度直至最底边，让海报色相与光影穿透全部半透明分集卡片。
+        if !reduceTransparency {
+          NativeMediaArtwork(
+            session: session,
+            reference: heroRef,
+            role: isLandscape ? .backdrop : .poster,
+            maximumWidth: 1280,
+            onImageResolved: { img in
+              heroFadeColor = NativePosterToneExtractor.velvetFadeColor(
+                for: img, cacheKey: "subscribe-files|\(heroRef)")
+            }
+          )
+          .frame(width: size.width, height: size.height)
+          .scaleEffect(1.08)
+          .blur(radius: 30, opaque: true)
+          .saturation(isLight ? 1.12 : 1.20)
+          .opacity(isLight ? 0.36 : 0.78)
+          .clipped()
+        }
+
+        // 2. 上半主视窗高清海报：将海报核心视觉主体集中呈现在顶部留白区，底缘平滑羽化融入全窗口柔焦气氛层。
+        NativeMediaArtwork(
+          session: session,
+          reference: heroRef,
+          role: isLandscape ? .backdrop : .poster,
+          maximumWidth: 1280,
+          onImageResolved: { img in
+            if heroFadeColor == nil {
+              heroFadeColor = NativePosterToneExtractor.velvetFadeColor(
+                for: img, cacheKey: "subscribe-files|\(heroRef)")
+            }
+          }
+        )
+        .frame(width: size.width, height: heroFrameHeight + pullDown)
+        .scaleEffect(pullScale, anchor: UnitPoint(x: 0.5, y: 0.35))
+        .offset(y: parallax)
+        .clipped()
+        .mask {
+          LinearGradient(
+            stops: [
+              .init(color: .white, location: 0.00),
+              .init(color: .white, location: 0.56),
+              .init(color: .white.opacity(0.60), location: 0.74),
+              .init(color: .white.opacity(0.18), location: 0.89),
+              .init(color: .clear, location: 1.00),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+        }
+        .opacity(max(0.06, 1.0 - Double(progress) * 0.94))
+
+        // 3. 顶部微暗角：确保高亮顶部海报下液态玻璃关闭/刷新按钮始终清晰可辨；上滑后平滑加深承托导航栏标题。
+        LinearGradient(
+          stops: [
+            .init(
+              color: (isLight ? velvetBase : Color.black)
+                .opacity((isLight ? 0.12 : 0.28) + Double(progress) * (isLight ? 0.60 : 0.50)),
+              location: 0.0
+            ),
+            .init(
+              color: (isLight ? velvetBase : Color.black)
+                .opacity(Double(progress) * (isLight ? 0.24 : 0.22)),
+              location: 0.12
+            ),
+            .init(color: .clear, location: 0.20),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+
+        // 4. 电影丝绒可读性过渡幕：上方保留纯净明亮的海报主体视窗，中下段平滑承托标题与分集列表并透出底光。
+        LinearGradient(
+          stops: isLight
+            ? [
+              .init(color: .clear, location: 0.28),
+              .init(color: velvetBase.opacity(0.56), location: 0.41),
+              .init(color: velvetBase.opacity(0.86), location: 0.54),
+              .init(color: velvetBase.opacity(reduceTransparency ? 1.0 : 0.91), location: 1.0),
+            ]
+            : [
+              .init(color: .clear, location: 0.27),
+              .init(color: velvetBase.opacity(0.42), location: 0.39),
+              .init(color: velvetBase.opacity(0.72), location: 0.51),
+              .init(color: velvetBase.opacity(0.78), location: 0.68),
+              .init(color: velvetBase.opacity(reduceTransparency ? 1.0 : 0.84), location: 1.0),
+            ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+
+        // 5. 滚动加深层：向上浏览列表时轻度收敛上方海报对比，突出当前阅读行。
+        velvetBase.opacity(Double(progress) * (isLight ? 0.32 : 0.30))
+      }
+      .frame(width: size.width, height: size.height)
+      .clipped()
+    } else {
+      CinematicAmbientGradient()
+        .frame(width: size.width, height: size.height)
+    }
   }
 
   // MARK: - 派生统计与排序列表
@@ -227,70 +471,82 @@ struct NativeSubscribeFilesSheet: View {
     return sortedEpisodes.count == 1 && sortedEpisodes.first?.number == 0
   }
 
-  // MARK: - 1. 顶部订阅摘要与进度统计卡片
+  private var heroPrimaryTextColor: Color {
+    colorScheme == .light ? .primary : .white
+  }
 
-  /// 加载期间与真实 `summaryHeaderCard` 1:1 等高的顶部摘要占位卡（保留 `fallbackTitle` 与三格统计磁贴）。
-  private var summaryHeaderSkeletonCard: some View {
-    CinematicPanel(padding: 15) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .top, spacing: 13) {
-          NativeSkeletonBlock(width: 66, height: 99, cornerRadius: 11)
-          VStack(alignment: .leading, spacing: 7) {
-            Text(fallbackTitle)
-              .font(.headline.weight(.bold))
-              .foregroundStyle(.primary)
-              .lineLimit(2)
-              .accessibilityIdentifier("native-subscribe-files-title")
-            HStack(spacing: 6) {
-              if let season = mediaLookup?.season, !isMovieSubscription {
-                NativeAdaptiveBadge(String(format: "S%02d", season), tint: appearance.accentColor)
-              } else {
-                NativeSkeletonBlock(width: 44, height: 20, cornerRadius: 10)
-              }
-              NativeSkeletonBlock(width: 54, height: 20, cornerRadius: 10)
-            }
-          }
-          Spacer(minLength: 0)
-        }
+  private var heroSecondaryTextColor: Color {
+    colorScheme == .light ? .secondary : Color.white.opacity(0.72)
+  }
 
-        HStack(spacing: 8) {
-          progressStatTile(label: "已下载", valueText: "--", fraction: 0, tint: NativeTheme.info)
-          progressStatTile(label: "已入库", valueText: "--", fraction: 0, tint: NativeTheme.success)
-          progressStatTile(
-            label: "缺失", valueText: "--", fraction: 0, tint: NativeTheme.badgeMutedText)
+  // MARK: - 1. 悬浮沉浸式标题区与一体化进度玻璃条
+
+  /// 加载期间与真实 `heroIdentitySection` 高度一致的悬浮标题骨架。
+  private var heroIdentitySkeleton: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack(spacing: 5) {
+        Image(systemName: "doc.text.magnifyingglass")
+          .font(.caption2.weight(.semibold))
+        Text("订阅文件详情")
+          .font(.caption2.weight(.semibold))
+      }
+      .foregroundStyle(heroSecondaryTextColor)
+
+      Text(fallbackTitle)
+        .font(.title2.weight(.bold))
+        .foregroundStyle(heroPrimaryTextColor)
+        .lineLimit(2)
+        .accessibilityIdentifier("native-subscribe-files-title")
+
+      HStack(spacing: 6) {
+        if let season = mediaLookup?.season, !isMovieSubscription {
+          heroMetadataChip(String(format: "S%02d", season), tint: appearance.accentColor)
+        } else {
+          NativeSkeletonBlock(width: 44, height: 22, cornerRadius: 11)
         }
+        NativeSkeletonBlock(width: 54, height: 22, cornerRadius: 11)
+        NativeSkeletonBlock(width: 60, height: 22, cornerRadius: 11)
       }
     }
     .nativeSkeletonShimmer()
   }
 
-  /// 加载期间对齐真实 `episodeFileCard` 的 3 张 16:9 分集文件占位卡片。
+  /// 加载期间对齐真实 `progressSummaryStrip` 的一体化统计条占位。
+  private var progressSummarySkeletonStrip: some View {
+    immersiveGlassContainer(cornerRadius: 18, padding: 0, prominence: .elevated) {
+      HStack(spacing: 0) {
+        progressMetricColumn(label: "已下载", valueText: "--", fraction: 0, tint: NativeTheme.info)
+        verticalMetricDivider
+        progressMetricColumn(label: "已入库", valueText: "--", fraction: 0, tint: NativeTheme.success)
+        verticalMetricDivider
+        progressMetricColumn(
+          label: "缺失", valueText: "--", fraction: 0, tint: NativeTheme.badgeMutedText)
+      }
+      .padding(.horizontal, 4)
+      .padding(.vertical, 12)
+    }
+    .nativeSkeletonShimmer()
+  }
+
+  /// 加载期间对齐真实 `episodeFileCard` 的 3 张半透明分集文件占位卡片。
   private var episodeFilesSkeletonList: some View {
-    VStack(spacing: 12) {
+    VStack(spacing: 11) {
       ForEach(0..<3, id: \.self) { _ in
-        CinematicPanel(padding: 13) {
-          VStack(alignment: .leading, spacing: 11) {
+        immersiveGlassContainer(cornerRadius: 18, padding: 14, prominence: .standard) {
+          VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-              NativeSkeletonBlock(width: 72, height: 42, cornerRadius: 8)
+              NativeSkeletonBlock(width: 70, height: 40, cornerRadius: 8)
               VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                   NativeSkeletonBlock(width: 38, height: 18, cornerRadius: 9)
                   NativeSkeletonBlock(width: 116, height: 15, cornerRadius: 5)
                 }
-                NativeSkeletonBlock(width: 168, height: 11, cornerRadius: 4)
+                NativeSkeletonBlock(width: 158, height: 11, cornerRadius: 4)
               }
               Spacer(minLength: 6)
               NativeSkeletonBlock(width: 48, height: 20, cornerRadius: 10)
             }
-            Divider().overlay(NativeTheme.divider)
-            VStack(alignment: .leading, spacing: 7) {
-              HStack(spacing: 7) {
-                NativeSkeletonBlock(width: 48, height: 18, cornerRadius: 9)
-                NativeSkeletonBlock(width: 56, height: 18, cornerRadius: 9)
-                Spacer()
-              }
-              NativeSkeletonBlock(height: 13, cornerRadius: 5)
-            }
+            NativeSkeletonBlock(height: 12, cornerRadius: 5)
           }
         }
       }
@@ -298,17 +554,94 @@ struct NativeSubscribeFilesSheet: View {
     .nativeSkeletonShimmer()
   }
 
-  private var summaryHeaderCard: some View {
+  /// 直接悬浮于海报融底过渡带上的媒体标题、季号/状态微标与详情跳转入口，去除冗余小缩略图框。
+  private var heroIdentitySection: some View {
     let sub = payload?.subscribe
-    let mediaSource = sub?.mediaSource ?? mediaLookup?.mediaSource ?? "themoviedb"
-    let posterRef = Self.resolveMediaArtwork(sub?.poster, source: mediaSource, tmdbSize: "w500")
-    let backdropRef =
-      Self.resolveMediaArtwork(sub?.backdrop, source: mediaSource, tmdbSize: "w780") ?? posterRef
-    let displayTitle =
-      (sub?.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-      ? sub!.name!
-      : fallbackTitle
+    let stateMeta = stateDisplay(sub?.state)
 
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 5) {
+        Image(systemName: "doc.text.magnifyingglass")
+          .font(.caption2.weight(.semibold))
+        Text("订阅文件详情")
+          .font(.caption2.weight(.semibold))
+      }
+      .foregroundStyle(heroSecondaryTextColor)
+
+      HStack(alignment: .center, spacing: 12) {
+        Text(resolvedDisplayTitle)
+          .font(.title2.weight(.bold))
+          .foregroundStyle(heroPrimaryTextColor)
+          .lineLimit(2)
+          .shadow(
+            color: colorScheme == .light ? .clear : Color.black.opacity(0.38),
+            radius: 6,
+            y: 2
+          )
+          .accessibilityIdentifier("native-subscribe-files-title")
+
+        Spacer(minLength: 4)
+
+        if let onOpenMediaDetail {
+          Button(action: onOpenMediaDetail) {
+            HStack(spacing: 3) {
+              Text("详情")
+                .font(.caption.weight(.semibold))
+              Image(systemName: "chevron.right")
+                .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(heroPrimaryTextColor.opacity(0.92))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background {
+              Capsule()
+                .fill(
+                  colorScheme == .light
+                    ? Color.white.opacity(0.70)
+                    : Color.white.opacity(0.14)
+                )
+                .overlay {
+                  Capsule()
+                    .strokeBorder(
+                      colorScheme == .light
+                        ? Color.black.opacity(0.08)
+                        : Color.white.opacity(0.20),
+                      lineWidth: 0.65
+                    )
+                }
+            }
+          }
+          .buttonStyle(.plain)
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
+          .accessibilityLabel("查看媒体详情")
+          .accessibilityIdentifier("native-subscribe-files-open-detail")
+        }
+      }
+
+      HStack(spacing: 7) {
+        if let season = sub?.season ?? mediaLookup?.season, !isMovieSubscription {
+          heroMetadataChip(String(format: "S%02d", season), tint: appearance.accentColor)
+        }
+        if let year = sub?.year ?? mediaLookup?.year, !year.isEmpty {
+          heroMetadataChip(year)
+        }
+        heroMetadataChip(stateMeta.title, tint: stateMeta.tint, showStatusDot: true)
+        if sub?.bestVersion == 1 {
+          heroMetadataChip("洗版", tint: NativeTheme.warning)
+        }
+        Spacer(minLength: 0)
+      }
+    }
+    .contentShape(Rectangle())
+    .onTapGesture {
+      onOpenMediaDetail?()
+    }
+  }
+
+  /// 一体化毛玻璃三栏覆盖率总览条：零卡套卡嵌套，等宽数字搭配细胶囊进度轨。
+  private var progressSummaryStrip: some View {
+    let sub = payload?.subscribe
     let episodeTotal = max(
       sortedEpisodes.count,
       sub?.totalEpisode ?? (isMovieSubscription ? 1 : sortedEpisodes.count),
@@ -325,135 +658,117 @@ struct NativeSubscribeFilesSheet: View {
       return max(episodeTotal - libraryCount, 0)
     }()
 
-    return CinematicPanel(padding: 0) {
-      ZStack(alignment: .top) {
-        if let backdropRef {
-          NativeMediaArtwork(
-            session: session, reference: backdropRef, role: .backdrop, maximumWidth: 720
-          )
-          .frame(height: 120)
-          .frame(maxWidth: .infinity)
-          .clipped()
-          .blur(radius: 18)
-          .opacity(colorScheme == .light ? 0.24 : 0.30)
-          .mask(
-            LinearGradient(
-              colors: [.white, .white.opacity(0.45), .clear],
-              startPoint: .top,
-              endPoint: .bottom
-            )
-          )
-          .allowsHitTesting(false)
-        }
-
-        VStack(alignment: .leading, spacing: 14) {
-          HStack(alignment: .top, spacing: 13) {
-            NativeMediaArtwork(
-              session: session, reference: posterRef, role: .poster, maximumWidth: 320
-            )
-            .frame(width: 66, height: 99)
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay {
-              RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-              Text(displayTitle)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .accessibilityIdentifier("native-subscribe-files-title")
-
-              HStack(spacing: 6) {
-                if let season = sub?.season ?? mediaLookup?.season, !isMovieSubscription {
-                  NativeAdaptiveBadge(String(format: "S%02d", season), tint: appearance.accentColor)
-                }
-                if let year = sub?.year ?? mediaLookup?.year, !year.isEmpty {
-                  NativeAdaptiveBadge(year)
-                }
-                let stateMeta = stateDisplay(sub?.state)
-                NativeAdaptiveBadge(stateMeta.title, tint: stateMeta.tint)
-                if sub?.bestVersion == 1 {
-                  NativeAdaptiveBadge("洗版", tint: NativeTheme.warning)
-                }
-              }
-            }
-            Spacer(minLength: 0)
-            if onOpenMediaDetail != nil {
-              Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(height: 99)
-                .accessibilityLabel("查看媒体详情")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("native-subscribe-files-open-detail")
-            }
-          }
-          .contentShape(Rectangle())
-          .onTapGesture { onOpenMediaDetail?() }
-          .allowsHitTesting(onOpenMediaDetail != nil)
-
-          HStack(spacing: 8) {
-            progressStatTile(
-              label: "已下载",
-              valueText: "\(downloadedCount)/\(episodeTotal)",
-              fraction: Double(downloadedCount) / Double(max(episodeTotal, 1)),
-              tint: NativeTheme.info
-            )
-            progressStatTile(
-              label: "已入库",
-              valueText: "\(libraryCount)/\(episodeTotal)",
-              fraction: Double(libraryCount) / Double(max(episodeTotal, 1)),
-              tint: NativeTheme.success
-            )
-            progressStatTile(
-              label: "缺失",
-              valueText: "\(missingCount)",
-              fraction: Double(missingCount) / Double(max(episodeTotal, 1)),
-              tint: missingCount > 0 ? NativeTheme.warning : NativeTheme.badgeMutedText
-            )
-          }
-        }
-        .padding(15)
+    return immersiveGlassContainer(cornerRadius: 18, padding: 0, prominence: .elevated) {
+      HStack(spacing: 0) {
+        progressMetricColumn(
+          label: "已下载",
+          valueText: "\(downloadedCount)/\(episodeTotal)",
+          fraction: Double(downloadedCount) / Double(max(episodeTotal, 1)),
+          tint: NativeTheme.info
+        )
+        verticalMetricDivider
+        progressMetricColumn(
+          label: "已入库",
+          valueText: "\(libraryCount)/\(episodeTotal)",
+          fraction: Double(libraryCount) / Double(max(episodeTotal, 1)),
+          tint: NativeTheme.success
+        )
+        verticalMetricDivider
+        progressMetricColumn(
+          label: "缺失",
+          valueText: "\(missingCount)",
+          fraction: Double(missingCount) / Double(max(episodeTotal, 1)),
+          tint: missingCount > 0 ? NativeTheme.warning : NativeTheme.badgeMutedText
+        )
       }
+      .padding(.horizontal, 4)
+      .padding(.vertical, 12)
     }
   }
 
-  private func progressStatTile(
+  /// 总览条内的单栏进度指标与细胶囊进度轨。
+  private func progressMetricColumn(
     label: String, valueText: String, fraction: Double, tint: Color
   ) -> some View {
     let clamped = min(max(fraction, 0), 1)
-    return VStack(alignment: .leading, spacing: 6) {
+    return VStack(alignment: .leading, spacing: 7) {
       HStack(alignment: .firstTextBaseline, spacing: 4) {
         Text(label)
           .font(.caption2.weight(.medium))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(heroSecondaryTextColor)
         Spacer(minLength: 2)
         Text(valueText)
-          .font(.caption.weight(.bold).monospacedDigit())
-          .foregroundStyle(.primary)
+          .font(.footnote.weight(.bold).monospacedDigit())
+          .foregroundStyle(heroPrimaryTextColor)
       }
       GeometryReader { proxy in
         ZStack(alignment: .leading) {
-          Capsule().fill(.primary.opacity(colorScheme == .light ? 0.08 : 0.12))
+          Capsule()
+            .fill(
+              colorScheme == .light
+                ? Color.black.opacity(0.08)
+                : Color.white.opacity(0.14)
+            )
           Capsule()
             .fill(tint)
             .frame(width: max(clamped > 0 ? 5 : 0, proxy.size.width * clamped))
         }
       }
-      .frame(height: 5)
+      .frame(height: 4)
     }
     .padding(.horizontal, 10)
-    .padding(.vertical, 9)
     .frame(maxWidth: .infinity)
+  }
+
+  /// 总览条三栏之间的微弱竖向分隔线。
+  private var verticalMetricDivider: some View {
+    Rectangle()
+      .fill(colorScheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.11))
+      .frame(width: 0.6, height: 30)
+  }
+
+  /// 悬浮于海报过渡带的通透元信息胶囊（深色下保证高可读对比，状态微标配实心色点避免仅靠颜色传达状态）。
+  private func heroMetadataChip(
+    _ text: String, tint: Color? = nil, showStatusDot: Bool = false
+  ) -> some View {
+    let isLight = colorScheme == .light
+    let foreground: Color = {
+      if let tint {
+        return isLight ? tint : tint.opacity(0.96)
+      }
+      return isLight ? .primary.opacity(0.84) : Color.white.opacity(0.90)
+    }()
+    return HStack(spacing: 4.5) {
+      if showStatusDot, let tint {
+        Circle()
+          .fill(tint)
+          .frame(width: 5.5, height: 5.5)
+      }
+      Text(text)
+        .font(.caption2.weight(.semibold))
+        .lineLimit(1)
+    }
+    .foregroundStyle(foreground)
+    .padding(.horizontal, 9)
+    .padding(.vertical, 4)
     .background {
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .fill(NativeTheme.chipFill)
-        .overlay {
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6)
-        }
+      if let tint {
+        Capsule()
+          .fill(tint.opacity(isLight ? 0.14 : 0.22))
+          .overlay {
+            Capsule().strokeBorder(tint.opacity(isLight ? 0.28 : 0.36), lineWidth: 0.65)
+          }
+      } else {
+        Capsule()
+          .fill(isLight ? Color.white.opacity(0.72) : Color.white.opacity(0.13))
+          .overlay {
+            Capsule()
+              .strokeBorder(
+                isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.18),
+                lineWidth: 0.65
+              )
+          }
+      }
     }
   }
 
@@ -467,17 +782,22 @@ struct NativeSubscribeFilesSheet: View {
     }
   }
 
-  // MARK: - 2. 模式切换与分集筛选
+  // MARK: - 2. 统一磨砂模式切换轨与分集筛选
 
   private var modeAndFilterBar: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 6) {
+    let isLight = colorScheme == .light
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 4) {
         ForEach(FileMode.allCases) { mode in
           let selected = fileMode == mode
           let count = mode == .download ? totalDownloadFileCount : totalLibraryFileCount
           Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            if reduceMotion {
               fileMode = mode
+            } else {
+              withAnimation(.snappy(duration: 0.24, extraBounce: 0.04)) {
+                fileMode = mode
+              }
             }
           } label: {
             HStack(spacing: 5) {
@@ -487,19 +807,19 @@ struct NativeSubscribeFilesSheet: View {
               )
               .font(.caption.weight(.semibold))
               Text("\(mode.rawValue) (\(count))")
-                .font(.footnote.weight(.semibold))
+                .font(.footnote.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
             }
-            .foregroundStyle(selected ? Color.white : .primary.opacity(0.84))
+            .foregroundStyle(
+              selected ? Color.white : heroPrimaryTextColor.opacity(isLight ? 0.80 : 0.84)
+            )
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .background {
               if selected {
-                Capsule().fill(appearance.accentColor)
-              } else {
                 Capsule()
-                  .fill(NativeTheme.chipFill)
-                  .overlay { Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6) }
+                  .fill(appearance.accentColor)
+                  .matchedGeometryEffect(id: "subscribe-files-mode-active", in: modeSwitchNamespace)
               }
             }
           }
@@ -511,14 +831,72 @@ struct NativeSubscribeFilesSheet: View {
           )
         }
       }
+      .padding(3.5)
+      .background {
+        Capsule()
+          .fill(
+            reduceTransparency
+              ? (isLight
+                ? Color(red: 0.93, green: 0.93, blue: 0.96)
+                : Color(red: 0.16, green: 0.16, blue: 0.20))
+              : (isLight ? Color.white.opacity(0.68) : Color.black.opacity(0.32))
+          )
+          .overlay {
+            if !reduceTransparency {
+              Capsule()
+                .fill(.ultraThinMaterial)
+                .opacity(isLight ? 0.50 : 0.45)
+            }
+          }
+          .overlay {
+            Capsule()
+              .strokeBorder(
+                isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.14),
+                lineWidth: 0.65
+              )
+          }
+      }
 
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
           ForEach(EpisodeFilter.allCases) { option in
+            let selected = episodeFilter == option
             Button {
-              episodeFilter = option
+              if reduceMotion {
+                episodeFilter = option
+              } else {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                  episodeFilter = option
+                }
+              }
             } label: {
-              NativeAdaptivePill(option.rawValue, isSelected: episodeFilter == option)
+              Text(option.rawValue)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(
+                  selected
+                    ? Color.white
+                    : heroPrimaryTextColor.opacity(isLight ? 0.78 : 0.82)
+                )
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6.5)
+                .background {
+                  if selected {
+                    Capsule().fill(appearance.accentColor)
+                  } else {
+                    Capsule()
+                      .fill(
+                        isLight ? Color.white.opacity(0.62) : Color.white.opacity(0.10)
+                      )
+                      .overlay {
+                        Capsule()
+                          .strokeBorder(
+                            isLight ? Color.black.opacity(0.07) : Color.white.opacity(0.14),
+                            lineWidth: 0.6
+                          )
+                      }
+                  }
+                }
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("native-subscribe-files-filter-\(option.rawValue)")
@@ -528,39 +906,40 @@ struct NativeSubscribeFilesSheet: View {
     }
   }
 
-  // MARK: - 3. 分集文件卡片列表
+  // MARK: - 3. 沉浸式半透明分集文件卡片列表
 
   @ViewBuilder
   private var episodesListSection: some View {
     if sortedEpisodes.isEmpty {
-      CinematicPanel {
+      immersiveGlassContainer(cornerRadius: 18, padding: 18, prominence: .standard) {
         VStack(spacing: 8) {
           Image(systemName: "doc.text.magnifyingglass")
             .font(.title2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(heroSecondaryTextColor)
           Text("暂无文件覆盖记录")
             .font(.subheadline.weight(.semibold))
+            .foregroundStyle(heroPrimaryTextColor)
           Text("订阅触发下载或入库整理后，将在此处按集展示关联文件。")
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(heroSecondaryTextColor)
             .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, minHeight: 120)
+        .frame(maxWidth: .infinity, minHeight: 112)
       }
     } else if filteredEpisodes.isEmpty {
-      CinematicPanel {
+      immersiveGlassContainer(cornerRadius: 18, padding: 18, prominence: .standard) {
         VStack(spacing: 8) {
           Image(systemName: "line.3.horizontal.decrease.circle")
             .font(.title3)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(heroSecondaryTextColor)
           Text("当前筛选条件下暂无匹配集数")
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(heroSecondaryTextColor)
         }
-        .frame(maxWidth: .infinity, minHeight: 96)
+        .frame(maxWidth: .infinity, minHeight: 92)
       }
     } else {
-      LazyVStack(spacing: 12) {
+      LazyVStack(spacing: 11) {
         ForEach(filteredEpisodes, id: \.number) { entry in
           episodeFileCard(number: entry.number, info: entry.info)
         }
@@ -576,11 +955,12 @@ struct NativeSubscribeFilesSheet: View {
       ? rawTitle
       : (number == 0 ? fallbackTitle : "第 \(number) 集")
     let status = coverageStatus(for: info)
-    let source = payload?.subscribe?.mediaSource ?? mediaLookup?.mediaSource ?? "themoviedb"
+    let source = resolvedMediaSource
     let backdropRef = Self.resolveMediaArtwork(info.backdrop, source: source, tmdbSize: "w500")
+    let hasFiles = fileMode == .download ? !info.download.isEmpty : !info.library.isEmpty
 
-    return CinematicPanel(padding: 13) {
-      VStack(alignment: .leading, spacing: 11) {
+    return immersiveGlassContainer(cornerRadius: 18, padding: 13, prominence: .standard) {
+      VStack(alignment: .leading, spacing: hasFiles ? 11 : 8) {
         HStack(alignment: .center, spacing: 10) {
           if let backdropRef {
             NativeMediaArtwork(
@@ -590,7 +970,10 @@ struct NativeSubscribeFilesSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
               RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+                .strokeBorder(
+                  colorScheme == .light ? Color.black.opacity(0.10) : Color.white.opacity(0.16),
+                  lineWidth: 0.5
+                )
             }
           }
 
@@ -598,14 +981,20 @@ struct NativeSubscribeFilesSheet: View {
             HStack(spacing: 6) {
               Text(codeLabel)
                 .font(.caption2.weight(.bold).monospacedDigit())
-                .foregroundStyle(appearance.accentColor)
+                .foregroundStyle(
+                  colorScheme == .light
+                    ? appearance.accentColor : appearance.accentColor.opacity(0.96)
+                )
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(appearance.accentColor.opacity(0.14), in: Capsule())
+                .background(
+                  appearance.accentColor.opacity(colorScheme == .light ? 0.14 : 0.22),
+                  in: Capsule()
+                )
 
               Text(episodeTitle)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(heroPrimaryTextColor)
                 .lineLimit(1)
             }
             if let desc = info.description?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -613,40 +1002,61 @@ struct NativeSubscribeFilesSheet: View {
             {
               Text(desc)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(heroSecondaryTextColor)
                 .lineLimit(2)
             }
           }
           Spacer(minLength: 6)
-          NativeAdaptiveBadge(status.label, tint: status.tint)
+          heroMetadataChip(status.label, tint: status.tint)
         }
 
-        Divider().overlay(NativeTheme.divider)
+        if hasFiles {
+          Divider()
+            .overlay(
+              colorScheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+            )
+        }
 
         if fileMode == .download {
           if info.download.isEmpty {
-            Text("暂无下载种子文件记录")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .padding(.vertical, 2)
+            HStack(spacing: 5) {
+              Image(systemName: "tray")
+                .font(.caption2)
+              Text("暂无下载种子文件记录")
+                .font(.caption)
+            }
+            .foregroundStyle(heroSecondaryTextColor.opacity(0.85))
           } else {
             VStack(alignment: .leading, spacing: 10) {
               ForEach(Array(info.download.enumerated()), id: \.offset) { idx, dl in
-                if idx > 0 { Divider().overlay(NativeTheme.divider.opacity(0.65)) }
+                if idx > 0 {
+                  Divider()
+                    .overlay(
+                      colorScheme == .light ? Color.black.opacity(0.06) : Color.white.opacity(0.08)
+                    )
+                }
                 downloadEntryView(dl)
               }
             }
           }
         } else {
           if info.library.isEmpty {
-            Text("暂无已入库媒体文件")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .padding(.vertical, 2)
+            HStack(spacing: 5) {
+              Image(systemName: "film.stack")
+                .font(.caption2)
+              Text("暂无已入库媒体文件")
+                .font(.caption)
+            }
+            .foregroundStyle(heroSecondaryTextColor.opacity(0.85))
           } else {
             VStack(alignment: .leading, spacing: 10) {
               ForEach(Array(info.library.enumerated()), id: \.offset) { idx, lib in
-                if idx > 0 { Divider().overlay(NativeTheme.divider.opacity(0.65)) }
+                if idx > 0 {
+                  Divider()
+                    .overlay(
+                      colorScheme == .light ? Color.black.opacity(0.06) : Color.white.opacity(0.08)
+                    )
+                }
                 libraryEntryView(
                   lib, episodeTitle: "\(codeLabel) · \(episodeTitle)", backdrop: backdropRef)
               }
@@ -663,11 +1073,11 @@ struct NativeSubscribeFilesSheet: View {
     return VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 7) {
         if let resolution {
-          NativeAdaptiveBadge(resolution, tint: appearance.accentColor)
+          heroMetadataChip(resolution, tint: appearance.accentColor)
         }
         if let site = item.siteName?.trimmingCharacters(in: .whitespacesAndNewlines), !site.isEmpty
         {
-          NativeAdaptiveBadge(site, tint: NativeTheme.cyan)
+          heroMetadataChip(site, tint: NativeTheme.cyan)
         }
         if let downloader = item.downloader?.trimmingCharacters(in: .whitespacesAndNewlines),
           !downloader.isEmpty
@@ -676,11 +1086,11 @@ struct NativeSubscribeFilesSheet: View {
             NativeBrandIcon(kind: .downloader, type: downloader, size: 16, cornerRadius: 4)
             Text(downloader)
               .font(.caption2.weight(.medium))
-              .foregroundStyle(.primary.opacity(0.84))
+              .foregroundStyle(heroPrimaryTextColor.opacity(0.88))
           }
           .padding(.horizontal, 7)
           .padding(.vertical, 3)
-          .background(NativeTheme.chipFill, in: Capsule())
+          .background(subtleChipFill, in: Capsule())
         }
         Spacer(minLength: 0)
       }
@@ -690,14 +1100,14 @@ struct NativeSubscribeFilesSheet: View {
       {
         Text(torrent)
           .font(.caption.weight(.medium))
-          .foregroundStyle(.primary.opacity(0.90))
+          .foregroundStyle(heroPrimaryTextColor.opacity(0.92))
           .lineLimit(2)
       }
 
       if let hash = item.hash?.trimmingCharacters(in: .whitespacesAndNewlines), !hash.isEmpty {
         Text("HASH · \(hash)")
           .font(.caption2.monospaced())
-          .foregroundStyle(.secondary)
+          .foregroundStyle(heroSecondaryTextColor)
           .lineLimit(1)
           .truncationMode(.middle)
       }
@@ -734,7 +1144,7 @@ struct NativeSubscribeFilesSheet: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 7) {
         if let resolution {
-          NativeAdaptiveBadge(resolution, tint: appearance.accentColor)
+          heroMetadataChip(resolution, tint: appearance.accentColor)
         }
         if !serverName.isEmpty {
           HStack(spacing: 4) {
@@ -742,38 +1152,41 @@ struct NativeSubscribeFilesSheet: View {
               kind: .mediaServer, type: item.serverType ?? serverName, size: 16, cornerRadius: 4)
             Text(serverName)
               .font(.caption2.weight(.medium))
-              .foregroundStyle(.primary.opacity(0.86))
+              .foregroundStyle(heroPrimaryTextColor.opacity(0.88))
           }
           .padding(.horizontal, 7)
           .padding(.vertical, 3)
-          .background(NativeTheme.chipFill, in: Capsule())
+          .background(subtleChipFill, in: Capsule())
         }
         HStack(spacing: 4) {
           NativeBrandIcon(
             kind: .storage, type: storage?.type ?? reference, size: 16, cornerRadius: 4)
           Text(storageLabel)
             .font(.caption2.weight(.medium))
-            .foregroundStyle(.primary.opacity(0.84))
+            .foregroundStyle(heroPrimaryTextColor.opacity(0.88))
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(NativeTheme.chipFill, in: Capsule())
+        .background(subtleChipFill, in: Capsule())
         Spacer(minLength: 0)
       }
 
       if !path.isEmpty {
         Text(path)
           .font(.caption2.monospaced())
-          .foregroundStyle(.primary.opacity(0.86))
+          .foregroundStyle(heroPrimaryTextColor.opacity(0.88))
           .padding(.horizontal, 10)
           .padding(.vertical, 8)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-              .fill(NativeTheme.fieldFill)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .fill(colorScheme == .light ? Color.black.opacity(0.04) : Color.black.opacity(0.28))
               .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                  .strokeBorder(NativeTheme.fieldBorder, lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  .strokeBorder(
+                    colorScheme == .light ? Color.black.opacity(0.07) : Color.white.opacity(0.10),
+                    lineWidth: 0.6
+                  )
               }
           }
       }
@@ -788,13 +1201,20 @@ struct NativeSubscribeFilesSheet: View {
           } label: {
             Label("打开链接", systemImage: "arrow.up.right.square")
               .font(.caption.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(heroPrimaryTextColor)
               .padding(.horizontal, 10)
               .padding(.vertical, 6)
               .background {
                 Capsule()
-                  .fill(NativeTheme.chipFill)
-                  .overlay { Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6) }
+                  .fill(subtleChipFill)
+                  .overlay {
+                    Capsule()
+                      .strokeBorder(
+                        colorScheme == .light
+                          ? Color.black.opacity(0.08) : Color.white.opacity(0.14),
+                        lineWidth: 0.6
+                      )
+                  }
               }
           }
           .buttonStyle(.plain)
@@ -829,7 +1249,7 @@ struct NativeSubscribeFilesSheet: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 6.5)
             .background(appearance.accentColor, in: Capsule())
           }
           .buttonStyle(.plain)
@@ -844,16 +1264,19 @@ struct NativeSubscribeFilesSheet: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(path)
         .font(.caption2.monospaced())
-        .foregroundStyle(.primary.opacity(0.86))
+        .foregroundStyle(heroPrimaryTextColor.opacity(0.88))
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(NativeTheme.fieldFill)
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(colorScheme == .light ? Color.black.opacity(0.04) : Color.black.opacity(0.28))
             .overlay {
-              RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(NativeTheme.fieldBorder, lineWidth: 0.6)
+              RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                  colorScheme == .light ? Color.black.opacity(0.07) : Color.white.opacity(0.10),
+                  lineWidth: 0.6
+                )
             }
         }
       HStack {
@@ -870,34 +1293,40 @@ struct NativeSubscribeFilesSheet: View {
     } label: {
       Label("复制路径", systemImage: "doc.on.doc")
         .font(.caption.weight(.semibold))
-        .foregroundStyle(.primary)
+        .foregroundStyle(heroPrimaryTextColor)
         .padding(.horizontal, 10)
         .padding(.vertical, 5.5)
         .background {
           Capsule()
-            .fill(NativeTheme.chipFill)
-            .overlay { Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6) }
+            .fill(subtleChipFill)
+            .overlay {
+              Capsule()
+                .strokeBorder(
+                  colorScheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.14),
+                  lineWidth: 0.6
+                )
+            }
         }
     }
     .buttonStyle(.plain)
   }
 
   private func feedbackBanner(_ text: String, isError: Bool) -> some View {
-    CinematicPanel(padding: 11) {
+    immersiveGlassContainer(cornerRadius: 16, padding: 11, prominence: .elevated) {
       HStack(spacing: 8) {
         Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
           .foregroundStyle(isError ? NativeTheme.warning : NativeTheme.success)
         Text(text)
           .font(.footnote)
-          .foregroundStyle(.primary)
+          .foregroundStyle(heroPrimaryTextColor)
         Spacer(minLength: 0)
         Button {
           bannerFeedback = nil
         } label: {
           Image(systemName: "xmark")
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 26, height: 26)
+            .foregroundStyle(heroSecondaryTextColor)
+            .frame(width: 28, height: 28)
         }
         .buttonStyle(.plain)
       }
@@ -906,10 +1335,11 @@ struct NativeSubscribeFilesSheet: View {
   }
 
   private var failureCard: some View {
-    CinematicPanel {
+    immersiveGlassContainer(cornerRadius: 18, padding: 16, prominence: .elevated) {
       VStack(alignment: .leading, spacing: 10) {
         Label("暂时无法读取订阅文件详情", systemImage: "exclamationmark.triangle")
           .font(.headline)
+          .foregroundStyle(heroPrimaryTextColor)
         Button("重试") {
           Task { await load(force: true) }
         }
@@ -918,6 +1348,85 @@ struct NativeSubscribeFilesSheet: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+
+  // MARK: - 沉浸式半透明玻璃容器
+
+  private enum GlassProminence {
+    case elevated
+    case standard
+  }
+
+  private var subtleChipFill: Color {
+    colorScheme == .light ? Color.black.opacity(0.05) : Color.white.opacity(0.10)
+  }
+
+  /// 为沉浸式全幅海报底面调校的半透明玻璃容器：让底层柔焦海报色彩自然透出，同时维持高对比度文字清晰度。
+  private func immersiveGlassContainer<Content: View>(
+    cornerRadius: CGFloat,
+    padding: CGFloat,
+    prominence: GlassProminence,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let isLight = colorScheme == .light
+    let isElevated = prominence == .elevated
+    let borderColors: [Color] =
+      isLight
+      ? [
+        .white.opacity(0.92),
+        .black.opacity(0.07),
+        appearance.accentColor.opacity(isElevated ? 0.16 : 0.08),
+      ]
+      : [
+        .white.opacity(isElevated ? 0.22 : 0.15),
+        .white.opacity(isElevated ? 0.06 : 0.035),
+        .white.opacity(isElevated ? 0.11 : 0.07),
+      ]
+
+    return content()
+      .padding(padding)
+      .background {
+        if reduceTransparency {
+          shape.fill(
+            isLight
+              ? Color(red: 0.96, green: 0.96, blue: 0.98)
+              : (appearance.pureBlackDark
+                ? Color(red: 0.09, green: 0.09, blue: 0.11)
+                : Color(red: 0.14, green: 0.14, blue: 0.18))
+          )
+        } else if isLight {
+          ZStack {
+            shape.fill(.ultraThinMaterial).opacity(isElevated ? 0.80 : 0.68)
+            shape.fill(Color.white.opacity(isElevated ? 0.66 : 0.56))
+          }
+          .shadow(color: Color.black.opacity(0.06), radius: isElevated ? 10 : 6, y: 3)
+        } else {
+          ZStack {
+            shape.fill(.ultraThinMaterial).opacity(isElevated ? 0.44 : 0.34)
+            shape.fill(
+              Color.black.opacity(
+                appearance.pureBlackDark
+                  ? (isElevated ? 0.58 : 0.50)
+                  : (isElevated ? 0.34 : 0.28)
+              )
+            )
+          }
+        }
+      }
+      .clipShape(shape)
+      .overlay {
+        shape
+          .strokeBorder(
+            LinearGradient(
+              colors: borderColors,
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            ),
+            lineWidth: isElevated ? 0.75 : 0.6
+          )
+          .allowsHitTesting(false)
+      }
   }
 
   // MARK: - 网络请求与解析工具
@@ -1024,6 +1533,28 @@ struct NativeSubscribeFilesSheet: View {
     _ raw: String?, source: String?, tmdbSize: String
   ) -> String? {
     NativeMediaDetailPage.resolveArtwork(raw, source: source, tmdbSize: tmdbSize)
+  }
+}
+
+/// 监听订阅文件详情弹窗垂直滚动位移（iOS 18+ 原生 `onScrollGeometryChange`，旧版静默保持首屏状态）。
+private struct SubscribeFilesScrollObservation: ViewModifier {
+  @Binding var offset: CGFloat
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if #available(iOS 18, *) {
+      content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+        let raw = -(geometry.contentOffset.y + geometry.contentInsets.top)
+        let clamped = max(min(raw, 200), -520)
+        return (clamped * 2).rounded() / 2
+      } action: { _, value in
+        if abs(offset - value) >= 0.5 {
+          offset = value
+        }
+      }
+    } else {
+      content
+    }
   }
 }
 

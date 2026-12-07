@@ -185,7 +185,11 @@ struct NativeSubscriptionsPage: View {
     }
     .sheet(item: $viewingFilesItem, onDismiss: openPendingFilesDetail) { item in
       NativeSubscribeFilesSheet(
-        session: session, subscribeID: item.id, fallbackTitle: item.displayTitle,
+        session: session,
+        subscribeID: item.id,
+        fallbackTitle: item.displayTitle,
+        seedPoster: item.poster,
+        seedMediaSource: item.mediaSource,
         onOpenMediaDetail: item.detailIdentity == nil
           ? nil
           : {

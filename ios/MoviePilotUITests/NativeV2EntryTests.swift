@@ -203,6 +203,73 @@ final class NativeV2EntryTests: XCTestCase {
       XCTAssertEqual(app.webViews.count, 0)
       return
     }
+    if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "subscribe_files" {
+      tap(tabButton("订阅", app: app), app: app)
+      let subScroll = app.scrollViews["native-subscriptions-scroll"]
+      XCTAssertTrue(subScroll.waitForExistence(timeout: 15))
+      try await Task.sleep(nanoseconds: 2_000_000_000)
+      let queries = (environment["MOVIEPILOT_NATIVE_V2_LIVE_SUBSCRIBE_QUERIES"] ?? "")
+        .split(separator: "|")
+        .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      let targets = queries.isEmpty ? [""] : queries
+      for (index, query) in targets.enumerated() {
+        if !query.isEmpty {
+          let searchField = app.textFields["native-subscriptions-search"]
+          if !searchField.exists {
+            subScroll.swipeDown()
+            try await Task.sleep(nanoseconds: 700_000_000)
+          }
+          XCTAssertTrue(searchField.waitForExistence(timeout: 8))
+          tap(searchField, app: app)
+          if let existing = searchField.value as? String, !existing.isEmpty,
+            existing != "搜索订阅名称"
+          {
+            let clearBtn = searchField.buttons.firstMatch
+            if clearBtn.exists {
+              clearBtn.tap()
+            } else {
+              searchField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 32))
+            }
+          }
+          searchField.typeText(query + "\n")
+          dismissKeyboard(app)
+          try await Task.sleep(nanoseconds: 1_200_000_000)
+        }
+        let firstCard = app.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier BEGINSWITH 'native-subscribe-card-'")
+        ).firstMatch
+        XCTAssertTrue(firstCard.waitForExistence(timeout: 12))
+        tap(firstCard, app: app)
+        let filesScroll = app.scrollViews["native-subscribe-files-scroll"]
+        XCTAssertTrue(filesScroll.waitForExistence(timeout: 15))
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        capture("native-v2-live-subfiles-\(index)-top")
+
+        let libBtn = app.buttons["native-subscribe-files-mode-library"]
+        if libBtn.waitForExistence(timeout: 4), !libBtn.label.contains("(0)") {
+          tap(libBtn, app: app)
+          try await Task.sleep(nanoseconds: 1_000_000_000)
+          capture("native-v2-live-subfiles-\(index)-library")
+          let dlBtn = app.buttons["native-subscribe-files-mode-download"]
+          if dlBtn.exists {
+            tap(dlBtn, app: app)
+            try await Task.sleep(nanoseconds: 600_000_000)
+          }
+        }
+
+        filesScroll.swipeUp()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        capture("native-v2-live-subfiles-\(index)-scrolled")
+
+        let closeBtn = app.buttons["native-subscribe-files-close"]
+        XCTAssertTrue(closeBtn.waitForExistence(timeout: 6))
+        tap(closeBtn, app: app)
+        try await Task.sleep(nanoseconds: 800_000_000)
+      }
+      XCTAssertEqual(app.webViews.count, 0)
+      return
+    }
     if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "subscriptions" {
       tap(tabButton("订阅", app: app), app: app)
       let subScroll = app.scrollViews["native-subscriptions-scroll"]

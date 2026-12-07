@@ -1312,6 +1312,11 @@ struct NativeMediaDetailPage: View {
       } else {
         baseTitle
       }
+    let seasonPoster =
+      season.flatMap { num in
+        resolvedSeasons(detail).first(where: { $0.seasonNumber == num })?.posterPath
+      }
+      ?? detail.posterPath
     activeFilesTarget = NativeSubscribeFilesTarget(
       subscribeID: knownID,
       mediaLookup: NativeSubscribeMediaLookup(
@@ -1322,7 +1327,9 @@ struct NativeMediaDetailPage: View {
         title: detail.title,
         year: detail.year
       ),
-      fallbackTitle: displayTitle
+      fallbackTitle: displayTitle,
+      seedPoster: seasonPoster,
+      seedBackdrop: detail.backdropPath
     )
   }
 
@@ -3351,7 +3358,9 @@ struct NativeMediaSeasonDetailPage: View {
         title: seriesDetail.title,
         year: seriesDetail.year
       ),
-      fallbackTitle: "\(baseTitle) S\(String(format: "%02d", seasonNumber))"
+      fallbackTitle: "\(baseTitle) S\(String(format: "%02d", seasonNumber))",
+      seedPoster: seasonInfo.posterPath ?? seriesDetail.posterPath,
+      seedBackdrop: seriesDetail.backdropPath
     )
   }
 
