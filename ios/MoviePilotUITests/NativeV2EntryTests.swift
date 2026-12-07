@@ -2988,15 +2988,18 @@ final class NativeV2EntryTests: XCTestCase {
     capture("player-refined-portrait-chapters")
     more.tap()
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["铺满屏幕"].firstMatch.exists)
+    // 系统菜单把副标题合并进辅助功能标签，按动作名称前缀匹配。
+    let fill = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "铺满屏幕")).firstMatch
+    XCTAssertTrue(fill.exists)
     XCTAssertTrue(app.buttons["投屏与隔空播放"].firstMatch.exists)
     capture("player-more-portrait")
-    app.buttons["铺满屏幕"].firstMatch.tap()
+    fill.tap()
     XCTAssertGreaterThan(app.windows.firstMatch.frame.height, app.windows.firstMatch.frame.width)
     XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
     more.tap()
-    XCTAssertTrue(app.buttons["适应屏幕"].firstMatch.waitForExistence(timeout: 5))
-    app.buttons["适应屏幕"].firstMatch.tap()
+    let fit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "适应屏幕")).firstMatch
+    XCTAssertTrue(fit.waitForExistence(timeout: 5))
+    fit.tap()
     app.buttons["播放"].firstMatch.tap()
     try await assertVideoScreenLockRecovery(app, landscape: false, playing: true)
   }
