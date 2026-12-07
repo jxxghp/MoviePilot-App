@@ -254,7 +254,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
 
   // 4. MediaServerDetailPage.ets 隐藏搜索资源按钮与搜索关键词输入框
   assert.match(mediaServerDetailSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*TextInput\(\{\s*placeholder:\s*'搜索关键词（留空跟随默认规则）'/)
+  assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyFormInputRow\(\{\s*label:\s*'搜索关键词'/)
   assert.match(mediaServerDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
 
   // 5. SubscribePages.ets 隐藏立即搜索、跳过站点与下载器请求、隐藏搜索/站点/下载与保存表单项并保留原字段值
@@ -264,7 +264,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allSites\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allSites\)\s*:\s*repo\.fetchSites\(\)/)
   assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allDownloaders\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allDownloaders\)\s*:\s*repo\.fetchDownloaders\(\)/)
   assert.match(subscribeSrc, /this\.resourceSearchEnable \? '搜索与集数范围' : '集数范围'/)
-  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*Text\('下载与保存'\)[\s\S]*?Text\('下载器'\)[\s\S]*?kind:\s*'downloader'[\s\S]*?Text\('保存路径'\)/)
+  assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyFormSectionHeader\(\{\s*title:\s*'下载与保存'\s*\}\)[\s\S]*?Text\('下载器'\)[\s\S]*?kind:\s*'downloader'[\s\S]*?HarmonyFormInputRow\(\{[\s\S]*?label:\s*'保存路径'/)
   assert.match(subscribeSrc, /Text\(this\.resourceSearchEnable \? '站点与优先级规则' : '优先级规则'\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('订阅站点'\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('使用 IMDB ID 精确搜索'\)[\s\S]*?Text\('搜索间隔'\)/)

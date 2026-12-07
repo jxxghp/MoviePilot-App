@@ -1,6 +1,15 @@
 import { common } from '@kit.AbilityKit';
 import { MoviePilotRepository, NativePasskeyAuthenticator, NativePasskeyInfo } from '@moviepilot/core_rust_bridge';
-import { HarmonySheetHeader, NativeAdaptivePill, CinematicPanel, mpPrimaryText, mpSecondaryText } from '@moviepilot/design_system';
+import {
+  HarmonySheetHeader,
+  NativeAdaptivePill,
+  CinematicPanel,
+  HarmonyFormDivider,
+  HarmonyFormInputRow,
+  HarmonyFormSectionHeader,
+  mpPrimaryText,
+  mpSecondaryText
+} from '@moviepilot/design_system';
 
 /** 当前实例账号的系统通行密钥管理；关闭弹窗后不提交迟到的系统注册结果。 */
 @Component
@@ -178,19 +187,28 @@ export struct NativePasskeySettingsSheet {
             .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           if (this.message) { Text(this.message).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%') }
           if (this.loading) { LoadingProgress().width(28).height(28) }
-          CinematicPanel({ panelPadding: 16 }) {
-            Column({ space: 12 }) {
-              TextInput({ placeholder: '密钥名称', text: this.name }).onChange((value: string) => { this.name = value.slice(0, 100); })
-              NativeAdaptivePill({ title: this.busy ? '处理中' : '添加通行密钥',
-                onTap: () => { if (!this.loading) { this.register(); } } })
-                .opacity(this.available && !this.busy ? 1 : 0.5)
-              if (!this.loading && !this.available) {
-                Text(this.unavailableHint()).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                if (this.canConfirmInstance()) {
-                  NativeAdaptivePill({ title: '启用当前地址', onTap: () => { this.confirmInstance(); } }).opacity(this.busy ? 0.5 : 1)
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '密钥名称',
+                value: this.name,
+                placeholder: '如：HarmonyOS 设备',
+                enabledInput: !this.busy,
+                onChange: (value: string) => { this.name = value.slice(0, 100); }
+              })
+              HarmonyFormDivider()
+              Column({ space: 10 }) {
+                NativeAdaptivePill({ title: this.busy ? '处理中' : '添加通行密钥',
+                  onTap: () => { if (!this.loading) { this.register(); } } })
+                  .opacity(this.available && !this.busy ? 1 : 0.5)
+                if (!this.loading && !this.available) {
+                  Text(this.unavailableHint()).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  if (this.canConfirmInstance()) {
+                    NativeAdaptivePill({ title: '启用当前地址', onTap: () => { this.confirmInstance(); } }).opacity(this.busy ? 0.5 : 1)
+                  }
                 }
-              }
-            }
+              }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 14 }).alignItems(HorizontalAlign.Start)
+            }.width('100%')
           }
           ForEach(this.keys, (key: NativePasskeyInfo) => {
             CinematicPanel({ panelPadding: 16 }) {
@@ -204,23 +222,35 @@ export struct NativePasskeySettingsSheet {
             }
           }, (key: NativePasskeyInfo) => key.id.toString())
           if (this.deletingID > 0) {
-            CinematicPanel({ panelPadding: 16 }) {
-              Column({ space: 12 }) {
-                Text('确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                TextInput({ placeholder: '登录密码', text: this.password }).type(InputType.Password)
-                  .onChange((value: string) => { this.password = value; })
-                Row({ space: 12 }) {
-                  NativeAdaptivePill({ title: '取消', onTap: () => { this.deletingID = 0; this.password = ''; } })
-                  NativeAdaptivePill({ title: '删除', onTap: () => { this.confirmDelete(); } })
-                }
+            Column({ space: 8 }) {
+              HarmonyFormSectionHeader({ title: '确认删除通行密钥' })
+              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+                Column() {
+                  Text('确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。')
+                    .fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                    .padding({ left: 16, right: 16, top: 12, bottom: 6 }).width('100%')
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: '登录密码',
+                    value: this.password,
+                    placeholder: '请输入当前账号密码',
+                    isPassword: true,
+                    onChange: (value: string) => { this.password = value; }
+                  })
+                  HarmonyFormDivider()
+                  Row({ space: 12 }) {
+                    NativeAdaptivePill({ title: '取消', onTap: () => { this.deletingID = 0; this.password = ''; } })
+                    NativeAdaptivePill({ title: '删除', onTap: () => { this.confirmDelete(); } })
+                  }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                }.width('100%')
               }
-            }
+            }.width('100%')
           }
           if (!this.loading && this.keys.length === 0) {
             Text('尚未添加通行密钥').fontSize(13).fontColor(mpSecondaryText(this.isDark))
           }
         }.width('100%').padding(16)
-      }.layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.width('100%').height('100%')
   }
 }

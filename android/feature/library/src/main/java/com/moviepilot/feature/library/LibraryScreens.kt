@@ -80,12 +80,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSearchBar
+import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeFormToggleRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -1429,6 +1432,7 @@ private fun storageMediaTypeLabel(raw: String): String {
 }
 
 /** 新建文件夹弹窗：提交目录文件项与名称，成功后由文件管理页刷新当前目录。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewFolderDialog(
     repository: MoviePilotRepository,
@@ -1441,34 +1445,36 @@ private fun NewFolderDialog(
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.fieldBorder,
-    )
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("新建文件夹") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+    NativeGlassSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("新建文件夹", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TextButton(enabled = !busy, onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+            }
+            NativeFormSection {
+                NativeFormInputRow(
+                    label = "文件夹名称",
                     value = name,
                     onValueChange = {
                         name = it
                         error = null
                     },
-                    label = { Text("文件夹名称") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "输入目录名",
+                    errorText = error,
+                    enabled = !busy,
                 )
-                error?.let { Text(it, color = Color(0xFFE84855), fontSize = 12.sp) }
             }
-        },
-        confirmButton = {
-            TextButton(
+            Button(
                 enabled = !busy && name.trim().isNotEmpty(),
                 onClick = {
                     val clean = name.trim()
@@ -1479,14 +1485,13 @@ private fun NewFolderDialog(
                         if (ok) onCompleted(message) else error = message
                     }
                 },
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
-                Text(if (busy) "创建中…" else "创建")
+                Text(if (busy) "创建中…" else "创建", fontWeight = FontWeight.SemiBold)
             }
-        },
-        dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+    }
 }
 
 /** 重命名底部弹窗：支持智能识别推荐名称与目录递归重命名，行为对齐 iOS/网页版。 */
@@ -1510,12 +1515,6 @@ private fun FileRenameSheet(
     var statusIsError by remember { mutableStateOf(false) }
     var renameProgressPercent by remember { mutableStateOf<Float?>(null) }
     var renameProgressText by remember { mutableStateOf<String?>(null) }
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.fieldBorder,
-    )
     val isDirectory = target.type == "dir"
 
     NativeGlassSheet(
@@ -1547,18 +1546,19 @@ private fun FileRenameSheet(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            OutlinedTextField(
-                value = name,
-                onValueChange = {
-                    name = it
-                    error = null
-                    statusMessage = null
-                },
-                label = { Text(if (isDirectory) "新目录名称" else "新文件名") },
-                singleLine = true,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            NativeFormSection {
+                NativeFormInputRow(
+                    label = if (isDirectory) "新目录名称" else "新文件名",
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        error = null
+                        statusMessage = null
+                    },
+                    placeholder = "输入新名称",
+                    enabled = !busy,
+                )
+            }
 
             if (isDirectory) {
                 Row(
@@ -1866,17 +1866,18 @@ private fun BatchRenameSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        OutlinedTextField(
-                            value = row.newName,
-                            onValueChange = { value ->
-                                updateRow(index) { it.copy(newName = value) }
-                                error = null
-                            },
-                            enabled = !busy && row.state != BatchRenameItemState.RECOGNIZING,
-                            singleLine = true,
-                            label = { Text("新文件名") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        NativeFormSection {
+                            NativeFormInputRow(
+                                label = "新文件名",
+                                value = row.newName,
+                                onValueChange = { value ->
+                                    updateRow(index) { it.copy(newName = value) }
+                                    error = null
+                                },
+                                placeholder = "输入新名称",
+                                enabled = !busy && row.state != BatchRenameItemState.RECOGNIZING,
+                            )
+                        }
                         if (row.state == BatchRenameItemState.FAILURE) {
                             Text(
                                 text = "未识别到媒体信息 · 点击左侧叉重新识别",
@@ -2380,12 +2381,6 @@ fun ManualTransferSheet(
         if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage)) transferType = ""
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.fieldBorder,
-    )
     val storageNames = remember(storages, targetStorage) { (storages.map { it.reference } + targetStorage).distinct() }
 
     NativeGlassSheet(onDismissRequest = onDismiss) {
@@ -2441,14 +2436,17 @@ fun ManualTransferSheet(
                     }
                 }
             }
-            OutlinedTextField(
-                value = targetPath,
-                onValueChange = { targetPath = it },
-                label = { Text(matchedTargetHint?.let { "目标路径（自动匹配：$it）" } ?: "目标媒体库路径（留空按目录规则自动匹配）") },
-                singleLine = true,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            NativeFormSection(
+                footer = matchedTargetHint?.let { "自动匹配目标：$it（留空即使用此目录）" },
+            ) {
+                NativeFormInputRow(
+                    label = "目标路径",
+                    value = targetPath,
+                    onValueChange = { targetPath = it },
+                    placeholder = "留空按目录规则自动匹配",
+                    monospace = true,
+                )
+            }
 
             // 2. 整理方式 & 覆盖模式
             Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -2505,32 +2503,33 @@ fun ManualTransferSheet(
                     )
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+            NativeFormSection(
+                footer = selectedMediaTitle?.let { "已指定媒体：$it" },
+            ) {
+                NativeFormInputRow(
+                    label = "指定媒体 ID",
                     value = mediaId,
                     onValueChange = { mediaId = it },
-                    label = { Text(selectedMediaTitle?.let { "媒体 ID（已选：$it）" } ?: "指定 TMDB / 豆瓣 / Bangumi ID（可选）") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f),
-                )
-                NativeAdaptivePill(
-                    title = "搜索指定",
-                    selected = showMediaSearch,
-                    icon = Icons.Rounded.Search,
-                    onClick = { showMediaSearch = !showMediaSearch },
+                    placeholder = "TMDB / 豆瓣 / Bangumi（可选）",
+                    monospace = true,
+                    trailing = {
+                        NativeAdaptivePill(
+                            title = "搜片",
+                            selected = showMediaSearch,
+                            icon = Icons.Rounded.Search,
+                            onClick = { showMediaSearch = !showMediaSearch },
+                        )
+                    },
                 )
             }
             if (showMediaSearch) {
                 CinematicPanel(padding = 12.dp, showsShadow = false) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
+                            NativeFormSearchBar(
                                 value = mediaSearchQuery,
                                 onValueChange = { mediaSearchQuery = it },
-                                label = { Text("搜索片名匹配 ID") },
-                                singleLine = true,
-                                colors = fieldColors,
+                                placeholder = "搜索片名匹配 ID",
                                 modifier = Modifier.weight(1f),
                             )
                             Button(
@@ -2581,17 +2580,18 @@ fun ManualTransferSheet(
 
             // 电视剧专属参数
             if (mediaType == "电视剧" || mediaType.isBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit) }, label = { Text("季号 (如 1)") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = episodeDetail, onValueChange = { episodeDetail = it }, label = { Text("指定集数 (如 1-12)") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1.4f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = episodeOffset, onValueChange = { episodeOffset = it }, label = { Text("集数偏移 (如 EP-12)") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = episodePart, onValueChange = { episodePart = it }, label = { Text("Part 分段 (如 part1)") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = episodeFormat, onValueChange = { episodeFormat = it }, label = { Text("自定义集数格式") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = episodeGroup, onValueChange = { episodeGroup = it }, label = { Text("剧集组 ID") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
+                NativeFormSection(title = "剧集识别参数（可选）") {
+                    NativeFormInputRow(label = "指定季号", value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit) }, placeholder = "如 1", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "指定集数", value = episodeDetail, onValueChange = { episodeDetail = it }, placeholder = "如 1-12", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "集数偏移", value = episodeOffset, onValueChange = { episodeOffset = it }, placeholder = "如 EP-12", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "Part 分段", value = episodePart, onValueChange = { episodePart = it }, placeholder = "如 part1", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "自定义集数格式", value = episodeFormat, onValueChange = { episodeFormat = it }, placeholder = "可选正则或模板", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "剧集组 ID", value = episodeGroup, onValueChange = { episodeGroup = it }, placeholder = "TMDB 剧集组 ID", monospace = true)
                 }
             }
 
@@ -2632,28 +2632,22 @@ fun ManualTransferSheet(
                         TriStateRow("刮削元数据", scrapeChoice) { scrapeChoice = it }
                         TriStateRow("按类型分类子目录", typeFolderChoice) { typeFolderChoice = it }
                         TriStateRow("按二级分类子目录", categoryFolderChoice) { categoryFolderChoice = it }
-                        OutlinedTextField(
+                        NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                        NativeFormInputRow(
+                            label = "最小文件大小 (MB)",
                             value = minFilesizeText,
                             onValueChange = { minFilesizeText = it.filter(Char::isDigit) },
-                            label = { Text("最小文件大小 (MB，0 不限制)") },
-                            singleLine = true,
-                            colors = fieldColors,
-                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = "0 不限制",
+                            monospace = true,
                         )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("跳过已成功整理文件", color = colors.textPrimary, fontSize = 13.5.sp)
-                            Switch(checked = skipSuccess, onCheckedChange = { skipSuccess = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                        }
+                        NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                        NativeFormToggleRow(label = "跳过已成功整理文件", checked = skipSuccess, onCheckedChange = { skipSuccess = it })
                         if (!skipSuccess) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("覆盖历史记录重新整理", color = colors.textPrimary, fontSize = 13.5.sp)
-                                Switch(checked = reorganize, onCheckedChange = { reorganize = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                            }
+                            NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                            NativeFormToggleRow(label = "覆盖历史记录重新整理", checked = reorganize, onCheckedChange = { reorganize = it })
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("提交至后台异步执行", color = colors.textPrimary, fontSize = 13.5.sp)
-                            Switch(checked = runInBackground, onCheckedChange = { runInBackground = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                        }
+                        NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                        NativeFormToggleRow(label = "提交至后台异步执行", checked = runInBackground, onCheckedChange = { runInBackground = it })
                     }
                 }
             }

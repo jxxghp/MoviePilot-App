@@ -122,6 +122,7 @@ import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
+import com.moviepilot.designsystem.NativeFormInputRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
@@ -1438,27 +1439,12 @@ private fun EditorInlineInputRow(
     placeholder: String,
     onValueChange: (String) -> Unit,
 ) {
-    val colors = LocalMoviePilotColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(label, color = colors.textPrimary, fontSize = 15.sp)
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            if (value.isEmpty()) {
-                Text(placeholder, color = colors.textMuted, fontSize = 14.sp, textAlign = TextAlign.End)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp, textAlign = TextAlign.End),
-                cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
+    NativeFormInputRow(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+    )
 }
 
 /**

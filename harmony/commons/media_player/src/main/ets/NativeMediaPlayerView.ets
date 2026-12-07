@@ -3006,7 +3006,7 @@ export struct NativeMediaPlayerView {
             }
             this.videoMoreOption($r('sys.symbol.dot_grid_2x2'), '切换播放内核', () => this.openSheet('engine'))
           }.width('100%').padding({ left: 16, right: 16, bottom: 20 })
-        }.width('100%').layoutWeight(1)
+        }.align(Alignment.Top).width('100%').layoutWeight(1)
       } else if (this.activeSheetKind === 'chapters') {
         List({ space: 8 }) {
           ForEach(this.videoChapters(), (chapter: MpPlaybackChapter, index: number) => {
@@ -3613,19 +3613,25 @@ export struct NativeMediaPlayerView {
               }, (d: number) => `sh_${d}`)
             }.width('100%')
 
-            // 关键词屏蔽
-            Text('关键词屏蔽（支持 /正则/）').fontSize(13).fontColor('#CCFFFFFF').width('100%')
-            Row({ space: 8 }) {
-              TextInput({ text: this.danmakuKeywordDraft, placeholder: '输入屏蔽词' })
+            // 关键词屏蔽（左 Label + 右无边框录入行）
+            Row({ space: 10 }) {
+              Text('屏蔽词')
+                .fontSize(14)
+                .fontColor(Color.White)
+                .flexShrink(0)
+              TextInput({ text: this.danmakuKeywordDraft, placeholder: '支持 /正则/' })
                 .layoutWeight(1)
+                .textAlign(TextAlign.End)
+                .fontSize(13.5)
                 .fontColor(Color.White)
                 .placeholderColor('#88FFFFFF')
-                .backgroundColor('#22FFFFFF')
-                .borderRadius(12)
+                .backgroundColor(Color.Transparent)
+                .borderRadius(0)
+                .padding({ left: 4, right: 0 })
                 .onChange((v: string) => { this.danmakuKeywordDraft = v; })
               Text('添加')
                 .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
-                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                 .borderRadius(12).backgroundColor('#317AF7')
                 .onClick(() => {
                   const next = DanmakuPreferencesStore.addBlockKeyword(this.danmakuKeywordDraft);
@@ -3633,7 +3639,12 @@ export struct NativeMediaPlayerView {
                   this.danmakuKeywordDraft = '';
                   this.rebuildDanmakuTimeline();
                 })
-            }.width('100%')
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 48 })
+            .padding({ left: 14, right: 10, top: 6, bottom: 6 })
+            .borderRadius(14)
+            .backgroundColor('#1EFFFFFF')
 
             if (this.danmakuBlockKeywords.length > 0) {
               Flex({ wrap: FlexWrap.Wrap }) {
@@ -3661,26 +3672,37 @@ export struct NativeMediaPlayerView {
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 24 })
         }
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
         .layoutWeight(1)
         .width('100%')
       } else if (this.activeSheetKind === 'danmakuMatch') {
         Column({ space: 10 }) {
           Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(15)
+              .fontColor(['#99FFFFFF'])
             TextInput({ text: this.danmakuSearchQuery, placeholder: '输入作品名搜索弹幕' })
               .layoutWeight(1)
+              .fontSize(13.5)
               .fontColor(Color.White)
               .placeholderColor('#88FFFFFF')
-              .backgroundColor('#22FFFFFF')
-              .borderRadius(12)
+              .backgroundColor(Color.Transparent)
+              .borderRadius(0)
+              .padding({ left: 0, right: 0 })
               .onChange((v: string) => { this.danmakuSearchQuery = v; })
               .onSubmit(() => this.triggerDanmakuSearch())
             Text('搜索')
-              .fontSize(13).fontWeight(FontWeight.Bold).fontColor(Color.White)
-              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+              .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
               .borderRadius(12).backgroundColor('#317AF7')
               .onClick(() => this.triggerDanmakuSearch())
-          }.width('100%')
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 46 })
+          .padding({ left: 14, right: 8, top: 5, bottom: 5 })
+          .borderRadius(14)
+          .backgroundColor('#1EFFFFFF')
 
           if (this.danmakuFromBinding) {
             Row() {

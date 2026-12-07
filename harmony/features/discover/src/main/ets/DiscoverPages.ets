@@ -3,6 +3,7 @@ import {
   MoviePilotRepository,
   NativeHuksStore,
   MpMediaItem,
+  MpExploreFilterOptions,
   mediaServerUnplayedEpisodeCount,
   mediaServerShowsWatchedBadge,
   MpMediaRatingBadge,
@@ -59,6 +60,99 @@ import {
 interface ExploreSourceDef {
   key: string;
   label: string;
+}
+
+interface ExploreFilterOption {
+  value: string;
+  label: string;
+}
+
+const TMDB_MOVIE_SORTS: ExploreFilterOption[] = [
+  { value: 'popularity.desc', label: '热门' },
+  { value: 'release_date.desc', label: '最新' },
+  { value: 'vote_average.desc', label: '高分' }
+];
+
+const TMDB_TV_SORTS: ExploreFilterOption[] = [
+  { value: 'popularity.desc', label: '热门' },
+  { value: 'first_air_date.desc', label: '最新' },
+  { value: 'vote_average.desc', label: '高分' }
+];
+
+const TMDB_MOVIE_GENRES: ExploreFilterOption[] = [
+  { value: '', label: '全部类型' },
+  { value: '28', label: '动作' },
+  { value: '878', label: '科幻' },
+  { value: '16', label: '动画' },
+  { value: '35', label: '喜剧' },
+  { value: '18', label: '剧情' },
+  { value: '9648', label: '悬疑' },
+  { value: '80', label: '犯罪' },
+  { value: '14', label: '奇幻' }
+];
+
+const TMDB_TV_GENRES: ExploreFilterOption[] = [
+  { value: '', label: '全部类型' },
+  { value: '10759', label: '动作冒险' },
+  { value: '10765', label: '科幻奇幻' },
+  { value: '16', label: '动画' },
+  { value: '35', label: '喜剧' },
+  { value: '18', label: '剧情' },
+  { value: '9648', label: '悬疑' },
+  { value: '80', label: '犯罪' }
+];
+
+const TMDB_LANGUAGES: ExploreFilterOption[] = [
+  { value: '', label: '全部语言' },
+  { value: 'zh', label: '华语' },
+  { value: 'en', label: '英语' },
+  { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' }
+];
+
+const DOUBAN_SORTS: ExploreFilterOption[] = [
+  { value: 'U', label: '综合' },
+  { value: 'T', label: '近期热门' },
+  { value: 'S', label: '高分' },
+  { value: 'R', label: '最新上线' }
+];
+
+const DOUBAN_TAGS: ExploreFilterOption[] = [
+  { value: '', label: '全部标签' },
+  { value: '华语', label: '华语' },
+  { value: '欧美', label: '欧美' },
+  { value: '日本', label: '日本' },
+  { value: '韩国', label: '韩国' },
+  { value: '喜剧', label: '喜剧' },
+  { value: '动作', label: '动作' },
+  { value: '科幻', label: '科幻' },
+  { value: '动画', label: '动画' },
+  { value: '悬疑', label: '悬疑' }
+];
+
+const BANGUMI_SORTS: ExploreFilterOption[] = [
+  { value: 'rank', label: '评分排行' },
+  { value: 'date', label: '放送日期' },
+  { value: 'heat', label: '热门' }
+];
+
+const BANGUMI_CATS: ExploreFilterOption[] = [
+  { value: '', label: '全部分类' },
+  { value: '1', label: 'TV' },
+  { value: '3', label: '剧场版' },
+  { value: '2', label: 'OVA' },
+  { value: '5', label: 'WEB' },
+  { value: '0', label: '其他' }
+];
+
+function buildBangumiYears(): ExploreFilterOption[] {
+  const out: ExploreFilterOption[] = [{ value: '', label: '全部年份' }];
+  const current = new Date().getFullYear();
+  const minYear = Math.max(current - 9, 2010);
+  for (let y = current; y >= minYear; y--) {
+    out.push({ value: String(y), label: `${y} 年` });
+  }
+  return out;
 }
 
 interface CategoryEntryDef {
@@ -794,6 +888,7 @@ export struct HarmonyDiscoverPage {
         }
         .padding({ bottom: 24 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
     }
@@ -1174,24 +1269,57 @@ export struct HarmonyDiscoverPage {
                     placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
                   })
                   Column()
-                    .width(this.landscapeCardWidth())
-                    .height(52)
-                    .borderRadius({ bottomLeft: 16, bottomRight: 16 })
+                    .width('100%')
+                    .height(54)
                     .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#C8000000', 1]] })
                   Column({ space: 6 }) {
-                    if (entry.percent > 0) {
-                      Text(`看到 ${entry.percent}%`)
-                        .fontSize(11)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(Color.White)
+                    Row() {
+                      if (entry.percent > 0) {
+                        Text(`看到 ${entry.percent}%`)
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(Color.White)
+                      }
+                      Blank()
+                      Stack() {
+                        SymbolGlyph($r('sys.symbol.play_fill'))
+                          .fontSize(12)
+                          .fontColor([Color.White])
+                      }
+                      .width(24)
+                      .height(24)
+                      .borderRadius(12)
+                      .backgroundColor('#55000000')
+                      .border({ width: 0.6, color: '#44FFFFFF' })
                     }
-                    Progress({ value: entry.percent, total: 100, type: ProgressType.Linear })
-                      .color(Color.White)
-                      .backgroundColor('#44FFFFFF')
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+
+                    Stack({ alignContent: Alignment.Start }) {
+                      Row()
+                        .width('100%')
+                        .height(3)
+                        .borderRadius(1.5)
+                        .backgroundColor('#44FFFFFF')
+                      Row()
+                        .width(`${Math.min(100, Math.max(0, entry.percent))}%`)
+                        .height(3)
+                        .borderRadius(1.5)
+                        .backgroundColor(Color.White)
+                    }
+                    .width('100%')
+                    .height(3)
+                    .clip(true)
                   }
+                  .width('100%')
                   .alignItems(HorizontalAlign.Start)
                   .padding({ left: 10, right: 10, bottom: 10 })
                 }
+                .width(this.landscapeCardWidth())
+                .height(this.landscapeCardHeight())
+                .borderRadius(16)
+                .clip(true)
+                .border({ width: 0.6, color: '#22FFFFFF' })
                 .id(`mp_zoom_cw_${entry.id}`)
                 .shadow({ radius: 10, color: '#30000000', offsetY: 4 })
 
@@ -1200,15 +1328,18 @@ export struct HarmonyDiscoverPage {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
-                  .width(this.landscapeCardWidth())
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
                 if (entry.subtitle.length > 0) {
                   Text(entry.subtitle)
                     .fontSize(11.5)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(1)
-                    .width(this.landscapeCardWidth())
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
                 }
               }
+              .width(this.landscapeCardWidth())
               .alignItems(HorizontalAlign.Start)
               .onClick(() => {
                 HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${entry.id}`, 16);
@@ -1216,6 +1347,7 @@ export struct HarmonyDiscoverPage {
               })
             }, (entry: MpMediaItem) => entry.id)
           }
+          .alignItems(VerticalAlign.Top)
           .padding({ left: 16, right: 16 })
         }
         .scrollable(ScrollDirection.Horizontal)
@@ -1463,6 +1595,7 @@ export struct HarmonyDiscoverPage {
         }
         .padding({ bottom: this.isShortLandscape() ? 84 : 128 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
@@ -1885,13 +2018,24 @@ export struct HarmonyExplorePage {
   @Prop @Watch('onInitialSourceChanged') initialSource: string = 'tmdb_movies';
   @State private activeSource: string = 'tmdb_movies';
   @State private activeSort: string = 'popularity.desc';
+  @State private activeGenre: string = '';
+  @State private activeLanguage: string = '';
+  @State private activeDoubanSort: string = 'U';
+  @State private activeDoubanTag: string = '';
+  @State private activeBangumiSort: string = 'rank';
+  @State private activeBangumiCat: string = '';
+  @State private activeBangumiYear: string = '';
   @State private activeMusicFeed: string = 'douban';
+  @State private currentPage: number = 1;
+  @State private hasMore: boolean = true;
+  @State private loadingMore: boolean = false;
   @State private items: MpMediaItem[] = [];
   @State private albums: MpMusicAlbum[] = [];
   @State private loading: boolean = true;
   @State private showMusicAlbumSheet: boolean = false;
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
+  private readonly bangumiYears: ExploreFilterOption[] = buildBangumiYears();
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
@@ -1910,14 +2054,53 @@ export struct HarmonyExplorePage {
     if (this.initialSource.length > 0) {
       this.activeSource = this.initialSource;
     }
+    this.resetSortForSource(this.activeSource);
     this.fetchCurrent();
   }
 
   onInitialSourceChanged(): void {
     if (this.initialSource.length > 0 && this.initialSource !== this.activeSource) {
       this.activeSource = this.initialSource;
+      this.resetFiltersForSource(this.activeSource);
       this.fetchCurrent();
     }
+  }
+
+  private resetSortForSource(src: string): void {
+    if (src === 'tmdb_tvs' && this.activeSort === 'release_date.desc') {
+      this.activeSort = 'first_air_date.desc';
+    } else if (src === 'tmdb_movies' && this.activeSort === 'first_air_date.desc') {
+      this.activeSort = 'release_date.desc';
+    }
+  }
+
+  private resetFiltersForSource(src: string): void {
+    this.activeGenre = '';
+    this.activeLanguage = '';
+    this.activeDoubanTag = '';
+    this.activeBangumiCat = '';
+    this.activeBangumiYear = '';
+    if (src === 'tmdb_tvs') {
+      this.activeSort = 'popularity.desc';
+    } else if (src === 'tmdb_movies') {
+      this.activeSort = 'popularity.desc';
+    } else if (src === 'douban_movies' || src === 'douban_tvs') {
+      this.activeDoubanSort = 'U';
+    } else if (src === 'bangumi') {
+      this.activeBangumiSort = 'rank';
+    }
+  }
+
+  private buildExploreFilters(): MpExploreFilterOptions {
+    return {
+      genreId: this.activeGenre,
+      language: this.activeLanguage,
+      tags: this.activeDoubanTag,
+      doubanSort: this.activeDoubanSort,
+      bangumiSort: this.activeBangumiSort,
+      bangumiCat: this.activeBangumiCat,
+      bangumiYear: this.activeBangumiYear
+    };
   }
 
   private activeSourceIndex(): number {
@@ -1948,6 +2131,8 @@ export struct HarmonyExplorePage {
 
   private async fetchCurrent(): Promise<void> {
     this.loading = true;
+    this.currentPage = 1;
+    this.hasMore = true;
     const repo = MoviePilotRepository.shared();
     if (!this.musicEnabled && this.activeSource === 'music') { this.activeSource = 'tmdb_movies'; }
     try {
@@ -1956,21 +2141,103 @@ export struct HarmonyExplorePage {
       } else if (this.musicEnabled && this.activeSource === 'music') {
         this.albums = await repo.fetchMusicFeed(this.activeMusicFeed, 1);
       } else {
-        this.items = await repo.fetchExplore(this.activeSource, this.activeSort, 1);
+        this.items = await repo.fetchExplore(this.activeSource, this.activeSort, 1, this.buildExploreFilters());
       }
+      this.hasMore = this.activeSource === 'music' ? this.albums.length >= 10 : this.items.length >= 10;
     } catch {
       this.items = [];
       this.albums = [];
+      this.hasMore = false;
     }
     this.loading = false;
+  }
+
+  private async loadNextPage(): Promise<void> {
+    if (this.loading || this.loadingMore || !this.hasMore) { return; }
+    this.loadingMore = true;
+    const nextPage = this.currentPage + 1;
+    const repo = MoviePilotRepository.shared();
+    try {
+      if (this.isPluginRecommendMode()) {
+        const more = await repo.fetchRecommendByApiPath(this.pluginRecommendApiPath(), nextPage);
+        this.appendDedupMedia(more, nextPage);
+      } else if (this.musicEnabled && this.activeSource === 'music') {
+        const moreAlbums = await repo.fetchMusicFeed(this.activeMusicFeed, nextPage);
+        if (moreAlbums.length === 0) {
+          this.hasMore = false;
+        } else {
+          const seen = new Set<string>(this.albums.map((a: MpMusicAlbum) => a.id));
+          const merged: MpMusicAlbum[] = this.albums.slice();
+          for (let i = 0; i < moreAlbums.length; i++) {
+            if (!seen.has(moreAlbums[i].id)) {
+              seen.add(moreAlbums[i].id);
+              merged.push(moreAlbums[i]);
+            }
+          }
+          this.albums = merged;
+          this.currentPage = nextPage;
+          this.hasMore = moreAlbums.length >= 10;
+        }
+      } else {
+        const more = await repo.fetchExplore(this.activeSource, this.activeSort, nextPage, this.buildExploreFilters());
+        this.appendDedupMedia(more, nextPage);
+      }
+    } catch {
+      this.hasMore = false;
+    }
+    this.loadingMore = false;
+  }
+
+  private appendDedupMedia(more: MpMediaItem[], nextPage: number): void {
+    if (more.length === 0) {
+      this.hasMore = false;
+      return;
+    }
+    const seen = new Set<string>(this.items.map((it: MpMediaItem) => it.id));
+    const merged: MpMediaItem[] = this.items.slice();
+    let added = 0;
+    for (let i = 0; i < more.length; i++) {
+      if (!seen.has(more[i].id)) {
+        seen.add(more[i].id);
+        merged.push(more[i]);
+        added += 1;
+      }
+    }
+    this.items = merged;
+    this.currentPage = nextPage;
+    this.hasMore = added > 0 && more.length >= 10;
   }
 
   private gridColumnsTemplate(): string {
     return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
   }
 
+  @Builder
+  private filterStripBuilder(options: ExploreFilterOption[], selectedValue: string, onSelect: (v: string) => void) {
+    Scroll() {
+      Row({ space: 8 }) {
+        ForEach(options, (opt: ExploreFilterOption) => {
+          NativeAdaptivePill({
+            title: opt.label,
+            selected: selectedValue === opt.value,
+            onTap: () => {
+              if (selectedValue !== opt.value) {
+                onSelect(opt.value);
+                this.fetchCurrent();
+              }
+            }
+          })
+        }, (opt: ExploreFilterOption) => `${opt.value}_${opt.label}`)
+      }
+      .padding({ left: 16, right: 16 })
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
+  }
+
   build() {
-    Column({ space: 10 }) {
+    Column({ space: 8 }) {
       NativeBackHeader({
         title: this.isPluginRecommendMode() ? this.pluginRecommendTitle() : '分类探索',
         onBack: () => this.onBack()
@@ -1987,8 +2254,11 @@ export struct HarmonyExplorePage {
                 selected: this.activeSource === s.key,
                 logoSize: 16,
                 onTap: () => {
-                  this.activeSource = s.key;
-                  this.fetchCurrent();
+                  if (this.activeSource !== s.key) {
+                    this.activeSource = s.key;
+                    this.resetFiltersForSource(s.key);
+                    this.fetchCurrent();
+                  }
                 }
               })
             }, (s: ExploreSourceDef) => s.key)
@@ -2018,26 +2288,30 @@ export struct HarmonyExplorePage {
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
-      } else if (this.activeSource.startsWith('tmdb')) {
-        Row({ space: 8 }) {
-          NativeAdaptivePill({
-            title: '热门',
-            selected: this.activeSort === 'popularity.desc',
-            onTap: () => { this.activeSort = 'popularity.desc'; this.fetchCurrent(); }
-          })
-          NativeAdaptivePill({
-            title: '高分',
-            selected: this.activeSort === 'vote_average.desc',
-            onTap: () => { this.activeSort = 'vote_average.desc'; this.fetchCurrent(); }
-          })
-          NativeAdaptivePill({
-            title: '最新上映',
-            selected: this.activeSort === 'release_date.desc',
-            onTap: () => { this.activeSort = 'release_date.desc'; this.fetchCurrent(); }
-          })
-        }
         .width('100%')
-        .padding({ left: 16 })
+      } else if (this.activeSource === 'tmdb_movies') {
+        Column({ space: 8 }) {
+          this.filterStripBuilder(TMDB_MOVIE_SORTS, this.activeSort, (v: string) => { this.activeSort = v; })
+          this.filterStripBuilder(TMDB_MOVIE_GENRES, this.activeGenre, (v: string) => { this.activeGenre = v; })
+          this.filterStripBuilder(TMDB_LANGUAGES, this.activeLanguage, (v: string) => { this.activeLanguage = v; })
+        }.width('100%')
+      } else if (this.activeSource === 'tmdb_tvs') {
+        Column({ space: 8 }) {
+          this.filterStripBuilder(TMDB_TV_SORTS, this.activeSort, (v: string) => { this.activeSort = v; })
+          this.filterStripBuilder(TMDB_TV_GENRES, this.activeGenre, (v: string) => { this.activeGenre = v; })
+          this.filterStripBuilder(TMDB_LANGUAGES, this.activeLanguage, (v: string) => { this.activeLanguage = v; })
+        }.width('100%')
+      } else if (this.activeSource === 'douban_movies' || this.activeSource === 'douban_tvs') {
+        Column({ space: 8 }) {
+          this.filterStripBuilder(DOUBAN_SORTS, this.activeDoubanSort, (v: string) => { this.activeDoubanSort = v; })
+          this.filterStripBuilder(DOUBAN_TAGS, this.activeDoubanTag, (v: string) => { this.activeDoubanTag = v; })
+        }.width('100%')
+      } else if (this.activeSource === 'bangumi') {
+        Column({ space: 8 }) {
+          this.filterStripBuilder(BANGUMI_SORTS, this.activeBangumiSort, (v: string) => { this.activeBangumiSort = v; })
+          this.filterStripBuilder(BANGUMI_CATS, this.activeBangumiCat, (v: string) => { this.activeBangumiCat = v; })
+          this.filterStripBuilder(this.bangumiYears, this.activeBangumiYear, (v: string) => { this.activeBangumiYear = v; })
+        }.width('100%')
       }
 
       if (this.loading) {
@@ -2135,6 +2409,9 @@ export struct HarmonyExplorePage {
         .padding({ left: 16, right: 16, bottom: 44 })
         .scrollBar(BarState.Off)
         .layoutWeight(1)
+        .onReachEnd(() => {
+          this.loadNextPage();
+        })
       }
 
       MusicAlbumArtistSheetHost({
@@ -2368,6 +2645,7 @@ export struct HarmonyGlobalSearchPage {
           }
         }
         .constraintSize({ maxHeight: 260 })
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
 
         if (this.selectedSourcesForCurrentKind().length > 0) {

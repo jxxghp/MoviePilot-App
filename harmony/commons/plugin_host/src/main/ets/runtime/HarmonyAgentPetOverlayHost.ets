@@ -1158,6 +1158,7 @@ export struct HarmonyAgentPetPickerSheet {
           }, (pet: MpAgentPetDeclaration) => pet.id)
         }.padding({ bottom: 24 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
     }

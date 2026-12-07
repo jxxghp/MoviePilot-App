@@ -66,12 +66,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormMultilineRow
+import com.moviepilot.designsystem.NativeFormSearchBar
+import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeFormToggleRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -663,13 +667,6 @@ private fun WorkflowEditorSheet(
     var timer by remember(existing) { mutableStateOf(existing?.timer?.ifBlank { "0 */6 * * *" } ?: "0 */6 * * *") }
     var eventType by remember(existing) { mutableStateOf(existing?.eventType ?: "") }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.borderSubtle,
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-    )
-
     NativeGlassSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -692,22 +689,23 @@ private fun WorkflowEditorSheet(
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
 
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("工作流名称 *") },
-                singleLine = true,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("描述（可选）") },
-                maxLines = 3,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            NativeFormSection(title = "基本信息") {
+                NativeFormInputRow(
+                    label = "工作流名称 *",
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "输入工作流名称",
+                )
+                NativeFormDivider()
+                NativeFormMultilineRow(
+                    label = "描述",
+                    value = description,
+                    onValueChange = { description = it },
+                    placeholder = "可选描述说明",
+                    minLines = 2,
+                    maxLines = 4,
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("触发方式", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -723,32 +721,28 @@ private fun WorkflowEditorSheet(
             }
 
             if (triggerType == "timer") {
-                OutlinedTextField(
-                    value = timer,
-                    onValueChange = { timer = it },
-                    label = { Text("Cron 定时表达式") },
-                    placeholder = { Text("0 */6 * * *") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (timer.isNotBlank()) {
-                    Text(
-                        text = RustCoreBridge.analyzeCron(timer).descriptionZh,
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
+                NativeFormSection(
+                    title = "定时配置",
+                    footer = timer.takeIf { it.isNotBlank() }?.let { RustCoreBridge.analyzeCron(it).descriptionZh },
+                ) {
+                    NativeFormInputRow(
+                        label = "Cron 表达式",
+                        value = timer,
+                        onValueChange = { timer = it },
+                        placeholder = "0 */6 * * *",
+                        monospace = true,
                     )
                 }
             } else if (triggerType == "event") {
-                OutlinedTextField(
-                    value = eventType,
-                    onValueChange = { eventType = it },
-                    label = { Text("事件标识") },
-                    placeholder = { Text("例如：transfer.complete") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NativeFormSection(title = "事件配置") {
+                    NativeFormInputRow(
+                        label = "事件标识",
+                        value = eventType,
+                        onValueChange = { eventType = it },
+                        placeholder = "transfer.complete",
+                        monospace = true,
+                    )
+                }
             }
 
             Button(
@@ -1301,13 +1295,10 @@ private fun WorkflowAddNodeSheet(
                 Text("添加动作节点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
-            OutlinedTextField(
+            NativeFormSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索动作名称或类型") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = "搜索动作名称或类型",
             )
             if (filtered.isEmpty()) {
                 Text("暂无匹配的动作节点", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
@@ -1392,57 +1383,62 @@ private fun WorkflowNodeEditorSheet(
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
 
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("节点名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("节点说明") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = timeoutText, onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } }, label = { Text("超时时间（秒，可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            NativeFormSection(title = "基础信息") {
+                NativeFormInputRow(label = "节点名称", value = name, onValueChange = { name = it }, placeholder = "输入节点名称")
+                NativeFormDivider()
+                NativeFormMultilineRow(label = "节点说明", value = description, onValueChange = { description = it }, placeholder = "可选说明", minLines = 1, maxLines = 3)
+                NativeFormDivider()
+                NativeFormInputRow(label = "超时时间（秒）", value = timeoutText, onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } }, placeholder = "可选", monospace = true)
+            }
 
             if (boolParams.isNotEmpty() || textParams.isNotEmpty()) {
-                HorizontalDivider(color = colors.borderSubtle)
-                Text("动作参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            boolParams.keys.sorted().forEach { key ->
-                val checked = boolParams[key] ?: false
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(key, color = colors.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = checked,
-                        onCheckedChange = { boolParams[key] = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
-                    )
+                val sortedBools = boolParams.keys.sorted()
+                val sortedTexts = textParams.keys.sorted()
+                NativeFormSection(title = "动作参数") {
+                    sortedBools.forEachIndexed { idx, key ->
+                        val checked = boolParams[key] ?: false
+                        NativeFormToggleRow(
+                            label = key,
+                            checked = checked,
+                            onCheckedChange = { boolParams[key] = it },
+                        )
+                        if (idx < sortedBools.lastIndex || sortedTexts.isNotEmpty()) NativeFormDivider()
+                    }
+                    sortedTexts.forEachIndexed { idx, key ->
+                        NativeFormInputRow(
+                            label = key,
+                            value = textParams[key] ?: "",
+                            onValueChange = { textParams[key] = it },
+                            placeholder = "输入参数值",
+                        )
+                        if (idx < sortedTexts.lastIndex) NativeFormDivider()
+                    }
                 }
             }
 
-            textParams.keys.sorted().forEach { key ->
-                OutlinedTextField(
-                    value = textParams[key] ?: "",
-                    onValueChange = { textParams[key] = it },
-                    label = { Text(key) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            HorizontalDivider(color = colors.borderSubtle)
-            Text("新增自定义参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = newParamKey, onValueChange = { newParamKey = it }, label = { Text("参数键") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = newParamVal, onValueChange = { newParamVal = it }, label = { Text("参数值") }, singleLine = true, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = {
-                        val k = newParamKey.trim()
-                        if (k.isNotEmpty()) {
-                            textParams[k] = newParamVal.trim()
-                            newParamKey = ""
-                            newParamVal = ""
+            NativeFormSection(title = "新增自定义参数") {
+                NativeFormInputRow(label = "参数键", value = newParamKey, onValueChange = { newParamKey = it }, placeholder = "例如：key", monospace = true)
+                NativeFormDivider()
+                NativeFormInputRow(
+                    label = "参数值",
+                    value = newParamVal,
+                    onValueChange = { newParamVal = it },
+                    placeholder = "输入值后点右侧添加",
+                    trailing = {
+                        IconButton(
+                            onClick = {
+                                val k = newParamKey.trim()
+                                if (k.isNotEmpty()) {
+                                    textParams[k] = newParamVal.trim()
+                                    newParamKey = ""
+                                    newParamVal = ""
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "添加参数", tint = colors.accent)
                         }
                     },
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "添加参数", tint = colors.accent)
-                }
+                )
             }
 
             Button(
@@ -1795,42 +1791,37 @@ fun SitesScreen(
         var proxy by remember(current, isCreatingSite) { mutableStateOf(current.proxy) }
         var render by remember(current, isCreatingSite) { mutableStateOf(current.render) }
         var saving by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
         NativeGlassSheet(onDismissRequest = { editingSite = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (isCreatingSite) "新增站点" else "编辑站点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("站点名称") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = priText, onValueChange = { priText = it.filter(Char::isDigit) }, label = { Text("优先级") }, singleLine = true, colors = fieldColors, modifier = Modifier.width(88.dp))
+                NativeFormSection(title = "基本信息") {
+                    NativeFormInputRow(label = "站点名称", value = name, onValueChange = { name = it }, placeholder = "输入站点名称")
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "优先级", value = priText, onValueChange = { priText = it.filter(Char::isDigit) }, placeholder = "1", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "站点地址", value = url, onValueChange = { url = it }, placeholder = "https://example.com", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "站点域名", value = domain, onValueChange = { domain = it }, placeholder = "留空自动提取", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "RSS 地址", value = rss, onValueChange = { rss = it }, placeholder = "可选", monospace = true)
                 }
-                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("站点地址（URL）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = domain, onValueChange = { domain = it }, label = { Text("站点域名（留空自动提取）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = rss, onValueChange = { rss = it }, label = { Text("RSS 订阅地址（可选）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cookie, onValueChange = { cookie = it }, label = { Text("站点 Cookie") }, minLines = 2, maxLines = 4, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = ua, onValueChange = { ua = it }, label = { Text("User-Agent（可选）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用站点", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = isActive, onCheckedChange = { isActive = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection(title = "访问凭据") {
+                    NativeFormMultilineRow(label = "站点 Cookie", value = cookie, onValueChange = { cookie = it }, placeholder = "粘贴浏览器 Cookie", minLines = 2, maxLines = 4, monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "User-Agent", value = ua, onValueChange = { ua = it }, placeholder = "可选")
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("使用代理访问", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = proxy, onCheckedChange = { proxy = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("浏览器仿真渲染", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = render, onCheckedChange = { render = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection(title = "站点选项") {
+                    NativeFormToggleRow(label = "启用站点", checked = isActive, onCheckedChange = { isActive = it })
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "使用代理访问", checked = proxy, onCheckedChange = { proxy = it })
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "浏览器仿真渲染", checked = render, onCheckedChange = { render = it })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreatingSite && current.id > 0) {

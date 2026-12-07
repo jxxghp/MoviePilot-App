@@ -342,6 +342,7 @@ export struct HarmonyMoreHubPage {
         }
         .padding({ left: 16, right: 16, top: 8, bottom: 128 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
     }

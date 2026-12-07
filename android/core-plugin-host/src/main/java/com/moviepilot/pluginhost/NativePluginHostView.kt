@@ -94,8 +94,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -130,6 +128,9 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptiveBadge
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormMultilineRow
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.SkeletonCardStyle
@@ -880,16 +881,6 @@ fun NativePluginFormRenderer(
         if (rePlanned != null && rePlanned.isNotEmpty()) rePlanned else fields
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.fieldBorder,
-        cursorColor = colors.accent,
-        focusedPlaceholderColor = colors.textMuted,
-        unfocusedPlaceholderColor = colors.textMuted,
-    )
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -956,31 +947,35 @@ fun NativePluginFormRenderer(
                 "VCronField" -> {
                     val expr = draftValues[key].orEmpty()
                     val summary = remember(expr) { RustCoreBridge.analyzeCron(expr) }
-                    CinematicPanel(padding = 14.dp, showsShadow = false) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text(label.ifBlank { "执行周期 (Cron)" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                NativeAdaptiveBadge(
-                                    text = if (summary.isValidFiveField) "5 字段有效" else "自定义方言",
-                                    tint = if (summary.isValidFiveField) colors.success else colors.warning,
-                                )
-                            }
-                            OutlinedTextField(
+                    CinematicPanel(padding = 0.dp, showsShadow = false) {
+                        Column {
+                            NativeFormInputRow(
+                                label = label.ifBlank { "执行周期 (Cron)" },
                                 value = expr,
                                 onValueChange = { updateField(key, it) },
-                                placeholder = { Text("例如 */15 * * * *") },
-                                singleLine = true,
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(summary.descriptionZh, color = colors.accent, fontSize = 12.sp)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("*/15 * * * *" to "每15分", "0 */2 * * *" to "每2小时", "0 9 * * *" to "每天9点", "0 0 last * *" to "月末").forEach { (preset, tag) ->
-                                    NativeAdaptivePill(
-                                        title = tag,
-                                        selected = expr.trim() == preset,
-                                        onClick = { updateField(key, preset) },
+                                placeholder = "*/15 * * * *",
+                                monospace = true,
+                                trailing = {
+                                    NativeAdaptiveBadge(
+                                        text = if (summary.isValidFiveField) "5 字段有效" else "自定义方言",
+                                        tint = if (summary.isValidFiveField) colors.success else colors.warning,
                                     )
+                                },
+                            )
+                            NativeFormDivider()
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(summary.descriptionZh, color = colors.accent, fontSize = 12.sp)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("*/15 * * * *" to "每15分", "0 */2 * * *" to "每2小时", "0 9 * * *" to "每天9点", "0 0 last * *" to "月末").forEach { (preset, tag) ->
+                                        NativeAdaptivePill(
+                                            title = tag,
+                                            selected = expr.trim() == preset,
+                                            onClick = { updateField(key, preset) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1022,13 +1017,12 @@ fun NativePluginFormRenderer(
                                 }
                             }
                             if (component == "VCombobox") {
-                                OutlinedTextField(
+                                NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                                NativeFormInputRow(
+                                    label = "自定义值",
                                     value = current,
                                     onValueChange = { updateField(key, it) },
-                                    placeholder = { Text("可直接输入自定义值") },
-                                    singleLine = true,
-                                    colors = fieldColors,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = "可直接输入自定义值",
                                 )
                             }
                         }
@@ -1076,38 +1070,28 @@ fun NativePluginFormRenderer(
 
                 "VAceEditor", "VTextarea" -> {
                     val value = draftValues[key].orEmpty()
-                    CinematicPanel(padding = 14.dp, showsShadow = false) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(label.ifBlank { key ?: "脚本 / 文本" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            OutlinedTextField(
-                                value = value,
-                                onValueChange = { updateField(key, it) },
-                                minLines = 3,
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth(),
-                                textStyle = androidx.compose.ui.text.TextStyle(
-                                    fontFamily = if (component == "VAceEditor") FontFamily.Monospace else FontFamily.Default,
-                                    color = colors.textPrimary,
-                                ),
-                            )
-                        }
+                    CinematicPanel(padding = 0.dp, showsShadow = false) {
+                        NativeFormMultilineRow(
+                            label = label.ifBlank { key ?: "脚本 / 文本" },
+                            value = value,
+                            onValueChange = { updateField(key, it) },
+                            placeholder = hint.ifBlank { "输入内容" },
+                            minLines = 3,
+                            maxLines = 8,
+                            monospace = component == "VAceEditor",
+                        )
                     }
                 }
 
                 "VTextField" -> {
                     val value = draftValues[key].orEmpty()
-                    CinematicPanel(padding = 14.dp, showsShadow = false) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(label.ifBlank { key ?: "输入项" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            OutlinedTextField(
-                                value = value,
-                                onValueChange = { updateField(key, it) },
-                                singleLine = true,
-                                placeholder = { Text(hint) },
-                                colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                    CinematicPanel(padding = 0.dp, showsShadow = false) {
+                        NativeFormInputRow(
+                            label = label.ifBlank { key ?: "输入项" },
+                            value = value,
+                            onValueChange = { updateField(key, it) },
+                            placeholder = hint.ifBlank { "请输入" },
+                        )
                     }
                 }
 

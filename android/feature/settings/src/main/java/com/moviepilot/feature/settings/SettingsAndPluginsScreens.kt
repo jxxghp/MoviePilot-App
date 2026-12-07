@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
@@ -154,6 +155,9 @@ import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSegmentedControl
+import com.moviepilot.designsystem.NativeSettingsDivider
+import com.moviepilot.designsystem.NativeSettingsItemRow
+import com.moviepilot.designsystem.NativeSettingsToggleRow
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.PluginCardAccentColor
@@ -192,7 +196,7 @@ import kotlin.math.roundToInt
  * Android Material 3 设置主中心：
  * 真实存储空间卡、三枚快捷统计磁贴、完整基础与个性设置入口、下拉刷新与顶部状态栏渐进模糊。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsHubScreen(
     repository: MoviePilotRepository,
@@ -447,22 +451,22 @@ fun SettingsHubScreen(
                 // 3. 基础分组列表（非管理员展示本机播放偏好，管理员额外包含媒体服务器管理及个人账号绑定）
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("基础配置", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                        Text("基础配置", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, showsShadow = false) {
                             Column {
                                 if (isAdmin) {
                                     if (resourceSearchEnabled) {
                                         SettingsRow(Icons.Outlined.Search, "订阅与搜索", "站点范围 · 规则组", onOpenSubscribeSearch)
-                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                        NativeSettingsDivider()
                                         SettingsRow(Icons.Outlined.Public, "媒体数据源", "搜索与元数据来源", onOpenMediaSources)
-                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                        NativeSettingsDivider()
                                         SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
-                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                        NativeSettingsDivider()
                                     }
                                     SettingsRow(Icons.Outlined.Dns, "媒体服务器", "$mediaServersCount 个", onOpenMediaServers, isLoadingValue = showInlineShimmer)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, "整理与目录", "目录映射与刮削", onOpenDirectories)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    NativeSettingsDivider()
                                 }
                                 SettingsRow(Icons.Outlined.PlayCircle, "播放偏好", playbackPrefs.summaryText, onOpenPlayback)
                             }
@@ -481,114 +485,88 @@ fun SettingsHubScreen(
                 // 4. 通知与个性化
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("通知与个性化", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                        Text("通知与个性化", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, showsShadow = false) {
                             Column {
                                 val notifActive = systemNotifPrefs.systemBarNotificationsEnabled && osNotifGranted
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Notifications,
-                                            contentDescription = null,
-                                            tint = colors.accent,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("手机通知栏提醒", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                            Text(
-                                                text = when {
-                                                    notifActive -> "插件通知与 MP 系统消息自动发送到安卓手机通知栏"
-                                                    systemNotifPrefs.systemBarNotificationsEnabled -> "需授予系统通知权限以在手机通知栏接收消息"
-                                                    else -> "已关闭本机状态栏消息提醒"
-                                                },
-                                                color = colors.textMuted,
-                                                fontSize = 12.sp,
-                                            )
+                                NativeSettingsToggleRow(
+                                    icon = Icons.Outlined.NotificationsActive,
+                                    title = "手机通知栏提醒",
+                                    subtitle = when {
+                                        notifActive -> "插件与系统消息自动推送到手机通知栏"
+                                        systemNotifPrefs.systemBarNotificationsEnabled -> "需授予系统通知权限以在手机通知栏接收消息"
+                                        else -> "已关闭本机状态栏消息提醒"
+                                    },
+                                    subtitleMaxLines = 2,
+                                    checked = notifActive,
+                                    onCheckedChange = { wantEnable ->
+                                        if (!wantEnable) {
+                                            systemNotifPrefs.updateEnabled(false)
+                                        } else {
+                                            osNotifGranted = hasAndroidSystemNotificationPermission(context)
+                                            if (osNotifGranted) {
+                                                systemNotifPrefs.updateEnabled(true)
+                                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !systemNotifPrefs.hasPromptedPermission) {
+                                                systemNotifPrefs.updateEnabled(true)
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                systemNotifPrefs.updateEnabled(true)
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                openSystemAppNotificationSettings(context)
+                                            }
                                         }
-                                        Switch(
-                                            checked = notifActive,
-                                            onCheckedChange = { wantEnable ->
-                                                if (!wantEnable) {
-                                                    systemNotifPrefs.updateEnabled(false)
-                                                } else {
-                                                    osNotifGranted = hasAndroidSystemNotificationPermission(context)
-                                                    if (osNotifGranted) {
-                                                        systemNotifPrefs.updateEnabled(true)
-                                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !systemNotifPrefs.hasPromptedPermission) {
-                                                        systemNotifPrefs.updateEnabled(true)
-                                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                                    ) {
-                                                        systemNotifPrefs.updateEnabled(true)
-                                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                    } else {
-                                                        openSystemAppNotificationSettings(context)
-                                                    }
-                                                }
-                                            },
-                                            colors = SwitchDefaults.colors(
-                                                checkedThumbColor = colors.primaryButtonFg,
-                                                checkedTrackColor = colors.accent,
-                                            ),
-                                        )
-                                    }
-
-                                    if (notifActive) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            NativeAdaptivePill(
-                                                title = "插件通知",
-                                                selected = systemNotifPrefs.includePluginNotifications,
-                                                onClick = {
-                                                    systemNotifPrefs.updateIncludePlugin(!systemNotifPrefs.includePluginNotifications)
-                                                },
-                                            )
-                                            NativeAdaptivePill(
-                                                title = "MP 系统通知",
-                                                selected = systemNotifPrefs.includeSystemNotifications,
-                                                onClick = {
-                                                    systemNotifPrefs.updateIncludeSystem(!systemNotifPrefs.includeSystemNotifications)
-                                                },
-                                            )
-                                            if (onSendTestNotification != null) {
-                                                Spacer(Modifier.weight(1f))
-                                                TextButton(
+                                    },
+                                    bottomContent = if (notifActive) {
+                                        {
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                NativeAdaptivePill(
+                                                    title = "插件通知",
+                                                    selected = systemNotifPrefs.includePluginNotifications,
                                                     onClick = {
-                                                        val ok = onSendTestNotification()
-                                                        scope.launch {
-                                                            snackbar?.showSnackbar(
-                                                                if (ok) "测试通知已发送到手机通知栏" else "请先在系统设置中开启通知权限",
-                                                            )
-                                                        }
+                                                        systemNotifPrefs.updateIncludePlugin(!systemNotifPrefs.includePluginNotifications)
                                                     },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                ) {
-                                                    Text("测试通知", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                                )
+                                                NativeAdaptivePill(
+                                                    title = "MP 系统通知",
+                                                    selected = systemNotifPrefs.includeSystemNotifications,
+                                                    onClick = {
+                                                        systemNotifPrefs.updateIncludeSystem(!systemNotifPrefs.includeSystemNotifications)
+                                                    },
+                                                )
+                                                if (onSendTestNotification != null) {
+                                                    NativeAdaptivePill(
+                                                        title = "测试通知",
+                                                        selected = false,
+                                                        onClick = {
+                                                            val ok = onSendTestNotification()
+                                                            scope.launch {
+                                                                snackbar?.showSnackbar(
+                                                                    if (ok) "测试通知已发送到手机通知栏" else "请先在系统设置中开启通知权限",
+                                                                )
+                                                            }
+                                                        },
+                                                    )
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    } else {
+                                        null
+                                    },
+                                )
+                                NativeSettingsDivider()
                                 if (isAdmin) {
                                     SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
-                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                    NativeSettingsDivider()
                                 }
                                 SettingsRow(Icons.Outlined.Palette, "外观与主题", appearance.summaryText, onOpenAppearance)
-                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 52.dp))
+                                NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.CleaningServices,
                                     title = "清理 Vue 插件本地缓存",
@@ -604,30 +582,30 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 5. 服务与账号
+                // 5. 客户端版本与更新（独立卡片分组，彻底消除嵌套面板与错位标题）
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("服务与账号", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                        Text("客户端版本", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        AppUpdateSettingsPanel(
+                            updateRepository = remember(context) { AppUpdateRepository(context) },
+                            onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
+                        )
+                    }
+                }
+
+                // 6. 服务与账号
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("服务与账号", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, showsShadow = false) {
                             Column {
                                 if (isAdmin) {
                                     SettingsRow(Icons.Rounded.Refresh, "服务器更新", serverUpdateSummary, onOpenServerUpdate)
-                                    HorizontalDivider(color = colors.divider)
+                                    NativeSettingsDivider()
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text("客户端版本", color = colors.textSecondary, fontSize = 14.sp)
-                                }
-                                AppUpdateSettingsPanel(
-                                    updateRepository = remember(context) { AppUpdateRepository(context) },
-                                    onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
-                                )
-                                HorizontalDivider(color = colors.divider)
                                 SettingsRow(Icons.Outlined.Key, "通行密钥", "管理当前账号的登录密钥", onClick = { showPasskeySettings = true })
                                 if (onSwitchServer != null) {
-                                    HorizontalDivider(color = colors.divider)
+                                    NativeSettingsDivider()
                                     SettingsRow(
                                         icon = Icons.Outlined.Dns,
                                         title = "切换服务",
@@ -635,18 +613,16 @@ fun SettingsHubScreen(
                                         onClick = onSwitchServer,
                                     )
                                 }
-                                HorizontalDivider(color = colors.divider)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(onClick = onLogout)
-                                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = colors.danger, modifier = Modifier.size(20.dp))
-                                    Text("退出登录（$userName）", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                NativeSettingsDivider()
+                                NativeSettingsItemRow(
+                                    icon = Icons.AutoMirrored.Rounded.Logout,
+                                    title = "退出登录（$userName）",
+                                    iconTint = colors.danger,
+                                    iconContainerColor = colors.danger.copy(alpha = 0.14f),
+                                    titleColor = colors.danger,
+                                    onClick = onLogout,
+                                    trailing = {},
+                                )
                             }
                         }
                     }
@@ -697,54 +673,13 @@ private fun SettingsRow(
     onClick: () -> Unit,
     isLoadingValue: Boolean = false,
 ) {
-    val colors = LocalMoviePilotColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = androidx.compose.material3.MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                color = colors.textPrimary,
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-            )
-            if (isLoadingValue) {
-                NativeSkeletonBlock(
-                    cornerRadius = 4.dp,
-                    role = SkeletonSurfaceRole.Bar,
-                    modifier = Modifier.padding(top = 2.dp).size(width = 62.dp, height = 12.dp),
-                )
-            } else if (value.isNotBlank()) {
-                Text(
-                    value,
-                    color = colors.textSecondary,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(20.dp))
-    }
+    NativeSettingsItemRow(
+        icon = icon,
+        title = title,
+        subtitle = value.takeIf { it.isNotBlank() },
+        isLoadingSubtitle = isLoadingValue,
+        onClick = onClick,
+    )
 }
 
 /**

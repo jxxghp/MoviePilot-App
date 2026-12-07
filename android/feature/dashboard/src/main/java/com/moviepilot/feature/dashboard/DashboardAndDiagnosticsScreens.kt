@@ -64,12 +64,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormMultilineRow
+import com.moviepilot.designsystem.NativeFormSearchBar
+import com.moviepilot.designsystem.NativeFormSection
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -1681,14 +1684,6 @@ fun ShortcutsDiagnosticsScreen(
         }
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.fieldBorder,
-        cursorColor = colors.accent,
-    )
-
     ExpressiveTintedScaffold(
         title = displayTitle,
         onBack = onBack,
@@ -1834,23 +1829,33 @@ fun ShortcutsDiagnosticsScreen(
                         } else {
                         item(key = "word_editor_$activeWordTab") {
                             val lineCount = wordEditorText.lines().count { it.isNotBlank() }
-                            CinematicPanel(padding = 16.dp) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(currentWordMeta.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        NativeAdaptiveBadge("$lineCount 条", tint = colors.info)
-                                    }
-                                    Text(currentWordMeta.description, color = colors.textSecondary, fontSize = 12.5.sp)
-                                    OutlinedTextField(
-                                        value = wordEditorText,
-                                        onValueChange = { wordEditorText = it },
-                                        placeholder = { Text(currentWordMeta.placeholder, color = colors.textMuted) },
-                                        minLines = 6,
-                                        colors = fieldColors,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Text("ⓘ ${currentWordMeta.inlineHint}", color = colors.textMuted, fontSize = 11.5.sp)
+                            NativeFormSection(footer = "ⓘ ${currentWordMeta.inlineHint}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(currentWordMeta.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    NativeAdaptiveBadge("$lineCount 条", tint = colors.info)
                                 }
+                                Text(
+                                    currentWordMeta.description,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                                NativeFormDivider()
+                                NativeFormMultilineRow(
+                                    label = "规则内容",
+                                    value = wordEditorText,
+                                    onValueChange = { wordEditorText = it },
+                                    placeholder = currentWordMeta.placeholder,
+                                    minLines = 6,
+                                    maxLines = 14,
+                                    monospace = true,
+                                )
                             }
                         }
                         item(key = "word_guide_$activeWordTab") {
@@ -2047,28 +2052,29 @@ fun ShortcutsDiagnosticsScreen(
 
                     "名称识别" -> {
                         item(key = "recognize_input_card") {
-                            CinematicPanel(padding = 16.dp) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("媒体名称与种子元数据识别", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    Text("调用服务端 /api/v1/media/recognize 实时验证识别词、剧集季集号与 TMDB 匹配结果。", color = colors.textSecondary, fontSize = 12.5.sp)
-                                    OutlinedTextField(
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                NativeFormSection(
+                                    title = "媒体名称与种子元数据识别",
+                                    footer = "调用服务端 /api/v1/media/recognize 实时验证识别词、剧集季集号与 TMDB 匹配结果。",
+                                ) {
+                                    NativeFormMultilineRow(
+                                        label = "种子标题 / 文件名",
                                         value = recognizeTitle,
                                         onValueChange = { recognizeTitle = it },
-                                        label = { Text("输入待识别种子标题或文件名") },
-                                        placeholder = { Text("例如：Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.Atmos") },
-                                        colors = fieldColors,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = "例如：Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.Atmos",
+                                        minLines = 2,
+                                        maxLines = 4,
+                                        monospace = true,
                                     )
-                                    OutlinedTextField(
+                                    NativeFormDivider()
+                                    NativeFormInputRow(
+                                        label = "副标题 / 描述",
                                         value = recognizeSubtitle,
                                         onValueChange = { recognizeSubtitle = it },
-                                        label = { Text("副标题 / 描述（可选）") },
-                                        placeholder = { Text("例如：第1-12集 全集 简繁字幕") },
-                                        singleLine = true,
-                                        colors = fieldColors,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = "例如：第1-12集 全集（可选）",
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Surface(
                                             onClick = {
                                                 val target = recognizeTitle.trim()
@@ -2126,7 +2132,6 @@ fun ShortcutsDiagnosticsScreen(
                                     recognizeError?.let { err ->
                                         Text(err, color = colors.warning, fontSize = 12.5.sp)
                                     }
-                                }
                             }
                         }
 
@@ -2262,13 +2267,10 @@ fun ShortcutsDiagnosticsScreen(
                                         )
                                     }
                                 }
-                                OutlinedTextField(
+                                NativeFormSearchBar(
                                     value = logKeyword,
                                     onValueChange = { logKeyword = it },
-                                    placeholder = { Text("过滤日志关键字（模块名 / 异常信息）", color = colors.textMuted) },
-                                    singleLine = true,
-                                    colors = fieldColors,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
                                 )
                             }
                         }

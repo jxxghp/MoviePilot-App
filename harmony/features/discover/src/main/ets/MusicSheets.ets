@@ -654,6 +654,7 @@ export struct MusicAlbumArtistSheetHost {
         .width('100%')
         .padding({ left: 18, right: 18, bottom: 28 })
       }
+      .align(Alignment.Top)
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }

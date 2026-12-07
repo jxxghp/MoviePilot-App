@@ -11,6 +11,9 @@ import {
   HarmonyAppearanceStore,
   HarmonyThemeColors,
   HarmonyPluginSheetSkeleton,
+  HarmonyFormDivider,
+  HarmonyFormInputRow,
+  HarmonyFormMultilineRow,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -1942,28 +1945,20 @@ export struct NativePluginHostView {
                 }.width('100%')
               }
             } else if (field.component === 'VCronField') {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 8 }) {
-                  Row() {
-                    Text(field.label || '定时周期 (Cron)')
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .layoutWeight(1)
-                    NativeAdaptiveBadge({
-                      text: RustCoreBridge.analyzeCron(String(this.draftModel[field.modelKey ?? ''] ?? '')).descriptionZh,
-                      tintHex: this.accentHex
-                    })
-                  }.width('100%')
-                  TextInput({ text: String(this.draftModel[field.modelKey ?? ''] ?? '*/15 * * * *') })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                Column() {
+                  HarmonyFormInputRow({
+                    label: field.label || '定时周期 (Cron)',
+                    subtitle: RustCoreBridge.analyzeCron(String(this.draftModel[field.modelKey ?? ''] ?? '')).descriptionZh,
+                    value: String(this.draftModel[field.modelKey ?? ''] ?? '*/15 * * * *'),
+                    placeholder: '*/15 * * * *',
+                    onChange: (val: string) => {
                       if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
                         this.setDraftValue(field.modelKey, val);
                       }
-                    })
+                    }
+                  })
+                  HarmonyFormDivider()
                   Row({ space: 8 }) {
                     NativeAdaptivePill({
                       title: '每15分',
@@ -1981,6 +1976,8 @@ export struct NativePluginHostView {
                       onTap: () => this.setDraftValue(field.modelKey, '0 9 * * *')
                     })
                   }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 10, bottom: 12 })
                 }.width('100%')
               }
             } else if ((field.component === 'VSelect' || field.component === 'VAutocomplete' || field.component === 'VCombobox')
@@ -2015,47 +2012,33 @@ export struct NativePluginHostView {
                   .width('100%')
               }
             } else if (field.component === 'VTextarea' || field.component === 'VAceEditor') {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 6 }) {
-                  Text(field.label || field.modelKey || field.component)
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
-                  if (field.hint.length > 0) {
-                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                HarmonyFormMultilineRow({
+                  label: field.label || field.modelKey || field.component,
+                  subtitle: field.hint,
+                  value: String(this.draftModel[field.modelKey ?? ''] ?? ''),
+                  placeholder: field.hint || '请输入内容',
+                  minAreaHeight: 88,
+                  onChange: (val: string) => {
+                    if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
+                      this.setDraftValue(field.modelKey, val);
+                    }
                   }
-                  TextArea({ text: String(this.draftModel[field.modelKey ?? ''] ?? '') })
-                    .height(96)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
-                      if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
-                        this.setDraftValue(field.modelKey, val);
-                      }
-                    })
-                }.width('100%').alignItems(HorizontalAlign.Start)
+                })
               }
             } else {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 6 }) {
-                  Text(field.label || field.modelKey || field.component)
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
-                  if (field.hint.length > 0) {
-                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                HarmonyFormInputRow({
+                  label: field.label || field.modelKey || field.component,
+                  subtitle: field.hint,
+                  value: String(this.draftModel[field.modelKey ?? ''] ?? ''),
+                  placeholder: field.hint || '请输入',
+                  onChange: (val: string) => {
+                    if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
+                      this.setDraftValue(field.modelKey, val);
+                    }
                   }
-                  TextInput({ text: String(this.draftModel[field.modelKey ?? ''] ?? '') })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
-                      if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
-                        this.setDraftValue(field.modelKey, val);
-                      }
-                    })
-                }.width('100%').alignItems(HorizontalAlign.Start)
+                })
               }
             }
           }, (field: PluginFieldPlan, idx: number) => `${field.component}_${field.modelKey ?? idx}`)

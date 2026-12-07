@@ -6,21 +6,28 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,16 +39,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeGlassSheet
+import com.moviepilot.designsystem.NativeSettingsDivider
+import com.moviepilot.designsystem.NativeSettingsItemRow
+import com.moviepilot.designsystem.NativeSettingsToggleRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** 客户端版本检查设置：提供手动检查和可选的后台更新提醒，不会静默安装。 */
+/** 客户端版本检查设置：与设置页列表视觉规范完全对齐，提供手动检查、更新专用代理与后台更新提醒。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppUpdateSettingsPanel(
     updateRepository: AppUpdateRepository,
@@ -54,7 +69,7 @@ fun AppUpdateSettingsPanel(
     var isChecking by remember { mutableStateOf(false) }
     val pendingPrompt by AppUpdatePromptCoordinator.pending.collectAsState()
     val isInstalling = pendingPrompt != null
-    var showProxyDialog by remember { mutableStateOf(false) }
+    var showProxySheet by remember { mutableStateOf(false) }
     var proxyDraft by remember { mutableStateOf("") }
     var proxySaved by remember(updateRepository) { mutableStateOf(updateRepository.updateProxyUrl) }
     var proxyError by remember { mutableStateOf<String?>(null) }
@@ -92,121 +107,159 @@ fun AppUpdateSettingsPanel(
     }
 
     CinematicPanel(padding = 0.dp, showsShadow = false) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                androidx.compose.material3.Icon(
-                    Icons.Rounded.SystemUpdateAlt,
-                    contentDescription = null,
-                    tint = colors.accent,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("自动检查更新", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("启动或回到前台时检查，发现新版直接弹出更新窗口；同版本只自动提示一次。后台每天检查并通知，点击回到客户端；不会自动下载。", color = colors.textMuted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = automaticChecksEnabled,
-                    onCheckedChange = { enabled ->
-                        automaticChecksEnabled = enabled
-                        updateRepository.automaticChecksEnabled = enabled
-                        onAutomaticChecksChanged(enabled)
-                        notificationsAllowed = AndroidAppUpdateNotifications.canPost(context)
-                        if (enabled && !notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            NativeSettingsToggleRow(
+                icon = Icons.Rounded.SystemUpdateAlt,
+                title = "自动检查更新",
+                subtitle = "启动与后台定期检查新版提醒，不自动下载",
+                subtitleMaxLines = 2,
+                checked = automaticChecksEnabled,
+                onCheckedChange = { enabled ->
+                    automaticChecksEnabled = enabled
+                    updateRepository.automaticChecksEnabled = enabled
+                    onAutomaticChecksChanged(enabled)
+                    notificationsAllowed = AndroidAppUpdateNotifications.canPost(context)
+                    if (enabled && !notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                bottomContent = if (automaticChecksEnabled && !notificationsAllowed) {
+                    {
+                        Text(
+                            text = "后台通知未开启（不影响前台弹窗），点此前往系统开启",
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        })
+                                    }
+                                }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+            NativeSettingsDivider()
+            NativeSettingsItemRow(
+                icon = Icons.Outlined.Language,
+                title = "更新专用代理",
+                subtitle = if (proxySaved.isBlank()) "跟随系统网络 / VPN" else proxySaved,
+                onClick = if (!isChecking && !isInstalling) {
+                    {
+                        proxyDraft = proxySaved
+                        proxyError = null
+                        showProxySheet = true
+                    }
+                } else {
+                    null
+                },
+            )
+            NativeSettingsDivider()
+            NativeSettingsItemRow(
+                icon = Icons.Outlined.Info,
+                title = "当前版本",
+                subtitle = if (isChecking) "正在检查最新版本…" else "v$currentVersion",
+                onClick = if (!isChecking && !isInstalling) {
+                    { scope.launch { checkForUpdates(showUpToDate = true) } }
+                } else {
+                    null
+                },
+                trailing = {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.secondaryContainer.copy(
+                                    alpha = if (!isChecking && !isInstalling) 0.78f else 0.42f,
+                                ),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Spacer(Modifier.width(6.dp))
                         }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.primaryButtonFg,
-                        checkedTrackColor = colors.accent,
-                    ),
-                )
-            }
-            if (automaticChecksEnabled && !notificationsAllowed) {
-                TextButton(onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        })
+                        Text(
+                            text = if (isChecking) "检查中" else "检查更新",
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("后台通知未开启；不影响前台更新弹窗，点此设置")
-                }
-            }
-            androidx.compose.material3.HorizontalDivider(color = colors.divider)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("更新专用代理", color = colors.textPrimary, fontSize = 14.sp)
-                    Text(if (proxySaved.isBlank()) "跟随系统网络 / VPN" else "已配置自定义网络代理", color = colors.textMuted, fontSize = 12.sp)
-                }
-                TextButton(
-                    enabled = !isChecking && !isInstalling,
-                    onClick = { proxyDraft = proxySaved; proxyError = null; showProxyDialog = true },
-                ) { Text("设置") }
-            }
-            androidx.compose.material3.HorizontalDivider(color = colors.divider)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("当前版本", color = colors.textPrimary, fontSize = 14.sp)
-                    Text("v$currentVersion", color = colors.textMuted, fontSize = 12.sp)
-                }
-                Button(
-                    onClick = { scope.launch { checkForUpdates(showUpToDate = true) } },
-                    enabled = !isChecking && !isInstalling,
-                ) {
-                    if (isChecking) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.width(16.dp), color = colors.primaryButtonFg)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(if (isChecking) "检查中" else "检查更新")
-                }
-            }
+                },
+            )
         }
     }
 
-    if (showProxyDialog) {
-        AlertDialog(
-            onDismissRequest = { showProxyDialog = false },
-            title = { Text("更新专用代理") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。")
-                    OutlinedTextField(
-                        value = proxyDraft,
-                        onValueChange = { proxyDraft = it; proxyError = null },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("HTTP / SOCKS5 代理地址") },
-                        placeholder = { Text("http://192.168.1.2:7890") },
-                        singleLine = true,
-                        isError = proxyError != null,
-                        supportingText = { Text(proxyError ?: "支持 http://主机:端口 或 socks5://主机:端口；暂不支持账号密码") },
-                    )
-                    Text("地址必须能被这台设备访问。127.0.0.1 指本机；保存后下次请求生效，不自动回退绕过自定义代理。")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    try {
-                        updateRepository.updateProxyUrl = proxyDraft
-                        proxySaved = updateRepository.updateProxyUrl
-                        showProxyDialog = false
-                    } catch (_: IllegalArgumentException) {
-                        proxyError = "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数"
+    if (showProxySheet) {
+        NativeGlassSheet(onDismissRequest = { showProxySheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("更新专用代理", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { showProxySheet = false }) {
+                        Text("取消", color = colors.textSecondary)
                     }
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { showProxyDialog = false }) { Text("取消") } },
-        )
+                }
+                NativeFormSection(
+                    title = "代理配置",
+                    footer = "留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。",
+                ) {
+                    NativeFormInputRow(
+                        label = "HTTP / SOCKS5 代理地址",
+                        value = proxyDraft,
+                        onValueChange = {
+                            proxyDraft = it
+                            proxyError = null
+                        },
+                        placeholder = "http://192.168.1.2:7890",
+                        errorText = proxyError,
+                        monospace = true,
+                    )
+                }
+                Button(
+                    onClick = {
+                        try {
+                            updateRepository.updateProxyUrl = proxyDraft
+                            proxySaved = updateRepository.updateProxyUrl
+                            showProxySheet = false
+                        } catch (_: IllegalArgumentException) {
+                            proxyError = "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.primaryButtonFg,
+                    ),
+                ) {
+                    Text("保存", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 

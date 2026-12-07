@@ -17,6 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSection
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.rustbridge.*
 import kotlinx.coroutines.launch
@@ -233,23 +236,46 @@ private fun PluginCloneSheet(
                     }
                 }
                 item {
-                    OutlinedTextField(
-                        value = suffix,
-                        onValueChange = { suffix = it; fieldErrors = fieldErrors - "suffix"; error = null },
-                        label = { Text("后缀（可留空）") },
-                        supportingText = { Text(suffixError ?: "仅英文字母或数字，最多 20 个字符") },
-                        isError = suffixError != null, singleLine = true, enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                item {
-                    OutlinedTextField(value = name, onValueChange = { name = it; fieldErrors = fieldErrors - "name" }, label = { Text("分身名称") }, isError = fieldErrors.containsKey("name"), supportingText = { Text(fieldErrors["name"]?.joinToString("；").orEmpty()) }, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                }
-                item {
-                    OutlinedTextField(value = description, onValueChange = { description = it; fieldErrors = fieldErrors - "description" }, label = { Text("分身描述") }, isError = fieldErrors.containsKey("description"), supportingText = { Text(fieldErrors["description"]?.joinToString("；").orEmpty()) }, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                }
-                item {
-                    OutlinedTextField(value = icon, onValueChange = { icon = it; fieldErrors = fieldErrors - "icon" }, label = { Text("图标（留空使用源插件图标）") }, isError = fieldErrors.containsKey("icon"), supportingText = { Text(fieldErrors["icon"]?.joinToString("；").orEmpty()) }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                    NativeFormSection(
+                        title = "分身信息",
+                        footer = "后缀仅支持英文字母或数字，最多 20 个字符；图标留空时使用源插件图标。",
+                    ) {
+                        NativeFormInputRow(
+                            label = "后缀（可留空）",
+                            value = suffix,
+                            onValueChange = { suffix = it; fieldErrors = fieldErrors - "suffix"; error = null },
+                            placeholder = "留空自动分配",
+                            errorText = suffixError,
+                            enabled = !busy,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "分身名称",
+                            value = name,
+                            onValueChange = { name = it; fieldErrors = fieldErrors - "name" },
+                            placeholder = "输入分身名称",
+                            errorText = fieldErrors["name"]?.joinToString("；"),
+                            enabled = !busy,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "分身描述",
+                            value = description,
+                            onValueChange = { description = it; fieldErrors = fieldErrors - "description" },
+                            placeholder = "可选描述说明",
+                            errorText = fieldErrors["description"]?.joinToString("；"),
+                            enabled = !busy,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "图标",
+                            value = icon,
+                            onValueChange = { icon = it; fieldErrors = fieldErrors - "icon" },
+                            placeholder = "留空使用源插件图标",
+                            errorText = fieldErrors["icon"]?.joinToString("；"),
+                            enabled = !busy,
+                        )
+                    }
                 }
                 if (matched != null) item {
                     Text("将恢复：${matched.instanceId}", fontWeight = FontWeight.Bold, color = colors.accent)

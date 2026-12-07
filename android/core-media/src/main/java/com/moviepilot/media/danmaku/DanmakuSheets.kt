@@ -35,7 +35,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -57,6 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSearchBar
+import com.moviepilot.designsystem.NativeFormSection
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.rustbridge.DanmakuAnimeSearchItemDto
 import com.moviepilot.rustbridge.DanmakuBangumiDto
@@ -280,32 +282,27 @@ fun DanmakuSettingsBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = colors.divider)
-            Text("关键词屏蔽", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
+            NativeFormSection(title = "关键词屏蔽") {
+                NativeFormInputRow(
+                    label = "新增屏蔽词",
                     value = keywordInput,
                     onValueChange = { keywordInput = it },
-                    placeholder = { Text("输入屏蔽词（支持 /正则/）", fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = {
-                        val trimmed = keywordInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            prefs.addBlockKeyword(trimmed)
-                            keywordInput = ""
-                            onPreferencesChanged()
+                    placeholder = "支持 /正则/",
+                    trailing = {
+                        IconButton(
+                            onClick = {
+                                val trimmed = keywordInput.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    prefs.addBlockKeyword(trimmed)
+                                    keywordInput = ""
+                                    onPreferencesChanged()
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "添加屏蔽词", tint = colors.accent)
                         }
                     },
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "添加屏蔽词", tint = colors.accent)
-                }
+                )
             }
             if (prefs.blockKeywords.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,11 +421,10 @@ fun DanmakuManualMatchBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
+                NativeFormSearchBar(
                     value = keyword,
                     onValueChange = { keyword = it },
-                    placeholder = { Text("输入作品名搜索弹幕", fontSize = 13.sp) },
-                    singleLine = true,
+                    placeholder = "输入作品名搜索弹幕",
                     modifier = Modifier.weight(1f),
                 )
                 Button(

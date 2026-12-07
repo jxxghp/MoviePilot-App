@@ -430,6 +430,16 @@ export interface MpStorageNameRecommendation {
   message: string;
 }
 
+export interface MpExploreFilterOptions {
+  genreId?: string;
+  language?: string;
+  tags?: string;
+  doubanSort?: string;
+  bangumiSort?: string;
+  bangumiCat?: string;
+  bangumiYear?: string;
+}
+
 export interface MpTransferHistoryItem {
   id: number;
   title: string;
@@ -445,6 +455,8 @@ export interface MpTransferHistoryItem {
   status: boolean;
   date: string;
   posterUrl: string;
+  mediaSource?: string;
+  mediaId?: string;
   rawJson?: string;
 }
 
@@ -679,6 +691,14 @@ export interface MpSchedulerItem {
   provider: string;
   status: string;
   nextRun: string;
+  nameI18n?: string;
+  statusI18n?: string;
+  nextRunI18n?: string;
+  progress?: number;
+  progressText?: string;
+  progressTextI18n?: string;
+  progressEnable?: boolean;
+  isRunning?: boolean;
 }
 
 export interface MpSimpleSettingItem {
@@ -686,6 +706,25 @@ export interface MpSimpleSettingItem {
   type: string;
   enabled: boolean;
   detail: string;
+  config?: Record<string, string>;
+  switchs?: string[];
+  rawJson?: string;
+}
+
+export interface MpSiteUserDataRecord {
+  domain: string;
+  username: string;
+  userLevel: string;
+  joinAt: string;
+  upload: number;
+  download: number;
+  ratio: number;
+  seeding: number;
+  seedingSize: number;
+  bonus: number;
+  messageUnread: number;
+  updatedDay: string;
+  updatedTime: string;
 }
 
 export interface MpMusicAlbum {
@@ -773,6 +812,14 @@ export interface MpDirectoryConfig {
   renaming: boolean;
   scraping: boolean;
   notify: boolean;
+  mediaType?: string;
+  mediaCategory?: string;
+  overwriteMode?: string;
+  monitorMode?: string;
+  downloadTypeFolder?: boolean;
+  downloadCategoryFolder?: boolean;
+  libraryTypeFolder?: boolean;
+  libraryCategoryFolder?: boolean;
   rawJson: string;
 }
 
@@ -3103,22 +3150,57 @@ export class MoviePilotRepository {
     return this.fetchMediaServerLatest();
   }
 
-  async fetchExplore(sourceKey: string, sortBy: string = 'popularity.desc', page: number = 1): Promise<MpMediaItem[]> {
+  async fetchExplore(
+    sourceKey: string,
+    sortBy: string = 'popularity.desc',
+    page: number = 1,
+    filters?: MpExploreFilterOptions
+  ): Promise<MpMediaItem[]> {
     const q: Record<string, string> = {};
     q['page'] = String(page);
     let segments: string[] = ['discover', 'tmdb_movies'];
     if (sourceKey === 'tmdb_movies') {
       segments = ['discover', 'tmdb_movies'];
-      q['sort_by'] = sortBy;
+      q['sort_by'] = sortBy || 'popularity.desc';
+      if (filters && filters.genreId && filters.genreId.length > 0) {
+        q['with_genres'] = filters.genreId;
+      }
+      if (filters && filters.language && filters.language.length > 0) {
+        q['with_original_language'] = filters.language;
+      }
     } else if (sourceKey === 'tmdb_tvs') {
       segments = ['discover', 'tmdb_tvs'];
-      q['sort_by'] = sortBy;
+      const tvSort = sortBy === 'release_date.desc' ? 'first_air_date.desc' : (sortBy || 'popularity.desc');
+      q['sort_by'] = tvSort;
+      if (filters && filters.genreId && filters.genreId.length > 0) {
+        q['with_genres'] = filters.genreId;
+      }
+      if (filters && filters.language && filters.language.length > 0) {
+        q['with_original_language'] = filters.language;
+      }
     } else if (sourceKey === 'douban_movies') {
       segments = ['discover', 'douban_movies'];
+      q['sort'] = (filters && filters.doubanSort) ? filters.doubanSort : 'U';
+      if (filters && filters.tags && filters.tags.length > 0) {
+        q['tags'] = filters.tags;
+      }
     } else if (sourceKey === 'douban_tvs') {
       segments = ['discover', 'douban_tvs'];
+      q['sort'] = (filters && filters.doubanSort) ? filters.doubanSort : 'U';
+      if (filters && filters.tags && filters.tags.length > 0) {
+        q['tags'] = filters.tags;
+      }
     } else if (sourceKey === 'bangumi') {
       segments = ['discover', 'bangumi'];
+      q['type'] = '2';
+      q['count'] = '30';
+      q['sort'] = (filters && filters.bangumiSort) ? filters.bangumiSort : 'rank';
+      if (filters && filters.bangumiCat && filters.bangumiCat.length > 0) {
+        q['cat'] = filters.bangumiCat;
+      }
+      if (filters && filters.bangumiYear && filters.bangumiYear.length > 0) {
+        q['year'] = filters.bangumiYear;
+      }
     } else if (sourceKey === 'music') {
       segments = ['recommend', 'listenbrainz_chart'];
     }
@@ -4056,6 +4138,7 @@ export class MoviePilotRepository {
     criteriaDefaults['security'] = '负责任地报告安全漏洞或加固认证、网络与沙盒边界。';
     criteriaDefaults['tester'] = '深度参与新版本内测反馈、回归验证与跨平台兼容性测试。';
     criteriaDefaults['pioneer'] = '早期参与生态共建、文档完善或重要里程碑探索的社区先驱。';
+    criteriaDefaults['creator'] = 'MoviePilot 创始与核心架构缔造者荣誉勋章。';
 
     const rawMedals = asArr(root['medals']);
     const medals: MpCommunityMedal[] = [];
@@ -4082,6 +4165,7 @@ export class MoviePilotRepository {
       titleMap['security'] = '安全守护';
       titleMap['tester'] = '先锋测试';
       titleMap['pioneer'] = '社区先驱';
+      titleMap['creator'] = '生态创作者';
       const title = strVal(m, 'name') || strVal(m, 'title') || (titleMap[id] ?? id);
       const sub = strVal(m, 'description') || strVal(m, 'tier_label') || (isTiered ? `Tier ${tier}` : '荣耀勋章');
       const dateStr = strVal(m, 'at') || strVal(m, 'earned_at') || strVal(m, 'date') || '2026-11';
@@ -4091,10 +4175,38 @@ export class MoviePilotRepository {
       }
       const criteria = strVal(m, 'criteria') || strVal(m, 'rule') || strVal(m, 'condition') || (criteriaDefaults[id] ?? sub);
       const facts: string[] = [];
-      const rawFacts = asArr(m['facts']).length > 0 ? asArr(m['facts']) : asArr(m['highlights']);
-      for (let f = 0; f < rawFacts.length; f++) {
-        const ft = String(rawFacts[f] ?? '').trim();
-        if (ft.length > 0) { facts.push(ft); }
+      const rawFactsVal = m['facts'];
+      const rawFactsArr = asArr(rawFactsVal).length > 0 ? asArr(rawFactsVal) : asArr(m['highlights']);
+      for (let f = 0; f < rawFactsArr.length; f++) {
+        const ft = String(rawFactsArr[f] ?? '').trim();
+        if (ft.length > 0 && ft !== '[object Object]') { facts.push(ft); }
+      }
+      const factsRec = asRec(rawFactsVal);
+      if (factsRec) {
+        const repos = asArr(factsRec['repositories']);
+        for (let rIdx = 0; rIdx < repos.length; rIdx++) {
+          const rr = asRec(repos[rIdx]);
+          if (!rr) { continue; }
+          const repoName = strVal(rr, 'repo') || strVal(rr, 'name');
+          const prs = numVal(rr, 'prs', numVal(rr, 'merged_prs', 0));
+          const commits = numVal(rr, 'commits', 0);
+          if (repoName.length > 0) {
+            const parts: string[] = [];
+            if (prs > 0) { parts.push(`${prs} PR`); }
+            if (commits > 0) { parts.push(`${commits} Commit`); }
+            facts.push(parts.length > 0 ? `${repoName} · ${parts.join(' / ')}` : repoName);
+          }
+        }
+        const plugins = asArr(factsRec['plugins']);
+        for (let pIdx = 0; pIdx < plugins.length; pIdx++) {
+          const pr = asRec(plugins[pIdx]);
+          if (!pr) { continue; }
+          const pName = strVal(pr, 'name') || strVal(pr, 'id');
+          const installs = numVal(pr, 'installs', numVal(pr, 'count', 0));
+          if (pName.length > 0) {
+            facts.push(installs > 0 ? `${pName} · ${installs} 次安装` : pName);
+          }
+        }
       }
       const prog = strVal(m, 'progress_text') || strVal(m, 'value_text');
       if (prog.length > 0 && !facts.includes(prog)) { facts.push(`当前进度：${prog}`); }
@@ -4456,17 +4568,16 @@ export class MoviePilotRepository {
     }
     let downloadedCount = 0;
     let libraryCount = 0;
-    let missingCount = 0;
     for (let i = 0; i < episodes.length; i++) {
       const hasDl = episodes[i].downloads.length > 0;
       const hasLib = episodes[i].libraries.length > 0;
-      if (hasDl) { downloadedCount++; }
+      if (hasDl || hasLib) { downloadedCount++; }
       if (hasLib) { libraryCount++; }
-      if (!hasDl && !hasLib) { missingCount++; }
     }
     const totalCount = episodes.length > 0
       ? episodes.length
       : (sub && sub.totalEpisode > 0 ? sub.totalEpisode : (sub ? 1 : 0));
+    let missingCount = Math.max(0, totalCount - libraryCount);
     if (episodes.length === 0 && totalCount > 0) {
       missingCount = sub && sub.lackEpisode > 0 ? sub.lackEpisode : totalCount;
     }
@@ -4958,10 +5069,13 @@ export class MoviePilotRepository {
     });
   }
 
-  async fetchTransferHistory(page: number = 1, count: number = 30): Promise<MpTransferHistoryItem[]> {
+  async fetchTransferHistory(page: number = 1, count: number = 30, statusOnly?: boolean): Promise<MpTransferHistoryItem[]> {
     const q: Record<string, string> = {};
     q['page'] = String(page);
     q['count'] = String(count);
+    if (statusOnly === true) {
+      q['status'] = 'true';
+    }
     const resp = await this.get(['history', 'transfer'], q);
     if (resp.status !== 200) { return []; }
     const arr = unwrapArray(parseJsonSafe(resp.body));
@@ -4969,6 +5083,25 @@ export class MoviePilotRepository {
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
       if (!r) { continue; }
+      const rawSource = strVal(r, 'media_source').trim();
+      const rawMediaId = strVal(r, 'media_id').trim();
+      const tmdbNum = numVal(r, 'tmdbid', 0);
+      const doubanId = strVal(r, 'doubanid').trim();
+      const bangumiNum = numVal(r, 'bangumiid', 0);
+      let resolvedSource = rawSource;
+      let resolvedMediaId = rawMediaId;
+      if (resolvedMediaId.length === 0 || resolvedMediaId === '0') {
+        if (tmdbNum > 0) {
+          resolvedSource = resolvedSource.length > 0 ? resolvedSource : 'themoviedb';
+          resolvedMediaId = String(tmdbNum);
+        } else if (doubanId.length > 0 && doubanId !== '0') {
+          resolvedSource = resolvedSource.length > 0 ? resolvedSource : 'douban';
+          resolvedMediaId = doubanId;
+        } else if (bangumiNum > 0) {
+          resolvedSource = resolvedSource.length > 0 ? resolvedSource : 'bangumi';
+          resolvedMediaId = String(bangumiNum);
+        }
+      }
       out.push({
         id: numVal(r, 'id'),
         title: strVal(r, 'title'),
@@ -4984,6 +5117,8 @@ export class MoviePilotRepository {
         status: boolVal(r, 'status', true),
         date: strVal(r, 'date'),
         posterUrl: this.resolveImageUrl(strVal(r, 'image')),
+        mediaSource: resolvedSource,
+        mediaId: resolvedMediaId,
         rawJson: JSON.stringify(r)
       });
     }
@@ -5961,12 +6096,24 @@ export class MoviePilotRepository {
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
       if (!r) { continue; }
+      const rawStatus = strVal(r, 'status', '等待');
+      const rawStatusI18n = strVal(r, 'status_i18n');
+      const statusLower = rawStatus.toLowerCase();
+      const running = statusLower.includes('run') || rawStatus.includes('运行') || rawStatusI18n.includes('运行');
       out.push({
         id: strVal(r, 'id', String(i)),
         name: strVal(r, 'name'),
         provider: strVal(r, 'provider'),
-        status: strVal(r, 'status', '等待'),
-        nextRun: strVal(r, 'next_run')
+        status: rawStatus,
+        nextRun: strVal(r, 'next_run'),
+        nameI18n: strVal(r, 'name_i18n'),
+        statusI18n: rawStatusI18n,
+        nextRunI18n: strVal(r, 'next_run_i18n'),
+        progress: numVal(r, 'progress', 0),
+        progressText: strVal(r, 'progress_text'),
+        progressTextI18n: strVal(r, 'progress_text_i18n'),
+        progressEnable: boolVal(r, 'progress_enable', false),
+        isRunning: running
       });
     }
     return out;
@@ -6036,11 +6183,31 @@ export class MoviePilotRepository {
       const r = asRec(valueArr[i]);
       if (!r) { continue; }
       const cfg = asRec(r['config']);
+      const cfgMap: Record<string, string> = {};
+      if (cfg) {
+        const cfgKeys = Object.keys(cfg);
+        for (let k = 0; k < cfgKeys.length; k++) {
+          const ck = cfgKeys[k];
+          const cv = cfg[ck];
+          if (cv !== undefined && cv !== null) {
+            cfgMap[ck] = String(cv);
+          }
+        }
+      }
+      const rawSw = asArr(r['switchs']);
+      const swList: string[] = [];
+      for (let s = 0; s < rawSw.length; s++) {
+        const sv = String(rawSw[s] ?? '').trim();
+        if (sv.length > 0) { swList.push(sv); }
+      }
       out.push({
         name: strVal(r, 'name') || strVal(r, 'type') || `项 ${i + 1}`,
         type: strVal(r, 'type'),
         enabled: boolVal(r, 'enabled', true),
-        detail: strVal(cfg, 'host') || strVal(r, 'download_path') || strVal(r, 'library_path') || strVal(r, 'type')
+        detail: strVal(cfg, 'host') || strVal(r, 'download_path') || strVal(r, 'library_path') || (swList.length > 0 ? swList.join(' · ') : strVal(r, 'type')),
+        config: cfgMap,
+        switchs: swList,
+        rawJson: JSON.stringify(r)
       });
     }
     return out;
@@ -8072,6 +8239,46 @@ export class MoviePilotRepository {
     return ok ? (msg || '连通正常') : (msg || '连接失败');
   }
 
+  private parseSiteUserDataRecord(r: Record<string, Object>): MpSiteUserDataRecord {
+    return {
+      domain: strVal(r, 'domain'),
+      username: strVal(r, 'username'),
+      userLevel: strVal(r, 'user_level'),
+      joinAt: strVal(r, 'join_at'),
+      upload: numVal(r, 'upload', 0),
+      download: numVal(r, 'download', 0),
+      ratio: numVal(r, 'ratio', 0),
+      seeding: numVal(r, 'seeding', 0),
+      seedingSize: numVal(r, 'seeding_size', 0),
+      bonus: numVal(r, 'bonus', 0),
+      messageUnread: numVal(r, 'message_unread', 0),
+      updatedDay: strVal(r, 'updated_day'),
+      updatedTime: strVal(r, 'updated_time')
+    };
+  }
+
+  /** 拉取指定站点近 90 天历史用户统计数据（`GET /api/v1/site/userdata/{id}`）。 */
+  async fetchSiteUserDataHistory(siteId: number): Promise<MpSiteUserDataRecord[]> {
+    const resp = await this.get(['site', 'userdata', String(siteId)]);
+    if (resp.status !== 200) { return []; }
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const out: MpSiteUserDataRecord[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const r = asRec(arr[i]);
+      if (r) { out.push(this.parseSiteUserDataRecord(r)); }
+    }
+    return out;
+  }
+
+  /** 触发单个站点用户数据实时刷新（`POST /api/v1/site/userdata/{id}`）。 */
+  async refreshSiteUserData(siteId: number): Promise<MpOperationOutcome> {
+    const resp = await this.postJson(['site', 'userdata', String(siteId)], '{}');
+    const root = asRec(parseJsonSafe(resp.body));
+    const ok = resp.status >= 200 && resp.status < 300 && (!root || root['success'] !== false);
+    const msg = strVal(root, 'message');
+    return { ok: ok, message: ok ? (msg || '已刷新站点数据') : (msg || '刷新站点数据失败') };
+  }
+
   /** 读取并无损维护系统数组配置（Downloaders / MediaServers / Directories）。 */
   private async fetchRawSettingArray(key: string, preserveIntegers: boolean = false): Promise<Record<string, Object>[]> {
     const resp = await this.get(['system', 'setting', key]);
@@ -8183,8 +8390,15 @@ export class MoviePilotRepository {
     }
     const cfg = asRec(obj['config']) ?? {};
     cfg['host'] = item.host.trim();
-    if (item.type.toLowerCase() === 'plex') {
+    const lowerType = item.type.toLowerCase();
+    if (lowerType === 'plex') {
       cfg['token'] = item.apikey.trim();
+    } else if (lowerType === 'trimemedia' || lowerType === 'ugreen' || lowerType === 'zspace' || lowerType === 'navidrome' || lowerType === 'mediavault') {
+      cfg['username'] = item.username.trim();
+      cfg['password'] = item.password;
+      if (item.apikey.trim().length > 0) {
+        cfg['apikey'] = item.apikey.trim();
+      }
     } else {
       cfg['apikey'] = item.apikey.trim();
     }
@@ -8229,6 +8443,14 @@ export class MoviePilotRepository {
       renaming: boolVal(r, 'renaming', true),
       scraping: boolVal(r, 'scraping', true),
       notify: boolVal(r, 'notify', true),
+      mediaType: strVal(r, 'media_type'),
+      mediaCategory: strVal(r, 'media_category'),
+      overwriteMode: strVal(r, 'overwrite_mode', 'size'),
+      monitorMode: strVal(r, 'monitor_mode', 'fast'),
+      downloadTypeFolder: boolVal(r, 'download_type_folder', false),
+      downloadCategoryFolder: boolVal(r, 'download_category_folder', false),
+      libraryTypeFolder: boolVal(r, 'library_type_folder', true),
+      libraryCategoryFolder: boolVal(r, 'library_category_folder', false),
       rawJson: StorageJSON.stringify(r)
     }));
   }
@@ -8253,6 +8475,14 @@ export class MoviePilotRepository {
     obj['renaming'] = item.renaming;
     obj['scraping'] = item.scraping;
     obj['notify'] = item.notify;
+    if (item.mediaType !== undefined) { obj['media_type'] = item.mediaType; }
+    if (item.mediaCategory !== undefined) { obj['media_category'] = item.mediaCategory; }
+    if (item.overwriteMode !== undefined) { obj['overwrite_mode'] = item.overwriteMode; }
+    if (item.monitorMode !== undefined) { obj['monitor_mode'] = item.monitorMode; }
+    if (item.downloadTypeFolder !== undefined) { obj['download_type_folder'] = item.downloadTypeFolder; }
+    if (item.downloadCategoryFolder !== undefined) { obj['download_category_folder'] = item.downloadCategoryFolder; }
+    if (item.libraryTypeFolder !== undefined) { obj['library_type_folder'] = item.libraryTypeFolder; }
+    if (item.libraryCategoryFolder !== undefined) { obj['library_category_folder'] = item.libraryCategoryFolder; }
 
     const next: Record<string, Object>[] = [];
     let replaced = false;
@@ -8853,12 +9083,14 @@ export class MoviePilotRepository {
     return ok;
   }
 
-  /** 新增或编辑通知渠道配置（无损维护 `Notifications` 系统数组）。 */
+  /** 新增或编辑通知渠道配置（无损维护 `Notifications` 系统数组，含通道参数 `config` 与推送场景 `switchs`）。 */
   async saveNotificationChannel(
     name: string,
     channelType: string,
     enabled: boolean,
-    originalName: string | null
+    originalName: string | null,
+    config?: Record<string, string>,
+    switchs?: string[]
   ): Promise<boolean> {
     const list = await this.fetchRawSettingArray('Notifications');
     const next: Record<string, Object>[] = [];
@@ -8869,9 +9101,16 @@ export class MoviePilotRepository {
         cur['name'] = name.trim();
         cur['type'] = channelType;
         cur['enabled'] = enabled;
-        if (!cur['config']) {
-          const emptyCfg: Record<string, Object> = {};
-          cur['config'] = emptyCfg;
+        const mergedCfg: Record<string, Object> = asRec(cur['config']) ?? {};
+        if (config) {
+          const keys = Object.keys(config);
+          for (let k = 0; k < keys.length; k++) {
+            mergedCfg[keys[k]] = config[keys[k]];
+          }
+        }
+        cur['config'] = mergedCfg;
+        if (switchs !== undefined) {
+          cur['switchs'] = switchs;
         }
         next.push(cur);
         replaced = true;
@@ -8881,14 +9120,77 @@ export class MoviePilotRepository {
     }
     if (!replaced) {
       const obj: Record<string, Object> = {};
-      const emptyCfg: Record<string, Object> = {};
+      const newCfg: Record<string, Object> = {};
+      if (config) {
+        const keys = Object.keys(config);
+        for (let k = 0; k < keys.length; k++) {
+          newCfg[keys[k]] = config[keys[k]];
+        }
+      }
       obj['name'] = name.trim();
       obj['type'] = channelType;
       obj['enabled'] = enabled;
-      obj['config'] = emptyCfg;
+      obj['config'] = newCfg;
+      obj['switchs'] = switchs ?? [];
       next.push(obj);
     }
     return this.saveRawSettingArray('Notifications', next);
+  }
+
+  /** 读取刮削开关映射（`GET /api/v1/system/setting/ScrapingSwitchs`）。 */
+  async fetchScrapingSwitches(): Promise<Record<string, boolean>> {
+    const resp = await this.get(['system', 'setting', 'ScrapingSwitchs']);
+    const out: Record<string, boolean> = {};
+    if (resp.status !== 200) { return out; }
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    const val = root ? asRec(root['value']) : null;
+    if (!val) { return out; }
+    const keys = Object.keys(val);
+    for (let i = 0; i < keys.length; i++) {
+      out[keys[i]] = boolVal(val, keys[i], false);
+    }
+    return out;
+  }
+
+  /** 保存刮削开关映射（`POST /api/v1/system/setting/ScrapingSwitchs`）。 */
+  async saveScrapingSwitches(switches: Record<string, boolean>): Promise<boolean> {
+    const resp = await this.postJson(['system', 'setting', 'ScrapingSwitchs'], JSON.stringify(switches));
+    return resp.status >= 200 && resp.status < 300;
+  }
+
+  /** 读取整数数组型系统设置（如 `RssSites`、`IndexerSites`）。 */
+  async fetchSystemSettingNumberArray(key: string): Promise<number[]> {
+    const resp = await this.get(['system', 'setting', key]);
+    if (resp.status !== 200) { return []; }
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    const arr = root ? asArr(root['value']) : [];
+    const out: number[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const n = Number(arr[i]);
+      if (Number.isFinite(n) && n > 0) { out.push(Math.round(n)); }
+    }
+    return out;
+  }
+
+  /** 保存整数数组型系统设置（如 `RssSites`、`IndexerSites`）。 */
+  async saveSystemSettingNumberArray(key: string, ids: number[]): Promise<boolean> {
+    const resp = await this.postJson(['system', 'setting', key], JSON.stringify(ids));
+    return resp.status >= 200 && resp.status < 300;
+  }
+
+  /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */
+  async fetchSystemEnv(): Promise<Record<string, Object>> {
+    const resp = await this.get(['system', 'env']);
+    if (resp.status !== 200) { return {}; }
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    return root ?? {};
+  }
+
+  /** 提交系统环境变量补丁（`POST /api/v1/system/env`）。 */
+  async saveSystemEnv(patch: Record<string, Object>): Promise<boolean> {
+    const resp = await this.postJson(['system', 'env'], JSON.stringify(patch));
+    const parsed = asRec(parseJsonSafe(resp.body));
+    return resp.status >= 200 && resp.status < 300 && (!parsed || parsed['success'] !== false);
   }
 
   /** 删除指定通知渠道。 */

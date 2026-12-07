@@ -123,3 +123,14 @@ export {
   HarmonyMediaZoomStore,
   HarmonyMediaZoomOverlay
 } from './src/main/ets/components/MediaZoomTransition';
+
+export {
+  HarmonyFormDivider,
+  HarmonyFormSectionHeader,
+  HarmonyFormSectionFooter,
+  HarmonyFormInputRow,
+  HarmonyFormMultilineRow,
+  HarmonyFormToggleRow,
+  HarmonyFormValueRow,
+  HarmonyFormSearchBar
+} from './src/main/ets/components/HarmonyFormComponents';

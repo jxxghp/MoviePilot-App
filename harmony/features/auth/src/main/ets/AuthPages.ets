@@ -119,6 +119,7 @@ export struct HarmonyServerConnectionPage {
         }
         .width('100%')
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .width('100%')
     }
@@ -704,6 +705,7 @@ export struct HarmonyLoginPage {
         }
         .width('100%')
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .width('100%')
     }

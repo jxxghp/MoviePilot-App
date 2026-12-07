@@ -40,8 +40,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -81,6 +79,10 @@ import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeFormToggleRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
@@ -210,72 +212,79 @@ fun UsersManagementScreen(
         var permSubscribe by remember { mutableStateOf(true) }
         var permManage by remember { mutableStateOf(false) }
         var creating by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
         NativeGlassSheet(onDismissRequest = { showCreateSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text("新增用户账号", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = newPassword,
-                    onValueChange = { newPassword = it },
-                    label = { Text("初始登录密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = newEmail,
-                    onValueChange = { newEmail = it },
-                    label = { Text("邮箱（可选）") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("设为超级管理员", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
-                        checked = isSuperuser,
-                        onCheckedChange = { isSuperuser = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
+                NativeFormSection(title = "账号信息") {
+                    NativeFormInputRow(
+                        label = "用户名",
+                        value = newName,
+                        onValueChange = { newName = it },
+                        placeholder = "输入用户名",
+                    )
+                    NativeFormDivider()
+                    NativeFormInputRow(
+                        label = "初始登录密码",
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        placeholder = "输入密码",
+                        isPassword = true,
+                    )
+                    NativeFormDivider()
+                    NativeFormInputRow(
+                        label = "邮箱",
+                        value = newEmail,
+                        onValueChange = { newEmail = it },
+                        placeholder = "可选",
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此账号", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
+                NativeFormSection(title = "身份与状态") {
+                    NativeFormToggleRow(
+                        label = "设为超级管理员",
+                        checked = isSuperuser,
+                        onCheckedChange = { isSuperuser = it },
+                    )
+                    NativeFormDivider()
+                    NativeFormToggleRow(
+                        label = "启用此账号",
                         checked = isActive,
                         onCheckedChange = { isActive = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
                     )
                 }
                 if (!isSuperuser) {
-                    HorizontalDivider(color = colors.divider)
-                    Text("细粒度功能权限", color = colors.textSecondary, fontSize = 12.5.sp)
-                    PermissionToggleRow("探索与推荐浏览", permDiscovery) { permDiscovery = it }
-                    if (resourceSearchEnabled) {
-                        PermissionToggleRow("站点资源搜索", permSearch) { permSearch = it }
+                    NativeFormSection(title = "细粒度功能权限") {
+                        NativeFormToggleRow(
+                            label = "探索与推荐浏览",
+                            checked = permDiscovery,
+                            onCheckedChange = { permDiscovery = it },
+                        )
+                        if (resourceSearchEnabled) {
+                            NativeFormDivider()
+                            NativeFormToggleRow(
+                                label = "站点资源搜索",
+                                checked = permSearch,
+                                onCheckedChange = { permSearch = it },
+                            )
+                        }
+                        NativeFormDivider()
+                        NativeFormToggleRow(
+                            label = "影视订阅管理",
+                            checked = permSubscribe,
+                            onCheckedChange = { permSubscribe = it },
+                        )
+                        NativeFormDivider()
+                        NativeFormToggleRow(
+                            label = "下载与整理文件管理",
+                            checked = permManage,
+                            onCheckedChange = { permManage = it },
+                        )
                     }
-                    PermissionToggleRow("影视订阅管理", permSubscribe) { permSubscribe = it }
-                    PermissionToggleRow("下载与整理文件管理", permManage) { permManage = it }
                 }
                 Button(
                     enabled = !creating && newName.isNotBlank() && newPassword.isNotBlank(),
@@ -1019,12 +1028,6 @@ fun DownloadersSettingsScreen(
         var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
         var isDefault by remember(current, isCreateMode) { mutableStateOf(current.isDefault) }
         var saving by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
         val downloaderTypes = remember {
             listOf(
                 "qbittorrent" to "qBittorrent",
@@ -1039,7 +1042,7 @@ fun DownloadersSettingsScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (isCreateMode) "新增下载器" else "编辑下载器", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1054,17 +1057,19 @@ fun DownloadersSettingsScreen(
                         )
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("服务地址（如 http://127.0.0.1:8080）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("用户名") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此下载器", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = enabled, onCheckedChange = { enabled = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection(title = "连接参数") {
+                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：qBittorrent")
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "服务地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8080", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "用户名", value = username, onValueChange = { username = it }, placeholder = "输入用户名")
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "密码", value = password, onValueChange = { password = it }, placeholder = "输入密码", isPassword = true)
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("设为默认下载器", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = isDefault, onCheckedChange = { isDefault = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection {
+                    NativeFormToggleRow(label = "启用此下载器", checked = enabled, onCheckedChange = { enabled = it })
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "设为默认下载器", checked = isDefault, onCheckedChange = { isDefault = it })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreateMode) {
@@ -1248,12 +1253,6 @@ fun MediaServersSettingsScreen(
         var playHost by remember(current, isCreateMode) { mutableStateOf(current.playHost) }
         var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
         var saving by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
         val serverTypes = remember {
             listOf(
                 "emby" to "Emby",
@@ -1271,7 +1270,7 @@ fun MediaServersSettingsScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (isCreateMode) "新增媒体服务器" else "编辑媒体服务器", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1286,13 +1285,17 @@ fun MediaServersSettingsScreen(
                         )
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("名称") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("服务器地址（如 http://127.0.0.1:8096）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = apikey, onValueChange = { apikey = it }, label = { Text(if (type.equals("plex", true)) "Token" else "API Key") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = playHost, onValueChange = { playHost = it }, label = { Text("外网播放地址（可选）") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此服务器", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = enabled, onCheckedChange = { enabled = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection(title = "服务器信息") {
+                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：Emby")
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "服务器地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8096", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = if (type.equals("plex", true)) "Token" else "API Key", value = apikey, onValueChange = { apikey = it }, placeholder = "输入访问令牌", isPassword = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "外网播放地址", value = playHost, onValueChange = { playHost = it }, placeholder = "可选", monospace = true)
+                }
+                NativeFormSection {
+                    NativeFormToggleRow(label = "启用此服务器", checked = enabled, onCheckedChange = { enabled = it })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreateMode) {
@@ -1592,25 +1595,19 @@ fun DirectoriesStorageSettingsScreen(
         LaunchedEffect(storage, libraryStorage) {
             if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, storage, libraryStorage)) transferType = "copy"
         }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
         NativeGlassSheet(onDismissRequest = { editingDir = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (isCreateMode) "新增整理目录" else "编辑整理目录", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("目录名称") }, singleLine = true, colors = fieldColors, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = priorityText, onValueChange = { priorityText = it.filter(Char::isDigit) }, label = { Text("优先级") }, singleLine = true, colors = fieldColors, modifier = Modifier.width(88.dp))
+                NativeFormSection(title = "基本信息") {
+                    NativeFormInputRow(label = "目录名称", value = name, onValueChange = { name = it }, placeholder = "例如：电影下载")
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "优先级", value = priorityText, onValueChange = { priorityText = it.filter(Char::isDigit) }, placeholder = "0", monospace = true)
                 }
                 Text("下载源存储", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1625,7 +1622,6 @@ fun DirectoriesStorageSettingsScreen(
                         )
                     }
                 }
-                OutlinedTextField(value = downloadPath, onValueChange = { downloadPath = it }, label = { Text("下载目录路径") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 Text("媒体库目标存储", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storageOpts.forEach { st ->
@@ -1639,7 +1635,11 @@ fun DirectoriesStorageSettingsScreen(
                         )
                     }
                 }
-                OutlinedTextField(value = libraryPath, onValueChange = { libraryPath = it }, label = { Text("媒体库目录路径") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                NativeFormSection(title = "目录路径") {
+                    NativeFormInputRow(label = "下载目录路径", value = downloadPath, onValueChange = { downloadPath = it }, placeholder = "/downloads/movies", monospace = true)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "媒体库目录路径", value = libraryPath, onValueChange = { libraryPath = it }, placeholder = "/media/movies", monospace = true)
+                }
                 Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("link" to "硬链接", "softlink" to "软链接", "move" to "移动", "copy" to "复制").filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, storage, libraryStorage) }.forEach { (k, lbl) ->
@@ -1652,17 +1652,12 @@ fun DirectoriesStorageSettingsScreen(
                         NativeAdaptivePill(lbl, selected = monitorType == k, onClick = { monitorType = k })
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("智能重命名", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = renaming, onCheckedChange = { renaming = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("自动刮削元数据", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = scraping, onCheckedChange = { scraping = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("整理完成通知", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(checked = notify, onCheckedChange = { notify = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                NativeFormSection(title = "整理选项") {
+                    NativeFormToggleRow(label = "智能重命名", checked = renaming, onCheckedChange = { renaming = it })
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "自动刮削元数据", checked = scraping, onCheckedChange = { scraping = it })
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "整理完成通知", checked = notify, onCheckedChange = { notify = it })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreateMode) {
@@ -1985,20 +1980,13 @@ fun NotificationsSettingsScreen(
         val activeMeta = remember(type) {
             ALL_NOTIFICATION_TYPES.firstOrNull { it.id.equals(type, ignoreCase = true) } ?: ALL_NOTIFICATION_TYPES.first()
         }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
         NativeGlassSheet(onDismissRequest = { editingChannel = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
                     if (isCreateMode) "新增通知渠道" else "编辑通知渠道",
@@ -2030,25 +2018,23 @@ fun NotificationsSettingsScreen(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("渠道实例名称") },
-                    placeholder = { Text("例如：我的 ${activeMeta.label}") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                activeMeta.fields.forEach { spec ->
-                    OutlinedTextField(
-                        value = draftConfig[spec.key].orEmpty(),
-                        onValueChange = { draftConfig[spec.key] = it },
-                        label = { Text(spec.label) },
-                        singleLine = true,
-                        visualTransformation = if (spec.secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth(),
+                NativeFormSection(title = "渠道配置") {
+                    NativeFormInputRow(
+                        label = "渠道实例名称",
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = "我的 ${activeMeta.label}",
                     )
+                    activeMeta.fields.forEach { spec ->
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = spec.label,
+                            value = draftConfig[spec.key].orEmpty(),
+                            onValueChange = { draftConfig[spec.key] = it },
+                            placeholder = "输入${spec.label}",
+                            isPassword = spec.secret,
+                        )
+                    }
                 }
                 Text("推送消息场景（多选）", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2061,12 +2047,11 @@ fun NotificationsSettingsScreen(
                         )
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此通知渠道", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
+                NativeFormSection {
+                    NativeFormToggleRow(
+                        label = "启用此通知渠道",
                         checked = enabled,
                         onCheckedChange = { enabled = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3297,14 +3282,15 @@ private fun DanmakuAdminConfigSheet(
                     )
                 }
 
-                OutlinedTextField(
-                    value = apiBaseUrl,
-                    onValueChange = { apiBaseUrl = it },
-                    label = { Text("弹幕服务 Base URL") },
-                    placeholder = { Text("https://danmaku.example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NativeFormSection(title = "上游服务") {
+                    NativeFormInputRow(
+                        label = "弹幕服务 Base URL",
+                        value = apiBaseUrl,
+                        onValueChange = { apiBaseUrl = it },
+                        placeholder = "https://danmaku.example.com",
+                        monospace = true,
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("鉴权方式", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -3323,27 +3309,26 @@ private fun DanmakuAdminConfigSheet(
                 }
 
                 if (authMode == "dandanplay_v2") {
-                    OutlinedTextField(
-                        value = appId,
-                        onValueChange = { appId = it },
-                        label = { Text("AppId") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = appSecret,
-                        onValueChange = {
-                            appSecret = it
-                            if (it.isNotEmpty()) clearAppSecret = false
-                        },
-                        label = { Text("AppSecret") },
-                        placeholder = {
-                            Text(if (hasAppSecret && !clearAppSecret) "已加密保存，留空保持不变" else "输入 AppSecret")
-                        },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    NativeFormSection(title = "鉴权凭据") {
+                        NativeFormInputRow(
+                            label = "AppId",
+                            value = appId,
+                            onValueChange = { appId = it },
+                            placeholder = "输入 AppId",
+                            monospace = true,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "AppSecret",
+                            value = appSecret,
+                            onValueChange = {
+                                appSecret = it
+                                if (it.isNotEmpty()) clearAppSecret = false
+                            },
+                            placeholder = if (hasAppSecret && !clearAppSecret) "已加密保存，留空不变" else "输入 AppSecret",
+                            isPassword = true,
+                        )
+                    }
                     if (hasAppSecret) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3361,36 +3346,34 @@ private fun DanmakuAdminConfigSheet(
                         }
                     }
                 } else if (authMode == "header_token") {
-                    OutlinedTextField(
-                        value = tokenHeader,
-                        onValueChange = { tokenHeader = it },
-                        label = { Text("请求头名称") },
-                        placeholder = { Text("Authorization") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = tokenPrefix,
-                        onValueChange = { tokenPrefix = it },
-                        label = { Text("前缀（可留空）") },
-                        placeholder = { Text("Bearer ") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = tokenValue,
-                        onValueChange = {
-                            tokenValue = it
-                            if (it.isNotEmpty()) clearToken = false
-                        },
-                        label = { Text("Token 密钥") },
-                        placeholder = {
-                            Text(if (hasToken && !clearToken) "已加密保存，留空保持不变" else "输入 Token")
-                        },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    NativeFormSection(title = "鉴权凭据") {
+                        NativeFormInputRow(
+                            label = "请求头名称",
+                            value = tokenHeader,
+                            onValueChange = { tokenHeader = it },
+                            placeholder = "Authorization",
+                            monospace = true,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "前缀",
+                            value = tokenPrefix,
+                            onValueChange = { tokenPrefix = it },
+                            placeholder = "Bearer （可留空）",
+                            monospace = true,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "Token 密钥",
+                            value = tokenValue,
+                            onValueChange = {
+                                tokenValue = it
+                                if (it.isNotEmpty()) clearToken = false
+                            },
+                            placeholder = if (hasToken && !clearToken) "已加密保存，留空不变" else "输入 Token",
+                            isPassword = true,
+                        )
+                    }
                     if (hasToken) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3443,30 +3426,29 @@ private fun DanmakuAdminConfigSheet(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
+                NativeFormSection(title = "缓存与超时") {
+                    NativeFormInputRow(
+                        label = "缓存时长（小时）",
                         value = cacheTtlHoursText,
                         onValueChange = { cacheTtlHoursText = it.filter(Char::isDigit) },
-                        label = { Text("缓存小时") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        placeholder = "24",
+                        monospace = true,
                     )
-                    OutlinedTextField(
+                    NativeFormDivider()
+                    NativeFormInputRow(
+                        label = "缓存上限（MB）",
                         value = cacheMaxMbText,
                         onValueChange = { cacheMaxMbText = it.filter(Char::isDigit) },
-                        label = { Text("上限(MB)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        placeholder = "200",
+                        monospace = true,
                     )
-                    OutlinedTextField(
+                    NativeFormDivider()
+                    NativeFormInputRow(
+                        label = "请求超时（秒）",
                         value = timeoutSecondsText,
                         onValueChange = { timeoutSecondsText = it.filter(Char::isDigit) },
-                        label = { Text("超时(秒)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        placeholder = "15",
+                        monospace = true,
                     )
                 }
 
@@ -3952,44 +3934,31 @@ private fun MediaServerAccountBindSheet(
                     )
                 }
             }
-            if (isPlex && usePlexToken) {
-                OutlinedTextField(
-                    value = plexToken,
-                    onValueChange = { plexToken = it },
-                    label = { Text("X-Plex-Token") },
-                    placeholder = { Text("粘贴您的个人 Plex 访问令牌") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.divider,
-                    ),
-                )
-            } else {
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("媒体服务器用户名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.divider,
-                    ),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("媒体服务器密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.divider,
-                    ),
-                )
+            NativeFormSection(title = "认证凭据") {
+                if (isPlex && usePlexToken) {
+                    NativeFormInputRow(
+                        label = "X-Plex-Token",
+                        value = plexToken,
+                        onValueChange = { plexToken = it },
+                        placeholder = "粘贴个人 Plex 访问令牌",
+                        isPassword = true,
+                    )
+                } else {
+                    NativeFormInputRow(
+                        label = "媒体服务器用户名",
+                        value = username,
+                        onValueChange = { username = it },
+                        placeholder = "输入用户名",
+                    )
+                    NativeFormDivider()
+                    NativeFormInputRow(
+                        label = "媒体服务器密码",
+                        value = password,
+                        onValueChange = { password = it },
+                        placeholder = "输入密码",
+                        isPassword = true,
+                    )
+                }
             }
             if (!errorMsg.isNullOrBlank()) {
                 Text(errorMsg.orEmpty(), color = colors.danger, fontSize = 12.5.sp)

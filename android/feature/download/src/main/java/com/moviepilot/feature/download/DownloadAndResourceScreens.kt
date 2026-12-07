@@ -59,10 +59,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSection
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -855,12 +855,6 @@ fun ResourceSearchScreen(
         var selectedDownloader by remember { mutableStateOf("默认下载器") }
         var saveDir by remember { mutableStateOf("") }
         var isSubmitting by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
 
         LaunchedEffect(group) {
             isLoadingOptions = true
@@ -1028,14 +1022,15 @@ fun ResourceSearchScreen(
                     }
                 }
 
-                OutlinedTextField(
-                    value = saveDir,
-                    onValueChange = { saveDir = it },
-                    label = { Text("保存目录（留空按目录规则自动匹配）") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NativeFormSection {
+                    NativeFormInputRow(
+                        label = "保存目录",
+                        value = saveDir,
+                        onValueChange = { saveDir = it },
+                        placeholder = "留空按目录规则自动匹配",
+                        monospace = true,
+                    )
+                }
                 Button(
                     enabled = !isSubmitting,
                     onClick = {

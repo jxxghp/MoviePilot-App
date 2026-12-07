@@ -136,7 +136,7 @@ class AppUpdateDialogHostTest {
     /** 代理设置复用正式输入组件，截图核对说明、输入框与保存操作在手机上可见。 */
     @Test fun updateProxyConfigurationRemainsUsable() {
         renderSettings()
-        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("更新专用代理").performClick()
         compose.onNodeWithText("HTTP / SOCKS5 代理地址").assertIsDisplayed()
         compose.onNodeWithText("保存").assertIsDisplayed()
         capture("update-proxy")

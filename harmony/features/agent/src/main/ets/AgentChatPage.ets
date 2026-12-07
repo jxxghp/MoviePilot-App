@@ -789,7 +789,7 @@ export struct HarmonyAgentChatPage {
             }, (s: MpAgentSessionSummary) => s.sessionId)
           }
         }.padding({ bottom: 24 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
     }.padding(20).width('100%').height('100%')
   }
 
@@ -845,6 +845,7 @@ export struct HarmonyAgentChatPage {
         .width('100%')
         .padding({ bottom: 20 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
       .width('100%')
@@ -954,7 +955,7 @@ export struct HarmonyAgentChatPage {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Center)
-      }.scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
 
       if (this.pendingAttachments.length > 0 || this.uploading || this.recording) {
         Row({ space: 8 }) {

@@ -1,4 +1,6 @@
 export {
   CommunityMedal3DComponent,
-  NativeCommunityMedalsWidget
+  NativeCommunityMedalsWidget,
+  MedalRawfileImage,
+  HarmonyMedalTierNameplate
 } from './src/main/ets/CommunityMedal3DComponent';

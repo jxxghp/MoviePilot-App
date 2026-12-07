@@ -18,7 +18,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +31,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormSection
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.PluginApiException
@@ -693,18 +694,19 @@ private fun PluginAdvancedInstanceCard(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = state.expiry,
-                    onValueChange = { state.expiry = it.take(32) },
-                    enabled = enabled,
-                    label = { Text("可选失效时间") },
-                    placeholder = { Text("2026-12-31 23:59") },
-                    supportingText = { Text("按设备时区 ${ZoneId.systemDefault().id} 输入；留空表示不过期。提交时自动附带时区，夏令时重复或不存在的时间不接受。") },
-                    isError = state.formError != null,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                state.formError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                NativeFormSection(
+                    footer = "按设备时区 ${ZoneId.systemDefault().id} 输入；留空表示不过期。提交时自动附带时区，夏令时重复或不存在的时间不接受。",
+                ) {
+                    NativeFormInputRow(
+                        label = "可选失效时间",
+                        value = state.expiry,
+                        onValueChange = { state.expiry = it.take(32) },
+                        placeholder = "2026-12-31 23:59",
+                        errorText = state.formError,
+                        enabled = enabled,
+                        monospace = true,
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = enabled, onClick = { state.saveLevel(row) }) { Text("保存覆盖") }
                     if (row.configuredLevel != null) TextButton(enabled = enabled, onClick = { state.clearLevel(row) }) { Text("清除覆盖") }

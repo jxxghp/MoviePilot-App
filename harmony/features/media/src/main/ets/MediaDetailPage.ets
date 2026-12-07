@@ -1215,6 +1215,7 @@ export struct HarmonyMediaDetailPage {
         }
         .padding({ bottom: Math.max(48, this.safeBottomVp + 28) })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
@@ -1472,6 +1473,7 @@ export struct HarmonyPersonDetailPage {
         }
         .padding({ left: 16, right: 16, bottom: 40 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
     }
@@ -2196,6 +2198,7 @@ export struct HarmonyMediaSeasonDetailPage {
         }
         .padding({ left: 16, right: 16, top: 4, bottom: Math.max(40, this.safeBottomVp + 24) })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
 

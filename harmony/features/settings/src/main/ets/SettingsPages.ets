@@ -23,6 +23,7 @@ import {
   MpUserItem,
   MpUserSavePayload,
   MpSiteItem,
+  MpMediaSearchSource,
   MpPluginItem,
   MpCommunityState,
   MpCommunityMedal,
@@ -80,10 +81,22 @@ import {
   PLAYBACK_SUBTITLE_SCALE_LABELS,
   PlaybackPreferencesStore,
   PluginCardAccentColor,
+  HarmonyFormDivider,
+  HarmonyFormSectionHeader,
+  HarmonyFormSectionFooter,
+  HarmonyFormInputRow,
+  HarmonyFormToggleRow,
+  HarmonyFormValueRow,
+  HarmonyFormSearchBar,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  mpMutedText
 } from '@moviepilot/design_system';
-import { CommunityMedal3DComponent } from '@moviepilot/medal_3d';
+import {
+  CommunityMedal3DComponent,
+  MedalRawfileImage,
+  HarmonyMedalTierNameplate
+} from '@moviepilot/medal_3d';
 import {
   HarmonyAgentPetManager,
   HarmonyVueChromeController,
@@ -106,8 +119,18 @@ const MEDIASERVER_TYPES: string[][] = [
   ['trimemedia', '飞牛影视'],
   ['ugreen', '绿联影视'],
   ['zspace', '极空间'],
-  ['vyo', 'VYO']
+  ['navidrome', 'Navidrome'],
+  ['mediavault', 'MediaVault']
 ];
+
+const USERPASS_MEDIASERVERS: string[] = ['trimemedia', 'ugreen', 'zspace', 'navidrome', 'mediavault'];
+
+interface NotifFieldSpec {
+  key: string;
+  label: string;
+  placeholder: string;
+  secret: boolean;
+}
 
 const NOTIFICATION_TYPES: string[][] = [
   ['wechat', '企业微信'],
@@ -116,12 +139,116 @@ const NOTIFICATION_TYPES: string[][] = [
   ['dingtalk', '钉钉'],
   ['slack', 'Slack'],
   ['discord', 'Discord'],
-  ['qq', 'QQ / NapCat'],
+  ['qqbot', 'QQ 机器人'],
   ['synologychat', '群晖 Chat'],
   ['vocechat', 'VoceChat'],
-  ['clawbot', 'ClawBot'],
-  ['chrome', 'WebPush']
+  ['wechatclawbot', '微信 ClawBot'],
+  ['apppush', 'AppPush'],
+  ['webpush', 'WebPush']
 ];
+
+const NOTIF_SCENARIOS: string[] = [
+  '资源下载', '整理入库', '订阅', '站点', '媒体服务器', '手动处理', '插件', '智能体', '其它'
+];
+
+const SCRAPING_SWITCH_DEFS: string[][] = [
+  ['movie_nfo', '电影 NFO 元数据'],
+  ['movie_poster', '电影海报'],
+  ['movie_backdrop', '电影背景图'],
+  ['tv_nfo', '电视剧 NFO 元数据'],
+  ['tv_poster', '电视剧海报'],
+  ['tv_backdrop', '电视剧背景图'],
+  ['season_nfo', '剧集季 NFO'],
+  ['episode_nfo', '剧集分集 NFO']
+];
+
+function notificationFieldsForType(channelType: string): NotifFieldSpec[] {
+  const t = channelType.toLowerCase();
+  if (t === 'wechat') {
+    return [
+      { key: 'WECHAT_MODE', label: '接入模式', placeholder: 'app 或 bot', secret: false },
+      { key: 'WECHAT_CORPID', label: '企业 ID', placeholder: 'CorpID', secret: false },
+      { key: 'WECHAT_APP_ID', label: '应用 AgentId', placeholder: 'AgentId', secret: false },
+      { key: 'WECHAT_APP_SECRET', label: '应用 Secret', placeholder: 'Secret', secret: true },
+      { key: 'WECHAT_PROXY', label: '代理地址', placeholder: 'https://qyapi.weixin.qq.com', secret: false },
+      { key: 'WECHAT_TOKEN', label: '回调 Token', placeholder: '可选', secret: true },
+      { key: 'WECHAT_ENCODING_AESKEY', label: 'EncodingAESKey', placeholder: '可选', secret: true }
+    ];
+  }
+  if (t === 'telegram') {
+    return [
+      { key: 'TELEGRAM_TOKEN', label: 'Bot Token', placeholder: '123456:ABC...', secret: true },
+      { key: 'TELEGRAM_CHAT_ID', label: 'Chat ID', placeholder: '用户或群组 ID', secret: false },
+      { key: 'TELEGRAM_TOPIC_ID', label: 'Topic ID', placeholder: '话题 ID（可选）', secret: false },
+      { key: 'API_URL', label: 'API 地址', placeholder: '默认官方接口（可选）', secret: false }
+    ];
+  }
+  if (t === 'feishu') {
+    return [
+      { key: 'FEISHU_APP_ID', label: 'App ID', placeholder: 'cli_xxx', secret: false },
+      { key: 'FEISHU_APP_SECRET', label: 'App Secret', placeholder: 'Secret', secret: true },
+      { key: 'FEISHU_OPEN_ID', label: '接收用户 Open ID', placeholder: '可选', secret: false },
+      { key: 'FEISHU_CHAT_ID', label: '接收群组 Chat ID', placeholder: '可选', secret: false }
+    ];
+  }
+  if (t === 'dingtalk') {
+    return [
+      { key: 'DINGTALK_WEBHOOK', label: 'Webhook 地址', placeholder: 'https://oapi.dingtalk.com/...', secret: false },
+      { key: 'DINGTALK_SECRET', label: '加签密钥', placeholder: 'SEC...（可选）', secret: true }
+    ];
+  }
+  if (t === 'slack') {
+    return [
+      { key: 'SLACK_OAUTH_TOKEN', label: 'OAuth Token', placeholder: 'xoxb-...', secret: true },
+      { key: 'SLACK_APP_TOKEN', label: 'App Token', placeholder: 'xapp-...', secret: true },
+      { key: 'SLACK_CHANNEL', label: '频道名称', placeholder: '全体', secret: false }
+    ];
+  }
+  if (t === 'discord') {
+    return [
+      { key: 'DISCORD_BOT_TOKEN', label: 'Bot Token', placeholder: 'Bot Token', secret: true },
+      { key: 'DISCORD_GUILD_ID', label: '服务器 Guild ID', placeholder: '可选', secret: false },
+      { key: 'DISCORD_CHANNEL_ID', label: '频道 Channel ID', placeholder: '可选', secret: false }
+    ];
+  }
+  if (t === 'qqbot' || t === 'qq') {
+    return [
+      { key: 'QQ_APP_ID', label: 'App ID', placeholder: 'QQ 机器人 AppID', secret: false },
+      { key: 'QQ_APP_SECRET', label: 'App Secret', placeholder: 'Secret', secret: true },
+      { key: 'QQ_OPENID', label: '用户 OpenID', placeholder: '可选', secret: false },
+      { key: 'QQ_GROUP_OPENID', label: '群组 OpenID', placeholder: '可选', secret: false }
+    ];
+  }
+  if (t === 'synologychat') {
+    return [
+      { key: 'SYNOLOGYCHAT_WEBHOOK', label: 'Webhook 地址', placeholder: 'https://nas/webapi/...', secret: false },
+      { key: 'SYNOLOGYCHAT_TOKEN', label: 'Token', placeholder: 'Token', secret: true }
+    ];
+  }
+  if (t === 'vocechat') {
+    return [
+      { key: 'VOCECHAT_HOST', label: '服务地址', placeholder: 'https://vocechat.example.com', secret: false },
+      { key: 'VOCECHAT_API_KEY', label: 'API Key', placeholder: 'API Key', secret: true },
+      { key: 'VOCECHAT_CHANNEL_ID', label: '频道 ID', placeholder: 'Channel ID', secret: false }
+    ];
+  }
+  if (t === 'wechatclawbot' || t === 'clawbot') {
+    return [
+      { key: 'WECHATCLAWBOT_BASE_URL', label: '服务地址', placeholder: 'https://...', secret: false },
+      { key: 'WECHATCLAWBOT_DEFAULT_TARGET', label: '默认目标', placeholder: '群或好友 ID', secret: false },
+      { key: 'WECHATCLAWBOT_POLL_TIMEOUT', label: '轮询超时(秒)', placeholder: '30', secret: false }
+    ];
+  }
+  if (t === 'apppush') {
+    return [
+      { key: 'PUSH_SERVER_URL', label: '推送中继地址', placeholder: 'https://...', secret: false },
+      { key: 'PUSH_RELAY_KEY', label: '中继密钥', placeholder: 'Relay Key', secret: true }
+    ];
+  }
+  return [
+    { key: 'WEBPUSH_USERNAME', label: '接收用户名', placeholder: '留空默认全部用户', secret: false }
+  ];
+}
 
 /** 鸿蒙插件图标主色提取与有界缓存：复用已解码首帧 `PixelMap` 按 Web OKLCH 规格归一化。 */
 class HarmonyPluginIconAccentCache {
@@ -1465,6 +1592,7 @@ export struct HarmonyPluginsPage {
           .alignItems(HorizontalAlign.Start)
           .padding(12)
         }
+        .align(Alignment.TopStart)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
         .borderRadius(16)
         .layoutWeight(1)
@@ -1486,6 +1614,8 @@ export struct HarmonyPluginsPage {
           onCancel: () => { this.showMarketDetailSheet = false; }
         })
 
+        Scroll() {
+          Column({ space: 14 }) {
         Row({ space: 12 }) {
           HarmonyPluginCardIcon({
             iconUrl: this.marketDetailTarget.iconUrl,
@@ -1567,10 +1697,13 @@ export struct HarmonyPluginsPage {
         }
         .width('100%')
         .padding({ top: 4 })
+          }.width('100%').padding({ bottom: 20 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
       }
     }
     .padding({ left: 20, right: 20, top: 14, bottom: 28 })
     .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -1632,6 +1765,7 @@ export struct HarmonyPluginsPage {
           .width('100%')
           .padding({ left: 20, right: 20, bottom: 20 })
         }
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
         .layoutWeight(1)
         .width('100%')
@@ -1921,11 +2055,11 @@ export struct HarmonyPluginsPage {
         })
 
         Row() {
-          TextInput({ placeholder: '搜索插件名称、作者或标签…', text: this.searchQuery })
-            .width('100%')
-            .fontColor(mpPrimaryText(this.isDark)).placeholderColor(mpSecondaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(16)
-            .onChange((v: string) => { this.searchQuery = v; })
+          HarmonyFormSearchBar({
+            value: this.searchQuery,
+            placeholder: '搜索插件名称、作者或标签…',
+            onChange: (v: string) => { this.searchQuery = v; }
+          })
         }.padding({ left: 16, right: 16 })
 
         if (this.activeTabIdx === 1) {
@@ -2229,6 +2363,15 @@ export struct HarmonySettingsHubPage {
   @State private bestVersionRuleGroups: string[] = [];
   @State private searchRuleGroups: string[] = [];
   @State private subRulesNotice: string = '';
+  @State private allSitesList: MpSiteItem[] = [];
+  @State private rssSiteIds: number[] = [];
+  @State private indexerSiteIds: number[] = [];
+  @State private mediaSourcesCatalog: MpMediaSearchSource[] = [];
+  @State private searchSourcesList: string[] = ['themoviedb'];
+  @State private mediaSourcesNotice: string = '';
+  @State private scrapingSwitches: Record<string, boolean> = {};
+  @State private scrapingSaving: boolean = false;
+  @State private scrapingNotice: string = '';
   private subRulesLoadSeq: number = 0;
 
   // 通知渠道编辑状态
@@ -2237,7 +2380,33 @@ export struct HarmonySettingsHubPage {
   @State private notifName: string = '';
   @State private notifType: string = 'wechat';
   @State private notifEnabled: boolean = true;
+  @State private notifConfigMap: Record<string, string> = {};
+  @State private notifSwitchs: string[] = [];
   @State private notifSaving: boolean = false;
+
+  // 高级系统设置（/api/v1/system/env）
+  @State private showSystemEnvSheet: boolean = false;
+  @State private sysEnvLoading: boolean = false;
+  @State private sysEnvSaving: boolean = false;
+  @State private sysEnvNotice: string = '';
+  @State private envProxyHost: string = '';
+  @State private envGithubProxy: string = '';
+  @State private envPipProxy: string = '';
+  @State private envAppDomain: string = '';
+  @State private envTmdbApiDomain: string = '';
+  @State private envTmdbImgDomain: string = '';
+  @State private envDohEnable: boolean = false;
+  @State private envSubRssInterval: string = '';
+  @State private envMsSyncInterval: string = '';
+  @State private envTransferThreads: string = '';
+  @State private envAutoUpdateRes: boolean = true;
+  @State private envMpAutoUpdate: string = 'release';
+  @State private envBigMemory: boolean = false;
+  @State private envGlobalImgCache: boolean = false;
+  @State private envDebug: boolean = false;
+  @State private envLogLevel: string = 'INFO';
+  @State private envBackendVersion: string = '';
+  @State private envTimezone: string = '';
 
   // 服务/目录 CRUD 编辑态
   @State private showCrudEditor: boolean = false;
@@ -2262,6 +2431,10 @@ export struct HarmonySettingsHubPage {
   @State private dirLibPath: string = '';
   @State private dirTransferType: string = 'link';
   @State private dirMonitorType: string = 'downloader';
+  @State private dirMediaType: string = '';
+  @State private dirOverwriteMode: string = 'size';
+  @State private dirLibTypeFolder: boolean = true;
+  @State private dirLibCatFolder: boolean = false;
   @State private dirRenaming: boolean = true;
   @State private dirScraping: boolean = true;
   @State private dirNotify: boolean = true;
@@ -2355,6 +2528,7 @@ export struct HarmonySettingsHubPage {
           repo.fetchMediaServerAccountBindings().catch(() => this.mediaServerBindings)
         ]);
         this.stats = res[0];
+        this.allSitesList = res[1];
         this.siteCount = res[1].filter((s) => s.isActive).length;
         this.users = res[2];
         this.community = res[3];
@@ -2368,10 +2542,18 @@ export struct HarmonySettingsHubPage {
         this.scrapSource = res[11];
         this.mediaServerSync = res[12];
         this.searchSource = res[13];
+        this.searchSourcesList = res[13].split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
+        if (this.searchSourcesList.length === 0) { this.searchSourcesList = ['themoviedb']; }
         this.subscribeMode = res[14];
         this.subscribeSearchNow = res[15];
         this.searchMultipleName = res[16];
         this.mediaServerBindings = res[17];
+        repo.fetchMediaSearchSources().then((srcs: MpMediaSearchSource[]) => {
+          this.mediaSourcesCatalog = srcs;
+        }).catch(() => {});
+        repo.fetchScrapingSwitches().then((sw: Record<string, boolean>) => {
+          this.scrapingSwitches = sw;
+        }).catch(() => {});
       } else {
         const res = await Promise.all([
           repo.fetchCommunityMedals(),
@@ -2475,6 +2657,10 @@ export struct HarmonySettingsHubPage {
     this.dirLibPath = item ? item.libraryPath : '';
     this.dirTransferType = item ? item.transferType : 'link';
     this.dirMonitorType = item ? item.monitorType : 'downloader';
+    this.dirMediaType = item ? (item.mediaType ?? '') : '';
+    this.dirOverwriteMode = item ? (item.overwriteMode || 'size') : 'size';
+    this.dirLibTypeFolder = item ? (item.libraryTypeFolder !== false) : true;
+    this.dirLibCatFolder = item ? (item.libraryCategoryFolder === true) : false;
     this.dirRenaming = item ? item.renaming : true;
     this.dirScraping = item ? item.scraping : true;
     this.dirNotify = item ? item.notify : true;
@@ -2641,9 +2827,37 @@ export struct HarmonySettingsHubPage {
     this.notifCreate = item === null;
     this.notifOrigName = item ? item.name : '';
     this.notifName = item ? item.name : '';
-    this.notifType = item && item.type.length > 0 ? item.type : 'wechat';
+    const rawType = item && item.type.length > 0 ? item.type : 'wechat';
+    this.notifType = rawType === 'qq' ? 'qqbot' : (rawType === 'clawbot' ? 'wechatclawbot' : (rawType === 'chrome' ? 'webpush' : rawType));
     this.notifEnabled = item ? item.enabled : true;
+    const cfgCopy: Record<string, string> = {};
+    if (item && item.config) {
+      const ks = Object.keys(item.config);
+      for (let i = 0; i < ks.length; i++) {
+        cfgCopy[ks[i]] = item.config[ks[i]];
+      }
+    }
+    this.notifConfigMap = cfgCopy;
+    this.notifSwitchs = item && item.switchs ? item.switchs.slice() : ['资源下载', '整理入库', '订阅'];
     this.showNotifEditorSheet = true;
+  }
+
+  private setNotifConfigValue(key: string, val: string): void {
+    const next: Record<string, string> = {};
+    const ks = Object.keys(this.notifConfigMap);
+    for (let i = 0; i < ks.length; i++) {
+      next[ks[i]] = this.notifConfigMap[ks[i]];
+    }
+    next[key] = val;
+    this.notifConfigMap = next;
+  }
+
+  private toggleNotifScenario(sc: string): void {
+    if (this.notifSwitchs.includes(sc)) {
+      this.notifSwitchs = this.notifSwitchs.filter((x: string) => x !== sc);
+    } else {
+      this.notifSwitchs = [...this.notifSwitchs, sc];
+    }
   }
 
   private async saveNotifChannel(): Promise<void> {
@@ -2653,7 +2867,9 @@ export struct HarmonySettingsHubPage {
       this.notifName.trim(),
       this.notifType,
       this.notifEnabled,
-      this.notifCreate ? null : this.notifOrigName
+      this.notifCreate ? null : this.notifOrigName,
+      this.notifConfigMap,
+      this.notifSwitchs
     );
     this.notifSaving = false;
     this.showNotifEditorSheet = false;
@@ -2681,18 +2897,169 @@ export struct HarmonySettingsHubPage {
     });
   }
 
+  private mediaSourceDisplayList(): string[][] {
+    const out: string[][] = [];
+    const seen = new Set<string>();
+    const defaults: string[][] = [
+      ['themoviedb', 'TheMovieDB'],
+      ['douban', '豆瓣'],
+      ['bangumi', 'Bangumi'],
+      ['musicbrainz', 'MusicBrainz']
+    ];
+    for (let i = 0; i < this.mediaSourcesCatalog.length; i++) {
+      const s = this.mediaSourcesCatalog[i];
+      if (!this.musicEnabled && !MoviePilotRepository.allowsMediaSource(s.id)) { continue; }
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        out.push([s.id, s.displayName || s.name]);
+      }
+    }
+    for (let i = 0; i < defaults.length; i++) {
+      const d = defaults[i];
+      if (!this.musicEnabled && !MoviePilotRepository.allowsMediaSource(d[0])) { continue; }
+      if (!seen.has(d[0])) {
+        seen.add(d[0]);
+        out.push(d);
+      }
+    }
+    return out;
+  }
+
+  private toggleSearchSourceItem(srcKey: string): void {
+    if (this.searchSourcesList.includes(srcKey)) {
+      if (this.searchSourcesList.length <= 1) { return; }
+      this.searchSourcesList = this.searchSourcesList.filter((x: string) => x !== srcKey);
+    } else {
+      this.searchSourcesList = [...this.searchSourcesList, srcKey];
+    }
+    this.searchSource = this.searchSourcesList.join(',');
+  }
+
+  private moveSearchSourceItem(srcKey: string, delta: number): void {
+    const idx = this.searchSourcesList.indexOf(srcKey);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= this.searchSourcesList.length) { return; }
+    const copy = this.searchSourcesList.slice();
+    const tmp = copy[idx];
+    copy[idx] = copy[target];
+    copy[target] = tmp;
+    this.searchSourcesList = copy;
+    this.searchSource = copy.join(',');
+  }
+
   private async saveMediaSourcesSettings(): Promise<void> {
     if (this.savingMediaSources) { return; }
     this.savingMediaSources = true;
+    this.mediaSourcesNotice = '';
     const repo = MoviePilotRepository.shared();
+    const mergedSearch = this.searchSourcesList.length > 0 ? this.searchSourcesList.join(',') : 'themoviedb';
+    this.searchSource = mergedSearch;
     const res = await Promise.all([
       repo.saveSystemSettingScalar('RECOGNIZE_SOURCE', JSON.stringify(this.recognizeSource)),
       repo.saveSystemSettingScalar('SCRAP_SOURCE', JSON.stringify(this.scrapSource)),
+      repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(mergedSearch)),
       repo.saveSystemSettingScalar('MEDIASERVER_SYNC', this.mediaServerSync ? 'true' : 'false')
     ]);
     this.savingMediaSources = false;
-    this.showMediaSourcesSheet = false;
-    this.notice = (res[0] || res[1]) ? '已保存媒体数据源配置' : '保存媒体数据源失败';
+    if (res[0] || res[1] || res[2]) {
+      this.showMediaSourcesSheet = false;
+      this.notice = '已保存媒体数据源配置';
+    } else {
+      this.mediaSourcesNotice = '保存媒体数据源失败，请稍后重试';
+    }
+  }
+
+  private toggleScrapingSwitch(key: string, val: boolean): void {
+    const next: Record<string, boolean> = {};
+    const ks = Object.keys(this.scrapingSwitches);
+    for (let i = 0; i < ks.length; i++) {
+      next[ks[i]] = this.scrapingSwitches[ks[i]];
+    }
+    next[key] = val;
+    this.scrapingSwitches = next;
+  }
+
+  private async saveScrapingSwitchesNow(): Promise<void> {
+    if (this.scrapingSaving) { return; }
+    this.scrapingSaving = true;
+    this.scrapingNotice = '';
+    const ok = await MoviePilotRepository.shared().saveScrapingSwitches(this.scrapingSwitches);
+    this.scrapingSaving = false;
+    this.scrapingNotice = ok ? '已保存刮削开关配置' : '保存刮削开关失败';
+  }
+
+  private async openSystemEnvSheet(): Promise<void> {
+    this.showSystemEnvSheet = true;
+    this.sysEnvLoading = true;
+    this.sysEnvNotice = '';
+    try {
+      const env = await MoviePilotRepository.shared().fetchSystemEnv();
+      const s = (k: string, fb: string = ''): string => {
+        const v = env[k];
+        return (v !== undefined && v !== null) ? String(v) : fb;
+      };
+      const b = (k: string, fb: boolean = false): boolean => {
+        const v = env[k];
+        if (typeof v === 'boolean') { return v; }
+        if (typeof v === 'string') { return v.toLowerCase() === 'true' || v === '1'; }
+        return fb;
+      };
+      this.envProxyHost = s('PROXY_HOST');
+      this.envGithubProxy = s('GITHUB_PROXY');
+      this.envPipProxy = s('PIP_PROXY');
+      this.envAppDomain = s('APP_DOMAIN');
+      this.envTmdbApiDomain = s('TMDB_API_DOMAIN', 'api.themoviedb.org');
+      this.envTmdbImgDomain = s('TMDB_IMAGE_DOMAIN', 'image.tmdb.org');
+      this.envDohEnable = b('DOH_ENABLE', false);
+      this.envSubRssInterval = s('SUBSCRIBE_RSS_INTERVAL', '30');
+      this.envMsSyncInterval = s('MEDIASERVER_SYNC_INTERVAL', '6');
+      this.envTransferThreads = s('TRANSFER_THREADS', '4');
+      this.envAutoUpdateRes = b('AUTO_UPDATE_RESOURCE', true);
+      this.envMpAutoUpdate = s('MOVIEPILOT_AUTO_UPDATE', 'release');
+      this.envBigMemory = b('BIG_MEMORY_MODE', false);
+      this.envGlobalImgCache = b('GLOBAL_IMAGE_CACHE', false);
+      this.envDebug = b('DEBUG', false);
+      this.envLogLevel = s('LOG_LEVEL', 'INFO');
+      this.envBackendVersion = s('VERSION');
+      this.envTimezone = s('TZ');
+    } catch {
+      this.sysEnvNotice = '加载高级系统设置失败';
+    }
+    this.sysEnvLoading = false;
+  }
+
+  private async saveSystemEnvSettings(): Promise<void> {
+    if (this.sysEnvSaving) { return; }
+    this.sysEnvSaving = true;
+    this.sysEnvNotice = '';
+    const patch: Record<string, Object> = {};
+    patch['PROXY_HOST'] = this.envProxyHost.trim();
+    patch['GITHUB_PROXY'] = this.envGithubProxy.trim();
+    patch['PIP_PROXY'] = this.envPipProxy.trim();
+    patch['APP_DOMAIN'] = this.envAppDomain.trim();
+    patch['TMDB_API_DOMAIN'] = this.envTmdbApiDomain.trim();
+    patch['TMDB_IMAGE_DOMAIN'] = this.envTmdbImgDomain.trim();
+    patch['DOH_ENABLE'] = this.envDohEnable;
+    const rssInt = Number(this.envSubRssInterval);
+    if (Number.isFinite(rssInt) && rssInt >= 5) { patch['SUBSCRIBE_RSS_INTERVAL'] = Math.round(rssInt); }
+    const syncInt = Number(this.envMsSyncInterval);
+    if (Number.isFinite(syncInt) && syncInt >= 1) { patch['MEDIASERVER_SYNC_INTERVAL'] = Math.round(syncInt); }
+    const threads = Number(this.envTransferThreads);
+    if (Number.isFinite(threads) && threads >= 1) { patch['TRANSFER_THREADS'] = Math.round(threads); }
+    patch['AUTO_UPDATE_RESOURCE'] = this.envAutoUpdateRes;
+    patch['MOVIEPILOT_AUTO_UPDATE'] = this.envMpAutoUpdate;
+    patch['BIG_MEMORY_MODE'] = this.envBigMemory;
+    patch['GLOBAL_IMAGE_CACHE'] = this.envGlobalImgCache;
+    patch['DEBUG'] = this.envDebug;
+    patch['LOG_LEVEL'] = this.envLogLevel;
+    const ok = await MoviePilotRepository.shared().saveSystemEnv(patch);
+    this.sysEnvSaving = false;
+    if (ok) {
+      this.showSystemEnvSheet = false;
+      this.notice = '已保存高级系统设置';
+    } else {
+      this.sysEnvNotice = '保存失败，请检查参数后重试';
+    }
   }
 
   /** 每次进入重新读取已保存规则；取消只关闭草稿，不发起写请求。 */
@@ -2705,8 +3072,22 @@ export struct HarmonySettingsHubPage {
     this.subRulesNotice = '';
     this.rulePickerTarget = '';
     try {
-      const rules = await MoviePilotRepository.shared().fetchSubscribeRuleSettings();
+      const repo = MoviePilotRepository.shared();
+      const rssTask: Promise<number[]> = typeof repo.fetchSystemSettingNumberArray === 'function'
+        ? repo.fetchSystemSettingNumberArray('RssSites').catch(() => [])
+        : Promise.resolve<number[]>([]);
+      const indexerTask: Promise<number[]> = typeof repo.fetchSystemSettingNumberArray === 'function'
+        ? repo.fetchSystemSettingNumberArray('IndexerSites').catch(() => [])
+        : Promise.resolve<number[]>([]);
+      const loaded = await Promise.all([
+        repo.fetchSubscribeRuleSettings(),
+        rssTask,
+        indexerTask
+      ]);
       if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
+      const rules = loaded[0];
+      this.rssSiteIds = loaded[1];
+      this.indexerSiteIds = loaded[2];
       if (rules) {
         this.allRuleGroups = rules.options;
         this.subscribeRuleGroups = rules.subscribeGroups;
@@ -2747,13 +3128,18 @@ export struct HarmonySettingsHubPage {
     try {
       const rules: MpSubscribeRuleSettings = { options: this.allRuleGroups,
         subscribeGroups: this.subscribeRuleGroups, bestVersionGroups: this.bestVersionRuleGroups, searchGroups: this.searchRuleGroups };
-      const res = await Promise.all([
+      const tasks: Promise<boolean>[] = [
         repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(this.searchSource)),
         repo.saveSystemSettingScalar('SUBSCRIBE_MODE', JSON.stringify(this.subscribeMode)),
         repo.saveSystemSettingScalar('SUBSCRIBE_SEARCH', this.subscribeSearchNow ? 'true' : 'false'),
         repo.saveSystemSettingScalar('SEARCH_MULTIPLE_NAME', this.searchMultipleName ? 'true' : 'false'),
         repo.saveSubscribeRuleSettings(rules)
-      ]);
+      ];
+      if (typeof repo.saveSystemSettingNumberArray === 'function') {
+        tasks.push(repo.saveSystemSettingNumberArray('RssSites', this.rssSiteIds));
+        tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
+      }
+      const res = await Promise.all(tasks);
       const ok = res.every((saved: boolean) => saved);
       this.subRulesNotice = ok ? '' : '部分设置保存失败，请重试';
       if (ok) {
@@ -2782,9 +3168,11 @@ export struct HarmonySettingsHubPage {
           enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson
         }, this.crudCreate ? null : this.crudOrigName);
       } else if (this.crudKind === 'mediaserver') {
+        const useUserPass = USERPASS_MEDIASERVERS.indexOf(this.crudType.toLowerCase()) >= 0;
         ok = await repo.saveMediaServer({
           name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
-          username: '', password: '', apikey: this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
+          username: useUserPass ? this.crudUser.trim() : '', password: useUserPass ? this.crudPass : '',
+          apikey: useUserPass ? '' : this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
           enabled: this.crudEnabled, isDefault: false, rawJson: this.crudRawJson
         }, this.crudCreate ? null : this.crudOrigName);
       } else {
@@ -2794,6 +3182,8 @@ export struct HarmonySettingsHubPage {
           storage: this.dirStorage, downloadPath: this.dirDlPath.trim(),
           libraryStorage: this.dirLibStorage, libraryPath: this.dirLibPath.trim(),
           transferType: this.dirTransferType, monitorType: this.dirMonitorType,
+          mediaType: this.dirMediaType, overwriteMode: this.dirOverwriteMode,
+          libraryTypeFolder: this.dirLibTypeFolder, libraryCategoryFolder: this.dirLibCatFolder,
           renaming: this.dirRenaming, scraping: this.dirScraping, notify: this.dirNotify,
           rawJson: this.crudRawJson
         }, this.crudCreate ? null : this.crudOrigName);
@@ -3040,9 +3430,59 @@ export struct HarmonySettingsHubPage {
         onAction: () => { this.saveMediaSourcesSettings(); }
       })
 
+      if (this.mediaSourcesNotice.length > 0) {
+        Text(this.mediaSourcesNotice).fontSize(12).fontColor('#E84855').width('100%')
+      }
+
       Scroll() {
         Column({ space: 14 }) {
-          Text('媒体识别数据源').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          HarmonyFormSectionHeader({ title: '媒体搜索数据源与优先级（可多选排序）' })
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 12 }) {
+              Text('启用媒体搜索数据源，排在前面的数据源优先返回结果：')
+                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+                ForEach(this.mediaSourceDisplayList(), (src: string[]) => {
+                  HarmonyEntityLogoPill({
+                    kind: 'media_source',
+                    value: src[0],
+                    title: src[1],
+                    selected: this.searchSourcesList.includes(src[0]),
+                    onTap: () => { this.toggleSearchSourceItem(src[0]); }
+                  })
+                }, (src: string[]) => `ms_srch_${src[0]}`)
+              }.width('100%')
+
+              if (this.searchSourcesList.length > 1) {
+                HarmonyFormDivider({ indent: 0 })
+                Column({ space: 8 }) {
+                  Text('搜索优先级顺序').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  ForEach(this.searchSourcesList, (srcKey: string, idx: number) => {
+                    Row({ space: 8 }) {
+                      NativeAdaptiveBadge({ text: `#${idx + 1}`, tintHex: this.accentHex })
+                      HarmonyEntityLogo({ kind: 'media_source', value: srcKey, logoSize: 18, cornerRadius: 4 })
+                      Text(this.mediaSourceDisplayList().find((x: string[]) => x[0] === srcKey)?.[1] ?? srcKey)
+                        .fontSize(13.5).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                      if (idx > 0) {
+                        Stack() {
+                          SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
+                        }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                          .onClick(() => { this.moveSearchSourceItem(srcKey, -1); })
+                      }
+                      if (idx < this.searchSourcesList.length - 1) {
+                        Stack() {
+                          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
+                        }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                          .onClick(() => { this.moveSearchSourceItem(srcKey, 1); })
+                      }
+                    }.width('100%').alignItems(VerticalAlign.Center)
+                  }, (srcKey: string, idx: number) => `ms_ord_${idx}_${srcKey}`)
+                }.width('100%')
+              }
+            }
+          }
+
+          HarmonyFormSectionHeader({ title: '媒体识别数据源' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 10 }) {
               Text('下载与整理时优先用于解析片名与季集信息的数据源：')
@@ -3062,7 +3502,7 @@ export struct HarmonySettingsHubPage {
             }
           }
 
-          Text('元数据刮削数据源').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          HarmonyFormSectionHeader({ title: '元数据刮削数据源' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 10 }) {
               Text('生成本地 NFO 与海报背景图时优先采用的数据源：')
@@ -3087,32 +3527,17 @@ export struct HarmonySettingsHubPage {
             }
           }
 
-          Text('已接入元数据网络').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
-              Row({ space: 12 }) {
-                HarmonyEntityLogo({ kind: 'media_source', value: 'tmdb', logoSize: 26, cornerRadius: 6 })
-                HarmonyEntityLogo({ kind: 'media_source', value: 'douban', logoSize: 26, cornerRadius: 6 })
-                HarmonyEntityLogo({ kind: 'media_source', value: 'bangumi', logoSize: 26, cornerRadius: 6 })
-                if (this.musicEnabled) { HarmonyEntityLogo({ kind: 'media_source', value: 'musicbrainz', logoSize: 26, cornerRadius: 6 }) }
-                Text(this.musicEnabled ? '影视 · 番剧 · MusicBrainz 音乐' : '影视 · 番剧').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row() {
-                Column({ space: 2 }) {
-                  Text('同步媒体服务器入库状态').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('在发现与探索卡片上实时展示媒体库已入库标记').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.mediaServerSync })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => { this.mediaServerSync = v; })
-              }.width('100%')
-            }
+          HarmonyFormSectionHeader({ title: '入库状态同步' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            HarmonyFormToggleRow({
+              label: '同步媒体服务器入库状态',
+              subtitle: '在发现与探索卡片上实时展示媒体库已入库标记',
+              checked: this.mediaServerSync,
+              onChange: (v: boolean) => { this.mediaServerSync = v; }
+            })
           }
-        }.padding({ bottom: 24 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+        }.width('100%').padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
 
@@ -3204,12 +3629,62 @@ export struct HarmonySettingsHubPage {
 
           Text('订阅运行模式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           HarmonySegmentedSwitch({
-            options: ['自动爬虫检索', '站点 RSS 刷新'],
-            selectedIndex: this.subscribeMode === 'rss' ? 1 : 0,
+            options: ['自动爬虫', '站点 RSS', '智能自动'],
+            selectedIndex: this.subscribeMode === 'rss' ? 1 : (this.subscribeMode === 'auto' ? 2 : 0),
             onSelect: (idx: number) => {
-              this.subscribeMode = idx === 1 ? 'rss' : 'spider';
+              this.subscribeMode = idx === 1 ? 'rss' : (idx === 2 ? 'auto' : 'spider');
             }
           })
+
+          if (this.allSitesList.length > 0) {
+            HarmonyFormSectionHeader({ title: `订阅站点范围（${this.rssSiteIds.length === 0 ? '全部站点' : `已选 ${this.rssSiteIds.length} 站`}）` })
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                NativeAdaptivePill({
+                  title: '全部站点',
+                  selected: this.rssSiteIds.length === 0,
+                  onTap: () => { this.rssSiteIds = []; }
+                })
+                ForEach(this.allSitesList, (site: MpSiteItem) => {
+                  NativeAdaptivePill({
+                    title: site.name,
+                    selected: this.rssSiteIds.includes(site.id),
+                    onTap: () => {
+                      if (this.rssSiteIds.includes(site.id)) {
+                        this.rssSiteIds = this.rssSiteIds.filter((id: number) => id !== site.id);
+                      } else {
+                        this.rssSiteIds = [...this.rssSiteIds, site.id];
+                      }
+                    }
+                  })
+                }, (site: MpSiteItem) => `rss_site_${site.id}`)
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: `搜索站点范围（${this.indexerSiteIds.length === 0 ? '全部站点' : `已选 ${this.indexerSiteIds.length} 站`}）` })
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                NativeAdaptivePill({
+                  title: '全部站点',
+                  selected: this.indexerSiteIds.length === 0,
+                  onTap: () => { this.indexerSiteIds = []; }
+                })
+                ForEach(this.allSitesList, (site: MpSiteItem) => {
+                  NativeAdaptivePill({
+                    title: site.name,
+                    selected: this.indexerSiteIds.includes(site.id),
+                    onTap: () => {
+                      if (this.indexerSiteIds.includes(site.id)) {
+                        this.indexerSiteIds = this.indexerSiteIds.filter((id: number) => id !== site.id);
+                      } else {
+                        this.indexerSiteIds = [...this.indexerSiteIds, site.id];
+                      }
+                    }
+                  })
+                }, (site: MpSiteItem) => `idx_site_${site.id}`)
+              }.width('100%')
+            }
+          }
 
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 12 }) {
@@ -3277,8 +3752,8 @@ export struct HarmonySettingsHubPage {
               }
             }
           }
-        }.padding({ bottom: 24 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+        }.width('100%').padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
 
@@ -3460,8 +3935,8 @@ export struct HarmonySettingsHubPage {
               }.width('100%')
             }
           }
-        }.padding({ bottom: 28 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+        }.width('100%').padding({ bottom: 28 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
 
@@ -3666,6 +4141,20 @@ export struct HarmonySettingsHubPage {
                       Text(`库 (${this.storageTitle(d.libraryStorage)})：${d.libraryPath}`).fontSize(12).fontColor(this.accentHex).maxLines(1).layoutWeight(1)
                     }.width('100%')
                   }
+                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                    if (d.mediaType && d.mediaType.length > 0) {
+                      NativeAdaptiveBadge({ text: d.mediaType, tintHex: this.accentHex })
+                    }
+                    if (d.monitorType.length > 0) {
+                      NativeAdaptiveBadge({
+                        text: d.monitorType === 'downloader' ? '下载器监控' : (d.monitorType === 'monitor' ? '目录监控' : d.monitorType),
+                        tintHex: '#5AC8FA'
+                      })
+                    }
+                    if (d.renaming) { NativeAdaptiveBadge({ text: '重命名', tintHex: '#34C759' }) }
+                    if (d.scraping) { NativeAdaptiveBadge({ text: '刮削', tintHex: '#F29B38' }) }
+                    if (d.notify) { NativeAdaptiveBadge({ text: '通知', tintHex: '#AF52DE' }) }
+                  }.width('100%').margin({ top: 2 })
                 }
                 .width('100%')
                 .onClick(() => {
@@ -3675,6 +4164,37 @@ export struct HarmonySettingsHubPage {
               }
             }
           }, (d: MpDirectoryConfig) => `${d.name}_${d.priority}`)
+
+          Row() {
+            HarmonyFormSectionHeader({ title: '刮削开关（NFO 与图片）' })
+          }.width('100%').margin({ top: 4 })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              ForEach(SCRAPING_SWITCH_DEFS, (sw: string[], sIdx: number) => {
+                HarmonyFormToggleRow({
+                  label: sw[1],
+                  checked: this.scrapingSwitches[sw[0]] === true,
+                  onChange: (v: boolean) => { this.toggleScrapingSwitch(sw[0], v); }
+                })
+                if (sIdx < SCRAPING_SWITCH_DEFS.length - 1) {
+                  HarmonyFormDivider()
+                }
+              }, (sw: string[]) => `scr_sw_${sw[0]}`)
+              HarmonyFormDivider()
+              Row({ space: 10 }) {
+                if (this.scrapingNotice.length > 0) {
+                  Text(this.scrapingNotice).fontSize(12).fontColor('#34C759').layoutWeight(1)
+                } else {
+                  Blank()
+                }
+                Button(this.scrapingSaving ? '保存中…' : '保存刮削开关')
+                  .height(34).padding({ left: 14, right: 14 }).borderRadius(17)
+                  .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(12.5).fontWeight(FontWeight.Medium)
+                  .enabled(!this.scrapingSaving)
+                  .onClick(() => { this.saveScrapingSwitchesNow(); })
+              }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 })
+            }.width('100%')
+          }
 
           if (this.storages.length > 0) {
             Text(`已挂载存储 (${this.storages.length})`).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -3708,7 +4228,7 @@ export struct HarmonySettingsHubPage {
       })
 
       Scroll() {
-        Column({ space: 10 }) {
+        Column({ space: 14 }) {
           if (this.crudKind === 'downloader') {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
               ForEach(DOWNLOADER_TYPES, (opt: string[]) => {
@@ -3721,31 +4241,27 @@ export struct HarmonySettingsHubPage {
                 })
               }, (opt: string[]) => `dl_ty_${opt[0]}`)
             }.width('100%')
-            TextInput({ placeholder: '名称', text: this.crudName }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudName = v; })
-            TextInput({ placeholder: '服务地址（如 http://127.0.0.1:8080）', text: this.crudHost }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudHost = v; })
-            TextInput({ placeholder: '用户名', text: this.crudUser }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudUser = v; })
-            TextInput({ placeholder: '密码', text: this.crudPass }).type(InputType.Password).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudPass = v; })
-            Row() {
-              Text('启用此下载器').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.crudEnabled }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.crudEnabled = v; })
-            }.width('100%')
-            Row() {
-              Text('设为默认下载器').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.crudDefault }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.crudDefault = v; })
-            }.width('100%')
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '名称', value: this.crudName, placeholder: '例如：qBittorrent', onChange: (v: string) => { this.crudName = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '服务地址', value: this.crudHost, placeholder: 'http://127.0.0.1:8080', onChange: (v: string) => { this.crudHost = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '用户名', value: this.crudUser, placeholder: '输入用户名', onChange: (v: string) => { this.crudUser = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '密码', value: this.crudPass, placeholder: '输入密码', isPassword: true, onChange: (v: string) => { this.crudPass = v; } })
+              }.width('100%')
+            }
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({ label: '启用此下载器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '设为默认下载器', checked: this.crudDefault, onChange: (v: boolean) => { this.crudDefault = v; } })
+              }.width('100%')
+            }
           } else if (this.crudKind === 'mediaserver') {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-              ForEach(MEDIASERVER_TYPES, (opt: string[]) => {
+              ForEach(MEDIASERVER_TYPES.filter((opt: string[]) => this.musicEnabled || opt[0] !== 'navidrome'), (opt: string[]) => {
                 HarmonyEntityLogoPill({
                   kind: 'mediaserver',
                   value: opt[0],
@@ -3755,33 +4271,49 @@ export struct HarmonySettingsHubPage {
                 })
               }, (opt: string[]) => `ms_ty_${opt[0]}`)
             }.width('100%')
-            TextInput({ placeholder: '名称', text: this.crudName }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudName = v; })
-            TextInput({ placeholder: '服务器地址（如 http://127.0.0.1:8096）', text: this.crudHost }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudHost = v; })
-            TextInput({ placeholder: this.crudType === 'plex' ? 'Token' : 'API Key', text: this.crudApiKey }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudApiKey = v; })
-            TextInput({ placeholder: '外网播放地址（可选）', text: this.crudPlayHost }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.crudPlayHost = v; })
-            Row() {
-              Text('启用此服务器').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.crudEnabled }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.crudEnabled = v; })
-            }.width('100%')
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '名称', value: this.crudName, placeholder: '例如：Emby', onChange: (v: string) => { this.crudName = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '服务器地址', value: this.crudHost, placeholder: 'http://127.0.0.1:8096', onChange: (v: string) => { this.crudHost = v; } })
+                HarmonyFormDivider()
+                if (USERPASS_MEDIASERVERS.indexOf(this.crudType.toLowerCase()) >= 0) {
+                  HarmonyFormInputRow({ label: '用户名', value: this.crudUser, placeholder: '登录账号', onChange: (v: string) => { this.crudUser = v; } })
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({ label: '密码', value: this.crudPass, placeholder: '登录密码', isPassword: true, onChange: (v: string) => { this.crudPass = v; } })
+                } else {
+                  HarmonyFormInputRow({
+                    label: this.crudType === 'plex' ? 'Token' : 'API Key',
+                    value: this.crudApiKey,
+                    placeholder: '输入访问令牌',
+                    isPassword: true,
+                    onChange: (v: string) => { this.crudApiKey = v; }
+                  })
+                }
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '外网播放地址', value: this.crudPlayHost, placeholder: '可选', onChange: (v: string) => { this.crudPlayHost = v; } })
+              }.width('100%')
+            }
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              HarmonyFormToggleRow({ label: '启用此服务器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; } })
+            }
           } else {
-            Row({ space: 8 }) {
-              TextInput({ placeholder: '目录名称', text: this.crudName }).layoutWeight(1).fontColor(mpPrimaryText(this.isDark))
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-                .onChange((v: string) => { this.crudName = v; })
-              TextInput({ placeholder: '优先级', text: this.dirPriority }).type(InputType.Number).width(84).fontColor(mpPrimaryText(this.isDark))
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-                .onChange((v: string) => { this.dirPriority = v; })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '目录名称', value: this.crudName, placeholder: '例如：电影目录', onChange: (v: string) => { this.crudName = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '优先级', value: this.dirPriority, placeholder: '1', inputType: InputType.Number, onChange: (v: string) => { this.dirPriority = v; } })
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: '媒体类型' })
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+              ForEach([['', '全部'], ['电影', '电影'], ['电视剧', '电视剧'], ['音乐', '音乐']].filter((m: string[]) => this.musicEnabled || m[0] !== '音乐'), (m: string[]) => {
+                NativeAdaptivePill({ title: m[1], selected: this.dirMediaType === m[0], onTap: () => { this.dirMediaType = m[0]; } })
+              }, (m: string[]) => `dm_ty_${m[0]}`)
             }.width('100%')
-            Text('源存储与下载路径').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+
+            HarmonyFormSectionHeader({ title: '下载源存储' })
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
               ForEach(this.storages, (st: MpStorageConfig) => {
                 HarmonyEntityLogoPill({
@@ -3793,10 +4325,8 @@ export struct HarmonySettingsHubPage {
                 })
               }, (st: MpStorageConfig) => `ds_${storageReference(st)}`)
             }.width('100%')
-            TextInput({ placeholder: '下载目录路径', text: this.dirDlPath }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.dirDlPath = v; })
-            Text('目标存储与媒体库路径').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+
+            HarmonyFormSectionHeader({ title: '目标媒体库存储' })
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
               ForEach(this.storages, (st: MpStorageConfig) => {
                 HarmonyEntityLogoPill({
@@ -3808,30 +4338,49 @@ export struct HarmonySettingsHubPage {
                 })
               }, (st: MpStorageConfig) => `ls_${storageReference(st)}`)
             }.width('100%')
-            TextInput({ placeholder: '媒体库路径', text: this.dirLibPath }).fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).borderRadius(12)
-              .onChange((v: string) => { this.dirLibPath = v; })
-            Text('整理方式').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            Row({ space: 6 }) {
+
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '下载目录路径', value: this.dirDlPath, placeholder: '/downloads', onChange: (v: string) => { this.dirDlPath = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '媒体库路径', value: this.dirLibPath, placeholder: '/media', onChange: (v: string) => { this.dirLibPath = v; } })
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: '整理方式' })
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
               ForEach(this.directoryTransferModes(), (t: string[]) => {
                 NativeAdaptivePill({ title: t[1], selected: this.dirTransferType === t[0], onTap: () => { this.dirTransferType = t[0]; } })
               }, (t: string[]) => t[0])
             }.width('100%')
-            Row() {
-              Text('智能重命名').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.dirRenaming }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.dirRenaming = v; })
+
+            HarmonyFormSectionHeader({ title: '监控方式' })
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+              ForEach([['downloader', '下载器监控'], ['monitor', '目录监控'], ['', '不监控']], (m: string[]) => {
+                NativeAdaptivePill({ title: m[1], selected: this.dirMonitorType === m[0], onTap: () => { this.dirMonitorType = m[0]; } })
+              }, (m: string[]) => `mon_${m[0]}`)
             }.width('100%')
-            Row() {
-              Text('自动刮削元数据').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.dirScraping }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.dirScraping = v; })
+
+            HarmonyFormSectionHeader({ title: '覆盖模式' })
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+              ForEach([['never', '从不覆盖'], ['size', '按大小覆盖'], ['always', '总是覆盖'], ['latest', '仅保留最新']], (o: string[]) => {
+                NativeAdaptivePill({ title: o[1], selected: this.dirOverwriteMode === o[0], onTap: () => { this.dirOverwriteMode = o[0]; } })
+              }, (o: string[]) => `ovr_${o[0]}`)
             }.width('100%')
-            Row() {
-              Text('整理完成发送通知').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.dirNotify }).selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.dirNotify = v; })
-            }.width('100%')
+
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({ label: '智能重命名', checked: this.dirRenaming, onChange: (v: boolean) => { this.dirRenaming = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '自动刮削元数据', checked: this.dirScraping, onChange: (v: boolean) => { this.dirScraping = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '整理完成发送通知', checked: this.dirNotify, onChange: (v: boolean) => { this.dirNotify = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '媒体库按类型建子目录', checked: this.dirLibTypeFolder, onChange: (v: boolean) => { this.dirLibTypeFolder = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '媒体库按分类建子目录', checked: this.dirLibCatFolder, onChange: (v: boolean) => { this.dirLibCatFolder = v; } })
+              }.width('100%')
+            }
           }
 
           if (!this.crudCreate && this.crudOrigName.length > 0) {
@@ -3841,8 +4390,8 @@ export struct HarmonySettingsHubPage {
               .fontColor('#E84855').fontWeight(FontWeight.Bold)
               .onClick(() => this.confirmDeleteItem(this.crudKind, this.crudOrigName))
           }
-        }.padding({ bottom: 24 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+        }.width('100%').padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
 
@@ -3924,32 +4473,11 @@ export struct HarmonySettingsHubPage {
         onAction: () => { this.openUserEditor(null); }
       })
 
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(15)
-          .fontColor([mpSecondaryText(this.isDark)])
-        TextInput({ placeholder: '按用户名或邮箱筛选', text: this.userSearchText })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(14)
-          .fontColor(mpPrimaryText(this.isDark))
-          .placeholderColor(mpSecondaryText(this.isDark))
-          .backgroundColor(Color.Transparent)
-          .onChange((v: string) => { this.userSearchText = v; })
-        if (this.userSearchText.length > 0) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.xmark')).fontSize(12).fontColor([mpSecondaryText(this.isDark)])
-          }
-          .width(24)
-          .height(24)
-          .backgroundColor(Color.Transparent)
-          .onClick(() => { this.userSearchText = ''; })
-        }
-      }
-      .width('100%')
-      .padding({ left: 12, right: 8, top: 2, bottom: 2 })
-      .borderRadius(12)
-      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+      HarmonyFormSearchBar({
+        value: this.userSearchText,
+        placeholder: '按用户名或邮箱筛选',
+        onChange: (v: string) => { this.userSearchText = v; }
+      })
 
       if (this.userFeedback.length > 0) {
         CinematicPanel({ panelPadding: 11, cornerRadius: 12 }) {
@@ -4052,59 +4580,31 @@ export struct HarmonySettingsHubPage {
             }
           }
 
-          Text('账号资料').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
-              Row({ space: 10 }) {
-                Text('用户名').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width(74)
-                TextInput({ placeholder: '必填', text: this.userEditorName })
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.End)
-                  .fontSize(14)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .placeholderColor(mpSecondaryText(this.isDark))
-                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .borderRadius(10)
-                  .onChange((v: string) => { this.userEditorName = v; })
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row({ space: 10 }) {
-                Text('邮箱').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width(74)
-                TextInput({ placeholder: '可选', text: this.userEditorEmail })
-                  .type(InputType.Email)
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.End)
-                  .fontSize(14)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .placeholderColor(mpSecondaryText(this.isDark))
-                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .borderRadius(10)
-                  .onChange((v: string) => { this.userEditorEmail = v; })
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row({ space: 10 }) {
-                Text(this.userEditorCreate ? '密码' : '重置密码')
-                  .fontSize(14)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .width(74)
-                TextInput({
-                  placeholder: this.userEditorCreate ? '输入初始密码' : '留空不修改',
-                  text: this.userEditorPassword
-                })
-                  .type(InputType.Password)
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.End)
-                  .fontSize(14)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .placeholderColor(mpSecondaryText(this.isDark))
-                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .borderRadius(10)
-                  .onChange((v: string) => { this.userEditorPassword = v; })
-              }.width('100%')
+          HarmonyFormSectionHeader({ title: '账号资料' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '用户名',
+                value: this.userEditorName,
+                placeholder: '必填',
+                onChange: (v: string) => { this.userEditorName = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '邮箱',
+                value: this.userEditorEmail,
+                placeholder: '可选',
+                inputType: InputType.Email,
+                onChange: (v: string) => { this.userEditorEmail = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: this.userEditorCreate ? '密码' : '重置密码',
+                value: this.userEditorPassword,
+                placeholder: this.userEditorCreate ? '输入初始密码' : '留空不修改',
+                isPassword: true,
+                onChange: (v: string) => { this.userEditorPassword = v; }
+              })
             }.width('100%')
           }
 
@@ -4268,8 +4768,8 @@ export struct HarmonySettingsHubPage {
       })
 
       Scroll() {
-        Column({ space: 12 }) {
-          Text('选择消息渠道类型').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Column({ space: 14 }) {
+          HarmonyFormSectionHeader({ title: '选择消息渠道类型' })
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
             ForEach(NOTIFICATION_TYPES, (opt: string[]) => {
               HarmonyEntityLogoPill({
@@ -4279,7 +4779,7 @@ export struct HarmonySettingsHubPage {
                 selected: this.notifType === opt[0],
                 onTap: () => {
                   this.notifType = opt[0];
-                  if (this.notifName.trim().length === 0) {
+                  if (this.notifCreate && this.notifName.trim().length === 0) {
                     this.notifName = opt[1];
                   }
                 }
@@ -4287,20 +4787,55 @@ export struct HarmonySettingsHubPage {
             }, (opt: string[]) => `nf_ty_${opt[0]}`)
           }.width('100%')
 
-          Text('渠道实例名称').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '例如：家庭通知群', text: this.notifName })
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.notifName = v; })
-
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Row() {
-              Text('启用此通知渠道').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.notifEnabled })
-                .selectedColor(this.accentHex)
-                .onChange((v: boolean) => { this.notifEnabled = v; })
+          HarmonyFormSectionHeader({ title: '渠道配置' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '渠道实例名称',
+                value: this.notifName,
+                placeholder: '例如：家庭通知群',
+                onChange: (v: string) => { this.notifName = v; }
+              })
+              ForEach(notificationFieldsForType(this.notifType), (spec: NotifFieldSpec) => {
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: spec.label,
+                  value: this.notifConfigMap[spec.key] ?? '',
+                  placeholder: spec.placeholder,
+                  isPassword: spec.secret,
+                  onChange: (v: string) => { this.setNotifConfigValue(spec.key, v); }
+                })
+              }, (spec: NotifFieldSpec) => `nf_cfg_${this.notifType}_${spec.key}`)
             }.width('100%')
+          }
+
+          Row() {
+            HarmonyFormSectionHeader({ title: `推送消息场景（已选 ${this.notifSwitchs.length} 项）` })
+            Text(this.notifSwitchs.length >= NOTIF_SCENARIOS.length ? '清空' : '全选')
+              .fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+              .onClick(() => {
+                const avail = NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点');
+                this.notifSwitchs = this.notifSwitchs.length >= avail.length ? [] : avail;
+              })
+          }.width('100%').padding({ right: 6 })
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+              ForEach(NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点'), (sc: string) => {
+                NativeAdaptivePill({
+                  title: sc,
+                  selected: this.notifSwitchs.includes(sc),
+                  onTap: () => { this.toggleNotifScenario(sc); }
+                })
+              }, (sc: string) => `nf_sc_${sc}`)
+            }.width('100%')
+          }
+
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            HarmonyFormToggleRow({
+              label: '启用此通知渠道',
+              checked: this.notifEnabled,
+              onChange: (v: boolean) => { this.notifEnabled = v; }
+            })
           }
 
           if (!this.notifCreate && this.notifOrigName.length > 0) {
@@ -4310,8 +4845,8 @@ export struct HarmonySettingsHubPage {
               .fontColor('#E84855').fontWeight(FontWeight.Bold)
               .onClick(() => this.confirmDeleteNotif(this.notifOrigName))
           }
-        }.padding({ bottom: 24 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+        }.width('100%').padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
 
@@ -4765,6 +5300,7 @@ export struct HarmonySettingsHubPage {
         .width('100%')
         .padding({ bottom: 24 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
       .width('100%')
@@ -4925,6 +5461,7 @@ export struct HarmonySettingsHubPage {
                   .width('100%')
                   .padding(10)
               }
+              .align(Alignment.TopStart)
               .width('100%')
               .constraintSize({ maxHeight: 200 })
               .borderRadius(10)
@@ -5417,6 +5954,7 @@ export struct HarmonySettingsHubPage {
         .width('100%')
         .padding({ bottom: 20 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
       .width('100%')
@@ -5535,158 +6073,155 @@ export struct HarmonySettingsHubPage {
               Text('正在加载服务端弹幕配置…').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').padding({ top: 12, bottom: 12 })
           } else {
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              Column({ space: 12 }) {
-                Row() {
-                  Column({ space: 2 }) {
-                    Text('启用弹幕服务').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text('关闭后播放器不显示弹幕按钮，也不发起上游请求').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.dmEnabled }).selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.dmEnabled = v; })
-                }.width('100%')
-
-                Text('弹幕服务 Base URL').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                TextInput({ text: this.dmBaseUrl, placeholder: 'https://danmaku.example.com' })
-                  .onChange((v: string) => { this.dmBaseUrl = v; })
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .borderRadius(12)
-                  .width('100%')
-
-                Text('鉴权方式').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                HarmonySegmentedSwitch({
-                  options: ['无鉴权', '弹弹play 签名', '请求头 Token'],
-                  selectedIndex: this.dmAuthMode === 'dandanplay_v2' ? 1 : (this.dmAuthMode === 'header_token' ? 2 : 0),
-                  onSelect: (idx: number) => {
-                    this.dmAuthMode = idx === 1 ? 'dandanplay_v2' : (idx === 2 ? 'header_token' : 'none');
-                  }
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({
+                  label: '启用弹幕服务',
+                  subtitle: '关闭后播放器不显示弹幕按钮，也不发起上游请求',
+                  checked: this.dmEnabled,
+                  onChange: (v: boolean) => { this.dmEnabled = v; }
                 })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '弹幕服务地址',
+                  value: this.dmBaseUrl,
+                  placeholder: 'https://danmaku.example.com',
+                  onChange: (v: string) => { this.dmBaseUrl = v; }
+                })
+                HarmonyFormDivider()
+                Column({ space: 8 }) {
+                  Text('鉴权方式').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  HarmonySegmentedSwitch({
+                    options: ['无鉴权', '弹弹play 签名', '请求头 Token'],
+                    selectedIndex: this.dmAuthMode === 'dandanplay_v2' ? 1 : (this.dmAuthMode === 'header_token' ? 2 : 0),
+                    onSelect: (idx: number) => {
+                      this.dmAuthMode = idx === 1 ? 'dandanplay_v2' : (idx === 2 ? 'header_token' : 'none');
+                    }
+                  })
+                }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
 
                 if (this.dmAuthMode === 'dandanplay_v2') {
-                  TextInput({ text: this.dmAppId, placeholder: 'AppId' })
-                    .onChange((v: string) => { this.dmAppId = v; })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .width('100%')
-                  TextInput({
-                    text: this.dmAppSecret,
-                    placeholder: this.dmHasAppSecret && !this.dmClearAppSecret ? 'AppSecret 已加密保存，留空保持不变' : '输入 AppSecret'
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: 'AppId',
+                    value: this.dmAppId,
+                    placeholder: '输入 AppId',
+                    onChange: (v: string) => { this.dmAppId = v; }
                   })
-                    .type(InputType.Password)
-                    .onChange((v: string) => {
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: 'AppSecret',
+                    value: this.dmAppSecret,
+                    placeholder: this.dmHasAppSecret && !this.dmClearAppSecret ? '已加密保存，留空不变' : '输入 AppSecret',
+                    isPassword: true,
+                    onChange: (v: string) => {
                       this.dmAppSecret = v;
                       if (v.length > 0) { this.dmClearAppSecret = false; }
-                    })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .width('100%')
+                    }
+                  })
                   if (this.dmHasAppSecret) {
+                    HarmonyFormDivider()
                     Row() {
                       Text(this.dmClearAppSecret ? '保存后将清除已存储密钥' : '服务端已加密保存 AppSecret')
                         .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
                       Text(this.dmClearAppSecret ? '撤销清除' : '清除密钥')
                         .fontSize(12).fontColor('#E84855')
                         .onClick(() => { this.dmClearAppSecret = !this.dmClearAppSecret; })
-                    }.width('100%')
+                    }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 10 })
                   }
                 } else if (this.dmAuthMode === 'header_token') {
-                  TextInput({ text: this.dmTokenHeader, placeholder: '请求头名称（如 Authorization）' })
-                    .onChange((v: string) => { this.dmTokenHeader = v; })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .width('100%')
-                  TextInput({ text: this.dmTokenPrefix, placeholder: '前缀（如 Bearer ，可留空）' })
-                    .onChange((v: string) => { this.dmTokenPrefix = v; })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .width('100%')
-                  TextInput({
-                    text: this.dmTokenValue,
-                    placeholder: this.dmHasToken && !this.dmClearToken ? 'Token 已加密保存，留空保持不变' : '输入 Token 密钥'
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: '请求头名称',
+                    value: this.dmTokenHeader,
+                    placeholder: 'Authorization',
+                    onChange: (v: string) => { this.dmTokenHeader = v; }
                   })
-                    .type(InputType.Password)
-                    .onChange((v: string) => {
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: '前缀',
+                    value: this.dmTokenPrefix,
+                    placeholder: 'Bearer （可留空）',
+                    onChange: (v: string) => { this.dmTokenPrefix = v; }
+                  })
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: 'Token 密钥',
+                    value: this.dmTokenValue,
+                    placeholder: this.dmHasToken && !this.dmClearToken ? '已加密保存，留空不变' : '输入 Token 密钥',
+                    isPassword: true,
+                    onChange: (v: string) => {
                       this.dmTokenValue = v;
                       if (v.length > 0) { this.dmClearToken = false; }
-                    })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .width('100%')
+                    }
+                  })
                   if (this.dmHasToken) {
+                    HarmonyFormDivider()
                     Row() {
                       Text(this.dmClearToken ? '保存后将清除已存储 Token' : '服务端已加密保存 Token')
                         .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
                       Text(this.dmClearToken ? '撤销清除' : '清除密钥')
                         .fontSize(12).fontColor('#E84855')
                         .onClick(() => { this.dmClearToken = !this.dmClearToken; })
-                    }.width('100%')
+                    }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 10 })
                   }
                 }
               }.width('100%')
             }
 
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              Column({ space: 12 }) {
-                Row() {
-                  Column({ space: 2 }) {
-                    Text('聚合第三方关联弹幕').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text('拉取弹幕时附加 withRelated=true').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.dmWithRelated }).selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.dmWithRelated = v; })
-                }.width('100%')
-
-                Text('简繁转换').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                HarmonySegmentedSwitch({
-                  options: ['原文', '简体中文', '繁体中文'],
-                  selectedIndex: this.dmChConvert === 0 ? 0 : (this.dmChConvert === 2 ? 2 : 1),
-                  onSelect: (idx: number) => { this.dmChConvert = idx; }
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({
+                  label: '聚合第三方关联弹幕',
+                  subtitle: '拉取弹幕时附加 withRelated=true',
+                  checked: this.dmWithRelated,
+                  onChange: (v: boolean) => { this.dmWithRelated = v; }
                 })
-
-                Row({ space: 8 }) {
-                  Column({ space: 4 }) {
-                    Text('缓存小时').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                    TextInput({ text: this.dmCacheTtl }).type(InputType.Number)
-                      .onChange((v: string) => { this.dmCacheTtl = v; })
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                      .borderRadius(10)
-                  }.layoutWeight(1)
-                  Column({ space: 4 }) {
-                    Text('上限(MB)').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                    TextInput({ text: this.dmCacheMaxMb }).type(InputType.Number)
-                      .onChange((v: string) => { this.dmCacheMaxMb = v; })
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                      .borderRadius(10)
-                  }.layoutWeight(1)
-                  Column({ space: 4 }) {
-                    Text('超时(秒)').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                    TextInput({ text: this.dmTimeoutSec }).type(InputType.Number)
-                      .onChange((v: string) => { this.dmTimeoutSec = v; })
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                      .borderRadius(10)
-                  }.layoutWeight(1)
-                }.width('100%')
-
-                Row() {
-                  Text('经系统代理访问上游').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.dmUseProxy }).selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.dmUseProxy = v; })
-                }.width('100%')
-
-                Row() {
-                  Text('严格校验 TLS 证书').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.dmVerifyTls }).selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.dmVerifyTls = v; })
-                }.width('100%')
+                HarmonyFormDivider()
+                Column({ space: 8 }) {
+                  Text('简繁转换').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  HarmonySegmentedSwitch({
+                    options: ['原文', '简体中文', '繁体中文'],
+                    selectedIndex: this.dmChConvert === 0 ? 0 : (this.dmChConvert === 2 ? 2 : 1),
+                    onSelect: (idx: number) => { this.dmChConvert = idx; }
+                  })
+                }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '缓存时长（小时）',
+                  value: this.dmCacheTtl,
+                  placeholder: '24',
+                  inputType: InputType.Number,
+                  onChange: (v: string) => { this.dmCacheTtl = v; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '缓存上限（MB）',
+                  value: this.dmCacheMaxMb,
+                  placeholder: '200',
+                  inputType: InputType.Number,
+                  onChange: (v: string) => { this.dmCacheMaxMb = v; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '请求超时（秒）',
+                  value: this.dmTimeoutSec,
+                  placeholder: '15',
+                  inputType: InputType.Number,
+                  onChange: (v: string) => { this.dmTimeoutSec = v; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({
+                  label: '经系统代理访问上游',
+                  checked: this.dmUseProxy,
+                  onChange: (v: boolean) => { this.dmUseProxy = v; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({
+                  label: '严格校验 TLS 证书',
+                  checked: this.dmVerifyTls,
+                  onChange: (v: boolean) => { this.dmVerifyTls = v; }
+                })
 
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
 
@@ -5780,6 +6315,7 @@ export struct HarmonySettingsHubPage {
         .width('100%')
         .padding({ bottom: 24 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
       .width('100%')
@@ -5968,24 +6504,31 @@ export struct HarmonySettingsHubPage {
             })
           }
 
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
               if (this.bindTargetServerType.toLowerCase() === 'plex' && this.bindAuthMode === 1) {
-                Text('X-Plex-Token').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                TextInput({ text: this.bindPlexToken, placeholder: '粘贴您的个人 Plex 访问令牌' })
-                  .type(InputType.Password)
-                  .width('100%')
-                  .onChange((v: string) => { this.bindPlexToken = v; })
+                HarmonyFormInputRow({
+                  label: 'X-Plex-Token',
+                  value: this.bindPlexToken,
+                  placeholder: '粘贴个人 Plex 访问令牌',
+                  isPassword: true,
+                  onChange: (v: string) => { this.bindPlexToken = v; }
+                })
               } else {
-                Text('媒体服务器用户名').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                TextInput({ text: this.bindUsername, placeholder: '请输入媒体服务器登录账号' })
-                  .width('100%')
-                  .onChange((v: string) => { this.bindUsername = v; })
-                Text('媒体服务器密码').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                TextInput({ text: this.bindPassword, placeholder: '请输入媒体服务器登录密码' })
-                  .type(InputType.Password)
-                  .width('100%')
-                  .onChange((v: string) => { this.bindPassword = v; })
+                HarmonyFormInputRow({
+                  label: '服务器用户名',
+                  value: this.bindUsername,
+                  placeholder: '输入媒体服务器账号',
+                  onChange: (v: string) => { this.bindUsername = v; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '服务器密码',
+                  value: this.bindPassword,
+                  placeholder: '输入媒体服务器密码',
+                  isPassword: true,
+                  onChange: (v: string) => { this.bindPassword = v; }
+                })
               }
             }.width('100%')
           }
@@ -6006,7 +6549,7 @@ export struct HarmonySettingsHubPage {
             .fontColor(mpSecondaryText(this.isDark))
             .width('100%')
         }.width('100%').padding({ bottom: 20 })
-      }.scrollBar(BarState.Off).layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }
     .padding(20)
     .width('100%')
@@ -6124,15 +6667,13 @@ export struct HarmonySettingsHubPage {
   @Builder
   medalDetailActionBodyBuilder(medal: MpCommunityMedal) {
     Column({ space: 12 }) {
-      Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-        NativeAdaptiveBadge({
-          text: `Tier ${medal.tier}`,
-          tintHex: '#FFCC6B'
+      Row({ space: 8 }) {
+        HarmonyMedalTierNameplate({
+          tier: medal.tier,
+          isTiered: medal.id === 'code' || medal.id === 'plugin',
+          compact: false
         })
-        NativeAdaptiveBadge({
-          text: medal.category,
-          tintHex: this.accentHex
-        })
+        NativeAdaptiveBadge({ text: medal.category, tintHex: this.accentHex })
         NativeAdaptiveBadge({
           text: medal.earned ? '已解锁' : '待解锁',
           tintHex: medal.earned ? '#34C759' : '#9AA4B2'
@@ -6140,11 +6681,34 @@ export struct HarmonySettingsHubPage {
         if (medal.worn || this.community.wornMedalId === medal.id) {
           NativeAdaptiveBadge({ text: '当前佩戴', tintHex: this.accentHex, filled: true })
         }
+      }.width('100%')
+
+      if (medal.id === 'code' || medal.id === 'plugin') {
+        CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+          Column({ space: 10 }) {
+            Row() {
+              Text('晋升里程碑').fontSize(13.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Blank()
+              Text(medal.earned ? `已达 Tier ${medal.tier}` : '待解锁').fontSize(12).fontColor('#F5C451').fontWeight(FontWeight.Medium)
+            }.width('100%')
+            Row({ space: 6 }) {
+              ForEach([1, 2, 3, 4], (step: number) => {
+                Column({ space: 4 }) {
+                  Row().width('100%').height(6).borderRadius(3)
+                    .backgroundColor((medal.earned && step <= medal.tier) ? '#F5C451' : HarmonyThemeColors.chipFill(this.isDark))
+                  Text(`T${step}`).fontSize(10.5)
+                    .fontWeight((medal.earned && step === medal.tier) ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor((medal.earned && step <= medal.tier) ? '#F5C451' : mpSecondaryText(this.isDark))
+                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+              }, (step: number) => `st_tier_${step}`)
+            }.width('100%')
+          }.width('100%')
+        }
       }
 
       CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
         Column({ space: 6 }) {
-          Text('解锁条件与记录')
+          Text('解锁条件与贡献记录')
             .fontSize(13.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
           Text(medal.criteria || medal.subtitle)
             .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).lineHeight(18).width('100%')
@@ -6156,19 +6720,22 @@ export struct HarmonySettingsHubPage {
         }.alignItems(HorizontalAlign.Start)
       }
 
-      Button((medal.worn || this.community.wornMedalId === medal.id) ? '已佩戴此勋章' : '佩戴勋章')
+      Button((medal.worn || this.community.wornMedalId === medal.id) ? '取消佩戴' : '佩戴勋章')
         .width('100%').height(44).borderRadius(22)
-        .backgroundColor(this.accentHex).fontColor(Color.White).fontWeight(FontWeight.Bold)
+        .backgroundColor((medal.worn || this.community.wornMedalId === medal.id) ? HarmonyThemeColors.chipFill(this.isDark) : this.accentHex)
+        .fontColor((medal.worn || this.community.wornMedalId === medal.id) ? mpPrimaryText(this.isDark) : Color.White)
+        .fontWeight(FontWeight.Bold)
         .enabled(!this.medalBusy && Boolean(medal.earned))
         .opacity(medal.earned ? 1 : 0.45)
         .onClick(async () => {
+          const isWorn = medal.worn || this.community.wornMedalId === medal.id;
           this.medalBusy = true;
-          const ok = await MoviePilotRepository.shared().wearCommunityMedal(medal.id);
+          const ok = await MoviePilotRepository.shared().wearCommunityMedal(isWorn ? '' : medal.id);
           if (ok) {
             this.community = await MoviePilotRepository.shared().fetchCommunityMedals();
-            this.medalNotice = `已佩戴「${medal.title}」`;
+            this.medalNotice = isWorn ? `已取消佩戴「${medal.title}」` : `已佩戴「${medal.title}」`;
           } else {
-            this.medalNotice = '佩戴勋章失败，请确认已绑定 GitHub 社区账号';
+            this.medalNotice = '更新佩戴状态失败，请确认已绑定 GitHub 社区账号';
           }
           this.medalBusy = false;
         })
@@ -6226,6 +6793,7 @@ export struct HarmonySettingsHubPage {
               }
               .padding({ bottom: 12 })
             }
+            .align(Alignment.Top)
             .scrollBar(BarState.Off)
             .width(204)
             .height('100%')
@@ -6235,14 +6803,16 @@ export struct HarmonySettingsHubPage {
                 Scroll() {
                   Row({ space: 8 }) {
                     ForEach(this.community.medals, (m: MpCommunityMedal, idx: number) => {
-                      NativeAdaptivePill({
-                        title: m.title,
-                        selected: this.activeMedalIdx === idx,
-                        onTap: () => {
-                          this.activeMedalIdx = idx;
-                          this.medalNotice = '';
-                        }
-                      })
+                      Row({ space: 6 }) {
+                        MedalRawfileImage({ assetName: m.badgeAsset, imgSize: 20, imgOpacity: m.earned ? 1 : 0.35, showSoftDropShadow: false })
+                        Text(m.title).fontSize(12)
+                          .fontWeight(this.activeMedalIdx === idx ? FontWeight.Bold : FontWeight.Medium)
+                          .fontColor(this.activeMedalIdx === idx ? Color.White : mpPrimaryText(this.isDark))
+                      }
+                      .padding({ left: 8, right: 12, top: 5, bottom: 5 })
+                      .borderRadius(16)
+                      .backgroundColor(this.activeMedalIdx === idx ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
+                      .onClick(() => { this.activeMedalIdx = idx; this.medalNotice = ''; })
                     }, (m: MpCommunityMedal) => m.id)
                   }
                 }
@@ -6255,6 +6825,7 @@ export struct HarmonySettingsHubPage {
               .width('100%')
               .padding({ bottom: 20 })
             }
+            .align(Alignment.Top)
             .scrollBar(BarState.Off)
             .layoutWeight(1)
             .height('100%')
@@ -6265,14 +6836,16 @@ export struct HarmonySettingsHubPage {
           Scroll() {
             Row({ space: 8 }) {
               ForEach(this.community.medals, (m: MpCommunityMedal, idx: number) => {
-                NativeAdaptivePill({
-                  title: m.title,
-                  selected: this.activeMedalIdx === idx,
-                  onTap: () => {
-                    this.activeMedalIdx = idx;
-                    this.medalNotice = '';
-                  }
-                })
+                Row({ space: 6 }) {
+                  MedalRawfileImage({ assetName: m.badgeAsset, imgSize: 20, imgOpacity: m.earned ? 1 : 0.35, showSoftDropShadow: false })
+                  Text(m.title).fontSize(12)
+                    .fontWeight(this.activeMedalIdx === idx ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.activeMedalIdx === idx ? Color.White : mpPrimaryText(this.isDark))
+                }
+                .padding({ left: 8, right: 12, top: 5, bottom: 5 })
+                .borderRadius(16)
+                .backgroundColor(this.activeMedalIdx === idx ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
+                .onClick(() => { this.activeMedalIdx = idx; this.medalNotice = ''; })
               }, (m: MpCommunityMedal) => m.id)
             }
           }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
@@ -6295,12 +6868,100 @@ export struct HarmonySettingsHubPage {
             .alignItems(HorizontalAlign.Center)
             .padding({ bottom: 24 })
           }
+          .align(Alignment.Top)
           .scrollBar(BarState.Off)
           .layoutWeight(1)
           .width('100%')
         }
       }
     }.padding(20).width('100%').height('100%').alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  systemEnvSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: '高级系统设置',
+        cancelText: '关闭',
+        actionText: this.sysEnvSaving ? '保存中' : '保存',
+        actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading,
+        onCancel: () => { this.showSystemEnvSheet = false; },
+        onAction: () => { this.saveSystemEnvSettings(); }
+      })
+
+      if (this.sysEnvNotice.length > 0) {
+        Text(this.sysEnvNotice).fontSize(12).fontColor('#E84855').width('100%')
+      }
+
+      Scroll() {
+        Column({ space: 14 }) {
+          if (this.sysEnvLoading) {
+            Row({ space: 8 }) {
+              LoadingProgress().width(18).height(18).color(this.accentHex)
+              Text('正在读取系统环境配置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+            }.width('100%').padding({ top: 12, bottom: 12 })
+          } else {
+            HarmonyFormSectionHeader({ title: '网络与代理' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '代理服务器', value: this.envProxyHost, placeholder: 'http://127.0.0.1:7890', onChange: (v: string) => { this.envProxyHost = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: 'GitHub 加速代理', value: this.envGithubProxy, placeholder: '可选', onChange: (v: string) => { this.envGithubProxy = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: 'PIP 镜像源', value: this.envPipProxy, placeholder: '可选', onChange: (v: string) => { this.envPipProxy = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '外网访问域名', value: this.envAppDomain, placeholder: 'https://mp.example.com', onChange: (v: string) => { this.envAppDomain = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '启用 DNS over HTTPS (DoH)', checked: this.envDohEnable, onChange: (v: boolean) => { this.envDohEnable = v; } })
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: '媒体与元数据域名' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: 'TMDB API 域名', value: this.envTmdbApiDomain, placeholder: 'api.themoviedb.org', onChange: (v: string) => { this.envTmdbApiDomain = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: 'TMDB 图片域名', value: this.envTmdbImgDomain, placeholder: 'image.tmdb.org', onChange: (v: string) => { this.envTmdbImgDomain = v; } })
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: '性能与同步周期' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: 'RSS 订阅周期（分）', value: this.envSubRssInterval, placeholder: '30', inputType: InputType.Number, onChange: (v: string) => { this.envSubRssInterval = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '媒体库同步（小时）', value: this.envMsSyncInterval, placeholder: '6', inputType: InputType.Number, onChange: (v: string) => { this.envMsSyncInterval = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '整理并发线程数', value: this.envTransferThreads, placeholder: '4', inputType: InputType.Number, onChange: (v: string) => { this.envTransferThreads = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '大内存缓存模式', checked: this.envBigMemory, onChange: (v: boolean) => { this.envBigMemory = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '全局图片缓存', checked: this.envGlobalImgCache, onChange: (v: boolean) => { this.envGlobalImgCache = v; } })
+              }.width('100%')
+            }
+
+            HarmonyFormSectionHeader({ title: '更新与日志' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({ label: '自动更新站点资源包', checked: this.envAutoUpdateRes, onChange: (v: boolean) => { this.envAutoUpdateRes = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '调试模式 (DEBUG)', checked: this.envDebug, onChange: (v: boolean) => { this.envDebug = v; } })
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '日志级别', value: this.envLogLevel, placeholder: 'INFO / DEBUG / WARNING', onChange: (v: string) => { this.envLogLevel = v; } })
+                if (this.envBackendVersion.length > 0 || this.envTimezone.length > 0) {
+                  HarmonyFormDivider()
+                  HarmonyFormValueRow({
+                    label: '服务端信息',
+                    value: [this.envBackendVersion, this.envTimezone].filter((x: string) => x.length > 0).join(' · '),
+                    showChevron: false
+                  })
+                }
+              }.width('100%')
+            }
+          }
+        }.width('100%').padding({ bottom: 24 })
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+    }.padding(20).width('100%').height('100%')
   }
 
   build() {
@@ -6396,7 +7057,13 @@ export struct HarmonySettingsHubPage {
                           if (this.loadingSummary) {
                             HarmonySkeletonBlock({ blockWidth: 54, blockHeight: 12, cornerRadius: 4, tone: 'subtle' })
                           } else {
-                            Text(`● 会话 ${this.authorizations.length}`).fontSize(11).fontColor('#34C759')
+                            Text(
+                              this.authorizations.filter((a: MpAuthorizationItem) => a.status === 'pending').length > 0
+                                ? `● ${this.authorizations.filter((a: MpAuthorizationItem) => a.status === 'pending').length} 待审批`
+                                : `● 已授 ${this.authorizations.filter((a: MpAuthorizationItem) => a.approved).length}`
+                            )
+                              .fontSize(11)
+                              .fontColor(this.authorizations.filter((a: MpAuthorizationItem) => a.status === 'pending').length > 0 ? '#F29B38' : '#34C759')
                           }
                         }.alignItems(HorizontalAlign.Start)
                       }
@@ -6438,7 +7105,7 @@ export struct HarmonySettingsHubPage {
                   if (this.resourceSearchEnable) {
                     HarmonySettingsRow({
                       title: '订阅与搜索',
-                      sub: this.subscribeMode === 'rss' ? 'RSS 刷新' : '自动检索',
+                      sub: this.subscribeMode === 'rss' ? 'RSS 刷新' : (this.subscribeMode === 'auto' ? '智能自动' : '自动爬虫'),
                       loadingSub: this.loadingSummary,
                       symbolName: 'sys.symbol.bookmark',
                       symbolTint: '#26B8A8',
@@ -6473,6 +7140,14 @@ export struct HarmonySettingsHubPage {
                     logoKind: 'storage',
                     logoValue: this.primaryStorageType(),
                     onTap: () => { this.showDirectoriesSheet = true; }
+                  })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  HarmonySettingsRow({
+                    title: '高级设置',
+                    sub: '代理 · 性能与日志',
+                    symbolName: 'sys.symbol.slider_horizontal_2',
+                    symbolTint: '#AF52DE',
+                    onTap: () => { this.openSystemEnvSheet(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                 }
@@ -6587,7 +7262,19 @@ export struct HarmonySettingsHubPage {
                 Text(`退出登录（${this.userName}）`).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#E84855')
               }
               .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
-              .onClick(() => this.onLogout())
+              .onClick(() => {
+                this.getUIContext().showAlertDialog({
+                  title: '退出登录',
+                  message: `确定要退出当前账号「${this.userName}」吗？`,
+                  autoCancel: true,
+                  primaryButton: { value: '取消', action: () => {} },
+                  secondaryButton: {
+                    value: '退出登录',
+                    fontColor: '#E84855',
+                    action: () => { this.onLogout(); }
+                  }
+                });
+              })
             }
           }
           }
@@ -6598,6 +7285,7 @@ export struct HarmonySettingsHubPage {
         .width('100%')
         .alignItems(HorizontalAlign.Center)
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
       .width('100%')
@@ -6753,6 +7441,14 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showMedalsSheet, this.medalsSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showSystemEnvSheet, this.systemEnvSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
