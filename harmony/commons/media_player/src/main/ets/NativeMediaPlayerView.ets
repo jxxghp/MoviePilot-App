@@ -28,6 +28,8 @@ import {
   HarmonyQueueItem,
   HarmonyRepeatMode,
   HarmonyPlaybackRequest,
+  MultipartPlaybackTimeline,
+  expandMultipartPlayback,
   HARMONY_SPEED_ENUMS,
   HARMONY_SPEED_VALUES,
   HARMONY_SPEED_LABELS,
@@ -897,7 +899,9 @@ export struct NativeMediaPlayerView {
         disableSubtitles: req.disableSubtitles,
         isSessionBound: req.isSessionBound,
         queue: req.queue,
-        queueIndex: req.queueIndex
+        queueIndex: req.queueIndex,
+        partGroupId: req.partGroupId,
+        initialPositionMsOverride: req.initialPositionMsOverride
       };
       this.initVideoPlayer(fallbackReq, undefined, this.activeEngineKind).catch(() => {});
       return true;
@@ -929,11 +933,17 @@ export struct NativeMediaPlayerView {
 
   /** 初始化选定的视频内核，并在加载或切核期间收起所有播放操作。 */
   private async initVideoPlayer(
-    req: HarmonyPlaybackRequest,
+    incoming: HarmonyPlaybackRequest,
     startPosOverrideMs?: number,
     engineOverride?: string
   ): Promise<void> {
     const gen = ++this.videoLoadGeneration;
+    const req = await expandMultipartPlayback(incoming);
+    if (gen !== this.videoLoadGeneration) { return; }
+    if (!req) { this.isBuffering = false; this.showTransientHud('xmark', '无法读取分段播放信息'); return; }
+    this.videoQueue = req.queue ?? [];
+    this.videoQueueIdx = req.queueIndex ?? 0;
+    startPosOverrideMs = startPosOverrideMs ?? req.initialPositionMsOverride;
     const isHotSwitch = this.suppressStopForEngineSwitch;
     this.suppressStopForEngineSwitch = false;
     this.videoLoadFailed = false;
@@ -986,10 +996,10 @@ export struct NativeMediaPlayerView {
 
     if (resolvedEngine === 'enhanced') {
       const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
-      const initialResumeMs = isHotSwitch
+      const initialResumeMs = startPosOverrideMs !== undefined
         ? carriedStartMs
         : Math.max(localResume, req.resumePositionMs ?? 0);
-      const effectiveStartMs = initialResumeMs > 30000 || isHotSwitch ? initialResumeMs : 0;
+      const effectiveStartMs = initialResumeMs > 30000 || startPosOverrideMs !== undefined ? initialResumeMs : 0;
       const targetUrl = (req.fdPath && req.fdPath.length > 0) ? req.fdPath : req.url;
       const cfg: EnhancedLoadConfig = {
         url: targetUrl,
@@ -1251,9 +1261,9 @@ export struct NativeMediaPlayerView {
 
           // 检查热切进度或本地 + 服务端断点续播
           const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
-          const resumeMs = isHotSwitch ? carriedStartMs : Math.max(localResume, req.resumePositionMs ?? 0);
+          const resumeMs = startPosOverrideMs !== undefined ? carriedStartMs : Math.max(localResume, req.resumePositionMs ?? 0);
           // 首次 seek 是异步操作，必须收到 seekDone 才能开始播放。
-          const needsInitialSeek = (isHotSwitch && resumeMs > 0) ||
+          const needsInitialSeek = (startPosOverrideMs !== undefined && resumeMs > 0) ||
             (resumeMs > 30000 && (this.durationMs <= 0 || resumeMs < this.durationMs * 0.95));
           this.attachPipIfSupported();
           if (needsInitialSeek) {
@@ -1662,7 +1672,7 @@ export struct NativeMediaPlayerView {
     }
   }
 
-  // 切换到下一集，队列末尾不重复起播。
+  /** 切换到下一段或下一集，队列末尾不重复起播。 */
   private playNextVideoEpisode(): void {
     if (this.videoQueueIdx + 1 >= this.videoQueue.length) {
       return;
@@ -1670,7 +1680,7 @@ export struct NativeMediaPlayerView {
     this.playVideoEpisodeAtIndex(this.videoQueueIdx + 1).catch(() => {});
   }
 
-  // 上一集按钮始终切换分集，不根据当前进度改成重播本集。
+  /** 上一项始终切换队列条目，不根据当前进度改成重播本段。 */
   private playPreviousVideoEpisode(): void {
     if (this.videoQueueIdx <= 0) {
       return;
@@ -1678,7 +1688,8 @@ export struct NativeMediaPlayerView {
     this.playVideoEpisodeAtIndex(this.videoQueueIdx - 1).catch(() => {});
   }
 
-  private async playVideoEpisodeAtIndex(index: number): Promise<void> {
+  /** 按队列读取目标段自己的清单，累计拖动可明确指定段内起点。 */
+  private async playVideoEpisodeAtIndex(index: number, positionMs?: number): Promise<void> {
     if (index < 0 || index >= this.videoQueue.length) {
       return;
     }
@@ -1741,6 +1752,8 @@ export struct NativeMediaPlayerView {
       isSessionBound: true,
       queue: this.videoQueue,
       queueIndex: index,
+      partGroupId: ep.partGroupId,
+      initialPositionMsOverride: positionMs ?? (ep.partGroupId ? 0 : undefined),
       danmakuEnabled: stream.danmakuEnabled,
       seriesName: stream.seriesName,
       seasonNumber: stream.seasonNumber,
@@ -1832,7 +1845,23 @@ export struct NativeMediaPlayerView {
     this.resetControlsAutoHideTimer();
   }
 
+  /** 将累计滑块映射回段内时间，跨段时重新取目标段播放流。 */
   private handleSliderChange(val: number, mode: SliderChangeMode): void {
+    const timeline = this.multipartTimeline();
+    if (timeline) {
+      if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
+        this.isDraggingSlider = true;
+        this.clearControlsAutoHideTimer();
+        this.progress = val;
+        return;
+      }
+      this.isDraggingSlider = false;
+      const target = timeline.target(Math.round(val / 100 * timeline.durationMs));
+      if (target.queueIndex === this.videoQueueIdx) { this.seekVideoMs(target.positionMs); }
+      else { this.playVideoEpisodeAtIndex(target.queueIndex, target.positionMs).catch(() => {}); }
+      this.resetControlsAutoHideTimer();
+      return;
+    }
     this.progress = val;
     if (this.durationMs > 0) {
       this.positionMs = Math.round((val / 100) * this.durationMs);
@@ -2241,15 +2270,27 @@ export struct NativeMediaPlayerView {
     return '顺序播放';
   }
 
+  /** 当前段对应的累计展示时间轴，未知时长保持段内显示。 */
+  private multipartTimeline(): MultipartPlaybackTimeline | null {
+    return this.request.isAudio ? null : MultipartPlaybackTimeline.from(this.activeVideoReq, this.durationMs);
+  }
+
+  /** 播放控件使用累计已播时间，播放心跳继续使用 positionMs。 */
+  private displayPositionMs(): number {
+    return this.positionMs + (this.multipartTimeline()?.offsetMs ?? 0);
+  }
+
+  /** 累计总时长或剩余时长，不影响段内续播点。 */
   private formatRightDurationLabel(): string {
-    if (this.durationMs <= 0) {
+    const duration = this.multipartTimeline()?.durationMs ?? this.durationMs;
+    if (duration <= 0) {
       return '00:00';
     }
     if (this.showRemainingTime) {
-      const rem = Math.max(0, this.durationMs - this.positionMs);
+      const rem = Math.max(0, duration - this.displayPositionMs());
       return `-${formatMediaDurationMs(rem)}`;
     }
-    return formatMediaDurationMs(this.durationMs);
+    return formatMediaDurationMs(duration);
   }
 
   @Builder
@@ -2815,9 +2856,9 @@ export struct NativeMediaPlayerView {
   @Builder
   private videoTimelineBuilder() {
     Row({ space: 8 }) {
-      Text(formatMediaDurationMs(this.positionMs)).fontSize(12).fontColor(Color.White)
+      Text(formatMediaDurationMs(this.displayPositionMs())).fontSize(12).fontColor(Color.White)
       Stack({ alignContent: Alignment.Center }) {
-        Slider({ value: this.progress, min: 0, max: 100 })
+        Slider({ value: this.isDraggingSlider ? this.progress : (this.multipartTimeline() ? this.displayPositionMs() / this.multipartTimeline()!.durationMs * 100 : this.progress), min: 0, max: 100 })
           .width('100%')
           .blockSize({ width: 12, height: 12 })
           .blockColor(Color.White)
@@ -2834,7 +2875,7 @@ export struct NativeMediaPlayerView {
                   ? '#00FFFF' : Color.White)
             }
             .width(24).height(24).padding(0).backgroundColor(Color.Transparent)
-            .position({ x: 6 + Math.max(0, this.chapterTimelineWidth - 12) * chapter.startMs / this.durationMs - 12, y: 10 })
+            .position({ x: 6 + Math.max(0, this.chapterTimelineWidth - 12) * (chapter.startMs + (this.multipartTimeline()?.offsetMs ?? 0)) / (this.multipartTimeline()?.durationMs ?? this.durationMs) - 12, y: 10 })
             .accessibilityText(`${chapter.title || `章节 ${index + 1}`} ${formatMediaDurationMs(chapter.startMs)}`)
             .onClick(() => this.jumpToChapter(chapter))
           }, (chapter: MpPlaybackChapter) => `chapter_${chapter.startMs}`)
@@ -2856,7 +2897,7 @@ export struct NativeMediaPlayerView {
   private videoUtilityBuilder() {
     Row({ space: 6 }) {
       if (this.videoQueue.length > 1) {
-        this.videoControlIcon($r('sys.symbol.list_bullet'), '选集', false, () => this.openSheet('queue'))
+        this.videoControlIcon($r('sys.symbol.list_bullet'), this.activeVideoReq.partGroupId ? '选段' : '选集', false, () => this.openSheet('queue'))
       }
       this.videoControlIcon($r('sys.symbol.AI_subtitles'), '字幕', false, () => this.openSheet('subtitles'))
       this.videoControlIcon($r('sys.symbol.waveform'), '音轨', false, () => this.openSheet('audioTracks'))

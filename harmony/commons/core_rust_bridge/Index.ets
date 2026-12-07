@@ -184,6 +184,9 @@ export {
   MpMediaServerEpisode,
   MpMediaRatingBadge,
   MpMediaServerDetail,
+  MpMediaServerPart,
+  multipartDetailItemId,
+  playableMediaParts,
   formatByteSize,
   formatSpeed
 } from './src/main/ets/api/MoviePilotRepository';

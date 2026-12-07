@@ -120,40 +120,65 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0,
     trackSelection: MediaPlaybackTrackSelection? = nil,
-    resumeAutomatically: Bool = false
+    resumeAutomatically: Bool = false,
+    partItemID: String? = nil
   ) async -> String? {
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
         address: auth.address, accessToken: auth.accessToken, accountID: session.user.id)
-      let shouldResolveSiblingQueue = queue.isEmpty
-      async let manifestTask = client.loadManifest(
-        itemId: itemID, server: server, mediaSourceId: trackSelection?.mediaSourceID)
-      async let detailTask: MediaServerItemDetailDTO? =
-        shouldResolveSiblingQueue
-        ? Self.fetchMediaServerDetail(session: session, itemID: itemID, server: server)
-        : nil
-      let manifest = try await manifestTask
-      let detail = await detailTask
-
+      let detail = await Self.fetchMediaServerDetail(
+        session: session, itemID: itemID, server: server)
+      let detailID = MediaServerMultipart.detailItemID(
+        itemID: itemID, sourceID: trackSelection?.mediaSourceID, serverType: detail?.serverType)
+      let selectedDetail =
+        detailID == itemID ? detail : await client.loadDetail(itemId: detailID, server: server)
       var resolvedQueue = queue
       var resolvedQueueIndex = queueIndex
-      if resolvedQueue.isEmpty, manifest.mediaType != "audio", let detail {
-        if let resolved = await Self.resolveSiblingEpisodeQueue(
-          session: session,
-          detail: detail,
-          fallbackItemID: itemID,
-          fallbackServer: manifest.server ?? server
-        ) {
-          resolvedQueue = resolved.queue
-          resolvedQueueIndex = resolved.index
-        }
+      if resolvedQueue.isEmpty, let detail,
+        let resolved = await Self.resolveSiblingEpisodeQueue(
+          session: session, detail: detail, fallbackItemID: itemID, fallbackServer: server)
+      {
+        resolvedQueue = resolved.queue
+        resolvedQueueIndex = resolved.index
       }
+      var playID = itemID
+      var selection = trackSelection
+      if let selectedDetail {
+        let parts = MediaPlaybackQueueItem.parts(
+          detail: selectedDetail, title: title, artworkURL: artworkURL?.absoluteString)
+        if !parts.isEmpty {
+          let partIndex = partItemID.flatMap { id in parts.firstIndex { $0.itemId == id } } ?? 0
+          if let partItemID, parts[partIndex].itemId != partItemID { return "所选分段已不可用，请刷新详情后重试。" }
+          if resolvedQueue.isEmpty {
+            resolvedQueue = parts
+            resolvedQueueIndex = partIndex
+          } else if resolvedQueue.indices.contains(resolvedQueueIndex) {
+            resolvedQueue.replaceSubrange(resolvedQueueIndex...resolvedQueueIndex, with: parts)
+            resolvedQueueIndex += partIndex
+          }
+          let part = parts[partIndex]
+          playID = part.itemId
+          selection = trackSelection ?? MediaPlaybackTrackSelection()
+          selection?.mediaSourceID = part.mediaSourceId
+          if partIndex > 0 {
+            selection?.audioOrdinal = nil
+            selection?.subtitleOrdinal = nil
+            selection?.subtitleExternalID = nil
+          }
+        } else if partItemID != nil {
+          return "所选分段已不可用，请刷新详情后重试。"
+        }
+      } else if partItemID != nil {
+        return "无法读取分段详情，请稍后重试。"
+      }
+      let manifest = try await client.loadManifest(
+        itemId: playID, server: server, mediaSourceId: selection?.mediaSourceID)
       return present(
         manifest: manifest, client: client, instanceID: session.instance.id,
-        itemID: itemID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
+        itemID: playID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
         queue: resolvedQueue, queueIndex: resolvedQueueIndex,
-        initialTrackSelection: trackSelection,
+        initialTrackSelection: selection,
         resumeAutomatically: resumeAutomatically)
     } catch MediaPlaybackError.unauthorized {
       session.handleExternalUnauthorized()

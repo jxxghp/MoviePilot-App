@@ -804,6 +804,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   public let resumePositionMs: Int?
   public let useCookies: Bool?
   public let mediaSources: [MediaServerSourceDTO]
+  public let partCount: Int?
+  public let parts: [MediaServerPartDTO]
   public let playUrl: String?
   public let canPlay: Bool
 
@@ -884,10 +886,13 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     case resumePositionMs = "resume_position_ms"
     case useCookies = "use_cookies"
     case mediaSources = "media_sources"
+    case partCount = "part_count"
+    case parts
     case playUrl = "play_url"
     case canPlay = "can_play"
   }
 
+  /// 兼容旧后端缺少分卷字段的详情响应。
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     itemId =
@@ -951,6 +956,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     useCookies = try container.decodeIfPresent(Bool.self, forKey: .useCookies)
     mediaSources =
       (try? container.decodeIfPresent([MediaServerSourceDTO].self, forKey: .mediaSources)) ?? []
+    partCount = try? container.decodeIfPresent(Int.self, forKey: .partCount)
+    parts = (try? container.decodeIfPresent([MediaServerPartDTO].self, forKey: .parts)) ?? []
     playUrl = try container.decodeIfPresent(String.self, forKey: .playUrl)
     canPlay = (try? container.decodeIfPresent(Bool.self, forKey: .canPlay)) ?? true
   }

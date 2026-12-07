@@ -142,6 +142,7 @@ import com.moviepilot.medal3d.NativeCommunityMedalShowcaseOverlay
 import com.moviepilot.media.FloatingMiniMusicBar
 import com.moviepilot.media.LocalPlaybackHistoryStore
 import com.moviepilot.media.EmbeddedAudioMetadataFetcher
+import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.ExternalPlaybackService
 import com.moviepilot.media.ExternalPlayerLauncher
@@ -615,7 +616,8 @@ fun MoviePilotRootShell(
     }
 
     /** 统一补齐延迟清单、同源鉴权与直连降级路由，供内播和外播共用。 */
-    suspend fun resolvePlayableRequest(rawReq: MediaPlaybackRequest): MediaPlaybackRequest? {
+    suspend fun resolvePlayableRequest(incoming: MediaPlaybackRequest): MediaPlaybackRequest? {
+        val rawReq = expandMultipartPlayback(repository, incoming) ?: return null
         val instanceUrl = currentActiveInstanceUrl()
         if (rawReq.url.isNotBlank()) {
             val resolvedOrigin = rawReq.originUrl.ifBlank { instanceUrl.ifBlank { rawReq.url } }
@@ -727,7 +729,7 @@ fun MoviePilotRootShell(
                     mediaSourceId = manifest.mediaSourceId ?: spec.mediaSourceId.orEmpty(),
                     playSessionId = manifest.playSessionId,
                     progressSyncMode = manifest.progressSyncMode,
-                    resumePositionMs = manifest.resumePositionMs.takeIf { it > 0L } ?: rawReq.resumePositionMs,
+                    resumePositionMs = rawReq.initialPositionMsOverride ?: manifest.resumePositionMs.takeIf { it > 0L } ?: rawReq.resumePositionMs,
                     subtitles = manifest.subtitles.map {
                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                     },

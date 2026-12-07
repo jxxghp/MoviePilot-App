@@ -1455,6 +1455,33 @@ export interface MpMediaRatingBadge {
   label: string;
 }
 
+/** 分卷作品中可独立起播的一段，顺序与后端返回一致。 */
+export interface MpMediaServerPart {
+  itemId: string;
+  index: number;
+  name: string;
+  durationMs?: number;
+  path?: string;
+  mediaSourceId?: string;
+}
+
+/** 获取所选版本自己的详情条目标识，不把普通媒体源当作独立版本。 */
+export function multipartDetailItemId(itemId: string, sourceId: string, serverType: string): string {
+  return ['emby', 'jellyfin'].includes(serverType.toLowerCase()) && sourceId.trim().length > 0
+    ? sourceId.trim() : itemId;
+}
+
+/** 仅有效的完整多段队列启用选段，不推测未返回的后续分卷。 */
+export function playableMediaParts(parts?: MpMediaServerPart[]): MpMediaServerPart[] {
+  const list = parts ?? [];
+  const ids = new Set<string>();
+  for (const part of list) {
+    if (part.itemId.trim().length === 0 || ids.has(part.itemId)) { return []; }
+    ids.add(part.itemId);
+  }
+  return list.length > 1 ? list : [];
+}
+
 /** 媒体服务器单个条目完整详情模型（`/api/v1/mediaserver/detail`）。 */
 export interface MpMediaServerDetail {
   itemId: string;
@@ -1500,6 +1527,8 @@ export interface MpMediaServerDetail {
   playedPercentage: number;
   resumePositionMs: number;
   mediaSources: MpMediaServerSource[];
+  partCount?: number;
+  parts?: MpMediaServerPart[];
   playUrl: string;
   canPlay: boolean;
 }
@@ -7362,6 +7391,15 @@ export class MoviePilotRepository {
       parsedRatings.push({ source: normSrc, label: label });
     }
 
+    const parts: MpMediaServerPart[] = [];
+    for (const value of asArr(r['parts'])) {
+      const part = asRec(value);
+      if (!part) { continue; }
+      parts.push({ itemId: strVal(part, 'item_id'), index: numVal(part, 'index', 1),
+        name: strVal(part, 'name'), durationMs: numVal(part, 'duration_ms', 0),
+        path: strVal(part, 'path'), mediaSourceId: strVal(part, 'media_source_id') });
+    }
+
     return {
       itemId: strVal(r, 'item_id', cleanId),
       server: strVal(r, 'server', server),
@@ -7406,6 +7444,8 @@ export class MoviePilotRepository {
       playedPercentage: numVal(r, 'played_percentage', 0),
       resumePositionMs: Math.round(numVal(r, 'resume_position_ms', 0)),
       mediaSources: mediaSources,
+      partCount: numVal(r, 'part_count', 0),
+      parts: parts,
       playUrl: strVal(r, 'play_url') || strVal(r, 'link'),
       canPlay: boolVal(r, 'can_play', false)
     };

@@ -5916,6 +5916,13 @@ class MoviePilotRepository(context: Context) {
             MediaRatingBadgeDto(src, label)
         }
 
+        val parts = obj["parts"].asArr().orEmpty().mapNotNull { element ->
+            val part = element.asObj() ?: return@mapNotNull null
+            val id = part.str("item_id") ?: return@mapNotNull null
+            MediaServerPartDto(id, part.int("index") ?: 1, part.str("name").orEmpty(),
+                part.lng("duration_ms"), part.str("path"), part.str("media_source_id"))
+        }
+
         var detail = MediaServerItemDetailDto(
             itemId = obj.str("item_id") ?: itemId,
             server = resolvedServer,
@@ -5962,6 +5969,8 @@ class MoviePilotRepository(context: Context) {
             playedPercentage = obj.dbl("played_percentage") ?: 0.0,
             resumePositionMs = obj.lng("resume_position_ms") ?: 0L,
             mediaSources = mediaSources,
+            partCount = obj.int("part_count"),
+            parts = parts,
             playUrl = obj.str("play_url")?.takeIf { it.isNotBlank() },
             canPlay = obj.bool("can_play") ?: false,
         )

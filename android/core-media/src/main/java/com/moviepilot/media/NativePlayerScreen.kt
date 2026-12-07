@@ -294,6 +294,10 @@ data class MediaPlaybackRequest(
     val chapters: List<PlaybackChapterDto> = emptyList(),
     val queue: List<MediaPlaybackRequest> = emptyList(),
     val queueIndex: Int = 0,
+    val partGroupId: String? = null,
+    val partDurationMs: Long? = null,
+    val requestedPartItemId: String? = null,
+    val initialPositionMsOverride: Long? = null,
     val lazySpec: QueueTrackSpec? = null,
     val isSessionBound: Boolean = true,
     val tempFilePath: String? = null,
@@ -1142,7 +1146,8 @@ private class PlayerRuntimeController(
         latestCloseState.value.invoke()
     }
 
-    fun switchVideoEpisode(nextIdx: Int) {
+    /** 切换分集或分段，可携带累计时间轴映射后的段内起点。 */
+    fun switchVideoEpisode(nextIdx: Int, positionMs: Long? = null) {
         val target = request.queue.getOrNull(nextIdx) ?: return
         if (ownsPlayer && !request.isAudio) {
             val pos = activeCurrentPositionMs().coerceAtLeast(0L)
@@ -1150,7 +1155,17 @@ private class PlayerRuntimeController(
             localHistoryStore.recordPlaybackProgress(instanceUrl, request.server, request.localResumeId, pos, dur)
             dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
         }
-        latestSwitchRequestState.value?.invoke(buildCarryOverEpisodeRequest(target, nextIdx))
+        val next = buildCarryOverEpisodeRequest(target, nextIdx)
+        latestSwitchRequestState.value?.invoke(
+            if (positionMs != null) next.copy(initialPositionMsOverride = positionMs, resumePositionMs = positionMs) else next,
+        )
+    }
+
+    /** 累计进度拖动跨越分段时切换流，段内拖动直接交给当前解码器。 */
+    fun seekTimeline(positionMs: Long) {
+        val target = MultipartPlaybackTimeline.from(request, session.durationMs)?.target(positionMs)
+        if (target != null && target.first != request.queueIndex) switchVideoEpisode(target.first, target.second)
+        else activeSeekTo(target?.second ?: positionMs)
     }
 
     /** 当 Media3 轨道列表就绪或动态注入外挂字幕后，确保当前选中的预取外挂字幕被精确激活。 */
@@ -1710,8 +1725,8 @@ fun NativeMediaPlayerOverlay(
     val initialLocalSavedMs = remember(request.localResumeId, instanceUrl, request.server) {
         localHistoryStore.readResumePositionMs(instanceUrl, request.server, request.localResumeId)
     }
-    val bestInitialResumeMs = remember(initialLocalSavedMs, request.resumePositionMs) {
-        LocalPlaybackHistoryStore.resolveBestResumeMs(initialLocalSavedMs, request.resumePositionMs)
+    val bestInitialResumeMs = remember(initialLocalSavedMs, request.resumePositionMs, request.initialPositionMsOverride) {
+        request.initialPositionMsOverride ?: LocalPlaybackHistoryStore.resolveBestResumeMs(initialLocalSavedMs, request.resumePositionMs)
     }
 
     val ownsPlayer = sharedPlayer == null
@@ -4484,8 +4499,10 @@ private fun VideoTransportButton(
 private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: Modifier = Modifier) {
     val ui = controller.ui
     val session = controller.session
-    val duration = session.durationMs
-    val progress = if (duration > 0) (session.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val timeline = MultipartPlaybackTimeline.from(controller.request, session.durationMs)
+    val offset = timeline?.offsetMs ?: 0
+    val duration = timeline?.durationMs ?: session.durationMs
+    val progress = if (duration > 0) ((session.positionMs + offset).toFloat() / duration).coerceIn(0f, 1f) else 0f
     val value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress
     val chapters = controller.request.chapters.filter { it.startMs >= 0 && it.startMs < duration }
     val active = chapters.lastOrNull { it.startMs <= session.positionMs }
@@ -4493,7 +4510,7 @@ private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: 
         val trackWidth = maxWidth - 12.dp
         Slider(value = value, enabled = duration > 0, onValueChange = { ui.draggingProgress = it; ui.bumpInteraction() },
             onValueChangeFinished = {
-                if (ui.draggingProgress >= 0f) controller.activeSeekTo((ui.draggingProgress * duration).toLong())
+                if (ui.draggingProgress >= 0f) controller.seekTimeline((ui.draggingProgress * duration).toLong())
                 ui.draggingProgress = -1f; ui.bumpInteraction()
             }, modifier = Modifier.fillMaxWidth().align(Alignment.Center),
             thumb = { Box(Modifier.size(12.dp).background(Color.White, CircleShape)) },
@@ -4504,7 +4521,7 @@ private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: 
                 }
             })
         chapters.forEachIndexed { index, chapter ->
-            val fraction = chapter.startMs.toFloat() / duration.toFloat()
+            val fraction = (chapter.startMs + offset).toFloat() / duration.toFloat()
             Box(modifier = Modifier.align(Alignment.CenterStart).offset(x = trackWidth * fraction - 6.dp)
                 .size(24.dp).semantics {
                     contentDescription = "${chapter.title.ifBlank { "章节 ${index + 1}" }} ${formatDurationMs(chapter.startMs)}"
@@ -4556,8 +4573,9 @@ private fun VideoBottomControlsOverlay(
 @Composable
 private fun VideoTimelineRow(controller: PlayerRuntimeController, modifier: Modifier = Modifier) {
     val ui = controller.ui
-    val duration = controller.session.durationMs
-    val position = if (ui.draggingProgress >= 0) (ui.draggingProgress * duration).toLong() else controller.session.positionMs
+    val timeline = MultipartPlaybackTimeline.from(controller.request, controller.session.durationMs)
+    val duration = timeline?.durationMs ?: controller.session.durationMs
+    val position = if (ui.draggingProgress >= 0) (ui.draggingProgress * duration).toLong() else controller.session.positionMs + (timeline?.offsetMs ?: 0)
     val end = if (ui.showRemainingTime) "-${formatDurationMs((duration - position).coerceAtLeast(0))}" else formatDurationMs(duration)
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(formatDurationMs(position), color = Color.White, fontSize = 12.sp)
@@ -4573,7 +4591,7 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController) {
     val activity = controller.context as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (controller.request.queue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
+        if (controller.request.queue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ScreenRotation, "切换横竖屏", {
@@ -4880,6 +4898,7 @@ private fun VideoChapterRightDrawer(
     }
 }
 
+/** 展示原有播放队列，分卷条目使用选段标题并保留后续剧集。 */
 @Composable
 private fun VideoQueueRightDrawer(
     visible: Boolean,
@@ -4891,7 +4910,7 @@ private fun VideoQueueRightDrawer(
     val list = request.queue.ifEmpty { listOf(request) }
     VideoRightSideDrawer(
         visible = visible,
-        title = "选集 (${list.size})",
+        title = "${if (request.partGroupId != null) "选段" else "选集"} (${list.size})",
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
     ) {

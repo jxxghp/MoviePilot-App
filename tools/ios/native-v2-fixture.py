@@ -276,7 +276,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 if name not in self.server.profiles or mode not in {
                     "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
-                    "partial-discovery-failed", "subscribe-failed", "mediaserver",
+                    "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
@@ -2771,6 +2771,26 @@ export async function get(moduleName) {
     @staticmethod
     def mediaserver_fixture(endpoint, query, mode):
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
+        if mode == "multipart":
+            if endpoint == "api/v1/mediaserver/clients":
+                return [{"name": "Emby", "type": "emby"}]
+            if endpoint == "api/v1/mediaserver/latest":
+                return [{"id": "multi-main", "item_id": "multi-main", "server": "Emby",
+                         "title": "合成分卷电影", "type": "Movie",
+                         "image": "https://images.example.test/302/poster.png"}]
+            if endpoint == "api/v1/mediaserver/detail":
+                item_id = (query.get("itemid") or ["multi-main"])[0]
+                prefix = "multi-alt" if item_id.startswith("multi-alt") else "multi-main"
+                parts = [{"item_id": prefix, "index": 1, "name": "CD1", "duration_ms": 40000,
+                          "media_source_id": prefix},
+                         {"item_id": prefix + "-cd2", "index": 2, "name": "CD2", "duration_ms": 40000,
+                          "media_source_id": prefix + "-source2"}]
+                sources = [{"id": "multi-main", "name": "主版本", "streams": []},
+                           {"id": "multi-alt", "name": "另一版本", "streams": []}]
+                return {"item_id": item_id, "server": "Emby", "server_type": "emby", "item_type": "Movie",
+                        "title": "合成分卷电影", "duration_ms": 40000, "media_sources": sources,
+                        "part_count": 2, "parts": parts, "can_play": True}
+            return []
         if mode == "cookie-artwork":
             image_base = "https://trimemedia.example.test:5666/v/api/v1/sys/img/"
             if endpoint == "api/v1/mediaserver/clients":
@@ -3100,6 +3120,8 @@ export async function get(moduleName) {
         item_id = (query.get("itemid") or query.get("item_id") or ["ep-101"])[0]
         server = (query.get("server") or ["Emby"])[0]
         media_source_id = (query.get("media_source_id") or [""])[0]
+        with self.server.lock:
+            profile["counts"][f"stream-info:{item_id}:{media_source_id}"] += 1
         params = [("itemid", item_id), ("server", server)]
         if media_source_id:
             params.append(("media_source_id", media_source_id))
