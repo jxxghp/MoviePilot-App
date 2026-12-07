@@ -58,3 +58,24 @@ python3 tools/ios/test-api-smoke.py \
 本机排查失败时可重复传入 `--only-test <方法名>` 仅重跑对应 smoke；脚本未指定该参数时执行全部用例，并校验实际执行数量。CI 仅在显式打开界面回归开关时调用该脚本。
 
 `tools/ios/native-v2-fixture.py` 必须保持真实接口命名空间、日期必填及完整用户更新语义；未知路径仍返回 404 并计数。工具单测负责验证夹具不会替客户端兜底，属于默认执行的检查。
+
+## 插件仪表盘图片
+
+原生 JSON 数据页与仪表盘共用图片渲染入口。`VBtn`、链接或文字包装中的 `VImg` / `img` 必须保留图片，`title` tooltip 不替代图片；无动作的图片包装不变暗。图片保留显式尺寸、比例、圆角与 contain / cover；轮播支持 item 自带 `src` 和嵌套图片，表格图片行与文字行使用相同列宽。图片仍走各端现有解码和实例鉴权管线，不执行节点脚本。
+
+`shared/fixtures/plugin-dashboard-images.json` 使用本地合成 PNG 和虚构服务地址，供 iOS 完整登录与插件页回归、Android 完整 App 仪表盘验收和鸿蒙展示块回归复用。iOS 的 `testNativePluginDashboardImages` 检查实际像素、尺寸、轮播、表格对齐和点击前后 API 次数；`testNativeAnimatedImagesKeepPlayingAfterReturn` 另行检查动图生命周期。
+
+Android 在**没有已保存实例的独立模拟器**运行。先启动 `tools/ios/native-v2-fixture.py --port 5371`，再配置夹具并建立指定设备的回环转发：
+
+```bash
+curl --fail -X POST http://127.0.0.1:5371/__native/config \
+  -H 'Content-Type: application/json' \
+  -d '{"profile":"a","mode":"plugin-images","reset":true}'
+adb -s <独立模拟器序列号> reverse tcp:5371 tcp:5371
+cd android
+ANDROID_SERIAL=<独立模拟器序列号> ./gradlew \
+  :core-plugin-host:connectedDebugAndroidTest :app:connectedDebugAndroidTest \
+  -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+```
+
+`NativePluginDashboardImageRenderTest` 覆盖真实 Compose / Coil 加载、表格和点击动作；`PluginDashboardAcceptanceTest` 通过正式连接与登录入口进入“我的”，校验 Logo 像素和轮播切换。截图保存在测试 App 的外部 files 目录。验收后移除该设备的 `tcp:5371` 转发并停止专用夹具。鸿蒙执行 `node --test tools/harmony/test-plugin-dashboard-images.mjs`，测试直接编译生产 ArkTS 图片规划和块提取代码；运行结果与 HAP 编译均不能代替鸿蒙设备上的实际显示验收。

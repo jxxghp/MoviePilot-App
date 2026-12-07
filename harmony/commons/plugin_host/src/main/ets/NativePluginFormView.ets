@@ -2,6 +2,8 @@ import { webview } from '@kit.ArkWeb';
 import { HarmonyLocalPluginShellView } from './runtime/HarmonyLocalPluginShellView';
 import { HarmonyPluginHeaderAction } from './runtime/HarmonyPluginHostBridgeV2';
 import { RustCoreBridge, MpRemoteImage } from '@moviepilot/core_rust_bridge';
+import { PluginDataImage, collectPluginDataImages, hasPluginDataImages, pluginDataChildren, pluginDataComponent, pluginDataCentersContent,
+  resolvePluginDataImageSource } from './PluginDataImages';
 import {
   CinematicPanel,
   NativeAdaptiveBadge,
@@ -13,11 +15,13 @@ import {
   mpSecondaryText
 } from '@moviepilot/design_system';
 
+/** 插件选择字段的显示标题与提交值。 */
 export interface PluginSelectOption {
   title: string;
   value: string;
 }
 
+/** 原生插件表单字段及其可见性和候选项。 */
 export interface PluginFieldPlan {
   component: string;
   modelKey?: string;
@@ -30,6 +34,7 @@ export interface PluginFieldPlan {
   items?: PluginSelectOption[];
 }
 
+/** 遗留 Vue 插件向原生标题栏公开的动作。 */
 export interface VueChromeAction {
   id: string;
   title: string;
@@ -37,6 +42,7 @@ export interface VueChromeAction {
   enabled: boolean;
 }
 
+/** 遗留 Vue 插件请求的原生确认框内容。 */
 export interface VueChromeConfirmation {
   id: string;
   title: string;
@@ -80,6 +86,10 @@ export interface PluginDataBlock {
   body: string;
   tone: string;
   imageUrl?: string;
+  images?: PluginDataImage[];
+  cellImages?: PluginDataImage[][][];
+  headerImages?: PluginDataImage[][];
+  columnWidths?: number[];
   chips?: string[];
   headers?: string[];
   rows?: string[][];
@@ -97,12 +107,14 @@ export class HarmonyVueChromeController {
   invokeActionHandler: ((actionId: string) => void) | null = null;
   requestCloseHandler: (() => boolean) | null = null;
 
+  /** 将标题栏动作转交当前插件容器。 */
   invokeAction(actionId: string): void {
     if (this.invokeActionHandler) {
       this.invokeActionHandler(actionId);
     }
   }
 
+  /** 尝试关闭当前插件内部弹层，返回是否已经处理。 */
   requestClose(): boolean {
     if (this.requestCloseHandler) {
       return this.requestCloseHandler();
@@ -111,18 +123,22 @@ export class HarmonyVueChromeController {
   }
 }
 
+/** 为受控 Web 容器转发标题栏桥接消息。 */
 class HarmonyChromeBridgeProxy {
   private handler: (rawJson: string) => void;
 
+  /** 保存由宿主提供的消息处理器。 */
   constructor(handler: (rawJson: string) => void) {
     this.handler = handler;
   }
 
+  /** 转发原始消息，由宿主执行协议校验。 */
   postMessage(rawJson: string): void {
     this.handler(rawJson);
   }
 }
 
+/** 只将非空且非数组的 JSON 对象转换为键值表。 */
 function asObj(v: Object | null | undefined): Record<string, Object> | null {
   if (v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v)) {
     return v as Record<string, Object>;
@@ -130,6 +146,7 @@ function asObj(v: Object | null | undefined): Record<string, Object> | null {
   return null;
 }
 
+/** 读取 JSON 数组，其余输入回退为空列表。 */
 function asList(v: Object | null | undefined): Object[] {
   if (v !== null && v !== undefined && Array.isArray(v)) {
     return v as Object[];
@@ -137,6 +154,7 @@ function asList(v: Object | null | undefined): Object[] {
   return [];
 }
 
+/** 读取可显示字符串，避免将空值转换成文字 null。 */
 function readStr(obj: Record<string, Object> | null, key: string, fallback: string = ''): string {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -145,6 +163,7 @@ function readStr(obj: Record<string, Object> | null, key: string, fallback: stri
   return s === 'null' ? fallback : s;
 }
 
+/** 兼容布尔值和字符串形式的插件属性。 */
 function readBool(obj: Record<string, Object> | null, key: string, fallback: boolean = false): boolean {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -257,6 +276,7 @@ function colorWithOpacity(color: string, opacity: number): string {
   return `#${scaled}${hasAlpha ? color.slice(3) : color.slice(1)}`;
 }
 
+/** 浅复制字段映射，避免表单草稿直接修改原始模板。 */
 function copyRecord(src: Record<string, Object>): Record<string, Object> {
   const next: Record<string, Object> = {};
   const keys = Object.keys(src);
@@ -267,6 +287,7 @@ function copyRecord(src: Record<string, Object>): Record<string, Object> {
   return next;
 }
 
+/** 解开 V3 响应信封，并兼容直接返回模板的旧插件。 */
 function unwrapV3Envelope(rawJson: string): Record<string, Object> | null {
   try {
     if (!rawJson || rawJson.trim().length === 0) { return null; }
@@ -400,6 +421,7 @@ function extractFallbackFormFields(nodes: Object[], out: PluginFieldPlan[], inhe
   }
 }
 
+/** 聚合可读文字，图片按钮的 tooltip 不作为可见标签。 */
 function collectPlainText(node: Record<string, Object> | null): string {
   if (!node) { return ''; }
   const comp = readStr(node, 'component');
@@ -412,9 +434,10 @@ function collectPlainText(node: Record<string, Object> | null): string {
   const props = asObj(node['props']);
   const propTitle = readStr(props, 'title').trim();
   const propText = readStr(props, 'text').trim();
-  if (propTitle.length > 0 && !parts.includes(propTitle)) { parts.push(propTitle); }
+  const imageButton = pluginDataComponent(node) === 'vbtn' && hasPluginDataImages(node);
+  if (!imageButton && propTitle.length > 0 && !parts.includes(propTitle)) { parts.push(propTitle); }
   if (propText.length > 0 && !parts.includes(propText)) { parts.push(propText); }
-  const children = asList(node['content']);
+  const children = pluginDataChildren(node);
   for (let i = 0; i < children.length; i++) {
     const childText = collectPlainText(asObj(children[i]));
     if (childText.length > 0) {
@@ -424,32 +447,26 @@ function collectPlainText(node: Record<string, Object> | null): string {
   return parts.join(' ').trim();
 }
 
-function resolvePluginAssetUrl(rawSrc: string, serverUrl: string): string {
-  const s = rawSrc.trim();
-  if (s.length === 0) { return ''; }
-  if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('data:image/')) {
-    return s;
-  }
-  const cleanBase = serverUrl.replace(/\/+$/, '');
-  if (cleanBase.length === 0) { return s; }
-  return s.startsWith('/') ? `${cleanBase}${s}` : `${cleanBase}/${s}`;
-}
-
-function extractTableBlock(node: Record<string, Object>, id: string): PluginDataBlock | null {
+/** 提取表格文字与图片，统一整列宽度以保持表头、文字行和图片行对齐。 */
+function extractTableBlock(node: Record<string, Object>, id: string, serverUrl: string): PluginDataBlock | null {
   const headers: string[] = [];
   const rows: string[][] = [];
+  const headerImages: PluginDataImage[][] = [];
+  const cellImages: PluginDataImage[][][] = [];
+  const columnWidths: number[] = [];
 
   const walkTable = (cur: Record<string, Object> | null, inHead: boolean): void => {
     if (!cur) { return; }
     const tag = readStr(cur, 'component').toLowerCase();
     if (tag === 'thead') {
-      const ch = asList(cur['content']);
+      const ch = pluginDataChildren(cur);
       for (let i = 0; i < ch.length; i++) { walkTable(asObj(ch[i]), true); }
       return;
     }
     if (tag === 'tr') {
-      const cells = asList(cur['content']);
+      const cells = pluginDataChildren(cur);
       const rowCells: string[] = [];
+      const rowImages: PluginDataImage[][] = [];
       let isHeaderRow = inHead;
       for (let c = 0; c < cells.length; c++) {
         const cellObj = asObj(cells[c]);
@@ -458,18 +475,25 @@ function extractTableBlock(node: Record<string, Object>, id: string): PluginData
         if (cTag === 'th') { isHeaderRow = true; }
         if (cTag === 'th' || cTag === 'td') {
           rowCells.push(collectPlainText(cellObj));
+          const images = collectPluginDataImages(cellObj, serverUrl);
+          rowImages.push(images);
+          const index = rowCells.length - 1;
+          columnWidths[index] = images.reduce((width: number, img: PluginDataImage): number =>
+            Math.max(width, img.width ?? 120), columnWidths[index] ?? 108);
         }
       }
       if (rowCells.length > 0) {
         if (isHeaderRow && headers.length === 0) {
           for (let h = 0; h < rowCells.length; h++) { headers.push(rowCells[h]); }
+          headerImages.push(...rowImages);
         } else {
           rows.push(rowCells);
+          cellImages.push(rowImages);
         }
       }
       return;
     }
-    const ch = asList(cur['content']);
+    const ch = pluginDataChildren(cur);
     for (let i = 0; i < ch.length; i++) { walkTable(asObj(ch[i]), inHead); }
   };
 
@@ -482,7 +506,10 @@ function extractTableBlock(node: Record<string, Object>, id: string): PluginData
     body: '',
     tone: 'default',
     headers: headers,
-    rows: rows
+    rows: rows,
+    cellImages: cellImages,
+    headerImages: headerImages,
+    columnWidths: columnWidths
   };
 }
 
@@ -494,6 +521,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
   const bodyLines: string[] = [];
   const chips: string[] = [];
   let imageUrl = '';
+  const images = collectPluginDataImages(cardNode, serverUrl);
 
   const walkCard = (cur: Record<string, Object> | null): void => {
     if (!cur) { return; }
@@ -501,10 +529,10 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
     if (isNonVisualPluginTag(comp)) { return; }
     const cProps = asObj(cur['props']);
     const lower = comp.toLowerCase();
-    if (lower === 'vimg' || lower === 'img') {
+    if (['vimg', 'img', 'vcarouselitem'].includes(pluginDataComponent(cur))) {
       const src = readStr(cProps, 'src') || readStr(cProps, 'lazy-src');
       if (src.length > 0 && imageUrl.length === 0) {
-        imageUrl = resolvePluginAssetUrl(src, serverUrl);
+        imageUrl = resolvePluginDataImageSource(src, serverUrl);
       }
       return;
     }
@@ -552,6 +580,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
     body: bodyLines.join('\n'),
     tone: readStr(props, 'color', 'default'),
     imageUrl: imageUrl.length > 0 ? imageUrl : undefined,
+    images: images,
     chips: chips.length > 0 ? chips : undefined,
     progressGroups: progressGroups
   };
@@ -559,6 +588,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
 
 /** 识别统计网格，并为每个统计单元保留其进度条。 */
 function tryExtractStatGridFromRow(rowNode: Record<string, Object>, id: string): PluginDataBlock | null {
+  if (hasPluginDataImages(rowNode)) { return null; }
   const cols = asList(rowNode['content']);
   if (cols.length < 2) { return null; }
   const stats: PluginStatCell[] = [];
@@ -606,17 +636,18 @@ function tryExtractStatGridFromRow(rowNode: Record<string, Object>, id: string):
 }
 
 /** 将 Vuetify 数据页 JSON 节点提取为鸿蒙原生展示块。 */
-function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: string = ''): void {
+function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: string = '', inheritedCenter: boolean = false): void {
   for (let i = 0; i < nodes.length; i++) {
     const node = asObj(nodes[i]);
     if (!node) { continue; }
     const comp = readStr(node, 'component');
     if (isNonVisualPluginTag(comp)) { continue; }
-    const lower = comp.toLowerCase();
+    const lower = pluginDataComponent(node);
     const props = asObj(node['props']);
     const text = typeof node['text'] === 'string' ? (node['text'] as string) : '';
-    const content = asList(node['content']);
+    const content = pluginDataChildren(node);
     const style = readStr(props, 'style') || readStr(node, 'style');
+    const centered = inheritedCenter || pluginDataCentersContent(node);
 
     if (lower === 'div' && readStyleValue(style, 'position').toLowerCase() === 'relative' && content.length > 0) {
       const allProgressChildren = content.every((child: Object) => {
@@ -652,8 +683,8 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
       continue;
     }
 
-    if (comp === 'VTable' || comp === 'VSimpleTable' || lower === 'table') {
-      const tbl = extractTableBlock(node, `b_${out.length}`);
+    if (['vtable', 'vsimpletable', 'table'].includes(lower)) {
+      const tbl = extractTableBlock(node, `b_${out.length}`, serverUrl);
       if (tbl) {
         out.push(tbl);
         continue;
@@ -668,16 +699,16 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
       }
     }
 
-    if (lower === 'vimg' || lower === 'img') {
-      const src = resolvePluginAssetUrl(readStr(props, 'src') || readStr(props, 'lazy-src'), serverUrl);
-      if (src.length > 0) {
+    if (['vimg', 'img', 'vcarouselitem', 'vcarousel', 'vbtn', 'a'].includes(lower)) {
+      const images = collectPluginDataImages(node, serverUrl, undefined, centered);
+      if (images.length > 0) {
         out.push({
           id: `b_${out.length}`,
-          kind: 'image',
-          title: readStr(props, 'alt') || readStr(props, 'title'),
-          body: '',
+          kind: lower === 'vcarousel' ? 'carousel' : 'image',
+          title: '',
+          body: ['vbtn', 'a'].includes(lower) ? collectPlainText(node) : '',
           tone: 'default',
-          imageUrl: src
+          images: images
         });
         continue;
       }
@@ -686,7 +717,7 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
     if (comp === 'VCard') {
       // 如果 VCard 内不含嵌套表格，则聚合为结构化原生卡片
       const rawCardJson = JSON.stringify(node);
-      if (!rawCardJson.includes('"VTable"') && !rawCardJson.includes('"table"')) {
+      if (!/"(?:v-?table|table|vsimpletable)"/i.test(rawCardJson)) {
         const cardBlk = extractCardSummary(node, serverUrl, `b_${out.length}`);
         if (cardBlk) {
           out.push(cardBlk);
@@ -706,7 +737,8 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
           title: title,
           body: body,
           tone: readStr(props, 'type', 'info'),
-          progressGroups: progressGroups
+          progressGroups: progressGroups,
+          images: collectPluginDataImages(node, serverUrl)
         });
         continue;
       }
@@ -726,11 +758,12 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
     }
 
     if (content.length > 0) {
-      extractDataBlocks(content, out, serverUrl);
+      extractDataBlocks(content, out, serverUrl, centered);
     }
   }
 }
 
+/** 转义受控桥接脚本中的单引号字符串。 */
 function jsEscape(raw: string): string {
   return raw
     .replace(/\\/g, '\\\\')
@@ -764,6 +797,7 @@ export struct NativePluginDataPageView {
   @State private renderMode: string = 'vuetify';
   @State private blocks: PluginDataBlock[] = [];
 
+  /** 解析插件展示文档，原生模式保留图片和结构化数据块。 */
   aboutToAppear(): void {
     const unwrapped = unwrapV3Envelope(this.documentJson);
     const mode = readStr(unwrapped, 'render_mode', 'vuetify').toLowerCase();
@@ -791,6 +825,41 @@ export struct NativePluginDataPageView {
     if (this.windowWidthVp >= 840) { return '1fr 1fr 1fr 1fr'; }
     if (this.windowWidthVp >= 560) { return '1fr 1fr 1fr'; }
     return '1fr 1fr';
+  }
+
+  /** 所有图片分支共用正式加载器，并遵守节点尺寸、圆角、裁剪与居中意图。 */
+  @Builder
+  private pluginImage(img: PluginDataImage) {
+    Row() {
+      MpRemoteImage({
+        src: img.src,
+        imgWidth: img.width ?? '100%',
+        imgHeight: img.height,
+        imgRadius: img.radius,
+        fit: img.cover ? ImageFit.Cover : ImageFit.Contain,
+        placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+      })
+        .accessibilityText(img.alt)
+    }
+    .width('100%')
+    .justifyContent(img.centered ? FlexAlign.Center : FlexAlign.Start)
+  }
+
+  /** 表格每列统一尺寸，表头和所有数据行使用同一份规划结果。 */
+  private tableColumnWidth(block: PluginDataBlock, index: number): number {
+    return block.columnWidths && index < block.columnWidths.length ? block.columnWidths[index] : 108;
+  }
+
+  /** 返回当前单元格保留的图片，缺失或纯文字单元格为空列表。 */
+  private tableImages(block: PluginDataBlock, row: number, column: number): PluginDataImage[] {
+    if (row < 0) { return block.headerImages ? block.headerImages[column] ?? [] : []; }
+    if (!block.cellImages || row >= block.cellImages.length) { return []; }
+    return block.cellImages[row][column] ?? [];
+  }
+
+  /** 轮播容器包含最高的一项，避免指示器压到图片。 */
+  private carouselHeight(images: PluginDataImage[]): number {
+    return images.reduce((height: number, img: PluginDataImage): number => Math.max(height, img.height), 0) + 24;
   }
 
   /** 绘制按样式分组的单条或叠放线性进度条。 */
@@ -893,13 +962,17 @@ export struct NativePluginDataPageView {
                       if (blk.headers && blk.headers.length > 0) {
                         Row({ space: 8 }) {
                           ForEach(blk.headers, (hd: string, hIdx: number) => {
-                            Text(hd)
+                            Column({ space: 4 }) {
+                              ForEach(this.tableImages(blk, -1, hIdx), (img: PluginDataImage) => {
+                                this.pluginImage(img)
+                              }, (img: PluginDataImage) => `${img.src}_${img.alt}`)
+                              Text(hd)
                               .fontSize(12)
                               .fontWeight(FontWeight.Bold)
                               .fontColor(mpSecondaryText(this.isDark))
-                              .width(108)
                               .maxLines(1)
                               .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }.width(this.tableColumnWidth(blk, hIdx)).alignItems(HorizontalAlign.Start)
                           }, (hd: string, hIdx: number) => `${blk.id}_th_${hIdx}_${hd}`)
                         }
                         .padding({ top: 4, bottom: 6 })
@@ -909,12 +982,16 @@ export struct NativePluginDataPageView {
                         ForEach(blk.rows.slice(0, 40), (r: string[], rIdx: number) => {
                           Row({ space: 8 }) {
                             ForEach(r, (cell: string, cIdx: number) => {
-                              Text(cell)
+                              Column({ space: 4 }) {
+                                ForEach(this.tableImages(blk, rIdx, cIdx), (img: PluginDataImage) => {
+                                  this.pluginImage(img)
+                                }, (img: PluginDataImage) => `${img.src}_${img.alt}`)
+                                Text(cell)
                                 .fontSize(12)
                                 .fontColor(mpPrimaryText(this.isDark))
-                                .width(108)
                                 .maxLines(2)
                                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              }.width(this.tableColumnWidth(blk, cIdx)).alignItems(HorizontalAlign.Start)
                             }, (_cell: string, cIdx: number) => `${blk.id}_td_${rIdx}_${cIdx}`)
                           }
                           .padding({ top: 5, bottom: 5 })
@@ -928,33 +1005,28 @@ export struct NativePluginDataPageView {
                   .scrollBar(BarState.Off)
                   .width('100%')
                 }
-              } else if (blk.kind === 'image' && blk.imageUrl && blk.imageUrl.length > 0) {
-                CinematicPanel({ panelPadding: 10, cornerRadius: 16 }) {
-                  Column({ space: 6 }) {
-                    MpRemoteImage({
-                      src: blk.imageUrl,
-                      imgWidth: '100%',
-                      imgHeight: 170,
-                      imgRadius: 12,
-                      fit: ImageFit.Contain,
-                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                    })
-                    if (blk.title.length > 0) {
-                      Text(blk.title).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                    }
+              } else if (blk.kind === 'carousel' && blk.images) {
+                Swiper() {
+                  ForEach(blk.images, (img: PluginDataImage) => {
+                    this.pluginImage(img)
+                  }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+                }.width('100%').height(this.carouselHeight(blk.images)).loop(false).indicator(true)
+              } else if (blk.kind === 'image' && blk.images) {
+                Column({ space: 6 }) {
+                  ForEach(blk.images, (img: PluginDataImage) => {
+                    this.pluginImage(img)
+                  }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+                  if (blk.body.length > 0) {
+                    Text(blk.body).fontSize(13).fontColor(mpPrimaryText(this.isDark))
                   }
-                }
+                }.width('100%')
               } else if (blk.kind === 'card') {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                   Column({ space: 6 }) {
-                    if (blk.imageUrl && blk.imageUrl.length > 0) {
-                      MpRemoteImage({
-                        src: blk.imageUrl,
-                        imgWidth: '100%',
-                        imgHeight: 148,
-                        imgRadius: 10,
-                        placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                      })
+                    if (blk.images) {
+                      ForEach(blk.images, (img: PluginDataImage) => {
+                        this.pluginImage(img)
+                      }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
                     }
                     if (blk.title.length > 0) {
                       Text(blk.title)
@@ -985,6 +1057,11 @@ export struct NativePluginDataPageView {
               } else if (blk.kind === 'alert') {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                   Column({ space: 4 }) {
+                    if (blk.images) {
+                      ForEach(blk.images, (img: PluginDataImage) => {
+                        this.pluginImage(img)
+                      }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+                    }
                     if (blk.title.length > 0) {
                       Text(blk.title).fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.alertTint(blk.tone))
                     }
@@ -1080,14 +1157,17 @@ export struct IsolatedVuePluginWebView {
     this.handleChromeMessage(raw);
   });
 
+  /** 返回当前实例地址，保留部署子路径。 */
   private allowedOrigin(): string {
     return this.serverUrl.replace(/\/+$/, '');
   }
 
+  /** 构造当前插件的隔离页面入口。 */
   private targetUrl(): string {
     return `${this.allowedOrigin()}/#/plugins?id=${encodeURIComponent(this.pluginId)}&tab=installed`;
   }
 
+  /** 绑定原生标题栏动作并设置遗留容器启动回退。 */
   aboutToAppear(): void {
     if (this.chromeController) {
       this.chromeController.invokeActionHandler = (actionId: string) => {
@@ -1104,6 +1184,7 @@ export struct IsolatedVuePluginWebView {
     }, 10000);
   }
 
+  /** 释放回退计时器与标题栏桥接句柄。 */
   aboutToDisappear(): void {
     if (this.fallbackTimer !== -1) {
       clearTimeout(this.fallbackTimer);
@@ -1657,6 +1738,7 @@ export struct NativePluginHostView {
   private originalModelJson: string = '{}';
   private unwrappedTemplate: Record<string, Object> | null = null;
 
+  /** 解析插件表单模板、可见性表达式和初始草稿。 */
   aboutToAppear(): void {
     const unwrapped = unwrapV3Envelope(this.documentJson);
     this.unwrappedTemplate = unwrapped;

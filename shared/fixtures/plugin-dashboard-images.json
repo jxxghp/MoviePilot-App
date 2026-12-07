@@ -1,0 +1,193 @@
+{
+  "description": "Synthetic image nodes and fixed public plugin structure; no real account data.",
+  "page": [
+    {
+      "component": "div",
+      "props": {
+        "style": "display:flex;justify-content:center"
+      },
+      "content": [
+        {
+          "component": "VBtn",
+          "props": {
+            "href": "#/plugins?id=AliyunBalance",
+            "target": "_blank",
+            "rel": "noopener",
+            "variant": "text",
+            "class": "pa-0",
+            "title": "在新标签页打开插件详情",
+            "style": "min-width:0;min-height:0;height:auto;line-height:normal;border-radius:6px;text-decoration:none"
+          },
+          "content": [
+            {
+              "component": "VImg",
+              "props": {
+                "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+                "width": 120,
+                "height": 33,
+                "contain": true,
+                "rounded": 6,
+                "alt": "阿里云"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "span",
+      "text": "富文本说明",
+      "content": [
+        {
+          "component": "a",
+          "props": {
+            "href": "#/ignored"
+          },
+          "content": [
+            {
+              "component": "v-img",
+              "props": {
+                "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+                "alt": "链接图片",
+                "width": 120,
+                "height": 33,
+                "contain": true,
+                "rounded": 6
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "VCarousel",
+      "props": {
+        "height": 80
+      },
+      "content": [
+        {
+          "component": "VCarouselItem",
+          "props": {
+            "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+            "alt": "轮播一",
+            "contain": true
+          }
+        },
+        {
+          "component": "v-carousel-item",
+          "content": [
+            {
+              "component": "v-img",
+              "props": {
+                "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+                "alt": "轮播二",
+                "contain": true
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "v-table",
+      "content": [
+        {
+          "component": "thead",
+          "content": [
+            {
+              "component": "tr",
+              "content": [
+                {
+                  "component": "th",
+                  "text": "标识"
+                },
+                {
+                  "component": "th",
+                  "text": "名称"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "component": "tbody",
+          "content": [
+            {
+              "component": "tr",
+              "content": [
+                {
+                  "component": "td",
+                  "content": [
+                    {
+                      "component": "VImg",
+                      "props": {
+                        "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+                        "alt": "表格图片",
+                        "width": 120,
+                        "height": 33,
+                        "contain": true,
+                        "rounded": 6
+                      }
+                    }
+                  ]
+                },
+                {
+                  "component": "td",
+                  "text": "图片行"
+                }
+              ]
+            },
+            {
+              "component": "tr",
+              "content": [
+                {
+                  "component": "td",
+                  "text": "无标识"
+                },
+                {
+                  "component": "td",
+                  "text": "文字行"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "VImg",
+      "props": {
+        "src": "https://images.example.test/101/poster.png",
+        "alt": "代理图片",
+        "width": 80,
+        "height": 40,
+        "contain": true
+      }
+    },
+    {
+      "component": "VBtn",
+      "events": {
+        "click": {
+          "api": "plugin/reset/DemoPlugin",
+          "method": "GET"
+        }
+      },
+      "props": {
+        "title": "不应显示"
+      },
+      "content": [
+        {
+          "component": "VImg",
+          "props": {
+            "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlwAAACmAQMAAAA1RMOlAAAABlBMVEX/agD///+Sn1v9AAAAVElEQVR42u3VQQkAIAAEQcEA9m9pAOFMICjqbzbAfLcUSZJ0UpJLoSUdBoPBYDAYDAaDwWCwFVZz1oDBYDAY7Dvm6DAYDAaDwWAwGAwGe4dJkqS9JlPs3XdbjlZWAAAAAElFTkSuQmCC",
+            "alt": "动作图片",
+            "width": 120,
+            "height": 33,
+            "contain": true,
+            "rounded": 6
+          }
+        }
+      ]
+    }
+  ]
+}

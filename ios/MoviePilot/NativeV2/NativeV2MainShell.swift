@@ -3500,6 +3500,7 @@ struct NativeMediaArtwork: View {
   let role: NativeDiscoverArtworkRole
   let maximumWidth: Int
   var useCookies: Bool = false
+  var contentMode: ContentMode = .fill
   var onImageResolved: ((UIImage) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
   @State private var image: NativeImageAsset?
@@ -3517,7 +3518,7 @@ struct NativeMediaArtwork: View {
     return GeometryReader { bounds in
       Group {
         if let resolvedImage {
-          NativeImageView(asset: resolvedImage)
+          NativeImageView(asset: resolvedImage, contentMode: contentMode)
         } else {
           placeholder
         }

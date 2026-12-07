@@ -307,6 +307,7 @@ struct NativePluginJSONRenderer: View {
 
   @Environment(\.openURL) private var openURL
 
+  /// 依序展示数据节点，并将相邻标签与窗口合并成原生分页控件。
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       let grouped = Self.coalesceTabsAndWindows(nodes)
@@ -329,7 +330,7 @@ struct NativePluginJSONRenderer: View {
   /// 按 Vuetify 组件名映射至对应原生自适应主题视图。
   @ViewBuilder
   private func renderNode(_ node: NativePluginJSONNode) -> some View {
-    let name = node.component.lowercased()
+    let name = node.componentName
     switch name {
     case "style", "script", "vdialogclosebtn":
       EmptyView()
@@ -527,6 +528,7 @@ struct NativePluginJSONRenderer: View {
     }
   }
 
+  /// 保留 HTML 文字节点的字号、强调与下划线语义。
   private func textElement(_ text: String, tag: String) -> some View {
     let base: Font =
       switch tag {
@@ -545,6 +547,7 @@ struct NativePluginJSONRenderer: View {
       .foregroundStyle(tag == "small" ? .secondary : .primary)
   }
 
+  /// 链接保留图片等可视子节点，同时沿用受限的 HTTP(S) 外链动作。
   @ViewBuilder
   private func linkView(_ node: NativePluginJSONNode) -> some View {
     let label = node.combinedText.isEmpty ? (node.stringProp("href") ?? "打开链接") : node.combinedText
@@ -554,16 +557,22 @@ struct NativePluginJSONRenderer: View {
       Button {
         openURL(url)
       } label: {
-        HStack(spacing: 4) {
-          Text(label)
-            .font(.subheadline.weight(.medium))
-            .underline()
-          Image(systemName: "arrow.up.right")
-            .font(.caption2)
+        if node.children.contains(where: \.containsRichContent) {
+          richControlContent(node)
+        } else {
+          HStack(spacing: 4) {
+            Text(label)
+              .font(.subheadline.weight(.medium))
+              .underline()
+            Image(systemName: "arrow.up.right")
+              .font(.caption2)
+          }
+          .foregroundStyle(NativeTheme.brand)
         }
-        .foregroundStyle(NativeTheme.brand)
       }
       .buttonStyle(.plain)
+    } else if node.children.contains(where: \.containsRichContent) {
+      richControlContent(node)
     } else if !label.isEmpty {
       Text(label).font(.subheadline).foregroundStyle(NativeTheme.brand)
     }
@@ -614,12 +623,13 @@ struct NativePluginJSONRenderer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
     } else {
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: node.centersContent ? .center : .leading, spacing: 6) {
         if !node.displayText.isEmpty {
           textElement(node.displayText, tag: "div")
         }
         ForEach(children) { child in AnyView(renderNode(child)) }
       }
+      .frame(maxWidth: .infinity, alignment: node.centersContent ? .center : .leading)
     }
   }
 
@@ -684,7 +694,7 @@ struct NativePluginJSONRenderer: View {
   private func carouselView(_ node: NativePluginJSONNode) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 12) {
-        ForEach(node.children) { child in
+        ForEach(node.carouselItems) { child in
           AnyView(renderNode(child))
             .frame(width: 280)
         }
@@ -707,11 +717,12 @@ struct NativePluginJSONRenderer: View {
           VStack(alignment: .leading, spacing: 0) {
             if !parsed.headers.isEmpty {
               HStack(spacing: 12) {
-                ForEach(Array(parsed.headers.enumerated()), id: \.offset) { _, header in
+                ForEach(Array(parsed.headers.enumerated()), id: \.offset) { index, header in
                   Text(header)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 88, alignment: .leading)
+                    .frame(
+                      width: node.tableColumnWidth(index, rows: parsed.rows), alignment: .leading)
                 }
               }
               .padding(.horizontal, 14)
@@ -721,9 +732,10 @@ struct NativePluginJSONRenderer: View {
             ForEach(Array(parsed.rows.enumerated()), id: \.offset) { rowIdx, row in
               Divider().overlay(NativeTheme.divider)
               HStack(spacing: 12) {
-                ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
                   tableCell(cell)
-                    .frame(minWidth: 88, alignment: .leading)
+                    .frame(
+                      width: node.tableColumnWidth(index, rows: parsed.rows), alignment: .leading)
                 }
               }
               .padding(.horizontal, 14)
@@ -785,21 +797,25 @@ struct NativePluginJSONRenderer: View {
     .accessibilityIdentifier("native-plugin-progress-\(node.id)")
   }
 
-  /// 通过同源图片代理渲染插件图片，拒绝非法方案。
+  /// 保留图片声明的尺寸、比例、圆角与 contain，复用受限的图片加载入口。
   @ViewBuilder
   private func imageView(_ node: NativePluginJSONNode) -> some View {
     if let src = node.stringProp("src"), !src.isEmpty {
-      NativeMediaArtwork(session: session, reference: src, role: .poster, maximumWidth: 480)
-        .frame(maxWidth: 280, minHeight: 120, maxHeight: 200)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityHidden(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(node.stringProp("alt") ?? "图片")
-        .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
+      NativePluginArtwork(
+        session: session, source: src, cover: node.props["cover"]?.boolValue == true
+      )
+      .frame(width: node.imageWidth, height: node.imageHeight)
+      .frame(maxWidth: node.imageWidth ?? 280)
+      .clipShape(RoundedRectangle(cornerRadius: node.imageRadius, style: .continuous))
+      .accessibilityHidden(false)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(node.stringProp("alt") ?? "图片")
+      .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
     }
   }
 
   /// 按钮动作渲染：支持外链 `href` 与声明式同源 API（完整透传 method 与 params）。
+  @ViewBuilder
   private func buttonView(_ node: NativePluginJSONNode) -> some View {
     let label = node.combinedText.isEmpty ? (node.stringProp("text") ?? "执行") : node.combinedText
     let action = node.clickAction
@@ -811,33 +827,50 @@ struct NativePluginJSONRenderer: View {
     }
     let tint = Self.tintColor(node.stringProp("color") ?? "primary")
     let enabled = action != nil || hrefURL != nil
-    return Button {
-      if let hrefURL {
-        openURL(hrefURL)
-      } else if let action {
-        if let onTriggerAction {
-          onTriggerAction(action)
-        } else {
-          onTriggerAPI?(action.api)
+    if !enabled && node.children.contains(where: \.containsRichContent) {
+      // 插件常用无动作 VBtn 包裹 Logo；禁用按钮会把原图一并变暗。
+      richControlContent(node)
+    } else {
+      Button {
+        if let hrefURL {
+          openURL(hrefURL)
+        } else if let action {
+          if let onTriggerAction {
+            onTriggerAction(action)
+          } else {
+            onTriggerAPI?(action.api)
+          }
         }
-      }
-    } label: {
-      Text(label)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(enabled ? tint : .secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background {
-          Capsule()
-            .fill(enabled ? tint.opacity(0.16) : NativeTheme.chipFill)
-            .overlay {
-              Capsule().strokeBorder(
-                enabled ? tint.opacity(0.36) : NativeTheme.chipBorder, lineWidth: 0.6)
+      } label: {
+        if node.children.contains(where: \.containsRichContent) {
+          richControlContent(node)
+        } else {
+          Text(label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(enabled ? tint : .secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background {
+              Capsule()
+                .fill(enabled ? tint.opacity(0.16) : NativeTheme.chipFill)
+                .overlay {
+                  Capsule().strokeBorder(
+                    enabled ? tint.opacity(0.36) : NativeTheme.chipBorder, lineWidth: 0.6)
+                }
             }
         }
+      }
+      .buttonStyle(.plain)
+      .disabled(!enabled)
     }
-    .buttonStyle(.plain)
-    .disabled(!enabled)
+  }
+
+  /// 图片按钮不附加文字按钮的最小尺寸或胶囊装饰，避免拉伸品牌标识。
+  private func richControlContent(_ node: NativePluginJSONNode) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if !node.displayText.isEmpty { Text(node.displayText) }
+      ForEach(node.children) { child in AnyView(renderNode(child)) }
+    }
   }
 
   /// 语义色彩映射到全局自适应色板。
@@ -2720,6 +2753,69 @@ struct NativePluginTableCell: Sendable {
   let node: NativePluginJSONNode?
 }
 
+/// 插件内联图片单独解码，其余图片继续复用实例隔离的媒体缓存与同源代理。
+@MainActor
+private struct NativePluginArtwork: View {
+  let session: NativeSession
+  let source: String
+  let cover: Bool
+  @State private var inlineImage: NativeImageAsset?
+
+  /// 只允许 Base64 图片、HTTP(S)、同源 API 或既有裸海报路径，不执行任意相对地址。
+  var body: some View {
+    let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    Group {
+      if raw.lowercased().hasPrefix("data:image/") {
+        if let inlineImage {
+          NativeImageView(asset: inlineImage, contentMode: cover ? .fill : .fit)
+        } else {
+          Color.clear
+        }
+      } else if let reference = remoteReference(raw) {
+        NativeMediaArtwork(
+          session: session, reference: reference, role: .poster, maximumWidth: 480,
+          contentMode: cover ? .fill : .fit)
+      }
+    }
+    .task(id: raw) {
+      inlineImage = nil
+      guard raw.lowercased().hasPrefix("data:image/"), raw.utf8.count <= 16 * 1024 * 1024,
+        (try? session.checkActive()) != nil
+      else { return }
+      let decoded = await NativeEntityIconLoader.loadImage(
+        reference: raw, session: session, maximumPixelSize: 960)
+      guard !Task.isCancelled else { return }
+      inlineImage = decoded
+    }
+  }
+
+  /// 同源 API 保留部署子路径；危险协议、控制字符、协议相对地址与 URL 凭据直接拒绝。
+  private func remoteReference(_ raw: String) -> String? {
+    guard !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+      !raw.hasPrefix("//")
+    else { return nil }
+    if raw.hasPrefix("/api/") {
+      guard let input = URLComponents(string: raw),
+        var resolved = URLComponents(
+          url: session.instance.address.url.appendingPathComponent(String(input.path.dropFirst())),
+          resolvingAgainstBaseURL: false)
+      else { return nil }
+      resolved.percentEncodedQuery = input.percentEncodedQuery
+      return resolved.url?.absoluteString
+    }
+    if raw.range(of: #"^/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|gif)$"#, options: .regularExpression)
+      != nil
+    {
+      return raw
+    }
+    guard let url = URLComponents(string: raw),
+      ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+      url.host?.isEmpty == false, url.user == nil, url.password == nil
+    else { return nil }
+    return url.url?.absoluteString
+  }
+}
+
 /// 有界解码的插件 UI 节点。
 struct NativePluginJSONNode: Identifiable, Sendable {
   let id: String
@@ -2729,6 +2825,89 @@ struct NativePluginJSONNode: Identifiable, Sendable {
   let props: [String: JSONValue]
   let events: [String: JSONValue]
   let children: [NativePluginJSONNode]
+
+  /// Vuetify 的 PascalCase 与连字符别名共用渲染分支。
+  var componentName: String { component.lowercased().replacingOccurrences(of: "-", with: "") }
+
+  /// 标识行显式声明居中时，让图片在整个可用宽度内居中。
+  var centersContent: Bool {
+    classTokens.contains("justify-center") || classTokens.contains("text-center")
+      || styleValue("text-align") == "center"
+      || (["flex", "inline-flex"].contains(styleValue("display") ?? "")
+        && styleValue("justify-content") == "center")
+  }
+
+  /// 从组件属性或内联 CSS 中读取有限的正尺寸，忽略百分比等无法直接换算的值。
+  func imageDimension(_ key: String) -> CGFloat? {
+    let value = dimensionProp(key, fallback: styleDimension(key, fallback: 0))
+    return value > 0 ? min(value, 4096) : nil
+  }
+
+  /// 图片宽度优先服从显式尺寸，并应用 max-width 上限。
+  var imageWidth: CGFloat? {
+    guard let width = imageDimension("width") else { return imageDimension("max-width") }
+    return min(width, imageDimension("max-width") ?? width)
+  }
+
+  /// 轮播和图片按显式高度或宽高比布局，未声明时沿用紧凑图片高度。
+  var imageHeight: CGFloat {
+    let ratioText =
+      stringProp("aspect-ratio") ?? stringProp("aspectRatio") ?? styleValue("aspect-ratio") ?? ""
+    let parts = ratioText.split(separator: "/").compactMap {
+      Double($0.trimmingCharacters(in: .whitespaces))
+    }
+    let ratio = parts.count == 2 && parts[1] > 0 ? parts[0] / parts[1] : Double(ratioText) ?? 0
+    let height =
+      imageDimension("height") ?? (ratio.isFinite && ratio > 0 ? (imageWidth ?? 280) / ratio : 148)
+    return min(min(height, 4096), imageDimension("max-height") ?? height)
+  }
+
+  /// 图片圆角支持数值、CSS 和显式关闭，缺省保留原有 12 点圆角。
+  var imageRadius: CGFloat {
+    if props["rounded"]?.boolValue == false || stringProp("rounded") == "false" { return 0 }
+    if let value = doubleProp("rounded"), value >= 0 { return min(value, 4096) }
+    return min(styleDimension("border-radius", fallback: 12), 4096)
+  }
+
+  /// 轮播高度下传到实际图片，图片或 item 自己声明的高度与比例保持优先。
+  var carouselItems: [NativePluginJSONNode] {
+    children.map { $0.inheritingImageHeight(imageDimension("height") ?? 148) }
+  }
+
+  /// 复制局部轮播子树，不修改原始节点，也不拉伸说明中的小图标。
+  private func inheritingImageHeight(_ height: CGFloat?) -> NativePluginJSONNode {
+    guard componentName != "vcarousel" else { return self }
+    var inheritedProps = props
+    if ["vcarouselitem", "vimg", "img"].contains(componentName),
+      imageDimension("height") == nil, stringProp("aspect-ratio") == nil,
+      stringProp("aspectRatio") == nil, styleValue("aspect-ratio") == nil, let height
+    {
+      inheritedProps["height"] = .number(Double(height))
+    }
+    let nextHeight = imageDimension("height") ?? height
+    let stops =
+      ["vimg", "img"].contains(componentName)
+      || (componentName == "vcarouselitem" && stringProp("src") != nil)
+      || stringProp("aspect-ratio") != nil || stringProp("aspectRatio") != nil
+      || styleValue("aspect-ratio") != nil
+    return NativePluginJSONNode(
+      id: id, component: component, text: text, html: html, props: inheritedProps, events: events,
+      children: stops ? children : children.map { $0.inheritingImageHeight(nextHeight) })
+  }
+
+  /// 表头和每行使用相同列宽，避免图片或长文字改变后续列的起点。
+  func tableColumnWidth(_ index: Int, rows: [[NativePluginTableCell]]) -> CGFloat {
+    rows.reduce(CGFloat(88)) { width, row in
+      guard row.indices.contains(index), let node = row[index].node else { return width }
+      return max(width, node.descendantImageWidth)
+    }
+  }
+
+  /// 递归计算图片单元格的最小宽度，限制单张图片撑大的横向滚动区域。
+  private var descendantImageWidth: CGFloat {
+    if ["vimg", "img"].contains(componentName) { return min(imageWidth ?? 120, 280) }
+    return children.map(\.descendantImageWidth).max() ?? 0
+  }
 
   /// 有界递归解析插件 JSON 数组（深度上限 32、节点总数上限 8000）。
   /// 状态矩阵类页面（站点 × 日期）单页即可达数千节点，预算过小会静默截断后半部分内容。
@@ -2818,7 +2997,7 @@ struct NativePluginJSONNode: Identifiable, Sendable {
 
   /// `VIcon` 的 `text` / `icon` 是 MDI 图标名，不是可读文字，不能混入标题、徽标或表格文本。
   var isIcon: Bool {
-    let name = component.lowercased()
+    let name = componentName
     return name == "vicon" || name == "v-icon"
   }
 
@@ -2835,10 +3014,12 @@ struct NativePluginJSONNode: Identifiable, Sendable {
 
   /// 子树是否包含需要原生控件呈现的元素（徽标、图标、按钮、链接、图片），决定表格单元格的渲染方式。
   var containsRichContent: Bool {
-    let name = component.lowercased()
-    if ["vchip", "vicon", "v-icon", "vbtn", "a", "vimg", "img", "vavatar", "vprogresslinear"]
-      .contains(name)
-    {
+    let name = componentName
+    if [
+      "vchip", "vicon", "vbtn", "a", "vimg", "img", "vavatar", "vprogresslinear", "vcarousel",
+      "vcarouselitem",
+    ]
+    .contains(name) {
       return true
     }
     return children.contains { $0.containsRichContent }
