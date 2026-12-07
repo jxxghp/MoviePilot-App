@@ -15,16 +15,21 @@ import org.junit.Test
 
 /** 阿里云余额 v1.6.14 真实节点结构回归；数据与 PNG 为本地合成，不读取余额/凭据或执行动作。 */
 class NativePluginAliyunDashboardTest {
+    /** 解析单个合成节点，直接交给生产节点规划入口。 */
     private fun obj(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    /** 读取随测试打包的阿里云余额结构夹具，不访问网络或真实账号。 */
     private fun cases(): JsonArray {
         val stream = requireNotNull(javaClass.getResourceAsStream("/plugin-dashboard/aliyunbalance-synthetic.json"))
         val suite = stream.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
         return suite["cases"]!!.jsonArray
     }
 
+    /** 按场景标识返回夹具中的仪表盘响应。 */
     private fun payload(id: String): JsonObject = cases().map { it.jsonObject }
         .first { (it["id"] as JsonPrimitive).content == id }["payload"]!!.jsonObject
 
+    /** 取出响应首行，检查插件原始 Logo 包装结构。 */
     private fun logoNode(id: String): JsonObject = payload(id)["elements"]!!.jsonArray[0].jsonObject
 
     /** 必须经生产 VBtn 规划入口保留 VImg，tooltip 不可替代可视图片。 */
@@ -54,6 +59,7 @@ class NativePluginAliyunDashboardTest {
         val bytes = Base64.getDecoder().decode(uri.substringAfter(','))
         assertEquals(159, bytes.size)
         assertEquals(listOf(137, 80, 78, 71, 13, 10, 26, 10), bytes.take(8).map { it.toInt() and 255 })
+        /** 按 PNG 大端字节序读取 IHDR 中的宽高。 */
         fun int32(offset: Int): Int = (offset until offset + 4).fold(0) { result, index -> (result shl 8) or (bytes[index].toInt() and 255) }
         assertEquals(604, int32(16))
         assertEquals(166, int32(20))

@@ -277,7 +277,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver",
-                    "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images",
+                    "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                 }:
@@ -2376,6 +2376,10 @@ export async function get(moduleName) {
             self.reply(403, {"success": False})
             return
         plugin_id = endpoint.rsplit("/", 1)[-1]
+        if mode == "plugin-images" and plugin_id == "DemoPlugin":
+            page = json.loads((Path(__file__).resolve().parents[2] / "shared/fixtures/plugin-dashboard-images.json").read_text())["page"]
+            self.reply(200, {"success": True, "message": "", "data": {"page": page}})
+            return
         if mode == "animated-images" and plugin_id == "DemoPlugin":
             page = [
                 {"component": "VImg", "props": {"src": f"https://images.example.test/animated/{filename}", "alt": label}}
@@ -2498,6 +2502,10 @@ export async function get(moduleName) {
             return
         if name != "a":
             self.reply(403, {"success": False})
+            return
+        if mode == "plugin-images":
+            page = json.loads((Path(__file__).resolve().parents[2] / "shared/fixtures/plugin-dashboard-images.json").read_text())["page"]
+            self.reply(200, {"success": True, "data": {"id": "DemoPlugin", "name": "图片回归", "key": "", "render_mode": "vuetify", "elements": page}})
             return
         self.reply(
             200,

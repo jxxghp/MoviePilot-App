@@ -44,6 +44,18 @@ class NativeFixtureTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
+    def test_plugin_image_page_and_dashboard_share_synthetic_nodes(self):
+        """页面和仪表盘提供同一份合成图片树，读取不会隐式执行按钮 API。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"plugin-images","reset":true}')[0], 200)
+        status, page = self.request("/a/api/v1/plugin/page/DemoPlugin", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        status, dashboard = self.request("/a/api/v1/plugin/dashboard/DemoPlugin", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(page["data"]["page"], dashboard["data"]["elements"])
+        self.assertEqual(page["data"]["page"][0]["content"][0]["component"], "VBtn")
+        self.assertEqual(page["data"]["page"][0]["content"][0]["content"][0]["props"]["height"], 33)
+        self.assertNotIn("GET api/v1/plugin/reset/DemoPlugin", self.server.profiles["a"]["counts"])
+
     def test_latest_watch_state_distinguishes_counts_and_unknown(self):
         """观看状态夹具允许真实 HTTP 刷新，不把未知值补成零或勾选。"""
         for mode, expected in [("watch-state", 8), ("watch-state-refreshed", 7)]:

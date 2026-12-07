@@ -16,7 +16,10 @@ import org.junit.Test
 
 /** 插件仪表盘图片回归：直接测试生产规划入口，不依赖网络、Rust 宿主或 Android 设备。 */
 class NativePluginDataImageTest {
+    /** 解析单个节点或属性对象，供生产规划器直接读取。 */
     private fun obj(raw: String): JsonObject = Json.parseToJsonElement(raw).jsonObject
+
+    /** 解析子节点数组，覆盖富内容与忽略节点的遍历边界。 */
     private fun arr(raw: String): JsonArray = Json.parseToJsonElement(raw).jsonArray
     private val png = "data:image/png;base64,iVBORw0KGgo="
 

@@ -2304,6 +2304,96 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 从真实登录和插件页验证图片按钮、富文本、轮播、表格与图片代理，不触发外部服务。
+  func testNativePluginDashboardImages() async throws {
+    let app = try await signInToNativeBusiness(mode: "plugin-images")
+    defer { app.terminate() }
+    openOverflowItem("native-overflow-plugin-market", app: app)
+    let plugin = app.descendants(matching: .any)["native-installed-card-DemoPlugin"].firstMatch
+    XCTAssertTrue(plugin.waitForExistence(timeout: 12))
+    tap(plugin, app: app)
+    let logo = app.descendants(matching: .any)["native-plugin-image-阿里云"].firstMatch
+    XCTAssertTrue(logo.waitForExistence(timeout: 10))
+    XCTAssertEqual(logo.frame.width, 120, accuracy: 1)
+    XCTAssertEqual(logo.frame.height, 33, accuracy: 1)
+    try await assertPluginImagePixels(logo)
+    XCTAssertFalse(app.staticTexts["在新标签页打开插件详情"].exists)
+    let link = app.descendants(matching: .any)["native-plugin-image-链接图片"].firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 10))
+    try await assertPluginImagePixels(link)
+    XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "富文本说明")).count, 1)
+    capture("native-plugin-images-buttons-links")
+
+    let first = app.descendants(matching: .any)["native-plugin-image-轮播一"].firstMatch
+    reveal(first, app: app)
+    // SwiftUI 无障碍返回 contain 后的可见图像边界，宽幅 PNG 在 280×80 容器内约高 77 点。
+    XCTAssertEqual(first.frame.width, 280, accuracy: 1)
+    XCTAssertEqual(first.frame.height, min(80, first.frame.width * 33 / 120), accuracy: 1)
+    first.swipeLeft()
+    let second = app.descendants(matching: .any)["native-plugin-image-轮播二"].firstMatch
+    XCTAssertTrue(second.waitForExistence(timeout: 10))
+    XCTAssertEqual(second.frame.width, 280, accuracy: 1)
+    XCTAssertEqual(second.frame.height, min(80, second.frame.width * 33 / 120), accuracy: 1)
+    try await assertPluginImagePixels(second)
+    capture("native-plugin-images-carousel")
+
+    let tableImage = app.descendants(matching: .any)["native-plugin-image-表格图片"].firstMatch
+    reveal(tableImage, app: app)
+    try await assertPluginImagePixels(tableImage)
+    XCTAssertEqual(app.staticTexts["名称"].frame.minX, app.staticTexts["图片行"].frame.minX, accuracy: 1)
+    XCTAssertEqual(app.staticTexts["名称"].frame.minX, app.staticTexts["文字行"].frame.minX, accuracy: 1)
+    let actionImage = app.descendants(matching: .any)["native-plugin-image-动作图片"].firstMatch
+    reveal(actionImage, app: app)
+    let before = try await stats()
+    XCTAssertNil(before["a"]?["GET api/v1/plugin/reset/DemoPlugin"])
+    tap(actionImage, app: app)
+    try await Task.sleep(for: .milliseconds(500))
+    let after = try await stats()
+    XCTAssertEqual(after["a"]?["GET api/v1/plugin/reset/DemoPlugin"], 1)
+    XCTAssertGreaterThan(after["a"]?["image-served"] ?? 0, 0)
+    XCTAssertNil(after["a"]?["image-auth-rejected"])
+    XCTAssertEqual(after["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+    capture("native-plugin-images-table-action")
+  }
+
+  /// 检查实际截图中的橙色与白色条纹，失败占位或透明背景无法通过。
+  private func assertPluginImagePixels(_ element: XCUIElement) async throws {
+    for _ in 0..<30 {
+      let image = element.screenshot().image
+      if let cgImage = image.cgImage {
+        var pixels = [UInt8](repeating: 0, count: 64 * 18 * 4)
+        let found = pixels.withUnsafeMutableBytes { buffer -> Bool in
+          guard
+            let context = CGContext(
+              data: buffer.baseAddress, width: 64, height: 18, bitsPerComponent: 8,
+              bytesPerRow: 64 * 4,
+              space: CGColorSpaceCreateDeviceRGB(),
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          else { return false }
+          context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 64, height: 18))
+          let values = buffer.bindMemory(to: UInt8.self)
+          var orange = 0
+          var white = 0
+          for index in stride(from: 0, to: values.count, by: 4) {
+            if values[index] > 220 && values[index + 1] > 60 && values[index + 1] < 170
+              && values[index + 2] < 60
+            {
+              orange += 1
+            }
+            if values[index] > 220 && values[index + 1] > 220 && values[index + 2] > 220 {
+              white += 1
+            }
+          }
+          return orange > 20 && white > 20
+        }
+        if found { return }
+      }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTFail("插件图片未呈现合成 PNG 的实际像素")
+  }
+
   /// 从真实插件页读取 GIF/APNG/WebP 像素变化，离开并返回后保持播放且不重复请求。
   func testNativeAnimatedImagesKeepPlayingAfterReturn() async throws {
     let app = try await signInToNativeBusiness(mode: "animated-images")

@@ -17,6 +17,7 @@ internal fun normalizeVuetifyDataComponent(component: String): String = when (co
     else -> component
 }
 
+/** 统一过滤 JSON null，避免将其当成图片地址或可见文案。 */
 private fun JsonObject.nodeString(key: String): String? =
     (this[key] as? JsonPrimitive)?.content?.takeUnless { it == "null" }
 
@@ -117,6 +118,7 @@ internal fun collectAllText(nodes: JsonArray): String {
 /** 保留表格单元格原始节点，沿用最多 15 行/6 列的展示上限，并兼容 children。 */
 internal fun extractVuetifyTableRows(nodes: JsonArray): List<List<JsonObject>> {
     val rows = mutableListOf<List<JsonObject>>()
+    /** 有界遍历表格包装，忽略脚本与样式节点。 */
     fun visit(children: JsonArray) {
         children.forEach { element ->
             if (rows.size >= 15) return
@@ -142,6 +144,7 @@ internal fun planVuetifyTableColumnWidths(rows: List<List<JsonObject>>): List<Fl
 /** 为轮播图继承有效高度，保留 item/图片自身显式尺寸（包括 CSS），仅改变轮播局部节点树。 */
 internal fun planVuetifyCarouselItems(props: JsonObject, nodes: JsonArray): List<JsonElement> {
     val parentHeight = parseVuetifyImage(props).heightDp
+    /** 高度仅沿轮播局部树继承，遇到显式图片尺寸时停止覆盖。 */
     fun inherit(element: JsonElement, inheritedHeight: Float?): JsonElement {
         val obj = element as? JsonObject ?: return element
         val component = normalizeVuetifyDataComponent(obj.nodeString("component").orEmpty())
