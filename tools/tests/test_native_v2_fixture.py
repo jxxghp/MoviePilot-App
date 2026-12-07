@@ -364,6 +364,20 @@ class NativeFixtureTests(unittest.TestCase):
         status, after = self.request(base + "media/status", query, token=tok)
         self.assertTrue(after["data"][0]["subscribed"])
 
+    def test_multipart_version_has_its_own_ordered_queue(self):
+        """另一版本发现与各段播放清单使用独立条目标识和媒体源。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"multipart","reset":true}')[0], 200)
+        for prefix in ["multi-main", "multi-alt"]:
+            status, response = self.request(f"/a/api/v1/mediaserver/detail?itemid={prefix}&server=Emby", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            detail = response["data"]
+            self.assertEqual(detail["part_count"], 2)
+            self.assertEqual([part["item_id"] for part in detail["parts"]], [prefix, prefix + "-cd2"])
+            for part in detail["parts"]:
+                _, stream = self.request(f"/a/api/v1/mediaserver/stream-info?itemid={part['item_id']}&media_source_id={part['media_source_id']}", token="synthetic-native-a")
+                self.assertEqual(stream["data"]["item_id"], part["item_id"])
+                self.assertEqual(stream["data"]["media_source_id"], part["media_source_id"])
+
     def test_mediaserver_stream_info_and_range_stream(self):
         """媒体流清单签发同源 Cookie，流接口严格校权并支持 206 Range 切片。"""
         req = Request(

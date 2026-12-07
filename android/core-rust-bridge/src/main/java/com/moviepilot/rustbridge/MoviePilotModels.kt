@@ -1572,6 +1572,28 @@ data class MediaRatingBadgeDto(
     val label: String = "",
 )
 
+/** 分卷作品的一段，按后端返回顺序使用各自条目与媒体源播放。 */
+@Serializable
+data class MediaServerPartDto(
+    val itemId: String,
+    val index: Int,
+    val name: String = "",
+    val durationMs: Long? = null,
+    val path: String? = null,
+    val mediaSourceId: String? = null,
+)
+
+/** 分卷版本发现规则，媒体源不是独立条目的服务器保持原有语义。 */
+object MediaServerMultipart {
+    /** 对独立版本条目重新查询详情，禁止串接主版本分卷。 */
+    fun detailItemId(itemId: String, sourceId: String?, serverType: String): String =
+        if (serverType.lowercase() in setOf("emby", "jellyfin") && !sourceId.isNullOrBlank()) sourceId.trim() else itemId
+
+    /** 旧接口、空队列和不完整队列不展示选段，服务端排序保持原样。 */
+    fun playableParts(parts: List<MediaServerPartDto>): List<MediaServerPartDto> =
+        parts.takeIf { it.size > 1 && it.all { part -> part.itemId.isNotBlank() } && it.map { part -> part.itemId }.distinct().size == it.size }.orEmpty()
+}
+
 /** 媒体服务器条目完整详情（对应 `GET /api/v1/mediaserver/detail`）。 */
 @Serializable
 data class MediaServerItemDetailDto(
@@ -1621,6 +1643,8 @@ data class MediaServerItemDetailDto(
     val playedPercentage: Double = 0.0,
     val resumePositionMs: Long = 0L,
     val mediaSources: List<MediaServerSourceDto> = emptyList(),
+    val partCount: Int? = null,
+    val parts: List<MediaServerPartDto> = emptyList(),
     val playUrl: String? = null,
     val canPlay: Boolean = false,
 )

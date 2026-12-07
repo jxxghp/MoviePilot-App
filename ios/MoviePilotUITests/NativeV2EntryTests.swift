@@ -2879,6 +2879,56 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(strmToggle.value as? String, "1")
   }
 
+  /// 从详情选段实播，并从首段末尾自动换段，累计时间不能重置为零。
+  func testNativeMultipartSelectionAndAutomaticPlayback() async throws {
+    let app = try await signInToNativeBusiness("a", mode: "multipart")
+    defer { app.terminate() }
+    tap(tabButton("发现", app: app), app: app)
+    let card = app.buttons["native-discover-poster-latest|Emby|multi-main"].firstMatch
+    reveal(card, app: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    tap(card, app: app)
+    let version = app.buttons["native-mediaserver-preplay-source"].firstMatch
+    reveal(version, app: app)
+    XCTAssertTrue(version.waitForExistence(timeout: 10))
+    tap(version, app: app)
+    tap(app.buttons["另一版本"].firstMatch, app: app)
+    let second = app.buttons["native-mediaserver-part-2"].firstMatch
+    reveal(second, app: app)
+    XCTAssertTrue(second.waitForExistence(timeout: 10))
+    tap(second, app: app)
+    let pause = app.buttons["暂停"].firstMatch
+    XCTAssertTrue(pause.waitForExistence(timeout: 15))
+    pause.tap()
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let duration = app.buttons["playback-duration"].firstMatch
+    XCTAssertEqual(duration.label, "01:20")
+    XCTAssertTrue(elapsed.label.hasPrefix("00:4"), elapsed.label)
+    var counts = try await stats()
+    XCTAssertGreaterThan(counts["a"]?["stream-info:multi-alt-cd2:multi-alt-source2"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["stream-info:multi-main-cd2:multi-main-source2"] ?? 0, 0)
+    capture("multipart-second-segment-cumulative-time")
+    // 用真实触摸跨过段边界，再让解码器真实播放结束并触发下一段。
+    let progress = app.sliders["playback-progress"].firstMatch
+    progress.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.5)).press(
+      forDuration: 0.15,
+      thenDragTo: progress.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.5)))
+    for _ in 0..<40 {
+      counts = try await stats()
+      if (counts["a"]?["stream-info:multi-alt:multi-alt"] ?? 0) > 0 { break }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    capture("multipart-after-cross-part-seek")
+    XCTAssertGreaterThan(counts["a"]?["stream-info:multi-alt:multi-alt"] ?? 0, 0)
+    for _ in 0..<120 {
+      counts = try await stats()
+      if (counts["a"]?["stream-info:multi-alt-cd2:multi-alt-source2"] ?? 0) >= 2 { break }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    XCTAssertGreaterThanOrEqual(counts["a"]?["stream-info:multi-alt-cd2:multi-alt-source2"] ?? 0, 2)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 验证章节高亮、横竖屏锁定恢复、铺满与方向互不干扰、小窗入口和更多菜单。
   func testNativeVideoChapterSeekKeepsCurrentMarker() async throws {
     let app = try await signInToNativeBusiness("a", mode: "mediaserver")
@@ -2906,42 +2956,25 @@ final class NativeV2EntryTests: XCTestCase {
     let orientation = app.buttons["video-playback-orientation"].firstMatch
     let pip = app.buttons["video-playback-pip"].firstMatch
     let more = app.buttons["video-playback-more"].firstMatch
+    // 默认横屏显示顶栏快捷按钮，竖屏将它们收进更多菜单。
     XCTAssertTrue(aspect.isHittable)
     XCTAssertTrue(orientation.isHittable)
     XCTAssertTrue(pip.exists)
     XCTAssertEqual(aspect.value as? String, "适应")
     aspect.tap()
     XCTAssertEqual(aspect.value as? String, "铺满裁剪")
-    XCTAssertGreaterThan(app.windows.firstMatch.frame.height, app.windows.firstMatch.frame.width)
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
     XCTAssertTrue(app.buttons["播放"].firstMatch.exists)
     XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
     aspect.tap()
     XCTAssertEqual(aspect.value as? String, "适应")
-    try await assertVideoScreenLockRecovery(app, landscape: false)
-    capture("player-refined-portrait-chapters")
+    try await assertVideoScreenLockRecovery(app, landscape: true)
+    capture("player-refined-landscape-chapters")
     more.tap()
     XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
     XCTAssertFalse(app.buttons["画面适应"].firstMatch.exists)
-    capture("player-more-portrait")
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
-    orientation.tap()
-    let landscape = XCTNSPredicateExpectation(
-      predicate: NSPredicate { _, _ in
-        app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
-      }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 8), .completed)
-    XCTAssertEqual(aspect.value as? String, "适应")
-    try await assertVideoScreenLockRecovery(app, landscape: true)
-    capture("player-refined-landscape-chapters")
-    aspect.tap()
-    XCTAssertEqual(aspect.value as? String, "铺满裁剪")
-    XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
-    capture("player-landscape-fill")
-    aspect.tap()
-    more.tap()
-    XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["画面填充"].firstMatch.exists)
+    XCTAssertFalse(app.buttons["铺满屏幕"].firstMatch.exists)
     capture("player-more-landscape")
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
     orientation.tap()
@@ -2950,6 +2983,21 @@ final class NativeV2EntryTests: XCTestCase {
         app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
       }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
+    XCTAssertFalse(aspect.exists)
+    XCTAssertFalse(pip.exists)
+    try await assertVideoScreenLockRecovery(app, landscape: false)
+    capture("player-refined-portrait-chapters")
+    more.tap()
+    XCTAssertTrue(app.buttons["章节"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["铺满屏幕"].firstMatch.exists)
+    XCTAssertTrue(app.buttons["投屏与隔空播放"].firstMatch.exists)
+    capture("player-more-portrait")
+    app.buttons["铺满屏幕"].firstMatch.tap()
+    XCTAssertGreaterThan(app.windows.firstMatch.frame.height, app.windows.firstMatch.frame.width)
+    XCTAssertEqual(app.staticTexts["playback-elapsed"].firstMatch.label, "00:10")
+    more.tap()
+    XCTAssertTrue(app.buttons["适应屏幕"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["适应屏幕"].firstMatch.tap()
     app.buttons["播放"].firstMatch.tap()
     try await assertVideoScreenLockRecovery(app, landscape: false, playing: true)
   }

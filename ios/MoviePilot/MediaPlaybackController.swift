@@ -44,6 +44,7 @@ private final class ChapterPositionSlider: UISlider {
       setNeedsLayout()
     }
   }
+  var timelineOffsetMs = 0 { didSet { if timelineOffsetMs != oldValue { setNeedsLayout() } } }
   var durationMs = 0 { didSet { if durationMs != oldValue { setNeedsLayout() } } }
   /// 仅在跨越章节边界时刷新标记，避免每次心跳都触发整条时间轴布局。
   override var value: Float {
@@ -58,7 +59,7 @@ private final class ChapterPositionSlider: UISlider {
   private func chapterIndex(at progress: Float) -> Int? {
     guard durationMs > 0 else { return nil }
     let current = Int((Double(progress) * Double(durationMs)).rounded())
-    return chapters.lastIndex { $0.startMs <= current }
+    return chapters.lastIndex { $0.startMs + timelineOffsetMs <= current }
   }
 
   /// 标记作为滑块的同级按钮，保留原生滑块与章节各自的辅助功能焦点。
@@ -76,8 +77,9 @@ private final class ChapterPositionSlider: UISlider {
     let active = chapterIndex(at: value)
     for (index, button) in chapterButtons.enumerated() {
       let chapter = chapters[index]
-      button.isHidden = durationMs <= 0 || chapter.startMs >= durationMs
-      let fraction = durationMs > 0 ? CGFloat(chapter.startMs) / CGFloat(durationMs) : 0
+      button.isHidden = durationMs <= 0 || chapter.startMs + timelineOffsetMs >= durationMs
+      let fraction =
+        durationMs > 0 ? CGFloat(chapter.startMs + timelineOffsetMs) / CGFloat(durationMs) : 0
       if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
       let frame = convert(
         CGRect(
@@ -355,7 +357,10 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
   let album: String?
   let subtitle: String?
   let mediaSourceId: String?
+  let partGroupID: String?
+  let durationMs: Int?
 
+  /// 创建分集、曲目或分卷队列项；分卷元数据仅用于累计时间轴。
   init(
     itemId: String,
     title: String,
@@ -364,7 +369,9 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
     artist: String? = nil,
     album: String? = nil,
     subtitle: String? = nil,
-    mediaSourceId: String? = nil
+    mediaSourceId: String? = nil,
+    partGroupID: String? = nil,
+    durationMs: Int? = nil
   ) {
     self.itemId = itemId
     self.title = title
@@ -374,6 +381,19 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
     self.album = album
     self.subtitle = subtitle
     self.mediaSourceId = mediaSourceId
+    self.partGroupID = partGroupID
+    self.durationMs = durationMs
+  }
+
+  /// 展开一个作品自己的分卷，媒体源和段内进度不从首段借用。
+  static func parts(detail: MediaServerItemDetailDTO, title: String, artworkURL: String?) -> [Self]
+  {
+    MediaServerMultipart.playableParts(detail.parts).enumerated().map { offset, part in
+      Self(
+        itemId: part.itemId, title: title, server: detail.server, artworkURL: artworkURL,
+        subtitle: "第 \(offset + 1) 段 · \(part.name ?? title)", mediaSourceId: part.mediaSourceId,
+        partGroupID: detail.id, durationMs: part.durationMs)
+    }
   }
 }
 
@@ -411,6 +431,22 @@ final class MediaPlaybackClient {
   /// 创建与当前实例严格同源的弹幕代理仓库客户端。
   func makeDanmakuRepository() -> DanmakuRepository {
     DanmakuRepository(address: address, accessToken: accessToken)
+  }
+
+  /// 读取分卷发现详情；旧接口或请求失败时不影响现有单文件起播。
+  func loadDetail(itemId: String, server: String?) async -> MediaServerItemDetailDTO? {
+    var query = [URLQueryItem(name: "itemid", value: itemId)]
+    if let server { query.append(URLQueryItem(name: "server", value: server)) }
+    var request = URLRequest(
+      url: endpoint(["api", "v1", "mediaserver", "detail"], queryItems: query))
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    guard let (data, response) = try? await session.data(for: request),
+      (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4_194_304
+    else { return nil }
+    let envelope = try? JSONDecoder().decode(
+      MediaPlaybackEnvelope<MediaServerItemDetailDTO>.self, from: data)
+    return envelope?.success == true ? envelope?.data : nil
   }
 
   /// 使用当前实例访问令牌读取已入库条目、流地址和外挂字幕清单，支持指定多版本媒体源。
@@ -1330,7 +1366,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let securityScopeLease: SecurityScopedResourceLease?
   /// 当前播放是否绑定 MoviePilot 服务会话；本地文件与外部直链不随服务切换或登出而中断。
   let isSessionBound: Bool
-  private let queue: [MediaPlaybackQueueItem]
+  private var queue: [MediaPlaybackQueueItem]
   private var queueIndex: Int
   private var engine: (any PlaybackEngine)?
   private var enginePlan: PlaybackEngineResolutionPlan?
@@ -2102,7 +2138,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       }
       completion(items)
     }
-    return UIMenu(title: L10n.text("选集"), children: [dynamicElement])
+    return UIMenu(title: L10n.text(multipartQueueIndices.isEmpty ? "选集" : "选段"), children: [dynamicElement])
   }
 
   /// 底部字幕按钮的原生 iOS 实时弹出菜单（内嵌与外挂轨道实时同步选中态与加载状态）。
@@ -5028,20 +5064,42 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     ])
   }
 
+  /// 当前分卷作品在整季队列中的实际下标，普通分集与音乐不累计时长。
+  private var multipartQueueIndices: [Int] {
+    guard !isAudioPlayback, queue.indices.contains(queueIndex),
+      let group = queue[queueIndex].partGroupID
+    else { return [] }
+    return queue.indices.filter { queue[$0].partGroupID == group }
+  }
+
+  /// 用运行时长替换当前段估计，所有段时长已知时才生成累计时间轴。
+  private func multipartTimeline(duration: Int) -> MultipartPlaybackTimeline? {
+    let indices = multipartQueueIndices
+    guard let index = indices.firstIndex(of: queueIndex) else { return nil }
+    return MultipartPlaybackTimeline(
+      durations: indices.map { queue[$0].durationMs }, index: index, currentDurationMs: duration)
+  }
+
   /// 以当前解码状态更新进度、可用轨道、锁屏信息和本地续播点。
   private func refreshPlaybackState() {
     guard !closed else { return }
+    episodeListButton.accessibilityLabel = L10n.text(multipartQueueIndices.isEmpty ? "选集" : "选段")
     let current = max(0, engine?.currentTimeMs ?? 0)
     let duration = max(0, engine?.durationMs ?? 0)
     let isPlaying = engine?.isPlaying == true
+    let timeline = multipartTimeline(duration: duration)
+    let offset = timeline?.offsetMs ?? 0
+    let displayDuration = timeline?.durationMs ?? duration
     if !isAudioPlayback {
       positionSlider.chapters = manifest.chapters
-      positionSlider.durationMs = duration
+      positionSlider.timelineOffsetMs = offset
+      positionSlider.durationMs = displayDuration
     }
 
     if !isScrubbing {
       positionSlider.isEnabled = (engine?.isSeekable == true) && duration > 0
-      let progressValue = duration > 0 ? min(1, Double(current) / Double(duration)) : 0
+      let progressValue =
+        displayDuration > 0 ? min(1, Double(current + offset) / Double(displayDuration)) : 0
       lastKnownProgress = progressValue
       positionSlider.value = Float(progressValue)
       updateTimeLabels(current: current, duration: duration)
@@ -5122,6 +5180,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 更新已播时长与总时长/剩余时长标签。
   private func updateTimeLabels(current: Int, duration: Int) {
+    let timeline = multipartTimeline(duration: duration)
+    setTimeLabels(
+      current: current + (timeline?.offsetMs ?? 0), duration: timeline?.durationMs ?? duration)
+  }
+
+  /// 将已转换的累计或单段时间写入标签，拖动预览不改变段内播放进度。
+  private func setTimeLabels(current: Int, duration: Int) {
     elapsedLabel.text = Self.format(milliseconds: current)
     if showRemainingTime && duration > 0 {
       durationLabel.text = "-\(Self.format(milliseconds: max(0, duration - current)))"
@@ -5462,7 +5527,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   }
 
   /// 加载队列中的另一首单曲或另一集视频，非阻塞切换媒体并清理上一集外挂字幕缓存。
-  private func switchTrack(at index: Int) {
+  private func switchTrack(at index: Int, startPositionMs: Int? = nil) {
     guard trackSwitchTask == nil, queue.indices.contains(index),
       index != queueIndex, let client
     else { return }
@@ -5489,6 +5554,19 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     trackSwitchTask = Task { [weak self] in
       guard let self else { return }
       do {
+        var nextQueue = self.queue
+        var item = item
+        if !wasAudio, item.partGroupID == nil,
+          let detail = await client.loadDetail(
+            itemId: item.itemId, server: item.server ?? self.manifest.server)
+        {
+          let parts = MediaPlaybackQueueItem.parts(
+            detail: detail, title: item.title, artworkURL: item.artworkURL)
+          if !parts.isEmpty {
+            nextQueue.replaceSubrange(index...index, with: parts)
+            item = parts[0]
+          }
+        }
         let nextManifest: MediaPlaybackManifest
         if !item.itemId.isEmpty {
           nextManifest = try await client.loadManifest(
@@ -5584,6 +5662,16 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.prepareResumePosition(automatically: self.resumeAutomatically)
         }
 
+        if let startPositionMs {
+          self.initialPlaybackPositionMs = max(0, startPositionMs)
+          self.savedProgress = nil
+          self.resumePromptShown = true
+        } else if item.partGroupID != nil {
+          self.initialPlaybackPositionMs = 0
+          self.savedProgress = nil
+          self.resumePromptShown = true
+        }
+        self.queue = nextQueue
         self.lastObservedPositionMs = self.initialPlaybackPositionMs
         self.lastObservedDurationMs = 0
         self.hasPlayedCurrentItem = false
@@ -5711,8 +5799,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   @objc private func scrubbingChanged() {
     let duration = max(0, engine?.durationMs ?? 0)
     guard duration > 0 else { return }
-    let previewCurrent = Int(Float(duration) * positionSlider.value)
-    updateTimeLabels(current: previewCurrent, duration: duration)
+    let displayDuration = multipartTimeline(duration: duration)?.durationMs ?? duration
+    let previewCurrent = Int(Float(displayDuration) * positionSlider.value)
+    setTimeLabels(current: previewCurrent, duration: displayDuration)
   }
 
   /// 用户松开滑块时将比例位置交给解码器并恢复进度同步。
@@ -5722,7 +5811,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       isScrubbing = false
       return
     }
-    let target = Int(Float(duration) * positionSlider.value)
+    let timeline = multipartTimeline(duration: duration)
+    let cumulativeTarget = Int(Float(timeline?.durationMs ?? duration) * positionSlider.value)
+    let mapped = timeline?.target(at: cumulativeTarget)
+    if let mapped, multipartQueueIndices.indices.contains(mapped.index) {
+      let nextIndex = multipartQueueIndices[mapped.index]
+      if nextIndex != queueIndex {
+        isScrubbing = false
+        switchTrack(at: nextIndex, startPositionMs: mapped.positionMs)
+        return
+      }
+    }
+    let target = mapped?.positionMs ?? cumulativeTarget
     engine?.seek(toMs: target)
     lastObservedPositionMs = target
     isScrubbing = false

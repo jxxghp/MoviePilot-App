@@ -1,5 +1,5 @@
 import { media } from '@kit.MediaKit';
-import { MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate } from '@moviepilot/core_rust_bridge';
+import { MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate } from '@moviepilot/core_rust_bridge';
 
 /** 字幕轨道选项（同时覆盖内封轨道与服务端 `/stream-subtitle` 外挂轨道）。 */
 export interface HarmonySubtitleOption {
@@ -32,6 +32,7 @@ export interface HarmonyQueueItem {
   mediaSource?: string;
   mediaId?: string;
   mediaSourceId?: string;
+  partGroupId?: string;
   trackNumber?: number;
   durationMs?: number;
   resumePositionMs?: number;
@@ -80,6 +81,9 @@ export interface HarmonyPlaybackRequest {
   isSessionBound?: boolean;
   queue?: HarmonyQueueItem[];
   queueIndex?: number;
+  partGroupId?: string;
+  requestedPartItemId?: string;
+  initialPositionMsOverride?: number;
   danmakuEnabled?: boolean;
   seriesName?: string;
   seasonNumber?: number;
@@ -295,4 +299,102 @@ export function buildPlaybackRequestFromStreamInfo(
     fileName: stream.fileName,
     fileSize: stream.fileSize
   };
+}
+
+/** 累计位置对应的实际队列下标和段内时间。 */
+export interface MultipartSeekTarget {
+  queueIndex: number;
+  positionMs: number;
+}
+
+/** 分卷展示时间轴，独立于解码、服务端上报与本地断点。 */
+export class MultipartPlaybackTimeline {
+  queueIndices: number[];
+  durations: number[];
+  index: number;
+  offsetMs: number;
+  durationMs: number;
+
+  /** 汇总已知段长，并保存当前段之前的累计偏移。 */
+  constructor(indices: number[], durations: number[], index: number) {
+    this.queueIndices = indices;
+    this.durations = durations;
+    this.index = index;
+    this.offsetMs = durations.slice(0, index).reduce((sum: number, value: number) => sum + value, 0);
+    this.durationMs = durations.reduce((sum: number, value: number) => sum + value, 0);
+  }
+
+  /** 只有当前作品所有段长已知时才启用累计时间轴。 */
+  static from(request: HarmonyPlaybackRequest, currentDurationMs: number): MultipartPlaybackTimeline | null {
+    const group = request.partGroupId;
+    const queue = request.queue ?? [];
+    if (!group) { return null; }
+    const indices: number[] = [];
+    const durations: number[] = [];
+    for (let i = 0; i < queue.length; i++) {
+      if (queue[i].partGroupId !== group) { continue; }
+      indices.push(i);
+      durations.push(i === request.queueIndex && currentDurationMs > 0 ? currentDurationMs : (queue[i].durationMs ?? 0));
+    }
+    const index = indices.indexOf(request.queueIndex ?? 0);
+    if (indices.length < 2 || index < 0 || durations.some((value: number) => value <= 0)) { return null; }
+    return new MultipartPlaybackTimeline(indices, durations, index);
+  }
+
+  /** 将累计位置映射为目标段，边界归下一段。 */
+  target(positionMs: number): MultipartSeekTarget {
+    let remaining = Math.min(this.durationMs, Math.max(0, positionMs));
+    for (let i = 0; i < this.durations.length; i++) {
+      if (remaining < this.durations[i] || i === this.durations.length - 1) {
+        return { queueIndex: this.queueIndices[i], positionMs: remaining };
+      }
+      remaining -= this.durations[i];
+    }
+    return { queueIndex: this.queueIndices[0], positionMs: 0 };
+  }
+}
+
+/** 分卷发现失败时保留原有单文件播放，不能让可选详情请求阻断起播。 */
+async function loadMultipartDetail(itemId: string, server: string): Promise<MpMediaServerDetail | null> {
+  try { return await MoviePilotRepository.shared().fetchMediaServerDetail(itemId, server); }
+  catch { return null; }
+}
+
+/** 起播前读取所选版本的完整分卷，把当前作品替换为各段并保留相邻剧集。 */
+export async function expandMultipartPlayback(request: HarmonyPlaybackRequest): Promise<HarmonyPlaybackRequest | null> {
+  const itemId = request.itemId ?? '';
+  if (request.isAudio || request.isSessionBound === false || !itemId || request.partGroupId || /^(file[.:]|local:|external:)/.test(itemId)) { return request; }
+  const repository = MoviePilotRepository.shared();
+  const base = await loadMultipartDetail(itemId, request.server ?? '');
+  if (!base) { return request.requestedPartItemId ? null : request; }
+  const detailId = multipartDetailItemId(itemId, request.mediaSourceId ?? '', base.serverType);
+  const detail = detailId === base.itemId ? base : await loadMultipartDetail(detailId, request.server ?? '');
+  const parts = playableMediaParts(detail?.parts);
+  if (parts.length === 0) { return request.requestedPartItemId ? null : request; }
+  const selected = request.requestedPartItemId
+    ? parts.findIndex((part) => part.itemId === request.requestedPartItemId) : 0;
+  if (selected < 0) { return null; }
+  const server = detail?.server || request.server || '';
+  const entries: HarmonyQueueItem[] = parts.map((part, index: number): HarmonyQueueItem => ({
+    itemId: part.itemId, title: `${request.title} · 第 ${index + 1} 段`, subtitle: part.name,
+    server: server, artworkUrl: request.artworkUrl, mediaSourceId: part.mediaSourceId,
+    durationMs: part.durationMs, partGroupId: `${server}:${detailId}`
+  }));
+  const queue = (request.queue ?? []).slice();
+  const baseIndex = Math.max(0, Math.min(request.queueIndex ?? 0, Math.max(0, queue.length - 1)));
+  queue.splice(baseIndex, queue.length > 0 ? 1 : 0, ...entries);
+  const part = parts[selected];
+  const stream = await repository.fetchVideoStreamInfo(part.itemId, server, part.mediaSourceId ?? '');
+  if (!stream) { return null; }
+  const next = buildPlaybackRequestFromStreamInfo(stream, entries[selected].title, entries[selected].subtitle ?? '', {
+    queue: queue, queueIndex: baseIndex + selected, overrideArtworkUrl: request.artworkUrl,
+    preferredAudioIndex: selected === 0 ? request.preferredAudioIndex : undefined,
+    preferredAudioLang: request.preferredAudioLang, preferredSubLang: request.preferredSubLang,
+    preferredExternalSubUrl: selected === 0 ? request.preferredExternalSubUrl : undefined,
+    disableSubtitles: request.disableSubtitles
+  });
+  next.title = entries[selected].title;
+  next.partGroupId = entries[selected].partGroupId;
+  next.initialPositionMsOverride = request.initialPositionMsOverride;
+  return next;
 }

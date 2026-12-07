@@ -1840,6 +1840,28 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 真实详情 HTTP 响应解析各段独立 ID、媒体源、时长；字段缺失时兼容旧后端。 */
+    @Test fun mediaServerDetailDecodesMultipartAndLegacyResponses() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "parts")
+            api.route = { exchange ->
+                exchange.reply(200, """{"success":true,"data":{"item_id":"movie","part_count":2,"parts":[
+                    {"item_id":"cd1","index":1,"name":"首段","duration_ms":60000,"media_source_id":"source1"},
+                    {"item_id":"cd2","index":2,"name":"后段","duration_ms":90000,"media_source_id":"source2"}]}}""")
+            }
+            val detail = repo.fetchMediaServerItemDetail("movie", "Home", enrichMetadata = false)!!
+            assertEquals(2, detail.partCount)
+            assertEquals(listOf("cd1", "cd2"), detail.parts.map { it.itemId })
+            assertEquals(listOf("source1", "source2"), detail.parts.map { it.mediaSourceId })
+            assertEquals(listOf(60_000L, 90_000L), detail.parts.map { it.durationMs })
+            api.route = { it.reply(200, """{"item_id":"movie"}""") }
+            val old = repo.fetchMediaServerItemDetail("movie", "Home", enrichMetadata = false)!!
+            assertNull(old.partCount)
+            assertTrue(old.parts.isEmpty())
+        }
+    }
+
     /** 继续观看单集入口补全同季分集队列并命中当前集索引；电影与单集季不返回队列。 */
     @Test fun continueWatchingSiblingEpisodesResolveSeasonQueueForEpisodesOnly() = runBlocking {
         ApiFixture().use { api ->

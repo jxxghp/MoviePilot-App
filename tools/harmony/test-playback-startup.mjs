@@ -45,6 +45,7 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
   const exports = {}
   vm.runInNewContext(compiled.outputText, {
     exports,
+    expandMultipartPlayback: async request => request,
     media: { createAVPlayer: async () => player },
     PlaybackPreferencesStore: { getLocalResumeMs: () => 0, getBufferProfile: () => 'standard' },
     HARMONY_SPEED_ENUMS: [1],

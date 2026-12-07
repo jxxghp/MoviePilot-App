@@ -131,6 +131,7 @@ import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPersonDto
 import com.moviepilot.rustbridge.MediaRatingBadgeDto
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerMultipart
 import com.moviepilot.rustbridge.MediaServerItemDetailDto
 import com.moviepilot.rustbridge.MediaServerSourceDto
 import com.moviepilot.rustbridge.MediaServerStreamTrackDto
@@ -544,6 +545,18 @@ fun MediaServerDetailScreen(
     } ?: false
     val isTv = d?.let { !isMusicAlbum && MoviePilotRepository.isTvType(it.mediaType.ifBlank { it.itemType }) } ?: false
     val activeServerName = d?.server?.ifBlank { server } ?: server
+    var partDetail by remember(screenKey) { mutableStateOf<MediaServerItemDetailDto?>(null) }
+    val partOwnerId = prePlayState.activeOwnerItemId ?: d?.itemId
+    val partSourceId = prePlayState.activeSource?.id
+    LaunchedEffect(d, partOwnerId, partSourceId) {
+        partDetail = null
+        val current = d ?: return@LaunchedEffect
+        val ownerId = partOwnerId ?: current.itemId
+        val targetId = MediaServerMultipart.detailItemId(ownerId, partSourceId, current.serverType)
+        val loaded = if (targetId == current.itemId) current else repository.fetchMediaServerItemDetail(targetId, activeServerName, enrichMetadata = false)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        partDetail = loaded
+    }
     val effectiveSources = prePlayState.activeSources
     val selectedSourceIndex = prePlayState.activeSourceIndex
     val selectedSource = prePlayState.activeSource
@@ -608,6 +621,7 @@ fun MediaServerDetailScreen(
         ).distinct().joinToString(" · ").ifBlank { "版本 ${fallbackIndex + 1}" }
     }
 
+    /** 构造同季或专辑队列，当前条目分卷由统一播放入口展开。 */
     fun buildSeasonOrAlbumQueue(currentDetail: MediaServerItemDetailDto): List<MediaPlaybackRequest> {
         if (episodes.isEmpty()) return emptyList()
         val seriesPrefix = currentDetail.seriesName.ifBlank { currentDetail.title }
@@ -674,6 +688,7 @@ fun MediaServerDetailScreen(
         queueIndex: Int = 0,
         launchInExternalPlayer: Boolean = false,
         prePlayOverride: ResolvedPrePlayPlayback? = null,
+        partItemId: String? = null,
     ) {
         scope.launch {
             feedback = null
@@ -714,6 +729,7 @@ fun MediaServerDetailScreen(
                         },
                         queue = queue,
                         queueIndex = queueIndex,
+                        requestedPartItemId = partItemId,
                         externalPlayUrl = d?.playUrl,
                         externalPlaybackRequested = launchInExternalPlayer,
                         preferredAudioIndex = resolvedPrePlay?.preferredAudioIndex,
@@ -1306,6 +1322,24 @@ fun MediaServerDetailScreen(
                                                 }
                                             },
                                         )
+                                    }
+                                }
+
+                                val parts = MediaServerMultipart.playableParts(partDetail?.parts.orEmpty())
+                                if (parts.isNotEmpty()) {
+                                    Text("选段 · ${partDetail?.partCount ?: parts.size} 段", fontWeight = FontWeight.Bold)
+                                    parts.forEachIndexed { index, part ->
+                                        TextButton(onClick = {
+                                            val ownerId = partOwnerId ?: d.itemId
+                                            val queue = buildSeasonOrAlbumQueue(d)
+                                            startStreamPlayback(ownerId, partDetail?.title ?: d.title, activeServerName,
+                                                d.poster ?: fallbackPoster, queue = queue,
+                                                queueIndex = queue.indexOfFirst { it.itemId == ownerId }.coerceAtLeast(0),
+                                                partItemId = part.itemId)
+                                        }) {
+                                            Text("第 ${index + 1} 段 · ${part.name}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            part.durationMs?.takeIf { it > 0 }?.let { Text(com.moviepilot.media.formatDurationMs(it)) }
+                                        }
                                     }
                                 }
 

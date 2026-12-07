@@ -73,6 +73,7 @@ def main():
     if args.only_test:
         supported = tests + ["testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
                              "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
+                             "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
                              "testNativeFileManagerAndWorkflowFlows", "testNativeStorageDirectoryInstances",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",

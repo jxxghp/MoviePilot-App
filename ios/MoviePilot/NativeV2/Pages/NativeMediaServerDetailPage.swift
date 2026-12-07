@@ -15,6 +15,7 @@ struct NativeMediaServerDetailPage: View {
   let fallbackPoster: String?
 
   @State private var detail: MediaServerItemDetailDTO?
+  @State private var partDetail: MediaServerItemDetailDTO?
   @State private var multiRatings: [NativeMediaRatingBadge] = []
   @State private var parentSeriesDetail: MediaServerItemDetailDTO?
   @State private var fetchedLogo: MediaServerLogoCacheEntry?
@@ -219,6 +220,10 @@ struct NativeMediaServerDetailPage: View {
                   prePlayTrackSelectorCard(sources: activeMediaSources, source: source)
                 }
 
+                if let partDetail, !MediaServerMultipart.playableParts(partDetail.parts).isEmpty {
+                  partSelector(partDetail)
+                }
+
                 synopsisSection(detail)
 
                 if detail.kind == .boxSet, !collectionItems.isEmpty {
@@ -302,6 +307,12 @@ struct NativeMediaServerDetailPage: View {
       )
     }
     .navigationBarTitleDisplayMode(.inline)
+    .task(
+      id:
+        "parts|\(prePlayState.activeOwnerItemID ?? itemID)|\(activeMediaSource?.id ?? "")|\(detail?.id ?? "")"
+    ) {
+      await loadSelectedPartDetail()
+    }
     .task(id: "\(server ?? "")|\(itemID)") {
       await loadAll()
     }
@@ -996,6 +1007,76 @@ struct NativeMediaServerDetailPage: View {
 
   // MARK: - Pre-Play Version / Audio / Subtitle Selector (Requirement #4)
 
+  /// 随播前版本与分集归属刷新分卷，取消旧请求后不显示过期版本的分段。
+  private func loadSelectedPartDetail() async {
+    partDetail = nil
+    guard let detail else { return }
+    let ownerID = prePlayState.activeOwnerItemID ?? detail.itemId
+    let targetID = MediaServerMultipart.detailItemID(
+      itemID: ownerID, sourceID: activeMediaSource?.id, serverType: detail.serverType)
+    if targetID == detail.itemId {
+      partDetail = detail
+      return
+    }
+    var query = [URLQueryItem(name: "itemid", value: targetID)]
+    if let server = resolvedServer { query.append(URLQueryItem(name: "server", value: server)) }
+    guard let endpoint = try? APIEndpoint(path: ["mediaserver", "detail"], query: query),
+      let loaded = try? await session.request(
+        endpoint, as: MediaServerItemDetailDTO.self,
+        requiring: .init(category: .discovery)
+      ).value, !Task.isCancelled
+    else { return }
+    partDetail = loaded
+  }
+
+  /// 展示按后端顺序排列的分段及各段时长，点选后从该段开始顺序连播。
+  private func partSelector(_ selected: MediaServerItemDetailDTO) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("选段 · \(selected.partCount ?? selected.parts.count) 段").font(.headline)
+      ForEach(Array(selected.parts.enumerated()), id: \.element.id) { index, part in
+        Button {
+          Task { await playSelectedPart(part.itemId) }
+        } label: {
+          HStack {
+            Label("第 \(index + 1) 段 · \(part.name ?? selected.title)", systemImage: "play.circle")
+              .lineLimit(1)
+            Spacer()
+            if let duration = part.durationMs, duration > 0 {
+              Text(Duration.milliseconds(duration).formatted(.time(pattern: .hourMinuteSecond)))
+                .font(.caption)
+            }
+          }
+          .padding(.vertical, 6)
+        }
+        .disabled(isLaunchingPlayback)
+        .accessibilityIdentifier("native-mediaserver-part-\(index + 1)")
+      }
+    }
+  }
+
+  /// 仍以原条目和已选版本起播，由统一入口展开该版本自己的分卷并保留同季队列。
+  private func playSelectedPart(_ partID: String) async {
+    guard let detail else { return }
+    let ownerID = prePlayState.activeOwnerItemID ?? detail.itemId
+    isLaunchingPlayback = true
+    defer { isLaunchingPlayback = false }
+    let queue = makeEpisodeQueue()
+    let index = queue.firstIndex { $0.itemId == ownerID } ?? 0
+    if let error = await NativeMediaPlaybackLauncher.shared.playMediaServerItem(
+      session: session, itemID: ownerID, server: resolvedServer,
+      title: partDetail?.title ?? detail.title,
+      artworkURL: NativeMediaPlaybackLauncher.proxiedArtworkURL(
+        session: session, raw: detail.poster),
+      queue: queue, queueIndex: index,
+      trackSelection: prePlayState.resolvedTrackSelection(
+        for: ownerID, preferChineseSub: preferChineseSubtitle),
+      partItemID: partID)
+    {
+      feedbackMessage = (error, true)
+    }
+  }
+
+  /// 播前版本、音轨与字幕选择卡。
   private func prePlayTrackSelectorCard(
     sources: [MediaServerSourceDTO], source: MediaServerSourceDTO
   ) -> some View {
@@ -2431,6 +2512,7 @@ struct NativeMediaServerDetailPage: View {
 
   // MARK: - Playback & Subscribe Actions
 
+  /// 构造保留服务端顺序的同季或专辑队列。
   private func makeEpisodeQueue() -> [MediaPlaybackQueueItem] {
     episodes.map { ep in
       MediaPlaybackQueueItem(
@@ -2445,6 +2527,7 @@ struct NativeMediaServerDetailPage: View {
     }
   }
 
+  /// 从主操作入口播放当前作品或其默认分集。
   private func triggerPrimaryPlay(_ detail: MediaServerItemDetailDTO) async {
     if detail.kind.isDirectlyPlayable {
       isLaunchingPlayback = true

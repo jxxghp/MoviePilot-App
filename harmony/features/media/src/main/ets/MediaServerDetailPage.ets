@@ -6,6 +6,9 @@ import {
   MpMediaRatingBadge,
   MpCastMember,
   MpMediaServerDetail,
+  MpMediaServerPart,
+  multipartDetailItemId,
+  playableMediaParts,
   MpMediaServerEpisode,
   MpMediaServerPerson,
   MpMediaServerSource,
@@ -93,6 +96,8 @@ export struct HarmonyMediaServerDetailPage {
 
   @State private loading: boolean = true;
   @State private detail: MpMediaServerDetail | null = null;
+  @State private partDetail: MpMediaServerDetail | null = null;
+  private partDetailSeq: number = 0;
   @State private multiRatings: MpMediaRatingBadge[] = [];
   @State private seasons: MpMediaServerEpisode[] = [];
   @State private activeSeasonIdx: number = 0;
@@ -149,6 +154,8 @@ export struct HarmonyMediaServerDetailPage {
 
   /** 切换作品时重置草稿与完整性判断，忽略前一作品的响应。 */
   onItemChanged(): void {
+    this.partDetailSeq++;
+    this.partDetail = null;
     this.detail = null;
     this.libraryComplete = undefined;
     this.coverageSeq++;
@@ -492,6 +499,25 @@ export struct HarmonyMediaServerDetailPage {
       this.selectedAudioOrd = 0;
       this.selectedSubKey = 'auto';
     }
+    this.loadSelectedPartDetail().catch(() => {});
+  }
+
+  /** 随分集与所选版本更新分卷，迟到响应不覆盖新版本。 */
+  private async loadSelectedPartDetail(): Promise<void> {
+    const seq = ++this.partDetailSeq;
+    this.partDetail = null;
+    const detail = this.detail;
+    if (!detail) { return; }
+    const ownerId = this.prePlayState.activeOwnerItemId() || detail.itemId;
+    const source = this.activeSource();
+    const detailId = multipartDetailItemId(ownerId, source ? source.id : '', detail.serverType);
+    const selected = detailId === detail.itemId ? detail : await MoviePilotRepository.shared().fetchMediaServerDetail(detailId, this.targetServer());
+    if (seq === this.partDetailSeq) { this.partDetail = selected; }
+  }
+
+  /** 保留后端顺序，仅展示可独立起播的完整多段作品。 */
+  private selectedParts(): MpMediaServerPart[] {
+    return playableMediaParts(this.partDetail?.parts);
   }
 
   /** 拉取并缓存指定分集的完整媒体源列表；已有缓存且非强制刷新时直接复用，不覆盖已选版本。 */
@@ -609,6 +635,7 @@ export struct HarmonyMediaServerDetailPage {
     return this.fallbackEpisodeSources;
   }
 
+  /** 按已同步的版本下标读取当前媒体源。 */
   private activeSource(): MpMediaServerSource | null {
     const list = this.activeMediaSources();
     if (list.length === 0) { return null; }
@@ -616,7 +643,8 @@ export struct HarmonyMediaServerDetailPage {
     return list[idx];
   }
 
-  private async playTargetItem(overrideItemId?: string, overrideTitle?: string, overrideSubtitle?: string): Promise<void> {
+  /** 从所选分集、版本或分段起播，分卷由播放器统一展开。 */
+  private async playTargetItem(overrideItemId?: string, overrideTitle?: string, overrideSubtitle?: string, partItemId?: string): Promise<void> {
     const srv = this.targetServer();
     const isAlbum = this.isMusicAlbum(this.detail);
     const isTv = this.isSeriesOrSeason(this.detail);
@@ -700,7 +728,7 @@ export struct HarmonyMediaServerDetailPage {
           ? (chosenEp.thumbUrl || chosenEp.posterUrl)
           : (this.detail ? (this.detail.posterUrl || this.detail.backdropUrl) : this.item.posterUrl);
 
-        this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
+        const request = buildPlaybackRequestFromStreamInfo(
           streamInfo,
           playTitle,
           playSub,
@@ -715,7 +743,9 @@ export struct HarmonyMediaServerDetailPage {
             overrideResumeMs: resumeOverride,
             overrideArtworkUrl: artworkOverride
           }
-        ));
+        );
+        request.requestedPartItemId = partItemId;
+        this.onPlayMedia(request);
         return;
       }
     } catch {
@@ -1736,6 +1766,23 @@ export struct HarmonyMediaServerDetailPage {
             .borderRadius(24)
             .backgroundColor(this.accentHex)
             .onClick(() => { this.playTargetItem(); })
+
+            if (this.selectedParts().length > 1) {
+              Column({ space: 8 }) {
+                Text(`选段 · ${this.partDetail?.partCount || this.selectedParts().length} 段`)
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                ForEach(this.selectedParts(), (part: MpMediaServerPart, index: number) => {
+                  Button() {
+                    Row({ space: 8 }) {
+                      Text(`第 ${index + 1} 段 · ${part.name}`).layoutWeight(1).maxLines(1)
+                      if ((part.durationMs ?? 0) > 0) { Text(formatMediaDurationMs(part.durationMs ?? 0)).fontSize(12) }
+                    }
+                  }
+                  .width('100%').backgroundColor(Color.Transparent).fontColor(this.accentHex)
+                  .onClick(() => { this.playTargetItem(this.prePlayState.activeOwnerItemId() || undefined, undefined, undefined, part.itemId); })
+                }, (part: MpMediaServerPart) => part.itemId)
+              }.width('100%').alignItems(HorizontalAlign.Start)
+            }
 
             if (this.activeMediaSources().length > 1) {
               Scroll() {
