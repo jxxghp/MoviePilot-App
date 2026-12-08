@@ -23,10 +23,13 @@ internal data class DashboardResourceReading(
     val failed: Boolean = false,
 )
 
-/** CPU 与内存分别记录成功/失败，不因另一指标读取失败而丢弃有效结果。 */
+/** 各资源字段分别保留成功/失败，不因其他指标失败而丢弃有效读数。 */
 internal data class DashboardResourceMonitorState(
     val cpu: DashboardResourceReading = DashboardResourceReading(),
     val memory: DashboardResourceReading = DashboardResourceReading(),
+    val downloadSpeed: DashboardResourceReading = DashboardResourceReading(),
+    val uploadSpeed: DashboardResourceReading = DashboardResourceReading(),
+    val totalDownloadBytes: DashboardResourceReading = DashboardResourceReading(),
 )
 
 /**
@@ -35,7 +38,7 @@ internal data class DashboardResourceMonitorState(
  */
 internal class DashboardResourceMonitor<S>(
     private val scope: CoroutineScope,
-    private val fetch: suspend (S, Boolean, Boolean) -> DashboardResourceUsageResult,
+    private val fetch: suspend (S, Boolean, Boolean, Boolean) -> DashboardResourceUsageResult,
     private val isSessionCurrent: (S) -> Boolean,
     private val nowMs: () -> Long,
     private val intervalMs: Long = 3_000L,
@@ -44,8 +47,10 @@ internal class DashboardResourceMonitor<S>(
     private data class Target<S>(
         val session: S?, val visible: Boolean, val foreground: Boolean,
         val includeCpu: Boolean, val includeMemory: Boolean, val refreshRevision: Int,
+        val includeDownloader: Boolean,
     ) {
-        val active: Boolean get() = session != null && visible && foreground && (includeCpu || includeMemory)
+        val active: Boolean get() = session != null && visible && foreground &&
+            (includeCpu || includeMemory || includeDownloader)
     }
 
     private val mutableReadings = MutableStateFlow(DashboardResourceMonitorState())
@@ -65,9 +70,10 @@ internal class DashboardResourceMonitor<S>(
     fun update(
         session: S?, visible: Boolean, foreground: Boolean,
         includeCpu: Boolean, includeMemory: Boolean, refreshRevision: Int = 0,
+        includeDownloader: Boolean = false,
     ) {
         if (closed) return
-        val next = Target(session, visible, foreground, includeCpu, includeMemory, refreshRevision)
+        val next = Target(session, visible, foreground, includeCpu, includeMemory, refreshRevision, includeDownloader)
         if (target == next) return
         val changedSession = target?.session != session
         target = next
@@ -75,7 +81,7 @@ internal class DashboardResourceMonitor<S>(
         job?.cancel()
         job = null
         mutableReadings.value = if (changedSession) DashboardResourceMonitorState() else {
-            mutableReadings.value.let { it.copy(cpu = it.cpu.copy(stale = true), memory = it.memory.copy(stale = true)) }
+            mutableReadings.value.markStale()
         }
         val expected = session ?: return
         if (!next.active || !isSessionCurrent(expected)) return
@@ -87,7 +93,7 @@ internal class DashboardResourceMonitor<S>(
                     if (!accepts(ticket, expected)) return@launch
                     try {
                         withTimeoutOrNull(requestTimeoutMs) {
-                            fetch(expected, next.includeCpu, next.includeMemory)
+                            fetch(expected, next.includeCpu, next.includeMemory, next.includeDownloader)
                         } ?: DashboardResourceUsageResult()
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -102,6 +108,15 @@ internal class DashboardResourceMonitor<S>(
                 mutableReadings.value = previous.copy(
                     cpu = if (next.includeCpu) previous.cpu.complete(result.cpuPercent, at) else previous.cpu,
                     memory = if (next.includeMemory) previous.memory.complete(result.memoryPercent, at) else previous.memory,
+                    downloadSpeed = if (next.includeDownloader) previous.downloadSpeed.complete(
+                        result.downloader?.downloadSpeed, at, percentage = false,
+                    ) else previous.downloadSpeed,
+                    uploadSpeed = if (next.includeDownloader) previous.uploadSpeed.complete(
+                        result.downloader?.uploadSpeed, at, percentage = false,
+                    ) else previous.uploadSpeed,
+                    totalDownloadBytes = if (next.includeDownloader) previous.totalDownloadBytes.complete(
+                        result.downloader?.totalDownloadBytes, at, percentage = false,
+                    ) else previous.totalDownloadBytes,
                 )
                 delay(intervalMs)
             }
@@ -111,10 +126,20 @@ internal class DashboardResourceMonitor<S>(
     private fun accepts(ticket: Long, expected: S): Boolean =
         !closed && epoch == ticket && target?.active == true && isSessionCurrent(expected)
 
-    private fun DashboardResourceReading.complete(value: Double?, at: Long): DashboardResourceReading =
-        if (value != null && value.isFinite() && value in 0.0..100.0) {
+    private fun DashboardResourceReading.complete(
+        value: Double?, at: Long, percentage: Boolean = true,
+    ): DashboardResourceReading =
+        if (value != null && value.isFinite() && value >= 0.0 && (!percentage || value <= 100.0)) {
             DashboardResourceReading(value = value, updatedAtMs = at, stale = false, failed = false)
         } else copy(stale = true, failed = true)
+
+    private fun DashboardResourceMonitorState.markStale(): DashboardResourceMonitorState = copy(
+        cpu = cpu.copy(stale = true),
+        memory = memory.copy(stale = true),
+        downloadSpeed = downloadSpeed.copy(stale = true),
+        uploadSpeed = uploadSpeed.copy(stale = true),
+        totalDownloadBytes = totalDownloadBytes.copy(stale = true),
+    )
 
     /** 永久关闭本实例；后到的生命周期解绑事件也不能重新启动轮询。 */
     fun close() {
@@ -123,8 +148,6 @@ internal class DashboardResourceMonitor<S>(
         ++epoch
         job?.cancel()
         job = null
-        mutableReadings.value = mutableReadings.value.let {
-            it.copy(cpu = it.cpu.copy(stale = true), memory = it.memory.copy(stale = true))
-        }
+        mutableReadings.value = mutableReadings.value.markStale()
     }
 }

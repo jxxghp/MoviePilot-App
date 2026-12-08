@@ -239,7 +239,14 @@ fun DashboardScreen(
     val resourceMonitor = remember(repository, scope) {
         DashboardResourceMonitor<DashboardResourceSessionSnapshot>(
             scope = scope,
-            fetch = { expected, cpu, memory -> repository.fetchDashboardResourceUsage(expected, cpu, memory) },
+            fetch = { expected, cpu, memory, downloader ->
+                repository.fetchDashboardResourceUsage(
+                    expectedSession = expected,
+                    includeCpu = cpu,
+                    includeMemory = memory,
+                    includeDownloader = downloader,
+                )
+            },
             isSessionCurrent = repository::isDashboardResourceSessionCurrent,
             nowMs = System::currentTimeMillis,
         )
@@ -247,13 +254,25 @@ fun DashboardScreen(
     val resourceState by resourceMonitor.readings.collectAsState()
     val includeCpu = modules.any { it.id == "cpu" && it.enabled }
     val includeMemory = modules.any { it.id == "memory" && it.enabled }
+    val includeDownloader = isAdmin && auth?.permissions?.admin == true && resourceSearchEnabled && modules.any {
+        it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled
+    }
     var resourceForeground by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(resourceMonitor) {
         onDispose { resourceMonitor.close() }
     }
-    DisposableEffect(resourceMonitor, lifecycleOwner, resourceSession, isVisible, includeCpu, includeMemory, dashboardRefreshRevision) {
+    DisposableEffect(
+        resourceMonitor,
+        lifecycleOwner,
+        resourceSession,
+        isVisible,
+        includeCpu,
+        includeMemory,
+        includeDownloader,
+        dashboardRefreshRevision,
+    ) {
         fun updateResourceTarget() {
             resourceForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             resourceMonitor.update(
@@ -263,6 +282,7 @@ fun DashboardScreen(
                 includeCpu = includeCpu,
                 includeMemory = includeMemory,
                 refreshRevision = dashboardRefreshRevision,
+                includeDownloader = includeDownloader,
             )
         }
         val observer = LifecycleEventObserver { _, _ -> updateResourceTarget() }
@@ -270,7 +290,15 @@ fun DashboardScreen(
         updateResourceTarget()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            resourceMonitor.update(resourceSession, visible = false, foreground = false, includeCpu, includeMemory, dashboardRefreshRevision)
+            resourceMonitor.update(
+                session = resourceSession,
+                visible = false,
+                foreground = false,
+                includeCpu = includeCpu,
+                includeMemory = includeMemory,
+                refreshRevision = dashboardRefreshRevision,
+                includeDownloader = includeDownloader,
+            )
         }
     }
     val resourcesActive = isVisible && resourceForeground && resourceSession != null
@@ -472,32 +500,61 @@ fun DashboardScreen(
                         }
                     }
                     "downloader" -> {
+                        val downloaderActive = resourcesActive && includeDownloader
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             NativeSectionHeader(
                                 title = "下载器",
-                                subtitle = if (stats.downloadSpeed > 0 || stats.uploadSpeed > 0) "运行中" else "空闲",
+                                subtitle = dashboardDownloaderHeaderLabel(
+                                    downloadSpeed = resourceState.downloadSpeed,
+                                    uploadSpeed = resourceState.uploadSpeed,
+                                    active = downloaderActive,
+                                ),
                             )
                             CinematicPanel(padding = 16.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         SpeedSubBox(
-                                            speed = formatSpeed(stats.downloadSpeed),
-                                            label = "实时下载",
+                                            speed = dashboardDownloaderSpeedLabel(resourceState.downloadSpeed.value),
+                                            label = "下载速度",
                                             icon = Icons.Rounded.ArrowDownward,
                                             tint = colors.success,
                                             modifier = Modifier.weight(1f),
+                                            statusText = dashboardDownloaderReadingStatusLabel(
+                                                reading = resourceState.downloadSpeed,
+                                                active = downloaderActive,
+                                            ),
+                                            statusFailed = resourceState.downloadSpeed.failed,
                                         )
                                         SpeedSubBox(
-                                            speed = formatSpeed(stats.uploadSpeed),
-                                            label = "实时上传",
+                                            speed = dashboardDownloaderSpeedLabel(resourceState.uploadSpeed.value),
+                                            label = "上传速度",
                                             icon = Icons.Rounded.ArrowUpward,
                                             tint = colors.info,
                                             modifier = Modifier.weight(1f),
+                                            statusText = dashboardDownloaderReadingStatusLabel(
+                                                reading = resourceState.uploadSpeed,
+                                                active = downloaderActive,
+                                            ),
+                                            statusFailed = resourceState.uploadSpeed.failed,
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
-                                        Text("累计下载 ${formatStorage(stats.totalDownloadBytes)}", color = colors.textSecondary, fontSize = 12.sp)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                "累计下载 ${dashboardDownloaderTotalLabel(resourceState.totalDownloadBytes.value)}",
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                        Text(
+                                            dashboardDownloaderReadingStatusLabel(
+                                                reading = resourceState.totalDownloadBytes,
+                                                active = downloaderActive,
+                                            ),
+                                            color = if (resourceState.totalDownloadBytes.failed) colors.warning else colors.textMuted,
+                                            fontSize = 11.sp,
+                                        )
                                     }
                                 }
                             }
@@ -1367,6 +1424,7 @@ private fun StatGridCard(
     }
 }
 
+/** 下载器单向速率卡；可独立显示失败、陈旧提示与最后成功时间。 */
 @Composable
 private fun SpeedSubBox(
     speed: String,
@@ -1374,6 +1432,8 @@ private fun SpeedSubBox(
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
+    statusText: String? = null,
+    statusFailed: Boolean = false,
 ) {
     val colors = LocalMoviePilotColors.current
     Row(
@@ -1391,9 +1451,16 @@ private fun SpeedSubBox(
         ) {
             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(speed, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(label, color = colors.textMuted, fontSize = 11.sp)
+            statusText?.let {
+                Text(
+                    text = it,
+                    color = if (statusFailed) colors.warning else colors.textMuted,
+                    fontSize = 10.sp,
+                )
+            }
         }
     }
 }
@@ -2405,11 +2472,4 @@ private fun formatStorage(bytes: Double): String {
     if (tb >= 1.0) return String.format("%.2f TB", tb)
     val gb = bytes / (1024.0 * 1024.0 * 1024.0)
     return String.format("%.1f GB", gb)
-}
-
-private fun formatSpeed(bytesPerSec: Double): String {
-    if (bytesPerSec <= 0) return "0 B/s"
-    if (bytesPerSec >= 1024 * 1024) return String.format("%.1f MB/s", bytesPerSec / (1024 * 1024))
-    if (bytesPerSec >= 1024) return String.format("%.1f KB/s", bytesPerSec / 1024)
-    return "${bytesPerSec.toInt()} B/s"
 }
