@@ -669,6 +669,7 @@ fun FileManagerScreen(
     suspend fun resolveServerBluraySubtitles(
         storageRef: String,
         discRoot: String,
+        matchBase: String? = null,
     ): List<SubtitleTrackItem> = withContext(Dispatchers.IO) {
         val subtitleExtensions = setOf("srt", "ass", "ssa", "sup", "vtt", "smi", "idx", "sub")
         val root = discRoot.trimEnd('/').ifBlank { "/" }
@@ -691,6 +692,11 @@ fun FileManagerScreen(
                 if (sub.type == "dir") continue
                 val extension = (sub.extension ?: sub.name.substringAfterLast('.', "")).lowercase()
                 if (extension !in subtitleExtensions) continue
+                // ISO 同目录可能有其他影片的字幕，按镜像文件名过滤，避免挂错。
+                if (dir == root && matchBase != null) {
+                    val base = sub.name.substringBeforeLast('.').lowercase()
+                    if (base != matchBase && !base.contains(matchBase)) continue
+                }
                 val safeName = sub.name.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
                 val temp = File(cacheDir, "${sub.path.hashCode()}_$safeName")
                 val downloaded = runCatching {
@@ -705,6 +711,32 @@ fun FileManagerScreen(
             }
         }
         results.values.toList()
+    }
+
+    /** ISO 同目录外挂字幕：NAS 走 SMB 扫描，MP 本地走存储接口，按镜像文件名匹配。 */
+    suspend fun resolveIsoSubtitles(
+        storageRef: String,
+        isoPath: String,
+        isoName: String,
+    ): List<SubtitleTrackItem> = withContext(Dispatchers.IO) {
+        val parent = isoPath.trimEnd('/').substringBeforeLast('/')
+        val localSource = LocalSmbRuntime.sourceByReference(storageRef)
+        if (localSource != null) {
+            LocalSmbRuntime.findSubtitles(localSource, isoPath, parent.ifBlank { null }).map { file ->
+                SubtitleTrackItem(
+                    id = "smb:${file.path}",
+                    title = file.title,
+                    language = file.language,
+                    url = file.url,
+                )
+            }
+        } else {
+            resolveServerBluraySubtitles(
+                storageRef,
+                parent,
+                isoName.substringBeforeLast('.').lowercase(),
+            )
+        }
     }
 
     /** ISO 镜像：直接解析 UDF 找到主正片并播放，不经过目录式蓝光流程。 */
@@ -769,6 +801,9 @@ fun FileManagerScreen(
                     snackbar?.showSnackbar("无法生成 ISO 播放地址")
                     return@launch
                 }
+                // ISO 镜像内字幕不可见，但镜像同目录的外挂字幕可以扫描并挂载。
+                val externalSubtitles = resolveIsoSubtitles(storageRef, file.path, file.name)
+                val chineseSubtitle = externalSubtitles.firstOrNull { it.language == "zh" }
                 onPlayMedia(
                     MediaPlaybackRequest(
                         url = url,
@@ -776,6 +811,9 @@ fun FileManagerScreen(
                         subtitle = "蓝光 ISO",
                         audioTrackLabels = clip.audioTracks.map { it.displayLabel },
                         subtitleTrackLabels = clip.subtitleTracks.map { it.displayLabel },
+                        subtitles = externalSubtitles,
+                        preferredSubtitleId = chineseSubtitle?.id,
+                        preferredSubtitleLang = "zh",
                         blurayMainFeature = true,
                         preferDiscSubtitle = true,
                         isSessionBound = false,
@@ -1117,11 +1155,21 @@ fun FileManagerScreen(
                                 "$clipName.m2ts",
                             )
                         } ?: return@BlurayMenuScreen null
+                        // ISO 只在主正片挂同目录外挂字幕；特典保持纯内嵌。
+                        val externalSubtitles = if (mainFeature) {
+                            runCatching { resolveIsoSubtitles(storageRef, folder.path, folder.name) }
+                                .getOrDefault(emptyList())
+                        } else {
+                            emptyList()
+                        }
+                        val chineseSubtitle = externalSubtitles.firstOrNull { it.language == "zh" }
                         return@BlurayMenuScreen MediaPlaybackRequest(
                             url = url,
                             title = folder.name.removeSuffix(".iso"),
                             subtitle = "蓝光 ISO",
-                            subtitles = emptyList(),
+                            subtitles = externalSubtitles,
+                            preferredSubtitleId = chineseSubtitle?.id,
+                            preferredSubtitleLang = "zh",
                             audioTrackLabels = labels.audio,
                             subtitleTrackLabels = labels.subtitle,
                             blurayMainFeature = mainFeature,

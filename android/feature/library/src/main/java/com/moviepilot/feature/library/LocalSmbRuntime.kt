@@ -1048,13 +1048,21 @@ object LocalBlurayResolver {
     /** 查找盘目录及常见字幕子目录里的外挂字幕，供播放器轨选择使用。 */
     suspend fun subtitles(target: Target, clipName: String): List<SubtitleTrackItem> =
         withContext(Dispatchers.IO) {
-            // ISO 镜像内没有可挂载的独立字幕文件。
-            if (target.isoPath != null) return@withContext emptyList()
             val source = LocalSmbRuntime.sourceByReference(target.sourceReference)
                 ?: return@withContext emptyList()
-            val root = target.discRoot.trimEnd('/')
-            val clipPath = "$root/BDMV/STREAM/$clipName.m2ts"
-            LocalSmbRuntime.findSubtitles(source, clipPath, target.discRoot).map { file ->
+            val isoPath = target.isoPath
+            val files = if (isoPath != null) {
+                // ISO 镜像内没有独立字幕文件，但镜像同目录常放外挂字幕，按镜像文件名匹配。
+                LocalSmbRuntime.findSubtitles(
+                    source,
+                    isoPath,
+                    isoPath.trimEnd('/').substringBeforeLast('/').ifBlank { null },
+                )
+            } else {
+                val root = target.discRoot.trimEnd('/')
+                LocalSmbRuntime.findSubtitles(source, "$root/BDMV/STREAM/$clipName.m2ts", target.discRoot)
+            }
+            files.map { file ->
                 SubtitleTrackItem(
                     id = "smb:${file.path}",
                     title = file.title,
