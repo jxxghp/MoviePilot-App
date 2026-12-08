@@ -1666,6 +1666,7 @@ fun MoviePilotRootShell(
                                                                 permissions = s.permissions,
                                                                 isVisible = isActiveRoot && activePlayerRequest == null &&
                                                                     activeMedalShowcase == null && !isInPipMode,
+                                                                onBackToDiscover = { selectedTabId = MainTab.Discover.id },
                                                             )
                                                             MainTab.Workspace -> WorkspaceHubScreen(
                                                                 repository = repository,

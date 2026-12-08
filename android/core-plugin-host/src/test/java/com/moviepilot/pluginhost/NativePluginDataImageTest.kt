@@ -102,7 +102,7 @@ class NativePluginDataImageTest {
     /** 表格必须保留图片节点而不是只留下空文字。 */
     @Test fun tableKeepsOriginalImageCellNodes() {
         val nodes = arr("""[{"component":"tbody","content":[{"component":"tr","content":[{"component":"td","content":[{"component":"a","content":[{"component":"VImg","props":{"src":"$png"}}]}]},{"component":"td","text":"示例"}]}]}]""")
-        val rows = extractVuetifyTableRows(nodes)
+        val rows = extractVuetifyTableRows(nodes).rows
         assertEquals(1, rows.size)
         assertEquals(2, rows.single().size)
         assertTrue(containsVuetifyVisualContent(rows.single().first().vuetifyChildren()))
@@ -111,14 +111,14 @@ class NativePluginDataImageTest {
 
     /** 整条表格链路兼容 children。 */
     @Test fun tableAcceptsChildrenAliasAtEveryLevel() {
-        val rows = extractVuetifyTableRows(arr("""[{"component":"tbody","children":[{"component":"TR","children":[{"component":"td","children":[{"component":"img"}]}]}]}]"""))
+        val rows = extractVuetifyTableRows(arr("""[{"component":"tbody","children":[{"component":"TR","children":[{"component":"td","children":[{"component":"img"}]}]}]}]""")).rows
         assertEquals(1, rows.size)
         assertTrue(containsVuetifyVisualContent(rows.single().single().vuetifyChildren()))
     }
 
     /** 图片列的文字表头与各行必须使用相同宽度，不让后续列产生 32dp 偏移。 */
     @Test fun tableUsesOneWidthPerColumnAcrossImageAndTextRows() {
-        val rows = extractVuetifyTableRows(arr("""[{"component":"tr","content":[{"component":"th","text":"封面"},{"component":"th","text":"名称"}]},{"component":"tr","content":[{"component":"td","content":[{"component":"VImg","props":{"src":"$png"}}]},{"component":"td","text":"电影 A"}]},{"component":"tr","content":[{"component":"td","text":"暂无图片"},{"component":"td","text":"电影 B"}]}]"""))
+        val rows = extractVuetifyTableRows(arr("""[{"component":"tr","content":[{"component":"th","text":"封面"},{"component":"th","text":"名称"}]},{"component":"tr","content":[{"component":"td","content":[{"component":"VImg","props":{"src":"$png"}}]},{"component":"td","text":"电影 A"}]},{"component":"tr","content":[{"component":"td","text":"暂无图片"},{"component":"td","text":"电影 B"}]}]""")).rows
         assertEquals(listOf(120f, 88f), planVuetifyTableColumnWidths(rows))
     }
 
@@ -126,7 +126,8 @@ class NativePluginDataImageTest {
     @Test fun tableColumnWidthsHandleMixedRaggedAndEmptyRows() {
         val textCell = obj("""{"component":"td","text":"文字"}""")
         val imageCell = obj("""{"component":"td","children":[{"component":"a","children":[{"component":"img"}]}]}""")
-        assertEquals(listOf(120f, 120f, 88f), planVuetifyTableColumnWidths(listOf(listOf(textCell, imageCell, textCell), listOf(imageCell))))
+        val tableRows = listOf(listOf(textCell, imageCell, textCell), listOf(imageCell))
+        assertEquals(listOf(120f, 120f, 88f), planVuetifyTableColumnWidths(tableRows))
         assertEquals(listOf(88f, 88f), planVuetifyTableColumnWidths(listOf(listOf(textCell, textCell))))
         assertTrue(planVuetifyTableColumnWidths(emptyList()).isEmpty())
     }
@@ -135,9 +136,14 @@ class NativePluginDataImageTest {
     @Test fun tableRetainsExistingDisplayLimits() {
         val cells = (1..8).joinToString(",") { """{"component":"td","text":"$it"}""" }
         val nodes = (1..20).joinToString(",") { """{"component":"tr","content":[$cells]}""" }
-        val rows = extractVuetifyTableRows(arr("[$nodes]"))
-        assertEquals(15, rows.size)
-        assertTrue(rows.all { it.size == 6 })
+        val table = extractVuetifyTableRows(arr("[$nodes]"))
+        assertEquals(15, table.rows.size)
+        assertTrue(table.rows.all { it.size == 6 })
+        assertTrue(table.truncated)
+        val small = extractVuetifyTableRows(arr("""[{"component":"tr","content":[$cells]}]"""))
+        assertTrue(small.truncated)
+        val complete = extractVuetifyTableRows(arr("""[{"component":"tr","content":[{"component":"td","text":"ok"}]}]"""))
+        assertFalse(complete.truncated)
     }
 
     /** 热映轮播继承容器高度，但 src/文字子节点不得丢失。 */

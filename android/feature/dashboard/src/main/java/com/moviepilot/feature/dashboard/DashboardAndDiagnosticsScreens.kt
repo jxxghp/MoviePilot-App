@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import com.moviepilot.designsystem.NativeFormDivider
 import com.moviepilot.designsystem.NativeFormInputRow
 import com.moviepilot.designsystem.NativeFormMultilineRow
@@ -77,6 +78,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +87,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,6 +131,8 @@ import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.medal3d.CommunityProfile
 import com.moviepilot.medal3d.NativeCommunityMedalsWidget
 import com.moviepilot.pluginhost.NativePluginDataPageView
+import com.moviepilot.pluginhost.VuePluginSessionPayload
+import com.moviepilot.pluginhost.parseNativePluginDocument
 import com.moviepilot.rustbridge.DashboardResourceSessionSnapshot
 import com.moviepilot.rustbridge.DashboardSessionSnapshot
 import com.moviepilot.rustbridge.DashboardStatsDto
@@ -144,16 +149,95 @@ import com.moviepilot.rustbridge.SystemModuleStatusDto
 import com.moviepilot.rustbridge.UserIdentity
 import com.moviepilot.rustcore.PermissionsFfi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.WeakHashMap
+
+/** cachedDashboard 本身没有账号/代次字段；仅复用此屏幕确认过归属的快照。 */
+private data class DashboardCacheOwner(
+    val session: DashboardResourceSessionSnapshot,
+    val scopeKey: String,
+    val snapshot: DashboardSessionSnapshot,
+)
+
+private val dashboardCacheOwners = WeakHashMap<MoviePilotRepository, DashboardCacheOwner>()
+
+private fun scopedDashboardCache(
+    repository: MoviePilotRepository,
+    session: DashboardResourceSessionSnapshot?,
+    scopeKey: String,
+): DashboardSessionSnapshot? {
+    if (session == null || !repository.isDashboardResourceSessionCurrent(session)) return null
+    return synchronized(dashboardCacheOwners) {
+        dashboardCacheOwners[repository]?.takeIf {
+            it.session == session && it.scopeKey == scopeKey && it.snapshot === repository.cachedDashboard
+        }?.snapshot
+    }
+}
+
+private fun cacheDashboardForScope(
+    repository: MoviePilotRepository,
+    session: DashboardResourceSessionSnapshot,
+    scopeKey: String,
+    snapshot: DashboardSessionSnapshot,
+) {
+    synchronized(dashboardCacheOwners) {
+        val auth = repository.session.value as? SessionState.Authenticated ?: return
+        if (repository.dashboardResourceSession.value != session || !repository.isDashboardResourceSessionCurrent(session) ||
+            dashboardModulesScopeKey(auth.serverUrl, auth.identity.id, auth.identity.name) != scopeKey
+        ) return
+        repository.cachedDashboard = snapshot
+        dashboardCacheOwners[repository] = DashboardCacheOwner(session, scopeKey, snapshot)
+    }
+}
+
+/** null 表示失败/不完整，空列表才表示已确认成功且没有卡片；不丢弃坏条目后冒充全量。 */
+private fun parseCompletePluginDashboardMetadata(raw: String): List<PluginDashboardMetaDto>? {
+    val root = runCatching { Json.parseToJsonElement(raw) }.getOrNull() ?: return null
+    val obj = root as? JsonObject
+    if (obj != null && "success" in obj && (obj["success"] as? JsonPrimitive)?.booleanOrNull != true) return null
+    val entries = when (root) {
+        is JsonArray -> root
+        is JsonObject -> when (val data = root["data"]) {
+            is JsonArray -> data
+            is JsonObject -> data["list"] as? JsonArray ?: data["items"] as? JsonArray
+            else -> root["list"] as? JsonArray ?: root["items"] as? JsonArray
+        }
+        else -> null
+    } ?: return null
+    return entries.map { entry ->
+        val meta = entry as? JsonObject ?: return null
+        val id = (meta["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.isNotBlank() } ?: return null
+        fun optionalString(key: String): String? = when (val value = meta[key]) {
+            null, JsonNull -> ""
+            is JsonPrimitive -> value.takeIf { it.isString }?.content
+            else -> null
+        }
+        PluginDashboardMetaDto(
+            id = id,
+            key = optionalString("key") ?: return null,
+            name = optionalString("name") ?: return null,
+        )
+    }.distinctBy(::pluginDashboardModuleId)
+}
+
+/** HTTP 成功也可能返回业务错误或登录页；失败文档不得替换监控器的最后成功正文。 */
+private fun successfulPluginDashboardBody(body: String): Boolean {
+    val root = runCatching { Json.parseToJsonElement(body) }.getOrNull() ?: return false
+    if (root is JsonObject && "success" in root && (root["success"] as? JsonPrimitive)?.booleanOrNull != true) return false
+    return parseNativePluginDocument(body).error == null
+}
 
 /**
  * 「我的」个人中心与仪表盘：顶部展示用户头像与身份铭牌卡（`DashboardUserProfileCard`），
@@ -169,6 +253,7 @@ fun DashboardScreen(
     onOpenMedalShowcase: (CommunityProfile, String) -> Unit,
     permissions: PermissionsFfi? = null,
     isVisible: Boolean = true,
+    onBackToDiscover: (() -> Unit)? = null,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
@@ -182,59 +267,56 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val session by repository.session.collectAsState()
+    val resourceSession by repository.dashboardResourceSession.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin != false
     val dashboardScopeKey = auth?.let {
         dashboardModulesScopeKey(it.serverUrl, it.identity.id, it.identity.name)
     } ?: "signed-out"
-    val initialCache = remember(repository, dashboardScopeKey) { repository.cachedDashboard }
+    val initialCache = remember(repository, resourceSession, dashboardScopeKey) {
+        scopedDashboardCache(repository, resourceSession, dashboardScopeKey)
+    }
 
-    var savedModules by remember(dashboardScopeKey) {
+    var savedModules by remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateOf(loadPersistedDashboardModules(context, dashboardScopeKey))
     }
-    var pluginMetas by remember(dashboardScopeKey) {
+    var pluginMetas by remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateOf(initialCache?.pluginMetas.orEmpty().distinctBy(::pluginDashboardModuleId))
     }
-    var stats by remember(dashboardScopeKey) { mutableStateOf(initialCache?.stats ?: DashboardStatsDto()) }
-    var communityProfile by remember(dashboardScopeKey) {
+    var stats by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(initialCache?.stats ?: DashboardStatsDto()) }
+    var communityProfile by remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateOf(
             initialCache?.communityProfileJson?.let { raw ->
                 runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
             },
         )
     }
-    var bgServices by remember(dashboardScopeKey) { mutableStateOf(initialCache?.schedules ?: emptyList()) }
-    var pluginWidgets by remember(dashboardScopeKey) {
-        mutableStateOf<Map<String, String>>(
-            initialCache?.pluginMetas.orEmpty()
-                .distinctBy(::pluginDashboardModuleId)
-                .mapNotNull { meta ->
-                    lookupCachedPluginWidget(initialCache?.pluginWidgets, meta)?.let { body ->
-                        pluginDashboardModuleId(meta) to body
-                    }
-                }
-                .toMap(),
-        )
+    var bgServices by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(initialCache?.schedules ?: emptyList()) }
+    val initialPluginCards = remember(repository, resourceSession, dashboardScopeKey) {
+        initialCache?.pluginMetas.orEmpty().mapNotNull { meta ->
+            lookupCachedPluginWidget(initialCache?.pluginWidgets, meta)
+                ?.takeIf(::successfulPluginDashboardBody)
+                ?.let { pluginDashboardModuleId(meta) to PluginDashboardCardState(body = it, stale = true) }
+        }.toMap()
     }
-    var showModulesSheet by remember(dashboardScopeKey) { mutableStateOf(false) }
-    var isInitialLoading by remember(dashboardScopeKey) { mutableStateOf(initialCache == null) }
-    var isRefreshing by remember(dashboardScopeKey) { mutableStateOf(false) }
-    var dashboardRefreshRevision by remember(dashboardScopeKey) { mutableIntStateOf(0) }
-    var lastLoadedRevision by remember(dashboardScopeKey) {
+    var showModulesSheet by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(false) }
+    var isInitialLoading by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(initialCache == null) }
+    var isRefreshing by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(false) }
+    var dashboardRefreshRevision by remember(repository, resourceSession, dashboardScopeKey) { mutableIntStateOf(0) }
+    var lastLoadedRevision by remember(repository, resourceSession, dashboardScopeKey) {
         mutableIntStateOf(if (initialCache != null) 0 else -1)
     }
-    var loadedDownloaderStats by remember(dashboardScopeKey) {
+    var loadedDownloaderStats by remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateOf(initialCache?.includesDownloaderStats == true)
     }
-    val modules = remember(dashboardScopeKey) {
+    val modules = remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateListOf<DashboardModuleToggle>().apply {
             addAll(mergeDashboardModules(savedModules, pluginMetas))
         }
     }
 
     // 保活的主 Tab 不一定实际可见；资源采样必须同时受页面、前台生命周期和模块开关门控。
-    val resourceSession by repository.dashboardResourceSession.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val resourceMonitor = remember(repository, scope) {
         DashboardResourceMonitor<DashboardResourceSessionSnapshot>(
@@ -303,7 +385,10 @@ fun DashboardScreen(
     }
     val resourcesActive = isVisible && resourceForeground && resourceSession != null
 
-    fun isCurrentSessionScope(): Boolean {
+    fun isCurrentSessionScope(expected: DashboardResourceSessionSnapshot? = resourceSession): Boolean {
+        if (expected == null || repository.dashboardResourceSession.value != expected ||
+            !repository.isDashboardResourceSessionCurrent(expected)
+        ) return false
         val currentAuth = repository.session.value as? SessionState.Authenticated ?: return false
         return dashboardModulesScopeKey(
             currentAuth.serverUrl,
@@ -312,23 +397,107 @@ fun DashboardScreen(
         ) == dashboardScopeKey
     }
 
-    /** 以有界并发拉取指定插件仪表盘页面 JSON，解除 4 项上限同时避免高并发冲击后端。 */
-    suspend fun fetchPluginWidgetsConcurrently(metas: List<PluginDashboardMetaDto>): Map<String, String> = coroutineScope {
-        if (metas.isEmpty()) return@coroutineScope emptyMap()
-        val semaphore = Semaphore(4)
-        val results = metas.map { meta ->
-            async {
-                semaphore.withPermit {
-                    currentCoroutineContext().ensureActive()
-                    val body = repository.fetchPluginDashboardWidgetJson(meta.id, meta.key)
-                    currentCoroutineContext().ensureActive()
-                    body?.let { pluginDashboardModuleId(meta) to it }
+    val pluginTargetSession = resourceSession?.takeIf { isCurrentSessionScope(it) }
+    val currentPluginMetas by rememberUpdatedState(pluginMetas.associateBy(::pluginDashboardModuleId))
+    val enabledPluginCardIds = modules.filter { it.enabled && it.pluginMeta != null }.map { it.id }.toSet()
+    val currentPluginRequest by rememberUpdatedState(pluginTargetSession to dashboardRefreshRevision)
+    val currentDashboardVisible by rememberUpdatedState(isVisible)
+    val currentDashboardLifecycle by rememberUpdatedState(lifecycleOwner)
+    var successfulPluginMetadata by remember(repository, resourceSession, dashboardScopeKey) {
+        mutableStateOf<Pair<Int, Set<String>>?>(null)
+    }
+    val pluginMonitor = remember(repository, scope) {
+        PluginDashboardMonitor<DashboardResourceSessionSnapshot>(
+            scope = scope,
+            fetch = { expected, cardId ->
+                currentPluginMetas[cardId]?.let { meta ->
+                    repository.fetchPluginDashboardWidgetJson(meta.id, meta.key, expectedResourceSession = expected)
+                        ?.takeIf(::successfulPluginDashboardBody)
                 }
-            }
-        }.awaitAll()
-        buildMap {
-            results.forEach { entry ->
-                if (entry != null) put(entry.first, entry.second)
+            },
+            isSessionCurrent = repository::isDashboardResourceSessionCurrent,
+            nowMs = System::currentTimeMillis,
+        )
+    }
+    val pluginState by pluginMonitor.state.collectAsState()
+    DisposableEffect(pluginMonitor) {
+        onDispose { pluginMonitor.close() }
+    }
+    // 先在非活跃目标水合同代、同账号的缓存，再开始网络；不复用缓存的 loading/error。
+    DisposableEffect(pluginMonitor, resourceSession, dashboardScopeKey) {
+        pluginMonitor.update(null, visible = false, foreground = false, enabledCardIds = emptySet())
+        val expected = resourceSession
+        if (expected != null && isCurrentSessionScope()) {
+            pluginMonitor.update(expected, visible = false, foreground = false, enabledCardIds = enabledPluginCardIds,
+                refreshRevision = dashboardRefreshRevision)
+            pluginMonitor.restore(expected, initialPluginCards)
+        }
+        onDispose {
+            pluginMonitor.update(null, visible = false, foreground = false, enabledCardIds = emptySet())
+        }
+    }
+    val updatePluginTarget by rememberUpdatedState<(Boolean) -> Unit> { foreground ->
+        pluginMonitor.update(
+            session = pluginTargetSession,
+            visible = isVisible,
+            foreground = foreground,
+            enabledCardIds = enabledPluginCardIds,
+            refreshRevision = dashboardRefreshRevision,
+        )
+    }
+    // 生命周期观察者只随拥有者变化，不因单卡开关而暂停并重启其他卡的周期。
+    DisposableEffect(pluginMonitor, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            updatePluginTarget(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            updatePluginTarget(false)
+        }
+    }
+    SideEffect {
+        updatePluginTarget(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        val expected = resourceSession
+        successfulPluginMetadata?.let { (revision, cardIds) ->
+            if (expected != null && isCurrentSessionScope()) pluginMonitor.replaceMetadata(expected, cardIds, revision)
+        }
+    }
+    val pluginsActive = isVisible && resourceForeground && resourceSession != null && isCurrentSessionScope()
+    val vueSession = remember(repository, resourceSession, dashboardScopeKey, auth, dashboardRefreshRevision) {
+        auth?.takeIf { isCurrentSessionScope() }?.let {
+            VuePluginSessionPayload(
+                serverUrl = it.serverUrl,
+                authToken = it.token,
+                userId = it.identity.id,
+                userName = it.identity.name,
+                avatar = it.identity.avatar.orEmpty(),
+                isSuperuser = it.identity.isSuperuser,
+                originCookies = repository.exportOriginCookieEntries(),
+            )
+        }
+    }
+
+    fun successfulPluginBodies(
+        expected: DashboardResourceSessionSnapshot,
+        cached: DashboardSessionSnapshot?,
+        snapshot: PluginDashboardMonitorState<DashboardResourceSessionSnapshot> = pluginMonitor.state.value,
+    ): Map<String, String> = pluginMetas.mapNotNull { meta ->
+        val id = pluginDashboardModuleId(meta)
+        val body = snapshot.takeIf { it.session == expected }?.cards?.get(id)?.body
+            ?: lookupCachedPluginWidget(cached?.pluginWidgets, meta)
+        body?.let { id to it }
+    }.toMap()
+
+    LaunchedEffect(pluginMonitor, resourceSession, dashboardScopeKey) {
+        pluginMonitor.state.collect { snapshot ->
+            val expected = snapshot.session ?: return@collect
+            if (expected != resourceSession || !isCurrentSessionScope()) return@collect
+            val cached = scopedDashboardCache(repository, expected, dashboardScopeKey) ?: return@collect
+            val bodies = successfulPluginBodies(expected, cached, snapshot)
+            if (cached.pluginWidgets != bodies || cached.pluginMetas != pluginMetas) {
+                cacheDashboardForScope(repository, expected, dashboardScopeKey,
+                    cached.copy(pluginMetas = pluginMetas, pluginWidgets = bodies))
             }
         }
     }
@@ -343,84 +512,85 @@ fun DashboardScreen(
         savePersistedDashboardModules(context, dashboardScopeKey, updatedPersisted)
     }
 
-    /** 仅补拉新开启且尚未缓存的插件仪表盘，不触发整页重拉与下拉刷新闪烁。 */
-    suspend fun fetchMissingEnabledPluginWidgets() {
-        if (!isCurrentSessionScope()) return
-        val missing = missingEnabledPluginDashboardMetas(modules.toList(), pluginWidgets)
-        if (missing.isEmpty()) return
-        val fetched = fetchPluginWidgetsConcurrently(missing)
-        if (fetched.isEmpty() || !isCurrentSessionScope()) return
-        val mergedWidgets = pluginWidgets + fetched
-        pluginWidgets = mergedWidgets
-        repository.cachedDashboard?.let { cached ->
-            repository.cachedDashboard = cached.copy(
-                pluginMetas = pluginMetas,
-                pluginWidgets = cached.pluginWidgets + fetched,
-            )
-        }
+    fun acceptsDashboardRequest(expected: DashboardResourceSessionSnapshot, revision: Int): Boolean =
+        currentPluginRequest == (expected to revision) && revision == dashboardRefreshRevision && isCurrentSessionScope(expected)
+
+    /** 便捷 fetchPluginDashboardMetas 把失败折叠成空列表；使用同一仓库认证路径保留成功判别。 */
+    suspend fun fetchCompletePluginMetadata(expected: DashboardResourceSessionSnapshot): List<PluginDashboardMetaDto>? {
+        if (!isCurrentSessionScope(expected)) return null
+        val response = repository.authedRequest(
+            segments = listOf("plugin", "dashboard", "meta"),
+            expectedResourceSession = expected,
+            readTimeoutSeconds = 15,
+            callTimeoutSeconds = 15,
+            cancellable = true,
+        ).getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (response == null || response.status !in 200..299 || !isCurrentSessionScope(expected)) return null
+        return parseCompletePluginDashboardMetadata(response.body)
     }
 
-    suspend fun loadDashboard(requestRevision: Int) {
+    suspend fun loadDashboard(expected: DashboardResourceSessionSnapshot, requestRevision: Int) {
         val allowDownloader = repository.resourceSearchEnabled.value
         try {
             coroutineScope {
                 val statsDef = async { repository.fetchDashboardStats(includeDownloader = allowDownloader) }
                 val medalDef = async { repository.fetchCommunityProfileJson() }
                 val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
-                val metaDef = async { repository.fetchPluginDashboardMetas() }
+                val metaDef = async { fetchCompletePluginMetadata(expected) }
 
                 val loadedStats = statsDef.await()
                 val rawMedal = medalDef.await()
                 val loadedServices = svcDef.await()
-                val metas = metaDef.await().distinctBy(::pluginDashboardModuleId)
+                val metas = metaDef.await()
                 currentCoroutineContext().ensureActive()
-                if (requestRevision != dashboardRefreshRevision || !isCurrentSessionScope()) return@coroutineScope
+                if (!acceptsDashboardRequest(expected, requestRevision)) return@coroutineScope
 
                 stats = loadedStats
                 rawMedal?.let { raw ->
                     communityProfile = runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
                 }
                 bgServices = loadedServices
-                pluginMetas = metas
                 lastLoadedRevision = requestRevision
                 loadedDownloaderStats = allowDownloader
 
-                val mergedModules = mergeDashboardModules(savedModules, metas)
-                modules.clear()
-                modules.addAll(mergedModules)
+                // 只有经过 HTTP、信封和完整条目校验的 meta 才能删除旧卡；失败保留原编排和正文。
+                if (metas != null) {
+                    pluginMetas = metas
+                    successfulPluginMetadata = requestRevision to metas.map(::pluginDashboardModuleId).toSet()
+                    val mergedModules = mergeDashboardModules(savedModules, metas)
+                    modules.clear()
+                    modules.addAll(mergedModules)
+                }
 
-                val enabledMetas = enabledPluginDashboardMetas(mergedModules)
-                val widgetMap = fetchPluginWidgetsConcurrently(enabledMetas)
                 currentCoroutineContext().ensureActive()
-                if (requestRevision != dashboardRefreshRevision || !isCurrentSessionScope()) return@coroutineScope
-
-                pluginWidgets = widgetMap
-                repository.cachedDashboard = DashboardSessionSnapshot(
+                if (!acceptsDashboardRequest(expected, requestRevision)) return@coroutineScope
+                val previous = scopedDashboardCache(repository, expected, dashboardScopeKey)
+                cacheDashboardForScope(repository, expected, dashboardScopeKey, DashboardSessionSnapshot(
                     stats = loadedStats,
-                    communityProfileJson = rawMedal,
+                    communityProfileJson = rawMedal ?: previous?.communityProfileJson,
                     schedules = loadedServices,
-                    pluginMetas = metas,
-                    pluginWidgets = widgetMap,
+                    pluginMetas = pluginMetas,
+                    pluginWidgets = successfulPluginBodies(expected, previous),
                     includesDownloaderStats = allowDownloader,
-                )
+                ))
             }
         } finally {
-            if (requestRevision == dashboardRefreshRevision) {
+            if (acceptsDashboardRequest(expected, requestRevision)) {
                 isInitialLoading = false
                 isRefreshing = false
             }
         }
     }
 
-    LaunchedEffect(dashboardScopeKey, dashboardRefreshRevision, resourceSearchEnabled) {
-        if (auth == null) return@LaunchedEffect
+    LaunchedEffect(repository, resourceSession, dashboardScopeKey, dashboardRefreshRevision, resourceSearchEnabled) {
+        val expected = resourceSession ?: return@LaunchedEffect
+        if (auth == null || !isCurrentSessionScope()) return@LaunchedEffect
         val needsRevisionLoad = dashboardRefreshRevision > lastLoadedRevision
         val needsDownloaderLoad = resourceSearchEnabled && !loadedDownloaderStats
         if (needsRevisionLoad || needsDownloaderLoad) {
             isRefreshing = !isInitialLoading
-            loadDashboard(dashboardRefreshRevision)
-        } else {
-            fetchMissingEnabledPluginWidgets()
+            loadDashboard(expected, dashboardRefreshRevision)
         }
     }
 
@@ -857,16 +1027,43 @@ fun DashboardScreen(
                         }
 
                         else -> mod.pluginMeta?.let { meta ->
-                            val widgetJson = pluginWidgets[mod.id]
-                            if (widgetJson != null) {
-                                item(key = "plugin-widget-${mod.id}") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = "插件仪表盘")
+                            val card = pluginState.takeIf {
+                                it.session == resourceSession && isCurrentSessionScope()
+                            }?.cards?.get(mod.id) ?: PluginDashboardCardState()
+                            item(key = "plugin-widget-${mod.id}") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = "插件仪表盘")
+                                    // 刷新/失败不卸载最后成功的正文，首刷失败的卡也保留状态和重试入口。
+                                    card.body?.let { widgetJson ->
                                         NativePluginDataPageView(
                                             rawPageJson = widgetJson,
                                             resolveImageUrl = { repository.resolveImageUrl(it) },
                                             scrollable = false,
+                                            pluginId = meta.id,
+                                            vueSession = vueSession,
+                                            dashboardActive = pluginsActive,
+                                            onRequestExit = onBackToDiscover,
                                         )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            pluginDashboardStatusLabel(card, pluginsActive),
+                                            modifier = Modifier.weight(1f),
+                                            color = if (card.error) colors.warning else colors.textMuted,
+                                            fontSize = 11.sp,
+                                        )
+                                        TextButton(
+                                            onClick = { pluginMonitor.retry(mod.id) },
+                                            enabled = pluginsActive && !card.loading,
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (card.error || card.body == null) "重试" else "刷新", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
@@ -930,7 +1127,6 @@ fun DashboardScreen(
                             modules.clear()
                             modules.addAll(reset)
                             persistVisibleModules(resetToDefaults = true)
-                            scope.launch { fetchMissingEnabledPluginWidgets() }
                         },
                     )
                 }
@@ -1017,9 +1213,6 @@ fun DashboardScreen(
                                         if (rawIdx >= 0) {
                                             modules[rawIdx] = mod.copy(enabled = checked)
                                             persistVisibleModules()
-                                            if (checked && mod.pluginMeta != null) {
-                                                scope.launch { fetchMissingEnabledPluginWidgets() }
-                                            }
                                         }
                                     },
                                     colors = SwitchDefaults.colors(
