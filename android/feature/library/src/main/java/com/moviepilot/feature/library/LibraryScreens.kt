@@ -1380,7 +1380,7 @@ fun FileManagerScreen(
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                             },
-                                            text = { Text("管理 NAS") },
+                                            text = { Text("管理 SMB") },
                                             onClick = {
                                                 showStorageMenu = false
                                                 showSmbManager = true
@@ -1395,7 +1395,7 @@ fun FileManagerScreen(
                                                     modifier = Modifier.size(20.dp),
                                                 )
                                             },
-                                            text = { Text("添加 NAS") },
+                                            text = { Text("添加 SMB") },
                                             onClick = {
                                                 showStorageMenu = false
                                                 smbEditTarget = null

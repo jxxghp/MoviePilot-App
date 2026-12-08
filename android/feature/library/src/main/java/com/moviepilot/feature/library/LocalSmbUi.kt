@@ -34,7 +34,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -87,6 +90,8 @@ internal fun LocalSmbSourceDialog(
     var saving by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
+    // 同一次编辑会话保持稳定 id：测试连接建立的会话与保存后的源共用同一 key，管理页才能显示已连接。
+    val draftId = remember(initial?.id) { initial?.id ?: UUID.randomUUID().toString() }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = colors.textPrimary,
@@ -104,7 +109,7 @@ internal fun LocalSmbSourceDialog(
             else -> ""
         }
         return LocalSmbSource(
-            id = initial?.id ?: UUID.randomUUID().toString(),
+            id = draftId,
             name = name,
             host = host,
             port = portText.toIntOrNull() ?: 445,
@@ -128,7 +133,7 @@ internal fun LocalSmbSourceDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (initial == null) "添加 NAS" else "编辑 NAS") },
+        title = { Text(if (initial == null) "添加 SMB" else "编辑 SMB") },
         text = {
             Column(
                 modifier = Modifier
@@ -328,6 +333,8 @@ internal fun LocalSmbSourceDialog(
                         saving = true
                         LocalSmbRuntime.saveSource(source, source.password)
                         val saved = LocalSmbRuntime.sourceById(source.id) ?: source
+                        // 保存后预热会话，管理页和存储下拉可立即显示「已连接」。
+                        LocalSmbRuntime.warmUp(saved)
                         saving = false
                         onSaved(saved)
                     }
@@ -358,10 +365,24 @@ internal fun LocalSmbManagerDialog(
 ) {
     val colors = LocalMoviePilotColors.current
     var deleteTarget by remember { mutableStateOf<LocalSmbSource?>(null) }
+    // 管理页展示实时连通性：会话存在不代表可达（外网/断网时旧会话可能残留）。
+    val reachableStates = remember { mutableStateMapOf<String, Boolean?>() }
+    LaunchedEffect(sources) {
+        sources.forEach { source -> reachableStates[source.id] = null }
+        coroutineScope {
+            sources.forEach { source ->
+                launch {
+                    reachableStates[source.id] = runCatching {
+                        LocalSmbRuntime.probe(source)
+                    }.getOrDefault(false)
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("管理 NAS") },
+        title = { Text("管理 SMB") },
         text = {
             Column(
                 modifier = Modifier
@@ -371,7 +392,7 @@ internal fun LocalSmbManagerDialog(
             ) {
                 if (sources.isEmpty()) {
                     Text(
-                        "还没有添加本机 NAS。添加后可以在存储下拉里直接切换。",
+                        "还没有添加 SMB 共享。添加后可以在存储下拉里直接切换。",
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                     )
@@ -404,9 +425,19 @@ internal fun LocalSmbManagerDialog(
                                 )
                             }
                             val connected = LocalSmbRuntime.isConnected(source.id)
+                            val reachable = reachableStates[source.id]
                             Text(
-                                if (connected) "已连接" else "未连接",
-                                color = if (connected) colors.success else colors.textMuted,
+                                text = when {
+                                    reachable == null -> "检测中…"
+                                    reachable -> "已连接"
+                                    connected -> "已断开"
+                                    else -> "未连接"
+                                },
+                                color = when {
+                                    reachable == true -> colors.success
+                                    reachable == false && connected -> colors.warning
+                                    else -> colors.textMuted
+                                },
                                 fontSize = 11.sp,
                             )
                         }
@@ -439,7 +470,7 @@ internal fun LocalSmbManagerDialog(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("添加 NAS", fontWeight = FontWeight.SemiBold)
+                    Text("添加 SMB", fontWeight = FontWeight.SemiBold)
                 }
             }
         },

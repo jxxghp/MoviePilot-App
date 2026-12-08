@@ -250,6 +250,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -897,6 +898,8 @@ private class PlayerSessionState(
     var playbackLoadFailed by mutableStateOf(false)
     /** 活动内核完成初始加载后才展示视频播放控件。 */
     var videoReadyForControls by mutableStateOf(false)
+    /** 蓝光正片/特典自然播完，等待回到盘内顶层菜单。 */
+    var blurayTitleEnded by mutableStateOf(false)
     var mpvAudioTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var mpvSubtitleTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var positionMs by mutableLongStateOf(bestInitialResumeMs.coerceAtLeast(0L))
@@ -2254,6 +2257,10 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
                 val dur = controller.activeDurationMs()
                 controller.dispatchVideoSync("finish", posOverrideMs = dur, durOverrideMs = dur, pausedOverride = true)
+                // MPV 内核不会触发 ExoPlayer 的 STATE_ENDED，这里补上蓝光回菜单的触发。
+                if (!request.blurayMenuMode && request.blurayMenuSessionId.isNotBlank()) {
+                    session.blurayTitleEnded = true
+                }
                 if (controller.hasNextVideoEpisode && !session.upNextCancelled && !session.autoAdvancedTriggered) {
                     session.autoAdvancedTriggered = true
                     controller.switchVideoEpisode(request.queueIndex + 1)
@@ -2512,6 +2519,10 @@ private fun createExoOverlayListener(
                 controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
                 val dur = ep.duration.coerceAtLeast(0L)
                 controller.dispatchVideoSync("finish", posOverrideMs = dur, durOverrideMs = dur, pausedOverride = true)
+                // 蓝光正片/特典播完：交给播放页统一处理（先回盘内菜单，失败则强制重启菜单）。
+                if (!request.blurayMenuMode && request.blurayMenuSessionId.isNotBlank()) {
+                    session.blurayTitleEnded = true
+                }
                 if (controller.hasNextVideoEpisode && !session.upNextCancelled && !session.autoAdvancedTriggered) {
                     session.autoAdvancedTriggered = true
                     controller.switchVideoEpisode(request.queueIndex + 1)
@@ -3964,6 +3975,64 @@ private fun NativeVideoPlayerStage(
     }
     val blurayMenuShowing =
         request.blurayMenuMode || (blurayMenuGraphics != null && !blurayMenuHidden && !blurayInMovie)
+
+    // 盘内请求回菜单（菜单键或正片结束自动导航）：不依赖菜单层是否显示，否则会停在黑屏。
+    LaunchedEffect(blurayMenuSession) {
+        val bdSession = blurayMenuSession ?: return@LaunchedEffect
+        bdSession.engine.menuReturned.collect {
+            val clip = bdSession.engine.menuClip.value ?: return@collect
+            val next = runCatching { bdSession.buildMovieRequest(clip) }.getOrNull() ?: return@collect
+            bdSession.moviePlaylistId = -1
+            controller.switchToRequest(
+                next.copy(
+                    blurayMenuSessionId = request.blurayMenuSessionId,
+                    blurayMenuMode = true,
+                    itemId = "",
+                    server = "",
+                    mediaSourceId = "",
+                    resumePositionMs = 0L,
+                    disableSubtitles = true,
+                ),
+            )
+        }
+    }
+
+    // 正片/特典播完：先让盘内回顶层菜单；无响应则强制重启菜单（bd_play_title(0)），避免黑屏。
+    LaunchedEffect(session.blurayTitleEnded, blurayMenuSession) {
+        val bdSession = blurayMenuSession ?: return@LaunchedEffect
+        if (!session.blurayTitleEnded) return@LaunchedEffect
+        session.blurayTitleEnded = false
+        if (request.blurayMenuMode) return@LaunchedEffect
+        android.util.Log.i("BlurayMenu", "title ended, request root menu")
+        bdSession.engine.sendKey(BlurayKey.ROOT_MENU)
+        if (withTimeoutOrNull(2_500L) { bdSession.engine.menuReturned.first() } != null) {
+            android.util.Log.i("BlurayMenu", "root menu returned in time")
+            return@LaunchedEffect
+        }
+        // 兜底：盘内没有响应 ROOT_MENU，直接重启菜单播放列表并重新解码 IG。
+        val restarted = bdSession.engine.startMenu()
+        android.util.Log.i("BlurayMenu", "restart menu fallback result=$restarted")
+        if (withTimeoutOrNull(4_000L) { bdSession.engine.menuReturned.first() } != null) {
+            android.util.Log.i("BlurayMenu", "menu returned after restart")
+            return@LaunchedEffect
+        }
+        val clip = bdSession.engine.menuClip.value
+        android.util.Log.i("BlurayMenu", "fallback clip=$clip")
+        if (clip == null) return@LaunchedEffect
+        val next = runCatching { bdSession.buildMovieRequest(clip) }.getOrNull() ?: return@LaunchedEffect
+        bdSession.moviePlaylistId = -1
+        controller.switchToRequest(
+            next.copy(
+                blurayMenuSessionId = request.blurayMenuSessionId,
+                blurayMenuMode = true,
+                itemId = "",
+                server = "",
+                mediaSourceId = "",
+                resumePositionMs = 0L,
+                disableSubtitles = true,
+            ),
+        )
+    }
     // 通过蓝光导航进入的播放：隐藏小窗/投屏/锁屏，其余控件跟随点击显示。
     val bluraySessionActive = blurayMenuSession != null
     // 进入正片后自动收起遥控（菜单画面保持展开方便导航）。
@@ -4704,7 +4773,7 @@ private fun NativeVideoPlayerStage(
             },
             onDismiss = { ui.showEngineSheet = false },
         )
-        if (blurayMenuSession != null && blurayRemoteCollapsed && ui.showBlurayRemote && !ui.isInPipMode) {
+        if (!isTelevision && blurayMenuSession != null && blurayRemoteCollapsed && ui.showBlurayRemote && !ui.isInPipMode) {
             // 收起后贴右侧窗口边缘，只留一个展开把手。
             Surface(
                 color = Color.Black.copy(alpha = 0.72f),
@@ -4731,7 +4800,8 @@ private fun NativeVideoPlayerStage(
             }
         }
         BlurayVirtualRemote(
-            visible = ui.showBlurayRemote && !ui.isInPipMode && !blurayRemoteCollapsed,
+            // 电视端直接用系统遥控器，不显示虚拟遥控。
+            visible = !isTelevision && ui.showBlurayRemote && !ui.isInPipMode && !blurayRemoteCollapsed,
             controller = controller,
             isLandscape = isLandscape,
             session = blurayMenuSession,
@@ -5234,6 +5304,8 @@ private fun VideoTopBarOverlay(
     val request = controller.request
     val ui = controller.ui
     val session = controller.session
+    // 电视端使用系统遥控器，屏蔽虚拟遥控入口。
+    val isTelevision = rememberIsTelevision()
     val pipSupported = activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
     val triggerPip: () -> Unit = {
@@ -5298,7 +5370,7 @@ private fun VideoTopBarOverlay(
                             ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
                         }
                     }
-                    if (request.blurayMenuSessionId.isNotBlank()) {
+                    if (request.blurayMenuSessionId.isNotBlank() && !isTelevision) {
                         VideoMoreItem(
                             if (ui.showBlurayRemote) "隐藏菜单遥控" else "显示菜单遥控",
                             Icons.Filled.SettingsRemote,

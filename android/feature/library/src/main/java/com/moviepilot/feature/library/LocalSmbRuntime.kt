@@ -354,9 +354,19 @@ object LocalSmbRuntime {
         }
     }
 
+    /**
+     * 预热并校验 SMB 会话：保存 NAS 后立刻打开一次共享目录，
+     * 成功则管理页显示「已连接」；失败则清掉半成品会话，保持「未连接」。
+     */
+    internal suspend fun warmUp(source: LocalSmbSource): Boolean = withContext(Dispatchers.IO) {
+        val share = source.shares.firstOrNull() ?: return@withContext false
+        val ok = runCatching { openDirectory(source, "/$share").listFiles() }.isSuccess
+        if (!ok) disconnect(source.id)
+        ok
+    }
+
     /** 浏览目录；根目录返回用户选择的共享列表。 */
-    internal suspend fun list(source: LocalSmbSource, path: String): List<StorageFileDto> =
-        withContext(Dispatchers.IO) {
+    internal suspend fun list(source: LocalSmbSource, path: String): List<StorageFileDto> =        withContext(Dispatchers.IO) {
             val clean = path.trim().ifBlank { "/" }
             if (clean == "/") {
                 // 根目录不再盲目回显配置共享，先做短超时校验，离线时让 UI 显示重试入口。

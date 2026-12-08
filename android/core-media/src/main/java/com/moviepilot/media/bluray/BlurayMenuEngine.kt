@@ -581,7 +581,17 @@ class BlurayMenuEngine(
                 android.util.Log.i("BlurayMenu", "BD event menu visible=$menuVisible")
                 return
             }
-            else -> return
+            else -> {
+                // 关键诊断：标题结束、停止、Popup 等事件目前不拦截，先记录以便对齐真实蓝光机行为。
+                // 25=STILL、26=STILL_TIME、23=DISCONTINUITY、24=SEEK 会高频重复，跳过避免刷屏。
+                if (event != 23 && event != 24 && event != 25 && event != 26) {
+                    android.util.Log.i(
+                        "BlurayMenu",
+                        "BD event=$event param=$param inMovie=$inMovieMode menu=$menuPlaylistId",
+                    )
+                }
+                return
+            }
         }
         android.util.Log.i(
             "BlurayMenu",
@@ -614,7 +624,15 @@ class BlurayMenuEngine(
         }
         if (param == menuPlaylistId) return
         val duration = BlurayNative.playlistDurationMs(handle, param)
-        if (duration < MIN_MOVIE_DURATION_MS) return
+        // 用户刚按键触发的切换（含特典短片）视为主动选择；没有按键的短片段仍是菜单片头/循环，忽略。
+        val userInitiated = hadUserInputWithin(USER_SELECTION_WINDOW_MS)
+        if (!userInitiated && duration < MIN_MOVIE_DURATION_MS) {
+            android.util.Log.i(
+                "BlurayMenu",
+                "ignore short playlist=$param duration=${duration}ms userInput=$userInitiated",
+            )
+            return
+        }
         val clip = BlurayNative.playlistClip(handle, param)?.takeIf { it.isNotBlank() } ?: return
         topMenuOverMovie = false
         _menuHidden.value = false
@@ -691,6 +709,9 @@ class BlurayMenuEngine(
     private companion object {
         /** 菜单里的短片头不计入正片，超过 5 分钟才视为用户选择了电影。 */
         const val MIN_MOVIE_DURATION_MS = 5L * 60L * 1000L
+
+        /** 按键后这段时间内的播放列表切换视为用户主动选择（含特典短片）。 */
+        const val USER_SELECTION_WINDOW_MS = 8_000L
 
         /** 菜单首帧出现前的全速预读窗口，超时后即使没解出 IG 也降频。 */
         const val MENU_PRELOAD_WINDOW_MS = 30_000L
