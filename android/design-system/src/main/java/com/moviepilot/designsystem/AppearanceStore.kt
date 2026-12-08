@@ -791,6 +791,12 @@ class PlaybackPreferencesStore(context: Context?) {
     var directPlay by mutableStateOf(prefs?.getBoolean(KEY_DIRECT_PLAY, true) ?: true)
         private set
 
+    /** 蓝光原盘总开关：关闭后不做蓝光检测，也不显示蓝光原盘/蓝光菜单入口。 */
+    var blurayDiscEnabled by mutableStateOf(
+        prefs?.getBoolean(KEY_BLURAY_DISC_ENABLED, true) ?: true,
+    )
+        private set
+
     /** 更新播放内核偏好（`auto` / `native` / `enhanced`）。 */
     fun updateVideoEngine(engine: String) {
         val normalized = if (engine in setOf("auto", "native", "enhanced")) engine else "auto"
@@ -922,6 +928,12 @@ class PlaybackPreferencesStore(context: Context?) {
         prefs?.edit()?.putBoolean(KEY_DIRECT_PLAY, enabled)?.apply()
     }
 
+    /** 更新蓝光原盘总开关；关闭后所有蓝光检测与入口都不再启用。 */
+    fun updateBlurayDiscEnabled(enabled: Boolean) {
+        blurayDiscEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_BLURAY_DISC_ENABLED, enabled)?.apply()
+    }
+
     val summaryText: String
         get() {
             val engineLabel = when (videoEngine) {
@@ -955,6 +967,7 @@ class PlaybackPreferencesStore(context: Context?) {
         const val KEY_KEEP_MUSIC_MINI_BAR = "keep_music_mini_bar"
         const val KEY_STRM_DIRECT_PLAY = "strm_direct_play"
         const val KEY_DIRECT_PLAY = "server_direct_play"
+        const val KEY_BLURAY_DISC_ENABLED = "bluray_disc_enabled"
     }
 }
 

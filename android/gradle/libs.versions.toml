@@ -21,6 +21,8 @@ browser = "1.9.0"
 credentials = "1.5.0"
 workRuntime = "2.9.1"
 jna = "5.15.0"
+jcifsNg = "2.1.10"
+slf4jNop = "2.0.9"
 junit = "4.13.2"
 
 [libraries]
@@ -61,6 +63,8 @@ media3-session = { group = "androidx.media3", name = "media3-session", version.r
 media3-ffmpeg-decoder = { group = "org.jellyfin.media3", name = "media3-ffmpeg-decoder", version.ref = "media3Ffmpeg" }
 mpv-libmpv = { group = "dev.jdtech.mpv", name = "libmpv", version.ref = "libmpv" }
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
+jcifs-ng = { group = "eu.agno3.jcifs", name = "jcifs-ng", version.ref = "jcifsNg" }
+slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4jNop" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

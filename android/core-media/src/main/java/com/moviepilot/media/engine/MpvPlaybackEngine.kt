@@ -411,6 +411,9 @@ class MpvPlaybackEngine(
         runWithActiveMpv {
             MPVLib.setPropertyString("options/start", (loadStartPositionMs / 1000.0).toString())
             MPVLib.setPropertyBoolean("pause", false)
+            if (request.blurayMenuMode) {
+                MPVLib.setPropertyString("loop-file", "inf")
+            }
             MPVLib.command(arrayOf("loadfile", playableUri, "replace"))
         }
     }
@@ -724,6 +727,12 @@ class MpvPlaybackEngine(
         notifySessionAndUi()
     }
 
+    /** 蓝光菜单背景视频循环播放，避免菜单停在最后一帧。 */
+    fun setLoopFile(loop: Boolean) {
+        if (released.get()) return
+        runWithActiveMpv { MPVLib.setPropertyString("loop-file", if (loop) "inf" else "no") }
+    }
+
     /** 设置视频画面比例模式（`0` = 自适应，`1` = 铺满裁剪，`2` = 拉伸填充）。 */
     fun setResizeMode(modeIndex: Int) {
         if (released.get() || request.isAudio) return
@@ -778,6 +787,8 @@ class MpvPlaybackEngine(
         val audioList = mutableListOf<EngineTrackItem>()
         val subList = mutableListOf<EngineTrackItem>()
         val nextExtMap = HashMap<String, String>()
+        var audioIndex = 0
+        var subtitleIndex = 0
         for (el in arr) {
             val obj = runCatching { el.jsonObject }.getOrNull() ?: continue
             val type = obj["type"]?.jsonPrimitive?.content ?: continue
@@ -790,8 +801,22 @@ class MpvPlaybackEngine(
             if (type == "sub" && extFile != null) {
                 nextExtMap[normalizeLocalPath(extFile)] = id
             }
-            val label = listOfNotNull(title, lang, codec?.uppercase()).joinToString(" · ")
-                .ifBlank { if (type == "audio") "音轨 $id" else "字幕 $id" }
+            // MPLS STN 提示按内嵌轨道顺序对齐；外挂字幕不参与。
+            val hint = when {
+                type == "audio" -> request.audioTrackLabels.getOrNull(audioIndex)
+                type == "sub" && extFile == null -> request.subtitleTrackLabels.getOrNull(subtitleIndex)
+                else -> null
+            }
+            if (type == "audio") audioIndex++
+            if (type == "sub" && extFile == null) subtitleIndex++
+            val channelCount = obj["demux-channel-count"]?.jsonPrimitive?.intOrNull
+            val builtLabel = listOfNotNull(
+                title,
+                trackLanguageLabel(lang),
+                friendlyTrackCodec(codec, type),
+                trackChannelLabel(channelCount),
+            ).joinToString(" · ").ifBlank { if (type == "audio") "音轨 $id" else "字幕 $id" }
+            val label = hint?.takeIf { it.isNotBlank() } ?: builtLabel
             when (type) {
                 "audio" -> audioList += EngineTrackItem(id = id, label = label, language = lang, isSelected = selected)
                 "sub" -> subList += EngineTrackItem(id = id, label = label, language = lang, isSelected = selected)
@@ -874,6 +899,59 @@ class MpvPlaybackEngine(
         }
 
         onTracksUpdated(audioList, subList)
+    }
+
+    /** ISO-639 语言代码转中文；未知代码保留原值。 */
+    private fun trackLanguageLabel(code: String?): String? {
+        if (code.isNullOrBlank()) return null
+        return when (code.trim().lowercase()) {
+            "jpn", "ja" -> "日语"
+            "zho", "chi", "zh", "cmn", "chs", "cht" -> "中文"
+            "eng", "en" -> "英语"
+            "kor", "ko" -> "韩语"
+            "yue" -> "粤语"
+            "fra", "fre", "fr" -> "法语"
+            "deu", "ger", "de" -> "德语"
+            "spa", "es" -> "西班牙语"
+            "ita", "it" -> "意大利语"
+            "rus", "ru" -> "俄语"
+            "por", "pt" -> "葡萄牙语"
+            "tha", "th" -> "泰语"
+            "und" -> null
+            else -> code.trim().uppercase()
+        }
+    }
+
+    /** 把 MPV/FFmpeg 的编码名映射成简洁展示名，避免显示 HDMV_PGS_SUBTITLE 这类长串。 */
+    private fun friendlyTrackCodec(codec: String?, type: String): String? {
+        val raw = codec?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return when (raw.lowercase()) {
+            "hdmv_pgs_subtitle", "pgs", "hdmv_pgs" -> "PGS"
+            "dvd_subtitle", "dvdsub" -> "DVD"
+            "subrip", "srt" -> "SRT"
+            "ass", "ssa" -> "ASS"
+            "webvtt", "vtt" -> "VTT"
+            "truehd" -> "TrueHD"
+            "eac3", "ac3" -> "AC3"
+            "dts", "dca" -> "DTS"
+            "dts-hd", "dtshd", "dts_hd" -> "DTS-HD"
+            "dts-hd ma", "dtshd_ma" -> "DTS-HD MA"
+            "lpcm", "pcm_s16le", "pcm_s24le", "pcm_bluray" -> "LPCM"
+            "h264", "avc" -> "H.264"
+            "hevc", "h265" -> "H.265"
+            "vc-1", "vc1" -> "VC-1"
+            "mpeg2video" -> "MPEG-2"
+            else -> raw.uppercase().take(12)
+        }.takeIf { type != "sub" || it != "NONE" }
+    }
+
+    /** 用声道数区分同一编码的多条音轨，例如「DTS · 5.1」与「DTS · 2.0」。 */
+    private fun trackChannelLabel(channels: Int?): String? = when (channels) {
+        1 -> "单声道"
+        2 -> "2.0"
+        6 -> "5.1"
+        8 -> "7.1"
+        else -> null
     }
 
     private fun notifySessionAndUi() {

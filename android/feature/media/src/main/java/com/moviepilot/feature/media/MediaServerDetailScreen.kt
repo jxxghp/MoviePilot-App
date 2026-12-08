@@ -2,7 +2,9 @@ package com.moviepilot.feature.media
 
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -63,6 +67,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -135,13 +140,22 @@ import com.moviepilot.rustbridge.MediaServerMultipart
 import com.moviepilot.rustbridge.MediaServerItemDetailDto
 import com.moviepilot.rustbridge.MediaServerSourceDto
 import com.moviepilot.rustbridge.MediaServerStreamTrackDto
+import com.moviepilot.rustbridge.MediaPlaybackManifestDto
+import com.moviepilot.rustbridge.PlaybackChapterDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /** 将新增订阅草稿收拢为一个页面状态，避免大型 Compose 详情方法产生超限的 DEX 寄存器。 */
 private class MediaLibrarySubscriptionState {
@@ -155,6 +169,196 @@ private data class ExternalLinkChipItem(
     val title: String,
     val url: String,
 )
+
+/** 详情页加载时预检到的蓝光信息；不依赖 MoviePilot 服务端蓝光接口。 */
+private data class BlurayPresence(
+    val isBluray: Boolean,
+    val isIso: Boolean,
+    val embyPath: String?,
+)
+
+/** 直连 Emby 查询条目的 Path / VideoType，判断是否为蓝光原盘。 */
+private suspend fun probeEmbyBluray(
+    itemId: String,
+    manifest: MediaPlaybackManifestDto,
+): BlurayPresence? = withContext(Dispatchers.IO) {
+    val contentUrl = manifest.contentUrl
+    if (contentUrl.isBlank()) return@withContext null
+    val uri = runCatching { java.net.URI(contentUrl) }.getOrNull() ?: return@withContext null
+    val origin = buildString {
+        append(uri.scheme ?: "http")
+        append("://")
+        append(uri.rawAuthority.orEmpty())
+    }
+    if (origin.endsWith("://")) return@withContext null
+    val contentPath = uri.path.orEmpty()
+    val videoMarker = contentPath.indexOf("/Videos/", ignoreCase = true)
+    val prefix = if (videoMarker > 0) contentPath.substring(0, videoMarker) else ""
+    val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
+    val headers = manifest.headers + manifest.sameOriginHeaders + manifest.streamHeaders
+    val encodedId = URLEncoder.encode(itemId, "UTF-8")
+    for (base in bases) {
+        val url = "$base/Items?Ids=$encodedId&Fields=Path,VideoType,MediaSources"
+        val json = runCatching { httpGetJson(url, headers) }.getOrNull() ?: continue
+        val item = json.optJSONArray("Items")?.optJSONObject(0) ?: continue
+        val source = item.optJSONArray("MediaSources")?.optJSONObject(0)
+        val path = item.optString("Path").ifBlank { source?.optString("Path").orEmpty() }.ifBlank { null }
+        val videoType = item.optString("VideoType").ifBlank { source?.optString("VideoType").orEmpty() }
+        val container = source?.optString("Container").orEmpty()
+        val presence = classifyBluray(path, videoType, container)
+        Log.i(
+            "BlurayProbe",
+            "precheck item=$itemId videoType=$videoType container=$container " +
+                "path=${maskEmbyPath(path)} isBluray=${presence.isBluray}",
+        )
+        return@withContext presence
+    }
+    Log.i("BlurayProbe", "precheck item=$itemId no emby item response")
+    null
+}
+
+private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 5_000
+        readTimeout = 8_000
+        setRequestProperty("Accept", "application/json")
+        headers.forEach { (key, value) -> runCatching { setRequestProperty(key, value) } }
+    }
+    return try {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            Log.i("BlurayProbe", "precheck http=$code $url body=${text.take(160)}")
+            null
+        } else {
+            JSONObject(text)
+        }
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun maskEmbyPath(path: String?): String? =
+    path?.replace(Regex("(://[^/:]+):[^@/]*@"), "$1:***@")
+
+private fun classifyBluray(path: String?, videoType: String, container: String): BlurayPresence {
+    val type = videoType.lowercase(Locale.US)
+    val normalizedContainer = container.lowercase(Locale.US)
+    val normalized = path?.replace('\\', '/')
+    val isIso = type == "iso" || normalized?.lowercase(Locale.US)?.endsWith(".iso") == true
+    val lastSegment = normalized?.trimEnd('/')?.substringAfterLast('/').orEmpty()
+    val isFolderPath = lastSegment.isNotBlank() && !lastSegment.contains('.')
+    // Emby 对目录盘通常返回 container=bluray，部分服务器也会返回 m2ts/bdmv。
+    val isBlurayContainer = normalizedContainer == "bluray" || normalizedContainer == "bdmv" ||
+        (normalizedContainer in setOf("m2ts", "mts") && isFolderPath)
+    val isBluray = isIso || type == "bluray" || isBlurayContainer ||
+        normalized?.contains("/BDMV", ignoreCase = true) == true
+    return BlurayPresence(isBluray = isBluray, isIso = isIso, embyPath = path)
+}
+
+/** Emby 当前用户在该条目上选中的字幕。 */
+private data class EmbySubtitleSelection(
+    val off: Boolean,
+    val isExternal: Boolean,
+    val language: String,
+    val displayTitle: String,
+    val fileName: String,
+)
+
+/**
+ * 直连 Emby 读取当前用户选中的字幕轨（`DefaultSubtitleStreamIndex`），
+ * 用于媒体服务器详情页普通正片播放时继承 Emby 的选择。
+ */
+private suspend fun probeEmbySubtitleSelection(
+    itemId: String,
+    manifest: MediaPlaybackManifestDto,
+): EmbySubtitleSelection? = withContext(Dispatchers.IO) {
+    val contentUrl = manifest.contentUrl
+    if (contentUrl.isBlank()) return@withContext null
+    val uri = runCatching { java.net.URI(contentUrl) }.getOrNull() ?: return@withContext null
+    val origin = buildString {
+        append(uri.scheme ?: "http")
+        append("://")
+        append(uri.rawAuthority.orEmpty())
+    }
+    if (origin.endsWith("://")) return@withContext null
+    val contentPath = uri.path.orEmpty()
+    val videoMarker = contentPath.indexOf("/Videos/", ignoreCase = true)
+    val prefix = if (videoMarker > 0) contentPath.substring(0, videoMarker) else ""
+    val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
+    val headers = manifest.headers + manifest.sameOriginHeaders + manifest.streamHeaders
+    for (base in bases) {
+        val me = runCatching { httpGetJson("$base/Users/Me", headers) }.getOrNull() ?: continue
+        val userId = me.optString("Id").ifBlank { me.optString("UserId") }
+        if (userId.isBlank()) continue
+        val url = "$base/Users/${URLEncoder.encode(userId, "UTF-8")}/Items/" +
+            "${URLEncoder.encode(itemId, "UTF-8")}/PlaybackInfo"
+        val info = runCatching { httpGetJson(url, headers) }.getOrNull() ?: continue
+        val source = info.optJSONArray("MediaSources")?.optJSONObject(0) ?: continue
+        if (!source.has("DefaultSubtitleStreamIndex")) continue
+        val index = source.optInt("DefaultSubtitleStreamIndex", -1)
+        if (index < 0) {
+            Log.i("BlurayProbe", "emby subtitle selection: off")
+            return@withContext EmbySubtitleSelection(
+                off = true,
+                isExternal = false,
+                language = "",
+                displayTitle = "",
+                fileName = "",
+            )
+        }
+        val stream = source.optJSONArray("MediaStreams")?.let { streams ->
+            (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }
+                .firstOrNull {
+                    it.optInt("Index", -1) == index &&
+                        it.optString("Type").equals("Subtitle", ignoreCase = true)
+                }
+        }
+        val language = stream?.optString("Language").orEmpty()
+        val displayTitle = stream?.optString("DisplayTitle")
+            .orEmpty()
+            .ifBlank { stream?.optString("Title").orEmpty() }
+        val path = stream?.optString("Path").orEmpty()
+        val delivery = stream?.optString("DeliveryUrl").orEmpty()
+        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+            .ifBlank { delivery.substringBefore('?').substringAfterLast('/') }
+        val isExternal = stream?.optBoolean("IsExternal", false) == true ||
+            path.isNotBlank() || delivery.isNotBlank()
+        Log.i(
+            "BlurayProbe",
+            "emby subtitle selection: index=$index external=$isExternal lang=$language " +
+                "title=$displayTitle file=$fileName",
+        )
+        return@withContext EmbySubtitleSelection(
+            off = false,
+            isExternal = isExternal,
+            language = language,
+            displayTitle = displayTitle,
+            fileName = fileName,
+        )
+    }
+    null
+}
+
+/** 把 Emby 选中的外挂字幕映射到 MoviePilot 下发的外挂字幕清单。 */
+private fun matchExternalSubtitleId(
+    manifest: MediaPlaybackManifestDto,
+    selection: EmbySubtitleSelection,
+): String? {
+    val fileName = selection.fileName.lowercase()
+    val stem = fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+    manifest.subtitles.firstOrNull { sub ->
+        val id = sub.subtitleId.lowercase()
+        val title = sub.title.lowercase()
+        (fileName.isNotBlank() && (id == fileName || title == fileName || sub.url.lowercase().endsWith(fileName))) ||
+            (stem != null && (id.contains(stem) || title.contains(stem)))
+    }?.let { return it.subtitleId.takeIf { id -> id.isNotBlank() } ?: it.title }
+    return manifest.subtitles
+        .firstOrNull { it.language.equals(selection.language, ignoreCase = true) }
+        ?.let { it.subtitleId.takeIf { id -> id.isNotBlank() } ?: it.title }
+}
 
 private fun formatDurationMinutes(durationMs: Long?): String? {
     val ms = durationMs ?: return null
@@ -223,6 +427,15 @@ fun MediaServerDetailScreen(
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenServerDetail: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onOpenPerson: (MediaPersonDto) -> Unit,
+    onOpenBlurayMenu: suspend (
+        title: String,
+        poster: String?,
+        embyPath: String?,
+        resumePositionMs: Long,
+        chapters: List<PlaybackChapterDto>,
+    ) -> Boolean = { _, _, _, _, _ -> false },
+    /** 检测蓝光盘是否为 BD-J 菜单盘；返回 null 表示原盘路径不可访问、无法判定。 */
+    probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
     remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -274,6 +487,15 @@ fun MediaServerDetailScreen(
     var feedback by remember(screenKey) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(screenKey) { mutableStateOf(false) }
     var updatingPlayedItemId by remember(screenKey) { mutableStateOf<String?>(null) }
+    var blurayPresence by remember(screenKey) { mutableStateOf<BlurayPresence?>(null) }
+    // 预检时顺手保存 stream-info，进蓝光菜单时把服务端续播进度与章节带过去。
+    var blurayManifest by remember(screenKey) { mutableStateOf<MediaPlaybackManifestDto?>(null) }
+    var blurayBdj by remember(screenKey) { mutableStateOf<Boolean?>(null) }
+    // 原盘路径不可访问时无法判定盘类型：保留原有蓝光入口，同时提示用户。
+    var blurayBdjUnknown by remember(screenKey) { mutableStateOf(false) }
+    // 蓝光预检是否结束：结束前按钮统一显示检测态，避免先闪一下「立即播放」。
+    var blurayPrechecked by remember(screenKey) { mutableStateOf(false) }
+    var blurayDialogOpen by remember(screenKey) { mutableStateOf(false) }
 
     // 权威乐观订阅状态（跨异步加载保活，支持退订与查看订阅文件详情）
     var libraryStatus by remember(screenKey) { mutableStateOf(MediaLibraryStatusDto(inLibrary = true, server = server, itemId = itemId)) }
@@ -557,6 +779,52 @@ fun MediaServerDetailScreen(
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         partDetail = loaded
     }
+    val canPrecheckBluray = d?.let {
+        !isMusicAlbum && !isTv && (
+            it.itemType.equals("Movie", ignoreCase = true) ||
+                it.itemType.equals("Video", ignoreCase = true)
+            )
+    } ?: false
+
+    // 详情页加载时即预检蓝光，避免用户点击播放后才发现是否原盘。
+    LaunchedEffect(screenKey, d?.itemId, canPrecheckBluray, playbackPrefs.blurayDiscEnabled) {
+        blurayPresence = null
+        blurayManifest = null
+        blurayBdj = null
+        blurayBdjUnknown = false
+        blurayPrechecked = false
+        // 蓝光原盘总开关关闭时完全跳过预检，按普通影片播放。
+        if (!canPrecheckBluray || !playbackPrefs.blurayDiscEnabled) {
+            blurayPrechecked = true
+            return@LaunchedEffect
+        }
+        val current = d ?: run {
+            blurayPrechecked = true
+            return@LaunchedEffect
+        }
+        val manifest = repository.fetchVideoStreamInfo(current.itemId, activeServerName.ifBlank { null })
+        if (manifest != null) {
+            blurayManifest = manifest
+            val presence = probeEmbyBluray(current.itemId, manifest)
+            blurayPresence = presence
+            // BD-J 盘无法在 App 内运行菜单：不显示蓝光入口，按普通影片直接播放。ISO 同样探测。
+            if (presence?.isBluray == true && !presence.embyPath.isNullOrBlank()) {
+                val probed = withTimeoutOrNull(8_000L) {
+                    probeBlurayBdj(presence.embyPath.orEmpty())
+                }
+                blurayBdj = probed ?: false
+                if (probed == null) {
+                    // 真实路径不可访问（共享未配置/不可达）：说一声，仍按原入口展示。
+                    blurayBdjUnknown = true
+                    feedbackIsError = true
+                    feedback = "无法访问原盘路径，已跳过蓝光检测；可直接播放或尝试蓝光菜单"
+                }
+            } else {
+                blurayBdj = false
+            }
+        }
+        blurayPrechecked = true
+    }
     val effectiveSources = prePlayState.activeSources
     val selectedSourceIndex = prePlayState.activeSourceIndex
     val selectedSource = prePlayState.activeSource
@@ -699,6 +967,36 @@ fun MediaServerDetailScreen(
             if (manifest != null) {
                 val forceAudio = isMusicAlbum || manifest.mediaType == "audio"
                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
+                // 普通正片播放继承 Emby 当前用户选中的字幕；探测失败时退回播前选择。
+                val embySub = if (!forceAudio) {
+                    withTimeoutOrNull(3_000L) { probeEmbySubtitleSelection(targetItemId, manifest) }
+                } else {
+                    null
+                }
+                val embyExternalId = if (embySub != null && !embySub.off && embySub.isExternal) {
+                    matchExternalSubtitleId(manifest, embySub)
+                } else {
+                    null
+                }
+                val preferredSubtitleId = when {
+                    embySub?.off == true -> null
+                    embyExternalId != null -> embyExternalId
+                    else -> resolvedPrePlay?.preferredSubtitleId
+                }
+                val preferredSubtitleLang = when {
+                    embySub == null -> resolvedPrePlay?.preferredSubtitleLang
+                    embySub.off -> null
+                    embySub.isExternal && embyExternalId == null ->
+                        embySub.language.takeIf { it.isNotBlank() }
+                    embySub.isExternal -> null
+                    else -> embySub.language.takeIf { it.isNotBlank() }
+                        ?: resolvedPrePlay?.preferredSubtitleLang
+                }
+                val subtitleDisabled = when {
+                    embySub?.off == true -> true
+                    embySub != null -> false
+                    else -> resolvedPrePlay?.disableSubtitles ?: false
+                }
 
                 onPlayMedia(
                     MediaPlaybackRequest(
@@ -734,9 +1032,9 @@ fun MediaServerDetailScreen(
                         externalPlaybackRequested = launchInExternalPlayer,
                         preferredAudioIndex = resolvedPrePlay?.preferredAudioIndex,
                         preferredAudioLang = resolvedPrePlay?.preferredAudioLang,
-                        preferredSubtitleId = resolvedPrePlay?.preferredSubtitleId,
-                        preferredSubtitleLang = resolvedPrePlay?.preferredSubtitleLang,
-                        disableSubtitles = resolvedPrePlay?.disableSubtitles ?: false,
+                        preferredSubtitleId = preferredSubtitleId,
+                        preferredSubtitleLang = preferredSubtitleLang,
+                        disableSubtitles = subtitleDisabled,
                         danmakuEnabled = manifest.danmakuEnabled,
                         seriesName = manifest.seriesName,
                         seasonNumber = manifest.seasonNumber,
@@ -752,6 +1050,23 @@ fun MediaServerDetailScreen(
                 feedback = "暂无法从媒体服务器获取该条目的直放流"
             }
         }
+    }
+
+    /** 蓝光弹窗选择「直接播放正片」或因无法访问共享回退时，走普通直放流即可。 */
+    fun playMovieDirect() {
+        val current = d ?: return
+        val resolved = prePlayState.resolvePlayback(current.itemId, playbackPrefs.preferChineseSub)
+        startStreamPlayback(
+            targetItemId = current.itemId,
+            titleFallback = current.title.ifBlank { fallbackTitle },
+            subtitleFallback = listOfNotNull(
+                activeServerName.ifBlank { null },
+                current.year.ifBlank { null },
+            ).joinToString(" · "),
+            artwork = current.poster ?: fallbackPoster,
+            sourceId = resolved?.mediaSourceId,
+            prePlayOverride = resolved,
+        )
     }
 
     /** 只在用户确认完整表单后创建订阅，取消弹层不会产生写请求。 */
@@ -1155,8 +1470,15 @@ fun MediaServerDetailScreen(
                                 prePlayState.resolvePlayback(playTargetId, playbackPrefs.preferChineseSub)
                             }
                             val resolvedSourceId = resolvedPrePlay?.mediaSourceId
+                            // BD-J 探测未完成前先显示检测态，避免按钮从「蓝光原盘」闪成「立即播放」。
+                            val blurayChecking = !isMusicAlbum && targetPlayEp == null && canPrecheckBluray &&
+                                (!blurayPrechecked || (blurayPresence?.isBluray == true && blurayBdj == null))
+                            val blurayActive = !isMusicAlbum && targetPlayEp == null &&
+                                blurayPresence?.isBluray == true && blurayBdj == false
                             val playLabel = when {
                                 isMusicAlbum -> "播放全部"
+                                blurayChecking -> "检测蓝光…"
+                                blurayActive -> "蓝光原盘"
                                 resumeMs > 0L -> "继续播放 · ${formatResumeClock(resumeMs)}"
                                 targetPlayEp != null && targetPlayEp.episodeNumber != null ->
                                     "播放 E%02d".format(targetPlayEp.episodeNumber)
@@ -1180,19 +1502,27 @@ fun MediaServerDetailScreen(
                                             } else {
                                                 targetPlayEp?.title?.ifBlank { d.title } ?: d.title
                                             }
-                                            startStreamPlayback(
-                                                targetItemId = playTargetId,
-                                                titleFallback = titleFallback,
-                                                subtitleFallback = listOfNotNull(
-                                                    activeServerName.ifBlank { null },
-                                                    d.year.ifBlank { null },
-                                                ).joinToString(" · "),
-                                                artwork = targetPlayEp?.thumb ?: d.poster ?: fallbackPoster,
-                                                sourceId = resolvedSourceId,
-                                                queue = queue,
-                                                queueIndex = targetPlayEpIdx,
-                                                prePlayOverride = resolvedPrePlay,
-                                            )
+                                            val startPlayback = {
+                                                startStreamPlayback(
+                                                    targetItemId = playTargetId,
+                                                    titleFallback = titleFallback,
+                                                    subtitleFallback = listOfNotNull(
+                                                        activeServerName.ifBlank { null },
+                                                        d.year.ifBlank { null },
+                                                    ).joinToString(" · "),
+                                                    artwork = targetPlayEp?.thumb ?: d.poster ?: fallbackPoster,
+                                                    sourceId = resolvedSourceId,
+                                                    queue = queue,
+                                                    queueIndex = targetPlayEpIdx,
+                                                    prePlayOverride = resolvedPrePlay,
+                                                )
+                                            }
+                                            // 预检已命中蓝光时直接弹窗；BD-J 检测中先不响应，完成后按普通视频起播。
+                                            if (blurayActive) {
+                                                blurayDialogOpen = true
+                                            } else if (!blurayChecking) {
+                                                startPlayback()
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (colors.isDark) Color.White else colors.accent,
@@ -1201,7 +1531,15 @@ fun MediaServerDetailScreen(
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1.15f).height(btnHeight).then(remoteNavigation.primaryModifier()),
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Icon(
+                                            when {
+                                                blurayChecking -> Icons.Rounded.HourglassEmpty
+                                                blurayActive -> Icons.Rounded.Album
+                                                else -> Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = playLabel,
@@ -2155,6 +2493,147 @@ fun MediaServerDetailScreen(
             onDismiss = { if (!isMutatingSubscribe) subscriptionState.draft = null },
             isSaving = isMutatingSubscribe,
             onSave = { edited -> scope.launch { handleSubscribeCurrent(edited) } },
+        )
+    }
+
+    if (blurayDialogOpen) {
+        val presence = blurayPresence
+        val isIso = presence?.isIso == true
+        AlertDialog(
+            onDismissRequest = { blurayDialogOpen = false },
+            title = { Text("蓝光原盘") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isIso) {
+                            "检测到蓝光 ISO 镜像，可直接播放正片。"
+                        } else {
+                            "检测到蓝光原盘，选择进入方式。"
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 14.sp,
+                    )
+                    if (blurayBdjUnknown) {
+                        Text(
+                            text = "无法访问原盘路径，盘类型未检测；可直接播放或尝试蓝光菜单。",
+                            color = colors.warning,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // 次操作：进入完整蓝光菜单。
+                    Surface(
+                        onClick = {
+                            blurayDialogOpen = false
+                            val embyPath = presence?.embyPath
+                            if (embyPath.isNullOrBlank()) {
+                                feedbackIsError = true
+                                feedback = "无法读取蓝光目录，已切换直接播放正片"
+                                playMovieDirect()
+                            } else {
+                                scope.launch {
+                                    val opened = onOpenBlurayMenu(
+                                        d?.title?.ifBlank { fallbackTitle } ?: fallbackTitle,
+                                        d?.poster ?: fallbackPoster,
+                                        embyPath,
+                                        blurayManifest?.resumePositionMs ?: 0L,
+                                        blurayManifest?.chapters.orEmpty(),
+                                    )
+                                    if (!opened) {
+                                        feedbackIsError = true
+                                        feedback = "无法访问蓝光目录，已切换直接播放正片"
+                                        playMovieDirect()
+                                    }
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, colors.textSecondary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(26.dp).clip(CircleShape).background(colors.chipFill),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Album,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "进入蓝光菜单",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text("浏览完整碟片菜单", color = colors.textSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    // 主操作：直接播放正片。
+                    Surface(
+                        onClick = {
+                            blurayDialogOpen = false
+                            playMovieDirect()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.accent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primaryButtonFg.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = colors.primaryButtonFg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "直接播放正片",
+                                    color = colors.primaryButtonFg,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "跳过菜单立即开始",
+                                    color = colors.primaryButtonFg.copy(alpha = 0.8f),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                    TextButton(onClick = { blurayDialogOpen = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text("取消")
+                    }
+                }
+            },
         )
     }
 

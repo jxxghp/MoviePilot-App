@@ -113,6 +113,8 @@ import com.moviepilot.feature.discover.MusicDiscoveryScreen
 import com.moviepilot.feature.download.DownloadsScreen
 import com.moviepilot.feature.download.ResourceSearchScreen
 import com.moviepilot.feature.library.FileManagerScreen
+import com.moviepilot.feature.library.LocalBlurayResolver
+import com.moviepilot.feature.library.LocalSmbRuntime
 import com.moviepilot.feature.library.TransferHistoryScreen
 import com.moviepilot.feature.media.MediaDetailScreen
 import com.moviepilot.feature.media.MediaSeasonDetailScreen
@@ -144,6 +146,8 @@ import com.moviepilot.media.LocalPlaybackHistoryStore
 import com.moviepilot.media.EmbeddedAudioMetadataFetcher
 import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.bluray.BlurayMenuScreen
+import com.moviepilot.media.bluray.BlurayVfs
 import com.moviepilot.media.ExternalPlaybackService
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.ExternalPlayerPicker
@@ -167,6 +171,7 @@ import com.moviepilot.rustbridge.MediaSeasonDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
+import com.moviepilot.rustbridge.PlaybackChapterDto
 import com.moviepilot.rustbridge.PlaybackSyncSessionTracker
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.RustCoreBridge
@@ -204,6 +209,18 @@ sealed interface AppRoute {
         val server: String,
         val fallbackTitle: String = "",
         val fallbackPoster: String? = null,
+    ) : AppRoute
+    data class BlurayMenu(
+        val title: String = "",
+        val poster: String? = null,
+        val localSourceReference: String? = null,
+        val discRoot: String? = null,
+        val itemId: String = "",
+        val server: String = "",
+        val resumePositionMs: Long = 0L,
+        val chapters: List<PlaybackChapterDto> = emptyList(),
+        /** 非空表示 ISO 镜像，盘内路径由 UDF 解析。 */
+        val isoPath: String? = null,
     ) : AppRoute
     data class PersonDetail(val person: MediaPersonDto) : AppRoute
     data class MediaServerLibrary(val library: MediaServerLibraryDto) : AppRoute
@@ -1779,6 +1796,7 @@ fun MoviePilotRootShell(
                                                                         onLogout = {
                                                                     stopSessionBoundPlayback()
                                                                     clearAllNavigationAndWebSession()
+                                                                    LocalSmbRuntime.shutdown()
                                                                     repository.logout()
                                                                         },
                                                                     )
@@ -1835,7 +1853,148 @@ fun MoviePilotRootShell(
                                                                     pushRoute(AppRoute.MediaServerDetail(itemId, server, title, poster))
                                                                         },
                                                                         onOpenPerson = { p -> pushRoute(AppRoute.PersonDetail(p)) },
+                                                                        onOpenBlurayMenu = { menuTitle, menuPoster, embyPath, resumeMs, chapters ->
+                                                                    val target = if (embyPath.isNullOrBlank()) {
+                                                                        null
+                                                                    } else {
+                                                                        withContext(Dispatchers.IO) {
+                                                                            LocalSmbRuntime.initialize(context)
+                                                                            LocalBlurayResolver.resolve(embyPath)
+                                                                        }
+                                                                    }
+                                                                    if (target == null) {
+                                                                        false
+                                                                    } else {
+                                                                        pushRoute(
+                                                                            AppRoute.BlurayMenu(
+                                                                                menuTitle,
+                                                                                menuPoster,
+                                                                                target.sourceReference,
+                                                                                target.discRoot,
+                                                                                route.itemId,
+                                                                                route.server,
+                                                                                resumeMs,
+                                                                                chapters,
+                                                                                target.isoPath,
+                                                                            ),
+                                                                        )
+                                                                        true
+                                                                    }
+                                                                        },
+                                                                        probeBlurayBdj = { embyPath ->
+                                                                    // 目录盘与 ISO 都走同一套判定；ISO 通过 UDF 读 BDMV 下的 BDJO/JAR。
+                                                                    // 返回 null 表示原盘路径不可访问（共享未配置/不可达），无法判定盘类型。
+                                                                    val startedAt = System.currentTimeMillis()
+                                                                    withContext(Dispatchers.IO) {
+                                                                        val bdj = runCatching {
+                                                                            LocalSmbRuntime.initialize(context)
+                                                                            val target = LocalBlurayResolver.resolve(embyPath)
+                                                                                ?: return@runCatching null
+                                                                            val probeVfs = LocalBlurayResolver.createVfs(target)
+                                                                                ?: return@runCatching null
+                                                                            try {
+                                                                                LocalBlurayResolver.isBdjDisc(target, probeVfs)
+                                                                            } finally {
+                                                                                probeVfs.close()
+                                                                            }
+                                                                        }.getOrNull()
+                                                                        android.util.Log.i(
+                                                                            "BlurayProbe",
+                                                                            "bdj probe result=$bdj took=${System.currentTimeMillis() - startedAt}ms",
+                                                                        )
+                                                                        bdj
+                                                                    }
+                                                                        },
                                                                     )
+                                                                    is AppRoute.BlurayMenu -> {
+                                                                        val localTarget = remember(route.localSourceReference, route.discRoot, route.isoPath) {
+                                                                            val ref = route.localSourceReference
+                                                                            val root = route.discRoot
+                                                                            if (ref.isNullOrBlank() || root.isNullOrBlank()) {
+                                                                                null
+                                                                            } else {
+                                                                                LocalBlurayResolver.Target(
+                                                                                    ref,
+                                                                                    root,
+                                                                                    "",
+                                                                                    route.isoPath,
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                        // ISO/SMB 打开涉及网络读取，必须在后台线程完成。
+                                                                        val localVfsState = remember(localTarget) {
+                                                                            mutableStateOf<BlurayVfs?>(null)
+                                                                        }
+                                                                        LaunchedEffect(localTarget) {
+                                                                            val target = localTarget ?: return@LaunchedEffect
+                                                                            localVfsState.value = withContext(Dispatchers.IO) {
+                                                                                LocalBlurayResolver.createVfs(target)
+                                                                            }
+                                                                        }
+                                                                        val localVfs = localVfsState.value
+                                                                        if (localTarget == null) {
+                                                                            LaunchedEffect(route) { popRoute() }
+                                                                        } else if (localVfs == null) {
+                                                                            // 解析中保持空白，等后台创建完成。
+                                                                        } else {
+                                                                            LaunchedEffect(localTarget, localVfs) {
+                                                                                LocalBlurayResolver.prefetchPlaylists(localTarget, localVfs)
+                                                                            }
+                                                                            BlurayMenuScreen(
+                                                                                vfs = localVfs,
+                                                                                title = route.title,
+                                                                                artworkUrl = route.poster,
+                                                                                onBack = ::popRoute,
+                                                                                resolveMainFeatureClip = {
+                                                                                    LocalBlurayResolver.mainClip(localTarget, localVfs)
+                                                                                },
+                                                                                buildMovieRequest = { clipName, isMenuClip ->
+                                                                    LocalBlurayResolver.clipUrl(localTarget, clipName, localVfs)?.let { url ->
+                                                                        val labels = if (isMenuClip) {
+                                                                            LocalBlurayResolver.StreamLabels()
+                                                                        } else {
+                                                                            LocalBlurayResolver.streamLabels(localTarget, clipName, localVfs)
+                                                                        }
+                                                                        // 只有主正片才带条目身份、外挂字幕和续播；特典保持纯内嵌播放。
+                                                                        val mainFeature = !isMenuClip &&
+                                                                            LocalBlurayResolver.isMainFeature(localTarget, clipName, localVfs)
+                                                                        android.util.Log.i(
+                                                                            "BlurayMenu",
+                                                                            "movie labels clip=$clipName main=$mainFeature " +
+                                                                                "audio=${labels.audio} subtitle=${labels.subtitle} " +
+                                                                                "resume=${route.resumePositionMs} " +
+                                                                                "chapters=${route.chapters.size}",
+                                                                        )
+                                                                        MediaPlaybackRequest(
+                                                                            url = url,
+                                                                            title = route.title.ifBlank { "蓝光原盘" },
+                                                                            subtitle = "蓝光原盘",
+                                                                            artworkUrl = route.poster,
+                                                                            subtitles = if (mainFeature) {
+                                                                                LocalBlurayResolver.subtitles(localTarget, clipName)
+                                                                            } else {
+                                                                                emptyList()
+                                                                            },
+                                                                            audioTrackLabels = labels.audio,
+                                                                            subtitleTrackLabels = labels.subtitle,
+                                                                            itemId = if (mainFeature) route.itemId else "",
+                                                                            server = if (mainFeature) route.server else "",
+                                                                            resumePositionMs = if (mainFeature) route.resumePositionMs else 0L,
+                                                                            chapters = if (mainFeature) route.chapters else emptyList(),
+                                                                            blurayMainFeature = mainFeature,
+                                                                            preferDiscSubtitle = true,
+                                                                            isSessionBound = false,
+                                                                            isBlurayDisc = true,
+                                                                        )
+                                                                    }
+                                                                                },
+                                                                                onPlayRequest = { request ->
+                                                                    startPlayback(request)
+                                                                    popRoute()
+                                                                                },
+                                                                            )
+                                                                        }
+                                                                    }
                                                                     is AppRoute.PersonDetail -> PersonDetailScreen(
                                                                         seed = route.person,
                                                                         repository = repository,

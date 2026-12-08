@@ -22,6 +22,8 @@ xcuserdata/
 .env.*.local
 shared/core-rust/target/
 android/.gradle/
+android/.kotlin/
+android/**/.cxx/
 android/local.properties
 android/**/build/
 harmony/oh_modules/

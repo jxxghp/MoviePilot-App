@@ -1,0 +1,322 @@
+package com.moviepilot.media.bluray
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
+import com.moviepilot.media.MediaPlaybackRequest
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 蓝光菜单启动器：
+ * - App 内 libbluray 解析光盘并启动 HDMV 菜单；
+ * - 把菜单背景视频交给现有播放器解码，菜单 IG/PG 层由播放器叠加渲染；
+ * - 没有动态菜单（BD-J 或无菜单盘）时回退标题列表。
+ */
+@Composable
+fun BlurayMenuScreen(
+    vfs: BlurayVfs,
+    title: String,
+    artworkUrl: String?,
+    buildMovieRequest: suspend (clipName: String, isMenuClip: Boolean) -> MediaPlaybackRequest?,
+    onPlayRequest: (MediaPlaybackRequest) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** BD-J 盘没有可驱动的 HDMV 菜单，用这里返回的片段直接播放正片。 */
+    resolveMainFeatureClip: (suspend () -> String?)? = null,
+) {
+    val engine = remember(vfs) { BlurayMenuEngine(vfs) }
+    val scope = rememberCoroutineScope()
+    var transferred by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var status by remember { mutableStateOf("正在解析蓝光菜单…") }
+    var showTitles by remember { mutableStateOf(false) }
+    var titlesLoading by remember { mutableStateOf(false) }
+    var menuUnavailable by remember { mutableStateOf(false) }
+    val titles by engine.titles.collectAsState()
+    val error by engine.error.collectAsState()
+
+    LaunchedEffect(engine) {
+        // 原生引擎/网络 VFS 的任何异常都转成界面错误，避免直接闪退。
+        val opened = runCatching { engine.open() }.getOrElse { error ->
+            loading = false
+            status = "打开蓝光原盘失败：${error.message ?: error.javaClass.simpleName}"
+            return@LaunchedEffect
+        }
+        if (!opened) {
+            loading = false
+            status = engine.error.value ?: "无法打开蓝光原盘"
+            return@LaunchedEffect
+        }
+        // BD-J 盘不支持在本 App 内运行菜单：直接降级为播放主正片，并明确告知原因。
+        val bdjDisc = runCatching {
+            withContext(Dispatchers.IO) { engine.isBdjDisc() }
+        }.getOrDefault(false)
+        if (bdjDisc) {
+            status = "该盘为 BD-J 菜单盘，正在直接播放正片…"
+            val mainClip = runCatching { resolveMainFeatureClip?.invoke() }.getOrNull()
+            val request = mainClip?.let { clip ->
+                runCatching { buildMovieRequest(clip, false) }.getOrNull()
+            }
+            if (request != null) {
+                loading = false
+                onPlayRequest(request)
+                return@LaunchedEffect
+            }
+            loading = false
+            status = "该盘为 BD-J 菜单盘，未能自动定位正片，请手动选择标题"
+            menuUnavailable = true
+            showTitles = true
+            titlesLoading = true
+            runCatching { engine.ensureTitlesLoaded() }
+            titlesLoading = false
+            return@LaunchedEffect
+        }
+        // 原生打开/驱动菜单会触发 VFS 网络读取，必须离开主线程。
+        val hasMenu = runCatching {
+            withContext(Dispatchers.IO) { engine.startMenu() }
+        }.getOrDefault(false)
+        if (hasMenu) {
+            val menuClip = runCatching { engine.awaitMenuClip() }.getOrNull()
+            if (menuClip != null) {
+                // 等第一帧 IG 真正解出来再起播，避免出现只有背景视频、没有按钮的菜单。
+                status = "正在加载蓝光菜单画面…"
+                val graphicsReady = runCatching { engine.awaitMenuGraphics() }.getOrDefault(false)
+                val next = if (graphicsReady) {
+                    runCatching { buildMovieRequest(menuClip, true) }.getOrNull()
+                } else {
+                    null
+                }
+                if (next != null) {
+                    val sessionId = UUID.randomUUID().toString()
+                    val session = BlurayPlaybackSession(engine) { clipName ->
+                        buildMovieRequest(clipName, false)
+                    }
+                    BlurayPlaybackSessions.register(sessionId, session)
+                    transferred = true
+                    loading = false
+                    // 菜单背景视频进入播放器，IG/PG 层由播放器叠加在视频上方。
+                    // 菜单片段不绑定条目身份，避免把菜单播放时长写进正片进度。
+                    val menuRequest = next.copy(
+                        blurayMenuSessionId = sessionId,
+                        blurayMenuMode = true,
+                        itemId = "",
+                        server = "",
+                        mediaSourceId = "",
+                        resumePositionMs = 0L,
+                        disableSubtitles = true,
+                    )
+                    onPlayRequest(menuRequest)
+                    return@LaunchedEffect
+                }
+            }
+        }
+        loading = false
+        status = "该光盘没有可用的动态菜单，请选择标题"
+        menuUnavailable = true
+        showTitles = true
+        titlesLoading = true
+        runCatching { engine.ensureTitlesLoaded() }
+        titlesLoading = false
+    }
+
+    DisposableEffect(engine) {
+        onDispose {
+            // 已把引擎交给播放会话时由播放器负责释放。
+            if (!transferred) engine.close()
+        }
+    }
+
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        if (!artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(0.22f),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                text = title.ifBlank { "蓝光原盘" },
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = {
+                showTitles = true
+                scope.launch {
+                    titlesLoading = true
+                    runCatching { engine.ensureTitlesLoaded() }
+                    titlesLoading = false
+                }
+            }) {
+                Text("标题", color = Color.White, fontSize = 13.sp)
+            }
+        }
+
+        if (loading || error != null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(34.dp))
+                }
+                Text(
+                    text = error ?: status,
+                    color = if (error != null) Color(0xFFFF7A7A) else Color.White.copy(alpha = 0.86f),
+                    fontSize = 14.sp,
+                )
+            }
+        }
+    }
+
+    if (showTitles) {
+        // 菜单不可用时是兜底弹窗，关闭它意味着退出蓝光菜单页。
+        val dismissTitles = {
+            showTitles = false
+            if (menuUnavailable) onBack()
+        }
+        AlertDialog(
+            onDismissRequest = dismissTitles,
+            title = { Text("蓝光标题") },
+            text = {
+                if (titlesLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color(0xFF7ED0FF),
+                        )
+                        Text("正在读取蓝光标题…", color = Color(0xFFBDBDBD), fontSize = 14.sp)
+                    }
+                } else if (titles.isEmpty()) {
+                    Text("没有可播放的标题", color = Color(0xFFBDBDBD), fontSize = 14.sp)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(titles, key = { "${it.index}:${it.clipName}" }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val request = buildMovieRequest(item.clipName, false)?.let { built ->
+                                                if (built.chapters.isEmpty() && item.playlistId >= 0) {
+                                                    val chapters = withContext(Dispatchers.IO) {
+                                                        engine.chaptersForPlaylist(item.playlistId, item.clipName)
+                                                    }
+                                                    if (chapters.isNotEmpty()) built.copy(chapters = chapters) else built
+                                                } else {
+                                                    built
+                                                }
+                                            }
+                                            if (request != null) {
+                                                showTitles = false
+                                                onPlayRequest(request)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PlayCircle,
+                                        contentDescription = "播放标题",
+                                        tint = Color(0xFF7ED0FF),
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "标题 ${item.index + 1}",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = "${(item.durationMs / 60_000L).coerceAtLeast(1L)} 分钟 · 片段 ${item.clipName}",
+                                        color = Color.White.copy(alpha = 0.6f),
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = dismissTitles) { Text("关闭") }
+            },
+        )
+    }
+}

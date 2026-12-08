@@ -8,7 +8,20 @@ android {
     namespace = "com.moviepilot.media"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { minSdk = 29 }
+    defaultConfig {
+        minSdk = 29
+        externalNativeBuild {
+            cmake {
+                // 原生蓝光引擎：arm64 用预编译 libbluray，其它 ABI 构建空壳。
+                arguments += listOf("-DANDROID_TOOLCHAIN=clang")
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

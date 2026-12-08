@@ -6389,6 +6389,12 @@ class MoviePilotRepository(context: Context) {
         )
     }
 
+    /** 构造 MP 存储文件下载地址；本地文件可用 POST + Range 头做随机读取，无需服务端新增接口。 */
+    fun storageDownloadUrl(): String? {
+        val auth = _session.value as? SessionState.Authenticated ?: return null
+        return RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("storage", "download"))
+    }
+
     /** 拉取媒体服务器真实直放流与外挂字幕清单（`GET /api/v1/mediaserver/stream-info`）；优先直连可达路由，失败自动回退后台中转。 */
     suspend fun fetchVideoStreamInfo(
         itemId: String,
