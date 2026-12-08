@@ -2829,6 +2829,307 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 下载器默认不参与轮询；所有 UI 旗标组合只访问所选 GET 端点，且不回写整页、设置或小组件。 */
+    @Test fun dashboardDownloaderSelectionFlagsUseOnlyChosenEndpointsWithoutCacheWrites() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertNull(exchange.requestURI.rawQuery)
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                when (exchange.requestURI.path) {
+                    "/a/api/v1/dashboard/cpu" -> exchange.reply(200, "12.5")
+                    "/a/api/v1/dashboard/memory" -> exchange.reply(200, """{"usage":25}""")
+                    "/a/api/v1/dashboard/downloader" -> exchange.reply(200,
+                        """{"download_speed":2048.5,"upload_speed":512.25,"download_size":8192}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val context = MemoryContext.create()
+            val repo = MoviePilotRepository(context).also {
+                it.secretStore.keepLogin = false
+                it.secretStore.rememberCredentials = false
+            }
+            api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val auth = repo.session.value
+            val dashboard = DashboardSessionSnapshot(stats = DashboardStatsDto(
+                movieCount = 91, downloadSpeed = 101.0, uploadSpeed = 102.0, totalDownloadBytes = 103.0,
+            ))
+            val settings = SettingsSummarySnapshot(DashboardStatsDto(downloadSpeed = 201.0))
+            repo.cachedDashboard = dashboard
+            repo.cachedSettingsSummary = settings
+            val widgetPrefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            widgetPrefs.edit().putString("overview", "synthetic-overview-sentinel")
+                .putString("downloads", "synthetic-downloads-sentinel").putInt("movies", 91).apply()
+            val widgetBefore = widgetPrefs.all.toMap()
+            val downloader = DashboardDownloaderUsageResult(2048.5, 512.25, 8192.0)
+
+            assertEquals(DashboardResourceUsageResult(12.5, 25.0), repo.fetchDashboardResourceUsage(session))
+            assertEquals(setOf("GET /a/api/v1/dashboard/cpu", "GET /a/api/v1/dashboard/memory"), requests.toSet())
+            assertEquals(2, requests.size)
+            for (includeCpu in listOf(false, true)) {
+                for (includeMemory in listOf(false, true)) {
+                    for (includeDownloader in listOf(false, true)) {
+                        requests.clear()
+                        val expectedRequests = mutableSetOf<String>()
+                        if (includeCpu) expectedRequests += "GET /a/api/v1/dashboard/cpu"
+                        if (includeMemory) expectedRequests += "GET /a/api/v1/dashboard/memory"
+                        if (includeDownloader) expectedRequests += "GET /a/api/v1/dashboard/downloader"
+                        assertEquals(
+                            DashboardResourceUsageResult(
+                                if (includeCpu) 12.5 else null,
+                                if (includeMemory) 25.0 else null,
+                                if (includeDownloader) downloader else null,
+                            ),
+                            repo.fetchDashboardResourceUsage(session, includeCpu = includeCpu,
+                                includeMemory = includeMemory, includeDownloader = includeDownloader),
+                        )
+                        assertEquals(expectedRequests, requests.toSet())
+                        assertEquals(expectedRequests.size, requests.size)
+                        assertSame(auth, repo.session.value)
+                        assertSame(session, repo.dashboardResourceSession.value)
+                        assertSame(dashboard, repo.cachedDashboard)
+                        assertSame(settings, repo.cachedSettingsSummary)
+                        assertEquals(widgetBefore, widgetPrefs.all)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 通过正式策略读取关闭资源搜索；即使 UI 请求下载器也不发包，CPU/内存不受影响且不会隐式重读策略。 */
+    @Test fun dashboardDownloaderHonorsRepositoryResourceSearchPolicyBeforeSendingRequests() = runBlocking {
+        ApiFixture().use { api ->
+            var policyEnabled = true
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                when (exchange.requestURI.path) {
+                    "/a/api/v1/system/global/user" -> exchange.reply(200,
+                        """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":$policyEnabled}}""")
+                    "/a/api/v1/dashboard/cpu" -> exchange.reply(200, "12.5")
+                    "/a/api/v1/dashboard/memory" -> exchange.reply(200, """{"usage":25}""")
+                    "/a/api/v1/dashboard/downloader" -> exchange.reply(200,
+                        """{"download_speed":64,"upload_speed":32,"download_size":1024}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val auth = repo.session.value
+            assertEquals(DashboardResourceUsageResult(downloader = DashboardDownloaderUsageResult(64.0, 32.0, 1024.0)),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true))
+            assertEquals(listOf("GET /a/api/v1/dashboard/downloader"), requests.toList())
+
+            policyEnabled = false
+            assertFalse(repo.fetchGlobalAgentPolicy()!!.resourceSearchEnabled)
+            assertFalse(repo.resourceSearchEnabled.value)
+            assertSame(session, repo.dashboardResourceSession.value)
+            requests.clear()
+            assertEquals(DashboardResourceUsageResult(),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true))
+            assertTrue("策略关闭时下载器独立轮询必须完全无请求", requests.isEmpty())
+            assertEquals(DashboardResourceUsageResult(12.5, 25.0),
+                repo.fetchDashboardResourceUsage(session, includeDownloader = true))
+            assertEquals(setOf("GET /a/api/v1/dashboard/cpu", "GET /a/api/v1/dashboard/memory"), requests.toSet())
+            assertEquals(2, requests.size)
+
+            policyEnabled = true
+            assertTrue(repo.fetchGlobalAgentPolicy()!!.resourceSearchEnabled)
+            assertTrue(repo.resourceSearchEnabled.value)
+            requests.clear()
+            assertEquals(DashboardResourceUsageResult(),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = false))
+            assertTrue("策略开启仍必须尊重 UI 下载器开关", requests.isEmpty())
+            assertEquals(DashboardResourceUsageResult(downloader = DashboardDownloaderUsageResult(64.0, 32.0, 1024.0)),
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true))
+            assertEquals(listOf("GET /a/api/v1/dashboard/downloader"), requests.toList())
+            assertSame(auth, repo.session.value)
+            assertSame(session, repo.dashboardResourceSession.value)
+        }
+    }
+
+    /** 三项合法零值、有限大数与部分缺失独立返回；只认后端下划线字段，缺失不沿用前一轮或补零。 */
+    @Test fun dashboardDownloaderAcceptsZeroAndPartialValuesWithoutInventingMissingMetrics() = runBlocking {
+        ApiFixture().use { api ->
+            var body = "{}"
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI.path}"
+                assertEquals("/a/api/v1/dashboard/downloader", exchange.requestURI.path)
+                assertNull(exchange.requestURI.rawQuery)
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                exchange.reply(200, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val cases = listOf(
+                """{"download_speed":0,"upload_speed":0,"download_size":0}""" to
+                    DashboardDownloaderUsageResult(0.0, 0.0, 0.0),
+                """{"success":true,"data":{"download_speed":1.25e1,"upload_speed":512.5,"download_size":1e308}}""" to
+                    DashboardDownloaderUsageResult(12.5, 512.5, 1e308),
+                """{"data":{"data":{"download_speed":4096.5}}}""" to
+                    DashboardDownloaderUsageResult(downloadSpeed = 4096.5),
+                """{"upload_speed":0}""" to DashboardDownloaderUsageResult(uploadSpeed = 0.0),
+                """{"download_size":8192}""" to DashboardDownloaderUsageResult(totalDownloadBytes = 8192.0),
+                """{"download_speed":null,"upload_speed":128,"download_size":1024}""" to
+                    DashboardDownloaderUsageResult(null, 128.0, 1024.0),
+                """{"downloadSpeed":20,"uploadSpeed":10,"totalDownloadBytes":99}""" to DashboardDownloaderUsageResult(),
+                "{}" to DashboardDownloaderUsageResult(),
+            )
+            for ((payload, expected) in cases) {
+                body = payload
+                assertEquals(payload, DashboardResourceUsageResult(downloader = expected),
+                    repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true))
+            }
+            assertEquals(cases.size, requests.size)
+            assertEquals(setOf("GET /a/api/v1/dashboard/downloader"), requests.toSet())
+            assertSame(session, repo.dashboardResourceSession.value)
+        }
+    }
+
+    /** 下载器当前认证错误仍安全退出；业务拒绝、畸形包及服务失败不能清掉成功的 CPU/内存。 */
+    @Test fun dashboardDownloaderErrorsDoNotInventZerosOrDiscardOtherMetrics() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 500
+            var body = """{"download_speed":0,"upload_speed":0,"download_size":0}"""
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/cpu") -> exchange.reply(200, "12")
+                    exchange.requestURI.path.endsWith("/memory") -> exchange.reply(200, """{"usage":34}""")
+                    else -> exchange.reply(status, body)
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            for ((code, payload) in listOf(500 to body, 403 to """{"detail":"没有权限访问此资源"}""", 200 to "{broken}")) {
+                status = code; body = payload
+                assertEquals(DashboardResourceUsageResult(12.0, 34.0),
+                    repo.fetchDashboardResourceUsage(session, includeDownloader = true))
+                assertSame(session, repo.dashboardResourceSession.value)
+            }
+            status = 401; body = """{"detail":"synthetic expired token"}"""
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(session,
+                includeCpu = false, includeMemory = false, includeDownloader = true))
+            assertNull(repo.dashboardResourceSession.value)
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+        }
+    }
+
+    /** 即使 UI 误选下载器，普通账号也不轮询管理员端点；CPU/内存选择仍有效。 */
+    @Test fun dashboardDownloaderNonAdminCannotStartRequests() = runBlocking {
+        ApiFixture().use { api ->
+            api.superuser = false
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                exchange.reply(200, if (exchange.requestURI.path.endsWith("/cpu")) "12" else """{"usage":34}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            assertFalse((repo.session.value as SessionState.Authenticated).permissions.admin)
+            assertEquals(DashboardResourceUsageResult(), repo.fetchDashboardResourceUsage(session,
+                includeCpu = false, includeMemory = false, includeDownloader = true))
+            assertTrue(requests.isEmpty())
+            assertEquals(DashboardResourceUsageResult(12.0, 34.0),
+                repo.fetchDashboardResourceUsage(session, includeDownloader = true))
+            assertEquals(setOf("/a/api/v1/dashboard/cpu", "/a/api/v1/dashboard/memory"), requests.toSet())
+        }
+    }
+
+    /** 切实例后的下载器成功和同服同令牌重登后的旧 401，都不能污染新认证代次。 */
+    @Test fun dashboardDownloaderLateSuccessAndUnauthorizedCannotAffectNewSession() = runBlocking {
+        for (status in listOf(200, 401)) ApiFixture().use { api ->
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                entered.countDown(); check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(status, if (status == 200) """{"download_speed":20,"upload_speed":10,"download_size":99}"""
+                    else """{"detail":"synthetic expired token"}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val old = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                repo.fetchDashboardResourceUsage(old, includeCpu = false, includeMemory = false, includeDownloader = true)
+            }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                api.login(repo, if (status == 200) "b" else "a")
+                assertNotEquals(old, repo.dashboardResourceSession.value)
+            } finally { release.countDown() }
+            assertEquals(DashboardResourceUsageResult(), pending.await())
+            assertTrue(repo.session.value is SessionState.Authenticated)
+            assertTrue(repo.isDashboardResourceSessionCurrent(repo.dashboardResourceSession.value!!))
+            assertEquals(listOf("/a/api/v1/dashboard/downloader"), requests.toList())
+        }
+    }
+
+    /** 同一代次降权或关闭资源搜索后，在途成功不得再发布；不误杀 CPU/内存会话。 */
+    @Test fun dashboardDownloaderInflightPolicyOrPermissionRevocationRejectsResults() = runBlocking {
+        for (revokePermission in listOf(false, true)) ApiFixture().use { api ->
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            var searchEnabled = true
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/system/global/user")) {
+                    exchange.reply(200, """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":$searchEnabled}}""")
+                } else {
+                    assertEquals("/a/api/v1/dashboard/downloader", exchange.requestURI.path)
+                    entered.countDown(); check(release.await(8, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"download_speed":20,"upload_speed":10,"download_size":99}""")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true)
+            }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                if (revokePermission) {
+                    api.superuser = false
+                    repo.hydrateAuthenticatedSession()
+                    assertFalse((repo.session.value as SessionState.Authenticated).permissions.admin)
+                } else {
+                    searchEnabled = false
+                    assertFalse(repo.fetchGlobalAgentPolicy()!!.resourceSearchEnabled)
+                }
+                assertSame(session, repo.dashboardResourceSession.value)
+            } finally { release.countDown() }
+            assertEquals(DashboardResourceUsageResult(), pending.await())
+            assertTrue(repo.isDashboardResourceSessionCurrent(session))
+        }
+    }
+
+    /** 下载器在途取消应迅速传播，不等待服务端且不能折叠为未知成功。 */
+    @Test fun dashboardDownloaderCancellationStopsInflightRequestPromptly() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                assertEquals("/a/api/v1/dashboard/downloader", exchange.requestURI.path)
+                entered.countDown(); check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(200, """{"download_speed":0}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val session = repo.dashboardResourceSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                repo.fetchDashboardResourceUsage(session, includeCpu = false, includeMemory = false, includeDownloader = true)
+            }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                pending.cancel()
+                kotlinx.coroutines.withTimeout(1_500L) { pending.join() }
+                assertTrue(pending.isCancelled)
+                try { pending.await(); fail("取消不得变为成功读数") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+                assertSame(session, repo.dashboardResourceSession.value)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
@@ -2845,6 +3146,7 @@ private class ApiFixture : AutoCloseable {
     var systemGlobal: ((TestExchange) -> Unit)? = null
     var passwordLogin: ((TestExchange) -> Unit)? = null
     var account = 7
+    var superuser = true
     var route: (TestExchange) -> Unit = { it.reply(404, "{}") }
 
     init {
@@ -2858,12 +3160,12 @@ private class ApiFixture : AutoCloseable {
                 exchange.requestURI.path.endsWith("/login/access-token") -> {
                     val handler = passwordLogin
                     if (handler != null) handler(exchange) else exchange.reply(200,
-                        """{"access_token":"synthetic-$instance-$account","user_name":"member-$account","user_id":$account,"super_user":true,"permissions":{}}""")
+                        """{"access_token":"synthetic-$instance-$account","user_name":"member-$account","user_id":$account,"super_user":$superuser,"permissions":{}}""")
                 }
                 exchange.requestURI.path.endsWith("/user/current") -> {
                     val handler = currentUser
                     if (handler != null) handler(exchange) else exchange.reply(200,
-                        """{"id":$account,"name":"member-$account","is_superuser":true,"permissions":{}}""")
+                        """{"id":$account,"name":"member-$account","is_superuser":$superuser,"permissions":{}}""")
                 }
                 exchange.requestURI.path.endsWith("/media/source") -> exchange.reply(200, "{}")
                 exchange.requestURI.path.endsWith("/system/global") -> {

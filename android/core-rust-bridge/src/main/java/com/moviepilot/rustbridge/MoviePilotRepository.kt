@@ -3595,22 +3595,28 @@ class MoviePilotRepository(context: Context) {
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
 
     /**
-     * 只读取所选 CPU/内存指标，不刷新整页、不写缓存或桌面小组件。
+     * 只读取所选 CPU/内存/下载器指标，不刷新整页、不写缓存或桌面小组件。
      * 每个请求固定认证信息并限制读超时 5 秒、总调用 6 秒；取消会中止底层请求并向上传播。
-     * 会话失效或指标失败返回 null，调用方保留最后成功值，不能将失败解释为零占用。
+     * 下载器还受管理员权限及资源搜索全局开关约束；会话失效或字段失败返回 null，不能解释为零。
      */
     suspend fun fetchDashboardResourceUsage(
         expectedSession: DashboardResourceSessionSnapshot,
         includeCpu: Boolean = true,
         includeMemory: Boolean = true,
+        includeDownloader: Boolean = false,
     ): DashboardResourceUsageResult = coroutineScope {
         currentCoroutineContext().ensureActive()
         val auth = synchronized(sessionLock) { dashboardResourceAuth(expectedSession) }
             ?: return@coroutineScope DashboardResourceUsageResult()
 
-        suspend fun readMetric(metric: String, parse: (String?) -> Double?): Double? {
+        fun downloaderAllowed(): Boolean = _resourceSearchEnabled.value && synchronized(sessionLock) {
+            dashboardResourceAuth(expectedSession)?.permissions?.admin == true
+        }
+
+        suspend fun <T> readMetric(metric: String, parse: (String?) -> T?): T? {
             currentCoroutineContext().ensureActive()
             if (!isDashboardResourceSessionCurrent(expectedSession)) return null
+            if (metric == "downloader" && !downloaderAllowed()) return null
             val response = authedRequest(
                 segments = listOf("dashboard", metric),
                 expectedSession = auth,
@@ -3624,15 +3630,21 @@ class MoviePilotRepository(context: Context) {
                 return null
             }
             currentCoroutineContext().ensureActive()
+            if (metric == "downloader" && !downloaderAllowed()) return null
             return if (response.status in 200..299) parse(response.body) else null
         }
 
         val cpu = if (includeCpu) async { readMetric("cpu", DashboardResourceUsageParser::cpuPercent) } else null
         val memory = if (includeMemory) async { readMetric("memory", DashboardResourceUsageParser::memoryPercent) } else null
-        val result = DashboardResourceUsageResult(cpu?.await(), memory?.await())
+        val downloader = if (includeDownloader && downloaderAllowed()) {
+            async { readMetric("downloader", DashboardResourceUsageParser::downloader) }
+        } else null
+        val result = DashboardResourceUsageResult(cpu?.await(), memory?.await(), downloader?.await())
         currentCoroutineContext().ensureActive()
         synchronized(sessionLock) {
-            if (dashboardResourceAuth(expectedSession) != null) result else DashboardResourceUsageResult()
+            if (dashboardResourceAuth(expectedSession) == null) DashboardResourceUsageResult()
+            else if (!downloaderAllowed()) result.copy(downloader = null)
+            else result
         }
     }
 

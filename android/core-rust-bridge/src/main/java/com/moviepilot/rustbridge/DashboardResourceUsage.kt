@@ -33,6 +33,14 @@ class DashboardResourceSessionSnapshot internal constructor(
 data class DashboardResourceUsageResult(
     val cpuPercent: Double? = null,
     val memoryPercent: Double? = null,
+    val downloader: DashboardDownloaderUsageResult? = null,
+)
+
+/** 下载器字节速率和累计下载量；逐字段缺失或无效时为 null，真实零值仍有效。 */
+data class DashboardDownloaderUsageResult(
+    val downloadSpeed: Double? = null,
+    val uploadSpeed: Double? = null,
+    val totalDownloadBytes: Double? = null,
 )
 
 /** 无缓存和平台依赖的资源百分比解析器；失败及畸形数据一律不补零。 */
@@ -50,6 +58,17 @@ internal object DashboardResourceUsageParser {
         val total = obj["total"]?.finiteNumber() ?: return null
         if (total <= 0.0 || used < 0.0 || used > total) return null
         return (used / total * 100.0).validPercent()
+    }
+
+    /** 下载器三项字节计量独立校验，缺字段不补零，不把无效字段钳制成成功读数。 */
+    fun downloader(body: String?): DashboardDownloaderUsageResult? {
+        val obj = payload(body) as? JsonObject ?: return null
+        fun metric(key: String): Double? = obj[key]?.finiteNumber()?.takeIf { it >= 0.0 }
+        return DashboardDownloaderUsageResult(
+            downloadSpeed = metric("download_speed"),
+            uploadSpeed = metric("upload_speed"),
+            totalDownloadBytes = metric("download_size"),
+        )
     }
 
     private fun payload(body: String?): JsonElement? {
