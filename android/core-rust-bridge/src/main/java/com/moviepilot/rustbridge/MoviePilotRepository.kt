@@ -5763,7 +5763,7 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    /** 媒体服务器媒体库列表（`GET /api/v1/mediaserver/library?server=...`；未指定 server 时自动遍历已配置服务器聚合）。 */
+    /** 媒体服务器同步范围内的媒体库列表（`GET /api/v1/mediaserver/library?server=...&hidden=true`；未指定 server 时自动遍历已配置服务器聚合）。 */
     suspend fun fetchMediaServerLibraries(server: String? = null): List<MediaServerLibraryDto> {
         val targetServers = if (!server.isNullOrBlank()) {
             listOf(server to "")
@@ -5777,7 +5777,7 @@ class MoviePilotRepository(context: Context) {
         for ((srvName, srvType) in targetServers) {
             val resp = authedRequest(
                 listOf("mediaserver", "library"),
-                query = listOf("server" to srvName),
+                query = listOf("server" to srvName, "hidden" to "true"),
             ).getOrNull()
             extractArray(resp?.body).forEach { el ->
                 val obj = el.asObj() ?: return@forEach

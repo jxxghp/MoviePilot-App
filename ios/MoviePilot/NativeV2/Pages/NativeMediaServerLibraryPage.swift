@@ -116,7 +116,7 @@ struct NativeMediaServerLibraryPage: View {
       _servers = State(initialValue: cachedClients)
     }
     if let cachedLibs: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
-      "mediaserver|libraries|\(server)", session: session)
+      "mediaserver|sync-libraries|\(server)", session: session)
     {
       _libraries = State(initialValue: cachedLibs)
     }
@@ -728,7 +728,7 @@ struct NativeMediaServerLibraryPage: View {
           activeServerType = matched.type
         }
         if let cachedLibs: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
-          "mediaserver|libraries|\(matched.name)", session: session)
+          "mediaserver|sync-libraries|\(matched.name)", session: session)
         {
           libraries = cachedLibs.filter { policyStore.policy.allowsMediaType($0.type) }
         }
@@ -743,14 +743,14 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 加载当前服务器可见媒体库，关闭音乐时避免访问 Navidrome。
+  /// 加载当前服务器同步范围内的媒体库，关闭音乐时避免访问 Navidrome。
   private func loadLibrariesForActiveServer(selectFirstIfMissing: Bool) async {
     await policyStore.ensureLoaded()
     guard policyStore.isMusicEnabled || activeServerType?.lowercased() != "navidrome" else {
       libraries = []
       return
     }
-    let cacheKey = "mediaserver|libraries|\(activeServer)"
+    let cacheKey = "mediaserver|sync-libraries|\(activeServer)"
     if libraries.isEmpty,
       let cached: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
         cacheKey, session: session)
@@ -760,7 +760,10 @@ struct NativeMediaServerLibraryPage: View {
     guard
       let endpoint = try? APIEndpoint(
         path: ["mediaserver", "library"],
-        query: [URLQueryItem(name: "server", value: activeServer)],
+        query: [
+          URLQueryItem(name: "server", value: activeServer),
+          URLQueryItem(name: "hidden", value: "true"),
+        ],
         responseContract: .payload
       ),
       let list = try? await session.request(

@@ -1157,6 +1157,27 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 媒体库列表只请求服务端配置的同步范围，避免展示未勾选的媒体库。 */
+    @Test fun mediaServerLibrariesRequestOnlySynchronizedLibraries() = runBlocking {
+        ApiFixture().use { api ->
+            var libraryQuery: String? = null
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/mediaserver/library")) {
+                    libraryQuery = exchange.requestURI.rawQuery
+                    exchange.reply(200, "[]")
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+
+            assertTrue(repo.fetchMediaServerLibraries("Home").isEmpty())
+            val query = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1")
+                .encodedQuery(libraryQuery).build()
+            assertEquals("Home", query.queryParameter("server"))
+            assertEquals("true", query.queryParameter("hidden"))
+        }
+    }
+
     /** 订阅新增与更新须将短标签展开为与 Web 一致的等价正则，同时保留用户自定义正则。 */
     @Test fun subscribeCreateAndUpdateExpandShortFilterLabelsAndPreserveCustomRegex() = runBlocking {
         ApiFixture().use { api ->
