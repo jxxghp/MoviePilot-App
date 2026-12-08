@@ -5783,7 +5783,7 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 聚合媒体库封面，兼容 image_list 并保留各媒体库的 Cookie 代理标记。 */
+  /** 聚合同步范围内的媒体库封面，兼容 image_list 并保留 Cookie 代理标记。 */
   async fetchMediaServerLibraries(): Promise<MpMediaServerLibrary[]> {
     const res = await Promise.all([
       this.fetchMediaServerClients(),
@@ -5799,6 +5799,7 @@ export class MoviePilotRepository {
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
       q['server'] = servers[s];
+      q['hidden'] = 'true';
       const resp = await this.get(['mediaserver', 'library'], q);
       if (resp.status !== 200) { continue; }
       const arr = unwrapArray(parseJsonSafe(resp.body));

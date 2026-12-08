@@ -2919,12 +2919,16 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     ).value
   }
 
-  /// 读取媒体服务器分类媒体库，展示库名、数量与封面。
+  /// 读取服务端同步范围内的媒体库，供发现页展示库名、数量与封面。
   private func requestMediaServerLibraries(server: String) async throws
     -> [NativeMediaServerLibrary]
   {
     let endpoint = try APIEndpoint(
-      path: ["mediaserver", "library"], query: [URLQueryItem(name: "server", value: server)])
+      path: ["mediaserver", "library"],
+      query: [
+        URLQueryItem(name: "server", value: server),
+        URLQueryItem(name: "hidden", value: "true"),
+      ])
     return try await session.request(
       endpoint, as: [NativeMediaServerLibrary].self, requiring: .init(category: .discovery)
     ).value
