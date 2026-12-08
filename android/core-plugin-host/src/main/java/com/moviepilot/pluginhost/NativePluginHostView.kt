@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -117,7 +118,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1184,6 +1187,8 @@ fun NativePluginDataPageView(
     pluginId: String = "",
     vueSession: VuePluginSessionPayload? = null,
     onTriggerAction: (suspend (api: String, method: String, paramsJson: String?) -> Pair<Boolean, String>)? = null,
+    dashboardActive: Boolean = true,
+    onRequestExit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -1191,35 +1196,32 @@ fun NativePluginDataPageView(
     val json = remember { Json { ignoreUnknownKeys = true; isLenient = true } }
     var actionFeedback by remember(rawPageJson) { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    val parsed = remember(rawPageJson) {
-        runCatching {
-            val root = json.parseToJsonElement(rawPageJson)
-            val data = root.safeObj()?.get("data") ?: root
-            val renderMode = root.safeObj()?.safeStr("render_mode")
-                ?: data.safeObj()?.safeStr("render_mode")
-                ?: "vuetify"
-            val arr = when (data) {
-                is JsonArray -> data
-                is JsonObject -> data["page"].safeArr()
-                    ?: data["elements"].safeArr()
-                    ?: data["attrs"].safeObj()?.get("elements").safeArr()
-                    ?: JsonArray(listOf(data))
-                else -> JsonArray(emptyList())
-            }
-            renderMode to arr
-        }.getOrDefault("vuetify" to JsonArray(emptyList()))
-    }
-
-    val renderMode = parsed.first
-    val nodes = parsed.second
+    val document = remember(rawPageJson) { parseNativePluginDocument(rawPageJson) }
+    val renderMode = document.renderMode
+    val nodes = document.elements
+    val treeError = remember(nodes) { validateNativePluginTree(nodes) }
 
     if (renderMode.equals("vue", ignoreCase = true) && vueSession != null && pluginId.isNotBlank()) {
-        IsolatedVuePluginWebView(
-            pluginId = pluginId,
-            session = vueSession,
-            surface = VuePluginSurface.DataPage,
-            modifier = modifier.fillMaxSize(),
-        )
+        if (dashboardActive) {
+            IsolatedVuePluginWebView(
+                pluginId = pluginId,
+                session = vueSession,
+                surface = VuePluginSurface.Dashboard,
+                mountProps = buildJsonObject {
+                    put("config", document.rawConfig)
+                    put("allowRefresh", true)
+                },
+                onRequestExit = onRequestExit,
+                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.heightIn(min = 240.dp, max = 480.dp)),
+            )
+        } else {
+            Box(
+                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.heightIn(min = 240.dp, max = 480.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("插件仪表盘已暂停", color = colors.textMuted, fontSize = 12.sp)
+            }
+        }
         return
     }
 
@@ -1229,30 +1231,48 @@ fun NativePluginDataPageView(
         modifier.fillMaxWidth()
     }
 
-    Column(modifier = colModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    @Composable
+    fun RenderContent() {
         actionFeedback?.let { (ok, msg) ->
             CinematicPanel(padding = 12.dp, showsShadow = false) {
                 Text(msg, color = if (ok) colors.success else colors.warning, fontSize = 13.sp)
             }
         }
-        if (nodes.isEmpty()) {
-            CinematicPanel(padding = 16.dp, showsShadow = false) {
+        when {
+            document.error != null -> CinematicPanel(padding = 16.dp, showsShadow = false) {
+                Text(document.error, color = colors.warning, fontSize = 13.sp)
+            }
+            treeError != null -> CinematicPanel(padding = 16.dp, showsShadow = false) {
+                Text(treeError, color = colors.warning, fontSize = 13.sp)
+            }
+            nodes.isEmpty() -> CinematicPanel(padding = 16.dp, showsShadow = false) {
                 Text("暂无插件数据内容", color = colors.textSecondary, fontSize = 14.sp)
             }
-        } else {
-            nodes.forEach { el ->
+            else -> nodes.forEach { el ->
                 RenderVuetifyNode(
                     element = el,
                     resolveImageUrl = resolveImageUrl,
                     onInvokeApi = { api, method, params ->
                         if (onTriggerAction != null) {
-                            scope.launch {
-                                actionFeedback = onTriggerAction(api, method, params)
-                            }
+                            scope.launch { actionFeedback = onTriggerAction(api, method, params) }
                         }
                     },
                 )
             }
+        }
+    }
+
+    Column(modifier = colModifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (document.border) {
+            CinematicPanel(padding = 14.dp, cornerRadius = 20.dp, showsShadow = false) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    document.title?.let { Text(it, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                    document.subtitle?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+                    RenderContent()
+                }
+            }
+        } else {
+            RenderContent()
         }
         if (scrollable) Spacer(Modifier.height(24.dp))
     }
@@ -1279,9 +1299,37 @@ private fun RenderVuetifyNode(
     val props = obj["props"].safeObj() ?: JsonObject(emptyMap())
     val children = obj.vuetifyChildren()
     val ownText = obj.safeStr("text") ?: props.safeStr("text") ?: props.safeStr("title")
+    val hasHtml = obj["html"] is JsonPrimitive
+    if (hasHtml || isNativePluginInlineTree(obj)) {
+        val runs = remember(obj) { nativePluginTextRuns(obj) }
+        val parentSpec = parseNativePluginTextSpec(props, comp)
+        if (!parentSpec.hidden && runs.isNotEmpty()) {
+            val annotated = buildAnnotatedString {
+                runs.forEach { run ->
+                    val runSpec = parseNativePluginTextSpec(run.props, run.component)
+                    withStyle(
+                        SpanStyle(
+                            color = nativePluginTextColor(runSpec),
+                            fontSize = runSpec.fontSizeSp.sp,
+                            fontWeight = FontWeight(runSpec.weight),
+                        ),
+                    ) { append(run.text) }
+                }
+            }
+            Text(
+                text = annotated,
+                modifier = Modifier.nativePluginLayoutBox(parseNativePluginLayout(props)),
+                style = nativePluginComposeTextStyle(parentSpec),
+                maxLines = parentSpec.maxLines ?: Int.MAX_VALUE,
+                softWrap = parentSpec.softWrap,
+                overflow = if (parentSpec.overflowEllipsis) TextOverflow.Ellipsis else TextOverflow.Clip,
+            )
+        }
+        return
+    }
 
     when (comp) {
-        "VApexChart", "VChart" -> RenderApexChart(props)
+        "VApexChart", "VChart" -> NativePluginChart(props)
 
         "VBtn" -> {
             val plan = planVuetifyButtonNode(obj)
@@ -1345,32 +1393,14 @@ private fun RenderVuetifyNode(
                     children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
                 }
             } else {
-                val verticalAlignment = parseVuetifyRowVerticalAlignment(props)
-                val gridRows = planVuetifyRowGroups(visibleNodes)
-                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
-                    gridRows.forEach { gridRow ->
-                        if (gridRow.fullWidthSingle && gridRow.slots.size == 1) {
-                            RenderVuetifyNode(gridRow.slots[0].node, resolveImageUrl, onInvokeApi)
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(spacing),
-                                verticalAlignment = verticalAlignment,
-                            ) {
-                                gridRow.slots.forEach { slot ->
-                                    val slotModifier = if (slot.weight != null) {
-                                        Modifier.weight(slot.weight)
-                                    } else {
-                                        Modifier.wrapContentWidth()
-                                    }
-                                    Box(modifier = slotModifier) {
-                                        RenderVuetifyNode(slot.node, resolveImageUrl, onInvokeApi)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                NativePluginResponsiveGrid(
+                    props = props,
+                    children = visibleNodes,
+                    modifier = Modifier.fillMaxWidth(),
+                    renderChild = { child, childModifier ->
+                        Box(modifier = childModifier) { RenderVuetifyNode(child, resolveImageUrl, onInvokeApi) }
+                    },
+                )
             }
         }
 
@@ -1393,31 +1423,31 @@ private fun RenderVuetifyNode(
                 ) {
                     children.forEach { child -> RenderVuetifyNode(child, resolveImageUrl, onInvokeApi) }
                 }
-            } else if (css.contains("d-flex") && !css.contains("flex-column") && children.size in 2..4 && !obj.toString().contains("VApexChart")) {
-                FlowRow(
-                    modifier = if (isVuetifyCenteredContent(props)) Modifier.fillMaxWidth() else Modifier,
-                    horizontalArrangement = if (isVuetifyCenteredContent(props)) {
-                        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                    } else {
-                        Arrangement.spacedBy(8.dp)
-                    },
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (!ownText.isNullOrBlank()) {
-                        Text(ownText, color = colors.textPrimary, fontSize = 14.sp)
-                    }
-                    children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
-                }
             } else {
-                Column(
-                    modifier = if (isVuetifyCenteredContent(props)) Modifier.fillMaxWidth() else Modifier,
-                    horizontalAlignment = if (isVuetifyCenteredContent(props)) Alignment.CenterHorizontally else Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (!ownText.isNullOrBlank()) {
-                        Text(ownText, color = colors.textPrimary, fontSize = 14.sp)
+                val layoutChildren = buildList<JsonElement> {
+                    if (!ownText.isNullOrEmpty()) {
+                        add(buildJsonObject {
+                            put("component", "span")
+                            put("text", ownText)
+                            put("props", props)
+                        })
                     }
-                    children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
+                    addAll(children)
+                }
+                NativePluginLayout(
+                    props = props,
+                    children = layoutChildren,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { child, childModifier ->
+                    Box(modifier = childModifier, propagateMinConstraints = true) {
+                        val childObject = child.safeObj()
+                        if (childObject == null) {
+                            val value = child.safePrim()?.takeIf { it.isString }?.content
+                            if (value != null && value != "null") NativePluginNodeText(value, JsonObject(emptyMap()))
+                        } else {
+                            RenderVuetifyNode(child, resolveImageUrl, onInvokeApi)
+                        }
+                    }
                 }
             }
         }
@@ -1573,29 +1603,9 @@ private fun RenderVuetifyNode(
 
         "span", "p", "a", "h1", "h2", "h3", "h4", "h5", "h6" -> {
             val plan = planVuetifyTextNode(obj)
-            val css = props.safeStr("class").orEmpty()
-            val isBig = css.contains("text-h5") || css.contains("text-h6") || comp in listOf("h1", "h2", "h3", "h4")
-            val isMuted = css.contains("text-caption") || css.contains("text-medium-emphasis")
-            val alignment = when {
-                css.contains("justify-center") || css.contains("text-center") -> Alignment.CenterHorizontally
-                css.contains("justify-end") || css.contains("text-right") -> Alignment.End
-                else -> Alignment.Start
-            }
-            // 富内容不再 collectAllText；自身文字与原始子节点各渲染一次，也不自动执行 href。
-            Column(
-                modifier = if (alignment != Alignment.Start) Modifier.fillMaxWidth() else Modifier,
-                horizontalAlignment = alignment,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                plan.text?.takeIf(String::isNotBlank)?.let { txt ->
-                    Text(
-                        text = txt,
-                        color = if (comp == "a") colors.accent else if (isMuted) colors.textSecondary else colors.textPrimary,
-                        fontSize = if (isBig) 20.sp else if (isMuted) 12.sp else 14.sp,
-                        fontWeight = if (isBig) FontWeight.ExtraBold else FontWeight.Medium,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                plan.text?.takeIf(String::isNotBlank)?.let { text ->
+                    NativePluginNodeText(text, props, comp)
                 }
                 plan.children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
             }
@@ -1876,7 +1886,8 @@ private fun RenderVuetifyTable(
     onInvokeApi: (api: String, method: String, paramsJson: String?) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
-    val rows = remember(children) { extractVuetifyTableRows(children) }
+    val table = remember(children) { extractVuetifyTableRows(children) }
+    val rows = table.rows
     val columnWidths = remember(rows) { planVuetifyTableColumnWidths(rows) }
     if (rows.isEmpty()) return
     CinematicPanel(padding = 12.dp, cornerRadius = 18.dp, showsShadow = false) {
@@ -1884,6 +1895,9 @@ private fun RenderVuetifyTable(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (table.truncated) {
+                Text("表格内容较多，仅显示前 15 行、每行前 6 列；完整内容请在网页版查看。", color = colors.warning, fontSize = 11.sp)
+            }
             rows.forEachIndexed { rIdx, cells ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     cells.forEachIndexed { cIdx, cell ->
@@ -2025,6 +2039,7 @@ private fun extractNullSafeFormFields(nodes: JsonArray): List<JsonObject> {
 /** Vue 模块联邦插件加载目标面（对齐 iOS `NativeVuePluginWebContainer.Surface`）。 */
 sealed interface VuePluginSurface {
     data object DataPage : VuePluginSurface
+    data object Dashboard : VuePluginSurface
     data object Config : VuePluginSurface
     data class AppPage(val navKey: String) : VuePluginSurface
 }
@@ -2509,6 +2524,7 @@ fun IsolatedVuePluginWebView(
     pluginId: String,
     session: VuePluginSessionPayload,
     surface: VuePluginSurface = VuePluginSurface.DataPage,
+    mountProps: JsonObject = JsonObject(emptyMap()),
     chromeController: VuePluginChromeController? = null,
     pluginHasPage: Boolean = false,
     onLegacyFallbackChanged: ((Boolean) -> Unit)? = null,
@@ -2521,6 +2537,7 @@ fun IsolatedVuePluginWebView(
             pluginId = pluginId,
             session = session,
             surface = surface,
+            mountProps = mountProps,
             chromeController = chromeController,
             pluginHasPage = pluginHasPage,
             onFallbackToLegacy = {
@@ -2565,7 +2582,7 @@ private fun LegacyIsolatedVuePluginWebView(
                 val encNav = URLEncoder.encode(surface.navKey, "UTF-8")
                 "$allowedOrigin/#/plugin-app/$encId/$encNav"
             }
-            VuePluginSurface.DataPage, VuePluginSurface.Config -> {
+            VuePluginSurface.DataPage, VuePluginSurface.Dashboard, VuePluginSurface.Config -> {
                 "$allowedOrigin/#/plugins?id=$encId&tab=installed"
             }
         }
@@ -2934,6 +2951,18 @@ private fun LegacyIsolatedVuePluginWebView(
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(if (contentVisible) 1f else 0f),
+            onRelease = { view ->
+                // 兼容回退页不进入 WebView 池：离开仪表盘时立即停止加载、解绑桥接并销毁页面，
+                // 避免被移出 Compose 树后 JS 定时器和网络请求继续运行。
+                chromeHost.stop()
+                runCatching { view.removeJavascriptInterface("__mpAndroidChromeHost") }
+                view.stopLoading()
+                view.onPause()
+                view.webChromeClient = null
+                view.clearHistory()
+                view.removeAllViews()
+                view.destroy()
+            },
         )
         if (!contentVisible) {
             NativeCardListSkeleton(

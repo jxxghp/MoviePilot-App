@@ -22,8 +22,18 @@ private fun JsonObject.nodeString(key: String): String? =
     (this[key] as? JsonPrimitive)?.content?.takeUnless { it == "null" }
 
 /** 读取标准 content 或兼容 children，不改变原有的 content 优先级。 */
-internal fun JsonObject.vuetifyChildren(): JsonArray =
-    this["content"] as? JsonArray ?: this["children"] as? JsonArray ?: JsonArray(emptyList())
+internal fun JsonObject.vuetifyChildren(): JsonArray {
+    val content = this["content"] as? JsonArray ?: this["children"] as? JsonArray ?: JsonArray(emptyList())
+    val slots = this["slots"] as? JsonObject ?: return content
+    val slotChildren = slots.values.flatMap { slot ->
+        when (slot) {
+            is JsonArray -> slot.toList()
+            is JsonObject -> listOf(slot)
+            else -> emptyList()
+        }
+    }
+    return if (slotChildren.isEmpty()) content else JsonArray(slotChildren + content)
+}
 
 private val ignoredDataComponents = setOf("style", "script", "link", "meta", "vdialogclosebtn")
 private val visualDataComponents = setOf(
@@ -49,8 +59,9 @@ internal data class NativePluginTextNodePlan(val text: String?, val children: Js
 /** 纯文字沿用原来的单段样式；富内容保留原始节点与顺序，交给同一个原生渲染器。 */
 internal fun planVuetifyTextNode(node: JsonObject): NativePluginTextNodePlan {
     val props = node["props"] as? JsonObject
-    val explicitText = node.nodeString("text") ?: props?.nodeString("text")
     val children = node.vuetifyChildren()
+    val explicitText = node.nodeString("text") ?: props?.nodeString("text")
+    // 仅在子树含图片/控件等可视内容时保留结构；纯文字沿用旧的单段聚合，避免多行拆分和样式退化。
     return if (containsVuetifyVisualContent(children)) {
         NativePluginTextNodePlan(explicitText, children)
     } else {
@@ -115,16 +126,23 @@ internal fun collectAllText(nodes: JsonArray): String {
     return parts.joinToString(" ").trim()
 }
 
-/** 保留表格单元格原始节点，沿用最多 15 行/6 列的展示上限，并兼容 children。 */
-internal fun extractVuetifyTableRows(nodes: JsonArray): List<List<JsonObject>> {
+data class NativePluginTableRows(val rows: List<List<JsonObject>>, val truncated: Boolean)
+
+/** 保留表格单元格节点；达到 UI 行列上限时明确告知仍有未显示内容。 */
+internal fun extractVuetifyTableRows(nodes: JsonArray): NativePluginTableRows {
     val rows = mutableListOf<List<JsonObject>>()
-    /** 有界遍历表格包装，忽略脚本与样式节点。 */
+    var truncated = false
     fun visit(children: JsonArray) {
         children.forEach { element ->
-            if (rows.size >= 15) return
+            if (rows.size >= 15) {
+                truncated = true
+                return
+            }
             val obj = element as? JsonObject ?: return@forEach
             if (obj.nodeString("component").equals("tr", ignoreCase = true)) {
-                val cells = obj.vuetifyChildren().mapNotNull { it as? JsonObject }.take(6)
+                val allCells = obj.vuetifyChildren().mapNotNull { it as? JsonObject }
+                if (allCells.size > 6) truncated = true
+                val cells = allCells.take(6)
                 if (cells.isNotEmpty()) rows += cells
             } else if (obj.nodeString("component").orEmpty().lowercase(Locale.ROOT) !in ignoredDataComponents) {
                 visit(obj.vuetifyChildren())
@@ -132,7 +150,7 @@ internal fun extractVuetifyTableRows(nodes: JsonArray): List<List<JsonObject>> {
         }
     }
     visit(nodes)
-    return rows
+    return NativePluginTableRows(rows, truncated)
 }
 
 /** 按整列统一图片/文字宽度，确保表头与后续数据行不会因单元格类型不同而错列。 */

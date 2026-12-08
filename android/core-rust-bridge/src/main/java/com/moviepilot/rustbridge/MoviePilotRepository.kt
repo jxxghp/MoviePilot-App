@@ -4178,9 +4178,19 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    suspend fun fetchPluginDashboardWidgetJson(id: String, key: String): String? {
+    suspend fun fetchPluginDashboardWidgetJson(
+        id: String,
+        key: String,
+        expectedResourceSession: DashboardResourceSessionSnapshot? = null,
+    ): String? {
         val segs = if (key.isNotBlank()) listOf("plugin", "dashboard", id, key) else listOf("plugin", "dashboard", id)
-        val resp = authedRequest(segs).getOrNull() ?: return null
+        val resp = authedRequest(
+            segs,
+            expectedResourceSession = expectedResourceSession,
+            readTimeoutSeconds = 15,
+            callTimeoutSeconds = 15,
+            cancellable = true,
+        ).getOrNull() ?: return null
         return if (resp.status in 200..299) resp.body else null
     }
 

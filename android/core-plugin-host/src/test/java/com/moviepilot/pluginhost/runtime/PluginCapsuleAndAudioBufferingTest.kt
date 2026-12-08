@@ -1,6 +1,8 @@
 package com.moviepilot.pluginhost.runtime
 
 import android.media.session.PlaybackState
+import com.moviepilot.pluginhost.VuePluginSurface
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
@@ -157,6 +159,52 @@ class PluginCapsuleAndAudioBufferingTest {
         )
         assertEquals("七里香", nextTrack.displayTitle)
         assertEquals("周杰伦", nextTrack.displaySubtitle)
+    }
+
+    @Test
+    fun minimizedPluginSessionCanOnlyResumeForSamePluginServerAndSurface() {
+        assertTrue(
+            canReuseMinimizedPluginSession(
+                sessionPluginId = "MusicPlayer",
+                sessionServerUrl = "https://example.test/",
+                sessionSurface = VuePluginSurface.DataPage,
+                sessionPluginHasPage = false,
+                sessionMountProps = JsonObject(emptyMap()),
+                requestedPluginId = "musicplayer",
+                requestedServerUrl = "https://example.test",
+                requestedSurface = VuePluginSurface.DataPage,
+                requestedPluginHasPage = false,
+                requestedMountProps = JsonObject(emptyMap()),
+            ),
+        )
+        assertFalse(
+            canReuseMinimizedPluginSession(
+                sessionPluginId = "MusicPlayer",
+                sessionServerUrl = "https://example.test",
+                sessionSurface = VuePluginSurface.DataPage,
+                sessionPluginHasPage = false,
+                sessionMountProps = JsonObject(emptyMap()),
+                requestedPluginId = "MusicPlayer",
+                requestedServerUrl = "https://example.test",
+                requestedSurface = VuePluginSurface.Dashboard,
+                requestedPluginHasPage = false,
+                requestedMountProps = JsonObject(emptyMap()),
+            ),
+        )
+        assertFalse(
+            canReuseMinimizedPluginSession(
+                sessionPluginId = "MusicPlayer",
+                sessionServerUrl = "https://one.test",
+                sessionSurface = VuePluginSurface.DataPage,
+                sessionPluginHasPage = false,
+                sessionMountProps = JsonObject(emptyMap()),
+                requestedPluginId = "MusicPlayer",
+                requestedServerUrl = "https://two.test",
+                requestedSurface = VuePluginSurface.DataPage,
+                requestedPluginHasPage = false,
+                requestedMountProps = JsonObject(emptyMap()),
+            ),
+        )
     }
 
     @Test

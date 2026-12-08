@@ -116,6 +116,8 @@ fun LocalPluginShellWebView(
     pluginId: String,
     session: VuePluginSessionPayload,
     surface: VuePluginSurface = VuePluginSurface.DataPage,
+    mountProps: JsonObject = JsonObject(emptyMap()),
+    dashboardActive: Boolean = true,
     chromeController: VuePluginChromeController? = null,
     pluginHasPage: Boolean = false,
     onFallbackToLegacy: () -> Unit,
@@ -307,7 +309,7 @@ fun LocalPluginShellWebView(
     }
 
     // 挂载远程插件
-    LaunchedEffect(pluginId, surface, session.serverUrl, session.authToken, reloadNonce) {
+    LaunchedEffect(pluginId, surface, session.serverUrl, session.authToken, mountProps, reloadNonce) {
         isMounted = false
         errorMessage = null
         chromeController?.isReady = false
@@ -365,6 +367,7 @@ fun LocalPluginShellWebView(
                         pluginName = snap.pluginName,
                         surface = surface,
                         pluginHasPage = pluginHasPage,
+                        mountProps = mountProps,
                         serverUrl = session.serverUrl,
                         slot = slot,
                         snapshot = snap,
@@ -422,7 +425,13 @@ fun LocalPluginShellWebView(
         }
 
         // 若该插件正处于最小化胶囊保活状态，零重载直接恢复原 WebView 实例
-        val resumed = AndroidPluginCapsuleManager.consumeMatchingSession(pluginId, session.serverUrl)
+        val resumed = AndroidPluginCapsuleManager.consumeMatchingSession(
+            pluginId = pluginId,
+            serverUrl = session.serverUrl,
+            surface = surface,
+            pluginHasPage = pluginHasPage,
+            mountProps = mountProps,
+        )
         if (resumed != null) {
             val slot = resumed.slot
             slot.interceptor.updateSession(session)
@@ -465,6 +474,7 @@ fun LocalPluginShellWebView(
             pluginHasPage = pluginHasPage,
             session = session,
             visualTokens = visualTokens,
+            mountProps = mountProps,
         )
         slot.whenShellReady {
             slot.bridge.sendToWeb("plugin.mount", payload = mountPayload)
@@ -726,9 +736,11 @@ private fun buildMountPayload(
     pluginHasPage: Boolean,
     session: VuePluginSessionPayload,
     visualTokens: AndroidPluginVisualTokens,
+    mountProps: JsonObject,
 ): JsonObject {
     val surfaceName = when (surface) {
         VuePluginSurface.DataPage -> "dataPage"
+        VuePluginSurface.Dashboard -> "dashboard"
         VuePluginSurface.Config -> "config"
         is VuePluginSurface.AppPage -> "appPage"
     }
@@ -740,6 +752,7 @@ private fun buildMountPayload(
         if (!descriptor.version.isNullOrBlank()) put("pluginVersion", descriptor.version)
         put("remoteEntryUrl", virtualEntryUrl)
         put("surface", surfaceName)
+        if (mountProps.isNotEmpty()) put("props", mountProps)
         if (surface is VuePluginSurface.AppPage) put("navKey", surface.navKey)
         put("showSwitch", pluginHasPage)
         put("locale", "zh-CN")
