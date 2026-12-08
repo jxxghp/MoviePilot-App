@@ -117,6 +117,20 @@ class NativeSecretStore(context: Context) {
         return u to p
     }
 
+    /** 保存任意本机私有加密配置（如本机 SMB 源），不参与服务端会话隔离。 */
+    fun saveEncryptedValue(key: String, value: String) {
+        prefs.edit().putString("local_$key", encrypt(value)).apply()
+    }
+
+    /** 读取本机私有加密配置；缺失或解密失败返回 null。 */
+    fun loadEncryptedValue(key: String): String? =
+        prefs.getString("local_$key", null)?.let(::decrypt)
+
+    /** 删除本机私有加密配置。 */
+    fun removeEncryptedValue(key: String) {
+        prefs.edit().remove("local_$key").apply()
+    }
+
     /** 按规范化实例源加密保存 Cloudflare Access OAuth 会话 JSON。 */
     fun saveCloudflareSessionJson(originKey: String, payloadJson: String) {
         prefs.edit().putString("cf_oauth_${originKey.hashCode()}", encrypt(payloadJson)).apply()

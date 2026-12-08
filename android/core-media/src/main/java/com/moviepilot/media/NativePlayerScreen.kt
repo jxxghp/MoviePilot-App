@@ -37,6 +37,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,7 +45,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,6 +90,8 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Comment
@@ -93,7 +99,12 @@ import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Lyrics
@@ -114,6 +125,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -128,6 +140,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -150,16 +163,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -168,6 +184,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -216,6 +234,9 @@ import com.moviepilot.media.danmaku.DanmakuPreferencesStore
 import com.moviepilot.media.danmaku.DanmakuSettingsBottomSheet
 import com.moviepilot.media.engine.AndroidPlaybackEngineRouter
 import com.moviepilot.media.engine.AudioNightModeEffect
+import com.moviepilot.media.bluray.BlurayKey
+import com.moviepilot.media.bluray.BlurayPlaybackSession
+import com.moviepilot.media.bluray.BlurayPlaybackSessions
 import com.moviepilot.media.engine.EngineTrackItem
 import com.moviepilot.media.engine.MpvPlaybackEngine
 import com.moviepilot.media.engine.ResolvedAndroidEngine
@@ -236,6 +257,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** 播放器外挂字幕描述项。 */
 data class SubtitleTrackItem(
@@ -291,6 +313,18 @@ data class MediaPlaybackRequest(
     val progressSyncMode: String? = null,
     val resumePositionMs: Long = 0L,
     val subtitles: List<SubtitleTrackItem> = emptyList(),
+    /** 蓝光 MPLS STN 解析出的音轨展示文案，按内嵌轨道顺序对齐。 */
+    val audioTrackLabels: List<String> = emptyList(),
+    /** 蓝光 MPLS STN 解析出的字幕展示文案，按内嵌轨道顺序对齐。 */
+    val subtitleTrackLabels: List<String> = emptyList(),
+    /** 蓝光原盘播放：播放器“更多”菜单展示虚拟遥控器。 */
+    val isBlurayDisc: Boolean = false,
+    /** 蓝光主正片；特典只做纯本地播放，不记录续播、不回传播放进度。 */
+    val blurayMainFeature: Boolean = false,
+    /** 原生蓝光菜单会话 id；非空时播放器把 libbluray 的 IG/PG 层叠在视频画面上。 */
+    val blurayMenuSessionId: String = "",
+    /** 当前播放的是菜单画面本身（背景视频 + IG 按钮），而不是正片。 */
+    val blurayMenuMode: Boolean = false,
     val chapters: List<PlaybackChapterDto> = emptyList(),
     val queue: List<MediaPlaybackRequest> = emptyList(),
     val queueIndex: Int = 0,
@@ -309,6 +343,8 @@ data class MediaPlaybackRequest(
     val preferredSubtitleId: String? = null,
     val preferredSubtitleLang: String? = null,
     val disableSubtitles: Boolean = false,
+    /** 蓝光导航进入正片时，优先保留导航里选的内嵌字幕，不自动抢选外挂字幕。 */
+    val preferDiscSubtitle: Boolean = false,
     val danmakuEnabled: Boolean = false,
     val seriesName: String? = null,
     val seasonNumber: Int? = null,
@@ -424,6 +460,8 @@ private fun pickInitialExternalSubtitle(
                 it.title.lowercase().contains(targetLang)
         }?.let { return it }
     }
+    // 蓝光导航进入正片：先让导航选择的盘内字幕生效，外挂只作为播放器里的可选项。
+    if (request.preferDiscSubtitle) return null
     if (prefs.preferChineseSub) {
         return validSubs
             .map { sub ->
@@ -603,6 +641,10 @@ fun buildConfiguredExoPlayer(
         .setHandleAudioBecomingNoisy(true)
         .build()
         .apply {
+            // 蓝光菜单背景视频循环播放，避免菜单停在最后一帧。
+            if (request.blurayMenuMode) {
+                repeatMode = Player.REPEAT_MODE_ONE
+            }
             // 将初始位置与媒体一起提交，prepare 前就确定解码起点。
             setMediaItem(itemBuilder.build(), effectiveStartMs)
             playbackParameters = PlaybackParameters(initialSpeed)
@@ -746,6 +788,8 @@ private data class ResolvedTrackChoice(
     val externalSub: SubtitleTrackItem? = null,
     val isLoading: Boolean = false,
     val isFailed: Boolean = false,
+    /** 是否为盘内内嵌字幕；蓝光导航进入正片时这类轨道只允许在盘内菜单切换。 */
+    val isEmbedded: Boolean = false,
 )
 
 /** 三端统一的画面适应、裁剪和拉伸选项，映射到 Media3 原生比例常量。 */
@@ -774,6 +818,8 @@ private class PlayerUiPersistentState(
     var isLocked by mutableStateOf(false)
     var showRemainingTime by mutableStateOf(false)
     var isLongPressBoost by mutableStateOf(false)
+    /** 蓝光切轨期间常驻的提示，独立于 hudMessage，避免 1.4 秒自动消失提前撤掉。 */
+    var trackSwitchNotice by mutableStateOf<String?>(null)
     var resizeModeIndex by mutableIntStateOf(initialResizeMode)
     var localShuffle by mutableStateOf(initialShuffle)
     var localRepeatMode by mutableIntStateOf(initialRepeatMode)
@@ -786,6 +832,7 @@ private class PlayerUiPersistentState(
     var showCastSheet by mutableStateOf(false)
     var showTopMoreMenu by mutableStateOf(false)
     var showChapterSheet by mutableStateOf(false)
+    var showBlurayRemote by mutableStateOf(false)
     var showDanmakuSettingsSheet by mutableStateOf(false)
     var showDanmakuMatchSheet by mutableStateOf(false)
     var hudMessage by mutableStateOf<String?>(null)
@@ -801,7 +848,7 @@ private class PlayerUiPersistentState(
     val anySheetOpen: Boolean
         get() = showQueueSheet || showSubtitleSheet || showAudioTrackSheet ||
             showSpeedSheet || showEngineSheet || showCastSheet || showTopMoreMenu ||
-            showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet
+            showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet || showBlurayRemote
 
     /** 更新交互时间，菜单或拖动期间延后自动隐藏控制栏。 */
     fun bumpInteraction() {
@@ -820,6 +867,7 @@ private class PlayerUiPersistentState(
         showCastSheet = false
         showDanmakuSettingsSheet = false
         showDanmakuMatchSheet = false
+        showBlurayRemote = false
     }
 }
 
@@ -830,6 +878,7 @@ private class PlayerSessionState(
     primaryEngineId: String,
     bestInitialResumeMs: Long,
     initialExternalSubKey: String? = null,
+    blurayResumePromptMs: Long? = null,
 ) {
     var embeddedAudioMeta by mutableStateOf<ResolvedEmbeddedAudioMetadata?>(null)
     val activeStreamRouteRef: AtomicReference<Pair<String, Map<String, String>>> =
@@ -865,6 +914,8 @@ private class PlayerSessionState(
     var resumeBannerPositionMs by mutableStateOf(
         bestInitialResumeMs.takeIf { it > LocalPlaybackHistoryStore.MIN_RESUME_POSITION_MS },
     )
+    /** 蓝光主正片：默认从头播，顶部询问是否跳到上次位置。 */
+    var blurayResumePromptMs by mutableStateOf(blurayResumePromptMs)
     var upNextCancelled by mutableStateOf(false)
     var autoAdvancedTriggered by mutableStateOf(false)
     var mpvEngineHolder by mutableStateOf<MpvPlaybackEngine?>(null)
@@ -1036,9 +1087,23 @@ private class PlayerRuntimeController(
         )
     }
 
+    /** 本地续播只记录普通视频与蓝光主正片；菜单背景、特典不写。 */
+    fun recordResumeHistory(positionMs: Long, durationMs: Long) {
+        if (request.blurayMenuMode) return
+        if (request.isBlurayDisc && !request.blurayMainFeature) return
+        localHistoryStore.recordPlaybackProgress(
+            instanceUrl,
+            request.server,
+            request.localResumeId,
+            positionMs,
+            durationMs,
+        )
+    }
+
     /** 播放器内一键热切换内核：保留当前进度与 `play_session_id`，绝不向媒体服务器发送 `stopped`。 */
     fun switchVideoEngine(target: ResolvedAndroidEngine, reasonNotice: String? = null) {
-        if (!ownsPlayer || request.isAudio || target == session.activeEngineKind) return
+        // 蓝光导航固定 mpv，禁止内核热切换，避免盘内字幕/菜单失效。
+        if (!ownsPlayer || request.isAudio || request.isBlurayDisc || target == session.activeEngineKind) return
         session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
         session.suppressStopForEngineSwitchRef.set(true)
         session.playbackLoadFailed = false
@@ -1140,11 +1205,10 @@ private class PlayerRuntimeController(
         if (ownsPlayer && !request.isAudio) {
             val pos = activeCurrentPositionMs().coerceAtLeast(0L)
             val dur = activeDurationMs().coerceAtLeast(0L)
-            localHistoryStore.recordPlaybackProgress(instanceUrl, request.server, request.localResumeId, pos, dur)
+            recordResumeHistory(pos, dur)
             dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
         }
-        latestCloseState.value.invoke()
-    }
+        latestCloseState.value.invoke()    }
 
     /** 切换分集或分段，可携带累计时间轴映射后的段内起点。 */
     fun switchVideoEpisode(nextIdx: Int, positionMs: Long? = null) {
@@ -1152,7 +1216,7 @@ private class PlayerRuntimeController(
         if (ownsPlayer && !request.isAudio) {
             val pos = activeCurrentPositionMs().coerceAtLeast(0L)
             val dur = activeDurationMs().coerceAtLeast(0L)
-            localHistoryStore.recordPlaybackProgress(instanceUrl, request.server, request.localResumeId, pos, dur)
+            recordResumeHistory(pos, dur)
             dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
         }
         val next = buildCarryOverEpisodeRequest(target, nextIdx)
@@ -1166,6 +1230,11 @@ private class PlayerRuntimeController(
         val target = MultipartPlaybackTimeline.from(request, session.durationMs)?.target(positionMs)
         if (target != null && target.first != request.queueIndex) switchVideoEpisode(target.first, target.second)
         else activeSeekTo(target?.second ?: positionMs)
+    }
+
+    /** 蓝光菜单选中电影后切换到正片流；菜单背景播放不计入条目进度。 */
+    fun switchToRequest(next: MediaPlaybackRequest) {
+        latestSwitchRequestState.value?.invoke(next)
     }
 
     /** 当 Media3 轨道列表就绪或动态注入外挂字幕后，确保当前选中的预取外挂字幕被精确激活。 */
@@ -1505,6 +1574,8 @@ private fun resolveSubtitleChoices(
     loadingExternalSubKey: String?,
     failedExternalSubKey: String?,
     disableSubtitles: Boolean,
+    embeddedLabels: List<String> = emptyList(),
+    blurayOnlyCurrent: Boolean = false,
 ): List<ResolvedTrackChoice> {
     val list = mutableListOf<ResolvedTrackChoice>()
     val validExtSubs = externalSubtitles.filter { it.url.isNotBlank() }
@@ -1527,13 +1598,15 @@ private fun resolveSubtitleChoices(
             )
         list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected)
         embeddedTracks.forEachIndexed { idx, track ->
+            val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
             list += ResolvedTrackChoice(
-                label = "内封 · ${track.label}",
+                label = "内封 · $enriched",
                 language = track.language,
                 trackId = track.id,
                 group = null,
                 trackIndex = idx,
                 selected = !disableSubtitles && selectedExternalSubKey == null && track.isSelected,
+                isEmbedded = true,
             )
         }
         validExtSubs.forEachIndexed { idx, sub ->
@@ -1560,7 +1633,7 @@ private fun resolveSubtitleChoices(
                 isFailed = failed,
             )
         }
-        return list
+        return if (blurayOnlyCurrent) list.blurayCurrentOnly() else list
     }
 
     val ep = exoPlayer
@@ -1569,6 +1642,7 @@ private fun resolveSubtitleChoices(
 
     val exoExtMatch = HashMap<String, Pair<Tracks.Group, Int>>()
     val embeddedExoItems = mutableListOf<ResolvedTrackChoice>()
+    var embeddedOrdinal = 0
     tracks?.groups?.filter { it.type == C.TRACK_TYPE_TEXT }?.forEachIndexed { gIdx, grp ->
         for (i in 0 until grp.length) {
             val fmt = grp.getTrackFormat(i)
@@ -1578,7 +1652,9 @@ private fun resolveSubtitleChoices(
                 val subKey = rawId.substring(markerIdx + EXO_EXT_SUB_ID_PREFIX.length)
                 exoExtMatch[subKey] = grp to i
             } else {
-                val baseLabel = listOfNotNull(
+                val enrichedLabel = embeddedLabels.getOrNull(embeddedOrdinal)?.takeIf { it.isNotBlank() }
+                embeddedOrdinal++
+                val baseLabel = enrichedLabel ?: listOfNotNull(
                     fmt.label?.takeIf { it.isNotBlank() },
                     fmt.language?.takeIf { it.isNotBlank() && it != "und" },
                 ).joinToString(" · ").ifBlank { "字幕轨道 ${gIdx + 1}" }
@@ -1589,6 +1665,7 @@ private fun resolveSubtitleChoices(
                     group = grp,
                     trackIndex = i,
                     selected = !disableSubtitles && !isTextDisabled && selectedExternalSubKey == null && grp.isTrackSelected(i),
+                    isEmbedded = true,
                 )
             }
         }
@@ -1624,19 +1701,22 @@ private fun resolveSubtitleChoices(
             isFailed = failed,
         )
     }
-    return list
+    return if (blurayOnlyCurrent) list.blurayCurrentOnly() else list
 }
 
 private fun resolveAudioChoices(
     isMpvActive: Boolean,
     exoPlayer: ExoPlayer?,
     mpvAudioTracks: List<EngineTrackItem>,
+    embeddedLabels: List<String> = emptyList(),
+    blurayOnlySelected: Boolean = false,
 ): List<ResolvedTrackChoice> {
     val list = mutableListOf<ResolvedTrackChoice>()
     if (isMpvActive) {
         mpvAudioTracks.forEachIndexed { idx, track ->
+            val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
             list += ResolvedTrackChoice(
-                label = track.label,
+                label = enriched,
                 language = track.language,
                 trackId = track.id,
                 group = null,
@@ -1644,14 +1724,17 @@ private fun resolveAudioChoices(
                 selected = track.isSelected,
             )
         }
-        return list
+        return list.currentOnlyIf(blurayOnlySelected)
     }
     val ep = exoPlayer ?: return list
+    var audioOrdinal = 0
     ep.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEachIndexed { gIdx, grp ->
         for (i in 0 until grp.length) {
             val fmt = grp.getTrackFormat(i)
             val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else null
-            val label = listOfNotNull(
+            val enrichedLabel = embeddedLabels.getOrNull(audioOrdinal)?.takeIf { it.isNotBlank() }
+            audioOrdinal++
+            val label = enrichedLabel ?: listOfNotNull(
                 fmt.label?.takeIf { it.isNotBlank() },
                 fmt.language?.takeIf { it.isNotBlank() && it != "und" },
                 ch,
@@ -1666,7 +1749,26 @@ private fun resolveAudioChoices(
             )
         }
     }
-    return list
+    return list.currentOnlyIf(blurayOnlySelected)
+}
+
+/** 蓝光会话只展示当前生效的内嵌字幕轨 + 外挂字幕 + 关闭项，其余内嵌轨交给盘内菜单切换。 */
+private fun List<ResolvedTrackChoice>.blurayCurrentOnly(): List<ResolvedTrackChoice> {
+    val off = firstOrNull { it.externalSub == null && !it.isEmbedded && it.trackIndex == -1 }
+    val currentEmbedded = filter { it.isEmbedded && it.selected }
+    val external = filter { it.externalSub != null }
+    return buildList {
+        off?.let { add(it) }
+        addAll(currentEmbedded)
+        addAll(external)
+    }
+}
+
+/** 蓝光会话音轨只展示当前选中的一条；尚无选中信息时保留完整列表兜底。 */
+private fun List<ResolvedTrackChoice>.currentOnlyIf(enabled: Boolean): List<ResolvedTrackChoice> {
+    if (!enabled) return this
+    val selected = filter { it.selected }
+    return selected.ifEmpty { this }
 }
 
 /**
@@ -1722,11 +1824,52 @@ fun NativeMediaPlayerOverlay(
         )
     }
 
-    val initialLocalSavedMs = remember(request.localResumeId, instanceUrl, request.server) {
-        localHistoryStore.readResumePositionMs(instanceUrl, request.server, request.localResumeId)
+    // 蓝光菜单会话跟随播放器生命周期释放；切换正片时菜单侧会提前关闭，关闭操作幂等。
+    DisposableEffect(request.blurayMenuSessionId) {
+        onDispose { BlurayPlaybackSessions.close(request.blurayMenuSessionId) }
     }
-    val bestInitialResumeMs = remember(initialLocalSavedMs, request.resumePositionMs, request.initialPositionMsOverride) {
-        request.initialPositionMsOverride ?: LocalPlaybackHistoryStore.resolveBestResumeMs(initialLocalSavedMs, request.resumePositionMs)
+    val initialLocalSavedMs = remember(
+        request.localResumeId,
+        instanceUrl,
+        request.server,
+        request.blurayMenuMode,
+        request.isBlurayDisc,
+        request.blurayMainFeature,
+    ) {
+        // 蓝光菜单背景与特典不读取本地续播，避免菜单/花絮弹出“继续播放”。
+        if (request.blurayMenuMode || (request.isBlurayDisc && !request.blurayMainFeature)) {
+            0L
+        } else {
+            localHistoryStore.readResumePositionMs(instanceUrl, request.server, request.localResumeId)
+        }
+    }
+    val bestInitialResumeMs = remember(
+        initialLocalSavedMs,
+        request.resumePositionMs,
+        request.initialPositionMsOverride,
+        request.blurayMainFeature,
+    ) {
+        // 蓝光主正片默认从头播，顶部询问后再跳到上次位置。
+        if (request.blurayMainFeature) 0L
+        else request.initialPositionMsOverride ?: LocalPlaybackHistoryStore.resolveBestResumeMs(
+            initialLocalSavedMs,
+            request.resumePositionMs,
+        )
+    }
+    // 本地续播与媒体服务器进度分开：Emby 路径只看服务器，MP 本地路径只看本地记录。
+    val blurayServerBound = request.itemId.isNotBlank() && request.server.isNotBlank()
+    val blurayResumePromptMs = remember(
+        initialLocalSavedMs,
+        request.resumePositionMs,
+        request.blurayMainFeature,
+        blurayServerBound,
+    ) {
+        if (!request.blurayMainFeature) {
+            null
+        } else {
+            val candidate = if (blurayServerBound) request.resumePositionMs else initialLocalSavedMs
+            candidate.takeIf { it > LocalPlaybackHistoryStore.MIN_RESUME_POSITION_MS }
+        }
     }
 
     val ownsPlayer = sharedPlayer == null
@@ -1749,11 +1892,17 @@ fun NativeMediaPlayerOverlay(
     val enginePlan = remember(
         request.url,
         request.isAudio,
+        request.isBlurayDisc,
         playbackPrefs.videoEngine,
         playbackPrefs.decodeMode,
         playbackPrefs.ignoreAssStyle,
     ) {
-        AndroidPlaybackEngineRouter.resolvePlan(request, playbackPrefs)
+        // 蓝光导航固定使用 mpv：PGS 内嵌字幕与 m2ts 音轨在原生内核上不完整。
+        AndroidPlaybackEngineRouter.resolvePlan(
+            request,
+            playbackPrefs,
+            preferredOverride = if (request.isBlurayDisc) ResolvedAndroidEngine.ENHANCED.id else null,
+        )
     }
     val session = remember(request.url, ownsPlayer) {
         PlayerSessionState(
@@ -1762,6 +1911,7 @@ fun NativeMediaPlayerOverlay(
             primaryEngineId = enginePlan.primary,
             bestInitialResumeMs = bestInitialResumeMs,
             initialExternalSubKey = initialExternalSub?.let { SubtitlePrefetcher.subtitleKey(it) },
+            blurayResumePromptMs = blurayResumePromptMs,
         )
     }
     val subtitlePrefetcher = remember(request.url, request.itemId, ownsPlayer) {
@@ -1935,12 +2085,13 @@ private fun PlayerBackAndCommonTimersEffect(
         } else if (!request.isAudio && isTelevision && ui.controlsVisible) {
             ui.controlsVisible = false
             ui.bumpInteraction()
-        } else if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet)) {
+        } else if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet || ui.showBlurayRemote)) {
             ui.showQueueSheet = false
             ui.showSubtitleSheet = false
             ui.showAudioTrackSheet = false
             ui.showSpeedSheet = false
             ui.showEngineSheet = false
+            ui.showBlurayRemote = false
             ui.bumpInteraction()
         } else if (canMinimizeAudio) {
             onMinimizeToMiniBar?.invoke()
@@ -2147,7 +2298,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             val pos = engine.positionMs.coerceAtLeast(0L)
             val dur = engine.durationMs.coerceAtLeast(0L)
             if (!isEngineSwitch) {
-                controller.localHistoryStore.recordPlaybackProgress(controller.instanceUrl, request.server, request.localResumeId, pos, dur)
+                controller.recordResumeHistory(pos, dur)
                 controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
             }
             if (session.mpvEngineHolder === engine) {
@@ -2195,7 +2346,7 @@ private fun PlayerExoEngineEffect(controller: PlayerRuntimeController) {
                 val pos = ep.currentPosition.coerceAtLeast(0L)
                 val dur = ep.duration.coerceAtLeast(0L)
                 if (!isEngineSwitch) {
-                    controller.localHistoryStore.recordPlaybackProgress(controller.instanceUrl, request.server, request.localResumeId, pos, dur)
+                    controller.recordResumeHistory(pos, dur)
                     if (!request.isAudio) {
                         controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
                     }
@@ -2342,7 +2493,7 @@ private fun createExoOverlayListener(
             if (controller.ownsPlayer && !request.isAudio) {
                 val pos = ep.currentPosition.coerceAtLeast(0L)
                 val dur = ep.duration.coerceAtLeast(0L)
-                controller.localHistoryStore.recordPlaybackProgress(controller.instanceUrl, request.server, request.localResumeId, pos, dur)
+                controller.recordResumeHistory(pos, dur)
                 val trigger = when {
                     playing && !controller.hasEmittedVideoStart -> "start"
                     playing -> "resume"
@@ -2506,7 +2657,7 @@ private fun PlayerWindowPipAndSessionEffects(
                 val pos = controller.activeCurrentPositionMs().coerceAtLeast(0L)
                 val dur = controller.activeDurationMs().coerceAtLeast(0L)
                 if (pos > 0L) {
-                    controller.localHistoryStore.recordPlaybackProgress(controller.instanceUrl, request.server, request.localResumeId, pos, dur)
+                    controller.recordResumeHistory(pos, dur)
                     controller.dispatchVideoSync("background", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = !controller.activeIsPlaying())
                 }
             }
@@ -2545,7 +2696,7 @@ private fun PlayerProgressTickerEffect(controller: PlayerRuntimeController) {
                     controller.dispatchVideoSync("tick", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = !playing)
                 }
                 if (tick % 25 == 0) {
-                    controller.localHistoryStore.recordPlaybackProgress(controller.instanceUrl, request.server, request.localResumeId, pos, dur)
+                    controller.recordResumeHistory(pos, dur)
                 }
             }
             delay(400L)
@@ -2595,6 +2746,54 @@ private fun ResumeFromHistoryBanner(
             }
             IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+}
+
+/** 蓝光主正片进入时询问是否续播；默认从头播，点“继续播放”才跳转。 */
+@Composable
+private fun BlurayResumePrompt(
+    savedMs: Long?,
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (savedMs == null) return
+    val colors = LocalMoviePilotColors.current
+    Surface(
+        shape = CircleShape,
+        color = Color(0xDD171B26),
+        modifier = modifier
+            .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Rounded.Replay, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+            Text(
+                text = "上次看到 ${formatDurationMs(savedMs)}，是否继续播放？",
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Surface(
+                onClick = onContinue,
+                shape = CircleShape,
+                color = colors.accent,
+            ) {
+                Text(
+                    text = "继续播放",
+                    color = colors.primaryButtonFg,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "从头播放", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -3741,6 +3940,242 @@ private fun NativeVideoPlayerStage(
     val request = controller.request
     val ui = controller.ui
     val session = controller.session
+    val blurayMenuSession = remember(request.blurayMenuSessionId) {
+        BlurayPlaybackSessions.get(request.blurayMenuSessionId)
+    }
+    var blurayRemoteCollapsed by remember(request.blurayMenuSessionId) { mutableStateOf(false) }
+    // 正片里按“菜单”时，libbluray 会解码出菜单 IG 层；界面把它叠在正在播放的正片上，视频继续播放。
+    val blurayMenuGraphics = if (blurayMenuSession != null) {
+        blurayMenuSession.engine.interactiveGraphics.collectAsState().value
+    } else {
+        null
+    }
+    // 顶层菜单浮层被 App 临时隐藏时，不参与显示判定。
+    val blurayMenuHidden = if (blurayMenuSession != null) {
+        blurayMenuSession.engine.menuHidden.collectAsState().value
+    } else {
+        false
+    }
+    // 正片播放中盘内残留的 IG 图层不算菜单画面，否则会误隐藏全部播放控件。
+    val blurayInMovie = if (blurayMenuSession != null) {
+        blurayMenuSession.engine.inMovie.collectAsState().value
+    } else {
+        false
+    }
+    val blurayMenuShowing =
+        request.blurayMenuMode || (blurayMenuGraphics != null && !blurayMenuHidden && !blurayInMovie)
+    // 通过蓝光导航进入的播放：隐藏小窗/投屏/锁屏，其余控件跟随点击显示。
+    val bluraySessionActive = blurayMenuSession != null
+    // 进入正片后自动收起遥控（菜单画面保持展开方便导航）。
+    LaunchedEffect(request.blurayMenuMode) {
+        blurayRemoteCollapsed = !request.blurayMenuMode
+    }
+    // 进入蓝光菜单时直接展开精简遥控，避免用户找不到方向键。
+    LaunchedEffect(request.blurayMenuSessionId) {
+        if (request.blurayMenuSessionId.isNotBlank()) {
+            ui.showBlurayRemote = true
+        }
+    }
+    // 蓝光正片续播提示：画面就绪后 15 秒内不操作则默认从头继续，不再打扰。
+    LaunchedEffect(session.blurayResumePromptMs, session.videoReadyForControls) {
+        if (session.blurayResumePromptMs == null || !session.videoReadyForControls) return@LaunchedEffect
+        delay(15_000L)
+        session.blurayResumePromptMs = null
+    }
+    // 蓝光正片切换音轨/字幕：mpv 重建音频链时画面会停住，用提示覆盖这段停滞，恢复推进后自动撤掉。
+    val trackSwitchScope = rememberCoroutineScope()
+    var trackSwitchJob by remember(request.blurayMenuSessionId) { mutableStateOf<Job?>(null) }
+
+    // 菜单打开时拦截系统返回：先交给盘内做菜单回退。
+    // 菜单画面本身就是碟片导航页，返回只发 POPUP 给盘内，绝不退出播放、也不隐藏菜单。
+    BackHandler(
+        enabled = !ui.isLocked &&
+            (request.blurayMenuMode || (blurayMenuShowing && blurayMenuSession != null)),
+    ) {
+        if (request.blurayMenuMode) {
+            blurayMenuSession?.engine?.sendKey(BlurayKey.POPUP)
+            ui.bumpInteraction()
+            return@BackHandler
+        }
+        val engine = blurayMenuSession?.engine ?: return@BackHandler
+        engine.sendKey(BlurayKey.POPUP)
+        ui.bumpInteraction()
+        trackSwitchScope.launch {
+            delay(500L)
+            if (engine.menuVisible && engine.toggleTopMenuOverlay()) {
+                ui.hudMessage = "已收起蓝光菜单"
+                ui.bumpInteraction()
+            }
+        }
+    }
+
+    /**
+     * 切换后跟随真实播放状态显示提示：
+     * - 播放位置停滞 → 保持「正在切换…」；
+     * - 位置连续两次正常推进 → 认为已恢复，撤掉提示；
+     * - 最长 6 秒兜底，绝不把提示卡在屏幕上。
+     */
+    fun runBlurayTrackSwitch(label: String, shouldRun: Boolean = true, apply: () -> Unit) {
+        if (!shouldRun || !request.isBlurayDisc || request.blurayMenuMode) {
+            apply()
+            return
+        }
+        apply()
+        trackSwitchJob?.cancel()
+        // 原本暂停：画面本来就不动，只给一次短提示，不干扰播放状态。
+        if (!controller.activeIsPlaying()) {
+            ui.trackSwitchNotice = label
+            trackSwitchJob = trackSwitchScope.launch {
+                delay(1_200L)
+                if (ui.trackSwitchNotice == label) ui.trackSwitchNotice = null
+            }
+            return
+        }
+        trackSwitchJob = trackSwitchScope.launch {
+            // 快速切换不弹提示，避免文字一闪而过。
+            delay(250L)
+            var lastPos = controller.activeCurrentPositionMs()
+            var shown = false
+            var advancing = 0
+            val startedAt = System.currentTimeMillis()
+            while (System.currentTimeMillis() - startedAt < 6_000L) {
+                val pos = controller.activeCurrentPositionMs()
+                if (pos > lastPos + 30L) {
+                    advancing++
+                    lastPos = pos
+                    if (advancing >= 2) break
+                } else {
+                    advancing = 0
+                    if (!shown) {
+                        shown = true
+                        ui.trackSwitchNotice = label
+                    }
+                }
+                delay(200L)
+            }
+            ui.trackSwitchNotice = null
+        }
+    }
+
+    // 盘内菜单切换音频时，按流序号映射到当前播放内核的音轨。
+    // 盘内菜单切换音频/字幕：按流序号映射到当前播放内核的轨道（MPV 与 Exo 的轨道都按文件内顺序）。
+    fun applyBdAudio(stream: Int, source: String) {
+        val index = (stream - 1).coerceAtLeast(0)
+        android.util.Log.i("BlurayMenu", "apply audio($source) stream=$stream index=$index mpv=${controller.isMpvActive}")
+        if (controller.isMpvActive) {
+            val tracks = session.mpvAudioTracks
+            android.util.Log.i("BlurayMenu", "mpv audio tracks=${tracks.map { "${it.id}:${it.label}" }}")
+            val track = tracks.getOrNull(index) ?: return
+            android.util.Log.i("BlurayMenu", "mpv select aid=${track.id}")
+            session.mpvEngineHolder?.selectAudioTrack(track.id)
+            ui.tracksVersion++
+            return
+        }
+        val exo = controller.exoPlayer ?: return
+        // TS/m2ts 里每条音轨通常各自成组（每组 1 条），先把所有轨道摊平再按序号取。
+        val tracks = exo.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { group -> (0 until group.length).map { group to it } }
+        val target = tracks.getOrNull(index) ?: return
+        android.util.Log.i("BlurayMenu", "exo select audio track=$index/${tracks.size}")
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(target.first.mediaTrackGroup, target.second))
+            .build()
+    }
+
+    /** 盘内字幕事件会被直接忽略（用户正看外挂字幕且没有回菜单改设置）时为 true。 */
+    fun willSkipBdSubtitle(enabled: Boolean, stream: Int): Boolean {
+        val off = !enabled || stream <= 0 || stream == 0xfff
+        if (off || request.blurayMenuMode || session.selectedExternalSubKey == null) return false
+        return blurayMenuSession?.engine?.hadUserInputWithin() != true
+    }
+
+    fun applyBdSubtitle(enabled: Boolean, stream: Int, source: String) {
+        val off = !enabled || stream <= 0 || stream == 0xfff
+        // 用户已在播放器里主动选了外挂字幕：正片期间不再让导航事件把 PG 字幕顶回来。
+        if (!off && !request.blurayMenuMode && session.selectedExternalSubKey != null) {
+            val userChangedInMenu = blurayMenuSession?.engine?.hadUserInputWithin() == true
+            if (userChangedInMenu) {
+                // 用户回到蓝光菜单改了字幕：以外挂为准切换回盘内字幕。
+                session.selectedExternalSubKey = null
+                session.activeDisableSubtitles = false
+                ui.tracksVersion++
+            } else {
+                android.util.Log.i("BlurayMenu", "skip PG subtitle event: external subtitle active")
+                return
+            }
+        }
+        android.util.Log.i(
+            "BlurayMenu",
+            "apply subtitle($source) enabled=$enabled stream=$stream mpv=${controller.isMpvActive}",
+        )
+        if (controller.isMpvActive) {
+            val mpv = session.mpvEngineHolder ?: return
+            if (off) {
+                mpv.disableSubtitles()
+            } else {
+                val tracks = session.mpvSubtitleTracks
+                android.util.Log.i("BlurayMenu", "mpv subtitle tracks=${tracks.map { "${it.id}:${it.label}" }}")
+                tracks.getOrNull(stream - 1)?.let {
+                    android.util.Log.i("BlurayMenu", "mpv select sid=${it.id}")
+                    mpv.selectSubtitleTrack(it.id)
+                }
+            }
+            ui.tracksVersion++
+            return
+        }
+        val exo = controller.exoPlayer ?: return
+        val params = exo.trackSelectionParameters.buildUpon()
+        if (off) {
+            exo.trackSelectionParameters = params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            return
+        }
+        val tracks = exo.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { group -> (0 until group.length).map { group to it } }
+        val target = tracks.getOrNull(stream - 1) ?: return
+        exo.trackSelectionParameters = params
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(target.first.mediaTrackGroup, target.second))
+            .build()
+    }
+
+    // 菜单→正片会重建播放会话，监听必须随 request.url 重新订阅，否则会拿着已释放的旧引擎。
+    LaunchedEffect(blurayMenuSession, request.url, controller.isMpvActive) {
+        val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
+        engine.audioStream.collect { stream ->
+            runBlurayTrackSwitch(
+                label = "正在切换音轨…",
+                // 轨道序号越界时 applyBdAudio 会直接返回，不暂停。
+                shouldRun = (stream - 1).coerceAtLeast(0) < session.mpvAudioTracks.size,
+            ) { applyBdAudio(stream, "event") }
+        }
+    }
+    LaunchedEffect(blurayMenuSession, request.url, controller.isMpvActive) {
+        val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
+        engine.subtitleState.collect { (enabled, stream) ->
+            runBlurayTrackSwitch(
+                label = "正在切换字幕…",
+                shouldRun = !willSkipBdSubtitle(enabled, stream),
+            ) { applyBdSubtitle(enabled, stream, "event") }
+        }
+    }
+    // 进入正片（或新起播）后，把菜单里设定好的音频/字幕重新应用一次。
+    LaunchedEffect(request.url, session.videoReadyForControls, controller.isMpvActive) {
+        if (!session.videoReadyForControls) return@LaunchedEffect
+        val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
+        var waited = 0
+        while (controller.isMpvActive && waited < 1_500 &&
+            session.mpvAudioTracks.isEmpty() && session.mpvSubtitleTracks.isEmpty()
+        ) {
+            delay(300L)
+            waited += 300
+        }
+        engine.lastAudioStream?.let { applyBdAudio(it, "restore") }
+        engine.lastSubtitle?.let { (enabled, stream) -> applyBdSubtitle(enabled, stream, "restore") }
+        engine.markAvApplied()
+    }
+    // 蓝光正片开始播放时先收起遥控，从顶部下滑即可拉出。
     val isVideoLoading = !session.videoReadyForControls && !session.playbackLoadFailed
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
@@ -3806,6 +4241,8 @@ private fun NativeVideoPlayerStage(
         session.loadingExternalSubKey,
         session.failedExternalSubKey,
         session.activeDisableSubtitles,
+        request.subtitleTrackLabels,
+        bluraySessionActive,
     ) {
         resolveSubtitleChoices(
             isMpvActive = controller.isMpvActive,
@@ -3818,10 +4255,25 @@ private fun NativeVideoPlayerStage(
             loadingExternalSubKey = session.loadingExternalSubKey,
             failedExternalSubKey = session.failedExternalSubKey,
             disableSubtitles = session.activeDisableSubtitles,
+            embeddedLabels = request.subtitleTrackLabels,
+            blurayOnlyCurrent = request.preferDiscSubtitle && bluraySessionActive,
         )
     }
-    val audioChoices = remember(ui.tracksVersion, controller.exoPlayer, session.mpvAudioTracks, controller.isMpvActive) {
-        resolveAudioChoices(controller.isMpvActive, controller.exoPlayer, session.mpvAudioTracks)
+    val audioChoices = remember(
+        ui.tracksVersion,
+        controller.exoPlayer,
+        session.mpvAudioTracks,
+        controller.isMpvActive,
+        request.audioTrackLabels,
+        bluraySessionActive,
+    ) {
+        resolveAudioChoices(
+            controller.isMpvActive,
+            controller.exoPlayer,
+            session.mpvAudioTracks,
+            request.audioTrackLabels,
+            blurayOnlySelected = request.preferDiscSubtitle && bluraySessionActive,
+        )
     }
 
     val progress = (session.positionMs.toFloat() / session.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -3967,6 +4419,16 @@ private fun NativeVideoPlayerStage(
             .focusable() else Modifier))
         VideoSurfaceCanvas(controller = controller)
 
+        // 蓝光菜单 IG/PG 层叠加在播放器解码的视频之上：菜单画面来自磁盘，正片播放时菜单浮在正片上。
+        if (blurayMenuSession != null && blurayMenuShowing) {
+            BlurayMenuVideoOverlay(
+                session = blurayMenuSession,
+                sessionId = request.blurayMenuSessionId,
+                resizeModeIndex = ui.resizeModeIndex,
+                onSwitchRequest = controller::switchToRequest,
+            )
+        }
+
         if (request.danmakuEnabled && !ui.isInPipMode) {
             AndroidView(
                 factory = { ctx ->
@@ -4000,6 +4462,30 @@ private fun NativeVideoPlayerStage(
                 ) {
                     Text("2.0x 倍速播放中", color = colors.primaryButtonFg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
+            } else if (ui.trackSwitchNotice != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(top = if (compactVideoHeight) 52.dp else 66.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.6.dp,
+                            color = Color.White.copy(alpha = 0.9f),
+                        )
+                        Text(
+                            ui.trackSwitchNotice.orEmpty(),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             } else if (ui.hudMessage != null) {
                 Box(
                     modifier = Modifier
@@ -4024,6 +4510,22 @@ private fun NativeVideoPlayerStage(
                 ) {
                     Text("正在加载外挂字幕…", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+            } else if (request.blurayMainFeature && session.blurayResumePromptMs != null) {
+                BlurayResumePrompt(
+                    savedMs = session.blurayResumePromptMs,
+                    onContinue = {
+                        val target = session.blurayResumePromptMs ?: 0L
+                        session.blurayResumePromptMs = null
+                        controller.activeSeekTo(target)
+                        ui.hudMessage = "已从 ${formatDurationMs(target)} 继续播放"
+                        ui.bumpInteraction()
+                    },
+                    onDismiss = { session.blurayResumePromptMs = null },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(top = if (compactVideoHeight) 52.dp else 66.dp),
+                )
             } else if (session.resumeBannerPositionMs != null) {
                 ResumeFromHistoryBanner(
                     savedMs = session.resumeBannerPositionMs,
@@ -4042,7 +4544,7 @@ private fun NativeVideoPlayerStage(
             }
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible && !isVideoLoading) {
+        if (!ui.isInPipMode && ui.controlsVisible && !isVideoLoading && !bluraySessionActive) {
             VideoIconButton(
                 icon = if (ui.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                 label = if (ui.isLocked) "解锁屏幕" else "锁定屏幕",
@@ -4073,11 +4575,12 @@ private fun NativeVideoPlayerStage(
                 safePlayerInsets = safePlayerInsets,
                 danmakuPrefs = danmakuPrefs,
                 isLoading = isVideoLoading,
+                menuOverlayVisible = bluraySessionActive,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
 
-        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked && !isVideoLoading) {
+        if (!ui.isInPipMode && ui.controlsVisible && !ui.isLocked && !isVideoLoading && !blurayMenuShowing) {
             VideoCenterTransportOverlay(
                 controller = controller,
                 compactVideoHeight = compactVideoHeight,
@@ -4091,6 +4594,7 @@ private fun NativeVideoPlayerStage(
                 subtitleChoices = subtitleChoices,
                 compactVideoHeight = compactVideoHeight,
                 safePlayerInsets = safePlayerInsets,
+                showRotation = !bluraySessionActive,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
@@ -4147,13 +4651,32 @@ private fun NativeVideoPlayerStage(
             visible = ui.showSubtitleSheet,
             choices = subtitleChoices,
             safePlayerInsets = safePlayerInsets,
-            onSelectChoice = { controller.selectSubtitleChoice(it) },
+            hint = if (request.preferDiscSubtitle && bluraySessionActive) {
+                "内嵌字幕请在蓝光菜单中切换；外挂字幕可直接选择"
+            } else {
+                null
+            },
+            onSelectChoice = { choice ->
+                val blockDiscSwitch = request.preferDiscSubtitle && bluraySessionActive &&
+                    (choice.isEmbedded || choice.externalSub == null)
+                if (blockDiscSwitch) {
+                    ui.hudMessage = "内嵌字幕请打开蓝光菜单切换"
+                    ui.bumpInteraction()
+                } else {
+                    controller.selectSubtitleChoice(choice)
+                }
+            },
             onDismiss = { ui.showSubtitleSheet = false },
         )
         VideoAudioTrackRightDrawer(
             visible = ui.showAudioTrackSheet,
             choices = audioChoices,
             safePlayerInsets = safePlayerInsets,
+            hint = if (request.preferDiscSubtitle && bluraySessionActive) {
+                "当前为蓝光导航选中的音轨；切换音轨请打开蓝光菜单"
+            } else {
+                null
+            },
             onSelectChoice = { controller.selectAudioChoice(it) },
             onDismiss = { ui.showAudioTrackSheet = false },
         )
@@ -4171,7 +4694,7 @@ private fun NativeVideoPlayerStage(
             onDismiss = { ui.showSpeedSheet = false },
         )
         VideoEngineRightDrawer(
-            visible = ui.showEngineSheet && controller.ownsPlayer,
+            visible = ui.showEngineSheet && controller.ownsPlayer && !request.isBlurayDisc,
             activeEngineKind = session.activeEngineKind,
             routeSummary = routeSummary,
             safePlayerInsets = safePlayerInsets,
@@ -4181,6 +4704,44 @@ private fun NativeVideoPlayerStage(
             },
             onDismiss = { ui.showEngineSheet = false },
         )
+        if (blurayMenuSession != null && blurayRemoteCollapsed && ui.showBlurayRemote && !ui.isInPipMode) {
+            // 收起后贴右侧窗口边缘，只留一个展开把手。
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
+                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Horizontal))
+                    .clickable { blurayRemoteCollapsed = false },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .height(64.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.ChevronLeft,
+                        contentDescription = "展开蓝光遥控",
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        BlurayVirtualRemote(
+            visible = ui.showBlurayRemote && !ui.isInPipMode && !blurayRemoteCollapsed,
+            controller = controller,
+            isLandscape = isLandscape,
+            session = blurayMenuSession,
+            menuMode = blurayMenuShowing,
+            onCollapse = { blurayRemoteCollapsed = true },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Horizontal))
+                .padding(end = 16.dp),
+        )
     }
 
     CastOptionsBottomSheet(
@@ -4188,6 +4749,62 @@ private fun NativeVideoPlayerStage(
         controller = controller,
         onDismiss = { ui.showCastSheet = false },
     )
+}
+
+/** 播放器内的蓝光菜单叠加层：PG 在下、IG 在上，选中电影后切换到正片播放器。 */
+@Composable
+private fun BlurayMenuVideoOverlay(
+    session: BlurayPlaybackSession,
+    sessionId: String,
+    resizeModeIndex: Int,
+    onSwitchRequest: (MediaPlaybackRequest) -> Unit,
+) {
+    val pg by session.engine.presentationGraphics.collectAsState()
+    val ig by session.engine.interactiveGraphics.collectAsState()
+    val contentScale = when (resizeModeIndex) {
+        1 -> ContentScale.Crop
+        2 -> ContentScale.FillBounds
+        else -> ContentScale.Fit
+    }
+
+    // 不铺任何全屏遮罩：Popup/Top Menu 的半透明底由 IG 层自身的调色板 alpha 提供，
+    // 未绘制的像素保持全透明，让下面的正片画面正常透出。
+    Box(Modifier.fillMaxSize()) {
+        pg?.let { bitmap ->
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "蓝光字幕层",
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        ig?.let { bitmap ->
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "蓝光菜单层",
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+
+    LaunchedEffect(session) {
+        // 菜单里选中电影：保留引擎会话，正片里还能“返回菜单”。
+        // null 是“返回菜单”时清掉 replay 缓存的哨兵，必须忽略。
+        session.engine.selected.collect { title ->
+            if (title == null) return@collect
+            // 正片播放中呼出的菜单选了当前这部正片：只关闭菜单层，视频继续播放，不重新加载。
+            if (title.playlistId == session.moviePlaylistId) return@collect
+            val next = session.buildMovieRequest(title.clipName, title.playlistId) ?: return@collect
+            session.moviePlaylistId = title.playlistId
+            onSwitchRequest(
+                next.copy(
+                    blurayMenuSessionId = sessionId,
+                    blurayMenuMode = false,
+                ),
+            )
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -4305,6 +4922,302 @@ private fun VideoMoreItem(label: String, icon: ImageVector, onClick: () -> Unit)
     DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, contentDescription = null) }, onClick = onClick)
 }
 
+/** 蓝光原盘虚拟遥控器：方向键快进快退，OK 播放/暂停，另提供章节、音轨与字幕快捷键。 */
+@Composable
+private fun BlurayVirtualRemote(
+    visible: Boolean,
+    controller: PlayerRuntimeController,
+    isLandscape: Boolean,
+    session: BlurayPlaybackSession? = null,
+    menuMode: Boolean = false,
+    onCollapse: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    if (!visible) return
+    val ui = controller.ui
+    if (session != null) {
+        BlurayMenuRemotePanel(
+            session = session,
+            controller = controller,
+            menuMode = menuMode,
+            isLandscape = isLandscape,
+            onCollapse = onCollapse,
+            modifier = modifier,
+        )
+        return
+    }
+    val request = controller.request
+
+    fun seekBy(deltaMs: Long) {
+        controller.activeSeekTo(controller.activeCurrentPositionMs() + deltaMs)
+        ui.bumpInteraction()
+    }
+
+    fun jumpChapter(forward: Boolean) {
+        val chapters = request.chapters
+        if (chapters.isEmpty()) {
+            seekBy(if (forward) 30_000L else -30_000L)
+            return
+        }
+        val position = controller.activeCurrentPositionMs()
+        val target = if (forward) {
+            chapters.firstOrNull { it.startMs > position + 500L }
+        } else {
+            chapters.lastOrNull { it.startMs < position - 1_500L }
+        }
+        if (target != null) {
+            controller.activeSeekTo(target.startMs)
+            ui.hudMessage = target.title.ifBlank { formatDurationMs(target.startMs) }
+        } else {
+            ui.hudMessage = if (forward) "已是最后一章" else "已是第一章"
+        }
+        ui.bumpInteraction()
+    }
+
+    Surface(
+        color = Color.Black.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+        modifier = modifier.width(if (isLandscape) 250.dp else 270.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "虚拟遥控器",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = { ui.showBlurayRemote = false },
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "关闭遥控器",
+                        tint = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BlurayRemoteKey(Icons.Rounded.Replay10, "后退 10 秒") { seekBy(-10_000L) }
+                BlurayRemoteKey(
+                    icon = if (controller.activeIsPlaying()) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    label = if (controller.activeIsPlaying()) "暂停" else "播放",
+                ) {
+                    if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
+                    ui.bumpInteraction()
+                }
+                BlurayRemoteKey(Icons.Rounded.Forward10, "快进 10 秒") { seekBy(10_000L) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BlurayRemoteKey(Icons.Rounded.SkipPrevious, "上一章") { jumpChapter(false) }
+                BlurayRemoteKey(Icons.Rounded.KeyboardArrowUp, "快进 30 秒") { seekBy(30_000L) }
+                BlurayRemoteKey(Icons.Rounded.KeyboardArrowDown, "后退 30 秒") { seekBy(-30_000L) }
+                BlurayRemoteKey(Icons.Rounded.SkipNext, "下一章") { jumpChapter(true) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BlurayRemoteKey(Icons.Rounded.GraphicEq, "音轨") {
+                    ui.showBlurayRemote = false
+                    ui.showAudioTrackSheet = true
+                }
+                BlurayRemoteKey(Icons.Rounded.ClosedCaption, "字幕") {
+                    ui.showBlurayRemote = false
+                    ui.showSubtitleSheet = true
+                }
+                BlurayRemoteKey(Icons.Rounded.MoreVert, "章节") {
+                    ui.showBlurayRemote = false
+                    ui.showChapterSheet = true
+                }
+            }
+        }
+    }
+}
+
+/** 虚拟遥控器单键，保持 42dp 触控面积与半透明玻璃质感；按下时变色提示已触发。 */
+@Composable
+private fun BlurayRemoteKey(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val background by animateColorAsState(
+        targetValue = if (pressed && enabled) {
+            Color(0xFF4DD0E1).copy(alpha = 0.55f)
+        } else {
+            Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
+        },
+        animationSpec = tween(durationMillis = 90),
+        label = "blurayRemoteKeyBg",
+    )
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = Modifier.size(42.dp).background(background, CircleShape),
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (pressed && enabled) {
+                Color.White
+            } else {
+                Color.White.copy(alpha = if (enabled) 0.92f else 0.3f)
+            },
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** 原生蓝光遥控：菜单里方向/确定发给 libbluray；正片里只保留返回、菜单与播放暂停。 */
+@Composable
+private fun BlurayMenuRemotePanel(
+    session: BlurayPlaybackSession,
+    controller: PlayerRuntimeController,
+    menuMode: Boolean,
+    isLandscape: Boolean,
+    onCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val engine = session.engine
+    val ui = controller.ui
+    val backScope = rememberCoroutineScope()
+
+    var dragOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var remoteSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val screenConfig = LocalConfiguration.current
+    // 面板基准位置是屏幕右侧垂直居中；拖动只允许向左移动，且上下不出屏。
+    val travelX = with(density) {
+        screenConfig.screenWidthDp.dp.toPx() - remoteSize.width - 24.dp.toPx()
+    }.coerceAtLeast(0f)
+    val maxOffsetY = with(density) {
+        (screenConfig.screenHeightDp.dp.toPx() - remoteSize.height) / 2f - 48.dp.toPx()
+    }.coerceAtLeast(0f)
+
+    fun clampOffset(offset: IntOffset): IntOffset = IntOffset(
+        offset.x.coerceIn(-travelX.roundToInt(), 0),
+        offset.y.coerceIn(-maxOffsetY.roundToInt(), maxOffsetY.roundToInt()),
+    )
+
+    Surface(
+        color = Color.Black.copy(alpha = 0.86f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+        modifier = modifier
+            .onSizeChanged { remoteSize = it }
+            .offset { clampOffset(dragOffset) }
+            .width(if (isLandscape) 168.dp else 178.dp)
+            .pointerInput(travelX, maxOffsetY) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    dragOffset = clampOffset(
+                        IntOffset(
+                            dragOffset.x + dragAmount.x.roundToInt(),
+                            dragOffset.y + dragAmount.y.roundToInt(),
+                        ),
+                    )
+                }
+            },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (menuMode) "菜单遥控" else "蓝光遥控",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                // 收起：缩成贴边的小把手。
+                IconButton(onClick = onCollapse, modifier = Modifier.size(22.dp)) {
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "收起遥控器",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            // 返回：菜单打开时优先交给盘内处理回退（POPUP 在菜单内等同返回/关闭）。
+            // 正片上的浮层才允许 App 侧收起；碟片菜单画面本身不能隐藏，否则会变成空画面。
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BlurayRemoteKey(Icons.AutoMirrored.Rounded.ArrowBack, "返回") {
+                    if (!menuMode) {
+                        engine.sendKey(BlurayKey.ROOT_MENU)
+                        ui.bumpInteraction()
+                    } else {
+                        engine.sendKey(BlurayKey.POPUP)
+                        ui.bumpInteraction()
+                        if (!controller.request.blurayMenuMode) {
+                            backScope.launch {
+                                delay(500L)
+                                if (engine.menuVisible && engine.toggleTopMenuOverlay()) {
+                                    ui.hudMessage = "已收起蓝光菜单"
+                                    ui.bumpInteraction()
+                                }
+                            }
+                        }
+                    }
+                }
+                BlurayRemoteKey(Icons.Rounded.Menu, "菜单") {
+                    if (controller.request.blurayMenuMode) {
+                        // 已经在菜单画面里，再发 ROOT_MENU 会让盘内菜单重置并丢 IG 图层。
+                        ui.hudMessage = "已在蓝光菜单中"
+                        ui.bumpInteraction()
+                    } else if (menuMode && engine.toggleTopMenuOverlay()) {
+                        // 菜单浮在正片上时再按一次即收起，形成开关。
+                        ui.hudMessage = "已收起蓝光菜单"
+                        ui.bumpInteraction()
+                    } else if (engine.hasTopMenuOverlay() && engine.toggleTopMenuOverlay()) {
+                        // 之前呼出过菜单、只是被 App 隐藏：直接重新显示，不能再发 ROOT_MENU（盘已在菜单播放列表）。
+                        ui.hudMessage = "已显示蓝光菜单"
+                        ui.bumpInteraction()
+                    } else {
+                        // 正片里直接回顶层菜单；部分盘没有 POPUP 菜单，发 POPUP 会表现为“没反应”。
+                        engine.sendKey(BlurayKey.ROOT_MENU)
+                    }
+                }
+            }
+            BlurayRemoteKey(Icons.Rounded.KeyboardArrowUp, "上", enabled = menuMode) {
+                if (menuMode) engine.sendKey(BlurayKey.UP)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BlurayRemoteKey(Icons.Rounded.KeyboardArrowLeft, "左", enabled = menuMode) {
+                    if (menuMode) engine.sendKey(BlurayKey.LEFT)
+                }
+                BlurayRemoteKey(Icons.Rounded.Check, "确定") {
+                    if (menuMode) {
+                        engine.sendKey(BlurayKey.ENTER)
+                    } else {
+                        if (controller.activeIsPlaying()) controller.activePause() else controller.activePlay()
+                        ui.bumpInteraction()
+                    }
+                }
+                BlurayRemoteKey(Icons.Rounded.KeyboardArrowRight, "右", enabled = menuMode) {
+                    if (menuMode) engine.sendKey(BlurayKey.RIGHT)
+                }
+            }
+            BlurayRemoteKey(Icons.Rounded.KeyboardArrowDown, "下", enabled = menuMode) {
+                if (menuMode) engine.sendKey(BlurayKey.DOWN)
+            }
+        }
+    }
+}
+
 /** 顶部横屏展示画面拉伸、小窗、投屏与更多；竖屏将辅助图标统一折叠进更多菜单以保证标题宽度。 */
 @Composable
 private fun VideoTopBarOverlay(
@@ -4315,6 +5228,7 @@ private fun VideoTopBarOverlay(
     safePlayerInsets: WindowInsets,
     danmakuPrefs: DanmakuPreferencesStore,
     isLoading: Boolean,
+    menuOverlayVisible: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val request = controller.request
@@ -4345,7 +5259,8 @@ private fun VideoTopBarOverlay(
         Text(request.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!isLoading) {
-            if (isLandscape) {
+            // 蓝光菜单画面（含浮在正片上的菜单）禁用旋转/小窗/投屏，避免把菜单当普通视频处理。
+            if (isLandscape && !request.blurayMenuMode && !menuOverlayVisible) {
                 VideoIconButton(
                     icon = videoResizeModeIcon(ui.resizeModeIndex),
                     label = "画面比例 · $resizeModeLabel",
@@ -4362,10 +5277,7 @@ private fun VideoTopBarOverlay(
                 DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
                     ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
-                    if (!isLandscape) {
-                        VideoMoreItem("画面比例 · $resizeModeLabel", videoResizeModeIcon(ui.resizeModeIndex)) {
-                            ui.showTopMoreMenu = false; cycleVideoResizeMode(controller)
-                        }
+                    if (!isLandscape && !request.blurayMenuMode && !menuOverlayVisible) {
                         if (pipSupported) {
                             VideoMoreItem("小窗播放", Icons.Rounded.PictureInPictureAlt) {
                                 ui.showTopMoreMenu = false; triggerPip()
@@ -4375,9 +5287,25 @@ private fun VideoTopBarOverlay(
                             ui.showTopMoreMenu = false; ui.showCastSheet = true; ui.bumpInteraction()
                         }
                     }
+                    // 横屏顶部有独立按钮；蓝光导航下顶栏没有该按钮，只在“更多”里提供画面比例。
+                    if (!isLandscape || menuOverlayVisible) {
+                        VideoMoreItem("画面比例 · $resizeModeLabel", videoResizeModeIcon(ui.resizeModeIndex)) {
+                            ui.showTopMoreMenu = false; cycleVideoResizeMode(controller)
+                        }
+                    }
                     if (request.chapters.isNotEmpty()) {
                         VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) {
                             ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
+                        }
+                    }
+                    if (request.blurayMenuSessionId.isNotBlank()) {
+                        VideoMoreItem(
+                            if (ui.showBlurayRemote) "隐藏菜单遥控" else "显示菜单遥控",
+                            Icons.Filled.SettingsRemote,
+                        ) {
+                            ui.showTopMoreMenu = false
+                            ui.showBlurayRemote = !ui.showBlurayRemote
+                            ui.bumpInteraction()
                         }
                     }
                     VideoMoreItem("倍速 · $speedLabel", Icons.Rounded.Speed) { ui.showTopMoreMenu = false; ui.showSpeedSheet = true; ui.bumpInteraction() }
@@ -4396,7 +5324,7 @@ private fun VideoTopBarOverlay(
                     if (controller.hasNextVideoEpisode) {
                         VideoMoreItem("下一集", Icons.Rounded.SkipNext) { ui.showTopMoreMenu = false; controller.switchVideoEpisode(request.queueIndex + 1) }
                     }
-                    if (controller.ownsPlayer) {
+                    if (controller.ownsPlayer && !request.isBlurayDisc) {
                         VideoMoreItem("切换播放内核 · ${session.activeEngineKind.displayName}", Icons.Rounded.Memory) {
                             ui.showTopMoreMenu = false; ui.showEngineSheet = true; ui.bumpInteraction()
                         }
@@ -4421,6 +5349,7 @@ private fun VideoCenterTransportOverlay(
     val session = controller.session
     val duration = session.durationMs
     val pos = session.positionMs
+    val isBluray = controller.request.isBlurayDisc
     val chapters = controller.request.chapters
         .filter { it.startMs >= 0L && (duration <= 0L || it.startMs < duration) }
         .sortedBy { it.startMs }
@@ -4432,13 +5361,20 @@ private fun VideoCenterTransportOverlay(
         else -> null
     }
     val nextChapter: PlaybackChapterDto? = chapters.firstOrNull { it.startMs > pos + 1_000L }
-    val canGoPrev = prevChapter != null || controller.hasPrevVideoEpisode
-    val canGoNext = nextChapter != null || controller.hasNextVideoEpisode
+    // 蓝光只做章节跳转，没有章节时按钮置灰；普通视频保留上一集/下一集回退。
+    val canGoPrev = prevChapter != null || (!isBluray && controller.hasPrevVideoEpisode)
+    val canGoNext = nextChapter != null || (!isBluray && controller.hasNextVideoEpisode)
 
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
         VideoTransportButton(
             icon = Icons.Rounded.SkipPrevious,
-            label = if (prevChapter != null) "上一章节" else "上一集",
+            label = if (prevChapter != null) {
+                if (isBluray) "上一章" else "上一章节"
+            } else if (isBluray) {
+                "上一章"
+            } else {
+                "上一集"
+            },
             primary = false,
             enabled = canGoPrev,
         ) {
@@ -4446,7 +5382,7 @@ private fun VideoCenterTransportOverlay(
                 controller.activeSeekTo(prevChapter.startMs)
                 val name = prevChapter.title.ifBlank { formatDurationMs(prevChapter.startMs) }
                 ui.hudMessage = "上一章节 · $name"
-            } else if (controller.hasPrevVideoEpisode) {
+            } else if (!isBluray && controller.hasPrevVideoEpisode) {
                 controller.switchVideoEpisode(controller.request.queueIndex - 1)
             }
             ui.bumpInteraction()
@@ -4458,7 +5394,13 @@ private fun VideoCenterTransportOverlay(
         }
         VideoTransportButton(
             icon = Icons.Rounded.SkipNext,
-            label = if (nextChapter != null) "下一章节" else "下一集",
+            label = if (nextChapter != null) {
+                if (isBluray) "下一章" else "下一章节"
+            } else if (isBluray) {
+                "下一章"
+            } else {
+                "下一集"
+            },
             primary = false,
             enabled = canGoNext,
         ) {
@@ -4466,7 +5408,7 @@ private fun VideoCenterTransportOverlay(
                 controller.activeSeekTo(nextChapter.startMs)
                 val name = nextChapter.title.ifBlank { formatDurationMs(nextChapter.startMs) }
                 ui.hudMessage = "下一章节 · $name"
-            } else if (controller.hasNextVideoEpisode) {
+            } else if (!isBluray && controller.hasNextVideoEpisode) {
                 controller.switchVideoEpisode(controller.request.queueIndex + 1)
             }
             ui.bumpInteraction()
@@ -4544,6 +5486,7 @@ private fun VideoBottomControlsOverlay(
     subtitleChoices: List<ResolvedTrackChoice>,
     compactVideoHeight: Boolean,
     safePlayerInsets: WindowInsets,
+    showRotation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val configuration = LocalConfiguration.current
@@ -4556,14 +5499,14 @@ private fun VideoBottomControlsOverlay(
             VideoTimelineRow(controller, Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                VideoUtilityButtons(controller)
+                VideoUtilityButtons(controller, showRotation)
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(50.dp))
                 VideoTimelineRow(controller, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                VideoUtilityButtons(controller)
+                VideoUtilityButtons(controller, showRotation)
             }
         }
     }
@@ -4586,7 +5529,7 @@ private fun VideoTimelineRow(controller: PlayerRuntimeController, modifier: Modi
 
 /** 右下角保留最高频三项：字幕、音轨、转向（多集含选集）；倍速移入更多，画面拉伸移至右上角。 */
 @Composable
-private fun VideoUtilityButtons(controller: PlayerRuntimeController) {
+private fun VideoUtilityButtons(controller: PlayerRuntimeController, showRotation: Boolean = true) {
     val ui = controller.ui
     val activity = controller.context as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -4594,14 +5537,16 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController) {
         if (controller.request.queue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
-        VideoIconButton(Icons.Rounded.ScreenRotation, "切换横竖屏", {
-            activity?.requestedOrientation = if (landscape) {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-            ui.bumpInteraction()
-        })
+        if (showRotation) {
+            VideoIconButton(Icons.Rounded.ScreenRotation, "切换横竖屏", {
+                activity?.requestedOrientation = if (landscape) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                ui.bumpInteraction()
+            })
+        }
     }
 }
 
@@ -4808,6 +5753,8 @@ private fun VideoChapterRightDrawer(
     val visibleChapters = chapters.filter { it.startMs >= 0 && (durationMs <= 0 || it.startMs < durationMs) }
     val current = visibleChapters.lastOrNull { it.startMs <= positionMs }
     val currentIndex = current?.let { visibleChapters.indexOf(it) } ?: -1
+    // MP 本地/盘内章节通常没有缩略图，直接使用紧凑的无图列表，不保留灰色占位。
+    val showThumbnails = visibleChapters.any { !it.imageUrl.isNullOrBlank() }
     val listState = rememberLazyListState()
     // 打开时把当前章节置顶，后面的章节紧接着可见；前 3 个章节仍从顶部开始。
     LaunchedEffect(visible) {
@@ -4846,24 +5793,26 @@ private fun VideoChapterRightDrawer(
                         .background(if (isCurrent) colors.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f))
                         .remoteFocusHighlight(RoundedCornerShape(11.dp))
                         .clickable { onSelectChapter(chapter) }
-                        .padding(horizontal = 8.dp, vertical = rowPadding),
+                        .padding(horizontal = 8.dp, vertical = if (showThumbnails) rowPadding else 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 74.dp, height = 42.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (!chapter.imageUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = chapter.imageUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                    if (showThumbnails) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 74.dp, height = 42.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.08f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!chapter.imageUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = chapter.imageUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                     Column(
@@ -4964,6 +5913,7 @@ private fun VideoSubtitleRightDrawer(
     visible: Boolean,
     choices: List<ResolvedTrackChoice>,
     safePlayerInsets: WindowInsets,
+    hint: String? = null,
     onSelectChoice: (ResolvedTrackChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -4973,6 +5923,14 @@ private fun VideoSubtitleRightDrawer(
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
     ) {
+        if (hint != null) {
+            Text(
+                text = hint,
+                color = Color(0xFF9E9E9E),
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -5021,6 +5979,7 @@ private fun VideoAudioTrackRightDrawer(
     visible: Boolean,
     choices: List<ResolvedTrackChoice>,
     safePlayerInsets: WindowInsets,
+    hint: String? = null,
     onSelectChoice: (ResolvedTrackChoice) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -5030,6 +5989,14 @@ private fun VideoAudioTrackRightDrawer(
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
     ) {
+        if (hint != null) {
+            Text(
+                text = hint,
+                color = Color(0xFF9E9E9E),
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
         if (choices.isEmpty()) {
             Text(
                 text = "当前流仅包含默认音轨",
