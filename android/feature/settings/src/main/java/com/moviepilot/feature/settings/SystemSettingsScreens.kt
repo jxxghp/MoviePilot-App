@@ -1,5 +1,7 @@
 package com.moviepilot.feature.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +90,7 @@ import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.media.subtitle.SubtitleFontStore
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
@@ -105,10 +108,12 @@ import com.moviepilot.rustbridge.StorageIdentity
 import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
 import com.moviepilot.rustbridge.UserIdentity
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 用户管理页面（统一使用 `ExpressiveTintedScaffold` + `logo_avatar_default` 头像回退）：
@@ -2550,6 +2555,26 @@ fun PlaybackPreferencesScreen(
             1.3f to "特大",
         )
     }
+    // MPV/libass 字幕字体：导入的字体放在应用私有目录，下次起播随 fonts.conf 生效。
+    var importedFonts by remember { mutableStateOf(SubtitleFontStore.list(context)) }
+    val fontPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val added = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri -> SubtitleFontStore.import(context, uri) }
+            }
+            importedFonts = SubtitleFontStore.list(context)
+            snackbar?.showSnackbar(
+                if (added.isEmpty()) {
+                    "字体导入失败，请确认是 ttf / otf / ttc 文件"
+                } else {
+                    "已导入 ${added.size} 个字体，下次播放生效"
+                },
+            )
+        }
+    }
 
     ExpressiveTintedScaffold(
         title = "播放偏好",
@@ -2674,6 +2699,79 @@ fun PlaybackPreferencesScreen(
                                             title = label,
                                             selected = kotlin.math.abs(store.subtitleScale - scale) < 0.03f,
                                             onClick = { store.updateSubtitleScale(scale) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "subtitle_fonts") {
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("字幕字体", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "字幕缺少字体时优先使用这里导入的字体，仍未覆盖的字符回退系统字体。MPV 内核使用完整字体列表，原生内核使用第一个导入字体；下次播放生效。",
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { fontPicker.launch(arrayOf("*/*")) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.surfaceContainerHigh,
+                                    contentColor = colors.textPrimary,
+                                ),
+                            ) { Text("导入字体", fontSize = 13.sp) }
+                            if (importedFonts.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { SubtitleFontStore.clear(context) }
+                                            importedFonts = SubtitleFontStore.list(context)
+                                            snackbar?.showSnackbar("已恢复为系统字体")
+                                        }
+                                    },
+                                ) { Text("恢复系统字体", fontSize = 13.sp) }
+                            }
+                        }
+                        if (importedFonts.isEmpty()) {
+                            Text("尚未导入自定义字体", color = colors.textMuted, fontSize = 12.sp)
+                        } else {
+                            importedFonts.forEach { font ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = font.name,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) { SubtitleFontStore.delete(context, font) }
+                                                importedFonts = SubtitleFontStore.list(context)
+                                                snackbar?.showSnackbar("已删除字体：${font.name}")
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = "删除字体",
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }

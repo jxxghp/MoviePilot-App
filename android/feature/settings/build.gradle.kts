@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":core-rust-bridge"))
     implementation(project(":core-plugin-host"))
     implementation(project(":core-medal3d"))
+    implementation(project(":core-media"))
     implementation(project(":feature:subscribe"))
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.okhttp)

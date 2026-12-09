@@ -22,6 +22,7 @@ import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackHttpDataSource
 import com.moviepilot.media.PrefetchedSubtitle
 import com.moviepilot.media.SubtitlePrefetcher
+import com.moviepilot.media.subtitle.SubtitleFontStore
 import com.moviepilot.rustbridge.NativeSecretStore
 import dev.jdtech.mpv.MPVLib
 import kotlinx.serialization.json.Json
@@ -375,8 +376,8 @@ class MpvPlaybackEngine(
         MPVLib.setOptionString("sub-auto", "no")
         MPVLib.setOptionString("embeddedfonts", "yes")
         // libass 在 Android 上依赖 fontconfig 查字体，未配置时拿不到系统字体，
-        // 无 [Fonts] 段的外挂 ASS 会整段空白；这里提供指向系统字体目录的 fonts.conf。
-        val configDir = ensureSubtitleFontConfig()
+        // 无 [Fonts] 段的外挂 ASS 会整段空白；fonts.conf 同时包含系统目录与用户导入字体。
+        val configDir = SubtitleFontStore.ensureConfig(appContext)
         MPVLib.setOptionString("config", "yes")
         MPVLib.setOptionString("config-dir", configDir.absolutePath)
         MPVLib.setOptionString("sub-ass-override", if (prefs.ignoreAssStyle) "strip" else "no")
@@ -388,44 +389,6 @@ class MpvPlaybackEngine(
         if (request.isAudio) {
             MPVLib.setOptionString("vid", "no")
         }
-    }
-
-    /**
-     * 准备 libass 的 fontconfig 配置：mpv 会从 `config-dir` 读取 `fonts.conf` 交给 libass，
-     * 使其能扫描 Android 系统字体并在缺字形时回退到 Noto CJK。
-     * 同一目录也可用于放置用户自定义 `mpv.conf`。
-     */
-    private fun ensureSubtitleFontConfig(): File {
-        val configDir = File(appContext.filesDir, "mpv").apply { mkdirs() }
-        val cacheDir = File(appContext.cacheDir, "mpv-fontconfig").apply { mkdirs() }
-        val fontsConf = File(configDir, "fonts.conf")
-        if (!fontsConf.exists() || fontsConf.length() < 64L) {
-            runCatching {
-                fontsConf.writeText(
-                    """
-                    <?xml version="1.0"?>
-                    <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-                    <fontconfig>
-                      <dir>/system/fonts</dir>
-                      <dir>/product/fonts</dir>
-                      <dir>/vendor/fonts</dir>
-                      <cachedir>${cacheDir.absolutePath}</cachedir>
-                      <alias><family>sans-serif</family><prefer>
-                        <family>Noto Sans CJK SC</family><family>Noto Sans SC</family>
-                        <family>Noto Sans</family><family>Roboto</family>
-                      </prefer></alias>
-                      <alias><family>serif</family><prefer>
-                        <family>Noto Serif CJK SC</family><family>Noto Serif</family>
-                      </prefer></alias>
-                      <alias><family>monospace</family><prefer>
-                        <family>Noto Sans Mono CJK SC</family><family>Droid Sans Mono</family>
-                      </prefer></alias>
-                    </fontconfig>
-                    """.trimIndent(),
-                )
-            }
-        }
-        return configDir
     }
 
     /** 为首次起播及换路由设置解码起点，不在 FILE_LOADED 播出片头后补跳转。 */
