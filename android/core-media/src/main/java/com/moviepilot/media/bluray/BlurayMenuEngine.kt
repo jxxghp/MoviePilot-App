@@ -648,6 +648,7 @@ class BlurayMenuEngine(
             inMovieMode = false
             inMenuMode = true
             _inMovie.value = false
+            _popupVisible.value = false
             pumpPaused = false
             topMenuOverMovie = true
             _menuHidden.value = false
@@ -673,6 +674,8 @@ class BlurayMenuEngine(
         inMenuMode = false
         inMovieMode = true
         _inMovie.value = true
+        // 进入正片时清掉菜单阶段残留的 POPUP 状态，避免第一次按「菜单」误报“已收起”。
+        _popupVisible.value = false
         // 正片由播放器自己解码，pump 不需要继续读整部电影的码流。
         pumpPaused = true
         _selected.tryEmit(Title(index = -1, clipName = clip, durationMs = duration, playlistId = param))
