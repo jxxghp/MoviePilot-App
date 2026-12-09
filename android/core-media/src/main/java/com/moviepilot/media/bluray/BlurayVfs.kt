@@ -151,6 +151,9 @@ object BlurayNative {
 
     fun pump(handle: Long): Int = nativePump(handle)
 
+    /** 让 libbluray 的读位置跟播放器对齐（90kHz），正片呼出 POPUP 菜单前使用。 */
+    fun seek(handle: Long, pts90k: Long): Long = nativeSeek(handle, pts90k)
+
     fun sendKey(handle: Long, key: Int) = nativeSendKey(handle, key)
 
     fun close(handle: Long) = nativeClose(handle)
@@ -170,6 +173,7 @@ object BlurayNative {
     private external fun nativePlaylistChapters(handle: Long, playlist: Int): Array<String>?
     private external fun nativeStartMenu(handle: Long): Int
     private external fun nativePump(handle: Long): Int
+    private external fun nativeSeek(handle: Long, pts90k: Long): Long
     private external fun nativeSendKey(handle: Long, key: Int)
     private external fun nativeClose(handle: Long)
 }

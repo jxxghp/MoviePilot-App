@@ -436,6 +436,8 @@ fun MediaServerDetailScreen(
     ) -> Boolean = { _, _, _, _, _ -> false },
     /** 检测蓝光盘是否为 BD-J 菜单盘；返回 null 表示原盘路径不可访问、无法判定。 */
     probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
+    /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
+    probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
     remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -809,15 +811,22 @@ fun MediaServerDetailScreen(
             blurayPresence = presence
             // BD-J 盘无法在 App 内运行菜单：不显示蓝光入口，按普通影片直接播放。ISO 同样探测。
             if (presence?.isBluray == true && !presence.embyPath.isNullOrBlank()) {
-                val probed = withTimeoutOrNull(8_000L) {
-                    probeBlurayBdj(presence.embyPath.orEmpty())
-                }
-                blurayBdj = probed ?: false
-                if (probed == null) {
-                    // 真实路径不可访问（共享未配置/不可达）：说一声，仍按原入口展示。
+                // 先做毫秒级连通性判定：连不上就立刻按普通视频播放，不再等目录遍历超时。
+                val reachable = withTimeoutOrNull(5_000L) {
+                    probeBlurayReachable(presence.embyPath.orEmpty())
+                } ?: false
+                if (!reachable) {
+                    // 原盘路径不可访问：不显示蓝光入口，直接按普通视频播放；提示由按钮下方文案统一给出。
                     blurayBdjUnknown = true
-                    feedbackIsError = true
-                    feedback = "无法访问原盘路径，已跳过蓝光检测；可直接播放或尝试蓝光菜单"
+                    blurayBdj = true
+                } else {
+                    val probed = withTimeoutOrNull(8_000L) {
+                        probeBlurayBdj(presence.embyPath.orEmpty())
+                    }
+                    blurayBdj = probed ?: true
+                    if (probed == null) {
+                        blurayBdjUnknown = true
+                    }
                 }
             } else {
                 blurayBdj = false
@@ -1473,7 +1482,7 @@ fun MediaServerDetailScreen(
                             // BD-J 探测未完成前先显示检测态，避免按钮从「蓝光原盘」闪成「立即播放」。
                             val blurayChecking = !isMusicAlbum && targetPlayEp == null && canPrecheckBluray &&
                                 (!blurayPrechecked || (blurayPresence?.isBluray == true && blurayBdj == null))
-                            val blurayActive = !isMusicAlbum && targetPlayEp == null &&
+                            val blurayActive = !isMusicAlbum && targetPlayEp == null && !blurayBdjUnknown &&
                                 blurayPresence?.isBluray == true && blurayBdj == false
                             val playLabel = when {
                                 isMusicAlbum -> "播放全部"
@@ -1615,6 +1624,15 @@ fun MediaServerDetailScreen(
                                             )
                                         }
                                     }
+                                }
+
+                                // 原盘路径不可达时明确提示：当前走普通视频播放，不提供蓝光入口。
+                                if (blurayBdjUnknown && !isMusicAlbum) {
+                                    Text(
+                                        text = "原盘路径无法访问，已按普通视频播放",
+                                        color = colors.warning,
+                                        fontSize = 12.sp,
+                                    )
                                 }
 
                                 // 外部播放器与媒体服务器原生客户端快捷胶囊
@@ -2515,7 +2533,7 @@ fun MediaServerDetailScreen(
                     )
                     if (blurayBdjUnknown) {
                         Text(
-                            text = "无法访问原盘路径，盘类型未检测；可直接播放或尝试蓝光菜单。",
+                            text = "原盘路径不可访问，将直接播放正片。",
                             color = colors.warning,
                             fontSize = 12.sp,
                         )

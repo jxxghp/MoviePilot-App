@@ -115,6 +115,10 @@ class BlurayMenuEngine(
     private val _menuHidden = MutableStateFlow(false)
     val menuHidden = _menuHidden.asStateFlow()
 
+    /** 正片中盘内弹出菜单（POPUP）是否可见；可见时把 IG 层叠在正片画面上。 */
+    private val _popupVisible = MutableStateFlow(false)
+    val popupVisible = _popupVisible.asStateFlow()
+
     @Volatile
     private var topMenuOverMovie = false
 
@@ -484,9 +488,27 @@ class BlurayMenuEngine(
         val current = handle
         if (!opened || current == 0L) return
         // 顶层菜单需要重新读菜单播放列表才能解出 IG，先恢复 pump。
-        if (key == BlurayKey.ROOT_MENU) pumpPaused = false
+        if (key == BlurayKey.ROOT_MENU || key == BlurayKey.POPUP) pumpPaused = false
         lastInputAt = System.currentTimeMillis()
         ioScope.launch { BlurayNative.sendKey(current, key) }
+    }
+
+    /**
+     * 正片里呼出盘内弹出菜单：
+     * 先把 libbluray 的读位置 seek 到播放器当前位置，再发 POPUP。
+     * 正片播放期间 pump 是暂停的（由播放器单独解码），不 seek 的话菜单 IG 段永远读不到。
+     */
+    fun requestPopupMenu(positionMs: Long) {
+        val current = handle
+        if (!opened || current == 0L) return
+        pumpPaused = false
+        lastInputAt = System.currentTimeMillis()
+        ioScope.launch {
+            val seekTo = (positionMs.coerceAtLeast(0L)) * 90L
+            runCatching { BlurayNative.seek(current, seekTo) }
+                .onSuccess { android.util.Log.i("BlurayMenu", "popup seek ${positionMs}ms -> $it") }
+            BlurayNative.sendKey(current, BlurayKey.POPUP)
+        }
     }
 
     /** 最近是否在盘内菜单里操作过；用于区分“用户主动改字幕”和自动回放事件。 */
@@ -579,6 +601,18 @@ class BlurayMenuEngine(
                 // libbluray 的菜单可见性事件：返回键据此判断盘内是否已响应。
                 menuVisible = param != 0
                 android.util.Log.i("BlurayMenu", "BD event menu visible=$menuVisible")
+                return
+            }
+            BlurayEvent.POPUP -> {
+                // 正片上的弹出菜单：只叠加 IG 层，播放列表与视频保持不变。
+                _popupVisible.value = param != 0
+                if (param != 0) {
+                    _menuHidden.value = false
+                } else if (inMovieMode) {
+                    // 弹出菜单关闭后停掉 pump，避免继续蹭读整部正片。
+                    pumpPaused = true
+                }
+                android.util.Log.i("BlurayMenu", "BD event popup visible=${param != 0}")
                 return
             }
             else -> {
