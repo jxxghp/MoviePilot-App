@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
@@ -105,10 +106,12 @@ import com.moviepilot.rustbridge.StorageIdentity
 import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
 import com.moviepilot.rustbridge.UserIdentity
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 用户管理页面（统一使用 `ExpressiveTintedScaffold` + `logo_avatar_default` 头像回退）：
@@ -2458,6 +2461,7 @@ fun ChannelAuthorizationScreen(
 fun PlaybackPreferencesScreen(
     repository: MoviePilotRepository? = null,
     onBack: () -> Unit,
+    onOpenSubtitleFonts: () -> Unit = {},
 ) {
     val musicFeatureEnabled = repository?.musicEnabled?.collectAsState()?.value ?: true
     val colors = LocalMoviePilotColors.current
@@ -2550,6 +2554,8 @@ fun PlaybackPreferencesScreen(
             1.3f to "特大",
         )
     }
+    // 字体管理放到独立二级页，这里只显示概况入口。
+    val fontSummary = subtitleFontSummary()
 
     ExpressiveTintedScaffold(
         title = "播放偏好",
@@ -2679,6 +2685,44 @@ fun PlaybackPreferencesScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+            item(key = "subtitle_fonts") {
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenSubtitleFonts() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                "字幕字体",
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                when {
+                                    fontSummary.count == 0 -> "使用系统字体；可导入自定义字体"
+                                    !fontSummary.enabled -> "${fontSummary.count} 个自定义字体 · 已关闭，当前用系统字体"
+                                    else -> "${fontSummary.count} 个自定义字体 · ${formatFontBytes(fontSummary.totalBytes)}"
+                                },
+                                color = colors.textMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }

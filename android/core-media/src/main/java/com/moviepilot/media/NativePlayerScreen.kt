@@ -1,5 +1,6 @@
 package com.moviepilot.media
 
+import com.moviepilot.media.subtitle.SubtitleFontStore
 import com.moviepilot.rustbridge.PlaybackChapterDto
 import android.app.Activity
 import android.app.PictureInPictureParams
@@ -215,6 +216,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import coil.imageLoader
@@ -953,7 +955,9 @@ private class PlayerSessionState(
     var upNextCancelled by mutableStateOf(false)
     var autoAdvancedTriggered by mutableStateOf(false)
     var mpvEngineHolder by mutableStateOf<MpvPlaybackEngine?>(null)
-    val mpvFallbackRoutes: ArrayDeque<PlaybackRouteDto> = buildFallbackRoutesDeque(request)
+    /** 刚发生内核热切换：用于放行中途接流的失败回退与诊断。 */
+    var engineJustSwitched by mutableStateOf(false)
+    var mpvFallbackRoutes: ArrayDeque<PlaybackRouteDto> = buildFallbackRoutesDeque(request)
 }
 
 @Stable
@@ -1142,6 +1146,9 @@ private class PlayerRuntimeController(
         session.suppressStopForEngineSwitchRef.set(true)
         session.playbackLoadFailed = false
         session.videoReadyForControls = false
+        // 中途切换时重新构建回退队列，避免沿用开局已消费的路由快照。
+        session.mpvFallbackRoutes = buildFallbackRoutesDeque(request)
+        session.engineJustSwitched = true
         session.mpvAudioTracks = emptyList()
         session.mpvSubtitleTracks = emptyList()
         session.activeEngineKind = target
@@ -2382,6 +2389,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             },
             onPlaybackReady = {
                 session.videoReadyForControls = true
+                session.engineJustSwitched = false
             },
             onVideoSizeChanged = { w, h ->
                 ui.videoAspectRatio = PlaybackPipBridge.computeClampedPipAspectRatio(w, h)
@@ -2541,7 +2549,13 @@ private fun createExoOverlayListener(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             val currentPositionMs = ep.currentPosition.coerceAtLeast(0L)
-            if (!controller.ownsPlayer || (controller.hasEmittedVideoStart && currentPositionMs > 3_000L)) return
+            android.util.Log.i(
+                "PlayerEngine",
+                "exo error code=${error.errorCode} pos=$currentPositionMs switched=${session.engineJustSwitched} msg=${error.message}",
+            )
+            if (!controller.ownsPlayer) return
+            // 中途切换内核时位置天然大于 3 秒，不能按「起播失败」静默吞掉错误。
+            if (!session.engineJustSwitched && controller.hasEmittedVideoStart && currentPositionMs > 3_000L) return
             val isDecoderOrFormatError = error.errorCode in setOf(
                 androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -2590,6 +2604,15 @@ private fun createExoOverlayListener(
                 controller.switchVideoEngine(
                     ResolvedAndroidEngine.ENHANCED,
                     "当前格式不兼容，已自动切换至 ${ResolvedAndroidEngine.ENHANCED.displayName}",
+                )
+                return
+            }
+            // 中途从 MPV 切过来却无法接流：直接切回 MPV，避免停在黑屏/加载中。
+            if (!request.isAudio && session.engineJustSwitched) {
+                session.didAutoFallbackEngine = true
+                controller.switchVideoEngine(
+                    ResolvedAndroidEngine.ENHANCED,
+                    "当前线路无法用原生内核接流，已切回 MPV",
                 )
                 return
             }
@@ -2652,6 +2675,7 @@ private fun createExoOverlayListener(
             if (playbackState == Player.STATE_READY && controller.ownsPlayer && !request.isAudio) {
                 session.videoReadyForControls = true
                 session.playbackLoadFailed = false
+                session.engineJustSwitched = false
             }
             if (playbackState == Player.STATE_ENDED && controller.ownsPlayer && !request.isAudio) {
                 controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
@@ -5095,6 +5119,19 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                     subtitleView?.setFractionalTextSize(
                         SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * controller.playbackPrefs.subtitleScale,
                     )
+                    // 原生内核字幕字体：优先使用设置里导入的第一个字体，缺字时由系统字体回退。
+                    SubtitleFontStore.primaryTypeface(ctx)?.let { typeface ->
+                        subtitleView?.setStyle(
+                            CaptionStyleCompat(
+                                AndroidColor.WHITE,
+                                AndroidColor.TRANSPARENT,
+                                AndroidColor.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_NONE,
+                                AndroidColor.TRANSPARENT,
+                                typeface,
+                            ),
+                        )
+                    }
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -5392,6 +5429,11 @@ private fun BlurayMenuRemotePanel(
                 BlurayRemoteKey(Icons.AutoMirrored.Rounded.ArrowBack, "返回") {
                     if (!menuMode) {
                         engine.sendKey(BlurayKey.ROOT_MENU)
+                        ui.hudMessage = "正在返回蓝光主菜单"
+                        ui.bumpInteraction()
+                    } else if (engine.popupVisible.value) {
+                        // 正片弹出菜单打开时，返回等同关闭它（状态本身不可靠，不弹提示避免误导）。
+                        engine.sendKey(BlurayKey.POPUP)
                         ui.bumpInteraction()
                     } else {
                         engine.sendKey(BlurayKey.POPUP)
@@ -5413,18 +5455,17 @@ private fun BlurayMenuRemotePanel(
                         ui.hudMessage = "已在蓝光菜单中"
                         ui.bumpInteraction()
                     } else if (engine.popupVisible.value) {
-                        // 正片弹出菜单已打开：再按一次交给盘内关闭。
+                        // 正片弹出菜单已打开：再按一次交给盘内关闭，不弹提示避免状态误报。
                         engine.sendKey(BlurayKey.POPUP)
-                        ui.hudMessage = "已收起蓝光菜单"
                         ui.bumpInteraction()
                     } else if (engine.hasTopMenuOverlay() && engine.toggleTopMenuOverlay()) {
                         // 之前呼出过菜单、只是被 App 隐藏：直接重新显示，不能再发 ROOT_MENU（盘已在菜单播放列表）。
-                        ui.hudMessage = "已显示蓝光菜单"
                         ui.bumpInteraction()
                     } else {
                         // 正片里呼出盘内 POPUP 菜单：先把盘内读位置对齐当前播放位置，
                         // 只叠加 IG 层，视频继续播放，不切到菜单播放列表。
                         engine.requestPopupMenu(controller.activeCurrentPositionMs())
+                        ui.bumpInteraction()
                         backScope.launch {
                             delay(1_200L)
                             if (!engine.popupVisible.value && !engine.menuVisible) {
