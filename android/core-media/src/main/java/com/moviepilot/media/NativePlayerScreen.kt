@@ -13,6 +13,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.drawable.BitmapDrawable
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
 import android.provider.Settings
 import android.util.Rational
@@ -23,6 +24,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -430,6 +433,28 @@ private fun formatPlaybackRouteSummary(routeKind: String): String? = when (route
 
 private const val EXO_EXT_SUB_ID_PREFIX = "mp_ext:"
 
+/** 播放器内可手动添加的外挂字幕格式（MPV 全量支持）。 */
+private val LOCAL_SUBTITLE_EXTENSIONS = setOf(
+    "ass", "ssa", "srt", "vtt", "sub", "sup", "idx", "smi", "sami", "ttml", "dfxp", "mpl2",
+)
+
+/** Media3 可侧载的文本字幕格式；图形字幕（sup/idx/sub）需切到 MPV 内核。 */
+private val EXO_TEXT_SUBTITLE_EXTENSIONS = setOf("ass", "ssa", "srt", "vtt", "ttml", "dfxp")
+
+/** 从字幕文件名粗略推断语言，用于轨道标签与偏好匹配。 */
+private fun guessLocalSubtitleLanguage(fileName: String): String {
+    val lower = fileName.lowercase()
+    return when {
+        "chs" in lower || "sc" in lower || "简" in lower || "zh-cn" in lower -> "zh"
+        "cht" in lower || "tc" in lower || "繁" in lower || "zh-tw" in lower -> "zh"
+        "chi" in lower || "zho" in lower || "zh" in lower -> "zh"
+        "eng" in lower || ".en." in lower || "-en" in lower -> "en"
+        "jpn" in lower || "jp" in lower || "日" in lower -> "ja"
+        "kor" in lower || "kr" in lower || "韩" in lower -> "ko"
+        else -> "und"
+    }
+}
+
 private fun subtitleMimeTypeForUrl(url: String): String {
     val lower = url.substringBefore('?').lowercase()
     return when {
@@ -509,10 +534,12 @@ private fun buildExoSubtitleConfigurations(
     request: MediaPlaybackRequest,
     prefetchedMap: Map<String, PrefetchedSubtitle>,
     deferRemoteSubtitles: Boolean,
+    extraSubtitles: List<SubtitleTrackItem> = emptyList(),
 ): List<MediaItem.SubtitleConfiguration> {
-    if (request.isAudio || request.subtitles.isEmpty()) return emptyList()
+    val allSubtitles = request.subtitles + extraSubtitles
+    if (request.isAudio || allSubtitles.isEmpty()) return emptyList()
     val configs = mutableListOf<MediaItem.SubtitleConfiguration>()
-    for (sub in request.subtitles) {
+    for (sub in allSubtitles) {
         val rawUrl = sub.url.trim()
         if (rawUrl.isBlank()) continue
         val subKey = SubtitlePrefetcher.subtitleKey(sub)
@@ -791,6 +818,8 @@ private data class ResolvedTrackChoice(
     val isFailed: Boolean = false,
     /** 是否为盘内内嵌字幕；蓝光导航进入正片时这类轨道只允许在盘内菜单切换。 */
     val isEmbedded: Boolean = false,
+    /** 关闭字幕的伪轨道，抽屉里与「添加字幕」并列显示。 */
+    val isDisable: Boolean = false,
 )
 
 /** 三端统一的画面适应、裁剪和拉伸选项，映射到 Media3 原生比例常量。 */
@@ -909,6 +938,8 @@ private class PlayerSessionState(
     var activeDisableSubtitles by mutableStateOf(request.disableSubtitles)
     var appliedInitialTracks by mutableStateOf(false)
     val prefetchedSubtitles = mutableStateMapOf<String, PrefetchedSubtitle>()
+    /** 用户在播放器里临时添加的本地字幕（文件选择器导入），按轨道 id 保存。 */
+    val localSubtitles = mutableStateMapOf<String, SubtitleTrackItem>()
     var selectedExternalSubKey by mutableStateOf(initialExternalSubKey)
     var loadingExternalSubKey by mutableStateOf<String?>(null)
     var failedExternalSubKey by mutableStateOf<String?>(null)
@@ -1276,6 +1307,7 @@ private class PlayerRuntimeController(
             request = request,
             prefetchedMap = session.prefetchedSubtitles.toMap(),
             deferRemoteSubtitles = true,
+            extraSubtitles = session.localSubtitles.values.toList(),
         )
         val updatedItem = MediaItem.Builder()
             .setUri(curUri)
@@ -1339,6 +1371,88 @@ private class PlayerRuntimeController(
         ui.hudMessage = if (fromAutoStartup) "已加载外挂字幕：$label" else "字幕：$label"
         if (hasEmittedVideoStart) {
             dispatchVideoSync("track_change")
+        }
+    }
+
+    /**
+     * 系统文件选择器返回的本地字幕：复制到缓存后按当前内核挂载并自动选中。
+     * 选择期间视频已暂停，结束（成功/失败/取消）后按 [resumeAfterPick] 恢复播放。
+     */
+    fun addLocalSubtitleFromUri(uri: Uri?, resumeAfterPick: Boolean = false) {
+        fun resumeIfNeeded() {
+            if (resumeAfterPick) activePlay()
+        }
+        if (uri == null) {
+            resumeIfNeeded()
+            return
+        }
+        if (request.isAudio) {
+            resumeIfNeeded()
+            return
+        }
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "本地字幕.ass"
+        val extension = displayName.substringAfterLast('.', "").lowercase()
+        if (extension !in LOCAL_SUBTITLE_EXTENSIONS) {
+            ui.hudMessage = "不支持的字幕格式：${if (extension.isBlank()) "未知" else ".$extension"}"
+            ui.bumpInteraction()
+            resumeIfNeeded()
+            return
+        }
+        // 图形字幕（sup/idx/sub）等 Media3 无法解析，提示先切到 MPV 内核。
+        if (!isMpvActive && extension !in EXO_TEXT_SUBTITLE_EXTENSIONS) {
+            ui.hudMessage = "该字幕格式需要 MPV 内核，请先切换内核再添加"
+            ui.bumpInteraction()
+            resumeIfNeeded()
+            return
+        }
+        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]"), "_")
+        val target = File(
+            File(context.cacheDir, "mp_local_subs").apply { mkdirs() },
+            "${System.currentTimeMillis()}_$safeName",
+        )
+        // 立即恢复播放，字幕复制与挂载在后台完成，避免回到播放页后长时间停住。
+        resumeIfNeeded()
+        playerScope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } != null && target.length() > 0L
+                }.getOrDefault(false)
+            }
+            if (!copied) {
+                ui.hudMessage = "字幕文件读取失败"
+                ui.bumpInteraction()
+                return@launch
+            }
+            val title = displayName.substringBeforeLast('.').ifBlank { "本地字幕" }
+            val language = guessLocalSubtitleLanguage(displayName)
+            val item = SubtitleTrackItem(
+                id = "local:${target.absolutePath}",
+                title = title,
+                language = language,
+                url = target.absolutePath,
+            )
+            session.localSubtitles[item.id] = item
+            session.activeDisableSubtitles = false
+            session.selectedExternalSubKey = SubtitlePrefetcher.subtitleKey(item)
+            if (isMpvActive) {
+                session.mpvEngineHolder?.addExternalSubtitleFile(
+                    localFilePath = target.absolutePath,
+                    title = title,
+                    language = language,
+                    select = true,
+                )
+            } else {
+                injectPrefetchedSubtitlesIntoExo(selectKey = session.selectedExternalSubKey)
+                exoPlayer?.currentTracks?.let { applySelectedExternalSubtitleToExoIfPresent(it) }
+            }
+            ui.tracksVersion++
+            ui.hudMessage = "已添加字幕：$title"
+            ui.bumpInteraction()
         }
     }
 
@@ -1465,6 +1579,30 @@ private class PlayerRuntimeController(
             session.activeDisableSubtitles = false
             session.selectedExternalSubKey = subKey
             session.activePreferredSubtitleLang = extSub.language.ifBlank { extSub.title }
+
+            // 播放器内手动添加的本地字幕：文件已在缓存里，直接挂载，不走远端预取。
+            val localRaw = extSub.url.trim()
+            if (localRaw.startsWith("/") || localRaw.startsWith("file://", ignoreCase = true)) {
+                val localPath = if (localRaw.startsWith("file://", ignoreCase = true)) {
+                    Uri.parse(localRaw).path ?: localRaw
+                } else {
+                    localRaw
+                }
+                session.loadingExternalSubKey = null
+                if (isMpvActive) {
+                    session.mpvEngineHolder?.addExternalSubtitleFile(
+                        localFilePath = localPath,
+                        title = extSub.title.ifBlank { "本地字幕" },
+                        language = extSub.language,
+                        select = true,
+                    )
+                } else {
+                    injectPrefetchedSubtitlesIntoExo(selectKey = subKey)
+                    exoPlayer?.currentTracks?.let { applySelectedExternalSubtitleToExoIfPresent(it) }
+                }
+                ui.tracksVersion++
+                return
+            }
 
             val cached = subtitlePrefetcher?.getCached(extSub) ?: session.prefetchedSubtitles[subKey]
             if (cached != null && cached.file.exists()) {
@@ -1599,7 +1737,7 @@ private fun resolveSubtitleChoices(
         val anySelected = !disableSubtitles && (
             selectedExternalSubKey != null || embeddedTracks.any { it.isSelected }
             )
-        list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected)
+        list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected, isDisable = true)
         embeddedTracks.forEachIndexed { idx, track ->
             val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
             list += ResolvedTrackChoice(
@@ -1677,7 +1815,7 @@ private fun resolveSubtitleChoices(
     val anySelected = !disableSubtitles && (
         selectedExternalSubKey != null || embeddedExoItems.any { it.selected }
         )
-    list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected)
+    list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected, isDisable = true)
     list += embeddedExoItems
     validExtSubs.forEachIndexed { idx, sub ->
         val subKey = SubtitlePrefetcher.subtitleKey(sub)
@@ -4305,6 +4443,8 @@ private fun NativeVideoPlayerStage(
     }.focusGroup() else Modifier
 
     val prefetchedSnapshot = session.prefetchedSubtitles.toMap()
+    // 播放器内临时添加的本地字幕，参与轨道列表与 Media3 注入。
+    val localSubsSnapshot = session.localSubtitles.values.toList()
     val subtitleChoices = remember(
         ui.tracksVersion,
         controller.exoPlayer,
@@ -4312,6 +4452,7 @@ private fun NativeVideoPlayerStage(
         session.mpvSubtitleTracks,
         controller.isMpvActive,
         request.subtitles,
+        localSubsSnapshot,
         prefetchedSnapshot,
         session.selectedExternalSubKey,
         session.loadingExternalSubKey,
@@ -4325,7 +4466,7 @@ private fun NativeVideoPlayerStage(
             exoPlayer = controller.exoPlayer,
             mpvEngine = session.mpvEngineHolder,
             mpvSubtitleTracks = session.mpvSubtitleTracks,
-            externalSubtitles = request.subtitles,
+            externalSubtitles = request.subtitles + localSubsSnapshot,
             prefetchedSubtitles = prefetchedSnapshot,
             selectedExternalSubKey = session.selectedExternalSubKey,
             loadingExternalSubKey = session.loadingExternalSubKey,
@@ -4723,6 +4864,15 @@ private fun NativeVideoPlayerStage(
             },
             onDismiss = { ui.showQueueSheet = false },
         )
+        // 播放器内手动添加字幕：系统文件选择器选完后复制到缓存并挂载。
+        // 选择期间自动暂停，选完（或取消返回）后恢复播放。
+        var resumeAfterSubtitlePick by remember { mutableStateOf(false) }
+        val subtitlePickerLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument(),
+        ) { pickedUri ->
+            controller.addLocalSubtitleFromUri(pickedUri, resumeAfterPick = resumeAfterSubtitlePick)
+            resumeAfterSubtitlePick = false
+        }
         VideoSubtitleRightDrawer(
             visible = ui.showSubtitleSheet,
             choices = subtitleChoices,
@@ -4741,6 +4891,13 @@ private fun NativeVideoPlayerStage(
                 } else {
                     controller.selectSubtitleChoice(choice)
                 }
+            },
+            onAddSubtitle = {
+                resumeAfterSubtitlePick = controller.activeIsPlaying()
+                if (resumeAfterSubtitlePick) controller.activePause()
+                // 系统选择器按 MIME 过滤会漏掉 .ass/.sup 等无标准 MIME 的字幕，
+                // 这里放开类型，选中后再按扩展名二次校验。
+                subtitlePickerLauncher.launch(arrayOf("*/*"))
             },
             onDismiss = { ui.showSubtitleSheet = false },
         )
@@ -6003,8 +6160,11 @@ private fun VideoSubtitleRightDrawer(
     safePlayerInsets: WindowInsets,
     hint: String? = null,
     onSelectChoice: (ResolvedTrackChoice) -> Unit,
+    onAddSubtitle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val disableChoice = choices.firstOrNull { it.isDisable }
+    val trackChoices = choices.filterNot { it.isDisable }
     VideoRightSideDrawer(
         visible = visible,
         title = "选择字幕轨道",
@@ -6019,11 +6179,67 @@ private fun VideoSubtitleRightDrawer(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
+        // 顶栏左右各一半：左「关闭字幕」，右「添加字幕」（调用系统文件选择器）。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (disableChoice?.selected == true) Color(0x384DD0E1)
+                        else Color.White.copy(alpha = 0.06f),
+                    )
+                    .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                    .clickable(enabled = disableChoice != null) {
+                        disableChoice?.let(onSelectChoice)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "关闭字幕",
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (disableChoice?.selected == true) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+                if (disableChoice?.selected == true) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF4DD0E1),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                    .clickable { onAddSubtitle() }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "＋ 添加字幕",
+                    color = Color(0xFF4DD0E1),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(choices) { _, choice ->
+            itemsIndexed(trackChoices) { _, choice ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
