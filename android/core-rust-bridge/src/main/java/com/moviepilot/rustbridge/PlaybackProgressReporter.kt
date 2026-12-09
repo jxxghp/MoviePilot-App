@@ -2,7 +2,6 @@ package com.moviepilot.rustbridge
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -170,13 +169,6 @@ class PlaybackProgressReporter(
                     seq = decision.seq,
                     expectedSession = auth,
                 )
-                if (!ok) {
-                    Log.w(
-                        "PlaybackSync",
-                        "progress report failed state=${decision.state} item=$cleanItem " +
-                            "server=$cleanServer session=${playSessionId.orEmpty()} pos=${decision.positionMs}",
-                    )
-                }
                 if (isStop) {
                     if (ok) {
                         _playbackStoppedEvents.tryEmit(cleanServer to cleanItem)
