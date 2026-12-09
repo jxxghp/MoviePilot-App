@@ -1509,6 +1509,15 @@ fun MoviePilotRootShell(
             if (activePlayerRequest?.let { it.isSessionBound && it.isAudio } == true) activePlayerRequest = null
         }
     }
+    // 进入媒体库即预热 SMB 连通性，详情页的蓝光判定可直接命中缓存。
+    LaunchedEffect(currentRoute is AppRoute.MediaServerLibrary) {
+        if (currentRoute is AppRoute.MediaServerLibrary) {
+            runCatching {
+                LocalSmbRuntime.initialize(context)
+                LocalBlurayResolver.warmReachability()
+            }
+        }
+    }
     val showMiniMusicBar = (musicFeatureEnabled || bgAudioRequest?.isSessionBound == false) && bgAudioRequest != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -1880,6 +1889,13 @@ fun MoviePilotRootShell(
                                                                         )
                                                                         true
                                                                     }
+                                                                        },
+                                                                        probeBlurayReachable = { embyPath ->
+                                                                    // 只验证 SMB 主机可达（3 秒级），避免不可达时等目录遍历超时。
+                                                                    runCatching {
+                                                                        LocalSmbRuntime.initialize(context)
+                                                                        LocalBlurayResolver.isReachable(embyPath)
+                                                                    }.getOrDefault(false)
                                                                         },
                                                                         probeBlurayBdj = { embyPath ->
                                                                     // 目录盘与 ISO 都走同一套判定；ISO 通过 UDF 读 BDMV 下的 BDJO/JAR。

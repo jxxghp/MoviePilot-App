@@ -3973,8 +3973,15 @@ private fun NativeVideoPlayerStage(
     } else {
         false
     }
+    // 正片里按「菜单」呼出的盘内弹出菜单：IG 层要叠在正片上显示。
+    val blurayPopupVisible = if (blurayMenuSession != null) {
+        blurayMenuSession.engine.popupVisible.collectAsState().value
+    } else {
+        false
+    }
     val blurayMenuShowing =
-        request.blurayMenuMode || (blurayMenuGraphics != null && !blurayMenuHidden && !blurayInMovie)
+        request.blurayMenuMode ||
+            (blurayMenuGraphics != null && !blurayMenuHidden && (!blurayInMovie || blurayPopupVisible))
 
     // 盘内请求回菜单（菜单键或正片结束自动导航）：不依赖菜单层是否显示，否则会停在黑屏。
     LaunchedEffect(blurayMenuSession) {
@@ -5248,8 +5255,9 @@ private fun BlurayMenuRemotePanel(
                         // 已经在菜单画面里，再发 ROOT_MENU 会让盘内菜单重置并丢 IG 图层。
                         ui.hudMessage = "已在蓝光菜单中"
                         ui.bumpInteraction()
-                    } else if (menuMode && engine.toggleTopMenuOverlay()) {
-                        // 菜单浮在正片上时再按一次即收起，形成开关。
+                    } else if (engine.popupVisible.value) {
+                        // 正片弹出菜单已打开：再按一次交给盘内关闭。
+                        engine.sendKey(BlurayKey.POPUP)
                         ui.hudMessage = "已收起蓝光菜单"
                         ui.bumpInteraction()
                     } else if (engine.hasTopMenuOverlay() && engine.toggleTopMenuOverlay()) {
@@ -5257,8 +5265,16 @@ private fun BlurayMenuRemotePanel(
                         ui.hudMessage = "已显示蓝光菜单"
                         ui.bumpInteraction()
                     } else {
-                        // 正片里直接回顶层菜单；部分盘没有 POPUP 菜单，发 POPUP 会表现为“没反应”。
-                        engine.sendKey(BlurayKey.ROOT_MENU)
+                        // 正片里呼出盘内 POPUP 菜单：先把盘内读位置对齐当前播放位置，
+                        // 只叠加 IG 层，视频继续播放，不切到菜单播放列表。
+                        engine.requestPopupMenu(controller.activeCurrentPositionMs())
+                        backScope.launch {
+                            delay(1_200L)
+                            if (!engine.popupVisible.value && !engine.menuVisible) {
+                                ui.hudMessage = "此碟片没有弹出菜单，可按「返回」回到主菜单"
+                                ui.bumpInteraction()
+                            }
+                        }
                     }
                 }
             }

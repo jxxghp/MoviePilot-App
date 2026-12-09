@@ -878,8 +878,9 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePlaylistChapters(JNIEnv *env
                 if (info->clips && chapter->clip_ref < info->clip_count) {
                     const BLURAY_CLIP_INFO *clip = &info->clips[chapter->clip_ref];
                     clip_id = clip->clip_id;
-                    local_ms = ((int64_t) chapter->start - (int64_t) clip->start_time
-                                + (int64_t) clip->in_time) / 90;
+                    /* 播放器按 m2ts 文件起点计时（0 起点），章节只需减去片段在播放列表里的起点；
+                     * 叠加 clip->in_time 会把整条时间轴推到该片段的绝对 PTS 位置（表现为章节整体后移）。 */
+                    local_ms = ((int64_t) chapter->start - (int64_t) clip->start_time) / 90;
                 }
                 const char *name = chapter->chapter_name;
                 if (name && name[0]) {
@@ -951,6 +952,19 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePump(JNIEnv *env, jobject th
         overlay_try_notify(engine, i);
     }
     return read;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_moviepilot_media_bluray_BlurayNative_nativeSeek(JNIEnv *env, jobject thiz,
+                                                          jlong handle, jlong pts90k) {
+    (void) env;
+    (void) thiz;
+    Engine *engine = (Engine *) (intptr_t) handle;
+    if (!engine || !engine->bd) return -1;
+    int64_t pos = bd_seek(engine->bd, (uint64_t) pts90k);
+    LOGI("bd_seek to %lld -> %lld", (long long) pts90k, (long long) pos);
+    drain_events(engine);
+    return (jlong) pos;
 }
 
 JNIEXPORT void JNICALL

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -958,6 +959,45 @@ object LocalBlurayResolver {
     }
 
     private val streamLabelCache = ConcurrentHashMap<String, StreamLabels>()
+
+    /** 原盘主机连通性缓存：`host:port` -> (是否可达, 记录时间)。 */
+    private val reachabilityCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+
+    /**
+     * 预热已配置 SMB 来源的连通性缓存：进入媒体库时调用，
+     * 随后打开影片详情可直接命中缓存，不再等待连接探测。
+     */
+    suspend fun warmReachability() = withContext(Dispatchers.IO) {
+        LocalSmbRuntime.sources.value.forEach { source ->
+            val key = "${source.host}:${source.port}"
+            if (reachabilityCache.containsKey(key)) return@forEach
+            val reachable = withTimeoutOrNull(4_500L) {
+                runCatching { LocalSmbRuntime.probe(source) }.getOrDefault(false)
+            } ?: false
+            reachabilityCache[key] = reachable to System.currentTimeMillis()
+        }
+    }
+    /**
+     * 短超时探测 Emby 原盘路径的主机是否可达。
+     * 只做 SMB 连接级验证（3 秒连接 / 4 秒响应），不做 BDMV 目录遍历；
+     * 结果缓存 60 秒，媒体库列表预热后详情页可秒判。
+     */
+    suspend fun isReachable(embyPath: String, ttlMs: Long = 60_000L): Boolean =
+        withContext(Dispatchers.IO) {
+            val candidate = credentialCandidate(embyPath) ?: return@withContext false
+            val source = candidate.source
+            val key = "${source.host}:${source.port}"
+            val now = System.currentTimeMillis()
+            reachabilityCache[key]?.let { (reachable, at) ->
+                if (now - at <= ttlMs) return@withContext reachable
+            }
+            val reachable = withTimeoutOrNull(4_500L) {
+                runCatching { LocalSmbRuntime.probe(source) }.getOrDefault(false)
+            } ?: false
+            reachabilityCache[key] = reachable to now
+            android.util.Log.i("BlurayProbe", "reachability host=${source.host} ok=$reachable")
+            reachable
+        }
 
     /** 从 Emby 路径解析蓝光盘根；共享不可达或不存在 BDMV 时返回 null。 */
     suspend fun resolve(embyPath: String): Target? = withContext(Dispatchers.IO) {
