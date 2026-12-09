@@ -131,6 +131,8 @@ import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
+import com.moviepilot.media.bluray.BlurayProbe
+import com.moviepilot.media.bluray.BlurayProbeResult
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPersonDto
@@ -171,51 +173,7 @@ private data class ExternalLinkChipItem(
 )
 
 /** 详情页加载时预检到的蓝光信息；不依赖 MoviePilot 服务端蓝光接口。 */
-private data class BlurayPresence(
-    val isBluray: Boolean,
-    val isIso: Boolean,
-    val embyPath: String?,
-)
-
-/** 直连 Emby 查询条目的 Path / VideoType，判断是否为蓝光原盘。 */
-private suspend fun probeEmbyBluray(
-    itemId: String,
-    manifest: MediaPlaybackManifestDto,
-): BlurayPresence? = withContext(Dispatchers.IO) {
-    val contentUrl = manifest.contentUrl
-    if (contentUrl.isBlank()) return@withContext null
-    val uri = runCatching { java.net.URI(contentUrl) }.getOrNull() ?: return@withContext null
-    val origin = buildString {
-        append(uri.scheme ?: "http")
-        append("://")
-        append(uri.rawAuthority.orEmpty())
-    }
-    if (origin.endsWith("://")) return@withContext null
-    val contentPath = uri.path.orEmpty()
-    val videoMarker = contentPath.indexOf("/Videos/", ignoreCase = true)
-    val prefix = if (videoMarker > 0) contentPath.substring(0, videoMarker) else ""
-    val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
-    val headers = manifest.headers + manifest.sameOriginHeaders + manifest.streamHeaders
-    val encodedId = URLEncoder.encode(itemId, "UTF-8")
-    for (base in bases) {
-        val url = "$base/Items?Ids=$encodedId&Fields=Path,VideoType,MediaSources"
-        val json = runCatching { httpGetJson(url, headers) }.getOrNull() ?: continue
-        val item = json.optJSONArray("Items")?.optJSONObject(0) ?: continue
-        val source = item.optJSONArray("MediaSources")?.optJSONObject(0)
-        val path = item.optString("Path").ifBlank { source?.optString("Path").orEmpty() }.ifBlank { null }
-        val videoType = item.optString("VideoType").ifBlank { source?.optString("VideoType").orEmpty() }
-        val container = source?.optString("Container").orEmpty()
-        val presence = classifyBluray(path, videoType, container)
-        Log.i(
-            "BlurayProbe",
-            "precheck item=$itemId videoType=$videoType container=$container " +
-                "path=${maskEmbyPath(path)} isBluray=${presence.isBluray}",
-        )
-        return@withContext presence
-    }
-    Log.i("BlurayProbe", "precheck item=$itemId no emby item response")
-    null
-}
+private typealias BlurayPresence = BlurayProbeResult
 
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -238,24 +196,6 @@ private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? 
     } finally {
         conn.disconnect()
     }
-}
-
-private fun maskEmbyPath(path: String?): String? =
-    path?.replace(Regex("(://[^/:]+):[^@/]*@"), "$1:***@")
-
-private fun classifyBluray(path: String?, videoType: String, container: String): BlurayPresence {
-    val type = videoType.lowercase(Locale.US)
-    val normalizedContainer = container.lowercase(Locale.US)
-    val normalized = path?.replace('\\', '/')
-    val isIso = type == "iso" || normalized?.lowercase(Locale.US)?.endsWith(".iso") == true
-    val lastSegment = normalized?.trimEnd('/')?.substringAfterLast('/').orEmpty()
-    val isFolderPath = lastSegment.isNotBlank() && !lastSegment.contains('.')
-    // Emby 对目录盘通常返回 container=bluray，部分服务器也会返回 m2ts/bdmv。
-    val isBlurayContainer = normalizedContainer == "bluray" || normalizedContainer == "bdmv" ||
-        (normalizedContainer in setOf("m2ts", "mts") && isFolderPath)
-    val isBluray = isIso || type == "bluray" || isBlurayContainer ||
-        normalized?.contains("/BDMV", ignoreCase = true) == true
-    return BlurayPresence(isBluray = isBluray, isIso = isIso, embyPath = path)
 }
 
 /** Emby 当前用户在该条目上选中的字幕。 */
@@ -433,7 +373,9 @@ fun MediaServerDetailScreen(
         embyPath: String?,
         resumePositionMs: Long,
         chapters: List<PlaybackChapterDto>,
-    ) -> Boolean = { _, _, _, _, _ -> false },
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ) -> Boolean = { _, _, _, _, _, _, _ -> false },
     /** 检测蓝光盘是否为 BD-J 菜单盘；返回 null 表示原盘路径不可访问、无法判定。 */
     probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
     /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
@@ -807,13 +749,13 @@ fun MediaServerDetailScreen(
         val manifest = repository.fetchVideoStreamInfo(current.itemId, activeServerName.ifBlank { null })
         if (manifest != null) {
             blurayManifest = manifest
-            val presence = probeEmbyBluray(current.itemId, manifest)
+            val presence = BlurayProbe.probe(current.itemId, manifest)
             blurayPresence = presence
             // BD-J 盘无法在 App 内运行菜单：不显示蓝光入口，按普通影片直接播放。ISO 同样探测。
-            if (presence?.isBluray == true && !presence.embyPath.isNullOrBlank()) {
+            if (presence?.isBluray == true && !presence.path.isNullOrBlank()) {
                 // 先做毫秒级连通性判定：连不上就立刻按普通视频播放，不再等目录遍历超时。
                 val reachable = withTimeoutOrNull(5_000L) {
-                    probeBlurayReachable(presence.embyPath.orEmpty())
+                    probeBlurayReachable(presence.path.orEmpty())
                 } ?: false
                 if (!reachable) {
                     // 原盘路径不可访问：不显示蓝光入口，直接按普通视频播放；提示由按钮下方文案统一给出。
@@ -821,7 +763,7 @@ fun MediaServerDetailScreen(
                     blurayBdj = true
                 } else {
                     val probed = withTimeoutOrNull(8_000L) {
-                        probeBlurayBdj(presence.embyPath.orEmpty())
+                        probeBlurayBdj(presence.path.orEmpty())
                     }
                     blurayBdj = probed ?: true
                     if (probed == null) {
@@ -2549,7 +2491,7 @@ fun MediaServerDetailScreen(
                     Surface(
                         onClick = {
                             blurayDialogOpen = false
-                            val embyPath = presence?.embyPath
+                            val embyPath = presence?.path
                             if (embyPath.isNullOrBlank()) {
                                 feedbackIsError = true
                                 feedback = "无法读取蓝光目录，已切换直接播放正片"
@@ -2562,6 +2504,8 @@ fun MediaServerDetailScreen(
                                         embyPath,
                                         blurayManifest?.resumePositionMs ?: 0L,
                                         blurayManifest?.chapters.orEmpty(),
+                                        blurayManifest?.playSessionId,
+                                        blurayManifest?.mediaSourceId,
                                     )
                                     if (!opened) {
                                         feedbackIsError = true

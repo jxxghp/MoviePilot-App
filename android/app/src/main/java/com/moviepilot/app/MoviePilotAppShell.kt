@@ -222,6 +222,9 @@ sealed interface AppRoute {
         val chapters: List<PlaybackChapterDto> = emptyList(),
         /** 非空表示 ISO 镜像，盘内路径由 UDF 解析。 */
         val isoPath: String? = null,
+        /** Emby stream-info 返回的官方播放会话，用于蓝光正片进度上报。 */
+        val embyPlaySessionId: String? = null,
+        val embyMediaSourceId: String? = null,
     ) : AppRoute
     data class PersonDetail(val person: MediaPersonDto) : AppRoute
     data class MediaServerLibrary(val library: MediaServerLibraryDto) : AppRoute
@@ -565,6 +568,51 @@ fun MoviePilotRootShell(
 
     var bgAudioSyncTracker by remember { mutableStateOf<PlaybackSyncSessionTracker?>(null) }
     var bgAudioStartedSent by remember { mutableStateOf(false) }
+
+    /** 蓝光原盘本地路径是否可达；详情页预检与发现页「继续观看」共用。 */
+    suspend fun probeBlurayPathReachable(embyPath: String): Boolean = runCatching {
+        LocalSmbRuntime.initialize(context)
+        LocalBlurayResolver.isReachable(embyPath)
+    }.getOrDefault(false)
+
+    /** 解析原盘路径并打开蓝光导航；返回 false 表示不可访问，调用方回落直接续播。 */
+    suspend fun openBlurayMenuRoute(
+        menuTitle: String,
+        menuPoster: String?,
+        embyPath: String?,
+        itemId: String,
+        server: String,
+        resumeMs: Long,
+        chapters: List<PlaybackChapterDto>,
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ): Boolean {
+        val target = if (embyPath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                LocalSmbRuntime.initialize(context)
+                LocalBlurayResolver.resolve(embyPath)
+            }
+        }
+        if (target == null) return false
+        pushRoute(
+            AppRoute.BlurayMenu(
+                menuTitle,
+                menuPoster,
+                target.sourceReference,
+                target.discRoot,
+                itemId,
+                server,
+                resumeMs,
+                chapters,
+                target.isoPath,
+                embyPlaySessionId,
+                embyMediaSourceId,
+            ),
+        )
+        return true
+    }
 
     fun dispatchAudioSync(
         req: MediaPlaybackRequest?,
@@ -1670,6 +1718,20 @@ fun MoviePilotRootShell(
                                                                 onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
                                                                 onOpenMediaLibrary = { lib -> pushRoute(AppRoute.MediaServerLibrary(lib)) },
                                                                 onPlayMedia = ::startPlayback,
+                                                                probeBlurayReachable = { embyPath -> probeBlurayPathReachable(embyPath) },
+                                                                onOpenBlurayMenu = { menuTitle, menuPoster, embyPath, itemId, server, resumeMs, chapters, embyPlaySessionId, embyMediaSourceId ->
+                                                                    openBlurayMenuRoute(
+                                                                        menuTitle,
+                                                                        menuPoster,
+                                                                        embyPath,
+                                                                        itemId,
+                                                                        server,
+                                                                        resumeMs,
+                                                                        chapters,
+                                                                        embyPlaySessionId,
+                                                                        embyMediaSourceId,
+                                                                    )
+                                                                },
                                                             )
                                                             MainTab.Subscribe -> SubscriptionsScreen(
                                                                 repository = repository,
@@ -1864,40 +1926,22 @@ fun MoviePilotRootShell(
                                                                     pushRoute(AppRoute.MediaServerDetail(itemId, server, title, poster))
                                                                         },
                                                                         onOpenPerson = { p -> pushRoute(AppRoute.PersonDetail(p)) },
-                                                                        onOpenBlurayMenu = { menuTitle, menuPoster, embyPath, resumeMs, chapters ->
-                                                                    val target = if (embyPath.isNullOrBlank()) {
-                                                                        null
-                                                                    } else {
-                                                                        withContext(Dispatchers.IO) {
-                                                                            LocalSmbRuntime.initialize(context)
-                                                                            LocalBlurayResolver.resolve(embyPath)
-                                                                        }
-                                                                    }
-                                                                    if (target == null) {
-                                                                        false
-                                                                    } else {
-                                                                        pushRoute(
-                                                                            AppRoute.BlurayMenu(
-                                                                                menuTitle,
-                                                                                menuPoster,
-                                                                                target.sourceReference,
-                                                                                target.discRoot,
-                                                                                route.itemId,
-                                                                                route.server,
-                                                                                resumeMs,
-                                                                                chapters,
-                                                                                target.isoPath,
-                                                                            ),
-                                                                        )
-                                                                        true
-                                                                    }
+                                                                        onOpenBlurayMenu = { menuTitle, menuPoster, embyPath, resumeMs, chapters, embyPlaySessionId, embyMediaSourceId ->
+                                                                    openBlurayMenuRoute(
+                                                                        menuTitle,
+                                                                        menuPoster,
+                                                                        embyPath,
+                                                                        route.itemId,
+                                                                        route.server,
+                                                                        resumeMs,
+                                                                        chapters,
+                                                                        embyPlaySessionId,
+                                                                        embyMediaSourceId,
+                                                                    )
                                                                         },
                                                                         probeBlurayReachable = { embyPath ->
                                                                     // 只验证 SMB 主机可达（3 秒级），避免不可达时等目录遍历超时。
-                                                                    runCatching {
-                                                                        LocalSmbRuntime.initialize(context)
-                                                                        LocalBlurayResolver.isReachable(embyPath)
-                                                                    }.getOrDefault(false)
+                                                                    probeBlurayPathReachable(embyPath)
                                                                         },
                                                                         probeBlurayBdj = { embyPath ->
                                                                     // 目录盘与 ISO 都走同一套判定；ISO 通过 UDF 读 BDMV 下的 BDJO/JAR。
@@ -1997,6 +2041,13 @@ fun MoviePilotRootShell(
                                                                             subtitleTrackLabels = labels.subtitle,
                                                                             itemId = if (mainFeature) route.itemId else "",
                                                                             server = if (mainFeature) route.server else "",
+                                                                            mediaSourceId = if (mainFeature) route.embyMediaSourceId.orEmpty() else "",
+                                                                            // 蓝光正片不走 stream-info，必须沿用详情页拿到的官方会话，
+                                                                            // 否则后端每次进度事件都会新建会话，Emby 端无法更新续播位置。
+                                                                            playSessionId = if (mainFeature) {
+                                                                                route.embyPlaySessionId?.takeIf { it.isNotBlank() }
+                                                                                    ?: java.util.UUID.randomUUID().toString()
+                                                                            } else "",
                                                                             resumePositionMs = if (mainFeature) route.resumePositionMs else 0L,
                                                                             chapters = if (mainFeature) route.chapters else emptyList(),
                                                                             blurayMainFeature = mainFeature,

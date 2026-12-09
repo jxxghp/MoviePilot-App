@@ -50,6 +50,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -163,6 +165,30 @@ import androidx.compose.runtime.mutableLongStateOf
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
 import com.moviepilot.rustbridge.InvalidatedContentKind
+import com.moviepilot.rustbridge.MediaPlaybackManifestDto
+import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerItemDetailDto
+import com.moviepilot.rustbridge.PlaybackChapterDto
+import com.moviepilot.media.bluray.BlurayProbe
+import com.moviepilot.media.bluray.BlurayProbeResult
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** 蓝光卡片点击后待确认的续播上下文。 */
+private data class PendingBlurayContinue(
+    val item: ContinueWatchingItem,
+    val manifest: MediaPlaybackManifestDto,
+    val siblingBundle: Triple<MediaServerItemDetailDto, List<MediaServerBrowseItemDto>, Int>?,
+    val presence: BlurayProbeResult,
+    val posterUrl: String?,
+)
+
+private fun continueBlurayKey(item: ContinueWatchingItem): String = "${item.server}|${item.id}"
+
+private fun isMovieContinue(item: ContinueWatchingItem): Boolean =
+    item.type == "电影" || item.type.equals("Movie", ignoreCase = true)
 
 /** 发现页可编排模块项（覆盖内置 10 大发现模块 + 插件通过 `RecommendSource` 动态注册的推荐榜单）。 */
 data class DiscoverModuleToggle(
@@ -301,6 +327,20 @@ fun DiscoverScreen(
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onOpenMediaLibrary: (MediaServerLibraryDto) -> Unit = {},
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
+    /** 蓝光盘本地路径是否可达；不可达时继续观看直接按普通视频续播。 */
+    probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
+    /** 打开蓝光导航；返回 false 表示原盘不可访问，调用方回落直接续播。 */
+    onOpenBlurayMenu: suspend (
+        title: String,
+        poster: String?,
+        embyPath: String?,
+        itemId: String,
+        server: String,
+        resumePositionMs: Long,
+        chapters: List<PlaybackChapterDto>,
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
@@ -318,6 +358,90 @@ fun DiscoverScreen(
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    // 「继续观看」蓝光角标：客户端按需探测，只有命中的条目才缓存并显示角标。
+    val blurayPresence = remember { mutableStateMapOf<String, BlurayProbeResult>() }
+    val blurayProbedKeys = remember { mutableSetOf<String>() }
+    var pendingBlurayContinue by remember { mutableStateOf<PendingBlurayContinue?>(null) }
+
+    /** 继续播放（含分集队列）；蓝光弹窗与普通点击共用同一套请求构造。 */
+    fun playContinue(
+        cw: ContinueWatchingItem,
+        manifest: MediaPlaybackManifestDto,
+        siblingBundle: Triple<MediaServerItemDetailDto, List<MediaServerBrowseItemDto>, Int>?,
+    ) {
+        val activeServer = manifest.server.ifBlank { cw.server }
+        val activeServerType = manifest.serverType.ifBlank { cw.serverType }
+        val episodeQueue = if (manifest.mediaType != "audio" && siblingBundle != null) {
+            val (epDetail, siblingEps, _) = siblingBundle
+            val seriesPrefix = epDetail.seriesName.ifBlank { cw.title }
+            siblingEps.mapIndexed { idx, ep ->
+                val epNum = ep.episodeNumber ?: (idx + 1)
+                val epSrv = ep.server.ifBlank { epDetail.server.ifBlank { activeServer } }
+                val epTitle = "$seriesPrefix E%02d · ${ep.title.ifBlank { "第 $epNum 集" }}".format(epNum)
+                MediaPlaybackRequest(
+                    url = "",
+                    title = epTitle,
+                    subtitle = epSrv,
+                    artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: epDetail.poster ?: cw.image,
+                    isAudio = false,
+                    itemId = ep.itemId,
+                    server = epSrv,
+                    serverType = epDetail.serverType.ifBlank { activeServerType },
+                    resumePositionMs = ep.resumePositionMs,
+                    queueIndex = idx,
+                    lazySpec = QueueTrackSpec.MediaServerItem(
+                        itemId = ep.itemId,
+                        server = epSrv,
+                    ),
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val episodeQueueIndex = if (episodeQueue.isNotEmpty() && siblingBundle != null) {
+            siblingBundle.third
+        } else {
+            0
+        }
+        onPlayMedia(
+            MediaPlaybackRequest(
+                url = manifest.contentUrl,
+                title = manifest.title.ifBlank { cw.title },
+                subtitle = cw.subtitle,
+                artworkUrl = cw.image,
+                isAudio = manifest.mediaType == "audio",
+                headers = manifest.headers,
+                sameOriginHeaders = manifest.sameOriginHeaders,
+                streamHeaders = manifest.streamHeaders,
+                proxyFallbackUrl = manifest.proxyFallbackUrl,
+                activeRouteKind = manifest.activeRouteKind,
+                fallbackRoutes = manifest.fallbackRoutes,
+                originUrl = manifest.originUrl,
+                itemId = manifest.itemId,
+                server = activeServer,
+                serverType = activeServerType,
+                mediaSourceId = manifest.mediaSourceId.orEmpty(),
+                playSessionId = manifest.playSessionId,
+                progressSyncMode = manifest.progressSyncMode,
+                resumePositionMs = manifest.resumePositionMs,
+                chapters = manifest.chapters,
+                subtitles = manifest.subtitles.map {
+                    SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
+                },
+                queue = episodeQueue,
+                queueIndex = episodeQueueIndex,
+                danmakuEnabled = manifest.danmakuEnabled,
+                seriesName = manifest.seriesName,
+                seasonNumber = manifest.seasonNumber,
+                episodeNumber = manifest.episodeNumber,
+                year = manifest.year,
+                tmdbId = manifest.tmdbId,
+                fileName = manifest.fileName,
+                fileSize = manifest.fileSize,
+            ),
+        )
+    }
 
     val initialSnapshot = remember { repository.cachedDiscover }
     var trending by remember { mutableStateOf(initialSnapshot?.trending.orEmpty()) }
@@ -921,6 +1045,16 @@ fun DiscoverScreen(
                                         ) {
                                             items(visibleContinueItems, key = { "cw_${it.server}_${it.id}_${it.title}" }, contentType = { "continue_card" }) { cw ->
                                                 val (cwZoomTrackModifier, captureCwZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 16.dp)
+                                                val cwKey = continueBlurayKey(cw)
+                                                // 卡片进入可视区后按需探测一次蓝光，命中才显示角标。
+                                                LaunchedEffect(cwKey) {
+                                                    if (cwKey in blurayProbedKeys || blurayPresence.containsKey(cwKey)) return@LaunchedEffect
+                                                    if (!isMovieContinue(cw) || cw.id.isBlank() || cw.server.isBlank()) return@LaunchedEffect
+                                                    blurayProbedKeys += cwKey
+                                                    val manifest = repository.fetchVideoStreamInfo(cw.id, cw.server) ?: return@LaunchedEffect
+                                                    val probed = BlurayProbe.probe(cw.id, manifest) ?: return@LaunchedEffect
+                                                    if (probed.isBluray) blurayPresence[cwKey] = probed
+                                                }
                                                 Column(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
@@ -944,77 +1078,45 @@ fun DiscoverScreen(
                                                                     null to null
                                                                 }
                                                                 if (manifest != null) {
-                                                                    val activeServer = manifest.server.ifBlank { cw.server }
-                                                                    val activeServerType = manifest.serverType.ifBlank { cw.serverType }
-                                                                    val episodeQueue = if (manifest.mediaType != "audio" && siblingBundle != null) {
-                                                                        val (epDetail, siblingEps, _) = siblingBundle
-                                                                        val seriesPrefix = epDetail.seriesName.ifBlank { cw.title }
-                                                                        siblingEps.mapIndexed { idx, ep ->
-                                                                            val epNum = ep.episodeNumber ?: (idx + 1)
-                                                                            val epSrv = ep.server.ifBlank { epDetail.server.ifBlank { activeServer } }
-                                                                            val epTitle = "$seriesPrefix E%02d · ${ep.title.ifBlank { "第 $epNum 集" }}".format(epNum)
-                                                                            MediaPlaybackRequest(
-                                                                                url = "",
-                                                                                title = epTitle,
-                                                                                subtitle = epSrv,
-                                                                                artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: epDetail.poster ?: cw.image,
-                                                                                isAudio = false,
-                                                                                itemId = ep.itemId,
-                                                                                server = epSrv,
-                                                                                serverType = epDetail.serverType.ifBlank { activeServerType },
-                                                                                resumePositionMs = ep.resumePositionMs,
-                                                                                queueIndex = idx,
-                                                                                lazySpec = QueueTrackSpec.MediaServerItem(
-                                                                                    itemId = ep.itemId,
-                                                                                    server = epSrv,
-                                                                                ),
-                                                                            )
+                                                                    val probed = blurayPresence[cwKey] ?: if (isMovieContinue(cw)) {
+                                                                        BlurayProbe.probe(manifest.itemId, manifest)?.also { result ->
+                                                                            blurayProbedKeys += cwKey
+                                                                            if (result.isBluray) blurayPresence[cwKey] = result
                                                                         }
                                                                     } else {
-                                                                        emptyList()
+                                                                        null
                                                                     }
-                                                                    val episodeQueueIndex = if (episodeQueue.isNotEmpty() && siblingBundle != null) {
-                                                                        siblingBundle.third
+                                                                    val reachable = if (probed?.isBluray == true && !probed.path.isNullOrBlank()) {
+                                                                        runCatching {
+                                                                            withTimeoutOrNull(5_000L) {
+                                                                                probeBlurayReachable(probed.path.orEmpty())
+                                                                            } ?: false
+                                                                        }.getOrDefault(false)
                                                                     } else {
-                                                                        0
+                                                                        false
                                                                     }
-                                                                    onPlayMedia(
-                                                                        MediaPlaybackRequest(
-                                                                            url = manifest.contentUrl,
-                                                                            title = manifest.title.ifBlank { cw.title },
-                                                                            subtitle = cw.subtitle,
-                                                                            artworkUrl = cw.image,
-                                                                            isAudio = manifest.mediaType == "audio",
-                                                                            headers = manifest.headers,
-                                                                            sameOriginHeaders = manifest.sameOriginHeaders,
-                                                                            streamHeaders = manifest.streamHeaders,
-                                                                            proxyFallbackUrl = manifest.proxyFallbackUrl,
-                                                                            activeRouteKind = manifest.activeRouteKind,
-                                                                            fallbackRoutes = manifest.fallbackRoutes,
-                                                                            originUrl = manifest.originUrl,
-                                                                            itemId = manifest.itemId,
-                                                                            server = activeServer,
-                                                                            serverType = activeServerType,
-                                                                            mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                                                                            playSessionId = manifest.playSessionId,
-                                                                            progressSyncMode = manifest.progressSyncMode,
-                                                                            resumePositionMs = manifest.resumePositionMs,
-                                                                            chapters = manifest.chapters,
-                                                                            subtitles = manifest.subtitles.map {
-                                                                                SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
-                                                                            },
-                                                                            queue = episodeQueue,
-                                                                            queueIndex = episodeQueueIndex,
-                                                                            danmakuEnabled = manifest.danmakuEnabled,
-                                                                            seriesName = manifest.seriesName,
-                                                                            seasonNumber = manifest.seasonNumber,
-                                                                            episodeNumber = manifest.episodeNumber,
-                                                                            year = manifest.year,
-                                                                            tmdbId = manifest.tmdbId,
-                                                                            fileName = manifest.fileName,
-                                                                            fileSize = manifest.fileSize,
-                                                                        ),
-                                                                    )
+                                                                    if (probed?.isBluray == true && reachable) {
+                                                                        // 弹窗用竖版海报：继续观看接口给的是横版背景，这里按需补一次条目详情。
+                                                                        val posterUrl = runCatching {
+                                                                            repository.fetchMediaServerItemDetail(
+                                                                                itemId = cw.id,
+                                                                                server = cw.server,
+                                                                                enrichMetadata = false,
+                                                                            )?.poster
+                                                                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                                                                        pendingBlurayContinue = PendingBlurayContinue(
+                                                                            cw,
+                                                                            manifest,
+                                                                            siblingBundle,
+                                                                            probed,
+                                                                            posterUrl,
+                                                                        )
+                                                                    } else {
+                                                                        if (probed?.isBluray == true) {
+                                                                            snackbar?.showSnackbar("原盘路径不可访问，已直接继续播放")
+                                                                        }
+                                                                        playContinue(cw, manifest, siblingBundle)
+                                                                    }
                                                                 } else {
                                                                     captureCwZoomSource()
                                                                     onOpenMedia(
@@ -1073,6 +1175,24 @@ fun DiscoverScreen(
                                                                     cornerRadius = 4.dp,
                                                                 )
                                                                 Text(cw.server, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                            }
+                                                        }
+                                                        if (blurayPresence.containsKey(cwKey)) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.TopEnd)
+                                                                    .padding(8.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.56f))
+                                                                    .padding(5.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Rounded.Album,
+                                                                    contentDescription = "蓝光原盘",
+                                                                    tint = colors.accent,
+                                                                    modifier = Modifier.size(13.dp),
+                                                                )
                                                             }
                                                         }
                                                         Column(
@@ -1869,6 +1989,134 @@ fun DiscoverScreen(
                         snackbar?.showSnackbar("订阅规则已更新")
                     } else {
                         snackbar?.showSnackbar(msg)
+                    }
+                }
+            },
+        )
+    }
+
+    pendingBlurayContinue?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { pendingBlurayContinue = null },
+            title = { Text("蓝光原盘") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 54.dp, height = 76.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceContainerHigh),
+                        ) {
+                            val posterUrl = pending.posterUrl
+                            if (!posterUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = posterUrl,
+                                    contentDescription = pending.item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                pending.item.title,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "看到 ${pending.item.percent}% · 蓝光原盘",
+                                color = colors.textMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        "可直接从 ${pending.item.percent}% 继续播放正片，也可以进入完整蓝光菜单。",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            pendingBlurayContinue = null
+                            playContinue(pending.item, pending.manifest, pending.siblingBundle)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.accent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                "继续播放",
+                                color = colors.primaryButtonFg,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "从 ${pending.item.percent}% 接着看正片",
+                                color = colors.primaryButtonFg.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            pendingBlurayContinue = null
+                            scope.launch {
+                                val opened = onOpenBlurayMenu(
+                                    pending.manifest.title.ifBlank { pending.item.title },
+                                    pending.posterUrl,
+                                    pending.presence.path,
+                                    pending.manifest.itemId,
+                                    pending.manifest.server.ifBlank { pending.item.server },
+                                    pending.manifest.resumePositionMs,
+                                    pending.manifest.chapters,
+                                    pending.manifest.playSessionId,
+                                    pending.manifest.mediaSourceId,
+                                )
+                                if (!opened) {
+                                    snackbar?.showSnackbar("无法访问蓝光目录，已直接继续播放")
+                                    playContinue(pending.item, pending.manifest, pending.siblingBundle)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, colors.textSecondary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                "进入蓝光菜单",
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "浏览完整碟片菜单",
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
             },
