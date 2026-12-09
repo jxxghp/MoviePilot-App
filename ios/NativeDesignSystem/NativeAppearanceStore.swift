@@ -219,7 +219,8 @@ final class NativeAppearanceStore: ObservableObject {
     customTextHex = defaults.string(forKey: Keys.textHex) ?? "#F5F2FF"
     customLightTextHex = defaults.string(forKey: Keys.lightTextHex) ?? "#1C1A24"
     animateBackground =
-      defaults.object(forKey: Keys.animateBackground) as? Bool ?? true
+      defaults.object(forKey: Keys.animateBackground) == nil
+      ? true : defaults.bool(forKey: Keys.animateBackground)
     pureBlackDark = defaults.bool(forKey: Keys.pureBlackDark)
     // 导航栏默认入口与返回按钮统一采用系统文本色，避免被主题强调色染成彩色。
     let navBar = UINavigationBar.appearance()
