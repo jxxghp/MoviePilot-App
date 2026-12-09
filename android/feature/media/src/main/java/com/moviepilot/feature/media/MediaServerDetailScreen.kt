@@ -816,11 +816,9 @@ fun MediaServerDetailScreen(
                     probeBlurayReachable(presence.embyPath.orEmpty())
                 } ?: false
                 if (!reachable) {
-                    // 原盘路径不可访问：不显示蓝光入口，直接播放，并给出一次性提示。
+                    // 原盘路径不可访问：不显示蓝光入口，直接按普通视频播放；提示由按钮下方文案统一给出。
                     blurayBdjUnknown = true
                     blurayBdj = true
-                    feedbackIsError = true
-                    feedback = "原盘路径无法访问，已按普通视频直接播放"
                 } else {
                     val probed = withTimeoutOrNull(8_000L) {
                         probeBlurayBdj(presence.embyPath.orEmpty())
@@ -828,8 +826,6 @@ fun MediaServerDetailScreen(
                     blurayBdj = probed ?: true
                     if (probed == null) {
                         blurayBdjUnknown = true
-                        feedbackIsError = true
-                        feedback = "原盘路径无法访问，已按普通视频直接播放"
                     }
                 }
             } else {
