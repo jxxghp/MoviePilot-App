@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -86,6 +87,9 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeBrandDrawable
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remoteFocusHighlight
+import com.moviepilot.designsystem.remoteInputFocusHighlight
+import com.moviepilot.designsystem.remoteInputFocusTracker
+import com.moviepilot.designsystem.rememberRemoteInputFocusState
 import com.moviepilot.designsystem.remoteInitialFocus
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -139,6 +143,7 @@ fun ServerConnectionScreen(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     ) {
                         Icon(Icons.Outlined.Link, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        val addressFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (address.isEmpty()) {
                                 Text("MoviePilot 服务地址", color = colors.textMuted, fontSize = 16.sp)
@@ -149,7 +154,7 @@ fun ServerConnectionScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(addressFocused).remoteInputFocusHighlight(addressFocused),
                             )
                         }
                     }
@@ -513,6 +518,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     ) {
                         Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        val usernameFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (username.isEmpty()) Text("用户名", color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
@@ -521,7 +527,7 @@ fun LoginScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(usernameFocused).remoteInputFocusHighlight(usernameFocused),
                             )
                         }
                     }
@@ -532,6 +538,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                     ) {
                         Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        val passwordFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (password.isEmpty()) Text("密码", color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
@@ -541,7 +548,7 @@ fun LoginScreen(
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(passwordFocused).remoteInputFocusHighlight(passwordFocused),
                             )
                         }
                         IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape)) {
@@ -561,6 +568,7 @@ fun LoginScreen(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
                             Icon(Icons.Outlined.Key, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                            val otpFocused = rememberRemoteInputFocusState()
                             Box(modifier = Modifier.weight(1f)) {
                                 if (otpCode.isEmpty()) Text("6 位动态验证码 (OTP)", color = colors.textMuted, fontSize = 15.sp)
                                 BasicTextField(
@@ -570,7 +578,7 @@ fun LoginScreen(
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                     cursorBrush = SolidColor(colors.accent),
-                                    modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                    modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(otpFocused).remoteInputFocusHighlight(otpFocused),
                                 )
                             }
                         }

@@ -32,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -289,6 +290,7 @@ fun NativeFormInputRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
+    val inputFocused = rememberRemoteInputFocusState()
     var passwordVisible by remember { mutableStateOf(false) }
     val visualTransformation = if (isPassword && !passwordVisible) {
         PasswordVisualTransformation()
@@ -327,7 +329,10 @@ fun NativeFormInputRow(
                 }
             }
             Box(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .remoteInputFocusHighlight(inputFocused)
+                    .defaultMinSize(minHeight = 44.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -355,7 +360,7 @@ fun NativeFormInputRow(
                         textAlign = TextAlign.End,
                     ),
                     cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(inputFocused),
                 )
             }
             if (isPassword && enabled) {
