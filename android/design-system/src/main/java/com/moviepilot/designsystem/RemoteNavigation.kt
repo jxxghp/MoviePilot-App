@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,39 @@ fun Modifier.remoteFocusHighlight(shape: Shape = RoundedCornerShape(12.dp)): Mod
                 drawOutline(outline, Color.White, style = Stroke(3.dp.toPx()))
             }
         }
+}
+
+/**
+ * 让非可聚焦的输入容器跟随内部可聚焦输入框的遥控焦点状态。
+ * 高亮范围由调用它的完整输入区域决定，避免只覆盖 BasicTextField 的文字行。
+ */
+@Composable
+fun rememberRemoteInputFocusState(): MutableState<Boolean> =
+    remember { mutableStateOf(false) }
+
+/** 绑定内部输入框的焦点状态，供外层容器绘制完整高亮。 */
+fun Modifier.remoteInputFocusTracker(
+    focusState: MutableState<Boolean>,
+): Modifier = composed {
+    onFocusChanged { focusState.value = it.isFocused }
+}
+
+/** 按完整输入区域绘制高亮；需配合 [remoteInputFocusTracker] 使用。 */
+fun Modifier.remoteInputFocusHighlight(
+    focusState: MutableState<Boolean>,
+    shape: Shape = RoundedCornerShape(12.dp),
+): Modifier = composed {
+    val enabled = rememberIsTelevision() || LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    this.then(
+        drawWithContent {
+            drawContent()
+            if (enabled && focusState.value) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline, Color.Black, style = Stroke(6.dp.toPx()))
+                drawOutline(outline, Color.White, style = Stroke(3.dp.toPx()))
+            }
+        },
+    )
 }
 
 /** TV 表单/新页面放置后请求首个可聚焦子项；手机端不附加焦点组或请求逻辑，保持原输入行为。 */

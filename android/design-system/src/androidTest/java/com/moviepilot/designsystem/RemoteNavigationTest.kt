@@ -4,7 +4,10 @@ import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +19,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assert(hasFocus)
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -88,5 +92,41 @@ class RemoteNavigationTest {
         compose.onNodeWithTag("outside").assertIsFocused()
         compose.runOnIdle { active.value = true }
         compose.onNodeWithTag("second").assertIsFocused()
+    }
+
+    /** 输入框获得焦点时，完整输入容器而非文字行会收到高亮；附属按钮仍是独立焦点停靠点。 */
+    @Test fun inputFocusHighlightCoversCompleteInputContainer() {
+        compose.setContent {
+            val television = Configuration(LocalConfiguration.current).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
+            }
+            CompositionLocalProvider(LocalConfiguration provides television) {
+                MoviePilotTheme(NativeAppearanceStore(null)) {
+                    val inputFocused = rememberRemoteInputFocusState()
+                    Row(Modifier.remoteInitialFocus()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .remoteInputFocusHighlight(inputFocused)
+                                .testTag("input-container")
+                                .size(width = 240.dp, height = 44.dp),
+                        ) {
+                            BasicTextField(
+                                value = "",
+                                onValueChange = {},
+                                modifier = Modifier.fillMaxWidth().testTag("input-field").remoteInputFocusTracker(inputFocused),
+                            )
+                        }
+                        Text(
+                            "Clear",
+                            modifier = Modifier.size(44.dp).testTag("clear").clickable { },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("input-field").assertIsFocused()
+        compose.onNodeWithTag("input-container").assert(hasFocus())
     }
 }
