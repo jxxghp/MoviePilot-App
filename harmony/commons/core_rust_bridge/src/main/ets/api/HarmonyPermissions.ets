@@ -74,14 +74,11 @@ export function parseHarmonyPermissions(
 
   const record = parsed as Record<string, Object>;
   const values: Record<string, boolean> = {};
-  const categoryDefaults: Record<string, boolean> = {
-    discovery: true, search: true, subscribe: true, manage: false, admin: false
-  };
   for (const category of HARMONY_PERMISSION_CATEGORIES) {
     const value: Object = record[category];
     // 共享 Rust 合同允许缺省分类使用历史默认；存在但类型错误时严格拒绝。
     if (value === undefined || value === null) {
-      values[category] = categoryDefaults[category];
+      values[category] = category === 'manage' || category === 'admin' ? false : true;
     } else if (typeof value === 'boolean') {
       values[category] = value as boolean;
     } else {
@@ -128,8 +125,16 @@ export function harmonyPermissionAllows(
     return false;
   }
   const permission = state.permissions;
-  if (requirement.category && permission[requirement.category] !== true) {
-    return false;
+  if (requirement.category) {
+    let categoryAllowed = false;
+    switch (requirement.category) {
+      case 'discovery': categoryAllowed = permission.discovery; break;
+      case 'search': categoryAllowed = permission.search; break;
+      case 'subscribe': categoryAllowed = permission.subscribe; break;
+      case 'manage': categoryAllowed = permission.manage; break;
+      case 'admin': categoryAllowed = permission.admin; break;
+    }
+    if (!categoryAllowed) { return false; }
   }
   const feature = (requirement.feature ?? '').trim();
   if (feature.length > 0 && permission.admin !== true && permission.features[feature] === false) {
@@ -173,8 +178,10 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'diag_words':
     case 'diag_recognize':
     case 'diag_network':
+    case 'diagnostics':
       return { category: 'admin' };
     default:
+      if (route.startsWith('diag_')) { return { category: 'admin' }; }
       return undefined;
   }
 }

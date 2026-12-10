@@ -13,6 +13,8 @@ const sdk = process.env.DEVECO_SDK_HOME || process.env.HOS_SDK_HOME || '/Volumes
 const ts = require(path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'))
 const source = fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/HarmonyPermissions.ets'), 'utf8')
+const indexSource = fs.readFileSync(path.join(root,
+  'harmony/entry/src/main/ets/pages/Index.ets'), 'utf8')
 const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   reportDiagnostics: true,
@@ -74,5 +76,155 @@ test('路由分类与 Android/iOS 一致，管理、搜索、订阅和发现入�
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('calendar')), JSON.stringify({ category: 'subscribe' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('explore')), JSON.stringify({ category: 'discovery' }))
   assert.equal(JSON.stringify(exports.harmonyRouteRequirement('plugins')), JSON.stringify({ category: 'admin' }))
+  assert.equal(JSON.stringify(exports.harmonyRouteRequirement('diagnostics')), JSON.stringify({ category: 'admin' }))
+  assert.equal(JSON.stringify(exports.harmonyRouteRequirement('diag_unregistered')), JSON.stringify({ category: 'admin' }))
+  assert.match(exports.harmonyRouteDeniedReason('diag_unregistered', resolved({})), /管理员权限/)
   assert.equal(exports.harmonyRouteRequirement('tab'), undefined)
+})
+
+/** 从生产页面提取实际类方法，让深链与路由检查执行真实 Harmony 代码。 */
+function extractIndexMethod(name) {
+  const start = indexSource.search(new RegExp(`^  private ${name}\\(`, 'm'))
+  assert.ok(start >= 0, `未找到实际 Index 方法 ${name}`)
+  const end = indexSource.indexOf('\n  }', start)
+  assert.ok(end >= 0, `未找到实际 Index 方法结尾 ${name}`)
+  return indexSource.slice(start, end + 4)
+}
+
+const compiledIndexMethods = ts.transpileModule(
+  `export class IndexHarness { ${extractIndexMethod('applyDeepLinkJson')}\n${extractIndexMethod('deepLinkDeniedReason')}\n${extractIndexMethod('canUsePermissionCategory')}\n${extractIndexMethod('permissionRouteName')}\n${extractIndexMethod('normalizeNavigationForPermissions')}\n${extractIndexMethod('pushRoute')} }`,
+  { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true },
+)
+assert.equal(compiledIndexMethods.diagnostics?.length ?? 0, 0)
+
+test('实际深链映射复用路由 RBAC，systemSettings 和所有诊断分区都要求管理员', () => {
+  const indexExports = {}
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: { clear: () => {} },
+  })
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    permissionState: resolved({ discovery: true, search: true, subscribe: false, manage: true }),
+    resourceSearchEnable: true,
+    musicEnabled: false,
+  })
+  assert.match(page.deepLinkDeniedReason('subscribeCommunity'), /无订阅管理权限/)
+  assert.match(page.deepLinkDeniedReason('systemSettings'), /无管理员权限/)
+  assert.match(page.deepLinkDeniedReason('diagnostics'), /无管理员权限/)
+  assert.match(page.deepLinkDeniedReason('explore', 'music'), /关闭音乐功能/)
+  assert.equal(page.deepLinkDeniedReason('explore', 'tmdb_movies'), '')
+})
+
+test('实际 pushRoute 拒绝越权并向用户反馈，功能开关拒绝也保留导航栈', () => {
+  const indexExports = {}
+  const released = []
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: { bindPendingToRoute: () => {}, releaseRoute: key => released.push(key) },
+  })
+  const notices = []
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    permissionState: resolved({ discovery: true, search: false, subscribe: true, manage: false }),
+    resourceSearchEnable: false,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    routeStack: ['dashboard_detail'],
+    routeZoomKeys: ['existing'],
+    fileOpenSequence: 0,
+    mediaZoomSeq: 0,
+    showPermissionToast: message => notices.push(message),
+  })
+  page.pushRoute('plugins')
+  assert.deepEqual(Array.from(page.routeStack), ['dashboard_detail'])
+  assert.match(notices.at(-1), /无管理员权限/)
+  page.pushRoute('resources')
+  assert.deepEqual(Array.from(page.routeStack), ['dashboard_detail'])
+  assert.match(notices.at(-1), /关闭 APP 资源搜索功能/)
+  page.pushRoute('explore')
+  assert.deepEqual(Array.from(page.routeStack), ['dashboard_detail', 'explore'])
+})
+
+test('被拒绝的实际深链不修改路由、文件打开请求或插件待处理动作', () => {
+  const indexExports = {}
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: { clear: () => {}, bindPendingToRoute: () => {} },
+  })
+  const notices = []
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    permissionState: resolved({ discovery: true, search: true, subscribe: true, manage: false }),
+    resourceSearchEnable: true,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    routeStack: ['detail'],
+    routeZoomKeys: ['detail-zoom'],
+    fileOpenRequest: 'existing-file-request',
+    fileOpenSequence: 8,
+    mediaZoomSeq: 3,
+    showPermissionToast: message => notices.push(message),
+  })
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'files', storage: 'private', path: '/secret' }))
+  assert.deepEqual(Array.from(page.routeStack), ['detail'])
+  assert.equal(page.fileOpenRequest, 'existing-file-request')
+  assert.equal(page.fileOpenSequence, 8)
+  assert.match(notices.at(-1), /无下载与文件整理权限/)
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'pluginDetail', plugin_id: 'private-plugin' }))
+  assert.deepEqual(Array.from(page.routeStack), ['detail'])
+  assert.equal(notices.length, 2)
+})
+
+test('管理员系统设置与用户深链保留受 admin 门禁的路由身份供后续权限重验', () => {
+  const indexExports = {}
+  const settingsRequests = []
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: { clear: () => {}, bindPendingToRoute: () => {} },
+    AppStorage: { setOrCreate: (key, value) => settingsRequests.push([key, value]) },
+  })
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    permissionState: resolved({}, true),
+    resourceSearchEnable: true,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    routeStack: ['detail'],
+    routeZoomKeys: ['old-zoom'],
+    mediaZoomSeq: 0,
+    showPermissionToast: () => {},
+  })
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'systemSettings' }))
+  assert.deepEqual(Array.from(page.routeStack), ['systemSettings'])
+  assert.equal(page.routeZoomKeys.length, page.routeStack.length)
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'users' }))
+  assert.deepEqual(Array.from(page.routeStack), ['users'])
+  assert.deepEqual(settingsRequests, [['mp_open_settings_sheet', 'users']])
+})
+
+test('权限刷新检查整个导航返回栈，不能从允许的子页返回已失权父页', () => {
+  const indexExports = {}
+  let zoomsCleared = 0
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: { clear: () => { zoomsCleared += 1 } },
+  })
+  const notices = []
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    permissionState: resolved({ discovery: true, search: true, subscribe: true, manage: false }),
+    resourceSearchEnable: true,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    selectedTab: 'dashboard',
+    routeStack: ['files', 'detail'],
+    routeZoomKeys: ['file-zoom', 'detail-zoom'],
+    showPermissionToast: message => notices.push(message),
+  })
+  page.normalizeNavigationForPermissions()
+  assert.deepEqual(Array.from(page.routeStack), [])
+  assert.deepEqual(Array.from(page.routeZoomKeys), [])
+  assert.equal(zoomsCleared, 1)
+  assert.match(notices[0], /无下载与文件整理权限/)
 })

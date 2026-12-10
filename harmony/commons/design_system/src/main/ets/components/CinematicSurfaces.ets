@@ -727,8 +727,20 @@ export struct HarmonyBottomNavBar {
   @Prop selectedTab: HarmonyMainTab = 'discover';
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
+  @Prop canDiscover: boolean = true;
+  @Prop canSubscribe: boolean = true;
+  @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
+
+  /** 按当前用户权限生成可见的主导航项目。 */
+  private visibleTabs(): HarmonyMainTab[] {
+    const tabs: HarmonyMainTab[] = [];
+    if (this.canDiscover) { tabs.push('discover'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard', 'more');
+    return tabs;
+  }
 
   private tabLabel(tab: HarmonyMainTab): string {
     if (tab === 'discover') { return '发现'; }
@@ -755,7 +767,7 @@ export struct HarmonyBottomNavBar {
     Row() {
       Row({ space: this.isCompact() ? 10 : 12 }) {
         Row({ space: 2 }) {
-          ForEach(['discover', 'subscribe', 'dashboard', 'more'] as HarmonyMainTab[], (tab: HarmonyMainTab) => {
+          ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
             Column({ space: 2 }) {
               if (tab === 'dashboard') {
                 if (this.userAvatar.length > 0) {
@@ -825,27 +837,29 @@ export struct HarmonyBottomNavBar {
           this.dynamicLight
         ))
 
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(this.isCompact() ? 19 : 22)
-            .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
+        if (this.canSearch) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(this.isCompact() ? 19 : 22)
+              .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
+          }
+          .width(this.barHeightVp())
+          .height(this.barHeightVp())
+          .borderRadius(this.barHeightVp() / 2)
+          .clip(true)
+          .attributeModifier(new HarmonySurfaceModifier(
+            this.isDark,
+            'bar',
+            this.barHeightVp() / 2,
+            this.accentHex,
+            true,
+            this.dynamicLight
+          ))
+          .hoverEffect(HoverEffect.Highlight)
+          .focusable(true)
+          .accessibilityText('搜索')
+          .onClick(() => this.onSearchClick())
         }
-        .width(this.barHeightVp())
-        .height(this.barHeightVp())
-        .borderRadius(this.barHeightVp() / 2)
-        .clip(true)
-        .attributeModifier(new HarmonySurfaceModifier(
-          this.isDark,
-          'bar',
-          this.barHeightVp() / 2,
-          this.accentHex,
-          true,
-          this.dynamicLight
-        ))
-        .hoverEffect(HoverEffect.Highlight)
-        .focusable(true)
-        .accessibilityText('搜索')
-        .onClick(() => this.onSearchClick())
       }
       .width('100%')
       .constraintSize({ maxWidth: 460 })
@@ -871,8 +885,20 @@ export struct HarmonySideNavRail {
   @Prop selectedTab: HarmonyMainTab = 'discover';
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
+  @Prop canDiscover: boolean = true;
+  @Prop canSubscribe: boolean = true;
+  @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
+
+  /** 按当前用户权限生成可见的侧栏主导航项目。 */
+  private visibleTabs(): HarmonyMainTab[] {
+    const tabs: HarmonyMainTab[] = [];
+    if (this.canDiscover) { tabs.push('discover'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard', 'more');
+    return tabs;
+  }
 
   private tabLabel(tab: HarmonyMainTab): string {
     if (tab === 'discover') { return '发现'; }
@@ -893,25 +919,27 @@ export struct HarmonySideNavRail {
 
   build() {
     Column({ space: this.isCompact() ? 4 : 10 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(this.isCompact() ? 18 : 20)
-          .fontColor([Color.White])
+      if (this.canSearch) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(this.isCompact() ? 18 : 20)
+            .fontColor([Color.White])
+        }
+        .width(this.isCompact() ? 38 : 44)
+        .height(this.isCompact() ? 38 : 44)
+        .backgroundColor(this.accentHex)
+        .margin({
+          top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
+          bottom: this.isCompact() ? 4 : 12
+        })
+        .accessibilityText('搜索')
+        .hoverEffect(HoverEffect.Highlight)
+        .onClick(() => this.onSearchClick())
       }
-      .width(this.isCompact() ? 38 : 44)
-      .height(this.isCompact() ? 38 : 44)
-      .backgroundColor(this.accentHex)
-      .margin({
-        top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
-        bottom: this.isCompact() ? 4 : 12
-      })
-      .accessibilityText('搜索')
-      .hoverEffect(HoverEffect.Highlight)
-      .onClick(() => this.onSearchClick())
 
       Scroll() {
         Column({ space: this.isCompact() ? 4 : 10 }) {
-          ForEach(['discover', 'subscribe', 'dashboard', 'more'] as HarmonyMainTab[], (tab: HarmonyMainTab) => {
+          ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
             Column({ space: this.isCompact() ? 2 : 4 }) {
               if (tab === 'dashboard') {
                 if (this.userAvatar.length > 0) {

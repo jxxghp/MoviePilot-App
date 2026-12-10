@@ -10,19 +10,7 @@ import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
-/** 当前用户权限解析状态；与 Harmony 页面权限合同保持结构一致。 */
-export interface HarmonyPermissionState {
-  status: 'unknown' | 'loading' | 'resolved' | 'error';
-  permissions?: {
-    discovery: boolean;
-    search: boolean;
-    subscribe: boolean;
-    manage: boolean;
-    admin: boolean;
-    features: Record<string, boolean>;
-  };
-  message?: string;
-}
+import { HarmonyPermissionState, parseHarmonyPermissions } from './HarmonyPermissions';
 
 /** 创建权限尚未完成校验的状态，兼容脱离 ArkUI 的仓库测试夹具。 */
 function newUnknownPermissionState(): HarmonyPermissionState {
@@ -32,48 +20,6 @@ function newUnknownPermissionState(): HarmonyPermissionState {
 /** 创建正在等待用户资料响应的状态。 */
 function newLoadingPermissionState(): HarmonyPermissionState {
   return { status: 'loading' };
-}
-
-/** 严格解析共享 Rust 规整结果；损坏字段不以默认值放行。 */
-function parseRepositoryPermissions(normalizedJson: string, isSuperuser: boolean,
-  responseValid: boolean): HarmonyPermissionState {
-  if (!responseValid || normalizedJson.trim().length === 0) {
-    return { status: 'error', message: '当前用户权限读取失败，请重试。' };
-  }
-  let value: Record<string, Object> | null = null;
-  try {
-    const parsed = JSON.parse(normalizedJson) as Object;
-    value = asRec(parsed);
-  } catch {
-    value = null;
-  }
-  if (!value) { return { status: 'error', message: '服务器返回的用户权限格式无效，请重试。' }; }
-  if (isSuperuser) {
-    return { status: 'resolved', permissions: {
-      discovery: true, search: true, subscribe: true, manage: true, admin: true, features: {}
-    } };
-  }
-  const defaults: Record<string, boolean> = { discovery: true, search: true, subscribe: true, manage: false, admin: false };
-  const out: Record<string, boolean> = {};
-  for (const key of ['discovery', 'search', 'subscribe', 'manage']) {
-    const raw = value[key];
-    if (raw === undefined || raw === null) { out[key] = defaults[key]; }
-    else if (typeof raw === 'boolean') { out[key] = raw as boolean; }
-    else { return { status: 'error', message: '服务器返回的用户权限格式无效，请重试。' }; }
-  }
-  const features: Record<string, boolean> = {};
-  const rawFeatures = value['features'];
-  if (rawFeatures !== undefined && rawFeatures !== null) {
-    const featureRec = asRec(rawFeatures);
-    if (!featureRec) { return { status: 'error', message: '服务器返回的用户功能权限格式无效，请重试。' }; }
-    for (const key of Object.keys(featureRec)) {
-      if (typeof featureRec[key] === 'boolean') { features[key] = featureRec[key] as boolean; }
-    }
-  }
-  return { status: 'resolved', permissions: {
-    discovery: out['discovery'], search: out['search'], subscribe: out['subscribe'], manage: out['manage'],
-    admin: false, features: features
-  } };
 }
 
 /** 认证阶段身份结果；未提交前不代表活动会话。 */
@@ -2550,7 +2496,7 @@ export class MoviePilotRepository {
     } catch {
       normalized = '';
     }
-    return parseRepositoryPermissions(normalized, isSuperuser, normalized.length > 0);
+    return parseHarmonyPermissions(normalized, isSuperuser, normalized.length > 0);
   }
 
   /** 临时身份补读仅构造结果，绝不提前修改共享仓库或全局策略。 */
@@ -2778,6 +2724,7 @@ export class MoviePilotRepository {
     return { success: true, requiresOtp: false, token: token, userName: name,
       isSuperuser: superuser, avatar: avatar,
       userLevel: numVal(me, 'level', MoviePilotRepository.parseJwtLevel(token) ?? 1), message: '',
+      permissionState: this.permissionStateFromUser(me, superuser, true),
       serverUrl: cleanUrl, authAttempt: attempt };
   }
 

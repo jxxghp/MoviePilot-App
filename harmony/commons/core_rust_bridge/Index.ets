@@ -62,7 +62,6 @@ export {
 
 export {
   MoviePilotRepository,
-  HarmonyPermissionState,
   MpLoginResult,
   MpUsageReportingConfig,
   MpMediaItem,
@@ -197,6 +196,7 @@ export {
 export {
   HarmonyPermissionCategory,
   HarmonyPermissionStatus,
+  HarmonyPermissionState,
   HarmonyPermissionsSnapshot,
   HarmonyPermissionRequirement,
   harmonyPermissionsUnknown,

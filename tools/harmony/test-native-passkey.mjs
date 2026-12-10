@@ -54,7 +54,7 @@ function load(name, mocks) {
       throw new Error(`unexpected OS import: ${name}`)
     },
   })
-  return exports[name]
+  return mocks.moduleExports ? exports : exports[name]
 }
 
 /** 为本地实例构造合成服务器挑战，凭据和签名从不接触真实用户。 */
@@ -145,6 +145,7 @@ test('unsupported systems, cancel and expiry fail closed without browser fallbac
 /** 实际仓库执行原生 REST 协议，仅替换网络、系统关联与 Rust 地址边界。 */
 function repositoryHarness(current = { id: 7, name: 'member', is_active: true }) {
   const paths = []
+  const permissionContract = load('HarmonyPermissions', { imports: {}, moduleExports: true })
   const manager = { hydrateOrigin: async () => {}, refreshIfNeeded: async () => {} }
   const transport = class {
     isAllowSelfSigned() { return false }
@@ -170,7 +171,16 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
       normalizeServerAddress: value => value.replace(/\/+$/, ''),
       buildV3EndpointUrl: (base, path) => `${base}/api/v1/${path.join('/')}`,
       detectCloudflareAccessChallenge: () => ({ isChallenge: false }),
+      evaluatePermissionsJson: raw => {
+        const parsed = JSON.parse(raw)
+        return JSON.stringify({
+          discovery: parsed.discovery ?? true, search: parsed.search ?? true,
+          subscribe: parsed.subscribe ?? true, manage: parsed.manage ?? false,
+          admin: false, features: parsed.features ?? {},
+        })
+      },
     } },
+    './HarmonyPermissions': permissionContract,
     './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => manager } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: protocol },
     './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: load('NativePasskeyAuthenticator', {}) },
@@ -184,6 +194,8 @@ test('native repository commits only the current instance verified identity', as
   const { repo, paths } = repositoryHarness()
   const result = await repo.loginWithNativePasskey(instance, '', async () => '{"type":"public-key","id":"local"}', () => true)
   assert.equal(result.success, true)
+  assert.equal(result.permissionState.status, 'resolved')
+  assert.equal(result.permissionState.permissions.search, true)
   assert.equal(repo.token, '')
   assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.token, 'synthetic-native')

@@ -439,10 +439,16 @@ test('原生深链不丢账号与路径，相同参数重入有新代次，普�
   // 容器不是 export struct，直接编译真实两个方法并提供最小路由边界。
   const exports = {}
   vm.runInNewContext(compile(`export class Entry { ${method(entrySource, 'applyDeepLinkJson')}\n${method(entrySource, 'pushRoute')} }`),
-    { exports, HarmonyMediaZoomStore: {} })
+    { exports, HarmonyMediaZoomStore: {}, harmonyRouteDeniedReason: () => '' })
   Object.assign(page, new exports.Entry(), { fileOpenSequence: 0, mediaZoomSeq: 0, routeStack: [], routeZoomKeys: [] })
   page.applyDeepLinkJson = exports.Entry.prototype.applyDeepLinkJson
   page.pushRoute = exports.Entry.prototype.pushRoute
+  // 该用例验证文件深链的账号与路径保留；权限拒绝路径由 R04 专项行为用例直接覆盖。
+  page.deepLinkDeniedReason = () => ''
+  page.permissionRouteName = route => route
+  page.resourceSearchEnable = true
+  page.musicEnabled = true
+  page.permissionState = { status: 'resolved', permissions: { discovery: true, search: true, subscribe: true, manage: true, admin: true } }
   page.applyDeepLinkJson(JSON.stringify({ kind: 'files', storage: work, path: '/same' }))
   const first = JSON.parse(page.fileOpenRequest)
   assert.equal(first.storage, work)

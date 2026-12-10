@@ -32,6 +32,7 @@ function compile(code, mocks = {}, globals = {}) {
   }, Uint8Array, Map, ...globals })
   return exports
 }
+const harmonyPermissionContract = compile(source(api + 'api/HarmonyPermissions.ets'))
 
 /** 偏好存储保留 staged/flush 区别，可将旧 put 挂起到撤销或新登录之后。 */
 async function storageHarness({ putHook, deleteHook, disk = new Map(), journalDisk = new Map(), syncJournalHook, journalWriteLimit } = {}) {
@@ -90,7 +91,7 @@ function repositoryHarness(store, execute = async url => ({ status: 200, body: u
     './PasskeyAuthManager': { PasskeyAuthManager: { shared: () => ({
       generateStateHex32: () => 'synthetic-state', waitForCallback: async () => passkeyWait ? passkeyWait() : 'synthetic-callback',
     }) } }, './HarmonyPlaybackProgressReporter': {}, './HarmonyPlaybackRouteResolver': {},
-    './SubscribeAirSchedule': {},
+    './SubscribeAirSchedule': {}, './HarmonyPermissions': harmonyPermissionContract,
   }, { AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) } })
   const repo = new MoviePilotRepository()
   return { repo, Repository: { shared: () => repo }, storage }
@@ -130,14 +131,19 @@ test('password results are inactive until one strict commit, and root rejects st
   assert.equal(result.success, true); assert.equal(repo.token, '')
   assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.isCommittedLogin(result), true)
-  const Root = pageClass('harmony/entry/src/main/ets/pages/Index.ets', ['acceptCommittedLogin'], {
+  const Root = pageClass('harmony/entry/src/main/ets/pages/Index.ets', [
+    'acceptCommittedLogin', 'normalizeNavigationForPermissions', 'canUsePermissionCategory', 'syncRootSessionFromRepository',
+  ], {
     MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => store },
     HarmonyAgentPetManager: { shared: () => ({ ensureLoaded: async () => {} }) },
+    HarmonyMediaZoomStore: { clear() {} },
   })
   repo.hydrateSession = async () => {}
   const rootPage = new Root()
   Object.assign(rootPage, { authStage: 'login', serverUrl: 'https://other.example', savedServers: [],
-    triggerUsageReportIfAdmin() {}, consumePendingIntents() {} })
+    selectedTab: 'dashboard', routeStack: [], routeZoomKeys: [], permissionState: result.permissionState,
+    userName: '', userAvatar: '', userLevel: 1, isSuperuser: false, resourceSearchEnable: true, musicEnabled: true,
+    tabsController: { changeIndex() {} }, showPermissionToast() {}, triggerUsageReportIfAdmin() {}, consumePendingIntents() {} })
   rootPage.acceptCommittedLogin(result); assert.equal(rootPage.authStage, 'login')
   rootPage.serverUrl = address; rootPage.acceptCommittedLogin(result); assert.equal(rootPage.authStage, 'main')
   repo.configure(address, 'synthetic-next', 'next', false)

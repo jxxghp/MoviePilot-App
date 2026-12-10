@@ -23,11 +23,19 @@ function read(relative) {
 }
 
 const repoSource = read('harmony/commons/core_rust_bridge/src/main/ets/api/MoviePilotRepository.ets')
+const permissionSource = read('harmony/commons/core_rust_bridge/src/main/ets/api/HarmonyPermissions.ets')
 const compiledRepo = ts.transpileModule(repoSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   reportDiagnostics: true,
 })
 assert.equal(compiledRepo.diagnostics?.length ?? 0, 0, 'MoviePilotRepository.ets 应无 TypeScript 诊断错误')
+const compiledPermissions = ts.transpileModule(permissionSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  reportDiagnostics: true,
+})
+assert.equal(compiledPermissions.diagnostics?.length ?? 0, 0, 'HarmonyPermissions.ets 应无 TypeScript 诊断错误')
+const permissionContract = {}
+vm.runInNewContext(compiledPermissions.outputText, { exports: permissionContract, JSON, Object, Array, String })
 
 function createRepoHarness(getHandler) {
   const storage = new Map()
@@ -88,6 +96,7 @@ function createRepoHarness(getHandler) {
     Date,
     require: moduleName => {
       if (moduleName.endsWith('/RustCoreBridge')) return { RustCoreBridge: rust }
+      if (moduleName.endsWith('/HarmonyPermissions')) return permissionContract
       if (moduleName.endsWith('/NativeRcpTransport')) return { NativeRcpTransport: StubTransport }
       if (moduleName.endsWith('/NativeHuksStore')) return { NativeHuksStore: huks }
       if (moduleName.endsWith('/CloudflareAccessOAuthManager')) return { CloudflareAccessOAuthManager: cfAccess }
@@ -261,6 +270,7 @@ test('hydrateSession：只把有效 user/current 权限解析为 resolved，错�
 
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
+  const navSrc = read('harmony/commons/design_system/src/main/ets/components/CinematicSurfaces.ets')
   const moreSrc = read('harmony/features/dashboard/src/main/ets/MoreHubPage.ets')
   const dashboardSrc = read('harmony/features/dashboard/src/main/ets/DashboardPages.ets')
   const mediaDetailSrc = read('harmony/features/media/src/main/ets/MediaDetailPage.ets')
@@ -272,13 +282,30 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   // 1. Index.ets 路由、深链、响应式退栈与复位
   assert.match(indexSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(indexSrc, /isResourceSearchRoute\(route:\s*string\)[\s\S]*?'resources'[\s\S]*?'sites'[\s\S]*?'downloads'/)
-  assert.match(indexSrc, /private pushRoute\(route:\s*string\):\s*void\s*\{[\s\S]*?if \(this\.resourceSearchEnable === false && \(route === 'resources' \|\| route === 'sites' \|\| route === 'downloads'\)\)/)
+  assert.match(indexSrc, /private pushRoute\(route:\s*string\):\s*void\s*\{[\s\S]*?harmonyRouteDeniedReason\(policyRoute, this\.permissionState, this\.resourceSearchEnable, this\.musicEnabled\)[\s\S]*?this\.showPermissionToast\(denied\)/)
   assert.match(indexSrc, /else if \(kind === 'resources'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
   assert.match(indexSrc, /else if \(kind === 'downloads'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
   assert.match(indexSrc, /else if \(kind === 'sites'\)\s*\{\s*if \(this\.resourceSearchEnable\)/)
   assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'resources'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyResourceSearchPage/)
   assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'downloads'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyDownloadsPage/)
   assert.match(indexSrc, /else if \(this\.currentRoute\(\) === 'sites'\)\s*\{\s*if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySitesPage/)
+
+  // 1a. 权限未授予时不挂载会发起请求的 Discover/Subscribe 页；登录 hydrate 回写根状态。
+  assert.match(indexSrc, /if \(this\.canUsePermissionCategory\('discovery'\)\)\s*\{\s*HarmonyDiscoverPage/)
+  assert.match(indexSrc, /if \(this\.canUsePermissionCategory\('subscribe'\)\)\s*\{\s*HarmonySubscriptionsPage/)
+  assert.match(indexSrc, /repo\.hydrateSession\(\)\.then\(\(\) =>\s*\{\s*this\.syncRootSessionFromRepository\(result\);/)
+  assert.match(indexSrc, /private syncRootSessionFromRepository\(result: MpLoginResult\): void/)
+  assert.match(indexSrc, /normalizedDiagnosticSection\(String\(obj\['section'\] \?\? 'check'\)\)/)
+  assert.match(indexSrc, /DIAGNOSTIC_SECTIONS: string\[\] = \['check', 'schedulers', 'logs', 'words', 'recognize', 'network'\]/)
+  assert.match(indexSrc, /onFallbackToLegacy:[\s\S]*?this\.pushRoute\('plugins'\)/)
+  assert.match(indexSrc, /source\.trim\(\)\.toLowerCase\(\) === 'music' && !this\.musicEnabled/)
+
+  // 1b. 导航只展示当前权限允许的发现、订阅和搜索入口。
+  assert.match(navSrc, /@Prop canDiscover: boolean = true/)
+  assert.match(navSrc, /@Prop canSubscribe: boolean = true/)
+  assert.match(navSrc, /@Prop canSearch: boolean = true/)
+  assert.match(navSrc, /private visibleTabs\(\): HarmonyMainTab\[\]/)
+  assert.match(navSrc, /if \(this\.canSearch\) \{\s*Stack\(\{ alignContent: Alignment\.Center \}\)/)
 
   // 2. MoreHubPage.ets 隐藏站点资源与下载管理，保留文件管理与整理历史
   assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
