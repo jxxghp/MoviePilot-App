@@ -414,6 +414,264 @@ class NativeSecretStoreTest {
         assertEquals("synthetic-token-a", store.loadToken(INSTANCE_A))
     }
 
+    /** 同一 Editor 一次提交全部认证字段，读者不能观察到新令牌配旧账号或旧活动地址。 */
+    @Test fun authenticationPersistsSecretsDirectoryAndActiveAddressInOneCommit() {
+        val fixture = SecretStoreFixture(); val store = fixture.open()
+        store.setRememberCredentials(INSTANCE_A, true)
+        fixture.committedKeys.clear()
+        assertTrue(store.commitAuthentication(
+            SavedServerEntry("ignored", "A", INSTANCE_A, "new", 1), "new-token", true,
+            "new" to "new-password", true, {},
+        ).isSuccess)
+        val expectedAuthenticationKeys = setOf("tok_v2_" + NativeSecretStore.instanceId(INSTANCE_A),
+            "cred_v2_" + NativeSecretStore.instanceId(INSTANCE_A), "saved_servers_v1", "active_server_url_v1")
+        assertEquals(2, fixture.committedKeys.size)
+        assertEquals(1, fixture.committedKeys.count { it == expectedAuthenticationKeys })
+        assertEquals("new-token", store.loadToken(INSTANCE_A))
+        assertEquals("new" to "new-password", store.loadCredentials(INSTANCE_A))
+        assertEquals("new", store.loadServers().single().username)
+        assertEquals(INSTANCE_A, store.activeServerUrl())
+    }
+
+    /** 第二份秘密加密失败时还没有创建可写批次，原有令牌、密码与活动实例完全不变。 */
+    @Test fun credentialEncryptionFailureDoesNotPartiallyPersistAuthentication() {
+        val delegate = JvmSecretCipher()
+        val cipher = object : NativeSecretCipher {
+            /** 仅拒绝目标合成密码，复用真实 AES-GCM 执行其他加密。 */
+            override fun encrypt(plain: String): String {
+                check(!plain.contains("reject-password")) { "synthetic-encryption-failure" }
+                return delegate.encrypt(plain)
+            }
+            /** 原有密文仍通过真实认证解密读取。 */
+            override fun decrypt(encoded: String): String? = delegate.decrypt(encoded)
+        }
+        val fixture = SecretStoreFixture(cipher); val store = fixture.open()
+        store.setRememberCredentials(INSTANCE_A, true)
+        store.saveToken(INSTANCE_A, "old-token"); store.saveCredentials(INSTANCE_A, "old", "old-password")
+        store.upsertServer(SavedServerEntry("ignored", "B", INSTANCE_B)); store.setActiveServerUrl(INSTANCE_B)
+        val original = fixture.prefs.all.toMap(); fixture.committedKeys.clear()
+        assertTrue(store.commitAuthentication(SavedServerEntry("ignored", "A", INSTANCE_A, "new"),
+            "new-token", true, "new" to "reject-password", true, {}).isFailure)
+        assertEquals(original, fixture.prefs.all)
+        assertTrue(fixture.committedKeys.isEmpty())
+        assertEquals("old-token", store.loadToken(INSTANCE_A))
+    }
+
+    /** commit 返回 false 也可能已更新内存；两种系统行为均恢复原始密文，不能冒充登录成功。 */
+    @Test fun failedAuthenticationCommitRestoresRawRecordsAndReportsFailure() {
+        for (applyMemory in listOf(false, true)) {
+            val fixture = SecretStoreFixture(); val store = fixture.open()
+            store.setRememberCredentials(INSTANCE_A, true)
+            store.saveToken(INSTANCE_A, "old-token"); store.saveCredentials(INSTANCE_A, "old", "old-password")
+            store.upsertServer(SavedServerEntry("ignored", "B", INSTANCE_B)); store.setActiveServerUrl(INSTANCE_B)
+            val original = fixture.prefs.all.toMap()
+            fixture.applyRejectedCommit = applyMemory
+            fixture.rejectNextCommits = 1
+            assertTrue(store.commitAuthentication(SavedServerEntry("ignored", "A", INSTANCE_A, "new"),
+                "new-token", true, "new" to "new-password", true, {}).isFailure)
+            assertEquals(original, fixture.prefs.all)
+            assertEquals("old-token", store.loadToken(INSTANCE_A))
+            assertEquals("old" to "old-password", store.loadCredentials(INSTANCE_A))
+            assertEquals(INSTANCE_B, store.activeServerUrl())
+        }
+    }
+
+    /** 真正落盘调用内发生取消，提交返回后先恢复旧批次再向外传播取消。 */
+    @Test fun cancellationDuringAuthenticationCommitRestoresOriginalBatch() {
+        val fixture = SecretStoreFixture(); val store = fixture.open()
+        store.setRememberCredentials(INSTANCE_A, true)
+        store.saveToken(INSTANCE_A, "old-token"); store.saveCredentials(INSTANCE_A, "old", "old-password")
+        val original = fixture.prefs.all.toMap()
+        var active = true
+        fixture.beforeCommit = { active = false }
+        try {
+            store.commitAuthentication(SavedServerEntry("ignored", "A", INSTANCE_A, "new"),
+                "new-token", true, "new" to "new-password", true,
+                { if (!active) throw java.util.concurrent.CancellationException("synthetic-cancel") })
+            throw AssertionError("取消必须传播")
+        } catch (expected: java.util.concurrent.CancellationException) {
+            assertEquals(original, fixture.prefs.all)
+        }
+    }
+
+    /** 模拟候选 Editor 已耐久写入后进程立即崩溃，冷启动必须按 PREPARED 原样恢复旧秘密和实例目录。 */
+    @Test fun coldRestartAfterPreparedAuthenticationRestoresOriginalDiskSnapshot() {
+        val fixture = SecretStoreFixture()
+        val store = fixture.open()
+        store.setRememberCredentials(INSTANCE_A, true)
+        store.saveToken(INSTANCE_A, "old-token")
+        store.saveCredentials(INSTANCE_A, "old", "old-password")
+        store.upsertServer(SavedServerEntry("old", "Old A", INSTANCE_A, "old", 1))
+        store.upsertServer(SavedServerEntry("other", "B", INSTANCE_B, "member-b", 2))
+        store.setActiveServerUrl(INSTANCE_B)
+        val originalTokenCiphertext = fixture.preferenceDisk.disk[
+            "tok_v2_${NativeSecretStore.instanceId(INSTANCE_A)}",
+        ]
+
+        var ensureCalls = 0
+        var processDied = false
+        try {
+            store.commitAuthentication(
+                SavedServerEntry("new", "New A", INSTANCE_A, "new", 3),
+                "new-token", true, "new" to "new-password", true,
+            ) {
+                ensureCalls++
+                if (ensureCalls == 4) throw ThreadDeath()
+            }
+        } catch (_: ThreadDeath) {
+            processDied = true
+        }
+        assertTrue("模拟崩溃必须发生在候选提交之后", processDied)
+        assertEquals(AuthenticationJournalPhase.PREPARED, fixture.journalDisk.record?.phase)
+        val candidateTokenCiphertext = fixture.preferenceDisk.disk[
+            "tok_v2_${NativeSecretStore.instanceId(INSTANCE_A)}",
+        ] as String
+        assertNotEquals(originalTokenCiphertext, candidateTokenCiphertext)
+        assertFalse(candidateTokenCiphertext.contains("new-token"))
+
+        val reopenedFixture = fixture.coldReopen()
+        val reopened = reopenedFixture.open()
+        assertEquals("old-token", reopened.loadToken(INSTANCE_A))
+        assertEquals("old" to "old-password", reopened.loadCredentials(INSTANCE_A))
+        assertEquals(INSTANCE_B, reopened.activeServerUrl())
+        assertEquals("old", reopened.loadServers().single { it.url == INSTANCE_A }.username)
+        assertNull(reopenedFixture.journalDisk.record)
+    }
+
+    /** 回滚备份未能清除时拒绝退出/遗忘写入，之后恢复并成功清除的秘密不能在下次冷启动复活。 */
+    @Test fun failedPreparedBackupCleanupBlocksSecretDeletionUntilRecoveryCompletes() {
+        val fixture = SecretStoreFixture()
+        val store = fixture.open()
+        store.setRememberCredentials(INSTANCE_A, true)
+        store.saveToken(INSTANCE_A, "old-token")
+        store.saveCredentials(INSTANCE_A, "old", "old-password")
+
+        var ensureCalls = 0
+        try {
+            store.commitAuthentication(
+                SavedServerEntry("new", "A", INSTANCE_A, "new", 3),
+                "new-token", true, "new" to "new-password", true,
+            ) {
+                ensureCalls++
+                if (ensureCalls == 4) throw ThreadDeath()
+            }
+        } catch (_: ThreadDeath) {
+            // 模拟系统直接终止进程，不执行事务 catch 中的即时补救。
+        }
+
+        val reopenedFixture = fixture.coldReopen()
+        reopenedFixture.rejectCommitAt = 2 // 回滚成功，随后删除备份失败
+        val reopened = reopenedFixture.open()
+        reopenedFixture.rejectCommits = true
+        assertFalse(reopened.clearToken(INSTANCE_A))
+        assertTrue(reopened.remembersCredentials(INSTANCE_A))
+
+        reopenedFixture.rejectCommits = false
+        assertTrue(reopened.recoverAuthentication())
+        assertEquals("old-token", reopened.loadToken(INSTANCE_A))
+        assertTrue(reopened.clearToken(INSTANCE_A))
+        assertTrue(reopened.clearCredentials(INSTANCE_A))
+        val finalRestart = reopenedFixture.coldReopen().open()
+        assertNull(finalRestart.loadToken(INSTANCE_A))
+        assertNull(finalRestart.loadCredentials(INSTANCE_A))
+    }
+
+    /** COMMITTED 仅为清理日志失败时保留新提交；冷启动无论 unlink 前后失败都不能回滚账号。 */
+    @Test fun coldRestartAfterCommittedJournalCleanupFailureKeepsCandidateAuthentication() {
+        for (deleteBeforeFailure in listOf(false, true)) {
+            val fixture = SecretStoreFixture()
+            val store = fixture.open()
+            store.setRememberCredentials(INSTANCE_A, true)
+            store.saveToken(INSTANCE_A, "old-token")
+            store.saveCredentials(INSTANCE_A, "old", "old-password")
+            fixture.journalDisk.failClear = true
+            fixture.journalDisk.failClearAfterDelete = deleteBeforeFailure
+
+            assertTrue(store.commitAuthentication(
+                SavedServerEntry("new", "A", INSTANCE_A, "new", 3),
+                "new-token", true, "new" to "new-password", true, {},
+            ).isSuccess)
+            val reopenedFixture = fixture.coldReopen()
+            reopenedFixture.journalDisk.failClear = false
+            reopenedFixture.journalDisk.failClearAfterDelete = false
+            val reopened = reopenedFixture.open()
+            assertEquals("new-token", reopened.loadToken(INSTANCE_A))
+            assertEquals("new" to "new-password", reopened.loadCredentials(INSTANCE_A))
+            assertEquals("new", reopened.loadServers().single { it.url == INSTANCE_A }.username)
+            assertEquals(INSTANCE_A, reopened.activeServerUrl())
+        }
+    }
+
+    /** COMMITTED 清理后第二次日志读取失败必须拒绝新登录，避免覆盖旧日志并遗失其备份引用。 */
+    @Test fun journalReadFailureBetweenRecoveryAndNewTransactionBlocksCommit() {
+        val fixture = SecretStoreFixture()
+        val store = fixture.open()
+        val tokenKey = "tok_v2_${NativeSecretStore.instanceId(INSTANCE_A)}"
+        fixture.journalDisk.record = AuthenticationJournalRecord(
+            "0123456789abcdef0123456789abcdef",
+            AuthenticationJournalPhase.COMMITTED,
+            setOf(tokenKey, "saved_servers_v1", "active_server_url_v1"),
+        )
+        fixture.journalDisk.failClear = true
+        fixture.journalDisk.failReadAt = fixture.journalDisk.readCount + 2
+        fixture.committedKeys.clear()
+
+        val result = store.commitAuthentication(
+            SavedServerEntry("new", "A", INSTANCE_A, "new", 3),
+            "candidate-token", true, null, false, {},
+        )
+        assertTrue(result.isFailure)
+        assertFalse(fixture.committedKeys.any { tokenKey in it })
+        assertFalse(fixture.prefs.contains(tokenKey))
+        assertEquals(AuthenticationJournalPhase.COMMITTED, fixture.journalDisk.record?.phase)
+    }
+
+    /** 不完整的 PRESENT 标记/密文快照必须保留候选值和 PREPARED 日志，不能假装恢复成功。 */
+    @Test fun malformedAuthenticationBackupFailsClosedWithoutRemovingOriginalValue() {
+        val fixture = SecretStoreFixture()
+        val store = fixture.open()
+        store.saveToken(INSTANCE_A, "original-token")
+        val tokenKey = "tok_v2_${NativeSecretStore.instanceId(INSTANCE_A)}"
+        val transactionId = "0123456789abcdef0123456789abcdef"
+        val candidate = "candidate-encrypted-record"
+        fixture.prefs.edit()
+            .putBoolean("auth_backup_present_v1_${transactionId}_0", true)
+            .putString(tokenKey, candidate)
+            .commit()
+        fixture.journalDisk.record = AuthenticationJournalRecord(
+            transactionId, AuthenticationJournalPhase.PREPARED, setOf(tokenKey),
+        )
+
+        assertNull(store.loadToken(INSTANCE_A))
+        assertEquals(AuthenticationJournalPhase.PREPARED, fixture.journalDisk.record?.phase)
+        assertEquals(candidate, fixture.prefs.getString(tokenKey, null))
+        assertTrue(fixture.prefs.contains("auth_backup_present_v1_${transactionId}_0"))
+        assertTrue(store.authenticationRecoveryNotice.orEmpty().contains("恢复失败"))
+    }
+
+    /** 文件日志以同步文件内容和原子替换维持阶段，清理后重开必须确认确实无记录。 */
+    @Test fun fileAuthenticationJournalRoundTripsAndClearsDurableRecord() {
+        val root = java.io.File("/Volumes/DISK/TmpBuild/moviepilot-remediation-r03/journal-tests")
+        val directory = java.io.File(root, java.util.UUID.randomUUID().toString())
+        assertTrue(directory.mkdirs())
+        try {
+            val journal = FileAuthenticationJournal(directory) { }
+            val record = AuthenticationJournalRecord(
+                "0123456789abcdef0123456789abcdef",
+                AuthenticationJournalPhase.PREPARED,
+                setOf("tok_v2_${NativeSecretStore.instanceId(INSTANCE_A)}", "saved_servers_v1", "active_server_url_v1"),
+            )
+            journal.write(record)
+            assertEquals(record, FileAuthenticationJournal(directory) { }.read())
+            journal.write(record.copy(phase = AuthenticationJournalPhase.COMMITTED))
+            assertEquals(AuthenticationJournalPhase.COMMITTED, FileAuthenticationJournal(directory) { }.read()?.phase)
+            journal.clear()
+            assertNull(FileAuthenticationJournal(directory) { }.read())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     companion object {
         private const val INSTANCE_A = "https://nas.invalid/Aa"
         private const val INSTANCE_B = "https://nas.invalid/BB"
@@ -421,12 +679,49 @@ class NativeSecretStoreTest {
 }
 
 /** 隔离每个测试的偏好文件，只替换 Android 系统存储与密钥托管边界。 */
-private class SecretStoreFixture(val cipher: NativeSecretCipher = JvmSecretCipher()) {
+private class SecretStoreFixture(
+    val cipher: NativeSecretCipher = JvmSecretCipher(),
+    initialDisk: Map<String, Any> = emptyMap(),
+    val journalDisk: TestAuthenticationJournalDisk = TestAuthenticationJournalDisk(),
+) {
+    val preferenceDisk = TestPreferencesDisk(initialDisk)
+    val journal = TestAuthenticationJournal(journalDisk)
     var rejectCommits: Boolean = false
-    val prefs: SharedPreferences = isolatedPreferences { !rejectCommits }
+    var throwCommits: Boolean = false
+    var rejectNextCommits: Int = 0
+    var rejectCommitAt: Int? = null
+    private var commitNumber = 0
+    var applyRejectedCommit: Boolean = false
+    var beforeCommit: (() -> Unit)? = null
+    val committedKeys = mutableListOf<Set<String>>()
+    val prefs: SharedPreferences = isolatedPreferences(
+        state = preferenceDisk,
+        canCommit = {
+            commitNumber++
+            if (rejectNextCommits > 0) { rejectNextCommits--; false }
+            else if (rejectCommitAt == commitNumber) false
+            else !rejectCommits
+        },
+        throwCommit = { throwCommits },
+        applyRejected = { applyRejectedCommit },
+        beforeCommit = { beforeCommit?.invoke() },
+        onCommit = { keys -> committedKeys += keys.filterNot { it.startsWith("auth_backup_") }.toSet() },
+    )
 
     /** 在同一偏好文件上重建生产存储，模拟进程重启与初始化迁移。 */
-    fun open(): NativeSecretStore = NativeSecretStore(prefs, cipher)
+    fun open(): NativeSecretStore = NativeSecretStore(prefs, cipher, journal)
+
+    /** 冷重启只装入已提交的磁盘快照，并复用外置认证日志。 */
+    fun coldReopen(rejectCommits: Boolean = false): SecretStoreFixture =
+        SecretStoreFixture(cipher, preferenceDisk.diskSnapshot(), journalDisk).also { it.rejectCommits = rejectCommits }
+}
+
+/** 独立模拟 SharedPreferences 内存视图与严格 commit 后的磁盘快照。 */
+private class TestPreferencesDisk(initial: Map<String, Any> = emptyMap()) {
+    val memory = initial.toMutableMap()
+    val disk = initial.toMutableMap()
+    /** 模拟进程重启，仅保留 commit 成功写入的独立磁盘副本。 */
+    fun diskSnapshot(): Map<String, Any> = disk.toMap()
 }
 
 /** 在加密边界控制一次真实存储写入的时序，复现登录迟到与关闭密码记忆的交错。 */
@@ -444,7 +739,7 @@ private class BlockingSecretCipher(private val beforeEncrypt: () -> Unit) : Nati
 }
 
 /** 使用合成密钥和真实 AES-GCM，避免把生产加密边界替换成恒等变换。 */
-private class JvmSecretCipher : NativeSecretCipher {
+internal class JvmSecretCipher : NativeSecretCipher {
     private val key = SecretKeySpec(ByteArray(32) { index -> (index + 1).toByte() }, "AES")
 
     /** 每条记录生成独立 IV，保留与设备密文一致的 IV 与认证标签语义。 */
@@ -465,8 +760,15 @@ private class JvmSecretCipher : NativeSecretCipher {
 }
 
 /** 内存偏好遵守编辑器在 apply / commit 时整批可见的语义，不模拟实例绑定或迁移逻辑。 */
-private fun isolatedPreferences(canCommit: () -> Boolean): SharedPreferences {
-    val values = linkedMapOf<String, Any>()
+private fun isolatedPreferences(
+    state: TestPreferencesDisk,
+    canCommit: () -> Boolean,
+    throwCommit: () -> Boolean = { false },
+    applyRejected: () -> Boolean = { false },
+    beforeCommit: () -> Unit = {},
+    onCommit: (Set<String>) -> Unit = {},
+): SharedPreferences {
+    val values = state.memory
 
     /** 每次 edit 使用独立草稿，移除与清空只在提交时影响读者。 */
     fun editor(): SharedPreferences.Editor {
@@ -481,15 +783,22 @@ private fun isolatedPreferences(canCommit: () -> Boolean): SharedPreferences {
                 "clear" -> { clearsAll = true; proxy }
                 "remove" -> { pending[args!![0] as String] = null; proxy }
                 "apply", "commit" -> {
-                    if (method.name == "commit" && !canCommit()) {
-                        false
-                    } else {
+                    if (method.name == "commit") { beforeCommit(); onCommit(pending.keys.toSet()) }
+                    if (method.name == "commit" && throwCommit()) throw java.io.IOException("synthetic commit interruption")
+                    val accepted = method.name != "commit" || canCommit()
+                    if (accepted || applyRejected()) {
                         if (clearsAll) values.clear()
                         pending.forEach { (key, value) ->
                             if (value == null) values.remove(key) else values[key] = value
                         }
-                        if (method.name == "commit") true else null
                     }
+                    if (method.name == "commit" && accepted) {
+                        if (clearsAll) state.disk.clear()
+                        pending.forEach { (key, value) ->
+                            if (value == null) state.disk.remove(key) else state.disk[key] = value
+                        }
+                    }
+                    if (method.name == "commit") accepted else null
                 }
                 else -> {
                     if (method.name.startsWith("put")) {
@@ -514,4 +823,35 @@ private fun isolatedPreferences(canCommit: () -> Boolean): SharedPreferences {
             else -> if (method.name.startsWith("get")) values[args!![0]] ?: args[1] else null
         }
     } as SharedPreferences
+}
+
+/** 测试 journal 磁盘快照，可分别注入同步、删除及读取失败。 */
+internal class TestAuthenticationJournalDisk(var record: AuthenticationJournalRecord? = null) {
+    var failReads = false
+    var failReadAt: Int? = null
+    var readCount: Int = 0
+    var failWritePhase: AuthenticationJournalPhase? = null
+    var failClear = false
+    var failClearAfterDelete = false
+}
+
+/** 测试专用独立日志介质；记录与 Preferences 磁盘快照分离。 */
+internal class TestAuthenticationJournal(private val disk: TestAuthenticationJournalDisk = TestAuthenticationJournalDisk()) : AuthenticationJournal {
+    /** 冷启动只从日志磁盘状态读取，不依赖上次对象内存。 */
+    override fun read(): AuthenticationJournalRecord? {
+        disk.readCount++
+        check(!disk.failReads && disk.failReadAt != disk.readCount) { "synthetic journal read failure" }
+        return disk.record?.copy(keys = disk.record!!.keys.toSet())
+    }
+    /** 写入阶段状态可控，模拟完成 fsync 前失败或落盘后回执丢失。 */
+    override fun write(record: AuthenticationJournalRecord) {
+        if (disk.failWritePhase == record.phase) throw java.io.IOException("synthetic journal write failure")
+        disk.record = record.copy(keys = record.keys.toSet())
+    }
+    /** 删除可以在元数据确认前或删除后抛错，供 COMMITTED GC 恢复回归。 */
+    override fun clear() {
+        if (disk.failClear && !disk.failClearAfterDelete) throw java.io.IOException("synthetic journal unlink failure")
+        disk.record = null
+        if (disk.failClear && disk.failClearAfterDelete) throw java.io.IOException("synthetic journal directory sync failure")
+    }
 }

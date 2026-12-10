@@ -197,6 +197,7 @@ import kotlin.math.roundToInt
  * Android Material 3 设置主中心：
  * 真实存储空间卡、三枚快捷统计磁贴、完整基础与个性设置入口、下拉刷新与顶部状态栏渐进模糊。
  */
+/** MoviePilot 设置中心；退出结果可反馈持久化失败，避免界面宣称已退出而令牌仍留在磁盘。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsHubScreen(
@@ -217,7 +218,7 @@ fun SettingsHubScreen(
     onOpenAppearance: () -> Unit,
     onOpenPlugins: () -> Unit,
     onOpenServerUpdate: () -> Unit = {},
-    onLogout: () -> Unit,
+    onLogout: () -> Boolean,
     onSwitchServer: (() -> Unit)? = null,
     onOpenChannelAuth: () -> Unit = {},
     onSendTestNotification: (() -> Boolean)? = null,
@@ -640,7 +641,11 @@ fun SettingsHubScreen(
                                     iconTint = colors.danger,
                                     iconContainerColor = colors.danger.copy(alpha = 0.14f),
                                     titleColor = colors.danger,
-                                    onClick = onLogout,
+                                    onClick = {
+                                        if (!onLogout()) scope.launch {
+                                            snackbar?.showSnackbar("退出失败，本机登录状态未能安全保存；请重试")
+                                        }
+                                    },
                                     trailing = {},
                                 )
                             }

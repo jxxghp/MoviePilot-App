@@ -101,6 +101,361 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 同实例换账号或换实例后，旧成功、失败与 OTP 均成为静默撤销，不触碰新账号。 */
+    @Test fun latePasswordResponsesCannotReplaceNewLoginOrDisplayOtp() = runBlocking {
+        for ((status, response) in listOf(
+            200 to """{"access_token":"synthetic-old","user_name":"old"}""",
+            401 to """{"detail":"synthetic-old-error"}""",
+            401 to """{"data":{"mfa_methods":["otp"]}}""",
+        )) for (sameInstance in listOf(false, true)) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val requests = java.util.concurrent.atomic.AtomicInteger()
+            api.passwordLogin = { exchange ->
+                if (requests.incrementAndGet() == 1) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(status, response)
+                } else exchange.reply(200, """{"access_token":"synthetic-new","user_name":"new"}""")
+            }
+            api.currentUser = { exchange ->
+                assertFalse(exchange.requestHeaders["Authorization"].orEmpty().contains("Bearer synthetic-old"))
+                exchange.reply(200, """{"id":9,"name":"new","is_active":true,"permissions":{}}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic-old-password") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                val target = if (sameInstance) url else repo.connectServer("${api.base}/b").getOrThrow()
+                assertTrue(repo.login(target, "new", "synthetic-new-password") is LoginOutcome.Success)
+                val auth = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(auth, repo.session.value)
+                assertEquals("synthetic-new", (auth as SessionState.Authenticated).token)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 页面离开、注销和遗忘同步作废旧 ticket，迟到成功不能持久化或激活会话。 */
+    @Test fun leavingOrRevokingPasswordAttemptDiscardsLateSuccess() = runBlocking {
+        for (action in listOf("page", "connection", "logout", "forget")) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.passwordLogin = { exchange ->
+                started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"access_token":"synthetic-old"}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val ticket = repo.beginLoginAttempt(url)
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic", attempt = ticket) }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                when (action) {
+                    "page" -> repo.cancelLoginAttempt(ticket)
+                    "connection" -> repo.openServerConnection()
+                    "logout" -> repo.logout()
+                    else -> repo.forgetServer(url)
+                }
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertNull(repo.secretStore.loadToken(url))
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 本地令牌删除失败时显式登出与遗忘必须保留活跃会话，修复存储后才能完成操作。 */
+    @Test fun logoutAndForgetStorageFailurePreservesAuthenticatedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            assertTrue(repo.login(url, "member", "synthetic") is LoginOutcome.Success)
+            val authenticated = repo.session.value
+
+            context.rejectCommits = true
+            assertFalse(repo.logout())
+            assertSame(authenticated, repo.session.value)
+            assertEquals("synthetic-a-7", repo.secretStore.loadToken(url))
+            assertTrue(repo.secretStore.loadServers().any { it.url == url })
+            assertFalse(repo.forgetServer(url))
+            assertSame(authenticated, repo.session.value)
+            assertEquals("synthetic-a-7", repo.secretStore.loadToken(url))
+            assertTrue(repo.secretStore.loadServers().any { it.url == url })
+
+            context.rejectCommits = false
+            assertTrue(repo.logout())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.secretStore.loadToken(url))
+        }
+    }
+
+    /** 连接新实例的目录和活动地址共用一次提交；提交失败不遗留半完成地址或替换当前会话。 */
+    @Test fun failedServerActivationPreservesDirectoryActiveAddressAndSession() {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            val originalUrl = repo.connectServer("${api.base}/a").getOrThrow()
+            val originalSession = repo.session.value
+            assertEquals(originalUrl, repo.secretStore.activeServerUrl())
+            assertEquals(listOf(originalUrl), repo.secretStore.loadServers().map { it.url })
+
+            context.rejectCommits = true
+            val result = repo.connectServer("${api.base}/b")
+
+            assertTrue(result.isFailure)
+            assertSame(originalSession, repo.session.value)
+            assertEquals(originalUrl, repo.secretStore.activeServerUrl())
+            assertEquals(listOf(originalUrl), repo.secretStore.loadServers().map { it.url })
+        }
+    }
+
+    /** 身份补读挂起时新登录已生效，旧资料不得提交，也不能再请求旧实例的图片配置。 */
+    @Test fun latePasswordIdentityCannotPersistOrHydrateNewSession() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val identities = java.util.concurrent.atomic.AtomicInteger()
+            val settings = CopyOnWriteArrayList<String>()
+            api.currentUser = { exchange ->
+                if (identities.incrementAndGet() == 1) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"id":7,"name":"old"}""")
+                } else exchange.reply(200, """{"id":9,"name":"new"}""")
+            }
+            api.systemGlobal = { exchange -> settings += exchange.requestURI.path; exchange.reply(200, "{}") }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                api.login(repo, "b", 9)
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertTrue(settings.none { it.startsWith("/a/") })
+                assertEquals("new", (expected as SessionState.Authenticated).identity.name)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 网络协程取消须保持取消语义，不能被转换成网络失败或登录成功。 */
+    @Test fun canceledPasswordNetworkJobNeverCommits() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.passwordLogin = { exchange ->
+                started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"access_token":"synthetic-canceled"}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                old.cancel(); release.countDown(); old.join()
+                assertTrue(old.isCancelled)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+                assertNull(repo.secretStore.loadToken(url))
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 图片策略补读只能写原代次；旧 hydration 不得为新会话预热 Cookie 或补读用户。 */
+    @Test fun oldHydrationStopsAfterLateImageSettings() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val hold = java.util.concurrent.atomic.AtomicBoolean(false)
+            val identities = java.util.concurrent.atomic.AtomicInteger()
+            api.currentUser = { exchange ->
+                identities.incrementAndGet()
+                exchange.reply(200, """{"id":9,"name":"new"}""")
+            }
+            api.systemGlobal = { exchange ->
+                if (exchange.requestURI.path.startsWith("/a/") && hold.get()) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"TMDB_IMAGE_DOMAIN":"stale.invalid"}""")
+                } else exchange.reply(200, """{"TMDB_IMAGE_DOMAIN":"current.invalid"}""")
+            }
+            val repo = repository(); api.login(repo, "a"); hold.set(true)
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.hydrateAuthenticatedSession() }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                api.login(repo, "b", 9)
+                val expected = repo.session.value; val count = identities.get()
+                release.countDown(); pending.await()
+                assertSame(expected, repo.session.value)
+                assertEquals(count, identities.get())
+                assertEquals("current.invalid", repo.globalImageConfig.tmdbImageDomain)
+                assertNull(repo.secretStore.loadGlobalImageConfig("${api.base}/a")?.takeIf { it.tmdbImageDomain == "stale.invalid" })
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** ticket 绑定仓库与规范化实例，不能由另一个仓库或另一地址复用。 */
+    @Test fun loginAttemptTicketCannotBeReboundAndOldCancelCannotRevokeNewAttempt() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = repo.beginLoginAttempt(url); val current = repo.beginLoginAttempt(url)
+            repo.cancelLoginAttempt(old)
+            assertTrue(repo.isLoginAttemptCurrent(current))
+            assertFalse(repo.isLoginAttemptCurrent(old))
+            assertTrue((repo.login("${api.base}/b", "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue((repository().login(url, "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue(repo.login(url, "member", "synthetic", attempt = current) is LoginOutcome.Success)
+            assertTrue(repo.isLoginAttemptCurrent(current))
+        }
+    }
+
+    /** Keystore 加密进行中取消必须回滚已写秘密，不能激活会话或复活记住的密码。 */
+    @Test fun cancelDuringSecretEncryptionRollsBackTokenAndCredentials() = runBlocking {
+        for (blockCredential in listOf(false, true)) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val context = MemoryContext.create()
+            val repo = testRepository(context)
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val cipher = object : NativeSecretCipher {
+                /** 测试仅替换系统密钥服务，生产存储与会话提交逻辑保持不变。 */
+                override fun encrypt(plain: String): String {
+                    if (plain.contains(if (blockCredential) "synthetic-password-cancel" else "synthetic-a-7")) {
+                        started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    return java.util.Base64.getEncoder().encodeToString(plain.toByteArray())
+                }
+                /** 读取测试进程内的合成密文以验证存储回滚，不涉及真实用户秘密。 */
+                override fun decrypt(encoded: String): String? = String(java.util.Base64.getDecoder().decode(encoded))
+            }
+            NativeSecretStore::class.java.getDeclaredField("cipher").apply { isAccessible = true }.set(repo.secretStore, cipher)
+            repo.secretStore.keepLogin = true
+            repo.secretStore.setRememberCredentials(url, true)
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic-password-cancel") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                pending.cancel(); release.countDown(); pending.join()
+                assertTrue(pending.isCancelled)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+                assertNull(repo.secretStore.loadToken(url))
+                assertNull(repo.secretStore.loadCredentials(url))
+                assertEquals("", repo.savedServers.value.single().username)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 兼容通行密钥的入口探测挂起时密码重试开始，旧响应不得继续 start 或影响新尝试。 */
+    @Test fun compatiblePasskeyLateMarkerCannotContinueAfterPasswordRetry() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val starts = java.util.concurrent.atomic.AtomicInteger()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native-passkey.json")) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"protocol":"moviepilot.passkey","version":1}""")
+                } else { starts.incrementAndGet(); exchange.reply(404, "{}") }
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) {
+                repo.loginWithPasskey(url) { error("旧尝试不可拉起浏览器") }
+            }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                val retry = repo.beginLoginAttempt(url)
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertTrue(repo.isLoginAttemptCurrent(retry))
+                assertEquals(0, starts.get())
+                assertTrue(repo.login(url, "member", "synthetic", attempt = retry) is LoginOutcome.Success)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 原生通行密钥系统面板成功或失败都受统一 ticket 约束，密码重试无需等会话激活即可撤销它。 */
+    @Test fun nativePasskeyPanelResultCannotOutlivePasswordAttempt() = runBlocking {
+        for (fail in listOf(false, true)) ApiFixture().use { api ->
+            val finishes = java.util.concurrent.atomic.AtomicInteger()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else { finishes.incrementAndGet(); exchange.reply(404, "{}") }
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            var retry: LoginAttemptSnapshot? = null
+            val result = repo.loginWithNativePasskey(url) {
+                retry = repo.beginLoginAttempt(url)
+                if (fail) throw NativePasskeyException("synthetic-late-failure")
+                """{"type":"public-key","id":"local"}"""
+            }
+            assertTrue((result as LoginOutcome.Failure).canceled)
+            assertEquals(0, finishes.get())
+            assertTrue(repo.isLoginAttemptCurrent(checkNotNull(retry)))
+            assertTrue(repo.login(url, "member", "synthetic", attempt = checkNotNull(retry)) is LoginOutcome.Success)
+        }
+    }
+
+    /** 原生 finish 或身份确认返回过晚，不得覆盖已完成的新密码会话。 */
+    @Test fun nativePasskeyLateFinishAndIdentityCannotReplaceNewPasswordSession() = runBlocking {
+        for (phase in listOf("finish", "identity")) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else if (exchange.requestURI.path.endsWith("/native/authenticate/finish")) {
+                    if (phase == "finish") { started.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    exchange.reply(200, """{"access_token":"synthetic-native-old","user_name":"old"}""")
+                } else exchange.reply(404, "{}")
+            }
+            api.currentUser = { exchange ->
+                if (exchange.requestHeaders["Authorization"].orEmpty().contains("Bearer synthetic-native-old")) {
+                    if (phase == "identity") { started.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    exchange.reply(200, """{"id":7,"name":"old","is_active":true}""")
+                } else exchange.reply(200, """{"id":9,"name":"new","is_active":true}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) {
+                repo.loginWithNativePasskey(url) { """{"type":"public-key","id":"local"}""" }
+            }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                assertTrue(repo.login(url, "new", "synthetic") is LoginOutcome.Success)
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertEquals("new", (expected as SessionState.Authenticated).identity.name)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 候选登录身份确认不能在传输层按相同令牌重新绑定当前会话的失效回调。 */
+    @Test fun candidateIdentityUnauthorizedCannotExpireExistingSession() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.session.value
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("candidate identity is not an active session") }
+            api.currentUser = { it.reply(401, "{}") }
+            val result = repo.login("${api.base}/a", "member", "synthetic")
+            assertTrue(result is LoginOutcome.Failure)
+            assertSame(original, repo.session.value)
+            assertEquals(0, recaptures.get())
+        }
+    }
+
+    /** 普通鉴权请求也固定仓库已捕获回调；当前 401 登出，普通无权限 403 保留会话。 */
+    @Test fun regularRequestsPinAuthHandlerAndKeepOrdinaryForbiddenSession() = runBlocking {
+        for (status in listOf(401, 403)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.session.value
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("must not recapture in IO") }
+            api.route = { it.reply(status, """{"detail":"没有权限访问此资源"}""") }
+            val response = repo.authedRequest(listOf("ownership"))
+            assertEquals(0, recaptures.get())
+            if (status == 401) {
+                assertTrue(response.isFailure)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+            } else {
+                assertEquals(403, response.getOrThrow().status)
+                assertSame(original, repo.session.value)
+            }
+        }
+    }
+
     /** 排期使用真实 HTTP 鉴权通道，保留来源/季/剧集组，刷新后重新拉取且切会话不复用旧结果。 */
     @Test fun subscribeAirScheduleUsesMediaIdentityAndSessionCache() = runBlocking {
         ApiFixture().use { api ->
@@ -2949,7 +3304,7 @@ class NativeApiRegressionTest {
                 }
             }
             val context = MemoryContext.create()
-            val repo = MoviePilotRepository(context).also {
+            val repo = testRepository(context).also {
                 it.secretStore.keepLogin = false
             }
             api.login(repo, "a")
@@ -3189,7 +3544,7 @@ class NativeApiRegressionTest {
                 }
             }
             val context = MemoryContext.create()
-            val repo = MoviePilotRepository(context).also {
+            val repo = testRepository(context).also {
                 it.secretStore.keepLogin = false
             }
             api.login(repo, "a")
@@ -3604,7 +3959,7 @@ class NativeApiRegressionTest {
     }
 
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
-    private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
+    private fun repository(): MoviePilotRepository = testRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
     }
 }
@@ -3662,6 +4017,9 @@ private class ApiFixture : AutoCloseable {
         this.account = account
         val url = repo.connectServer("$base/$instance").getOrThrow()
         check(repo.login(url, "member-$account", "synthetic") is LoginOutcome.Success)
+        // 模拟根页面成功后的图片与 Cookie bootstrap；登录本身在激活时同步返回。
+        repo.refreshGlobalImageSettings(url)
+        repo.primeResourceCookie()
     }
 
     /** 停止本案例全部 HTTP 工作线程。 */
@@ -3689,11 +4047,12 @@ private class TestExchange(request: RecordedRequest) {
 /** JVM 平台替身只替换 Context/偏好接口，网络、会话和 Rust 算法仍使用生产实现。 */
 private class MemoryContext : ContextWrapper(null) {
     private lateinit var stores: MutableMap<String, SharedPreferences>
+    var rejectCommits: Boolean = false
     /** 返回本案例自身，避免委托到无 Android Runtime 的父上下文。 */
     override fun getApplicationContext(): Context = this
     /** 按偏好文件隔离内存值，与 Android SharedPreferences 的立即可见语义一致。 */
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-        stores.getOrPut(name) { memoryPreferences() }
+        stores.getOrPut(name) { memoryPreferences { !rejectCommits } }
 
     companion object {
         /** 绕过 android.jar 的占位构造器；实际测试不执行任何 Android 系统服务。 */
@@ -3709,25 +4068,37 @@ private class MemoryContext : ContextWrapper(null) {
 }
 
 /** 用动态接口替身实现偏好读写，不模拟生产认证或传输逻辑。 */
-private fun memoryPreferences(): SharedPreferences {
+private fun memoryPreferences(canCommit: () -> Boolean): SharedPreferences {
     val values = java.util.concurrent.ConcurrentHashMap<String, Any>()
-    lateinit var editor: SharedPreferences.Editor
-    editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
-        arrayOf(SharedPreferences.Editor::class.java)) { _, method, args ->
-        when (method.name) {
-            "apply" -> null
-            "commit" -> true
-            "clear" -> { values.clear(); editor }
-            "remove" -> { values.remove(args!![0]); editor }
-            else -> { if (method.name.startsWith("put")) {
-                if (args!![1] == null) values.remove(args[0]) else values[args[0] as String] = args[1]
-            }; editor }
-        }
-    } as SharedPreferences.Editor
+    /** 新建待提交编辑器；commit 失败仍先变更当前内存视图，模拟 Android SharedPreferences 行为。 */
+    fun editor(): SharedPreferences.Editor {
+        val pending = linkedMapOf<String, Any?>()
+        var clearsAll = false
+        lateinit var current: SharedPreferences.Editor
+        current = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
+            arrayOf(SharedPreferences.Editor::class.java)) { _, method, args ->
+            when (method.name) {
+                "clear" -> { clearsAll = true; current }
+                "remove" -> { pending[args!![0] as String] = null; current }
+                "apply", "commit" -> {
+                    if (clearsAll) values.clear()
+                    pending.forEach { (key, value) ->
+                        if (value == null) values.remove(key) else values[key] = value
+                    }
+                    if (method.name == "commit") canCommit() else null
+                }
+                else -> {
+                    if (method.name.startsWith("put")) pending[args!![0] as String] = args[1]
+                    current
+                }
+            }
+        } as SharedPreferences.Editor
+        return current
+    }
     return Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
         arrayOf(SharedPreferences::class.java)) { _, method, args ->
         when (method.name) {
-            "edit" -> editor
+            "edit" -> editor()
             "getAll" -> values.toMap()
             "contains" -> values.containsKey(args!![0])
             else -> if (method.name.startsWith("get")) values[args!![0]] ?: args[1] else null
@@ -3735,3 +4106,8 @@ private fun memoryPreferences(): SharedPreferences {
     } as SharedPreferences
 
 }
+
+/** 仅测试显式注入独立日志介质；网络、存储提交和生产秘密读取均保持真实实现。 */
+private fun testRepository(context: Context, cipher: NativeSecretCipher = AndroidKeystoreSecretCipher()): MoviePilotRepository = MoviePilotRepository(context,
+    NativeSecretStore(context.getSharedPreferences("mp_native_secure_store", Context.MODE_PRIVATE),
+        cipher, TestAuthenticationJournal()))
