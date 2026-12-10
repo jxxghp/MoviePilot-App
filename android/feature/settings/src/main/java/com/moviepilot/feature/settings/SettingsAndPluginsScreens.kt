@@ -562,11 +562,6 @@ fun SettingsHubScreen(
                                     },
                                 )
                                 NativeSettingsDivider()
-                                if (isAdmin) {
-                                    SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
-                                    NativeSettingsDivider()
-                                }
-                                NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.VerifiedUser,
                                     title = "锁屏后台保活",
@@ -584,6 +579,11 @@ fun SettingsHubScreen(
                                         }
                                     },
                                 )
+                                NativeSettingsDivider()
+                                if (isAdmin) {
+                                    SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
+                                    NativeSettingsDivider()
+                                }
                                 SettingsRow(Icons.Outlined.Palette, "外观与主题", appearance.summaryText, onOpenAppearance)
                                 NativeSettingsDivider()
                                 SettingsRow(
