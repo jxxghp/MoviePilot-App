@@ -6,6 +6,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [三端实现一致性与完整性审计](three-platform-implementation-audit.md) | 基于 2026-12-10 源码核对三端功能差异、核心风险、代码依据与分项验收建议 |
+| [三端整改路线图](three-platform-remediation-roadmap.md) | 39 组审计项的阶段、叶子、依赖、验收标准与实施状态 |
 | [Vue 联邦插件本地运行时](vue-plugin-local-runtime-design.md) | 本地联邦壳、预热池、虚拟同源、原生桥接和视觉融合方案 |
 | [原生视频播放控制](player-controls.md) | 三端统一布局、手动横竖屏与章节进度条 |
 | [多内核播放](multi-engine-playback-design.md) | 原生与增强播放内核、切换和失败回退设计 |
