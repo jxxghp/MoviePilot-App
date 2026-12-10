@@ -166,6 +166,7 @@ import com.moviepilot.designsystem.PluginIconAccentCache
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
+import com.moviepilot.designsystem.AndroidKeepAlivePreferencesStore
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
 import com.moviepilot.designsystem.contrastingForeground
 import com.moviepilot.designsystem.pluginCardBannerBackground
@@ -230,6 +231,7 @@ fun SettingsHubScreen(
     val scope = rememberCoroutineScope()
     val playbackPrefs = remember(context) { PlaybackPreferencesStore(context) }
     val systemNotifPrefs = remember(context) { SystemNotificationPreferencesStore(context) }
+    val keepAlivePrefs = remember(context) { AndroidKeepAlivePreferencesStore(context) }
     var osNotifGranted by remember { mutableStateOf(hasAndroidSystemNotificationPermission(context)) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
@@ -558,6 +560,24 @@ fun SettingsHubScreen(
                                         }
                                     } else {
                                         null
+                                    },
+                                )
+                                NativeSettingsDivider()
+                                SettingsRow(
+                                    icon = Icons.Outlined.NotificationsActive,
+                                    title = "锁屏后台保活",
+                                    value = if (keepAlivePrefs.backgroundKeepAliveEnabled) "已开启" else "已关闭",
+                                    onClick = {
+                                        keepAlivePrefs.updateEnabled(!keepAlivePrefs.backgroundKeepAliveEnabled)
+                                        scope.launch {
+                                            snackbar?.showSnackbar(
+                                                if (keepAlivePrefs.backgroundKeepAliveEnabled) {
+                                                    "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制"
+                                                } else {
+                                                    "已关闭锁屏后台保活"
+                                                },
+                                            )
+                                        }
                                     },
                                 )
                                 NativeSettingsDivider()

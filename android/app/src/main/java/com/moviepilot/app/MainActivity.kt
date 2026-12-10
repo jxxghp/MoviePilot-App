@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
 
         AndroidPushProvider.ensureChannels(this)
         AndroidAppUpdateSyncManager.observeForeground(applicationContext)
-        repository = MoviePilotRepository(applicationContext)
+        repository = (application as MoviePilotApplication).repository
         // 为 Coil 注入同源鉴权、Cookie 复用 OkHttpClient 与 data:image Base64 解码器，秒开全部海报、用户头像与站点图标
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)

@@ -73,6 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
@@ -90,6 +94,7 @@ import com.moviepilot.designsystem.MediaZoomDismissContainer
 import com.moviepilot.designsystem.MediaZoomTransitionController
 import com.moviepilot.designsystem.MoviePilotBottomNavigationBar
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.AndroidKeepAlivePreferencesStore
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remotePageFocus
@@ -1154,6 +1159,7 @@ fun MoviePilotRootShell(
     // 鉴权就绪后拉取权威用户信息（真实头像）、预热图片代理 Cookie，并在管理员实例允许时执行匿名版本统计上报
     val authKey = (session as? SessionState.Authenticated)?.let { "${it.serverUrl}|${it.token.takeLast(8)}" }
     val systemNotifPrefs = remember(context) { SystemNotificationPreferencesStore(context) }
+    val keepAlivePrefs = remember(context) { AndroidKeepAlivePreferencesStore(context) }
     var notifPermissionGrantVersion by remember { mutableIntStateOf(0) }
     val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -1180,25 +1186,41 @@ fun MoviePilotRootShell(
         }
     }
 
+    val notificationLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val notificationSession by repository.notificationSyncSession.collectAsState()
     LaunchedEffect(
-        authKey,
+        notificationSession,
         systemNotifPrefs.systemBarNotificationsEnabled,
         systemNotifPrefs.includePluginNotifications,
         systemNotifPrefs.includeSystemNotifications,
+        keepAlivePrefs.backgroundKeepAliveEnabled,
         notifPermissionGrantVersion,
+        notificationLifecycleOwner,
     ) {
-        val shouldSync = authKey != null &&
+        val shouldSync = notificationSession != null &&
             systemNotifPrefs.systemBarNotificationsEnabled &&
             (systemNotifPrefs.includePluginNotifications || systemNotifPrefs.includeSystemNotifications)
         AndroidNotificationSyncManager.syncBackgroundWork(context, enabled = shouldSync)
-        if (!shouldSync) return@LaunchedEffect
-        // 前台会话保持 30s 增量同步；进程被系统冻结期间由 WorkManager 继续轮询，
-        // 读取到的入库/订阅消息会登记内容失效，页面回到前台后按需补拉。
-        while (true) {
-            runCatching {
-                AndroidNotificationSyncManager.pollAndPostOnce(context, repository)
+        if (!shouldSync || !keepAlivePrefs.backgroundKeepAliveEnabled) {
+            MoviePilotKeepAliveService.stopIfRunning(context)
+            if (!shouldSync) return@LaunchedEffect
+        }
+        // Activity STARTED（用户可见，含画中画/半透明遮挡）时前台拉取；真正退到后台后自动暂停，
+        // 由保活服务接管后台轮询，未开启开关时仅保留 WorkManager 低频兜底。
+        notificationLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // 必须在用户可见时预启动前台服务，避免 Android 12+ 的后台启动限制。
+            // 服务在前台暂停自己的轮询，回到后台后才接管，不承诺绕过系统冻结或杀进程。
+            MoviePilotKeepAliveService.startIfEnabled(context)
+            while (true) {
+                try {
+                    AndroidNotificationSyncManager.pollAndPostOnce(context, repository)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // 单轮网络失败不终止后续 30 秒同步。
+                }
+                delay(30_000L)
             }
-            delay(30_000L)
         }
     }
 
