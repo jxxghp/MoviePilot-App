@@ -427,6 +427,18 @@ export class RustCoreBridge {
     return 'valid';
   }
 
+  /** 使用共享 Rust 内核按服务端身份规整当前用户权限，失败时由消费层闭锁。 */
+  static evaluatePermissionsJson(permissionsJson: string, isSuperuser: boolean): string {
+    try {
+      if (RustCoreBridge.nativeLib) {
+        return RustCoreBridge.nativeLib.evaluatePermissionsJson(permissionsJson, isSuperuser);
+      }
+    } catch {
+      // 消费层会把空结果视为解析失败，不以本地默认值放行。
+    }
+    return '';
+  }
+
   /** 动态评估插件表单 `v-if` / `v-show` 表达式。 */
   static evaluatePluginExpression(expr: string, modelJson: string): boolean {
     if (!expr || expr.trim().length === 0) { return true; }

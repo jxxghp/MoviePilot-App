@@ -35,6 +35,9 @@ import {
   MpCastMember,
   MpSeasonInfo,
   MoviePilotRepository,
+  HarmonyPermissionState,
+  harmonyPermissionsUnknown,
+  harmonyRouteDeniedReason,
   resolveStorage,
   findStorage,
   HarmonyUsageReporter
@@ -109,7 +112,8 @@ struct Index {
   @State private serverUrl: string = '';
   @State private userName: string = 'admin';
   @State private userAvatar: string = '';
-  @State private isSuperuser: boolean = true;
+  @State private isSuperuser: boolean = false;
+  @State private permissionState: HarmonyPermissionState = harmonyPermissionsUnknown();
   @State private userLevel: number = 1;
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
@@ -257,7 +261,9 @@ struct Index {
       if (activeSess && activeSess.serverUrl.length > 0 && activeSess.token.length > 0 && activeSess.keepLogin) {
         this.serverUrl = activeSess.serverUrl;
         this.userName = activeSess.userName || 'admin';
-        this.isSuperuser = activeSess.isSuperuser;
+        // 持久化快照只用于恢复连接，不作为当前权限授权来源；等待 /user/current。
+        this.isSuperuser = false;
+        this.permissionState = harmonyPermissionsUnknown();
         this.userAvatar = activeSess.userAvatar || '';
         this.userLevel = activeSess.userLevel ?? MoviePilotRepository.parseJwtLevel(activeSess.token) ?? 1;
         this.allowSelfSigned = activeSess.allowSelfSigned;
@@ -265,7 +271,12 @@ struct Index {
         repo.configureServer(activeSess.serverUrl, activeSess.allowSelfSigned);
         repo.setAuthToken(activeSess.token);
         repo.userLevel = this.userLevel;
-        repo.hydrateSession().catch(() => {});
+        await repo.hydrateSession();
+        this.permissionState = repo.permissionState;
+        this.userName = repo.userName || this.userName;
+        this.userAvatar = repo.userAvatar;
+        this.isSuperuser = repo.isSuperuser;
+        this.userLevel = repo.userLevel;
         this.authStage = 'main';
         HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
@@ -380,6 +391,11 @@ struct Index {
     try {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
       const kind = String(obj['kind'] ?? 'discover');
+      const denied = this.deepLinkDeniedReason(kind);
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
       if (kind === 'discover') {
         this.switchTab('discover');
       } else if (kind === 'explore') {
@@ -387,13 +403,13 @@ struct Index {
         if (src.length > 0) {
           this.exploreSource = src;
         }
-        this.routeStack = ['explore'];
+        this.pushRoute('explore');
       } else if (kind === 'subscriptions') {
         this.switchTab('subscribe');
       } else if (kind === 'subscribeCommunity') {
-        this.routeStack = ['subscribe_square'];
+        this.pushRoute('subscribe_square');
       } else if (kind === 'calendar') {
-        this.routeStack = ['calendar'];
+        this.pushRoute('calendar');
       } else if (kind === 'dashboard') {
         this.routeStack = [];
         this.switchTab('dashboard');
@@ -403,15 +419,15 @@ struct Index {
         const nextRev = (AppStorage.get<number>('mp_open_messages_revision') ?? 0) + 1;
         AppStorage.setOrCreate('mp_open_messages_revision', nextRev);
       } else if (kind === 'search') {
-        this.routeStack = ['search'];
+        this.pushRoute('search');
       } else if (kind === 'resources') {
         if (this.resourceSearchEnable) {
           this.resourceSearchKeyword = String(obj['keyword'] ?? obj['query'] ?? '');
-          this.routeStack = ['resources'];
+          this.pushRoute('resources');
         }
       } else if (kind === 'downloads') {
         if (this.resourceSearchEnable) {
-          this.routeStack = ['downloads'];
+          this.pushRoute('downloads');
         }
       } else if (kind === 'files') {
         this.fileOpenRequest = JSON.stringify({
@@ -419,22 +435,22 @@ struct Index {
           path: typeof obj['path'] === 'string' ? String(obj['path']) : '/',
           revision: ++this.fileOpenSequence
         });
-        this.routeStack = ['files'];
+        this.pushRoute('files');
       } else if (kind === 'history') {
-        this.routeStack = ['history'];
+        this.pushRoute('history');
       } else if (kind === 'workflows') {
-        this.routeStack = ['workflows'];
+        this.pushRoute('workflows');
       } else if (kind === 'sites') {
         if (this.resourceSearchEnable) {
-          this.routeStack = ['sites'];
+          this.pushRoute('sites');
         }
       } else if (kind === 'plugins') {
-        this.routeStack = ['plugins'];
+        this.pushRoute('plugins');
       } else if (kind === 'pluginDetail') {
         const pid = String(obj['plugin_id'] ?? '').trim();
         const surf = String(obj['surface'] ?? '').toLowerCase() === 'config' ? 'config' : 'dataPage';
         if (pid.length > 0) {
-          this.routeStack = ['plugins'];
+          this.pushRoute('plugins');
           MoviePilotRepository.shared().fetchPlugins('installed').then((list) => {
             const found = list.find((p) => p.id.toLowerCase() === pid.toLowerCase());
             if (found && found.renderMode.toLowerCase() === 'vue') {
@@ -448,11 +464,11 @@ struct Index {
         }
       } else if (kind === 'agent') {
         if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
-          this.routeStack = ['agent'];
+          this.pushRoute('agent');
         }
       } else if (kind === 'music' && this.musicEnabled) {
         this.exploreSource = 'music';
-        this.routeStack = ['explore'];
+        this.pushRoute('music');
       } else if (kind === 'playbackSettings') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'playback');
         this.routeStack = ['settings'];
@@ -491,7 +507,7 @@ struct Index {
         }
       } else if (kind === 'diagnostics') {
         const sec = String(obj['section'] ?? 'check');
-        this.routeStack = [`diag_${sec}`];
+        this.pushRoute(`diag_${sec}`);
       } else if (kind === 'mediaDetail') {
         const mediaId = String(obj['media_id'] ?? obj['id'] ?? '');
         if (mediaId.length > 0) {
@@ -516,7 +532,7 @@ struct Index {
             serverName: '',
             playUrl: ''
           };
-          this.routeStack = ['detail'];
+          this.pushRoute('detail');
         }
       }
     } catch {
@@ -526,6 +542,28 @@ struct Index {
 
   private currentRoute(): string {
     return this.routeStack.length > 0 ? this.routeStack[this.routeStack.length - 1] : 'tab';
+  }
+
+  /** 将深链动作映射到同一套路由权限门禁，拒绝时不修改导航栈。 */
+  private deepLinkDeniedReason(kind: string): string {
+    const routeByKind: Record<string, string> = {
+      explore: 'explore', subscriptions: 'subscriptions', subscribeCommunity: 'subscribe_square',
+      calendar: 'calendar', search: 'search', resources: 'resources', downloads: 'downloads',
+      files: 'files', history: 'history', workflows: 'workflows', sites: 'sites', plugins: 'plugins',
+      pluginDetail: 'pluginDetail', users: 'users', diagnostics: 'diag_check', mediaDetail: 'detail',
+      playMediaServerItem: 'mediaserver_detail', playStorageFile: 'files', music: 'music'
+    };
+    const route = routeByKind[kind];
+    return route ? harmonyRouteDeniedReason(route, this.permissionState, this.resourceSearchEnable, this.musicEnabled) : '';
+  }
+
+  /** 使用鸿蒙原生提示明确告知被权限或实例策略拦截的动作。 */
+  private showPermissionToast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
+    } catch {
+      // 页面退出时无法显示提示，不改变拒绝结果。
+    }
   }
 
   private activeMainTabIndex(): number {
@@ -543,6 +581,11 @@ struct Index {
   /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
   private pushRoute(route: string): void {
     if (this.resourceSearchEnable === false && (route === 'resources' || route === 'sites' || route === 'downloads')) {
+      return;
+    }
+    const denied = harmonyRouteDeniedReason(route, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+    if (denied.length > 0) {
+      this.showPermissionToast(denied);
       return;
     }
     if (route === 'files') {
@@ -575,6 +618,14 @@ struct Index {
   }
 
   private switchTab(tab: HarmonyMainTab): void {
+    const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
+    if (tabRoute.length > 0) {
+      const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
+    }
     this.selectedTab = tab;
     this.routeStack = [];
     this.routeZoomKeys = [];
@@ -724,6 +775,7 @@ struct Index {
     if (this.authStage !== 'login' || result.serverUrl !== this.serverUrl || !repo.isCommittedLogin(result)) { return; }
     const serverUrl = result.serverUrl ?? '';
     this.userName = result.userName; this.isSuperuser = result.isSuperuser; this.userAvatar = result.avatar;
+    this.permissionState = result.permissionState ?? harmonyPermissionsUnknown();
     this.userLevel = result.userLevel ?? MoviePilotRepository.parseJwtLevel(result.token) ?? 1;
     const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
       if (s.url === serverUrl) {
@@ -994,6 +1046,9 @@ struct Index {
 
       TabContent() {
         HarmonyMoreHubPage({
+          canSearch: this.permissionState.status === 'resolved' && this.permissionState.permissions?.search === true,
+          canManage: this.permissionState.status === 'resolved' && this.permissionState.permissions?.manage === true,
+          canAdmin: this.permissionState.status === 'resolved' && this.permissionState.permissions?.admin === true,
           onSelectRoute: (routeId: string) => {
             if (routeId === 'media_library') {
               this.activeLibraryId = '';

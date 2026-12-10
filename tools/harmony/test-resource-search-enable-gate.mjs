@@ -39,6 +39,18 @@ function createRepoHarness(getHandler) {
   const rust = {
     normalizeServerAddress: raw => String(raw ?? '').trim().replace(/\/+$/, ''),
     buildV3EndpointUrl: (base, parts) => `${base}/api/v1/${parts.join('/')}`,
+    evaluatePermissionsJson: (raw, isSuperuser) => {
+      if (isSuperuser) return JSON.stringify({ discovery: true, search: true, subscribe: true, manage: true, admin: true, features: {} })
+      const parsed = JSON.parse(raw)
+      return JSON.stringify({
+        discovery: parsed.discovery ?? true,
+        search: parsed.search ?? true,
+        subscribe: parsed.subscribe ?? true,
+        manage: parsed.manage ?? false,
+        admin: false,
+        features: parsed.features ?? {},
+      })
+    },
   }
   const huks = {
     shared: () => ({
@@ -232,6 +244,21 @@ test('fetchDashboardStats：资源搜索禁用时跳过 dashboard/downloader 请
   assert.equal(stats.downloadSpeed, 2048)
 })
 
+test('hydrateSession：只把有效 user/current 权限解析为 resolved，错误响应保持 fail-closed', async () => {
+  let body = JSON.stringify({
+    id: 7, name: 'member', is_superuser: false,
+    permissions: { discovery: true, search: false, subscribe: true, manage: true, features: { 'workflow.run': false } },
+  })
+  const { repo } = createRepoHarness(async () => ({ status: 200, body }))
+  await repo.hydrateSession()
+  assert.equal(repo.permissionState.status, 'resolved')
+  assert.equal(repo.permissionState.permissions.search, false)
+  assert.equal(repo.permissionState.permissions.manage, true)
+  body = '{'
+  await repo.hydrateSession()
+  assert.equal(repo.permissionState.status, 'error')
+})
+
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
   const moreSrc = read('harmony/features/dashboard/src/main/ets/MoreHubPage.ets')
@@ -255,7 +282,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
 
   // 2. MoreHubPage.ets 隐藏站点资源与下载管理，保留文件管理与整理历史
   assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(moreSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*'下载管理'[\s\S]*?\}\s*else\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*'文件管理'[\s\S]*?this\.historyStripBentoCard\(\)/)
+  assert.match(moreSrc, /if \(this\.resourceSearchEnable && this\.canSearch\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*'下载管理'[\s\S]*?\}\s*else if \(this\.canManage\)\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*'文件管理'[\s\S]*?this\.historyStripBentoCard\(\)/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
   assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)

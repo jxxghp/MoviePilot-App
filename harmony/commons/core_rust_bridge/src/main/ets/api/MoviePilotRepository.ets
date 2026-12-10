@@ -10,6 +10,71 @@ import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
+/** 当前用户权限解析状态；与 Harmony 页面权限合同保持结构一致。 */
+export interface HarmonyPermissionState {
+  status: 'unknown' | 'loading' | 'resolved' | 'error';
+  permissions?: {
+    discovery: boolean;
+    search: boolean;
+    subscribe: boolean;
+    manage: boolean;
+    admin: boolean;
+    features: Record<string, boolean>;
+  };
+  message?: string;
+}
+
+/** 创建权限尚未完成校验的状态，兼容脱离 ArkUI 的仓库测试夹具。 */
+function newUnknownPermissionState(): HarmonyPermissionState {
+  return { status: 'unknown' };
+}
+
+/** 创建正在等待用户资料响应的状态。 */
+function newLoadingPermissionState(): HarmonyPermissionState {
+  return { status: 'loading' };
+}
+
+/** 严格解析共享 Rust 规整结果；损坏字段不以默认值放行。 */
+function parseRepositoryPermissions(normalizedJson: string, isSuperuser: boolean,
+  responseValid: boolean): HarmonyPermissionState {
+  if (!responseValid || normalizedJson.trim().length === 0) {
+    return { status: 'error', message: '当前用户权限读取失败，请重试。' };
+  }
+  let value: Record<string, Object> | null = null;
+  try {
+    const parsed = JSON.parse(normalizedJson) as Object;
+    value = asRec(parsed);
+  } catch {
+    value = null;
+  }
+  if (!value) { return { status: 'error', message: '服务器返回的用户权限格式无效，请重试。' }; }
+  if (isSuperuser) {
+    return { status: 'resolved', permissions: {
+      discovery: true, search: true, subscribe: true, manage: true, admin: true, features: {}
+    } };
+  }
+  const defaults: Record<string, boolean> = { discovery: true, search: true, subscribe: true, manage: false, admin: false };
+  const out: Record<string, boolean> = {};
+  for (const key of ['discovery', 'search', 'subscribe', 'manage']) {
+    const raw = value[key];
+    if (raw === undefined || raw === null) { out[key] = defaults[key]; }
+    else if (typeof raw === 'boolean') { out[key] = raw as boolean; }
+    else { return { status: 'error', message: '服务器返回的用户权限格式无效，请重试。' }; }
+  }
+  const features: Record<string, boolean> = {};
+  const rawFeatures = value['features'];
+  if (rawFeatures !== undefined && rawFeatures !== null) {
+    const featureRec = asRec(rawFeatures);
+    if (!featureRec) { return { status: 'error', message: '服务器返回的用户功能权限格式无效，请重试。' }; }
+    for (const key of Object.keys(featureRec)) {
+      if (typeof featureRec[key] === 'boolean') { features[key] = featureRec[key] as boolean; }
+    }
+  }
+  return { status: 'resolved', permissions: {
+    discovery: out['discovery'], search: out['search'], subscribe: out['subscribe'], manage: out['manage'],
+    admin: false, features: features
+  } };
+}
 
 /** 认证阶段身份结果；未提交前不代表活动会话。 */
 export interface MpLoginResult {
@@ -24,6 +89,7 @@ export interface MpLoginResult {
   isSuperuser: boolean;
   avatar: string;
   userLevel?: number;
+  permissionState?: HarmonyPermissionState;
   message: string;
 }
 
@@ -1850,6 +1916,8 @@ export class MoviePilotRepository {
   isSuperuser: boolean = false;
   userAvatar: string = '';
   userLevel: number = 1;
+  /** 当前用户权限解析状态；未完成服务端校验前不向 UI 授予受保护入口。 */
+  permissionState: HarmonyPermissionState = newUnknownPermissionState();
 
   /** 从不可变 sub 派生存储归属；无法确认账号时不使用共享桶。 */
   accountStorageScope(): string {
@@ -2104,7 +2172,8 @@ export class MoviePilotRepository {
   }
 
   /** 以新代次激活实例账号，废弃所有旧原生认证与注册尝试。 */
-  configure(baseUrl: string, token: string, userName: string, isSuperuser: boolean, avatar: string = ''): void {
+  configure(baseUrl: string, token: string, userName: string, isSuperuser: boolean, avatar: string = '',
+    permissionState: HarmonyPermissionState = newUnknownPermissionState()): void {
     this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
@@ -2123,6 +2192,7 @@ export class MoviePilotRepository {
     this.transport.setSessionToken(token);
     this.userName = userName;
     this.isSuperuser = isSuperuser;
+    this.permissionState = permissionState;
     this.userLevel = MoviePilotRepository.parseJwtLevel(token) ?? 1;
     this.userAvatar = avatar;
   }
@@ -2151,6 +2221,7 @@ export class MoviePilotRepository {
     this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     this.token = token;
+    this.permissionState = newUnknownPermissionState();
     this.transport.setSessionToken(token);
   }
 
@@ -2166,6 +2237,7 @@ export class MoviePilotRepository {
     this.token = '';
     this.transport.setSessionToken('');
     this.userName = ''; this.isSuperuser = false; this.userLevel = 1;
+    this.permissionState = newUnknownPermissionState();
     this.userAvatar = '';
     this.cachedMediaServers = [];
     this.cachedSubscriptions = null;
@@ -2434,6 +2506,7 @@ export class MoviePilotRepository {
     this.transport.setBaseUrl(serverUrl);
     this.transport.clearCookies();
     this.token = '';
+    this.permissionState = newUnknownPermissionState();
     this.transport.setSessionToken('');
     this.userName = ''; this.userAvatar = ''; this.isSuperuser = false; this.userLevel = 1;
     if (originChanged) { this.resetImageConfigState(serverUrl); }
@@ -2457,6 +2530,29 @@ export class MoviePilotRepository {
       isSuperuser: false, avatar: '', message: '' };
   }
 
+  /** 将已验证的 `/user/current` 权限字段交给共享 Rust 内核，再由 Harmony 消费层严格解析。 */
+  private permissionStateFromUser(user: Record<string, Object>, isSuperuser: boolean,
+    responseValid: boolean): HarmonyPermissionState {
+    if (!responseValid) {
+      return { status: 'error', message: '当前用户权限读取失败，请登录后重试。' };
+    }
+    const rawPermissions = user['permissions'];
+    if (rawPermissions !== undefined && rawPermissions !== null &&
+      (typeof rawPermissions !== 'object' || Array.isArray(rawPermissions))) {
+      return { status: 'error', message: '服务器返回的用户权限格式无效，请重试。' };
+    }
+    const permissionsJson = rawPermissions === undefined || rawPermissions === null
+      ? '{}'
+      : JSON.stringify(rawPermissions);
+    let normalized = '';
+    try {
+      normalized = RustCoreBridge.evaluatePermissionsJson(permissionsJson, isSuperuser);
+    } catch {
+      normalized = '';
+    }
+    return parseRepositoryPermissions(normalized, isSuperuser, normalized.length > 0);
+  }
+
   /** 临时身份补读仅构造结果，绝不提前修改共享仓库或全局策略。 */
   private async prepareLoginIdentity(result: MpLoginResult, serverUrl: string, attempt: number,
     isCurrentAttempt: () => boolean): Promise<MpLoginResult> {
@@ -2472,9 +2568,15 @@ export class MoviePilotRepository {
         result.isSuperuser = boolVal(user, 'is_superuser', result.isSuperuser);
         result.avatar = strVal(user, 'avatar', result.avatar);
         result.userLevel = numVal(user, 'level', result.userLevel ?? 1);
+        result.permissionState = this.permissionStateFromUser(user, result.isSuperuser, true);
+      } else {
+        result.permissionState = {
+          status: 'error', message: '当前用户权限读取失败，请登录后重试。'
+        };
       }
     } catch {
       if (!valid()) { return this.canceledLogin(result.userName); }
+      result.permissionState = { status: 'error', message: '当前用户权限读取失败，请登录后重试。' };
     }
     result.serverUrl = serverUrl;
     result.authAttempt = attempt;
@@ -2491,7 +2593,8 @@ export class MoviePilotRepository {
       userName: result.userName, isSuperuser: result.isSuperuser, userAvatar: result.avatar,
       keepLogin: keepLogin, allowSelfSigned: allowSelfSigned, userLevel: result.userLevel };
     return NativeHuksStore.shared().commitAuthSession(session, credentials, remember, valid, (): void => {
-      this.configure(session.serverUrl, result.token, result.userName, result.isSuperuser, result.avatar);
+      this.configure(session.serverUrl, result.token, result.userName, result.isSuperuser, result.avatar,
+        result.permissionState ?? newUnknownPermissionState());
       this.userLevel = result.userLevel ?? 1;
       result.sessionGeneration = this.nativePasskeySessionGeneration;
       // 根导航与最终激活共享同步提交点，离页事件只能发生在其前或其后。
@@ -2549,7 +2652,7 @@ export class MoviePilotRepository {
     const rec = asRec(parseJsonSafe(resp.body));
     const token = strVal(rec, 'access_token');
     const name = strVal(rec, 'user_name', username.trim());
-    const su = boolVal(rec, 'super_user', true);
+    const su = boolVal(rec, 'super_user', false);
     const avatar = strVal(rec, 'avatar');
     const rawLevel = rec && rec['level'] !== undefined && rec['level'] !== null ? Number(rec['level']) : NaN;
     const jwtLevel = MoviePilotRepository.parseJwtLevel(token);
@@ -2949,7 +3052,7 @@ export class MoviePilotRepository {
     const rec = unwrapObject(parsedFinish) ?? asRec(parsedFinish);
     const token = strVal(rec, 'access_token');
     const name = strVal(rec, 'user_name', trimmedUser);
-    const su = boolVal(rec, 'super_user', true);
+    const su = boolVal(rec, 'super_user', false);
     const avatar = strVal(rec, 'avatar');
     const rawLevel = rec && rec['level'] !== undefined && rec['level'] !== null ? Number(rec['level']) : NaN;
     const jwtLevel = MoviePilotRepository.parseJwtLevel(token);
@@ -2971,6 +3074,7 @@ export class MoviePilotRepository {
     const origin = this.baseUrl;
     const token = this.token;
     const valid = (): boolean => generation === this.nativePasskeySessionGeneration && origin === this.baseUrl && token === this.token;
+    this.permissionState = newLoadingPermissionState();
     try {
       const uResp = await this.get(['user', 'current']);
       if (!valid()) { return; }
@@ -2993,10 +3097,15 @@ export class MoviePilotRepository {
               this.userLevel = jwtLevel;
             }
           }
+          this.permissionState = this.permissionStateFromUser(u, this.isSuperuser, true);
+        } else {
+          this.permissionState = { status: 'error', message: '服务器未返回可验证的用户权限，请重试。' };
         }
+      } else {
+        this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
       }
     } catch {
-      // ignore
+      this.permissionState = { status: 'error', message: '当前用户权限读取失败，请重试。' };
     }
     if (!valid()) { return; }
     try {

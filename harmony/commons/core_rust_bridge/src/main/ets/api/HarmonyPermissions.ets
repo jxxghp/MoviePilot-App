@@ -153,6 +153,7 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'resources':
       return { category: 'search' };
     case 'calendar':
+    case 'subscriptions':
     case 'subscribe_square':
     case 'subscribe_history':
       return { category: 'subscribe' };

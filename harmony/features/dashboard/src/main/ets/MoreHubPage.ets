@@ -33,6 +33,10 @@ export struct HarmonyMoreHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_BREAKPOINT) breakpoint: string = 'sm';
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
+  /** 由根会话传入的已验证权限；未验证时入口保持隐藏。 */
+  @Prop canSearch: boolean = false;
+  @Prop canManage: boolean = false;
+  @Prop canAdmin: boolean = false;
   onSelectRoute: (routeId: string) => void = () => {};
 
   private baseCardBg(): string {
@@ -254,20 +258,24 @@ export struct HarmonyMoreHubPage {
         Column({ space: 14 }) {
           // 1. 顶部非对称 Bento 拼图（站点资源双高主卡 + 下载管理/文件管理双叠 + 整理历史横条）
           Column({ space: 12 }) {
-            if (this.resourceSearchEnable) {
+            if (this.resourceSearchEnable && this.canSearch) {
               Row({ space: 12 }) {
                 this.resourcesHeroBentoCard()
 
                 Column({ space: 12 }) {
-                  this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
-                  this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+                  if (this.canManage) {
+                    this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
+                  }
+                  if (this.canManage) {
+                    this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+                  }
                 }
                 .layoutWeight(1)
               }
               .width('100%')
 
-              this.historyStripBentoCard()
-            } else {
+              if (this.canManage) { this.historyStripBentoCard() }
+            } else if (this.canManage) {
               this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
               this.historyStripBentoCard()
             }
@@ -275,14 +283,21 @@ export struct HarmonyMoreHubPage {
           .width('100%')
 
           // 2. 中段主题强调色扩展双卡（插件中心 + 工作流）
-          Row({ space: 12 }) {
-            this.featureAccentBentoCard('plugins', '插件中心', '已安装 · 市场', 'sys.symbol.puzzle', this.accentHex)
-            this.featureAccentBentoCard('workflows', '工作流', '节点自动化', 'sys.symbol.share', '#6E75F5')
+          if (this.canAdmin || this.canManage) {
+            Row({ space: 12 }) {
+              if (this.canAdmin) {
+                this.featureAccentBentoCard('plugins', '插件中心', '已安装 · 市场', 'sys.symbol.puzzle', this.accentHex)
+              }
+              if (this.canManage) {
+                this.featureAccentBentoCard('workflows', '工作流', '节点自动化', 'sys.symbol.share', '#6E75F5')
+              }
+            }
+            .width('100%')
           }
-          .width('100%')
 
           // 3. 底部 3×2 系统工具极简图标坞
-          Column({ space: 10 }) {
+          if (this.canAdmin) {
+            Column({ space: 10 }) {
             Text('系统工具')
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
@@ -336,9 +351,10 @@ export struct HarmonyMoreHubPage {
             .borderRadius(22)
             .backgroundColor(this.baseCardBg())
             .border({ width: 0.75, color: this.neutralBorderColor(), radius: 22 })
+            }
+            .width('100%')
+            .padding({ top: 4 })
           }
-          .width('100%')
-          .padding({ top: 4 })
         }
         .padding({ left: 16, right: 16, top: 8, bottom: 128 })
       }
