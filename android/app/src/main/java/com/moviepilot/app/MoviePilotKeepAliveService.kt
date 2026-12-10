@@ -109,7 +109,7 @@ class MoviePilotKeepAliveService : Service() {
         }
 
         /** 构建常驻保活通知（低优先级，点击拉起 App 消息中心）。 */
-        private fun buildKeepAliveNotification(context: Context): NotificationCompat.Builder {
+        private fun buildKeepAliveNotification(context: Context): Notification {
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(AndroidPushProvider.EXTRA_NOTIFICATION_ROUTE, "/?shotcut=message")
@@ -124,6 +124,7 @@ class MoviePilotKeepAliveService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setSilent(true)
                 .setContentIntent(pendingIntent)
+                .build()
         }
 
         /** 按当前偏好启动保活服务；未开启或通知总开关关闭时不做任何事。 */
