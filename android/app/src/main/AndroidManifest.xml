@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -108,6 +109,12 @@
                 <data android:pathPattern=".*\\.STRM" />
             </intent-filter>
         </activity>
+
+        <!-- 锁屏 / 退后台消息保活前台服务（dataSync，仅设置开启时启动，持常驻通知跑 30s 轮询）。 -->
+        <service
+            android:name="com.moviepilot.app.MoviePilotKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Media3 前台播放会话服务（系统通知栏、锁屏、蓝牙、快捷设置与穿戴设备播控） -->
         <service

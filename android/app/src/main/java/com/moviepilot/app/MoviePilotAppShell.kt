@@ -1154,6 +1154,7 @@ fun MoviePilotRootShell(
     // 鉴权就绪后拉取权威用户信息（真实头像）、预热图片代理 Cookie，并在管理员实例允许时执行匿名版本统计上报
     val authKey = (session as? SessionState.Authenticated)?.let { "${it.serverUrl}|${it.token.takeLast(8)}" }
     val systemNotifPrefs = remember(context) { SystemNotificationPreferencesStore(context) }
+    val keepAlivePrefs = remember(context) { AndroidKeepAlivePreferencesStore(context) }
     var notifPermissionGrantVersion by remember { mutableIntStateOf(0) }
     val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -1185,12 +1186,19 @@ fun MoviePilotRootShell(
         systemNotifPrefs.systemBarNotificationsEnabled,
         systemNotifPrefs.includePluginNotifications,
         systemNotifPrefs.includeSystemNotifications,
-        notifPermissionGrantVersion,
+        keepAlivePrefs.backgroundKeepAliveEnabled,
     ) {
         val shouldSync = authKey != null &&
             systemNotifPrefs.systemBarNotificationsEnabled &&
             (systemNotifPrefs.includePluginNotifications || systemNotifPrefs.includeSystemNotifications)
         AndroidNotificationSyncManager.syncBackgroundWork(context, enabled = shouldSync)
+        // 锁屏保活开关开启时以 dataSync 前台服务持有常驻通知，App 退后台或锁屏期间
+        // 由服务协程持续 30s 增量轮询；关闭开关或通知总开关关闭时移除常驻通知并停止服务。
+        if (shouldSync && keepAlivePrefs.backgroundKeepAliveEnabled) {
+            MoviePilotKeepAliveService.startIfEnabled(context)
+        } else {
+            MoviePilotKeepAliveService.stopIfRunning(context)
+        }
         if (!shouldSync) return@LaunchedEffect
         // 前台会话保持 30s 增量同步；进程被系统冻结期间由 WorkManager 继续轮询，
         // 读取到的入库/订阅消息会登记内容失效，页面回到前台后按需补拉。

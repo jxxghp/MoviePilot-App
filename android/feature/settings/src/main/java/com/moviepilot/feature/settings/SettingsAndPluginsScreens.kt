@@ -230,6 +230,7 @@ fun SettingsHubScreen(
     val scope = rememberCoroutineScope()
     val playbackPrefs = remember(context) { PlaybackPreferencesStore(context) }
     val systemNotifPrefs = remember(context) { SystemNotificationPreferencesStore(context) }
+    val keepAlivePrefs = remember(context) { AndroidKeepAlivePreferencesStore(context) }
     var osNotifGranted by remember { mutableStateOf(hasAndroidSystemNotificationPermission(context)) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
@@ -565,6 +566,24 @@ fun SettingsHubScreen(
                                     SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                 }
+                                NativeSettingsDivider()
+                                SettingsRow(
+                                    icon = Icons.Outlined.VerifiedUser,
+                                    title = "锁屏后台保活",
+                                    value = if (keepAlivePrefs.backgroundKeepAliveEnabled) "已开启" else "已关闭",
+                                    onClick = {
+                                        keepAlivePrefs.updateEnabled(!keepAlivePrefs.backgroundKeepAliveEnabled)
+                                        scope.launch {
+                                            snackbar?.showSnackbar(
+                                                if (keepAlivePrefs.backgroundKeepAliveEnabled) {
+                                                    "已开启锁屏后台保活：退后台或锁屏期间将持续同步消息，通知栏会显示常驻通知"
+                                                } else {
+                                                    "已关闭锁屏后台保活"
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
                                 SettingsRow(Icons.Outlined.Palette, "外观与主题", appearance.summaryText, onOpenAppearance)
                                 NativeSettingsDivider()
                                 SettingsRow(
