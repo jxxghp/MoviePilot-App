@@ -63,7 +63,7 @@
 
 **2026-12-10 本地证据：** `:core-rust-bridge:testDebugUnitTest` 共 234 项，0 跳过、0 失败、0 错误；其中 `NativeSecretStoreTest` 15 项使用生产存储和真实 JVM AES-GCM，覆盖碰撞、规范化、错绑、升级、提交失败、并发撤销与忘记。`:feature:auth:compileDebugKotlin` 通过，`git diff --check` 通过。验证使用外置盘 Gradle 缓存与临时目录；本机只安装 NDK 27.2，使用本次 init script 将测试配置的 `:core-media` NDK 指向已安装版本，未修改工程 NDK 要求和用户 `local.properties`。
 
-**剩余验收：** `adb devices -l` 无设备，`emulator -list-avds` 无 AVD。JVM 测试未验证系统 Keystore、真实 SharedPreferences 落盘和 Compose 实例切换交互。后续有设备时需验证升级重新登录提示、A/B 实例切换预填、取消记忆后冷启动、忘记 A 后 B 仍可登录；本叶子暂不标“完成”。
+**模拟器补证（2026-12-11）：** 默认环境的 `emulator -list-avds` 为空不能证明外置盘无镜像。R03 找到外置 API 35 镜像，另建任务专用 `MoviePilot_R03`，未动既有 `MoviePilot_API35`。安装当轮 APK 后连接真实 3001，正常密码登录、系统 Keystore / SharedPreferences 保存、冷启动恢复、注销后原生表单预填均通过；关闭记忆后密文消失，冷启动账号 / 密码均为空且未自动提交。证据见 R03 的 `android-live-r03-summary.json`。该设备补证不覆盖旧格式升级提示、A/B 预填、忘记 A 后 B 仍可登录，也不代表物理 TEE 验收；本叶子继续保留未验收项。
 
 ## R02 当前实施合同
 
@@ -83,17 +83,25 @@
 
 **Harmony 本地证据：** 最终 148 项 Node 回归全部通过、0 跳过，执行实际仓库和页面方法；补齐重复身份 / 悬空边、合法 null 图数组与匿名边修改后的缺省 ID 保留。完整 HAP 编译退出 0，未配置签名；最终外置任务构建的无签名 HAP SHA-256 为 `5127d163fa6ccc364e36f952ee3213ee7e997d2cb826b07693455d7d811b54eb`。构建使用既有 SDK `/Volumes/DevVMs/Harmony/SDK/command-line-tools/sdk`；本次复制原构建树到外置任务目录后临时链接构建，结束已逐一确认原 17 处目录 inode 恢复且无备份遗留。
 
-**尚未完成的验收：** Android 无设备 / AVD，Harmony 无可用设备与签名配置；HAP 编译成功不能记为安装或交互通过。iOS 工作流列表导航时仍出现 `Invalid frame dimension (negative or non-finite)` 运行警告，尚未定位来源，保留在 R22 取证，不能宣称全量无警告。只读比较确认列表与共用布局源码未被 R02 修改，仍不足以证明运行时基线无此警告。当前 R02 不标“完成”。
+**尚未完成的验收：** R03 已找到外置 Android API 35 镜像并创建专用模拟器；R02 的 Android 设置 / 工作流 UI 仍未执行，不能继续以“无 AVD”解释。Harmony 仍无可用设备与签名配置；HAP 编译成功不能记为安装或交互通过。iOS 工作流列表导航时仍出现 `Invalid frame dimension (negative or non-finite)` 运行警告，尚未定位来源，保留在 R22 取证，不能宣称全量无警告。只读比较确认列表与共用布局源码未被 R02 修改，仍不足以证明运行时基线无此警告。当前 R02 不标“完成”。
 
 **证据与清理：** 结果和脱敏日志集中于 `/Volumes/DISK/TmpBuild/moviepilot-remediation-r02/`，包含 `backend-r02-validation-evidence.json`、`android-gates-evidence.json`、`harmony-r02-graph-evidence.json`、`ios-settings-live/summary.json` 和 `ios-workflow-live/summary.json`。iOS 专用模拟器已删除，用户原设备状态保留，内置任务构建缓存已清理；Android 原 18 处构建目录内容完整迁至 `/Volumes/DISK/TmpBuild/MoviePilot-App-shared/android-build/` 并以原路径链接复用，未删除原缓存内容。
 
 ## R03 当前实施合同
 
-**基线与落点：** R02 的 App 恢复点为 `75cd04df`，后端 / Web 恢复点见上。开始 R03 前重新 fetch，发现上游 Android 通知保活 `65454643`，已无冲突合并为 `e8d5c96b`，保留所有本地提交；该合并的 Android 测试 / lint 正在验证。R03 只处理 Harmony Transport / Repository / HUKS / 认证页面 / 根页面，以及 Android Repository / 认证页和针对性回归；权限消费留给 R04。
+**基线与落点：** R02 的 App 恢复点为 `75cd04df`，后端 / Web 恢复点见上。开始 R03 前重新 fetch，发现上游 Android 通知保活 `65454643`，已无冲突合并为 `e8d5c96b`，保留所有本地提交；合并后的 app / bridge / design-system 共 349 项测试、0 跳过 / 失败 / 错误，认证及设置 Kotlin 编译、app lint 均通过。证据为外置任务目录的 `android-upstream-integration-evidence.json`，不等同于设备验收。R03 只处理 Harmony Transport / Repository / HUKS / 认证页面 / 根页面，以及 Android Repository / 认证页和针对性回归；权限消费留给 R04。
 
 **结果所有权：** 每个鉴权请求在发送时绑定不可变实例、令牌、认证代次与失效回调。只有仍属当前会话的响应可以登出、写服务 Cookie 或修改图片会话。普通无权限 403 不登出。密码、OTP、原生及兼容通行密钥共用可撤销的登录尝试；离页、换实例、重试或注销作废旧尝试。所有网络、资料补读和凭据恢复返回后先核对归属，提交和根页面导航仍核对同一实例快照，不能再读可变表单地址关联结果。
 
 **持久化边界：** 不把“await 前后各检查一次”误当原子提交。加密和 Preferences 写入可能挂起；认证提交、撤销、活动会话和记忆凭据写入需要串行协调，并在真正提交点核对有效尝试。旧写不能在新会话或注销后重新落盘。保留现有 HUKS / Keystore 与实例隔离合同，不另建认证或秘密存储实现；新增和涉及的方法补中文注释。
+
+**当前实施设计：** Harmony 登录验证先返回带实例与尝试证明的身份结果，再由统一提交入口把活动会话和可选记忆凭据放入同一认证队列。加密后重新确认尝试；已挂起的写入若失效，在释放队列前恢复原值，严格反馈写入或恢复失败。最后有效确认、仓库激活与根页面接受导航在同一无 `await` 段完成，成功离页属于已提交尝试的收尾。认证读取、注销及换实例清理进入同一队列。Android 使用统一尝试快照和页面 Job，凭据、Token 与会话最终写入共用会话锁，取消异常保持取消语义；同步加密期间取消仍需回滚。Transport 独立记录实例、令牌、代次及原回调，覆盖普通请求、图片、下载、Multipart 和 SSE，不能依赖页面检查阻止网络副作用。
+
+**Harmony 实现与本地证据：** Transport 的不可变快照覆盖普通请求、二进制 / Range 图片、流式读取、文件下载、Multipart 与 GET / POST SSE；旧响应不能写 Cookie、触发退出、交付旧事件或保留旧下载文件。认证存储使用串行队列、严格写入和回滚；非敏感键列表写前日志通过 API 9 起的同步文件读写 / fsync / rename 实现，避免调用 API 14 才提供的 Preferences 同步刷新。启动发现中断日志先清理相关认证，恢复失败停止自动登录并提供明确重试清理。最终 Node 190 项通过（新增认证 20 项、Transport 22 项），HAP 编译及共享资产 / 版本检查通过；最终无签名 HAP SHA-256 `58e53b9086ea2d8011dc8728e2d6b75bdbb83b0eecef44ddbd6a34c09dfc7c66`。196 条 ArkTS 警告与 1 条跳过签名警告已保留，其中新增 15 条严格存储调用提示由事务边界处理；不能称全部警告来自基线。最低 API 12 的 HUKS、真实文件系统以及通行密钥硬件 / RP 关联仍待设备验收。17 处原构建目录已恢复；本地源码恢复点 `2090a5a7`，一次性 HAP 构建副本与独立 hvigor home 已清理，保留产物 / 日志 / 哈希证据。证据：`/Volumes/DISK/TmpBuild/moviepilot-remediation-r03/harmony-r03-acceptance-evidence.json`。
+
+**Android 首批门禁与补修状态：** 八模块现有 XML 合计 680 项、0 失败 / 错误 / 跳过，其中 design-system 18 项为缓存复用，其余 662 项本轮执行；根页面认证代次调整后 app 87 项再次通过，不重复计数。lint 门禁通过，但存在 778 条警告、1 条提示，包含 16KB 对齐和自签名策略提示，不宣称全部来自基线。APK 非空版本校验为 `2.1.3 / 2010349`。最后复核确认：候选认证已落盘后取消，若恢复写盘失败，原实现仍可能在重启恢复候选身份；既有测试共用内存偏好不能证明该路径安全。正在补独立非敏感文件日志、失败关闭与内存 / 磁盘分离重启回归；该补修后须重跑受影响门禁与 APK 验收，因此首批结果不作为最终源码通过证据。
+
+**Android 真实服务观测：** API 35 专用模拟器经仅延迟响应的本地转发器连接真实 3001；登录请求由真实后端处理。后端返回 200 后暂缓交付，原生按钮离开登录页，再放行旧响应，页面仍为连接页，Token / 账号密码密文均为 0。随后正常登录保存、强制结束后冷启动恢复、原生设置注销、记忆表单预填、关闭记忆后冷启动不预填均通过。只保留脱敏状态和空连接页截图，未保存凭据表单或业务截图。密码路径已有运行证据，OTP 与两种通行密钥仍仅由可控回归验证。证据：`/Volumes/DISK/TmpBuild/moviepilot-remediation-r03/android-live-r03-summary.json`；最终存储边界复核与产物对应仍需收口。
 
 **回归：** 用可释放 Promise / latch 控制旧请求 → 新登录 → 旧 401、Cookie、迟到成功 / 失败 / OTP、离页、换实例、同实例换账号、取消、旧资料补读及加密 / 写入挂起顺序。执行实际平台生产方法；定向通过后统一跑 Harmony 全量 Node / HAP 与 Android 聚合测试、认证编译和必要 lint。构建目录、缓存和测试产物遵守外置任务目录；未具备设备与签名时保留待设备验收。
 
@@ -105,4 +113,5 @@
 | 2026-12-10 | R01 本地验证通过，激活 R02 | Android 存储 15 项专项回归及桥接模块全部 234 项通过，认证 Kotlin 编译通过；无 Android 设备 / AVD，Keystore 与 UI 验收待补。未推送远端。 |
 | 2026-12-10 | R02 跨仓条件写与模拟器回归 | 三端设置写入以成功读取基线为前提，工作流扩展为后端原子 CAS 并联动 Web / MCP。iOS 设置真实 UI 与工作流夹具 UI 已通过，3001 工作流 API 冲突 / 清理闭环通过；基本编辑器真实 UI、最终门禁与两端设备证据仍待收口。未推送、发布或部署。 |
 | 2026-12-11 | R02 本地收口 | iOS 真实设置 / 工作流 UI 与原值恢复 / 临时工作流删除通过；Android 631 项及 lint、Harmony 148 项及无签名 HAP、后端 25,140 项通过。保留两端设备验收、指定 NDK 产物验收与 R22 的 SwiftUI 警告定位。后端 / Web 已有本地恢复提交；未推送、发布或部署。 |
-| 2026-12-11 | 激活 R03，刷新上游 | R02 App 已提交 `75cd04df`；上游通知保活无冲突合并为 `e8d5c96b`，正在补 Android 集成证据。A04 勘误：Android 只有原生通行密钥已有代次保护，密码登录同组整改。未推送、发布或部署。 |
+| 2026-12-11 | 激活 R03，刷新上游 | R02 App 已提交 `75cd04df`；上游通知保活无冲突合并为 `e8d5c96b`，合并后 349 项 Android 测试、认证 / 设置编译与 app lint 通过。A04 勘误：Android 只有原生通行密钥已有代次保护，密码登录同组整改。未推送、发布或部署。 |
+| 2026-12-11 | R03 鸿蒙本地恢复点与 Android 真实登录验收 | 鸿蒙 190 项及无签名 HAP 通过，提交 `2090a5a7`；Android API 35 真实 3001 验证迟到成功不能离页后写入秘密、正常登录 / 冷启动 / 注销 / 撤销记忆。最后复核发现 Android 回滚失败后的磁盘恢复窗口，继续本叶子补修，尚未标本地完成。 |
