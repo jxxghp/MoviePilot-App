@@ -564,7 +564,7 @@ fun SettingsHubScreen(
                                 )
                                 NativeSettingsDivider()
                                 SettingsRow(
-                                    icon = Icons.Outlined.VerifiedUser,
+                                    icon = Icons.Outlined.NotificationsActive,
                                     title = "锁屏后台保活",
                                     value = if (keepAlivePrefs.backgroundKeepAliveEnabled) "已开启" else "已关闭",
                                     onClick = {
