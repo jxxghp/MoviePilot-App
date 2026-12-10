@@ -474,6 +474,8 @@ export interface MpWorkflowItem {
   actions?: MpWorkflowActionNode[];
   flows?: MpWorkflowFlowEdge[];
   rawJson?: string;
+  /** 后端定义版本；旧后端缺少该字段时为 -1，禁止降级成可保存的 0。 */
+  definitionRevision?: number;
 }
 
 export interface MpPluginItem {
@@ -1793,6 +1795,17 @@ function unwrapObject(parsed: Object | null): Record<string, Object> | null {
     return inner;
   }
   return rec;
+}
+
+/** 工作流更新时不回写服务端维护的运行时字段，避免定义保存覆盖执行状态。 */
+const WORKFLOW_RUNTIME_FIELDS: string[] = [
+  'state', 'result', 'run_count', 'current_action', 'last_time', 'next_run_time',
+  'status', 'running', 'is_running', 'execution_count', 'execution_state', 'last_error', 'error'
+];
+
+/** 判断字段是否属于工作流运行时状态。 */
+function isWorkflowRuntimeField(key: string): boolean {
+  return WORKFLOW_RUNTIME_FIELDS.indexOf(key) >= 0;
 }
 
 export function formatByteSize(bytes: number): string {
@@ -4367,9 +4380,30 @@ export class MoviePilotRepository {
     const canonical = normalizeMediaTypeForV3(mediaType);
     const key = defaultSubscribeConfigKey(canonical) || 'DefaultMovieSubscribeConfig';
     const resp = await this.get(['system', 'setting', 'public', key]);
-    const root = resp.status >= 200 && resp.status < 300 ? asRec(parseJsonSafe(resp.body)) : null;
-    const dataRec = root ? (asRec(root['data']) ?? root) : null;
-    const valRec = dataRec ? (asRec(dataRec['value']) ?? dataRec) : null;
+    const dataRec = this.requireSettingsObject(resp, '读取默认订阅规则失败');
+    if (dataRec['value'] === undefined) { throw new Error('默认订阅规则响应缺少配置值'); }
+    const valRec: Record<string, Object> | null = dataRec['value'] === null ? {} : asRec(dataRec['value']);
+    if (!valRec) { throw new Error('默认订阅规则配置格式无效'); }
+    for (const field of ['sites', 'filter_groups']) {
+      const value = valRec[field];
+      if (value !== undefined && value !== null && !Array.isArray(value)) { throw new Error('默认订阅规则配置格式无效'); }
+      for (const member of asArr(value)) {
+        if (field === 'sites' ? (typeof member !== 'number' || !Number.isSafeInteger(member) || member <= 0) : typeof member !== 'string') {
+          throw new Error('默认订阅规则配置格式无效');
+        }
+      }
+    }
+    for (const field of ['quality', 'resolution', 'effect', 'downloader', 'save_path', 'include', 'exclude', 'audio_quality', 'audio_format']) {
+      if (valRec[field] !== undefined && valRec[field] !== null && typeof valRec[field] !== 'string') { throw new Error('默认订阅规则配置格式无效'); }
+    }
+    for (const field of ['best_version', 'best_version_full', 'search_imdbid', 'show_edit_dialog']) {
+      if (valRec[field] !== undefined && valRec[field] !== null && typeof valRec[field] !== 'boolean') { throw new Error('默认订阅规则配置格式无效'); }
+    }
+    for (const field of ['search_interval', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) {
+      if (valRec[field] !== undefined && valRec[field] !== null && (typeof valRec[field] !== 'number' || !Number.isFinite(valRec[field] as number))) {
+        throw new Error('默认订阅规则配置格式无效');
+      }
+    }
     const merged: Record<string, Object> = {};
     if (valRec) {
       const keys = Object.keys(valRec);
@@ -4384,28 +4418,10 @@ export class MoviePilotRepository {
       parsed.id = 0;
       parsed.name = canonical;
       parsed.type = canonical;
-      parsed.rawJson = '';
+      parsed.rawJson = JSON.stringify(valRec);
       return parsed;
     }
-    return {
-      id: 0,
-      name: canonical,
-      year: '',
-      type: canonical,
-      season: 0,
-      totalEpisode: 0,
-      lackEpisode: 0,
-      state: 'R',
-      posterUrl: '',
-      backdropUrl: '',
-      vote: 0,
-      description: '',
-      savePath: '',
-      quality: '',
-      resolution: '',
-      effect: '',
-      showEditDialog: false
-    };
+    throw new Error('默认订阅规则配置格式无效');
   }
 
   /** 保存指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则。 */
@@ -4429,6 +4445,12 @@ export class MoviePilotRepository {
       'include': (item.include ?? '').trim(),
       'exclude': (item.exclude ?? '').trim()
     };
+    const original = asRec(parseJsonSafe(item.rawJson ?? ''));
+    if (original) {
+      for (const field of Object.keys(original)) {
+        if (payload[field] === undefined) { payload[field] = original[field]; }
+      }
+    }
     if (canonical === '音乐') {
       payload['audio_quality'] = (item.audioQuality ?? '').trim().length > 0 ? (item.audioQuality ?? '').trim() : null;
       payload['audio_format'] = (item.audioFormat ?? '').trim().length > 0 ? (item.audioFormat ?? '').trim() : null;
@@ -4442,7 +4464,7 @@ export class MoviePilotRepository {
     }
     const resp = await this.postJson(['system', 'setting', key], JSON.stringify(payload));
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec === null || rec['success'] !== false);
+    const ok = this.settingsWriteSucceeded(resp);
     const msg = strVal(rec, 'message') || (ok ? `${canonical}默认订阅规则已保存` : `保存默认订阅规则失败（HTTP ${resp.status}）`);
     return { ok: ok, message: msg };
   }
@@ -5147,6 +5169,7 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
+  /** 解析工作流显示与编辑模型，保留原始定义及严格的服务端定义版本。 */
   private parseWorkflowRecord(r: Record<string, Object>): MpWorkflowItem {
     const rawActions = asArr(r['actions']);
     const parsedActions: MpWorkflowActionNode[] = [];
@@ -5190,6 +5213,9 @@ export class MoviePilotRepository {
     }
     const eventType = strVal(r, 'event_type');
     const triggerType = strVal(r, 'trigger_type') || (eventType.length > 0 ? 'event' : 'timer');
+    const rawRevision = r['definition_revision'];
+    const definitionRevision = typeof rawRevision === 'number' && Number.isInteger(rawRevision) && rawRevision >= 0
+      ? rawRevision : -1;
     return {
       id: numVal(r, 'id'),
       name: strVal(r, 'name'),
@@ -5203,70 +5229,189 @@ export class MoviePilotRepository {
       actionCount: rawActions.length,
       actions: parsedActions,
       flows: parsedFlows,
-      rawJson: JSON.stringify(r)
+      rawJson: JSON.stringify(r),
+      definitionRevision
     };
   }
 
+  /** 校验完整图定义，保留合法空数组值，拒绝缺失、重复身份或悬空连线被归一化后写回。 */
+  private workflowDefinitionIsComplete(root: Record<string, Object>, workflowId: number): boolean {
+    if (typeof root['id'] !== 'number' || root['id'] !== workflowId || typeof root['name'] !== 'string'
+      || (root['actions'] !== null && !Array.isArray(root['actions']))
+      || (root['flows'] !== null && !Array.isArray(root['flows']))) { return false; }
+    for (const field of ['description', 'timer', 'trigger_type', 'event_type']) {
+      const value = root[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') { return false; }
+    }
+    const nodeIds = new Set<string>();
+    for (const value of asArr(root['actions'])) {
+      const node = asRec(value);
+      if (!node || typeof node['id'] !== 'string' || strVal(node, 'id').trim().length === 0) { return false; }
+      const nodeId = strVal(node, 'id');
+      if (nodeIds.has(nodeId)) { return false; }
+      nodeIds.add(nodeId);
+      for (const field of ['type', 'name', 'description', 'fail_policy']) {
+        if (node[field] !== undefined && node[field] !== null && typeof node[field] !== 'string') { return false; }
+      }
+      if (node['data'] !== undefined && node['data'] !== null && !asRec(node['data'])) { return false; }
+      if (node['position'] !== undefined && node['position'] !== null && !asRec(node['position'])) { return false; }
+      const position = asRec(node['position']);
+      if (position) {
+        for (const field of ['x', 'y']) {
+          if (position[field] !== undefined && position[field] !== null
+            && (typeof position[field] !== 'number' || !Number.isFinite(position[field] as number))) { return false; }
+        }
+      }
+      const timeout = node['timeout'];
+      if (timeout !== undefined && timeout !== null && (typeof timeout !== 'number' || !Number.isInteger(timeout))) { return false; }
+    }
+    const edgeIds = new Set<string>();
+    const flows = asArr(root['flows']);
+    for (let index = 0; index < flows.length; index++) {
+      const value = flows[index];
+      const edge = asRec(value);
+      if (!edge || typeof edge['source'] !== 'string' || typeof edge['target'] !== 'string'
+        || !nodeIds.has(strVal(edge, 'source')) || !nodeIds.has(strVal(edge, 'target'))) { return false; }
+      for (const field of ['id', 'condition']) {
+        if (edge[field] !== undefined && edge[field] !== null && typeof edge[field] !== 'string') { return false; }
+      }
+      const edgeId = strVal(edge, 'id', `e_${index}`);
+      if (edgeId.trim().length === 0 || edgeIds.has(edgeId)) { return false; }
+      edgeIds.add(edgeId);
+      if (edge['animated'] !== undefined && edge['animated'] !== null && typeof edge['animated'] !== 'boolean') { return false; }
+    }
+    return true;
+  }
+
+  /** 合并节点原始字典，只覆盖画布编辑的定义字段并保留服务端扩展字段。 */
+  private mergeWorkflowNode(a: MpWorkflowActionNode, rawActions: Object[]): Record<string, Object> {
+    let original: Record<string, Object> | null = null;
+    let originalIndex: number = 0;
+    for (let i = 0; i < rawActions.length; i++) {
+      const candidate = asRec(rawActions[i]);
+      if (candidate && strVal(candidate, 'id') === a.id) {
+        original = candidate;
+        originalIndex = i;
+        break;
+      }
+    }
+    const node: Record<string, Object> = {};
+    if (original) {
+      const keys = Object.keys(original);
+      for (let i = 0; i < keys.length; i++) { node[keys[i]] = original[keys[i]]; }
+    }
+    const position: Record<string, Object> = {};
+    const oldPosition = original ? asRec(original['position']) : null;
+    if (oldPosition) {
+      const keys = Object.keys(oldPosition);
+      for (let i = 0; i < keys.length; i++) { position[keys[i]] = oldPosition[keys[i]]; }
+    }
+    const originalPosX = oldPosition ? numVal(oldPosition, 'x', 24 + (originalIndex % 2) * 220) : 24 + (originalIndex % 2) * 220;
+    const originalPosY = oldPosition ? numVal(oldPosition, 'y', 32 + Math.floor(originalIndex / 2) * 116) : 32 + Math.floor(originalIndex / 2) * 116;
+    const dataParsed = a.dataJson && a.dataJson.length > 0 ? asRec(parseJsonSafe(a.dataJson)) : null;
+    const oldData = original ? asRec(original['data']) : null;
+    const originalType = original ? strVal(original, 'type') || (oldData ? strVal(oldData, 'action') : 'Action') : '';
+    const originalName = original ? strVal(original, 'name') || (oldData ? strVal(oldData, 'label') || strVal(oldData, 'name') : '') || `节点 ${originalIndex + 1}` : '';
+    node['id'] = a.id;
+    if (!original || a.type !== originalType) { node['type'] = a.type; }
+    if (!original || a.name !== originalName) { node['name'] = a.name; }
+    if (!original || (a.description ?? '') !== strVal(original, 'description')) { node['description'] = a.description ?? ''; }
+    if (!original || a.posX !== originalPosX || a.posY !== originalPosY) {
+      position['x'] = a.posX;
+      position['y'] = a.posY;
+      node['position'] = position;
+    }
+    const dataObj: Record<string, Object> = dataParsed ?? {};
+    if (!original || JSON.stringify(dataObj) !== JSON.stringify(oldData ?? {})) { node['data'] = dataObj; }
+    const oldTimeout = original && typeof original['timeout'] === 'number' ? original['timeout'] as number : undefined;
+    if (!original || a.timeout !== oldTimeout) { node['timeout'] = a.timeout ?? 0; }
+    const oldFailPolicy = original ? strVal(original, 'fail_policy') : '';
+    if (!original || (a.failPolicy ?? '') !== oldFailPolicy) { node['fail_policy'] = a.failPolicy ?? ''; }
+    return node;
+  }
+
+  /** 合并连线原始字典，界面生成的匿名身份不写回原定义，保留未编辑字段及服务端扩展。 */
+  private mergeWorkflowEdge(edge: MpWorkflowFlowEdge, rawFlows: Object[]): Record<string, Object> {
+    const edgeId = edge.id.length > 0 ? edge.id : `edge_${edge.source}_${edge.target}`;
+    let original: Record<string, Object> | null = null;
+    for (let i = 0; i < rawFlows.length; i++) {
+      const candidate = asRec(rawFlows[i]);
+      if (candidate && strVal(candidate, 'id', `e_${i}`) === edgeId) {
+        original = candidate;
+        break;
+      }
+    }
+    const result: Record<string, Object> = {};
+    if (original) {
+      const keys = Object.keys(original);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        result[key] = original[key];
+      }
+    }
+    if (!original) { result['id'] = edgeId; }
+    result['source'] = edge.source;
+    result['target'] = edge.target;
+    if (!original || (edge.animated !== false) !== boolVal(original, 'animated', true)) { result['animated'] = edge.animated !== false; }
+    if (!original || (edge.condition ?? '') !== strVal(original, 'condition')) { result['condition'] = edge.condition ?? ''; }
+    return result;
+  }
+
+  /** 序列化工作流定义时保留未编辑字段，并排除运行状态与旧版本字段。 */
   private serializeWorkflowPayload(wf: MpWorkflowItem): string {
     const actionsOut: Record<string, Object>[] = [];
     const actions = wf.actions ?? [];
+    const originalRoot = wf.rawJson && wf.rawJson.length > 0 ? asRec(parseJsonSafe(wf.rawJson)) : null;
+    const rawActions = originalRoot ? asArr(originalRoot['actions']) : [];
     for (let i = 0; i < actions.length; i++) {
-      const a = actions[i];
-      const posObj: Record<string, number> = {};
-      posObj['x'] = a.posX;
-      posObj['y'] = a.posY;
-      const dataParsed = a.dataJson && a.dataJson.length > 0 ? asRec(parseJsonSafe(a.dataJson)) : null;
-      const dataObj: Record<string, Object> = dataParsed ?? {};
-      const actRec: Record<string, Object> = {};
-      actRec['id'] = a.id;
-      actRec['type'] = a.type;
-      actRec['name'] = a.name;
-      actRec['description'] = a.description ?? '';
-      actRec['position'] = posObj;
-      actRec['data'] = dataObj;
-      if (a.timeout !== undefined && a.timeout > 0) {
-        actRec['timeout'] = a.timeout;
-      }
-      if (a.failPolicy && a.failPolicy.length > 0) {
-        actRec['fail_policy'] = a.failPolicy;
-      }
-      actionsOut.push(actRec);
+      actionsOut.push(this.mergeWorkflowNode(actions[i], rawActions));
     }
     const flowsOut: Record<string, Object>[] = [];
     const flows = wf.flows ?? [];
+    const rawFlows = originalRoot ? asArr(originalRoot['flows']) : [];
     for (let i = 0; i < flows.length; i++) {
-      const e = flows[i];
-      const edgeRec: Record<string, Object> = {};
-      edgeRec['id'] = e.id.length > 0 ? e.id : `edge_${e.source}_${e.target}`;
-      edgeRec['source'] = e.source;
-      edgeRec['target'] = e.target;
-      edgeRec['animated'] = e.animated !== false;
-      if (e.condition && e.condition.length > 0) {
-        edgeRec['condition'] = e.condition;
-      }
-      flowsOut.push(edgeRec);
+      flowsOut.push(this.mergeWorkflowEdge(flows[i], rawFlows));
     }
     const root: Record<string, Object> = {};
+    if (originalRoot) {
+      const keys = Object.keys(originalRoot);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (!isWorkflowRuntimeField(key) && key !== 'definition_revision' && key !== 'expected_definition_revision') {
+          root[key] = originalRoot[key];
+        }
+      }
+    }
     if (wf.id > 0) { root['id'] = wf.id; }
-    root['name'] = wf.name.trim();
-    root['description'] = wf.description.trim();
-    root['trigger_type'] = (wf.triggerType && wf.triggerType.length > 0) ? wf.triggerType : 'timer';
-    root['timer'] = wf.timer.trim();
-    root['event_type'] = (wf.eventType ?? '').trim();
-    root['state'] = wf.state.length > 0 ? wf.state : 'W';
-    root['actions'] = actionsOut;
-    root['flows'] = flowsOut;
+    const baseline = originalRoot ? this.parseWorkflowRecord(originalRoot) : null;
+    if (!baseline || wf.name !== baseline.name) { root['name'] = wf.name; }
+    if (!baseline || wf.description !== baseline.description) { root['description'] = wf.description; }
+    if (!baseline || wf.triggerType !== baseline.triggerType) { root['trigger_type'] = wf.triggerType ?? 'timer'; }
+    if (!baseline || wf.timer !== baseline.timer) { root['timer'] = wf.timer; }
+    if (!baseline || wf.eventType !== baseline.eventType) { root['event_type'] = wf.eventType ?? ''; }
+    // 模型中的空数组可来自合法 null；未修改图时继续沿用原始数组值及匿名身份。
+    if (!baseline || JSON.stringify(actions) !== JSON.stringify(baseline.actions ?? [])) { root['actions'] = actionsOut; }
+    if (!baseline || JSON.stringify(flows) !== JSON.stringify(baseline.flows ?? [])) { root['flows'] = flowsOut; }
+    root['expected_definition_revision'] = wf.definitionRevision as number;
     return JSON.stringify(root);
   }
 
+  /** 读取工作流列表；网络和响应结构错误不能伪装成空列表。 */
   async fetchWorkflows(): Promise<MpWorkflowItem[]> {
     const resp = await this.get(['workflow'], {}, true);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    if (resp.status !== 200) { throw new Error('工作流列表读取失败'); }
+    const parsed = parseJsonSafe(resp.body);
+    const root = asRec(parsed);
+    const data = root ? asRec(root['data']) : null;
+    const hasArray = Array.isArray(parsed) || (root !== null
+      && ['data', 'list', 'items', 'results'].some((key: string) => Array.isArray(root[key])))
+      || (data !== null && ['list', 'items', 'results'].some((key: string) => Array.isArray(data[key])));
+    if (!hasArray || (root && root['success'] === false)) { throw new Error('工作流列表响应格式无效'); }
+    const arr = unwrapArray(parsed);
     const out: MpWorkflowItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
-      if (!r) { continue; }
+      if (!r) { throw new Error('工作流列表条目格式无效'); }
       out.push(this.parseWorkflowRecord(r));
     }
     return out;
@@ -5278,7 +5423,16 @@ export class MoviePilotRepository {
     if (resp.status !== 200) { return null; }
     const root = asRec(parseJsonSafe(resp.body));
     if (!root) { return null; }
+    if ((root['success'] !== undefined && root['success'] !== true)
+      || (root['data'] !== undefined && root['success'] !== true)) { return null; }
     const inner = asRec(root['data']) ?? root;
+    if (!this.workflowDefinitionIsComplete(inner, workflowId)) { return null; }
+    const rawRevision = inner['definition_revision'];
+    if (typeof rawRevision !== 'number' || !Number.isInteger(rawRevision) || rawRevision < 0) {
+      const unavailable = this.parseWorkflowRecord(inner);
+      unavailable.definitionRevision = -1;
+      return unavailable;
+    }
     return this.parseWorkflowRecord(inner);
   }
 
@@ -5323,7 +5477,7 @@ export class MoviePilotRepository {
     root['flows'] = [];
     const resp = await this.postJson(['workflow'], JSON.stringify(root), true);
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    const ok = resp.status >= 200 && resp.status < 300 && rec !== null && rec['success'] === true;
     return {
       ok,
       message: ok ? `已创建工作流「${name.trim()}」` : (strVal(rec, 'message') || '创建工作流失败')
@@ -5332,10 +5486,28 @@ export class MoviePilotRepository {
 
   /** 更新工作流定义、节点与连线（`PUT /api/v1/workflow/{id}`）。 */
   async updateWorkflow(wf: MpWorkflowItem): Promise<MpOperationOutcome> {
+    if (wf.definitionRevision === undefined || !Number.isInteger(wf.definitionRevision) || wf.definitionRevision < 0) {
+      return { ok: false, message: '当前后端未提供工作流定义版本，请先升级 MoviePilot 后端' };
+    }
+    const original = wf.rawJson ? asRec(parseJsonSafe(wf.rawJson)) : null;
+    if (!original || !this.workflowDefinitionIsComplete(original, wf.id) || !Array.isArray(wf.actions) || !Array.isArray(wf.flows)) {
+      return { ok: false, message: '工作流详情未完整读取，请重新加载后再保存' };
+    }
+    for (const node of wf.actions) {
+      if (node.dataJson && !asRec(parseJsonSafe(node.dataJson))) {
+        return { ok: false, message: '工作流节点参数格式无效，草稿已保留' };
+      }
+    }
     const body = this.serializeWorkflowPayload(wf);
     const resp = await this.putJson(['workflow', String(wf.id)], body);
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
+    const ok = resp.status >= 200 && resp.status < 300 && rec !== null && rec['success'] === true;
+    if (resp.status === 428) {
+      return { ok: false, message: '当前后端未提供工作流版本校验，请先升级 MoviePilot 后端' };
+    }
+    if (resp.status === 409) {
+      return { ok: false, message: '工作流已被其他操作修改，请重新加载详情后再保存' };
+    }
     return {
       ok,
       message: ok ? `已保存工作流「${wf.name.trim()}」` : (strVal(rec, 'message') || '保存工作流失败')
@@ -6174,15 +6346,12 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 严格读取通知等系统列表，嵌套扩展参数保留在原始对象中，不转换为可覆盖的字符串。 */
   async fetchSystemSettingList(key: string): Promise<MpSimpleSettingItem[]> {
-    const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) { return []; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    const valueArr = root ? asArr(root['value']) : [];
+    const valueArr = await this.fetchRawSettingArray(key);
     const out: MpSimpleSettingItem[] = [];
     for (let i = 0; i < valueArr.length; i++) {
-      const r = asRec(valueArr[i]);
-      if (!r) { continue; }
+      const r = valueArr[i];
       const cfg = asRec(r['config']);
       const cfgMap: Record<string, string> = {};
       if (cfg) {
@@ -6190,7 +6359,7 @@ export class MoviePilotRepository {
         for (let k = 0; k < cfgKeys.length; k++) {
           const ck = cfgKeys[k];
           const cv = cfg[ck];
-          if (cv !== undefined && cv !== null) {
+          if (typeof cv === 'string' || typeof cv === 'number' || typeof cv === 'boolean') {
             cfgMap[ck] = String(cv);
           }
         }
@@ -6198,6 +6367,7 @@ export class MoviePilotRepository {
       const rawSw = asArr(r['switchs']);
       const swList: string[] = [];
       for (let s = 0; s < rawSw.length; s++) {
+        if (typeof rawSw[s] !== 'string') { throw new Error(`${key} 开关配置格式无效`); }
         const sv = String(rawSw[s] ?? '').trim();
         if (sv.length > 0) { swList.push(sv); }
       }
@@ -8059,6 +8229,8 @@ export class MoviePilotRepository {
       this.get(['system', 'setting', 'SearchFilterRuleGroups'])
     ]);
     if (responses.some((response: NativeHttpResponse) => response.status < 200 || response.status >= 300)) { return null; }
+    const envelopes = responses.map((response: NativeHttpResponse) => asRec(parseJsonSafe(response.body)));
+    if (envelopes.some((root: Record<string, Object> | null) => !root || root['success'] !== true)) { return null; }
     const roots = responses.map((response: NativeHttpResponse) => unwrapObject(parseJsonSafe(response.body)));
     const groups = roots[0];
     if (!groups || !Array.isArray(groups['rule_groups'])) { return null; }
@@ -8070,7 +8242,7 @@ export class MoviePilotRepository {
     const selections: string[][] = [];
     for (let i = 1; i < roots.length; i++) {
       const record = roots[i];
-      if (!record || record['success'] === false || record['value'] === undefined) { return null; }
+      if (!record || record['value'] === undefined) { return null; }
       const value = record['value'];
       if (value === null) { selections.push([]); continue; }
       if (!Array.isArray(value)) { return null; }
@@ -8280,20 +8452,43 @@ export class MoviePilotRepository {
     return { ok: ok, message: ok ? (msg || '已刷新站点数据') : (msg || '刷新站点数据失败') };
   }
 
-  /** 读取并无损维护系统数组配置（Downloaders / MediaServers / Directories）。 */
+  /** 读取并无损维护系统数组；任何读取失败或损坏成员均阻止之后的整数组写回。 */
   private async fetchRawSettingArray(key: string, preserveIntegers: boolean = false): Promise<Record<string, Object>[]> {
     const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) {
-      if (preserveIntegers) { throw new Error('无法读取整理目录配置'); }
-      return [];
-    }
-    const root = unwrapObject(preserveIntegers ? parseStorageJson(resp.body) : parseJsonSafe(resp.body));
-    if (preserveIntegers && (!root || !Array.isArray(root['value']))) { throw new Error('整理目录配置格式无效'); }
-    const arr = root ? asArr(root['value']) : [];
+    const root = this.requireSettingsObject(resp, `无法读取 ${key} 配置`, preserveIntegers);
+    if (root['value'] === undefined) { throw new Error(`${key} 配置缺少值`); }
+    if (root['value'] === null) { return []; }
+    if (!Array.isArray(root['value'])) { throw new Error(`${key} 配置格式无效`); }
+    const arr = asArr(root['value']);
     const out: Record<string, Object>[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
-      if (r) { out.push(r); }
+      if (!r) { throw new Error(`${key} 配置包含无效成员`); }
+      const name = r['name'];
+      const type = r['type'];
+      const enabled = r['enabled'];
+      const defaultValue = r['default'];
+      if (name !== undefined && typeof name !== 'string') { throw new Error(`${key} 配置名称格式无效`); }
+      if (type !== undefined && typeof type !== 'string') { throw new Error(`${key} 配置类型格式无效`); }
+      if (enabled !== undefined && typeof enabled !== 'boolean') { throw new Error(`${key} 配置启用状态格式无效`); }
+      if (defaultValue !== undefined && typeof defaultValue !== 'boolean') { throw new Error(`${key} 配置默认状态格式无效`); }
+      if ((key === 'Downloaders' || key === 'MediaServers' || key === 'Notifications')
+        && r['config'] !== undefined && asRec(r['config']) === null) {
+        throw new Error(`${key} 配置参数格式无效`);
+      }
+      if (key === 'Downloaders' || key === 'MediaServers') {
+        const config = asRec(r['config']);
+        if (config) {
+          for (const field of ['host', 'username', 'password', 'apikey', 'token', 'play_host']) {
+            if (config[field] !== undefined && typeof config[field] !== 'string') { throw new Error(`${key} 配置参数格式无效`); }
+          }
+        }
+      }
+      if (key === 'Notifications' && r['switchs'] !== undefined
+        && (!Array.isArray(r['switchs']) || asArr(r['switchs']).some((value: Object) => typeof value !== 'string'))) {
+        throw new Error(`${key} 开关配置格式无效`);
+      }
+      out.push(r);
     }
     return out;
   }
@@ -8302,7 +8497,7 @@ export class MoviePilotRepository {
   private async saveRawSettingArray(key: string, items: Record<string, Object>[], preserveIntegers: boolean = false): Promise<boolean> {
     const payload = preserveIntegers ? StorageJSON.stringify(items) : JSON.stringify(items);
     const resp = await this.postJson(['system', 'setting', key], payload);
-    return resp.status >= 200 && resp.status < 300;
+    return this.settingsWriteSucceeded(resp);
   }
 
   async fetchDownloaders(): Promise<MpServiceConfig[]> {
@@ -8324,6 +8519,7 @@ export class MoviePilotRepository {
     });
   }
 
+  /** 写前必须成功读取完整下载器列表，失败不得以新条目覆盖原有配置。 */
   async saveDownloader(item: MpServiceConfig, originalName: string | null): Promise<boolean> {
     const list = await this.fetchRawSettingArray('Downloaders');
     let obj: Record<string, Object> = {};
@@ -8357,6 +8553,7 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('Downloaders', next);
   }
 
+  /** 严格读取后仅移除目标下载器，未知列表不执行整数组覆盖。 */
   async deleteDownloader(name: string): Promise<boolean> {
     const list = await this.fetchRawSettingArray('Downloaders');
     const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
@@ -8382,6 +8579,7 @@ export class MoviePilotRepository {
     });
   }
 
+  /** 写前成功读取媒体服务器全量配置，再合并当前编辑副本。 */
   async saveMediaServer(item: MpServiceConfig, originalName: string | null): Promise<boolean> {
     const list = await this.fetchRawSettingArray('MediaServers');
     let obj: Record<string, Object> = {};
@@ -8423,6 +8621,7 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('MediaServers', next);
   }
 
+  /** 完整读取成功后才删除目标媒体服务器。 */
   async deleteMediaServer(name: string): Promise<boolean> {
     const list = await this.fetchRawSettingArray('MediaServers');
     const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
@@ -9047,30 +9246,53 @@ export class MoviePilotRepository {
     return policy ? policy.defaultPetId : '';
   }
 
-  /** 读取单值系统设置（如 `RECOGNIZE_SOURCE` / `SCRAP_SOURCE` / `SEARCH_SOURCE` / `SUBSCRIBE_MODE`）。 */
-  async fetchSystemSettingString(key: string, fallback: string = ''): Promise<string> {
+  /** 可写设置必须保留读取失败；先核验外层业务状态，再解包，不能把未知响应当作空配置。 */
+  private requireSettingsObject(resp: NativeHttpResponse, message: string, preserveIntegers: boolean = false): Record<string, Object> {
+    if (resp.status < 200 || resp.status >= 300) { throw new Error(`${message}（HTTP ${resp.status}）`); }
+    const parsed = preserveIntegers ? parseStorageJson(resp.body) : parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    if (!envelope || envelope['success'] !== true) { throw new Error(message); }
+    const root = unwrapObject(parsed);
+    if (!root) { throw new Error(message); }
+    return root;
+  }
+
+  /** 设置写入同时核对 HTTP、JSON 和业务结果，拒绝把非 JSON 错误页报告为成功。 */
+  private settingsWriteSucceeded(resp: NativeHttpResponse): boolean {
+    const root = asRec(parseJsonSafe(resp.body));
+    return resp.status >= 200 && resp.status < 300 && root !== null && root['success'] === true;
+  }
+
+  /** 仅显式未设置的 null 使用默认值；网络、业务或类型错误保持失败，禁止默认草稿覆盖。 */
+  private async fetchSystemSettingValue(key: string): Promise<Object | null> {
     const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) { return fallback; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    if (!root || root['value'] === undefined || root['value'] === null) { return fallback; }
-    const s = String(root['value']).trim();
-    return s.length > 0 ? s : fallback;
+    const root = this.requireSettingsObject(resp, `读取 ${key} 配置失败`);
+    if (root['value'] === undefined) { throw new Error(`${key} 配置缺少值`); }
+    return root['value'];
+  }
+
+  /** 严格读取字符串设置，只有已成功读取的未设置值才使用兼容默认值。 */
+  async fetchSystemSettingString(key: string, fallback: string = ''): Promise<string> {
+    const value = await this.fetchSystemSettingValue(key);
+    if (value === null) { return fallback; }
+    if (typeof value !== 'string') { throw new Error(`${key} 配置不是字符串`); }
+    return value.trim();
   }
 
   /** 读取布尔型系统设置（如 `SUBSCRIBE_SEARCH` / `SEARCH_MULTIPLE_NAME` / `MEDIASERVER_SYNC`）。 */
   async fetchSystemSettingBool(key: string, fallback: boolean = false): Promise<boolean> {
-    const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) { return fallback; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    if (!root || root['value'] === undefined || root['value'] === null) { return fallback; }
-    return boolVal(root, 'value', fallback);
+    const value = await this.fetchSystemSettingValue(key);
+    if (value === null) { return fallback; }
+    if (typeof value === 'boolean') { return value; }
+    if (value === 'true' || value === 1) { return true; }
+    if (value === 'false' || value === 0) { return false; }
+    throw new Error(`${key} 配置不是布尔值`);
   }
 
   /** 保存单值系统设置（自动序列化字符串或布尔值）。 */
   async saveSystemSettingScalar(key: string, rawJsonLiteral: string): Promise<boolean> {
     const resp = await this.postJson(['system', 'setting', key], rawJsonLiteral);
-    const parsed = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (!parsed || parsed['success'] !== false);
+    const ok = this.settingsWriteSucceeded(resp);
     if (
       ok && (
         key === 'GLOBAL_IMAGE_CACHE' ||
@@ -9106,7 +9328,10 @@ export class MoviePilotRepository {
         if (config) {
           const keys = Object.keys(config);
           for (let k = 0; k < keys.length; k++) {
-            mergedCfg[keys[k]] = config[keys[k]];
+            const previous = mergedCfg[keys[k]];
+            if (previous === undefined || typeof previous === 'string' || String(previous) !== config[keys[k]]) {
+              mergedCfg[keys[k]] = config[keys[k]];
+            }
           }
         }
         cur['config'] = mergedCfg;
@@ -9140,15 +9365,15 @@ export class MoviePilotRepository {
 
   /** 读取刮削开关映射（`GET /api/v1/system/setting/ScrapingSwitchs`）。 */
   async fetchScrapingSwitches(): Promise<Record<string, boolean>> {
-    const resp = await this.get(['system', 'setting', 'ScrapingSwitchs']);
+    const value = await this.fetchSystemSettingValue('ScrapingSwitchs');
     const out: Record<string, boolean> = {};
-    if (resp.status !== 200) { return out; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    const val = root ? asRec(root['value']) : null;
-    if (!val) { return out; }
+    if (value === null) { return out; }
+    const val = asRec(value);
+    if (!val) { throw new Error('刮削开关配置格式无效'); }
     const keys = Object.keys(val);
     for (let i = 0; i < keys.length; i++) {
-      out[keys[i]] = boolVal(val, keys[i], false);
+      if (typeof val[keys[i]] !== 'boolean') { throw new Error('刮削开关配置格式无效'); }
+      out[keys[i]] = val[keys[i]] as boolean;
     }
     return out;
   }
@@ -9156,19 +9381,20 @@ export class MoviePilotRepository {
   /** 保存刮削开关映射（`POST /api/v1/system/setting/ScrapingSwitchs`）。 */
   async saveScrapingSwitches(switches: Record<string, boolean>): Promise<boolean> {
     const resp = await this.postJson(['system', 'setting', 'ScrapingSwitchs'], JSON.stringify(switches));
-    return resp.status >= 200 && resp.status < 300;
+    return this.settingsWriteSucceeded(resp);
   }
 
   /** 读取整数数组型系统设置（如 `RssSites`、`IndexerSites`）。 */
   async fetchSystemSettingNumberArray(key: string): Promise<number[]> {
-    const resp = await this.get(['system', 'setting', key]);
-    if (resp.status !== 200) { return []; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    const arr = root ? asArr(root['value']) : [];
+    const value = await this.fetchSystemSettingValue(key);
+    if (value === null) { return []; }
+    if (!Array.isArray(value)) { throw new Error(`${key} 配置不是数组`); }
+    const arr = asArr(value);
     const out: number[] = [];
     for (let i = 0; i < arr.length; i++) {
-      const n = Number(arr[i]);
-      if (Number.isFinite(n) && n > 0) { out.push(Math.round(n)); }
+      const n = arr[i];
+      if (typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 0) { throw new Error(`${key} 包含无效站点编号`); }
+      out.push(n);
     }
     return out;
   }
@@ -9176,22 +9402,40 @@ export class MoviePilotRepository {
   /** 保存整数数组型系统设置（如 `RssSites`、`IndexerSites`）。 */
   async saveSystemSettingNumberArray(key: string, ids: number[]): Promise<boolean> {
     const resp = await this.postJson(['system', 'setting', key], JSON.stringify(ids));
-    return resp.status >= 200 && resp.status < 300;
+    return this.settingsWriteSucceeded(resp);
   }
 
   /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */
   async fetchSystemEnv(): Promise<Record<string, Object>> {
     const resp = await this.get(['system', 'env']);
-    if (resp.status !== 200) { return {}; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    return root ?? {};
+    const root = this.requireSettingsObject(resp, '读取系统环境配置失败');
+    if (Object.keys(root).length === 0 || root['VERSION'] === undefined) { throw new Error('系统环境配置格式无效'); }
+    const strings: string[] = ['PROXY_HOST', 'GITHUB_PROXY', 'PIP_PROXY', 'APP_DOMAIN', 'TMDB_API_DOMAIN', 'TMDB_IMAGE_DOMAIN',
+      'MOVIEPILOT_AUTO_UPDATE', 'LOG_LEVEL', 'VERSION', 'TZ'];
+    const booleans: string[] = ['DOH_ENABLE', 'AUTO_UPDATE_RESOURCE', 'BIG_MEMORY_MODE', 'GLOBAL_IMAGE_CACHE', 'DEBUG'];
+    const numbers: string[] = ['SUBSCRIBE_RSS_INTERVAL', 'MEDIASERVER_SYNC_INTERVAL', 'TRANSFER_THREADS'];
+    for (const key of strings) {
+      if (root[key] !== undefined && root[key] !== null && typeof root[key] !== 'string') { throw new Error(`${key} 配置格式无效`); }
+    }
+    for (const key of booleans) {
+      const value = root[key];
+      if (value !== undefined && value !== null && typeof value !== 'boolean' && value !== 'true' && value !== 'false' && value !== '1' && value !== '0') {
+        throw new Error(`${key} 配置格式无效`);
+      }
+    }
+    for (const key of numbers) {
+      const value = root[key];
+      if (value !== undefined && value !== null && ((typeof value !== 'number' && typeof value !== 'string') || !Number.isFinite(Number(value)))) {
+        throw new Error(`${key} 配置格式无效`);
+      }
+    }
+    return root;
   }
 
   /** 提交系统环境变量补丁（`POST /api/v1/system/env`）。 */
   async saveSystemEnv(patch: Record<string, Object>): Promise<boolean> {
     const resp = await this.postJson(['system', 'env'], JSON.stringify(patch));
-    const parsed = asRec(parseJsonSafe(resp.body));
-    return resp.status >= 200 && resp.status < 300 && (!parsed || parsed['success'] !== false);
+    return this.settingsWriteSucceeded(resp);
   }
 
   /** 删除指定通知渠道。 */
@@ -9436,6 +9680,19 @@ export class MoviePilotRepository {
     };
   }
 
+  /** 可编辑弹幕配置必须包含全部可写字段，拒绝成功状态包裹的不完整默认草稿。 */
+  private validateDanmakuSettings(r: Record<string, Object>): void {
+    const booleanFields: string[] = ['enabled', 'has_app_secret', 'has_token', 'with_related', 'use_proxy', 'verify_tls'];
+    const stringFields: string[] = ['api_base_url', 'auth_mode', 'app_id', 'token_header', 'token_prefix'];
+    const numberFields: string[] = ['ch_convert', 'cache_ttl_hours', 'cache_max_mb', 'timeout_seconds'];
+    if (booleanFields.some((key: string) => typeof r[key] !== 'boolean') ||
+      stringFields.some((key: string) => typeof r[key] !== 'string') ||
+      numberFields.some((key: string) => typeof r[key] !== 'number' || !Number.isFinite(r[key] as number))) {
+      throw new Error('弹幕配置响应不完整');
+    }
+  }
+
+  /** 将已校验配置转换为原生表单模型，缓存统计使用非破坏性展示回退。 */
   private parseDanmakuConfigObj(r: Record<string, Object>): MpDanmakuConfig {
     const statsObj = asRec(r['cache_stats']);
     return {
@@ -9479,8 +9736,8 @@ export class MoviePilotRepository {
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error(this.extractDanmakuError(resp.body, '读取弹幕服务配置失败'));
     }
-    const obj = unwrapObject(parseJsonSafe(resp.body));
-    if (!obj) { throw new Error('弹幕配置响应格式异常'); }
+    const obj = this.requireSettingsObject(resp, '弹幕配置响应格式异常');
+    this.validateDanmakuSettings(obj);
     return this.parseDanmakuConfigObj(obj);
   }
 
@@ -9490,8 +9747,8 @@ export class MoviePilotRepository {
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error(this.extractDanmakuError(resp.body, '保存弹幕服务配置失败'));
     }
-    const obj = unwrapObject(parseJsonSafe(resp.body));
-    if (!obj) { throw new Error('弹幕配置响应格式异常'); }
+    const obj = this.requireSettingsObject(resp, '弹幕配置响应格式异常');
+    this.validateDanmakuSettings(obj);
     return this.parseDanmakuConfigObj(obj);
   }
 
@@ -9520,11 +9777,17 @@ export class MoviePilotRepository {
     if (resp.status < 200 || resp.status >= 300) {
       throw new Error(this.extractDanmakuError(resp.body, '清空弹幕缓存失败'));
     }
+    const obj = this.requireSettingsObject(resp, '清空弹幕缓存回执格式异常');
+    const removedFiles = obj['removed_files'];
+    const freedBytes = obj['freed_bytes'];
+    if (typeof removedFiles !== 'number' || !Number.isSafeInteger(removedFiles) || removedFiles < 0
+      || typeof freedBytes !== 'number' || !Number.isSafeInteger(freedBytes) || freedBytes < 0) {
+      throw new Error('清空弹幕缓存回执格式异常');
+    }
     this.danmakuCommentsCache.clear();
-    const obj = unwrapObject(parseJsonSafe(resp.body));
     return {
-      removedFiles: Math.round(numVal(obj, 'removed_files', 0)),
-      freedBytes: Math.max(0, Math.round(numVal(obj, 'freed_bytes', 0)))
+      removedFiles,
+      freedBytes
     };
   }
 

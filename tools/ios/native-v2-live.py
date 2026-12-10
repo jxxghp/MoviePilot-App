@@ -16,6 +16,130 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
+WORKFLOW_EDIT_DESCRIPTION = "MoviePilot native workflow edit accepted."
+
+
+class WorkflowLiveProbe:
+    """只创建、验证与删除本次随机命名的暂停工作流，所有身份和基线均只存内存。"""
+
+    def __init__(self, username, password, port, report_path):
+        """预先保留可重试清理对象，创建请求异常时也不能丢失本次临时记录的身份。"""
+        self.base = backend_api_base(port)
+        self.username, self.password = username, password
+        self.name = "native-r02-" + secrets.token_hex(16)
+        self.headers = {}
+        self.workflow_id = None
+        self.baseline = None
+        self.create_attempted = False
+        self.preflight_clear = False
+        self.report_path = Path(report_path)
+        self.report = None
+
+    def request(self, path, method="GET", payload=None):
+        """严格解包主程序 success/data，拒绝把错误或裸响应当作真实服务验收数据。"""
+        request = Request(
+            self.base + path, method=method,
+            data=json.dumps(payload).encode() if payload is not None else None,
+            headers={**self.headers, "Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=20) as response:
+            result = json.load(response)
+        if not isinstance(result, dict) or result.get("success") is not True or "data" not in result:
+            raise RuntimeError("临时工作流请求未取得明确成功回执")
+        return result["data"]
+
+    def matching_rows(self):
+        """按随机唯一名称读取并在本机再次精确筛选，绝不挑选用户已有工作流。"""
+        rows = self.request("workflow/agent?" + urlencode({"name": self.name, "count": 100}))
+        if not isinstance(rows, list):
+            raise RuntimeError("临时工作流列表响应无效")
+        return [row for row in rows if isinstance(row, dict) and row.get("name") == self.name]
+
+    def prepare(self):
+        """创建不会自动运行的暂停手动工作流，并取得可验收完整基线。"""
+        request = Request(
+            self.base + "login/access-token",
+            data=urlencode({"username": self.username, "password": self.password}).encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        with urlopen(request, timeout=20) as response:
+            token = json.load(response)["access_token"]
+        self.username = self.password = None
+        self.headers = {"Authorization": "Bearer " + token}
+        if self.matching_rows():
+            raise RuntimeError("随机工作流名称已存在，拒绝覆盖")
+        self.preflight_clear = True
+        payload = {
+            "name": self.name, "description": "Native workflow probe before edit.",
+            "trigger_type": "manual", "timer": None, "state": "P",
+            "run_count": 3, "result": "paused native probe", "current_action": "probe-source",
+            "execution_state": {"version": 1, "nodes": {"probe-source": {"state": "finished"}}},
+            "event_conditions": {"probe": "preserve"}, "execution_config": {"max_workers": 2},
+            "actions": [
+                {"id": "probe-source", "type": "SendMessageAction", "name": "probe-source",
+                 "position": {"x": 10, "y": 20}, "data": {"title": "unused probe"},
+                 "future_node": {"preserve": True}, "inputs": ["context"],
+                 "retry": {"max_attempts": 3}},
+                {"id": "probe-target", "type": "SendMessageAction", "name": "probe-target",
+                 "position": {"x": 40, "y": 180}, "data": {"title": "unused probe"}},
+            ],
+            "flows": [{"id": "probe-flow", "source": "probe-source", "target": "probe-target",
+                       "future_edge": {"preserve": True}}],
+        }
+        # 在发出创建请求前记录意图；连接中断也按随机名称复读并清理。
+        self.create_attempted = True
+        self.request("workflow/", "POST", payload)
+        rows = self.matching_rows()
+        if len(rows) != 1 or type(rows[0].get("id")) is not int:
+            raise RuntimeError("无法唯一识别本次临时工作流")
+        self.workflow_id = rows[0]["id"]
+        baseline = self.request("workflow/" + str(self.workflow_id))
+        if (not isinstance(baseline, dict) or baseline.get("name") != self.name
+                or baseline.get("state") != "P" or baseline.get("trigger_type") != "manual"
+                or type(baseline.get("definition_revision")) is not int
+                or not baseline.get("actions") or not baseline.get("flows")
+                or baseline["actions"][0].get("future_node") != {"preserve": True}
+                or baseline["flows"][0].get("future_edge") != {"preserve": True}):
+            raise RuntimeError("临时工作流不满足版本、暂停状态或扩展字段验收前提")
+        self.baseline = baseline
+        return self.workflow_id
+
+    def finish(self):
+        """先复读验收结果，再删除本次临时记录并列表复读确认；清理失败保留对象供重试。"""
+        if self.report is None:
+            checks = {key: False for key in (
+                "revisionIncremented", "descriptionSaved", "graphPreserved", "definitionPreserved", "runtimePreserved")}
+            if self.baseline is not None:
+                try:
+                    current = self.request("workflow/" + str(self.workflow_id))
+                    checks["revisionIncremented"] = current.get("definition_revision") == self.baseline["definition_revision"] + 1
+                    checks["descriptionSaved"] = current.get("description") == WORKFLOW_EDIT_DESCRIPTION
+                    checks["graphPreserved"] = all(current.get(key) == self.baseline.get(key) for key in ("actions", "flows"))
+                    checks["definitionPreserved"] = all(current.get(key) == self.baseline.get(key) for key in (
+                        "name", "trigger_type", "timer", "event_type", "event_conditions", "execution_config"))
+                    checks["runtimePreserved"] = all(current.get(key) == self.baseline.get(key) for key in (
+                        "state", "run_count", "result", "current_action", "execution_state", "add_time", "last_time"))
+                except Exception:
+                    pass
+            self.report = {"verified": all(checks.values()), "checks": checks, "cleanupVerified": False}
+        try:
+            if self.create_attempted and self.preflight_clear:
+                rows = self.matching_rows()
+                if len(rows) > 1:
+                    raise RuntimeError("本次临时工作流身份不唯一")
+                for row in rows:
+                    row_id = row.get("id")
+                    if type(row_id) is not int or (self.workflow_id is not None and row_id != self.workflow_id):
+                        raise RuntimeError("临时工作流身份核对失败")
+                    self.request("workflow/" + str(row_id), "DELETE")
+                if self.matching_rows():
+                    raise RuntimeError("临时工作流删除后仍存在")
+            self.report["cleanupVerified"] = True
+        finally:
+            self.report_path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2))
+        return self.report
+
+
 class SessionInputServer(HTTPServer):
     """只向持有一次性随机口令的本机测试运行器交付一次输入。"""
 
@@ -115,6 +239,100 @@ def agent_selection_restorer(username, password, port):
     return restore
 
 
+def settings_restorer(username, password, port, report_path=None):
+    """只在内存保存本次可写配置，结束时恢复变化项并复读，异常也不泄露原值。"""
+    base = backend_api_base(port)
+    request = Request(
+        base + "login/access-token",
+        data=urlencode({"username": username, "password": password}).encode(),
+    )
+    with urlopen(request, timeout=20) as response:
+        token = json.load(response)["access_token"]
+    headers = {"Authorization": "Bearer " + token}
+    keys = ("RssSites", "IndexerSites", "SubscribeFilterRuleGroups",
+            "BestVersionFilterRuleGroups", "SearchFilterRuleGroups", "SEARCH_SOURCE")
+
+    def read_setting(key):
+        """读取明确含 value 的设置，不把缺键响应当作可恢复的空值。"""
+        with urlopen(Request(base + "system/setting/" + key, headers=headers), timeout=20) as response:
+            result = json.load(response)
+        if (result.get("success") is not True or not isinstance(result.get("data"), dict)
+                or "value" not in result["data"]):
+            raise RuntimeError("真实配置备份或恢复读取失败")
+        return result["data"]["value"]
+
+    def read_mode():
+        """只读订阅模式，不保留完整系统变量与其他私有配置。"""
+        with urlopen(Request(base + "system/env", headers=headers), timeout=20) as response:
+            result = json.load(response)
+        if (result.get("success") is not True or not isinstance(result.get("data"), dict)
+                or "SUBSCRIBE_MODE" not in result["data"]):
+            raise RuntimeError("真实订阅模式备份或恢复读取失败")
+        return result["data"]["SUBSCRIBE_MODE"]
+
+    original = {key: read_setting(key) for key in keys}
+    original_mode = read_mode()
+
+    def restore():
+        """逐项重试恢复并复读，记录不含配置值的结果，失败仍继续恢复其他字段。"""
+        items = []
+        for key in (*original, "SUBSCRIBE_MODE"):
+            value = original_mode if key == "SUBSCRIBE_MODE" else original[key]
+            verified = False
+            for attempt in range(1, 4):
+                try:
+                    current = read_mode() if key == "SUBSCRIBE_MODE" else read_setting(key)
+                    if current != value:
+                        request = Request(
+                            base + ("system/env" if key == "SUBSCRIBE_MODE" else "system/setting/" + key),
+                            data=json.dumps({key: value} if key == "SUBSCRIBE_MODE" else value).encode(),
+                            headers={**headers, "Content-Type": "application/json"}, method="POST",
+                        )
+                        with urlopen(request, timeout=20) as response:
+                            if json.load(response).get("success") is not True:
+                                raise RuntimeError("恢复回执失败")
+                    confirmed = read_mode() if key == "SUBSCRIBE_MODE" else read_setting(key)
+                    if confirmed != value:
+                        raise RuntimeError("恢复复读失败")
+                    verified = True
+                    break
+                except Exception:
+                    continue
+            items.append({"key": key, "verified": verified, "attempts": attempt})
+        failed = sum(not item["verified"] for item in items)
+        report = {"verified": failed == 0, "items": items}
+        if report_path is not None:
+            Path(report_path).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+        if failed:
+            raise RuntimeError(f"真实设置恢复有 {failed} 项未确认，需保留会话继续处理")
+        print("Original settings restored and verified.", flush=True)
+        return report
+    return restore
+
+
+def settings_outcomes(exported):
+    """只保留测试代码预先定义的执行结果，丢弃账号、站点和 XCTest 活动文本。"""
+    allowed = {
+        "订阅站点范围已通过真实页面修改并保存。",
+        "真实服务没有启用站点，订阅站点保存未执行；继续验收媒体源。",
+        "真实服务策略未显示订阅搜索入口；继续验收媒体源。",
+        "媒体源已通过真实页面修改并保存；原配置由验收脚本恢复并复读验证。",
+    }
+    outcomes = []
+    for row in json.loads((exported / "manifest.json").read_text()):
+        for attachment in row.get("attachments", []):
+            name = attachment.get("suggestedHumanReadableName", "")
+            if not (name == "settings-live-outcome" or name.startswith("settings-live-outcome_")):
+                continue
+            path = (exported / attachment["exportedFileName"]).resolve()
+            if path.parent != exported.resolve():
+                continue
+            content = path.read_text().strip()
+            if content in allowed and content not in outcomes:
+                outcomes.append(content)
+    return outcomes
+
+
 def main():
     """运行已构建的原生 UI 测试，仅保留业务截图和无凭据的通过/失败摘要。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -122,7 +340,7 @@ def main():
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--target", choices=("media", "plugins", "agent"), default="media")
+    parser.add_argument("--target", choices=("media", "plugins", "agent", "settings", "workflow"), default="media")
     parser.add_argument("--backend-port", type=int, default=3001)
     parser.add_argument("--username", default="admin")
     args = parser.parse_args()
@@ -143,8 +361,17 @@ def main():
     )
     restore_selection = (
         agent_selection_restorer(username, password, args.backend_port)
-        if args.target == "agent" else None
+        if args.target == "agent" else (
+            settings_restorer(username, password, args.backend_port, output / "restoration.json")
+            if args.target == "settings" else None
+        )
     )
+    workflow_probe = (
+        WorkflowLiveProbe(username, password, args.backend_port, output / "workflow-verification.json")
+        if args.target == "workflow" else None
+    )
+    if workflow_probe is not None:
+        restore_selection = workflow_probe.finish
     server = SessionInputServer({
         "username": username, "password": password, "nextPageIdentities": identities,
         "backendURL": backend_url,
@@ -171,11 +398,20 @@ def main():
         "-only-testing:MoviePilotUITests/NativeV2EntryTests/" + (
             {"media": "testLiveBackendReadOnlyMediaScreens",
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
-             "agent": "testLiveAgentPetRestoresAfterDialogs"}[args.target]
+             "agent": "testLiveAgentPetRestoresAfterDialogs",
+             "settings": "testLiveBackendSettingsLoadAndSave",
+             "workflow": "testLiveBackendWorkflowBasicEdit"}[args.target]
         ),
         "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_ALLOWED=YES", "test-without-building",
     ]
+    evidence = {}
+    result = None
+    restored = None
     try:
+        if workflow_probe is not None:
+            workflow_id = workflow_probe.prepare()
+            with server.lock:
+                server.payload["workflowID"] = workflow_id
         # 原始输出只留内存，避免 XCTest 的输入活动包含账号或密码。
         result = subprocess.run(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         summary = subprocess.run(
@@ -250,25 +486,50 @@ def main():
             ["xcrun", "xcresulttool", "export", "attachments", "--path", str(raw), "--output-path", str(exported)],
             env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
         )
-        if args.target in ("media", "plugins"):
+        if args.target in ("media", "plugins", "settings"):
             for row in json.loads((exported / "manifest.json").read_text()):
                 for attachment in row.get("attachments", []):
                     name = attachment.get("suggestedHumanReadableName", "")
                     if name.startswith("native-v2-live-") and name.endswith(".png"):
                         shutil.copy2(exported / attachment["exportedFileName"], output / (name.split("_")[0] + ".png"))
-        print(json.dumps(evidence, ensure_ascii=False), flush=True)
+        if args.target == "settings":
+            evidence["settingsOutcomes"] = settings_outcomes(exported)
+            (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+        if workflow_probe is None:
+            print(json.dumps(evidence, ensure_ascii=False), flush=True)
     finally:
         server.payload = None
         server.shutdown()
         server.server_close()
         thread.join()
-        username = password = None
+        # 先停止客户端，防止仍在执行的 UI 保存请求覆盖恢复结果。
+        subprocess.run(
+            ["xcrun", "simctl", "terminate", args.device, "com.moviepilot.app"],
+            env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
         shutil.rmtree(raw, ignore_errors=True)
         shutil.rmtree(exported, ignore_errors=True)
         shutil.rmtree(temporary, ignore_errors=True)
         if restore_selection is not None:
-            restore_selection()
-    raise SystemExit(result.returncode)
+            while True:
+                try:
+                    restored = restore_selection()
+                    break
+                except (Exception, KeyboardInterrupt):
+                    # 原值只在闭包内存中；恢复未确认时保留进程，不丢弃唯一备份。
+                    print("恢复尚未确认，内存备份已保留；修复本机服务后按回车重试。", flush=True)
+                    try:
+                        input()
+                    except (EOFError, KeyboardInterrupt):
+                        threading.Event().wait(30)
+        username = password = None
+    if workflow_probe is not None:
+        evidence["workflowVerification"] = restored
+        if not restored or not restored.get("verified") or not restored.get("cleanupVerified"):
+            evidence["result"] = "Failed"
+        (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+        print(json.dumps(evidence, ensure_ascii=False), flush=True)
+    raise SystemExit(result.returncode if result is not None and evidence.get("result") != "Failed" else 1)
 
 
 if __name__ == "__main__":

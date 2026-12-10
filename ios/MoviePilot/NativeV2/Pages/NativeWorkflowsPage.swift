@@ -449,6 +449,7 @@ struct NativeWorkflowsPage: View {
 
 // MARK: - 工作流新增 / 编辑弹窗（保留已有 actions/flows）
 
+/// 工作流基本信息编辑器；既有任务必须读取完整详情，以版本条件写入实际编辑的字段。
 @MainActor
 private struct NativeWorkflowEditorSheet: View {
   let session: NativeSession
@@ -462,6 +463,9 @@ private struct NativeWorkflowEditorSheet: View {
   @State private var triggerType = "timer"
   @State private var timer = "0 */6 * * *"
   @State private var eventType = ""
+  @State private var detail: NativeWorkflowEditorDetail?
+  @State private var isLoadingDetail = false
+  @State private var detailAttempt = 0
   @State private var isSubmitting = false
   @State private var errorMsg: String?
 
@@ -473,18 +477,31 @@ private struct NativeWorkflowEditorSheet: View {
         CinematicBackground()
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
+            if isLoadingDetail {
+              ProgressView("正在读取完整工作流…")
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("native-workflow-editor-loading")
+            }
             if let errorMsg {
               CinematicPanel(padding: 11) {
-                Label(errorMsg, systemImage: "exclamationmark.triangle.fill")
-                  .font(.caption).foregroundStyle(NativeTheme.danger)
-                  .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) {
+                  Label(errorMsg, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(NativeTheme.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("native-workflow-editor-error")
+                  if !isCreate && detail == nil {
+                    Button("重新读取") { detailAttempt += 1 }
+                      .disabled(isLoadingDetail)
+                      .accessibilityIdentifier("native-workflow-editor-retry")
+                  }
+                }
               }
             }
             CinematicPanel(padding: 0) {
               VStack(spacing: 0) {
-                rowField("工作流名称", placeholder: "必填", text: $name)
+                rowField("工作流名称", placeholder: "必填", text: $name, identifier: "name")
                 CinematicFormDivider()
-                rowField("描述说明", placeholder: "可选", text: $description)
+                rowField("描述说明", placeholder: "可选", text: $description, identifier: "description")
                 CinematicFormDivider()
                 Menu {
                   Button {
@@ -535,13 +552,16 @@ private struct NativeWorkflowEditorSheet: View {
                 .buttonStyle(.plain)
                 if triggerType == "timer" {
                   CinematicFormDivider()
-                  rowField("Cron 周期", placeholder: "0 */6 * * *", text: $timer)
+                  rowField("Cron 周期", placeholder: "0 */6 * * *", text: $timer, identifier: "timer")
                 } else if triggerType == "event" {
                   CinematicFormDivider()
-                  rowField("触发事件名", placeholder: "如 transfer.complete", text: $eventType)
+                  rowField(
+                    "触发事件名", placeholder: "如 transfer.complete", text: $eventType,
+                    identifier: "event")
                 }
               }
             }
+            .disabled(isSubmitting || (!isCreate && detail == nil))
           }
           .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
         }
@@ -558,34 +578,78 @@ private struct NativeWorkflowEditorSheet: View {
           Button("保存") { Task { await submit() } }
             .fontWeight(.semibold)
             .tint(.primary)
-            .disabled(isSubmitting || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(
+              isSubmitting || (!isCreate && detail == nil)
+                || name.trimmingCharacters(in: .whitespaces).isEmpty
+            )
+            .accessibilityIdentifier("native-workflow-editor-save")
         }
       }
-      .onAppear {
-        if let existing {
-          name = existing.name
-          description = existing.description ?? ""
-          triggerType =
-            existing.triggerType ?? (existing.timer?.isEmpty == false ? "timer" : "manual")
-          timer = existing.timer ?? "0 */6 * * *"
-          eventType = existing.eventType ?? ""
-        }
-      }
+      .task(id: detailAttempt) { await loadExistingDetail() }
     }
     .nativeGlassSheet()
   }
 
-  private func rowField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
+  /// 渲染单个基本字段；读取失败时由表单统一保持只读。
+  private func rowField(
+    _ label: String, placeholder: String, text: Binding<String>, identifier: String
+  ) -> some View {
     HStack(spacing: 12) {
       Text(label).font(.subheadline).frame(width: 86, alignment: .leading)
       TextField(placeholder, text: text)
         .font(.subheadline).multilineTextAlignment(.trailing)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("native-workflow-editor-\(identifier)")
     }
     .padding(.horizontal, 15).padding(.vertical, 11)
   }
 
+  /// 只从完整详情初始化编辑基线，读取失败不以列表快照或默认空图获得写入资格。
+  private func loadExistingDetail() async {
+    guard let existing, detail == nil else { return }
+    isLoadingDetail = true
+    errorMsg = nil
+    defer { isLoadingDetail = false }
+    do {
+      let endpoint = try APIEndpoint(path: ["workflow", String(existing.id)])
+      let loaded = try await session.request(
+        endpoint, as: NativeWorkflowEditorDetail.self, requiring: .init(category: .manage)
+      ).value
+      try Task.checkCancellation()
+      guard loaded.id == existing.id else { throw APIError.invalidResponse }
+      guard let revision = loaded.definitionRevision, revision >= 0 else {
+        errorMsg = "当前后端未提供工作流版本保护，请升级后端后重新读取。"
+        return
+      }
+      name = loaded.name
+      description = loaded.description ?? ""
+      triggerType = loaded.editableTriggerType
+      timer = loaded.timer ?? "0 */6 * * *"
+      eventType = loaded.eventType ?? ""
+      detail = loaded
+    } catch is CancellationError {
+      return
+    } catch {
+      errorMsg = "无法读取完整工作流，暂不能保存，请重试。"
+    }
+  }
+
+  /// 提交创建数据或带版本的基本字段补丁，保留服务端图、扩展字段和运行状态。
   private func submit() async {
+    guard !isSubmitting else { return }
+    guard isCreate || detail != nil else {
+      errorMsg = "请先成功读取完整工作流详情。"
+      return
+    }
+    if triggerType == "timer" && timer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      errorMsg = "请填写定时表达式。"
+      return
+    }
+    if triggerType == "event" && eventType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      errorMsg = "请填写触发事件名。"
+      return
+    }
     isSubmitting = true
     errorMsg = nil
     defer { isSubmitting = false }
@@ -600,11 +664,24 @@ private struct NativeWorkflowEditorSheet: View {
     } else if triggerType == "event" {
       payload["event_type"] = .string(eventType.trimmingCharacters(in: .whitespacesAndNewlines))
     }
-    if let existing {
-      payload["id"] = .number(Double(existing.id))
-      if let state = existing.state { payload["state"] = .string(state) }
-      if let actions = existing.actions { payload["actions"] = actions }
-      if let flows = existing.flows { payload["flows"] = flows }
+    if let detail, let revision = detail.definitionRevision {
+      // 比较界面实际展示的基线，未编辑的 null/缺省值不转换为空字符串写回。
+      payload = payload.filter { key, value in
+        guard let baselineValue = detail.editableValues[key] else { return true }
+        return baselineValue != value
+      }
+      if triggerType != detail.editableTriggerType {
+        if triggerType == "timer" {
+          payload["timer"] = .string(timer.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else if triggerType == "event" {
+          payload["event_type"] = .string(eventType.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+      }
+      if payload.isEmpty {
+        dismiss()
+        return
+      }
+      payload["expected_definition_revision"] = .number(Double(revision))
     }
     do {
       let body = try JSONEncoder().encode(payload)
@@ -615,11 +692,98 @@ private struct NativeWorkflowEditorSheet: View {
         ep = try APIEndpoint(path: ["workflow"], method: .post, body: body, trailingSlash: true)
       }
       try await session.perform(ep, requiring: .init(category: .manage))
+      try Task.checkCancellation()
       onSaved(isCreate ? "已新增工作流「\(trimmedName)」。" : "已保存工作流「\(trimmedName)」。")
       dismiss()
+    } catch is CancellationError {
+      return
+    } catch let error as APIError {
+      if case .httpStatus(409) = error {
+        errorMsg = "工作流已被其他操作修改，草稿已保留；请取消后重新打开核对。"
+      } else if case .httpStatus(428) = error {
+        errorMsg = "后端未接受工作流版本条件，草稿已保留；请升级后端后重试。"
+      } else {
+        errorMsg = "保存工作流失败，草稿已保留，请检查名称或 Cron 表达式。"
+      }
     } catch {
-      errorMsg = "保存工作流失败，请检查名称或 Cron 表达式。"
+      errorMsg = "保存工作流失败，草稿已保留，请检查名称或 Cron 表达式。"
     }
+  }
+}
+
+/// 基本信息编辑所需的完整详情；图只作完整性验证，保存补丁不序列化或改写其扩展字段。
+private struct NativeWorkflowEditorDetail: Decodable, Sendable {
+  let id: Int
+  let definitionRevision: Int?
+  let name: String
+  let description: String?
+  let timer: String?
+  let triggerType: String?
+  let eventType: String?
+
+  /// 缺少图字段是读取不完整；显式 null 是后端允许的空图，二者不能混同。
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(Int.self, forKey: .id)
+    definitionRevision = try container.decodeIfPresent(Int.self, forKey: .definitionRevision)
+    name = try container.decode(String.self, forKey: .name)
+    description = try container.decodeIfPresent(String.self, forKey: .description)
+    timer = try container.decodeIfPresent(String.self, forKey: .timer)
+    triggerType = try container.decodeIfPresent(String.self, forKey: .triggerType)
+    eventType = try container.decodeIfPresent(String.self, forKey: .eventType)
+    guard id > 0, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      container.contains(.actions), container.contains(.flows)
+    else { throw APIError.invalidResponse }
+    let actions = try container.decodeIfPresent([JSONValue].self, forKey: .actions) ?? []
+    let flows = try container.decodeIfPresent([JSONValue].self, forKey: .flows) ?? []
+    guard actions.allSatisfy({ Self.hasStringFields($0, keys: ["id", "type"]) }),
+      flows.allSatisfy({ Self.hasStringFields($0, keys: ["source", "target"]) })
+    else { throw APIError.invalidResponse }
+    let identifiers = actions.compactMap { value -> String? in
+      guard case .object(let node) = value, case .string(let id) = node["id"] else { return nil }
+      return id
+    }
+    let identifierSet = Set(identifiers)
+    guard identifierSet.count == actions.count,
+      flows.allSatisfy({ value in
+        guard case .object(let edge) = value,
+          case .string(let source) = edge["source"], case .string(let target) = edge["target"]
+        else { return false }
+        return identifierSet.contains(source) && identifierSet.contains(target)
+      })
+    else { throw APIError.invalidResponse }
+  }
+
+  /// 基本编辑器仍需拒绝损坏节点，但不会规范化或丢弃原始图中的未知字段。
+  private static func hasStringFields(_ value: JSONValue, keys: [String]) -> Bool {
+    guard case .object(let object) = value else { return false }
+    return keys.allSatisfy { key in
+      guard let field = object[key], case .string(let text) = field else { return false }
+      return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+  }
+
+  /// 与界面初始化使用同一触发方式回退，未编辑的历史缺省值不写回。
+  var editableTriggerType: String {
+    triggerType ?? (timer?.isEmpty == false ? "timer" : "manual")
+  }
+
+  /// 保存时只比较界面支持的字段，图、执行配置及未知定义均由服务端保留。
+  var editableValues: [String: JSONValue] {
+    [
+      "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "description": .string((description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)),
+      "trigger_type": .string(editableTriggerType),
+      "timer": .string((timer ?? "0 */6 * * *").trimmingCharacters(in: .whitespacesAndNewlines)),
+      "event_type": .string((eventType ?? "").trimmingCharacters(in: .whitespacesAndNewlines)),
+    ]
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, description, timer, actions, flows
+    case definitionRevision = "definition_revision"
+    case triggerType = "trigger_type"
+    case eventType = "event_type"
   }
 }
 

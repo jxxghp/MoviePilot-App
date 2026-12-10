@@ -76,13 +76,17 @@ class NativeFixture(ThreadingHTTPServer):
                 ],
                 "workflows": [
                     {
-                        "id": 31, "name": "合成自动整理", "description": "定时检查下载目录",
+                        "id": 31, "definition_revision": 0, "name": "合成自动整理", "description": "定时检查下载目录",
+                        "execution_config": {"max_concurrency": 2},
+                        "future_policy": {"keep": True},
                         "timer": "*/15 * * * *", "trigger_type": "timer", "state": "P", "run_count": 2, "result": None,
                         "actions": [
                             {
                                 "id": "act-scan", "type": "ScanFileAction", "name": "扫描下载目录",
                                 "description": "扫描新增媒体文件", "position": {"x": 24, "y": 24},
                                 "data": {"source": "/downloads", "loop": False}, "timeout": 60,
+                                "inputs": ["context"], "retry": {"max_attempts": 3},
+                                "future_node": {"keep": True},
                             },
                             {
                                 "id": "act-transfer", "type": "TransferFileAction", "name": "自动整理入库",
@@ -91,7 +95,8 @@ class NativeFixture(ThreadingHTTPServer):
                             },
                         ],
                         "flows": [
-                            {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True}
+                            {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True,
+                             "future_edge": {"keep": True}}
                         ],
                     }
                 ],
@@ -269,6 +274,26 @@ class NativeHandler(BaseHTTPRequestHandler):
                 value["unexpected"] = dict(self.server.unexpected)
             self.reply(200, value)
             return
+        if path == "/__native/settings" and self.command == "GET":
+            name = parse_qs(urlsplit(self.path).query).get("profile", [""])[0]
+            if name not in self.server.profiles:
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                profile = self.server.profiles[name]
+                value = {"values": dict(profile.get("setting_values", {})),
+                         "writes": list(profile.get("setting_writes", []))}
+            self.reply(200, value)
+            return
+        if path == "/__native/workflows" and self.command == "GET":
+            name = parse_qs(urlsplit(self.path).query).get("profile", [""])[0]
+            if name not in self.server.profiles:
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                value = list(self.server.profiles[name].get("workflow_writes", []))
+            self.reply(200, {"writes": value})
+            return
         if path == "/__native/config" and self.command == "POST":
             try:
                 config = json.loads(body)
@@ -280,6 +305,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
+                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -289,6 +316,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 profile = self.server.profiles[name]
                 if config.get("reset"):
                     profile.pop("storage_files", None)
+                    profile.pop("setting_values", None)
+                    profile.pop("setting_writes", None)
+                    profile.pop("workflow_writes", None)
                 profile["mode"] = mode
                 if config.get("reset"):
                     profile["counts"].clear()
@@ -340,13 +370,17 @@ class NativeHandler(BaseHTTPRequestHandler):
                     ]
                     profile["workflows"] = [
                         {
-                            "id": 31, "name": "合成自动整理", "description": "定时检查下载目录",
+                            "id": 31, "definition_revision": 0, "name": "合成自动整理", "description": "定时检查下载目录",
+                            "execution_config": {"max_concurrency": 2},
+                            "future_policy": {"keep": True},
                             "timer": "*/15 * * * *", "trigger_type": "timer", "state": "P", "run_count": 2, "result": None,
                             "actions": [
                                 {
                                     "id": "act-scan", "type": "ScanFileAction", "name": "扫描下载目录",
                                     "description": "扫描新增媒体文件", "position": {"x": 24, "y": 24},
                                     "data": {"source": "/downloads", "loop": False}, "timeout": 60,
+                                    "inputs": ["context"], "retry": {"max_attempts": 3},
+                                    "future_node": {"keep": True},
                                 },
                                 {
                                     "id": "act-transfer", "type": "TransferFileAction", "name": "自动整理入库",
@@ -355,7 +389,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                                 },
                             ],
                             "flows": [
-                                {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True}
+                                {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True,
+                                 "future_edge": {"keep": True}}
                             ],
                         }
                     ]
@@ -859,7 +894,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             else:
                 value = []
         elif endpoint == "api/v1/media/source":
-            value = [{"name": "TMDB", "media_source": "themoviedb", "media_types": ["电影", "电视剧"]}]
+            value = [
+                {"name": "TMDB", "media_source": "themoviedb", "media_types": ["电影", "电视剧"]},
+                {"name": "豆瓣", "media_source": "douban", "media_types": ["电影", "电视剧"]},
+                {"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]},
+            ]
             if mode == "music-ready":
                 value.append({"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]})
         elif endpoint == "api/v1/media/category":
@@ -1473,6 +1512,13 @@ class NativeHandler(BaseHTTPRequestHandler):
         if not match:
             self.reply(404, {"success": False})
             return
+        match = json.loads(json.dumps(match))
+        if mode == "workflow-incomplete":
+            match.pop("flows", None)
+        elif mode == "workflow-malformed":
+            match["actions"][0]["data"] = "invalid-node-data"
+        elif mode == "workflow-duplicate":
+            match["actions"][1]["id"] = match["actions"][0]["id"]
         self.reply(200, {"success": True, "message": "", "data": match})
 
     def workflow_update_endpoint(self, name, endpoint, body):
@@ -1494,10 +1540,35 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         wf_id = int(endpoint.rsplit("/", 1)[-1])
         with self.server.lock:
+            profile.setdefault("workflow_writes", []).append({
+                "payload_keys": sorted(payload),
+                "expected_definition_revision": payload.get("expected_definition_revision"),
+                "state_present": "state" in payload,
+                "future_policy": payload.get("future_policy"),
+                "node_inputs": payload.get("actions", [{}])[0].get("inputs") if payload.get("actions") else None,
+                "node_retry": payload.get("actions", [{}])[0].get("retry") if payload.get("actions") else None,
+                "node_future": payload.get("actions", [{}])[0].get("future_node") if payload.get("actions") else None,
+                "flow_future": payload.get("flows", [{}])[0].get("future_edge") if payload.get("flows") else None,
+            })
             for wf in self.server.profiles[name]["workflows"]:
                 if wf["id"] == wf_id:
-                    wf["actions"] = payload.get("actions", wf.get("actions", []))
-                    wf["flows"] = payload.get("flows", wf.get("flows", []))
+                    revision = wf.get("definition_revision")
+                    expected = payload.get("expected_definition_revision")
+                    if not isinstance(expected, int) or isinstance(expected, bool):
+                        self.reply(428, {"success": False, "message": "expected_definition_revision is required"})
+                        return
+                    if mode == "workflow-conflict" or expected != revision:
+                        self.reply(409, {"success": False, "message": "workflow definition changed"})
+                        return
+                    for key in ("name", "description", "timer", "trigger_type", "event_type",
+                                "event_conditions", "execution_config", "actions", "flows"):
+                        if key in payload:
+                            wf[key] = payload[key]
+                    wf["definition_revision"] = revision + 1
+                    break
+            else:
+                self.reply(404, {"success": False})
+                return
         self.reply(200, {"success": True, "message": "", "data": None})
 
     def workflow_fork_endpoint(self, name, body):
@@ -1543,6 +1614,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         if name != "a":
             self.reply(403, {"success": False})
+            return
+        if mode == "settings-save-failed":
+            self.reply(200, {"success": False, "message": "合成配置保存失败"})
             return
         try:
             updates = json.loads(body)
@@ -1641,6 +1715,13 @@ class NativeHandler(BaseHTTPRequestHandler):
             )
             return
         key = endpoint.rsplit("/", 1)[-1]
+        if mode == "settings-read-failed" and key in {"RssSites", "SEARCH_SOURCE", "Downloaders", "MediaServers"}:
+            self.reply(403 if key == "SEARCH_SOURCE" else 500, {"success": False, "message": "合成配置读取失败"})
+            return
+        if mode == "settings-malformed" and key in {"RssSites", "SEARCH_SOURCE"}:
+            data = {"value": "invalid-array"} if key == "RssSites" else {}
+            self.reply(200, {"success": True, "data": data})
+            return
         defaults = {
             "Directories": [
                 {
@@ -1658,8 +1739,14 @@ class NativeHandler(BaseHTTPRequestHandler):
             "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
             "IndexerSites": [3],
             "RssSites": [3],
+            "SubscribeFilterRuleGroups": ["4K 优先"],
+            "BestVersionFilterRuleGroups": ["4K 优先"],
+            "SearchFilterRuleGroups": ["4K 优先"],
+            "SEARCH_SOURCE": "themoviedb,musicbrainz,douban",
         }
-        self.reply(200, {"success": True, "message": "", "data": {"value": defaults.get(key)}})
+        with self.server.lock:
+            value = self.server.profiles[name].get("setting_values", {}).get(key, defaults.get(key))
+        self.reply(200, {"success": True, "message": "", "data": {"value": value}})
 
     def system_setting_update_endpoint(self, name, endpoint, body):
         """单次保存管理员专项系统配置项。"""
@@ -1678,6 +1765,14 @@ class NativeHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             self.reply(422, {"success": False})
             return
+        key = endpoint.rsplit("/", 1)[-1]
+        if mode == "settings-save-failed" or (mode == "settings-partial-save-failed" and key == "IndexerSites"):
+            self.reply(200, {"success": False, "message": "合成配置保存失败"})
+            return
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile.setdefault("setting_values", {})[key] = value
+            profile.setdefault("setting_writes", []).append({"key": key, "value": value})
         if mode == "storage-instances" and endpoint.endswith("/Directories") and isinstance(value, list):
             with self.server.lock:
                 for row in value:

@@ -1602,18 +1602,341 @@ class NativeApiRegressionTest {
             assertEquals(listOf("搜索规则"), loaded.searchRuleGroups)
             assertEquals(0, writes)
             val draft = loaded.copy(subscribeRuleGroups = listOf("已有规则", "搜索规则"), bestVersionRuleGroups = listOf("洗版规则"), searchRuleGroups = emptyList())
-            assertTrue(repo.saveSubscribeSearchSettings(draft))
+            val receipt = repo.saveSubscribeSearchSettings(draft)
+            assertTrue(receipt.success)
             val reloaded = repo.fetchSubscribeSearchSettings()
-            assertEquals(draft, reloaded)
+            assertEquals(receipt.settings, reloaded)
             assertEquals("[]", values["SearchFilterRuleGroups"])
             reject = true
-            assertFalse(repo.saveSubscribeSearchSettings(draft))
+            assertFalse(repo.saveSubscribeSearchSettings(draft).success)
             readFails = true
             val failed = repo.fetchSubscribeSearchSettings()
             assertFalse(failed.ruleGroupsLoaded)
             val before = writes
-            assertFalse(repo.saveSubscribeSearchSettings(failed))
+            assertTrue(repo.saveSubscribeSearchSettings(failed).success)
             assertEquals(before, writes)
+        }
+    }
+
+    /** 每个失败字段保持未知，重试保留其他草稿，只写成功加载且真实修改的字段。 */
+    @Test fun subscribeSearchSettingsKeepUnknownFieldsAndPartialSaveDrafts() = runBlocking {
+        ApiFixture().use { api ->
+            val values = mutableMapOf(
+                "RssSites" to "[3]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "SubscribeFilterRuleGroups" to "[]", "BestVersionFilterRuleGroups" to "[]", "SearchFilterRuleGroups" to "[]",
+            )
+            val writes = mutableListOf<String>()
+            var failedKey: String? = null
+            var malformed = false
+            var rejectKey: String? = null
+            api.route = { exchange ->
+                val path = exchange.requestURI.path.removePrefix("/a/api/v1/")
+                val key = path.removePrefix("system/setting/")
+                when {
+                    path == "rule/groups" -> exchange.reply(200, """{"success":true,"data":{"rule_groups":[]}}""")
+                    exchange.requestMethod == "POST" -> {
+                        writes += key
+                        val body = exchange.requestBody.bufferedReader().readText()
+                        if (key != rejectKey) values[key] = body
+                        exchange.reply(200, if (key == rejectKey) """{"success":false}""" else """{"success":true}""")
+                    }
+                    key == failedKey -> exchange.reply(if (malformed) 200 else 503, if (malformed) """{"success":true,"data":{}}""" else "{}")
+                    else -> exchange.reply(200, """{"success":true,"data":{"value":${values[key]}}}""")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            for (key in values.keys) {
+                for (invalidBody in listOf(false, true)) {
+                    failedKey = key; malformed = invalidBody
+                    val unknown = repo.fetchSubscribeSearchSettings()
+                    assertFalse(unknown.loadedValues.containsKey(key))
+                    val forgedDraft = unknown.copy(rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
+                        subscribeRuleGroups = listOf("new"), bestVersionRuleGroups = listOf("new"), searchRuleGroups = listOf("new"))
+                    assertFalse(forgedDraft.changedValues().containsKey(key))
+                }
+            }
+            failedKey = "RssSites"; malformed = false
+            val partial = repo.fetchSubscribeSearchSettings().copy(indexerSiteIds = listOf(19))
+            failedKey = null
+            val merged = partial.mergeUnread(repo.fetchSubscribeSearchSettings())
+            assertEquals(listOf(19), merged.indexerSiteIds)
+            assertEquals(listOf(3), merged.rssSiteIds)
+            assertEquals(setOf("IndexerSites"), merged.changedValues().keys)
+            rejectKey = "IndexerSites"
+            val failed = repo.saveSubscribeSearchSettings(merged.copy(rssSiteIds = listOf(33)))
+            assertFalse(failed.success)
+            assertEquals(listOf(19), failed.settings.indexerSiteIds)
+            assertEquals(setOf("IndexerSites"), failed.settings.changedValues().keys)
+            assertEquals(listOf("RssSites", "IndexerSites"), writes)
+            assertEquals("[33]", values["RssSites"])
+            rejectKey = null
+            val saved = repo.saveSubscribeSearchSettings(failed.settings)
+            assertTrue(saved.success)
+            assertTrue(saved.settings.changedValues().isEmpty())
+            val before = writes.size
+            assertTrue(repo.saveSubscribeSearchSettings(saved.settings).success)
+            assertEquals(before, writes.size)
+        }
+    }
+
+    /** 媒体来源和默认规则读取失败不得返回可保存默认值；空配置与明确失败回执分别处理。 */
+    @Test fun editableSettingsRequireValidReadsAndExplicitSaveReceipts() = runBlocking {
+        ApiFixture().use { api ->
+            var readStatus = 503
+            var body = "{}"
+            var saveStatus = 200
+            var saveBody = """{"success":false}"""
+            api.route = { exchange ->
+                if (exchange.requestMethod == "POST") exchange.reply(saveStatus, saveBody)
+                else exchange.reply(readStatus, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            assertTrue(repo.fetchSearchSources().isFailure)
+            assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            readStatus = 200
+            for (invalid in listOf("{}", "broken", """{"success":false,"data":{"value":[]}}""", """{"success":"true","data":{"value":null}}""", """{"value":42}""")) {
+                body = invalid
+                assertTrue(repo.fetchSearchSources().isFailure)
+                assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            }
+            body = """{"success":true,"data":{"value":null}}"""
+            assertEquals(setOf("themoviedb"), repo.fetchSearchSources().getOrThrow())
+            val default = repo.fetchDefaultSubscribeConfig("电影").getOrThrow()
+            assertEquals("电影", default.type)
+            body = """{"value":"themoviedb,bangumi"}"""
+            assertEquals(setOf("themoviedb", "bangumi"), repo.fetchSearchSources().getOrThrow())
+            body = """{"value":{"sites":[3,"bad"]}}"""
+            assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            for ((status, receipt) in listOf(200 to "{}", 200 to "broken", 200 to """{"success":false}""", 200 to """{"success":"true"}""", 200 to """{"success":1}""", 503 to """{"success":true}""")) {
+                saveStatus = status; saveBody = receipt
+                assertFalse(repo.saveSettingValue("SEARCH_SOURCE", "\"bangumi\""))
+                assertFalse(repo.saveDefaultSubscribeConfig("电影", default.copy(showEditDialog = true)).first)
+            }
+            saveStatus = 200; saveBody = """{"success":true}"""
+            assertTrue(repo.saveSettingValue("SEARCH_SOURCE", "\"bangumi\""))
+            assertTrue(repo.saveDefaultSubscribeConfig("电影", default.copy(showEditDialog = true)).first)
+            assertFalse(repo.saveDefaultSubscribeConfig("电影", SubscribeItemDto()).first)
+        }
+    }
+
+    /** 设置选站必须区分合法空目录、读取失败和损坏条目，不能从残缺目录生成可编辑选择。 */
+    @Test fun settingSiteOptionsRejectFailuresAndMalformedOrDuplicateIds() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var body = "[]"
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/site/"))
+                exchange.reply(status, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            for ((http, invalid) in listOf(
+                503 to "[]", 200 to "{}", 200 to "broken", 200 to """{"success":false,"data":[]}""",
+                200 to """[{"id":1,"name":"valid"},42]""", 200 to """[{"id":"1","name":"invalid"}]""",
+                200 to """[{"id":1,"name":false}]""", 200 to """[{"id":1,"name":"a"},{"id":1,"name":"b"}]""",
+            )) {
+                status = http; body = invalid
+                assertTrue(repo.fetchSettingSiteOptions().isFailure)
+            }
+            status = 200; body = """{"success":true,"data":[]}"""
+            assertTrue(repo.fetchSettingSiteOptions().getOrThrow().isEmpty())
+            body = """[{"id":2,"name":"second","pri":2},{"id":1,"name":"first","pri":1}]"""
+            assertEquals(listOf(1, 2), repo.fetchSettingSiteOptions().getOrThrow().map { it.id })
+        }
+    }
+
+    /** 工作流失败读取不能伪装空数据；整体保存必须使用完整详情并检测已发生的并发改动。 */
+    @Test fun workflowsRequireCompleteDefinitionsAndRetainUneditedFields() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var detail = """{"id":7,"definition_revision":0,"name":"original","description":"old","timer":"","trigger_type":"manual","state":"P","run_count":0,
+                "current_action":"n1","context":{"private":"runtime"},"execution_state":{"nodes":{"n1":{"state":"running"}}},
+                "event_conditions":{"kind":"keep"},"execution_config":{"max_concurrency":2},
+                "actions":[{"id":"n1","type":"Action","name":"node","position":{"x":10,"y":20,"zoom":1.5,"anchor":{"id":"keep"}},"data":{"value":"keep"},"inputs":["context"],"retry":{"max_attempts":3}}],
+                "flows":[]}"""
+            var resourceBody = "[]"
+            var saveStatus = 200
+            var saveBody = """{"success":true}"""
+            val writes = mutableListOf<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestMethod == "PUT" -> {
+                        val payload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        writes += payload
+                        if (saveStatus == 200 && saveBody == """{"success":true}""") {
+                            val savedRevision = payload["expected_definition_revision"]!!.jsonPrimitive.content.toInt() + 1
+                            detail = kotlinx.serialization.json.JsonObject(
+                                payload + ("definition_revision" to kotlinx.serialization.json.JsonPrimitive(savedRevision)),
+                            ).toString()
+                        }
+                        exchange.reply(saveStatus, saveBody)
+                    }
+                    exchange.requestURI.path.endsWith("/workflow/7") -> exchange.reply(status, detail)
+                    else -> exchange.reply(status, resourceBody)
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            for ((failureStatus, invalid) in listOf(503 to "[]", 200 to "{}", 200 to "broken", 200 to """{"success":false,"data":[]}""")) {
+                status = failureStatus; resourceBody = invalid
+                assertTrue(repo.fetchWorkflows().isFailure)
+                assertTrue(repo.fetchWorkflowActionCatalog().isFailure)
+                assertTrue(repo.fetchWorkflowShares().isFailure)
+            }
+            status = 200; resourceBody = "[]"
+            assertTrue(repo.fetchWorkflows().getOrThrow().isEmpty())
+            assertTrue(repo.fetchWorkflowActionCatalog().getOrThrow().isEmpty())
+            val originalDetail = detail
+            for (invalid in listOf(
+                "{}",
+                """{"id":7,"name":"missing graph"}""",
+                """{"id":7,"name":"missing actions","flows":[]}""",
+                """{"id":7,"name":"missing flows","actions":[]}""",
+                """{"id":8,"name":"wrong id","actions":[],"flows":[]}""",
+                """{"id":7,"name":"broken node","actions":[42],"flows":[]}""",
+                """{"id":7,"name":true,"actions":[],"flows":[]}""",
+                """{"id":"7","name":"invalid id","actions":[],"flows":[]}""",
+                """{"id":7,"name":"invalid revision","definition_revision":"0","actions":[],"flows":[]}""",
+                """{"id":7,"name":"duplicate nodes","actions":[{"id":"n1","type":"Action"},{"id":"n1","type":"Action"}],"flows":[]}""",
+                """{"id":7,"name":"broken endpoint","actions":[{"id":"n1","type":"Action"}],"flows":[{"source":"n1","target":"missing"}]}""",
+                """{"id":7,"name":"duplicate edges","actions":[{"id":"n1","type":"Action"}],"flows":[{"id":"e1","source":"n1","target":"n1"},{"id":"e1","source":"n1","target":"n1"}]}""",
+                """{"id":7,"name":"invalid node name","actions":[{"id":"n1","type":"Action","name":42}],"flows":[]}""",
+                """{"id":7,"name":"invalid coordinate","actions":[{"id":"n1","type":"Action","position":{"x":"10"}}],"flows":[]}""",
+                """{"id":7,"name":"nonfinite canvas","actions":[{"id":"n1","type":"Action","position":{"x":1e100}}],"flows":[]}""",
+                """{"id":7,"name":"invalid timeout","actions":[{"id":"n1","type":"Action","timeout":true}],"flows":[]}""",
+                """{"id":7,"name":"invalid inputs","actions":[{"id":"n1","type":"Action","inputs":[42]}],"flows":[]}""",
+                """{"id":7,"name":"invalid retry","actions":[{"id":"n1","type":"Action","retry":{"interval":"2"}}],"flows":[]}""",
+                """{"id":7,"name":"invalid animation","actions":[{"id":"n1","type":"Action"}],"flows":[{"source":"n1","target":"n1","animated":"true"}]}""",
+            )) {
+                detail = invalid
+                assertTrue(repo.fetchWorkflowDetail(7).isFailure)
+            }
+            detail = """{"id":7,"definition_revision":0,"name":"empty graph","actions":null,"flows":null}"""
+            assertTrue(repo.fetchWorkflowDetail(7).getOrThrow().actions.isEmpty())
+            detail = originalDetail
+            val baseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            val draft = baseline.copy(name = "edited")
+            assertFalse(repo.updateWorkflow(draft, WorkflowItemDto(id = 7)).success)
+            assertTrue(writes.isEmpty())
+            detail = originalDetail.replace("\"state\":\"P\"", "\"state\":\"R\"").replace("\"run_count\":0", "\"run_count\":3")
+            val initialSave = repo.updateWorkflow(draft, baseline)
+            assertTrue(initialSave.success)
+            assertEquals(1, initialSave.definitionRevision)
+            assertEquals("edited", writes.last()["name"]?.jsonPrimitive?.content)
+            for (runtimeField in listOf("state", "result", "run_count", "current_action", "context", "execution_state", "add_time", "last_time", "definition_revision")) {
+                assertNull("PUT must exclude runtime/response field $runtimeField", writes.last()[runtimeField])
+            }
+            assertEquals("keep", writes.last()["event_conditions"]?.jsonObject?.get("kind")?.jsonPrimitive?.content)
+            assertEquals("2", writes.last()["execution_config"]?.jsonObject?.get("max_concurrency").toString())
+            val savedNode = (writes.last()["actions"] as kotlinx.serialization.json.JsonArray).first().jsonObject
+            assertEquals("[\"context\"]", savedNode["inputs"].toString())
+            assertEquals("3", savedNode["retry"]?.jsonObject?.get("max_attempts").toString())
+            assertEquals("10", savedNode["position"]?.jsonObject?.get("x")?.jsonPrimitive?.content)
+            assertEquals("1.5", savedNode["position"]?.jsonObject?.get("zoom")?.jsonPrimitive?.content)
+            assertEquals("keep", savedNode["position"]?.jsonObject?.get("anchor")?.jsonObject?.get("id")?.jsonPrimitive?.content)
+            assertEquals("0", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            val firstSaved = draft.copy(definitionRevision = initialSave.definitionRevision)
+            val beforeUnchanged = writes.size
+            val unchanged = repo.updateWorkflow(firstSaved, firstSaved)
+            assertTrue(unchanged.success)
+            assertEquals(1, unchanged.definitionRevision)
+            assertEquals(beforeUnchanged, writes.size)
+            val secondSave = repo.updateWorkflow(firstSaved.copy(description = "second saved draft"), firstSaved)
+            assertTrue(secondSave.success)
+            assertEquals(2, secondSave.definitionRevision)
+            assertEquals("1", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            val savedBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            detail = detail.replace("\"description\":\"second saved draft\"", "\"description\":\"other editor\"")
+            val beforeConflict = writes.size
+            val conflict = repo.updateWorkflow(savedBaseline.copy(name = "draft kept"), savedBaseline)
+            assertFalse(conflict.success)
+            assertTrue(conflict.message.contains("草稿已保留"))
+            assertEquals(beforeConflict, writes.size)
+            detail = originalDetail
+            val revisionBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            detail = originalDetail.replace("\"definition_revision\":0,", "")
+            val beforeMissingRevision = writes.size
+            val missingRevisionResult = repo.updateWorkflow(revisionBaseline.copy(name = "draft without version"), revisionBaseline)
+            assertFalse(missingRevisionResult.success)
+            assertTrue(missingRevisionResult.message.contains("暂不支持工作流版本保护"))
+            assertEquals(beforeMissingRevision, writes.size)
+            detail = originalDetail
+
+            // 模拟最后一次详情读取后、PUT 落库前被另一会话抢先修改；服务端 409 时本地草稿不变。
+            val raceBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            val raceDraft = raceBaseline.copy(name = "race draft kept")
+            val beforeRace = writes.size
+            saveStatus = 409
+            saveBody = """{"detail":"工作流已被其他操作修改"}"""
+            val raced = repo.updateWorkflow(raceDraft, raceBaseline)
+            assertFalse(raced.success)
+            assertTrue(raced.message.contains("草稿已保留"))
+            assertEquals("race draft kept", raceDraft.name)
+            assertEquals(beforeRace + 1, writes.size)
+            assertEquals("0", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            saveStatus = 200
+            saveBody = """{"success":true}"""
+
+            detail = originalDetail
+            status = 503
+            val beforeReadFailure = writes.size
+            assertFalse(repo.updateWorkflow(draft, baseline).success)
+            assertEquals(beforeReadFailure, writes.size)
+            status = 200
+            for ((http, receipt) in listOf(200 to "{}", 200 to "broken", 200 to """{"success":false}""", 200 to """{"success":"true"}""", 200 to """{"success":1}""", 503 to """{"success":true}""")) {
+                saveStatus = http; saveBody = receipt
+                assertFalse(repo.updateWorkflow(draft, baseline).success)
+                assertEquals("edited", draft.name)
+            }
+        }
+    }
+
+    /** 只编辑基本信息或一个节点时，其余可空字段、缺省字段及未来扩展必须逐值保留。 */
+    @Test fun workflowEditsPreserveNullAndUntouchedDefinitionValues() = runBlocking {
+        ApiFixture().use { api ->
+            var detail = """{"id":7,"definition_revision":0,"name":"original","description":null,"timer":null,"trigger_type":"manual","event_type":null,
+                "event_conditions":null,"execution_config":{"max_workers":null,"future":null},
+                "actions":[{"id":"n1","type":"Action","name":null,"description":null,"data":null,"position":null,"timeout":null,"fail_policy":null,"future":{"keep":null}},
+                    {"id":"n2","type":"Action","name":"second","position":{"x":null,"y":null,"anchor":{"keep":true}},"data":{},"retry":{"future":null}}],
+                "flows":[{"id":null,"source":"n1","target":"n2","animated":null,"condition":null,"data":{"future":null},"future":[]}]}"""
+            val writes = mutableListOf<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                if (exchange.requestMethod == "PUT") {
+                    val payload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                    writes += payload
+                    val revision = payload["expected_definition_revision"]!!.jsonPrimitive.content.toInt() + 1
+                    detail = kotlinx.serialization.json.JsonObject(payload + ("definition_revision" to kotlinx.serialization.json.JsonPrimitive(revision))).toString()
+                    exchange.reply(200, """{"success":true}""")
+                } else exchange.reply(200, detail)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val initial = kotlinx.serialization.json.Json.parseToJsonElement(detail).jsonObject
+            val baseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            assertTrue(repo.updateWorkflow(baseline.copy(name = "renamed"), baseline).success)
+            for (field in listOf("description", "timer", "event_type", "event_conditions", "execution_config", "actions", "flows")) {
+                assertEquals("Untouched $field", initial[field], writes.last()[field])
+            }
+
+            val afterRename = repo.fetchWorkflowDetail(7).getOrThrow()
+            val editedActions = afterRename.actions.map { if (it.id == "n1") it.copy(name = "edited node") else it }
+            assertTrue(repo.updateWorkflow(afterRename.copy(actions = editedActions), afterRename).success)
+            val originalNodes = initial["actions"] as kotlinx.serialization.json.JsonArray
+            val actualNodes = writes.last()["actions"] as kotlinx.serialization.json.JsonArray
+            assertEquals(kotlinx.serialization.json.JsonObject(originalNodes[0].jsonObject + ("name" to kotlinx.serialization.json.JsonPrimitive("edited node"))), actualNodes[0])
+            assertEquals(originalNodes[1], actualNodes[1])
+            assertEquals(initial["flows"], writes.last()["flows"])
+
+            val afterNodeEdit = repo.fetchWorkflowDetail(7).getOrThrow()
+            val movedActions = afterNodeEdit.actions.map { if (it.id == "n2") it.copy(x = 123f) else it }
+            assertTrue(repo.updateWorkflow(afterNodeEdit.copy(actions = movedActions), afterNodeEdit).success)
+            val movedNodes = writes.last()["actions"] as kotlinx.serialization.json.JsonArray
+            val originalPosition = originalNodes[1].jsonObject["position"]!!.jsonObject
+            assertEquals(kotlinx.serialization.json.JsonObject(originalPosition + ("x" to kotlinx.serialization.json.JsonPrimitive(123.0))), movedNodes[1].jsonObject["position"])
+            assertEquals(actualNodes[0], movedNodes[0])
+
+            detail = """{"id":7,"definition_revision":3,"name":"null graph","actions":null,"flows":null}"""
+            val nullGraph = repo.fetchWorkflowDetail(7).getOrThrow()
+            assertTrue(repo.updateWorkflow(nullGraph.copy(description = "edited description"), nullGraph).success)
+            assertEquals(kotlinx.serialization.json.JsonNull, writes.last()["actions"])
+            assertEquals(kotlinx.serialization.json.JsonNull, writes.last()["flows"])
         }
     }
 
@@ -1693,7 +2016,7 @@ class NativeApiRegressionTest {
             assertTrue(repo.shouldShowEditDialogOnSubscribe("音乐"))
             assertFalse(repo.shouldShowEditDialogOnSubscribe("unknown"))
 
-            val tvDefault = repo.fetchDefaultSubscribeConfig("电视剧")
+            val tvDefault = repo.fetchDefaultSubscribeConfig("电视剧").getOrThrow()
             assertTrue(tvDefault.showEditDialog)
             assertTrue(tvDefault.bestVersion)
             assertTrue(tvDefault.bestVersionFull)

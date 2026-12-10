@@ -129,6 +129,59 @@ class NativeFixtureTests(unittest.TestCase):
         _, counts = self.request("/__native/stats")
         self.assertEqual(counts["unexpected"], {})
 
+    def test_settings_read_faults_are_distinct_from_unconfigured_values(self):
+        """单项读取的网络、权限和结构错误不能被夹具伪装成合法空配置。"""
+        for mode in ("settings-read-failed", "settings-malformed"):
+            with self.subTest(mode=mode):
+                config = json.dumps({"profile": "a", "mode": mode, "reset": True}).encode()
+                self.assertEqual(self.request("/__native/config", config)[0], 200)
+                rss_status, rss = self.request("/a/api/v1/system/setting/RssSites", token="synthetic-native-a")
+                source_status, source = self.request("/a/api/v1/system/setting/SEARCH_SOURCE", token="synthetic-native-a")
+                if mode == "settings-read-failed":
+                    self.assertEqual((rss_status, source_status), (500, 403))
+                else:
+                    self.assertEqual((rss_status, source_status), (200, 200))
+                    self.assertIsInstance(rss["data"]["value"], str)
+                    self.assertNotIn("value", source["data"])
+                _, unaffected = self.request("/a/api/v1/system/setting/IndexerSites", token="synthetic-native-a")
+                self.assertEqual(unaffected["data"]["value"], [3])
+                self.assertEqual(self.request("/__native/settings?profile=a")[1]["writes"], [])
+
+    def test_settings_partial_save_preserves_success_and_failed_key_for_retry(self):
+        """真实 HTTP 业务失败不落盘，已成功字段跨模式保留，重试可验证实际写入次数。"""
+        config = b'{"profile":"a","mode":"settings-partial-save-failed","reset":true}'
+        self.assertEqual(self.request("/__native/config", config)[0], 200)
+        rss_path = "/a/api/v1/system/setting/RssSites"
+        index_path = "/a/api/v1/system/setting/IndexerSites"
+        self.assertTrue(self.request(rss_path, b"[]", token="synthetic-native-a")[1]["success"])
+        status, failed = self.request(index_path, b"[]", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertFalse(failed["success"])
+        _, stored = self.request("/__native/settings?profile=a")
+        self.assertEqual(stored, {"values": {"RssSites": []}, "writes": [{"key": "RssSites", "value": []}]})
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"ready"}')[0], 200)
+        self.assertEqual(self.request(rss_path, token="synthetic-native-a")[1]["data"]["value"], [])
+        self.assertEqual(self.request(index_path, token="synthetic-native-a")[1]["data"]["value"], [3])
+        self.assertTrue(self.request(index_path, b"[]", token="synthetic-native-a")[1]["success"])
+        _, stored = self.request("/__native/settings?profile=a")
+        self.assertEqual([write["key"] for write in stored["writes"]], ["RssSites", "IndexerSites"])
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"ready","reset":true}')[0], 200)
+        self.assertEqual(self.request("/__native/settings?profile=a")[1], {"values": {}, "writes": []})
+
+    def test_settings_rejected_save_does_not_modify_stored_value(self):
+        """HTTP 200 的业务失败也必须保留原值，系统变量和专项设置均不可假成功。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"settings-save-failed","reset":true}')[0], 200)
+        path = "/a/api/v1/system/setting/SEARCH_SOURCE"
+        status, response = self.request(path, b'"douban"', token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertFalse(response["success"])
+        _, current = self.request(path, token="synthetic-native-a")
+        self.assertEqual(current["data"]["value"], "themoviedb,musicbrainz,douban")
+        _, env_response = self.request("/a/api/v1/system/env", b'{"SUBSCRIBE_MODE":"rss"}', token="synthetic-native-a")
+        self.assertFalse(env_response["success"])
+        self.assertEqual(self.server.profiles["a"]["env"]["SUBSCRIBE_MODE"], "spider")
+        self.assertEqual(self.request("/__native/settings?profile=a")[1]["writes"], [])
+
     def test_calendar_requires_window_and_search_only_has_no_subscription(self):
         """夹具保持真实日期必填合同，搜索专用账号不隐式授予订阅。"""
         path = "/a/api/v1/subscribe/calendar"
@@ -526,3 +579,80 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(nopwd_status, 200)
         self.assertTrue(nopwd_bound["data"]["bound"])
         self.assertEqual(nopwd_bound["data"]["remote_username"], "guest-emby")
+
+    def test_workflow_updates_require_current_definition_revision(self):
+        """工作流夹具模拟必需版本、原子冲突和成功递增，不允许旧客户端覆盖新定义。"""
+        self.assertEqual(
+            self.request("/__native/config", b'{"profile":"a","mode":"ready","reset":true}')[0],
+            200,
+        )
+        path = "/a/api/v1/workflow/31"
+        initial_status, initial = self.request(path, token="synthetic-native-a")
+        self.assertEqual(initial_status, 200)
+        self.assertEqual(initial["data"]["definition_revision"], 0)
+        original_actions = initial["data"]["actions"]
+
+        missing_status, _ = self.request(
+            path,
+            json.dumps({"actions": []}).encode(),
+            token="synthetic-native-a",
+            method="PUT",
+        )
+        self.assertEqual(missing_status, 428)
+
+        stale_status, _ = self.request(
+            path,
+            json.dumps({"expected_definition_revision": 1, "actions": []}).encode(),
+            token="synthetic-native-a",
+            method="PUT",
+        )
+        self.assertEqual(stale_status, 409)
+        _, unchanged = self.request(path, token="synthetic-native-a")
+        self.assertEqual(unchanged["data"]["definition_revision"], 0)
+        self.assertEqual(unchanged["data"]["actions"], original_actions)
+
+        saved_status, _ = self.request(
+            path,
+            json.dumps({"expected_definition_revision": 0, "actions": []}).encode(),
+            token="synthetic-native-a",
+            method="PUT",
+        )
+        self.assertEqual(saved_status, 200)
+        _, saved = self.request(path, token="synthetic-native-a")
+        self.assertEqual(saved["data"]["definition_revision"], 1)
+        self.assertEqual(saved["data"]["actions"], [])
+        stale_again, _ = self.request(
+            path,
+            json.dumps({"expected_definition_revision": 0, "actions": original_actions}).encode(),
+            token="synthetic-native-a",
+            method="PUT",
+        )
+        self.assertEqual(stale_again, 409)
+        _, still_saved = self.request(path, token="synthetic-native-a")
+        self.assertEqual(still_saved["data"]["definition_revision"], 1)
+        self.assertEqual(still_saved["data"]["actions"], [])
+        _, writes = self.request("/__native/workflows?profile=a")
+        self.assertEqual(
+            [row["expected_definition_revision"] for row in writes["writes"]],
+            [None, 1, 0, 0],
+        )
+        self.assertTrue(all(row["state_present"] is False for row in writes["writes"]))
+
+    def test_workflow_basic_patch_saves_fields_and_preserves_graph_and_runtime(self):
+        """基本编辑夹具实际保存补丁，记录请求键，未提交图、扩展定义和运行态维持原值。"""
+        self.request("/__native/config", b'{"profile":"a","mode":"ready","reset":true}')
+        path = "/a/api/v1/workflow/31"
+        _, initial = self.request(path, token="synthetic-native-a")
+        original = initial["data"]
+        payload = {"expected_definition_revision": 0, "description": "合成基本信息修改"}
+        status, receipt = self.request(
+            path, json.dumps(payload).encode(), token="synthetic-native-a", method="PUT")
+        self.assertEqual(status, 200)
+        self.assertTrue(receipt["success"])
+        _, saved = self.request(path, token="synthetic-native-a")
+        self.assertEqual(saved["data"]["description"], payload["description"])
+        self.assertEqual(saved["data"]["definition_revision"], 1)
+        for key in ("actions", "flows", "execution_config", "future_policy", "state", "run_count", "result"):
+            self.assertEqual(saved["data"][key], original[key])
+        _, writes = self.request("/__native/workflows?profile=a")
+        self.assertEqual(writes["writes"][0]["payload_keys"], ["description", "expected_definition_revision"])

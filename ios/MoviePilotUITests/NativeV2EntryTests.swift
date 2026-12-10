@@ -836,6 +836,146 @@ final class NativeV2EntryTests: XCTestCase {
     let password: String
     let nextPageIdentities: [String]
     let backendURL: String
+    let workflowID: Int?
+  }
+
+  /// 只编辑本次脚本创建的暂停手动工作流，脚本负责复读版本与图并删除临时记录。
+  func testLiveBackendWorkflowBasicEdit() async throws {
+    continueAfterFailure = false
+    let input = try await readLiveBackendInput()
+    let backend = try XCTUnwrap(URLComponents(string: input.backendURL))
+    XCTAssertEqual(backend.scheme, "http")
+    XCTAssertEqual(backend.host, "127.0.0.1")
+    let workflowID = try XCTUnwrap(input.workflowID)
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    app.launchArguments = arguments + ["-moviepilot.instance.selected.v1", ""]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(input.backendURL + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(input.username + "\n")
+    app.secureTextFields["native-v2-password"].typeText(input.password + "\n")
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("更多", app: app).waitForExistence(timeout: 25))
+    dismissSystemPasswordSavePrompt(app)
+    openOverflowItem("native-workspace-workflows", viaTab: "发现", app: app)
+    let card = app.descendants(matching: .any)["native-workflow-card-\(workflowID)"].firstMatch
+    reveal(card, app: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 15))
+    card.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)).press(forDuration: 1.1)
+    tap(app.buttons["编辑工作流"], app: app)
+    let description = app.textFields["native-workflow-editor-description"]
+    XCTAssertTrue(description.waitForExistence(timeout: 20))
+    let loaded = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: description)
+    XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 20), .completed)
+    replacePlainText(description, with: "MoviePilot native workflow edit accepted.", app: app)
+    dismissKeyboard(app)
+    tap(app.buttons["native-workflow-editor-save"], app: app)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-workflows-feedback"].firstMatch.waitForExistence(
+        timeout: 20))
+    XCTAssertFalse(app.buttons["native-workflow-editor-save"].exists)
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 用真实服务验收设置读取与明确修改后的保存；运行脚本在内存备份并恢复原配置。
+  func testLiveBackendSettingsLoadAndSave() async throws {
+    continueAfterFailure = false
+    let input = try await readLiveBackendInput()
+    let backend = try XCTUnwrap(URLComponents(string: input.backendURL))
+    XCTAssertEqual(backend.host, "127.0.0.1")
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    app.launchArguments = arguments + ["-moviepilot.instance.selected.v1", ""]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(input.backendURL + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(input.username + "\n")
+    app.secureTextFields["native-v2-password"].typeText(input.password + "\n")
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("更多", app: app).waitForExistence(timeout: 25))
+    dismissSystemPasswordSavePrompt(app)
+    openSettingsHub(app: app)
+
+    let subscription = app.buttons["native-settings-subscribe-search"]
+    if subscription.exists {
+      tap(subscription, app: app)
+      let rss = app.buttons["native-settings-rss-sites"]
+      XCTAssertTrue(rss.waitForExistence(timeout: 25), "真实订阅设置必须完整读取成功")
+      let save = app.buttons["native-settings-subscribe-save"]
+      XCTAssertFalse(save.isEnabled)
+      tap(rss, app: app)
+      let site = app.buttons.matching(
+        NSPredicate(format: "identifier BEGINSWITH %@", "native-settings-site-")
+      ).firstMatch
+      if site.waitForExistence(timeout: 8) {
+        tap(site, app: app)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isEnabled)
+        tap(save, app: app)
+        XCTAssertTrue(app.staticTexts["已保存订阅与搜索设置。"].waitForExistence(timeout: 20))
+        XCTAssertFalse(save.isEnabled)
+        attachLiveSettingsOutcome("订阅站点范围已通过真实页面修改并保存。")
+      } else {
+        app.navigationBars.buttons.firstMatch.tap()
+        attachLiveSettingsOutcome("真实服务没有启用站点，订阅站点保存未执行；继续验收媒体源。")
+      }
+      app.navigationBars.buttons.firstMatch.tap()
+    } else {
+      attachLiveSettingsOutcome("真实服务策略未显示订阅搜索入口；继续验收媒体源。")
+    }
+
+    let mediaSources = app.buttons["native-settings-media-sources"]
+    reveal(mediaSources, app: app)
+    XCTAssertTrue(mediaSources.waitForExistence(timeout: 10))
+    tap(mediaSources, app: app)
+    let candidates = app.buttons.matching(
+      NSPredicate(
+        format: "label BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
+        "TMDB", "TheMovieDb", "豆瓣"))
+    let choice = candidates.firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 25), "真实媒体源必须完整读取成功")
+    let save = app.buttons["native-settings-media-source-save"]
+    XCTAssertFalse(save.isEnabled)
+    tap(choice, app: app)
+    XCTAssertTrue(save.isEnabled)
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["已保存媒体数据源设置。"].waitForExistence(timeout: 20))
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertEqual(app.webViews.count, 0)
+    attachLiveSettingsOutcome("媒体源已通过真实页面修改并保存；原配置由验收脚本恢复并复读验证。")
+  }
+
+  /// 只记录操作是否执行，不把真实站点名、媒体偏好或账号资料写入附件。
+  private func attachLiveSettingsOutcome(_ text: String) {
+    let attachment = XCTAttachment(string: text)
+    attachment.name = "settings-live-outcome"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   /// 用真实 UIKit 导航加载两个原生配置和 Vue 联邦插件，并避免保存用户数据截图。
@@ -2522,17 +2662,94 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// P5.5：验证纯原生工作流节点画布、添加节点、参数编辑与单次保存，及社区工作流分享复用，零 WebView。
+  /// 基本信息必须先读取完整详情；版本冲突保留草稿，成功补丁不发送图或运行状态。
+  func testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-workflows", viaTab: "发现", app: app)
+    let card = app.descendants(matching: .any)["native-workflow-card-31"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    try await configure("a", mode: "workflow-incomplete")
+    card.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)).press(forDuration: 1.1)
+    tap(app.buttons["编辑工作流"], app: app)
+    let retry = app.buttons["native-workflow-editor-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    let save = app.buttons["native-workflow-editor-save"]
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertFalse(app.textFields["native-workflow-editor-description"].isEnabled)
+    let initialWrites = try await workflowWriteSnapshot()
+    XCTAssertTrue(initialWrites.isEmpty)
+    try await configure("a", mode: "workflow-duplicate")
+    tap(retry, app: app)
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    try await configure("a", mode: "ready")
+    tap(retry, app: app)
+    let description = app.textFields["native-workflow-editor-description"]
+    XCTAssertTrue(description.waitForExistence(timeout: 10))
+    let enabled = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == true"), object: description)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
+    replacePlainText(description, with: "合成编辑草稿", app: app)
+    dismissKeyboard(app)
+    try await configure("a", mode: "workflow-conflict")
+    tap(save, app: app)
+    let error = app.descendants(matching: .any)["native-workflow-editor-error"].firstMatch
+    XCTAssertTrue(error.waitForExistence(timeout: 10))
+    XCTAssertTrue(error.label.contains("草稿已保留"))
+    XCTAssertEqual(description.value as? String, "合成编辑草稿")
+    XCTAssertTrue(save.exists)
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    try await waitForWorkflowWrites(2)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-workflows-feedback"].firstMatch.waitForExistence(
+        timeout: 10))
+    let writes = try await workflowWriteSnapshot()
+    XCTAssertEqual(writes.count, 2)
+    for write in writes {
+      XCTAssertEqual(
+        write["payload_keys"] as? [String], ["description", "expected_definition_revision"])
+      XCTAssertEqual(write["expected_definition_revision"] as? Int, 0)
+    }
+    card.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)).press(forDuration: 1.1)
+    tap(app.buttons["编辑工作流"], app: app)
+    XCTAssertTrue(description.waitForExistence(timeout: 10))
+    let reloaded = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value == %@", "合成编辑草稿"), object: description)
+    XCTAssertEqual(XCTWaiter.wait(for: [reloaded], timeout: 10), .completed)
+    XCTAssertEqual(description.value as? String, "合成编辑草稿")
+  }
+
+  /// 完整详情门禁、CAS 冲突草稿、连续保存版本推进与社区复用均走真实原生页面。
   func testNativeWorkflowCanvasEditSaveAndCommunityFork() async throws {
+    continueAfterFailure = false
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
 
     openOverflowItem("native-workspace-workflows", viaTab: "发现", app: app)
     XCTAssertTrue(app.scrollViews["native-workflows-scroll"].waitForExistence(timeout: 10))
 
-    let canvasBtn = app.buttons["native-workflow-canvas-31"]
+    let canvasBtn = app.descendants(matching: .any)["native-workflow-card-31"].firstMatch
     XCTAssertTrue(canvasBtn.waitForExistence(timeout: 10))
-    tap(canvasBtn, app: app)
+    try await configure("a", mode: "workflow-incomplete")
+    canvasBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3)).tap()
+    let detailRetry = app.buttons["native-workflow-canvas-retry"]
+    XCTAssertTrue(detailRetry.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-workflow-canvas-save"].isEnabled)
+    let writesBeforeEditing = try await workflowWriteSnapshot()
+    XCTAssertTrue(writesBeforeEditing.isEmpty)
+    try await configure("a", mode: "workflow-malformed")
+    detailRetry.tap()
+    XCTAssertTrue(detailRetry.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-workflow-canvas-save"].isEnabled)
+    try await configure("a", mode: "workflow-duplicate")
+    detailRetry.tap()
+    XCTAssertTrue(detailRetry.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-workflow-canvas-save"].isEnabled)
+    try await configure("a", mode: "ready")
+    detailRetry.tap()
     XCTAssertTrue(
       app.descendants(matching: .any)["native-workflow-canvas-area"].firstMatch.waitForExistence(
         timeout: 10))
@@ -2554,17 +2771,32 @@ final class NativeV2EntryTests: XCTestCase {
 
     let saveBtn = app.buttons["native-workflow-canvas-save"]
     XCTAssertTrue(saveBtn.waitForExistence(timeout: 8))
+    try await configure("a", mode: "workflow-conflict")
     saveBtn.tap()
     XCTAssertTrue(
       app.descendants(matching: .any)["native-workflow-canvas-feedback"].firstMatch
         .waitForExistence(timeout: 10))
+    XCTAssertTrue(
+      app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "草稿已保留"))
+        .firstMatch.waitForExistence(timeout: 5))
+    try await configure("a", mode: "ready")
+    saveBtn.tap()
+    try await waitForWorkflowWrites(2)
+    XCTAssertTrue(
+      app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "工作流节点与连线已保存"))
+        .firstMatch.waitForExistence(timeout: 10))
+    saveBtn.tap()
+    try await waitForWorkflowWrites(3)
+    XCTAssertTrue(
+      app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "工作流节点与连线已保存"))
+        .firstMatch.waitForExistence(timeout: 10))
     XCTAssertEqual(app.webViews.count, 0)
 
     app.navigationBars.buttons.firstMatch.tap()
-    let sharesTab = app.buttons["native-workflow-mode-社区分享"]
+    let sharesTab = app.buttons["native-workflows-switch-mode"]
     XCTAssertTrue(sharesTab.waitForExistence(timeout: 10))
     tap(sharesTab, app: app)
-    let forkBtn = app.buttons["native-workflow-fork-901"]
+    let forkBtn = app.buttons["native-workflow-share-901"]
     XCTAssertTrue(forkBtn.waitForExistence(timeout: 10))
     tap(forkBtn, app: app)
     let confirmFork = app.alerts["复用工作流"].buttons["确认复用"]
@@ -2576,12 +2808,195 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
 
     let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["GET api/v1/workflow/31"], 1)
-    XCTAssertEqual(counts["a"]?["GET api/v1/workflow/actions"], 1)
-    XCTAssertEqual(counts["a"]?["PUT api/v1/workflow/31"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/workflow/31"], 4)
+    XCTAssertEqual(counts["a"]?["GET api/v1/workflow/actions"], 4)
+    XCTAssertEqual(counts["a"]?["PUT api/v1/workflow/31"], 3)
+    let workflowWrites = try await workflowWriteSnapshot()
+    XCTAssertEqual(
+      workflowWrites.compactMap { $0["expected_definition_revision"] as? Int }, [0, 0, 1])
+    XCTAssertEqual(workflowWrites.map { $0["state_present"] as? Bool }, [false, false, false])
+    XCTAssertEqual(workflowWrites[0]["future_policy"] as? [String: Bool], ["keep": true])
+    XCTAssertEqual(workflowWrites[0]["node_inputs"] as? [String], ["context"])
+    XCTAssertEqual(workflowWrites[0]["node_retry"] as? [String: Int], ["max_attempts": 3])
+    XCTAssertEqual(workflowWrites[0]["node_future"] as? [String: Bool], ["keep": true])
+    XCTAssertEqual(workflowWrites[0]["flow_future"] as? [String: Bool], ["keep": true])
     XCTAssertEqual(counts["a"]?["GET api/v1/workflow/shares"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/workflow/fork"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 读取失败或损坏响应均不可保存默认值，重试成功后也只写用户明确修改的字段。
+  func testNativeSettingsReadFailureNeverWritesDefaults() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    try await configure("a", mode: "settings-read-failed")
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-subscribe-search"], app: app)
+    let retry = app.buttons["native-settings-subscribe-retry"]
+    let save = app.buttons["native-settings-subscribe-save"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    var snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+
+    let readsBeforeMalformed = try await stats()["a"]?["GET api/v1/system/setting/RssSites"] ?? 0
+    try await configure("a", mode: "settings-malformed")
+    tap(retry, app: app)
+    try await waitForSettingsRead(
+      "RssSites", after: readsBeforeMalformed, retry: retry)
+    XCTAssertFalse(save.isEnabled)
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+
+    try await configure("a", mode: "ready")
+    tap(retry, app: app)
+    let rss = app.buttons["native-settings-rss-sites"]
+    XCTAssertTrue(rss.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    tap(rss, app: app)
+    tap(app.buttons["native-settings-site-3"], app: app)
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    XCTAssertTrue(save.isEnabled)
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["已保存订阅与搜索设置。"].waitForExistence(timeout: 10))
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["RssSites"])
+    XCTAssertEqual(snapshot.values["RssSites"] as? [Int], [])
+
+    app.navigationBars.buttons.firstMatch.tap()
+    try await configure("a", mode: "settings-read-failed")
+    for (entry, add, retryTitle) in [
+      ("native-settings-downloaders", "新增下载器", "重试读取下载器列表"),
+      ("native-settings-mediaservers", "新增媒体服务器", "重试读取媒体服务器列表"),
+    ] {
+      reveal(app.buttons[entry], app: app)
+      tap(app.buttons[entry], app: app)
+      XCTAssertTrue(app.buttons[retryTitle].waitForExistence(timeout: 12))
+      XCTAssertFalse(app.buttons[add].isEnabled)
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["RssSites"])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 首项保存成功、次项业务失败后保留草稿，重试仅提交尚未成功的字段。
+  func testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-subscribe-search"], app: app)
+    let save = app.buttons["native-settings-subscribe-save"]
+    for entry in ["native-settings-rss-sites", "native-settings-indexer-sites"] {
+      XCTAssertTrue(app.buttons[entry].waitForExistence(timeout: 12))
+      tap(app.buttons[entry], app: app)
+      tap(app.buttons["native-settings-site-3"], app: app)
+      app.navigationBars.buttons.firstMatch.tap()
+    }
+    try await configure("a", mode: "settings-partial-save-failed")
+    XCTAssertTrue(save.isEnabled)
+    tap(save, app: app)
+    XCTAssertTrue(
+      app.staticTexts["已保存 1 项，其余设置保存失败，修改已保留，请再次保存。"]
+        .waitForExistence(timeout: 10))
+    XCTAssertTrue(save.isEnabled)
+    var snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["RssSites"])
+    XCTAssertEqual(snapshot.values["RssSites"] as? [Int], [])
+
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["已保存订阅与搜索设置。"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(
+      snapshot.writes.compactMap { $0["key"] as? String }, ["RssSites", "IndexerSites"])
+    XCTAssertEqual(snapshot.values["IndexerSites"] as? [Int], [])
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/RssSites"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/IndexerSites"], 2)
+    XCTAssertNil(counts["a"]?["POST api/v1/system/env"])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 媒体源读取失败禁止写回，业务保存失败保留完整选择及顺序，重试成功才清除脏状态。
+  func testNativeMediaSourceFailurePreservesSelection() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    try await configure("a", mode: "settings-read-failed")
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-media-sources"], app: app)
+    let retry = app.buttons["native-settings-media-source-retry"]
+    let save = app.buttons["native-settings-media-source-save"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    var snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+    XCTAssertTrue(tabButton("更多", app: app).exists)
+
+    let readsBeforeMalformed =
+      try await stats()["a"]?["GET api/v1/system/setting/SEARCH_SOURCE"] ?? 0
+    try await configure("a", mode: "settings-malformed")
+    tap(retry, app: app)
+    try await waitForSettingsRead(
+      "SEARCH_SOURCE", after: readsBeforeMalformed, retry: retry)
+    XCTAssertFalse(save.isEnabled)
+    try await configure("a", mode: "ready")
+    tap(retry, app: app)
+    let tmdb = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "TMDB")).firstMatch
+    XCTAssertTrue(tmdb.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    tap(tmdb, app: app)
+    XCTAssertTrue(save.isEnabled)
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(
+      app.staticTexts["保存媒体数据源失败，修改已保留，请再次保存。"].waitForExistence(timeout: 10))
+    XCTAssertTrue(save.isEnabled)
+    XCTAssertFalse(app.staticTexts["已保存媒体数据源设置。"].exists)
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["已保存媒体数据源设置。"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["SEARCH_SOURCE"])
+    XCTAssertEqual(snapshot.values["SEARCH_SOURCE"] as? String, "musicbrainz,douban")
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 等到本次请求实际到达夹具且重试按钮恢复，避免沿用上一次失败面板判定新请求完成。
+  private func waitForSettingsRead(_ key: String, after count: Int, retry: XCUIElement) async throws
+  {
+    for _ in 0..<100 {
+      let reads = try await stats()["a"]?["GET api/v1/system/setting/\(key)"] ?? 0
+      if reads > count && retry.exists && retry.isEnabled { return }
+      try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    XCTFail("本次设置重试未完成。")
+  }
+
+  /// 合成夹具只返回本测试成功写入的设置，便于核验没有其它默认字段被误写。
+  private struct SettingsWriteSnapshot {
+    let values: [String: Any]
+    let writes: [[String: Any]]
+  }
+
+  /// 通过固定回环控制接口核验持久结果，不能以 UI 提示代替写入证据。
+  private func settingsWriteSnapshot() async throws -> SettingsWriteSnapshot {
+    let (data, response) = try await URLSession.shared.data(
+      from: URL(string: base + "__native/settings?profile=a")!)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    return SettingsWriteSnapshot(
+      values: try XCTUnwrap(object["values"] as? [String: Any]),
+      writes: try XCTUnwrap(object["writes"] as? [[String: Any]]))
   }
 
   /// P6.2b / P6.3b + 4+1 导航：验证统一 4+1 底栏（发现 / 订阅 / 我的 / 更多 + 全局搜索）、取消重复点击溢出菜单、更多总枢纽与右上角设置中心专项配置及用户编辑，零 WebView。
@@ -4665,6 +5080,22 @@ final class NativeV2EntryTests: XCTestCase {
     return app
   }
 
+  /// 通过系统全选替换普通文本，避免点击位置使退格只删除光标之前的部分内容。
+  private func replacePlainText(_ field: XCUIElement, with value: String, app: XCUIApplication) {
+    focusTextField(field, app: app)
+    if let current = field.value as? String, !current.isEmpty {
+      field.press(forDuration: 1.2)
+      let selectAll = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "label IN %@", ["全选", "Select All"]))
+        .firstMatch
+      XCTAssertTrue(selectAll.waitForExistence(timeout: 5))
+      selectAll.tap()
+      field.typeText(XCUIKeyboardKey.delete.rawValue)
+    }
+    field.typeText(value)
+    XCTAssertEqual(field.value as? String, value)
+  }
+
   /// 确保输入框在冷启动模拟器下真正获得键盘焦点后再执行 `typeText`，避免竞态失败。
   private func focusTextField(_ field: XCUIElement, app: XCUIApplication) {
     let focusedPredicate = NSPredicate(format: "hasKeyboardFocus == 1")
@@ -4823,7 +5254,7 @@ final class NativeV2EntryTests: XCTestCase {
     "native-subscribe-editor-save", "native-subscribe-editor-cancel",
     "native-agent-new", "native-agent-sessions", "native-agent-sessions-close",
     "native-workflow-node-editor-apply", "native-workflow-node-editor-cancel",
-    "native-workflow-catalog-close",
+    "native-workflow-catalog-close", "native-workflow-editor-save",
     "native-user-editor-save", "native-user-editor-cancel",
     "native-more-settings-btn",
     "native-subscriptions-community", "native-subscriptions-calendar",
@@ -5026,6 +5457,24 @@ final class NativeV2EntryTests: XCTestCase {
     let (data, _) = try await URLSession.shared.data(
       from: URL(string: base + "__native/stats")!)
     return try JSONDecoder().decode([String: [String: Int]].self, from: data)
+  }
+
+  /// 读取合成画布 PUT 的无敏感字段摘要，验证定义字段无损和条件版本递增。
+  private func workflowWriteSnapshot() async throws -> [[String: Any]] {
+    let (data, _) = try await URLSession.shared.data(
+      from: URL(string: base + "__native/workflows?profile=a")!)
+    guard let response = try JSONSerialization.jsonObject(with: data) as? [String: [[String: Any]]]
+    else { throw NSError(domain: "NativeWorkflow", code: 1) }
+    return response["writes"] ?? []
+  }
+
+  /// 等待明确的第三次 PUT 到达，避免把上一条成功横幅当作连续保存完成。
+  private func waitForWorkflowWrites(_ expected: Int) async throws {
+    for _ in 0..<50 {
+      if try await workflowWriteSnapshot().count >= expected { return }
+      try await Task.sleep(nanoseconds: 200_000_000)
+    }
+    XCTFail("工作流保存请求未到达预期次数")
   }
 
   /// 全面验收 iPad（横竖屏 + 侧栏工作台 + Bento 双列 + 多列网格）与 iPhone Duo（系统竖向侧边操作区替代传统底栏）的导航与页面布局，并采集实机截图供视觉核对。

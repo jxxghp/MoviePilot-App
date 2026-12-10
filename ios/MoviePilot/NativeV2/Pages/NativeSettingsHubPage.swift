@@ -1453,8 +1453,8 @@ struct NativeSubscribeSearchSettingsPage: View {
   @State private var searchRuleGroups: Set<String> = []
   @State private var subscribeMode = "auto"
   @State private var editingDefaultRuleType: String?
-  @State private var isLoading = true
-  @State private var hasLoaded = false
+  @State private var isLoading = false
+  @State private var writeState = NativeSettingsWriteState()
   @State private var isSaving = false
   @State private var feedback: (isError: Bool, text: String)?
 
@@ -1473,14 +1473,19 @@ struct NativeSubscribeSearchSettingsPage: View {
                 .foregroundStyle(feedback.isError ? NativeTheme.warning : NativeTheme.success)
                 Text(feedback.text).font(.subheadline.weight(.medium))
                 Spacer()
+                if feedback.isError && !hasChanges {
+                  Button("重试") { Task { await loadAll(force: true) } }
+                    .disabled(isLoading || isSaving)
+                    .accessibilityIdentifier("native-settings-subscribe-retry")
+                }
               }
             }
           }
 
-          if isLoading {
+          if isLoading || (!writeState.isLoaded && feedback == nil) {
             NativeCardListSkeletonView(count: 3, style: .formPanel)
               .transition(.opacity)
-          } else {
+          } else if writeState.isLoaded {
             // 站点范围
             VStack(alignment: .leading, spacing: 10) {
               Text("站点范围").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
@@ -1495,6 +1500,7 @@ struct NativeSubscribeSearchSettingsPage: View {
                       "订阅站点", value: rssSites.isEmpty ? "全部启用站点" : "已选 \(rssSites.count) 站")
                   }
                   .buttonStyle(.plain)
+                  .accessibilityIdentifier("native-settings-rss-sites")
                   CinematicFormDivider()
                   NavigationLink {
                     NativeSiteScopePickerView(
@@ -1506,6 +1512,7 @@ struct NativeSubscribeSearchSettingsPage: View {
                       value: indexerSites.isEmpty ? "全部启用站点" : "已选 \(indexerSites.count) 站")
                   }
                   .buttonStyle(.plain)
+                  .accessibilityIdentifier("native-settings-indexer-sites")
                 }
               }
             }
@@ -1641,6 +1648,7 @@ struct NativeSubscribeSearchSettingsPage: View {
             }
           }
         }
+        .disabled(isSaving)
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, CinematicStyle.margin)
         .padding(.vertical, 16)
@@ -1665,7 +1673,8 @@ struct NativeSubscribeSearchSettingsPage: View {
           }
         }
         .tint(.primary)
-        .disabled(isSaving || isLoading)
+        .disabled(isSaving || isLoading || !hasChanges)
+        .accessibilityIdentifier("native-settings-subscribe-save")
       }
     }
     .sheet(
@@ -1687,6 +1696,7 @@ struct NativeSubscribeSearchSettingsPage: View {
     .task { await loadAll(force: false) }
   }
 
+  /// 显示当前草稿的选择摘要，具体编辑在子选择页中完成。
   private func pickerRow(_ title: String, value: String) -> some View {
     HStack {
       Text(title).font(.body).foregroundStyle(.primary)
@@ -1701,84 +1711,119 @@ struct NativeSubscribeSearchSettingsPage: View {
     .contentShape(Rectangle())
   }
 
-  /// 仅在首次进入或用户显式下拉刷新时拉取后端配置，防止从子选择页返回时 `.task` 重跑覆盖尚未保存的新选择。
+  /// 将表单草稿转换为稳定排序的值，仅用于与成功读取的基线比较。
+  private var draftValues: [String: JSONValue] {
+    [
+      "RssSites": .array(rssSites.sorted().map { .number(Double($0)) }),
+      "IndexerSites": .array(indexerSites.sorted().map { .number(Double($0)) }),
+      "SubscribeFilterRuleGroups": .array(subscribeRuleGroups.sorted().map(JSONValue.string)),
+      "BestVersionFilterRuleGroups": .array(bestVersionRuleGroups.sorted().map(JSONValue.string)),
+      "SearchFilterRuleGroups": .array(searchRuleGroups.sorted().map(JSONValue.string)),
+      "SUBSCRIBE_MODE": .string(subscribeMode),
+    ]
+  }
+
+  /// 未读取到基线或用户未改动字段时，不开放保存。
+  private var hasChanges: Bool { !writeState.pendingChanges(in: draftValues).isEmpty }
+
+  /// 全部必需请求成功后才同步表单；返回子页及读取失败均不覆盖尚未保存的草稿。
   private func loadAll(force: Bool) async {
-    guard force || !hasLoaded else { return }
-    hasLoaded = true
+    guard !isLoading, !isSaving, force || !writeState.isLoaded else { return }
+    guard !hasChanges else {
+      feedback = (true, "请先保存当前修改，再刷新设置。")
+      return
+    }
     isLoading = true
     defer { isLoading = false }
-    async let sitesTask: [NativeSimpleSiteOption]? = {
-      guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
-      return try? await session.request(
-        ep, as: [NativeSimpleSiteOption].self, requiring: .init(category: .admin)
+    do {
+      let sitesEndpoint = try APIEndpoint(path: ["site"], trailingSlash: true)
+      let groupsEndpoint = try APIEndpoint(
+        path: ["rule", "groups"], query: [URLQueryItem(name: "include_usage", value: "false")])
+      let envEndpoint = try APIEndpoint(path: ["system", "env"])
+      async let sitesTask = session.request(
+        sitesEndpoint, as: [NativeSimpleSiteOption].self, requiring: .init(category: .admin)
       ).value
-    }()
-    async let groupsTask: [String]? = {
-      guard
-        let ep = try? APIEndpoint(
-          path: ["rule", "groups"], query: [URLQueryItem(name: "include_usage", value: "false")])
-      else { return nil }
-      return try? await session.request(
-        ep, as: NativeRuleGroupNamesBox.self, requiring: .init(category: .discovery)
+      async let groupsTask = session.request(
+        groupsEndpoint, as: NativeRuleGroupNamesBox.self, requiring: .init(category: .discovery)
       ).value.names
-    }()
-    async let rssTask: [Int]? = readSetting("RssSites", as: [Int].self)
-    async let idxTask: [Int]? = readSetting("IndexerSites", as: [Int].self)
-    async let subGrpTask: [String]? = readSetting("SubscribeFilterRuleGroups", as: [String].self)
-    async let bestGrpTask: [String]? = readSetting("BestVersionFilterRuleGroups", as: [String].self)
-    async let schGrpTask: [String]? = readSetting("SearchFilterRuleGroups", as: [String].self)
-    async let envTask: [String: JSONValue]? = {
-      guard let ep = try? APIEndpoint(path: ["system", "env"]) else { return nil }
-      return try? await session.request(
-        ep, as: [String: JSONValue].self, requiring: .init(category: .admin)
+      async let rssTask = readSetting("RssSites", as: [Int].self)
+      async let idxTask = readSetting("IndexerSites", as: [Int].self)
+      async let subGrpTask = readSetting("SubscribeFilterRuleGroups", as: [String].self)
+      async let bestGrpTask = readSetting("BestVersionFilterRuleGroups", as: [String].self)
+      async let schGrpTask = readSetting("SearchFilterRuleGroups", as: [String].self)
+      async let envTask = session.request(
+        envEndpoint, as: NativeSubscribeModeBox.self, requiring: .init(category: .admin)
       ).value
-    }()
-
-    let (sites, groups, rss, idx, sg, bg, scg, env) = await (
-      sitesTask, groupsTask, rssTask, idxTask, subGrpTask, bestGrpTask, schGrpTask, envTask
-    )
-    if let sites { allSites = sites.filter(\.isActive) }
-    if let groups { allRuleGroups = groups }
-    if let rss { rssSites = Set(rss) }
-    if let idx { indexerSites = Set(idx) }
-    if let sg { subscribeRuleGroups = Set(sg) }
-    if let bg { bestVersionRuleGroups = Set(bg) }
-    if let scg { searchRuleGroups = Set(scg) }
-    if let env, case .string(let mode) = env["SUBSCRIBE_MODE"], !mode.isEmpty {
-      subscribeMode = mode
+      let (sites, groups, rss, idx, sg, bg, scg, env) = try await (
+        sitesTask, groupsTask, rssTask, idxTask, subGrpTask, bestGrpTask, schGrpTask, envTask
+      )
+      try Task.checkCancellation()
+      allSites = sites.filter(\.isActive)
+      allRuleGroups = groups
+      rssSites = Set(rss ?? [])
+      indexerSites = Set(idx ?? [])
+      subscribeRuleGroups = Set(sg ?? [])
+      bestVersionRuleGroups = Set(bg ?? [])
+      searchRuleGroups = Set(scg ?? [])
+      subscribeMode = env.subscribeMode
+      writeState.load(draftValues)
+      feedback = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      feedback = (true, "读取订阅与搜索设置失败，当前修改已保留，请重试。")
     }
   }
 
-  private func readSetting<T: Decodable & Sendable>(_ key: String, as type: T.Type) async -> T? {
-    guard let ep = try? APIEndpoint(path: ["system", "setting", key]) else { return nil }
-    return try? await session.request(
-      ep, as: NativeSettingBox<T>.self, requiring: .init(category: .admin)
+  /// 显式 null 代表未配置；网络、权限、缺键及类型错误继续抛出，不能降级为空配置。
+  private func readSetting<T: Decodable & Sendable>(_ key: String, as type: T.Type) async throws
+    -> T?
+  {
+    let endpoint = try APIEndpoint(path: ["system", "setting", key])
+    return try await session.request(
+      endpoint, as: NativeSettingValue<T>.self, requiring: .init(category: .admin)
     ).value.value
   }
 
+  /// 只保存有基线的修改项，每项成功即推进基线；失败项保留原草稿供重试。
   private func saveAll() async {
+    guard !isSaving, !isLoading, hasChanges else { return }
+    let changes = writeState.pendingChanges(in: draftValues)
     isSaving = true
     defer { isSaving = false }
+    var savedCount = 0
     do {
-      try await postSetting("RssSites", value: Array(rssSites).sorted())
-      try await postSetting("IndexerSites", value: Array(indexerSites).sorted())
-      try await postSetting("SubscribeFilterRuleGroups", value: Array(subscribeRuleGroups).sorted())
-      try await postSetting(
-        "BestVersionFilterRuleGroups", value: Array(bestVersionRuleGroups).sorted())
-      try await postSetting("SearchFilterRuleGroups", value: Array(searchRuleGroups).sorted())
-      let envBody = try JSONEncoder().encode(["SUBSCRIBE_MODE": subscribeMode])
-      let envEp = try APIEndpoint(path: ["system", "env"], method: .post, body: envBody)
-      try await session.perform(envEp, requiring: .init(category: .admin))
+      for key in [
+        "RssSites", "IndexerSites", "SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups",
+        "SearchFilterRuleGroups", "SUBSCRIBE_MODE",
+      ] {
+        guard let value = changes[key] else { continue }
+        if key == "SUBSCRIBE_MODE" {
+          let body = try JSONEncoder().encode([key: value])
+          let endpoint = try APIEndpoint(path: ["system", "env"], method: .post, body: body)
+          try await session.perform(endpoint, requiring: .init(category: .admin))
+        } else {
+          try await postSetting(key, value: value)
+        }
+        writeState.confirmSaved(key: key, value: value)
+        savedCount += 1
+      }
       feedback = (false, "已保存订阅与搜索设置。")
     } catch {
-      feedback = (true, "保存部分设置失败，请稍后重试。")
+      feedback = (
+        true,
+        savedCount > 0
+          ? "已保存 \(savedCount) 项，其余设置保存失败，修改已保留，请再次保存。"
+          : "保存失败，修改已保留，请再次保存。"
+      )
     }
   }
 
-  private func postSetting<T: Encodable>(_ key: String, value: T) async throws {
+  /// 提交单项变更并保留后端失败语义，不能将业务失败响应当作成功。
+  private func postSetting(_ key: String, value: JSONValue) async throws {
     let body = try JSONEncoder().encode(value)
-    let ep = try APIEndpoint(path: ["system", "setting", key], method: .post, body: body)
-    try await session.perform(ep, requiring: .init(category: .admin))
+    let endpoint = try APIEndpoint(path: ["system", "setting", key], method: .post, body: body)
+    try await session.perform(endpoint, requiring: .init(category: .admin))
   }
 }
 
@@ -1791,12 +1836,14 @@ struct NativeMediaSourceSettingsPage: View {
   let session: NativeSession
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
-  @State private var availableChoices: [NativeBrandChoiceItem] = Self.defaultChoices
+  @State private var availableChoices: [NativeBrandChoiceItem] = []
   @State private var orderedSelection: [String] = []
-  @State private var isLoading = true
+  @State private var isLoading = false
+  @State private var writeState = NativeSettingsWriteState()
   @State private var isSaving = false
   @State private var feedback: (isError: Bool, text: String)?
 
+  /// 后端实际启用的媒体数据源目录记录。
   private struct BackendMediaSourceRecord: Decodable, Sendable {
     let name: String?
     let mediaSource: String
@@ -1807,13 +1854,6 @@ struct NativeMediaSourceSettingsPage: View {
       case mediaTypes = "media_types"
     }
   }
-
-  private static let defaultChoices: [NativeBrandChoiceItem] = [
-    NativeBrandChoiceItem(id: "themoviedb", title: "TheMovieDb", subtitle: "全球影视元数据"),
-    NativeBrandChoiceItem(id: "douban", title: "豆瓣", subtitle: "中文影评与榜单"),
-    NativeBrandChoiceItem(id: "bangumi", title: "Bangumi", subtitle: "番剧与动画索引"),
-    NativeBrandChoiceItem(id: "musicbrainz", title: "MusicBrainz", subtitle: "音乐专辑与曲目"),
-  ]
 
   private static let builtInPresets: [String: NativeBrandChoiceItem] = Dictionary(
     uniqueKeysWithValues: [
@@ -1870,6 +1910,11 @@ struct NativeMediaSourceSettingsPage: View {
                 .foregroundStyle(feedback.isError ? NativeTheme.warning : NativeTheme.success)
                 Text(feedback.text).font(.subheadline.weight(.medium))
                 Spacer()
+                if feedback.isError && !hasChanges {
+                  Button("重试") { Task { await load(force: true) } }
+                    .disabled(isLoading || isSaving)
+                    .accessibilityIdentifier("native-settings-media-source-retry")
+                }
               }
             }
           }
@@ -1894,7 +1939,7 @@ struct NativeMediaSourceSettingsPage: View {
             if isLoading {
               NativeCardListSkeletonView(count: 4, style: .iconRow, spacing: 10)
                 .transition(.opacity)
-            } else {
+            } else if writeState.isLoaded {
               NativeBrandMultiOptionGrid(
                 kind: .mediaSource,
                 items: visibleChoices,
@@ -1973,6 +2018,7 @@ struct NativeMediaSourceSettingsPage: View {
             }
           }
         }
+        .disabled(isSaving || isLoading)
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, CinematicStyle.margin)
         .padding(.vertical, 16)
@@ -1996,10 +2042,11 @@ struct NativeMediaSourceSettingsPage: View {
           }
         }
         .tint(.primary)
-        .disabled(isSaving || isLoading)
+        .disabled(isSaving || isLoading || !hasChanges)
+        .accessibilityIdentifier("native-settings-media-source-save")
       }
     }
-    .task { await load() }
+    .task { await load(force: false) }
   }
 
   /// 调整可见来源的相邻优先级，隐藏来源位置及配置保持不变。
@@ -2012,25 +2059,34 @@ struct NativeMediaSourceSettingsPage: View {
     orderedSelection.swapAt(first, second)
   }
 
-  /// 同步后端目录与完整持久设置，关闭音乐时仍保留未下发的音乐来源。
-  private func load() async {
+  /// 保留完整来源顺序作为草稿基线，关闭音乐不会把隐藏来源识别为删除。
+  private var draftValues: [String: JSONValue] {
+    ["SEARCH_SOURCE": .string(orderedSelection.joined(separator: ","))]
+  }
+
+  /// 未成功读取目录和设置时，不开放编辑或写回。
+  private var hasChanges: Bool { !writeState.pendingChanges(in: draftValues).isEmpty }
+
+  /// 目录和完整持久设置必须同时成功；读取失败保留原草稿并提供显式重试。
+  private func load(force: Bool) async {
+    guard !isLoading, !isSaving, force || !writeState.isLoaded else { return }
+    guard !hasChanges else {
+      feedback = (true, "请先保存当前修改，再刷新设置。")
+      return
+    }
     isLoading = true
     defer { isLoading = false }
-    async let activeTask: [BackendMediaSourceRecord]? = {
-      guard let ep = try? APIEndpoint(path: ["media", "source"]) else { return nil }
-      return try? await session.request(ep, as: [BackendMediaSourceRecord].self).value
-    }()
-    async let settingTask: String? = {
-      guard let ep = try? APIEndpoint(path: ["system", "setting", "SEARCH_SOURCE"]) else {
-        return nil
-      }
-      return try? await session.request(
-        ep, as: NativeSettingBox<String>.self, requiring: .init(category: .admin)
+    do {
+      let sourceEndpoint = try APIEndpoint(path: ["media", "source"])
+      let settingEndpoint = try APIEndpoint(path: ["system", "setting", "SEARCH_SOURCE"])
+      async let activeTask = session.request(
+        sourceEndpoint, as: [BackendMediaSourceRecord].self
+      ).value
+      async let settingTask = session.request(
+        settingEndpoint, as: NativeSettingValue<String>.self, requiring: .init(category: .admin)
       ).value.value
-    }()
-
-    let (activeSources, rawSetting) = await (activeTask, settingTask)
-    if let activeSources, !activeSources.isEmpty {
+      let (activeSources, rawSetting) = try await (activeTask, settingTask)
+      try Task.checkCancellation()
       var seen: Set<String> = []
       var resolved: [NativeBrandChoiceItem] = []
       for record in activeSources {
@@ -2043,39 +2099,45 @@ struct NativeMediaSourceSettingsPage: View {
         let subtitle = preset?.subtitle ?? (types.isEmpty ? "扩展数据源" : types)
         resolved.append(NativeBrandChoiceItem(id: id, title: title, subtitle: subtitle))
       }
-      if !resolved.isEmpty {
-        availableChoices = resolved
-      }
+      let parsed = (rawSetting ?? "")
+        .split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        .filter { !$0.isEmpty }
+      var unique: [String] = []
+      for item in parsed where !unique.contains(item) { unique.append(item) }
+      availableChoices = resolved
+      orderedSelection = unique
+      writeState.load(draftValues)
+      feedback = nil
+    } catch is CancellationError {
+      return
+    } catch {
+      feedback = (true, "读取媒体数据源失败，当前修改已保留，请重试。")
     }
-
-    let parsed = (rawSetting ?? "")
-      .split(separator: ",")
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-      .filter { !$0.isEmpty }
-    var unique: [String] = []
-    for item in parsed where !unique.contains(item) {
-      unique.append(item)
-    }
-    orderedSelection = unique
   }
 
+  /// 后端确认成功后才更新基线和缓存；失败保留选择、顺序及保存入口。
   private func save() async {
+    guard !isSaving, !isLoading, hasChanges,
+      let value = writeState.pendingChanges(in: draftValues)["SEARCH_SOURCE"]
+    else { return }
     isSaving = true
     defer { isSaving = false }
     do {
-      let value = orderedSelection.joined(separator: ",")
       let body = try JSONEncoder().encode(value)
-      let ep = try APIEndpoint(
+      let endpoint = try APIEndpoint(
         path: ["system", "setting", "SEARCH_SOURCE"], method: .post, body: body)
-      try await session.perform(ep, requiring: .init(category: .admin))
+      try await session.perform(endpoint, requiring: .init(category: .admin))
+      writeState.confirmSaved(key: "SEARCH_SOURCE", value: value)
       NativePageDataCache.shared.clearAll()
       feedback = (false, "已保存媒体数据源设置。")
     } catch {
-      feedback = (true, "保存媒体数据源失败，请稍后重试。")
+      feedback = (true, "保存媒体数据源失败，修改已保留，请再次保存。")
     }
   }
 }
 
+/// 使用已加载的启用站点编辑范围，不自行读取或保存未知设置。
 @MainActor
 private struct NativeSiteScopePickerView: View {
   let session: NativeSession
@@ -2114,6 +2176,7 @@ private struct NativeSiteScopePickerView: View {
                   .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("native-settings-site-\(site.id)")
               }
             }
           }
@@ -2195,12 +2258,15 @@ private struct NativeStringMultiPickerView: View {
 
 // MARK: - 3. 下载器管理页（全量增删改，iOS 原生分组列表风格）
 
+/// 下载器完整配置列表，读取成功后才开放增删改。
 @MainActor
 struct NativeDownloadersManagePage: View {
   let session: NativeSession
 
   @State private var items: [NativeDownloaderConf] = []
-  @State private var isLoading = true
+  @State private var isLoading = false
+  @State private var hasLoaded = false
+  @State private var isSaving = false
   @State private var editingIndex: Int?
   @State private var showsCreateSheet = false
   @State private var pendingDeleteIndex: Int?
@@ -2227,6 +2293,11 @@ struct NativeDownloadersManagePage: View {
           if isLoading && items.isEmpty {
             NativeCardListSkeletonView(count: 3, style: .groupedIconList)
               .transition(.opacity)
+          } else if !hasLoaded {
+            CinematicPanel {
+              Button("重试读取下载器列表") { Task { await load() } }
+                .frame(maxWidth: .infinity, minHeight: 60)
+            }
           } else if items.isEmpty {
             CinematicPanel(padding: 16) {
               Text("暂无下载器，点击右上角「+」新增 qBittorrent 或 Transmission。")
@@ -2286,6 +2357,7 @@ struct NativeDownloadersManagePage: View {
             }
           }
         }
+        .disabled(isSaving || isLoading)
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
         .frame(maxWidth: .infinity)
@@ -2306,6 +2378,7 @@ struct NativeDownloadersManagePage: View {
         }
         .tint(.primary)
         .accessibilityLabel("新增下载器")
+        .disabled(isLoading || isSaving || !hasLoaded)
       }
     }
     .sheet(isPresented: $showsCreateSheet) {
@@ -2348,20 +2421,27 @@ struct NativeDownloadersManagePage: View {
     .task { await load() }
   }
 
+  /// 完整读取成功前禁止全量写回，刷新失败时保留列表并提供重试。
   private func load() async {
+    guard !isLoading, !isSaving else { return }
     isLoading = true
+    hasLoaded = false
     defer { isLoading = false }
     do {
       let ep = try APIEndpoint(path: ["system", "setting", "Downloaders"])
       items =
         try await session.request(
-          ep, as: NativeSettingBox<[NativeDownloaderConf]>.self, requiring: .init(category: .admin)
+          ep, as: NativeSettingValue<[NativeDownloaderConf]>.self,
+          requiring: .init(category: .admin)
         ).value.value ?? []
+      hasLoaded = true
+      feedback = nil
     } catch {
       feedback = (true, "读取下载器列表失败。")
     }
   }
 
+  /// 基于已加载的完整列表生成修改，保留其它服务配置。
   private func saveAddingOrUpdating(_ item: NativeDownloaderConf, replaceAt index: Int?) async {
     var next = items
     if item.isDefault {
@@ -2382,13 +2462,19 @@ struct NativeDownloadersManagePage: View {
       next, successMessage: index == nil ? "已新增下载器「\(item.name)」。" : "已保存下载器「\(item.name)」。")
   }
 
+  /// 删除明确选中的已加载配置，未读取列表时不执行。
   private func deleteAt(_ idx: Int) async {
+    guard hasLoaded, items.indices.contains(idx) else { return }
     var next = items
     let removed = next.remove(at: idx)
     await persist(next, successMessage: "已删除下载器「\(removed.name)」。")
   }
 
+  /// 仅在完整列表可用时串行提交全量配置，禁止读取失败后的新增覆盖服务端列表。
   private func persist(_ next: [NativeDownloaderConf], successMessage: String) async {
+    guard hasLoaded, !isLoading, !isSaving else { return }
+    isSaving = true
+    defer { isSaving = false }
     do {
       let body = try JSONEncoder().encode(next)
       let ep = try APIEndpoint(
@@ -2597,13 +2683,16 @@ private struct NativeDownloaderEditorSheet: View {
 // MARK: - 4. 媒体服务器管理页（全量增删改，iOS 原生分组列表风格）
 
 /// 媒体服务器管理页，按全局策略隐藏纯音乐服务配置。
+/// 媒体服务器完整配置列表，包含策略隐藏项并保护全量写回。
 @MainActor
 struct NativeMediaServersManagePage: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
 
   @State private var items: [NativeMediaServerConf] = []
-  @State private var isLoading = true
+  @State private var isLoading = false
+  @State private var hasLoaded = false
+  @State private var isSaving = false
   @State private var editingIndex: Int?
   @State private var showsCreateSheet = false
   @State private var pendingDeleteIndex: Int?
@@ -2630,6 +2719,11 @@ struct NativeMediaServersManagePage: View {
           if isLoading && items.isEmpty {
             NativeCardListSkeletonView(count: 3, style: .groupedIconList)
               .transition(.opacity)
+          } else if !hasLoaded {
+            CinematicPanel {
+              Button("重试读取媒体服务器列表") { Task { await load() } }
+                .frame(maxWidth: .infinity, minHeight: 60)
+            }
           } else if items.isEmpty {
             CinematicPanel(padding: 16) {
               Text("暂无媒体服务器，点击右上角「+」新增 Emby、Jellyfin、Plex 或飞牛等服务。")
@@ -2688,6 +2782,7 @@ struct NativeMediaServersManagePage: View {
             }
           }
         }
+        .disabled(isSaving || isLoading)
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
         .frame(maxWidth: .infinity)
@@ -2708,6 +2803,7 @@ struct NativeMediaServersManagePage: View {
         }
         .tint(.primary)
         .accessibilityLabel("新增媒体服务器")
+        .disabled(isLoading || isSaving || !hasLoaded)
       }
     }
     .sheet(isPresented: $showsCreateSheet) {
@@ -2750,20 +2846,27 @@ struct NativeMediaServersManagePage: View {
     .task { await load() }
   }
 
+  /// 完整读取成功前禁止全量写回，刷新失败时保留列表并提供重试。
   private func load() async {
+    guard !isLoading, !isSaving else { return }
     isLoading = true
+    hasLoaded = false
     defer { isLoading = false }
     do {
       let ep = try APIEndpoint(path: ["system", "setting", "MediaServers"])
       items =
         try await session.request(
-          ep, as: NativeSettingBox<[NativeMediaServerConf]>.self, requiring: .init(category: .admin)
+          ep, as: NativeSettingValue<[NativeMediaServerConf]>.self,
+          requiring: .init(category: .admin)
         ).value.value ?? []
+      hasLoaded = true
+      feedback = nil
     } catch {
       feedback = (true, "读取媒体服务器列表失败。")
     }
   }
 
+  /// 基于已加载的完整列表生成修改，保留其它服务配置。
   private func saveItem(_ item: NativeMediaServerConf, replaceAt idx: Int?) async {
     var next = items
     if let idx, next.indices.contains(idx) { next[idx] = item } else { next.append(item) }
@@ -2771,13 +2874,19 @@ struct NativeMediaServersManagePage: View {
       next, successMessage: idx == nil ? "已新增媒体服务器「\(item.name)」。" : "已保存媒体服务器「\(item.name)」。")
   }
 
+  /// 删除明确选中的已加载配置，未读取列表时不执行。
   private func deleteAt(_ idx: Int) async {
+    guard hasLoaded, items.indices.contains(idx) else { return }
     var next = items
     let removed = next.remove(at: idx)
     await persist(next, successMessage: "已删除媒体服务器「\(removed.name)」。")
   }
 
+  /// 仅在完整列表可用时串行提交全量配置，禁止读取失败后的新增覆盖服务端列表。
   private func persist(_ next: [NativeMediaServerConf], successMessage: String) async {
+    guard hasLoaded, !isLoading, !isSaving else { return }
+    isSaving = true
+    defer { isSaving = false }
     do {
       let body = try JSONEncoder().encode(next)
       let ep = try APIEndpoint(
@@ -3897,10 +4006,18 @@ private struct NativeSimpleSiteOption: Decodable, Sendable, Identifiable {
   }
 }
 
+/// 订阅模式是必需的已知配置，缺键或类型错误不能回退为自动模式后写回。
+private struct NativeSubscribeModeBox: Decodable, Sendable {
+  let subscribeMode: String
+  private enum CodingKeys: String, CodingKey { case subscribeMode = "SUBSCRIBE_MODE" }
+}
+
+/// 规则目录必须包含完整的规则名列表，不能将损坏响应当成空目录。
 private struct NativeRuleGroupNamesBox: Decodable, Sendable {
-  struct GroupItem: Decodable, Sendable { let name: String? }
-  let ruleGroups: [GroupItem]?
-  var names: [String] { (ruleGroups ?? []).compactMap(\.name).filter { !$0.isEmpty } }
+  /// 可选规则组的服务端名称。
+  struct GroupItem: Decodable, Sendable { let name: String }
+  let ruleGroups: [GroupItem]
+  var names: [String] { ruleGroups.map(\.name).filter { !$0.isEmpty } }
   private enum CodingKeys: String, CodingKey { case ruleGroups = "rule_groups" }
 }
 

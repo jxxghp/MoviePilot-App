@@ -2397,23 +2397,32 @@ class MoviePilotRepository(context: Context) {
         return isEnabledFlag(valueObj["show_edit_dialog"])
     }
 
-    /** 读取指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则配置。 */
-    suspend fun fetchDefaultSubscribeConfig(mediaType: String): SubscribeItemDto {
+    /** 读取完整默认订阅规则；失败保持未知，不生成可保存的默认草稿。 */
+    suspend fun fetchDefaultSubscribeConfig(mediaType: String): Result<SubscribeItemDto> {
         val canonical = canonicalMediaType(mediaType)
-        val key = defaultSubscribeConfigKey(canonical) ?: "DefaultMovieSubscribeConfig"
-        val resp = authedRequest(listOf("system", "setting", "public", key)).getOrNull()
-        val setting = if (resp != null && resp.status in 200..299) extractObject(resp.body) else null
-        val defaults = (setting?.get("value").asObj() ?: setting).orEmpty().toMutableMap()
+        val key = defaultSubscribeConfigKey(canonical) ?: return Result.failure(IllegalArgumentException("不支持的媒体类型"))
+        val value = fetchEditableSettingValue(key, public = true).getOrElse { return Result.failure(it) }
+        if (value != JsonNull && value !is JsonObject) return Result.failure(IllegalStateException("默认订阅规则格式错误"))
+        val defaults = value.asObj().orEmpty().toMutableMap()
+        val listsValid = listOf("sites", "filter_groups").all { field ->
+            val entry = defaults[field]
+            entry == null || entry == JsonNull || entry is JsonArray && entry.all {
+                if (field == "sites") it.asPrim()?.takeUnless { it.isString }?.intOrNull != null else it.asPrim()?.isString == true
+            }
+        }
+        val primitiveFields = listOf("quality", "resolution", "effect", "audio_quality", "audio_format", "downloader", "save_path", "include", "exclude",
+            "search_interval", "min_bitrate", "min_bit_depth", "min_sample_rate", "best_version", "best_version_full", "search_imdbid", "show_edit_dialog")
+        if (!listsValid || primitiveFields.any { defaults[it] != null && defaults[it] !is JsonPrimitive }) {
+            return Result.failure(IllegalStateException("默认订阅规则字段格式错误，请重试"))
+        }
         defaults["name"] = JsonPrimitive(canonical)
-        val parsed = parseSubscribeItem(JsonObject(defaults)) ?: SubscribeItemDto()
-        return parsed.copy(id = 0, name = canonical, type = canonical, rawJson = "")
+        val parsed = parseSubscribeItem(JsonObject(defaults)) ?: return Result.failure(IllegalStateException("默认订阅规则格式错误"))
+        return Result.success(parsed.copy(id = 0, name = canonical, type = canonical, rawJson = value.asObj()?.toString() ?: "{}"))
     }
 
-    /** 保存指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则（`POST /api/v1/system/setting/Default*SubscribeConfig`）。 */
-    suspend fun saveDefaultSubscribeConfig(mediaType: String, item: SubscribeItemDto): Pair<Boolean, String> {
-        val canonical = canonicalMediaType(mediaType)
-        val key = defaultSubscribeConfigKey(canonical) ?: return false to "不支持的媒体类型"
-        val bodyMap = mutableMapOf<String, JsonElement>(
+    /** 将界面支持的默认规则字段转换为可比较值，避免改写未编辑或未知字段。 */
+    private fun defaultSubscribeEditableValues(canonical: String, item: SubscribeItemDto): Map<String, JsonElement> {
+        val values = mutableMapOf<String, JsonElement>(
             "type" to JsonPrimitive(canonical),
             "sites" to JsonArray(item.sites.sorted().map { JsonPrimitive(it) }),
             "filter_groups" to JsonArray(item.filterGroups.map { JsonPrimitive(it) }),
@@ -2428,25 +2437,38 @@ class MoviePilotRepository(context: Context) {
             "exclude" to JsonPrimitive(item.exclude.trim()),
         )
         if (canonical == "音乐") {
-            bodyMap["audio_quality"] = if (item.audioQuality.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioQuality)
-            bodyMap["audio_format"] = if (item.audioFormat.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioFormat)
-            bodyMap["min_bitrate"] = if (item.minBitrate > 0) JsonPrimitive(item.minBitrate) else kotlinx.serialization.json.JsonNull
-            bodyMap["min_bit_depth"] = if (item.minBitDepth > 0) JsonPrimitive(item.minBitDepth) else kotlinx.serialization.json.JsonNull
-            bodyMap["min_sample_rate"] = if (item.minSampleRate > 0) JsonPrimitive(item.minSampleRate) else kotlinx.serialization.json.JsonNull
+            values["audio_quality"] = if (item.audioQuality.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioQuality)
+            values["audio_format"] = if (item.audioFormat.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioFormat)
+            values["min_bitrate"] = if (item.minBitrate > 0) JsonPrimitive(item.minBitrate) else kotlinx.serialization.json.JsonNull
+            values["min_bit_depth"] = if (item.minBitDepth > 0) JsonPrimitive(item.minBitDepth) else kotlinx.serialization.json.JsonNull
+            values["min_sample_rate"] = if (item.minSampleRate > 0) JsonPrimitive(item.minSampleRate) else kotlinx.serialization.json.JsonNull
         } else {
-            bodyMap["quality"] = JsonPrimitive(normalizeSubscribeFilterOption("quality", item.quality))
-            bodyMap["resolution"] = JsonPrimitive(normalizeSubscribeFilterOption("resolution", item.resolution))
-            bodyMap["effect"] = JsonPrimitive(normalizeSubscribeFilterOption("effect", item.effect))
+            values["quality"] = JsonPrimitive(normalizeSubscribeFilterOption("quality", item.quality))
+            values["resolution"] = JsonPrimitive(normalizeSubscribeFilterOption("resolution", item.resolution))
+            values["effect"] = JsonPrimitive(normalizeSubscribeFilterOption("effect", item.effect))
         }
-        val resp = authedRequest(
-            segments = listOf("system", "setting", key),
-            method = "POST",
-            body = JsonObject(bodyMap).toString(),
-        ).getOrNull() ?: return false to "网络请求失败"
+        return values
+    }
+
+    /** 只合入实际编辑的默认订阅字段，保留服务端原始配置；明确成功回执后才关闭草稿。 */
+    suspend fun saveDefaultSubscribeConfig(mediaType: String, item: SubscribeItemDto): Pair<Boolean, String> {
+        val canonical = canonicalMediaType(mediaType)
+        val key = defaultSubscribeConfigKey(canonical) ?: return false to "不支持的媒体类型"
+        if (item.rawJson.isBlank()) return false to "请先成功读取默认订阅规则"
+        val original = runCatching { json.parseToJsonElement(item.rawJson).asObj() }.getOrNull()
+            ?: return false to "默认订阅规则原值无效，请重新读取"
+        val baseline = parseSubscribeItem(JsonObject(original + ("name" to JsonPrimitive(canonical))))
+            ?: return false to "默认订阅规则原值无效，请重新读取"
+        val previousValues = defaultSubscribeEditableValues(canonical, baseline)
+        val changed = defaultSubscribeEditableValues(canonical, item).filter { (field, value) -> previousValues[field] != value }
+        if (changed.isEmpty()) return true to "没有需要保存的修改"
+        val body = JsonObject(original + changed).toString()
+        val resp = authedRequest(listOf("system", "setting", key), method = "POST", body = body)
+            .getOrNull() ?: return false to "网络请求失败，草稿已保留"
         val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = resp.status in 200..299 && (rootObj?.bool("success") != false)
+        val ok = resp.status in 200..299 && rootObj?.get("success") == JsonPrimitive(true)
         val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
-            ?: if (ok) "${canonical}默认订阅规则已保存" else "保存默认订阅规则失败（HTTP ${resp.status}）"
+            ?: if (ok) "${canonical}默认订阅规则已保存" else "保存默认订阅规则失败（HTTP ${resp.status}），草稿已保留"
         return ok to msg
     }
 
@@ -4560,6 +4582,31 @@ class MoviePilotRepository(context: Context) {
         return obj["value"] ?: obj
     }
 
+    /** 严格读取编辑资源，区分合法空值、失败回执和响应格式错误。 */
+    private suspend fun readEditableResource(
+        segments: List<String>,
+        trailingSlash: Boolean = false,
+        query: List<Pair<String, String>> = emptyList(),
+    ): Result<JsonElement> {
+        val response = authedRequest(segments, trailingSlash = trailingSlash, query = query)
+            .getOrElse { return Result.failure(it) }
+        if (response.status !in 200..299) return Result.failure(IllegalStateException("读取失败（HTTP ${response.status}），请重试"))
+        val root = runCatching { json.parseToJsonElement(response.body) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("响应格式错误，请重试"))
+        val receipt = root.asObj()?.get("success")
+        if (receipt != null && receipt != JsonPrimitive(true)) return Result.failure(IllegalStateException("读取失败，请重试"))
+        return Result.success(root.asObj()?.get("data") ?: root)
+    }
+
+    /** 编辑系统设置必须取得明确的 value 字段，不能将错误对象当作设置值。 */
+    private suspend fun fetchEditableSettingValue(key: String, public: Boolean = false): Result<JsonElement> {
+        val path = if (public) listOf("system", "setting", "public", key) else listOf("system", "setting", key)
+        val obj = readEditableResource(path).getOrElse { return Result.failure(it) }.asObj()
+            ?: return Result.failure(IllegalStateException("设置格式错误，请重试"))
+        return obj["value"]?.let { Result.success(it) }
+            ?: Result.failure(IllegalStateException("设置缺少 value，请重试"))
+    }
+
     /** 按系统设置原始 JSON 合同写入，并刷新受影响的图片配置。 */
     suspend fun saveSettingValue(key: String, rawValueJson: String): Boolean {
         val resp = authedRequest(
@@ -4567,7 +4614,8 @@ class MoviePilotRepository(context: Context) {
             method = "POST",
             body = rawValueJson,
         ).getOrNull()
-        val ok = resp != null && resp.status in 200..299 && extractObject(resp.body)?.bool("success") != false
+        val ok = resp != null && resp.status in 200..299 &&
+            runCatching { json.parseToJsonElement(resp.body).asObj()?.get("success") }.getOrNull() == JsonPrimitive(true)
         if (ok && key in setOf("GLOBAL_IMAGE_CACHE", "TMDB_IMAGE_DOMAIN", "BANGUMI_PROXY_ENABLE", "BANGUMI_IMAGE_DOMAIN")) {
             refreshGlobalImageSettings()
         }
@@ -4844,63 +4892,82 @@ class MoviePilotRepository(context: Context) {
     suspend fun deleteChannelAuthorization(id: String): Pair<Boolean, String> =
         updateChannelAuthorizationStatus(id, "disabled")
 
-    suspend fun fetchSearchSources(): Set<String> {
-        val el = fetchSettingValue("SEARCH_SOURCE") ?: return setOf("themoviedb")
-        return when (el) {
-            is JsonPrimitive -> el.content.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() && it != "null" }.toSet()
-            is JsonArray -> el.mapNotNull { it.asPrim()?.content?.trim()?.lowercase()?.takeIf { s -> s.isNotBlank() && s != "null" } }.toSet()
-            else -> setOf("themoviedb")
+    /** 成功读取媒体来源才返回选择；错误不能冒充默认 TheMovieDb。 */
+    suspend fun fetchSearchSources(): Result<Set<String>> {
+        val value = fetchEditableSettingValue("SEARCH_SOURCE").getOrElse { return Result.failure(it) }
+        val sources = when {
+            value == JsonNull -> setOf("themoviedb")
+            value is JsonPrimitive && value.isString -> value.content.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            value is JsonArray && value.all { it.asPrim()?.isString == true } -> value.map { it.asPrim()!!.content.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            else -> return Result.failure(IllegalStateException("媒体来源格式错误，请重试"))
         }
+        return Result.success(sources)
     }
 
-    /** 同时读取可选规则组及三个独立选择，失败状态不得冒充默认空选择。 */
+    /** 设置选站独立读取完整目录；网络错误或坏条目不能冒充空目录并丢失已有选择。 */
+    suspend fun fetchSettingSiteOptions(): Result<List<SiteItemDto>> {
+        val root = readEditableResource(listOf("site"), trailingSlash = true).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: return Result.failure(IllegalStateException("站点目录格式错误，请重试"))
+        val sites = rows.map { row ->
+            val item = row.asObj() ?: return Result.failure(IllegalStateException("站点目录不完整，请重试"))
+            val id = item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+                ?: return Result.failure(IllegalStateException("站点目录缺少有效 ID，请重试"))
+            val name = item["name"].asPrim()?.takeIf { it.isString }?.content
+                ?: return Result.failure(IllegalStateException("站点目录缺少名称，请重试"))
+            SiteItemDto(id = id, name = name, pri = item.int("pri") ?: 0, iconUrl = siteIconCache[id])
+        }
+        if (sites.map { it.id }.toSet().size != sites.size) return Result.failure(IllegalStateException("站点目录包含重复 ID，请重试"))
+        return Result.success(sites.sortedBy { it.pri })
+    }
+
+    /** 逐字段读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
     suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
-        val rss = fetchSettingValue("RssSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
-        val idx = fetchSettingValue("IndexerSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
-        val mode = fetchSettingValue("SUBSCRIBE_MODE").asPrim()?.content?.takeIf { it != "null" } ?: "spider"
-        val response = authedRequest(listOf("rule", "groups"), query = listOf("include_usage" to "false")).getOrNull()
-        val rows = if (response?.status in 200..299) extractObject(response?.body)?.get("rule_groups").asArr() else null
-        val groups = rows?.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            FilterRuleGroupDto(obj.str("name") ?: return@mapNotNull null, obj.str("rule_string") ?: "")
-        }.orEmpty().distinctBy { it.name }
-        val subscribe = fetchRuleGroupSelection("SubscribeFilterRuleGroups")
-        val bestVersion = fetchRuleGroupSelection("BestVersionFilterRuleGroups")
-        val search = fetchRuleGroupSelection("SearchFilterRuleGroups")
+        val values = mutableMapOf<String, String>()
+        /** 站点 ID 列表只有整列有效才具备保存基线。 */
+        suspend fun siteIds(key: String): List<Int> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.takeUnless { value -> value.isString }?.intOrNull == null }) return emptyList()
+            val ids = rows.map { it.asPrim()!!.intOrNull!! }
+            values[key] = JsonArray(ids.map { JsonPrimitive(it) }).toString()
+            return ids
+        }
+        val rss = siteIds("RssSites")
+        val indexer = siteIds("IndexerSites")
+        val modeValue = fetchEditableSettingValue("SUBSCRIBE_MODE").getOrNull()
+        val mode = if (modeValue == JsonNull) "spider" else modeValue.asPrim()?.takeIf { it.isString }?.content
+        if (mode != null) values["SUBSCRIBE_MODE"] = JsonPrimitive(mode).toString()
+        val rows = readEditableResource(listOf("rule", "groups"), query = listOf("include_usage" to "false"))
+            .getOrNull().asObj()?.get("rule_groups").asArr()
+        val catalogValid = rows != null && rows.all { it.asObj()?.str("name") != null }
+        val groups = if (catalogValid) rows!!.map { FilterRuleGroupDto(it.asObj()!!.str("name")!!, it.asObj()!!.str("rule_string") ?: "") }.distinctBy { it.name } else emptyList()
+        /** 规则组选择保留合法空值，同时拒绝部分无效列表。 */
+        suspend fun selection(key: String): List<String> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.isString != true }) return emptyList()
+            val names = rows.map { it.asPrim()!!.content }.distinct()
+            values[key] = JsonArray(names.map { JsonPrimitive(it) }).toString()
+            return names
+        }
+        val subscribe = selection("SubscribeFilterRuleGroups")
+        val best = selection("BestVersionFilterRuleGroups")
+        val search = selection("SearchFilterRuleGroups")
         return SubscribeSearchSettingsDto(
-            rssSiteIds = rss, indexerSiteIds = idx, subscribeMode = mode, filterRuleGroups = groups,
-            subscribeRuleGroups = subscribe.orEmpty(), bestVersionRuleGroups = bestVersion.orEmpty(),
-            searchRuleGroups = search.orEmpty(),
-            ruleGroupsLoaded = rows != null && subscribe != null && bestVersion != null && search != null,
+            rssSiteIds = rss, indexerSiteIds = indexer, subscribeMode = mode ?: "spider", filterRuleGroups = groups,
+            subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
+            ruleGroupsLoaded = catalogValid && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
         )
     }
 
-    /** 未配置的 null 表示默认；网络、权限或格式错误保持未知，避免保存时清空规则。 */
-    private suspend fun fetchRuleGroupSelection(key: String): List<String>? {
-        val response = authedRequest(listOf("system", "setting", key)).getOrNull() ?: return null
-        if (response.status !in 200..299) return null
-        val obj = extractObject(response.body) ?: return null
-        if (obj.bool("success") == false || !obj.containsKey("value")) return null
-        val value = obj["value"]
-        if (value == JsonNull) return emptyList()
-        val rows = value.asArr() ?: return null
-        if (rows.any { it.asPrim()?.isString != true }) return null
-        return rows.map { it.asPrim()!!.content }.distinct()
-    }
-
-    /** 完整保存页面草稿；三个规则组分别写入，不改写用户规则定义。 */
-    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): Boolean {
-        if (!settings.ruleGroupsLoaded) return false
-        val values = listOf(
-            "RssSites" to JsonArray(settings.rssSiteIds.map { JsonPrimitive(it) }),
-            "IndexerSites" to JsonArray(settings.indexerSiteIds.map { JsonPrimitive(it) }),
-            "SubscribeFilterRuleGroups" to JsonArray(settings.subscribeRuleGroups.distinct().map { JsonPrimitive(it) }),
-            "BestVersionFilterRuleGroups" to JsonArray(settings.bestVersionRuleGroups.distinct().map { JsonPrimitive(it) }),
-            "SearchFilterRuleGroups" to JsonArray(settings.searchRuleGroups.distinct().map { JsonPrimitive(it) }),
-        )
-        val saved = values.map { (key, value) -> saveSettingValue(key, value.toString()) }.all { it }
-        val modeSaved = saveSettingValue("SUBSCRIBE_MODE", JsonPrimitive(settings.subscribeMode).toString())
-        return saved && modeSaved
+    /** 只写回成功读取且真实修改的字段；逐字段推进成功原值以安全重试剩余草稿。 */
+    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): SubscribeSearchSettingsSaveResult {
+        val saved = settings.loadedValues.toMutableMap()
+        val failed = mutableSetOf<String>()
+        settings.changedValues().forEach { (key, value) ->
+            if (saveSettingValue(key, value)) saved[key] = value else failed += key
+        }
+        return SubscribeSearchSettingsSaveResult(settings.copy(loadedValues = saved), failed)
     }
 
     suspend fun fetchCustomWordList(settingKey: String): List<String> {
@@ -4910,6 +4977,7 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 工作流 / 插件 / 消息 / Agent ====================
 
+    /** 解析列表或完整详情，保留页面未编辑的原始定义字段。 */
     private fun parseWorkflowObject(obj: JsonObject): WorkflowItemDto? {
         val name = obj.str("name") ?: return null
         val actions = obj["actions"].asArr()?.mapIndexedNotNull { idx, a ->
@@ -4927,6 +4995,7 @@ class MoviePilotRepository(context: Context) {
                 dataJson = dataObj?.toString() ?: "{}",
                 timeout = ao.int("timeout"),
                 failPolicy = ao.str("fail_policy"),
+                rawJson = ao.toString(),
             )
         } ?: emptyList()
         val flows = obj["flows"].asArr()?.mapIndexedNotNull { idx, f ->
@@ -4939,10 +5008,12 @@ class MoviePilotRepository(context: Context) {
                 target = dst,
                 animated = fo.bool("animated") ?: true,
                 condition = fo.str("condition"),
+                rawJson = fo.toString(),
             )
         } ?: emptyList()
         return WorkflowItemDto(
             id = obj.int("id") ?: 0,
+            definitionRevision = obj.int("definition_revision")?.takeIf { it >= 0 },
             name = name,
             description = obj.str("description") ?: "",
             timer = obj.str("timer") ?: "",
@@ -4953,90 +5024,166 @@ class MoviePilotRepository(context: Context) {
             runCount = obj.int("run_count") ?: 0,
             actions = actions,
             flows = flows,
+            rawJson = obj.toString(),
         )
     }
 
+    /** 只覆盖界面可编辑字段，完整保留详情中的其他定义和节点策略。 */
     private fun serializeWorkflowBody(workflow: WorkflowItemDto): String {
+        val originalObject = runCatching { json.parseToJsonElement(workflow.rawJson).asObj() }.getOrNull()
+        val original = originalObject?.let(::parseWorkflowObject)
+        val runtimeKeys = setOf(
+            "state",
+            "result",
+            "run_count",
+            "current_action",
+            "context",
+            "execution_state",
+            "add_time",
+            "last_time",
+            // definition_revision 是响应字段；PUT 只携带 expected_definition_revision。
+            "definition_revision",
+            "expected_definition_revision",
+        )
         val actionsArr = JsonArray(
             workflow.actions.map { act ->
+                val source = runCatching { json.parseToJsonElement(act.rawJson).asObj() }.getOrNull()
+                val previous = original?.actions?.firstOrNull { it.id == source?.str("id") }
+                val previousObject = previous?.let { runCatching { json.parseToJsonElement(it.rawJson).asObj() }.getOrNull() } ?: source
                 val dataObj = runCatching {
                     json.parseToJsonElement(act.dataJson.ifBlank { "{}" }).asObj()
                 }.getOrNull() ?: JsonObject(emptyMap())
                 buildMap<String, JsonElement> {
-                    put("id", JsonPrimitive(act.id))
-                    put("type", JsonPrimitive(act.type))
-                    put("name", JsonPrimitive(act.name))
-                    put("description", JsonPrimitive(act.description))
-                    put(
-                        "position",
-                        JsonObject(
-                            mapOf(
-                                "x" to JsonPrimitive(act.x.toDouble()),
-                                "y" to JsonPrimitive(act.y.toDouble()),
-                            ),
-                        ),
-                    )
-                    put("data", dataObj)
-                    act.timeout?.let { put("timeout", JsonPrimitive(it)) }
-                    act.failPolicy?.takeIf { it.isNotBlank() }?.let { put("fail_policy", JsonPrimitive(it)) }
+                    putAll(previousObject.orEmpty())
+                    if (previous == null || act.id != previous.id) put("id", JsonPrimitive(act.id))
+                    if (previous == null || act.type != previous.type) put("type", JsonPrimitive(act.type))
+                    if (previous == null || act.name != previous.name) put("name", JsonPrimitive(act.name))
+                    if (previous == null || act.description != previous.description) put("description", JsonPrimitive(act.description))
+                    if (previous == null || act.x != previous.x || act.y != previous.y) {
+                        put("position", JsonObject(buildMap {
+                            putAll(previousObject?.get("position").asObj().orEmpty())
+                            if (previous == null || previousObject?.get("position").asObj() == null || act.x != previous.x) put("x", JsonPrimitive(act.x.toDouble()))
+                            if (previous == null || previousObject?.get("position").asObj() == null || act.y != previous.y) put("y", JsonPrimitive(act.y.toDouble()))
+                        }))
+                    }
+                    if (previous == null || act.dataJson != previous.dataJson) put("data", dataObj)
+                    if (previous == null || act.timeout != previous.timeout) put("timeout", act.timeout?.let(::JsonPrimitive) ?: JsonNull)
+                    if (previous == null || act.failPolicy != previous.failPolicy) put("fail_policy", act.failPolicy?.let(::JsonPrimitive) ?: JsonNull)
                 }.let(::JsonObject)
             },
         )
         val flowsArr = JsonArray(
             workflow.flows.map { edge ->
+                val source = runCatching { json.parseToJsonElement(edge.rawJson).asObj() }.getOrNull()
+                val previous = original?.flows?.firstOrNull { it.rawJson == edge.rawJson || it.id == source?.str("id") }
+                val previousObject = previous?.let { runCatching { json.parseToJsonElement(it.rawJson).asObj() }.getOrNull() } ?: source
                 buildMap<String, JsonElement> {
-                    put("id", JsonPrimitive(edge.id.ifBlank { "edge_${edge.source}_${edge.target}" }))
-                    put("source", JsonPrimitive(edge.source))
-                    put("target", JsonPrimitive(edge.target))
-                    put("animated", JsonPrimitive(edge.animated))
-                    edge.condition?.takeIf { it.isNotBlank() }?.let { put("condition", JsonPrimitive(it)) }
+                    putAll(previousObject.orEmpty())
+                    if (previous == null || edge.id != previous.id) put("id", JsonPrimitive(edge.id.ifBlank { "edge_${edge.source}_${edge.target}" }))
+                    if (previous == null || edge.source != previous.source) put("source", JsonPrimitive(edge.source))
+                    if (previous == null || edge.target != previous.target) put("target", JsonPrimitive(edge.target))
+                    if (previous == null || edge.animated != previous.animated) put("animated", JsonPrimitive(edge.animated))
+                    if (previous == null || edge.condition != previous.condition) put("condition", edge.condition?.let(::JsonPrimitive) ?: JsonNull)
                 }.let(::JsonObject)
             },
         )
         return buildMap<String, JsonElement> {
+            putAll(originalObject?.filterKeys { it !in runtimeKeys }.orEmpty())
             if (workflow.id > 0) put("id", JsonPrimitive(workflow.id))
-            put("name", JsonPrimitive(workflow.name.trim()))
-            put("description", JsonPrimitive(workflow.description.trim()))
-            put("timer", JsonPrimitive(workflow.timer.trim()))
-            put("trigger_type", JsonPrimitive(workflow.triggerType.ifBlank { "timer" }))
-            put("event_type", JsonPrimitive(workflow.eventType.trim()))
-            put("state", JsonPrimitive(workflow.state.ifBlank { "W" }))
-            put("actions", actionsArr)
-            put("flows", flowsArr)
+            if (original == null || workflow.name != original.name) put("name", JsonPrimitive(workflow.name.trim()))
+            if (original == null || workflow.description != original.description) put("description", JsonPrimitive(workflow.description.trim()))
+            if (original == null || workflow.timer != original.timer) put("timer", JsonPrimitive(workflow.timer.trim()))
+            if (original == null || workflow.triggerType != original.triggerType) put("trigger_type", JsonPrimitive(workflow.triggerType.ifBlank { "timer" }))
+            if (original == null || workflow.eventType != original.eventType) put("event_type", JsonPrimitive(workflow.eventType.trim()))
+            workflow.definitionRevision?.let { put("expected_definition_revision", JsonPrimitive(it)) }
+            if (original == null || workflow.actions != original.actions) put("actions", actionsArr)
+            if (original == null || workflow.flows != original.flows) put("flows", flowsArr)
         }.let(::JsonObject).toString()
     }
 
-    suspend fun fetchWorkflows(): List<WorkflowItemDto> {
-        val resp = authedRequest(listOf("workflow"), trailingSlash = true).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            parseWorkflowObject(obj)
+    /** 列表读取失败明确返回错误，不以空列表伪装成功。 */
+    suspend fun fetchWorkflows(): Result<List<WorkflowItemDto>> {
+        val root = readEditableResource(listOf("workflow"), trailingSlash = true).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("items").asArr() ?: root.asObj()?.get("list").asArr()
+            ?: return Result.failure(IllegalStateException("工作流列表格式错误，请重试"))
+        val workflows = rows.map { it.asObj()?.let(::parseWorkflowObject) }
+        if (workflows.any { it == null }) return Result.failure(IllegalStateException("工作流列表不完整，请重试"))
+        return Result.success(workflows.filterNotNull())
+    }
+
+    /** 已知可空文本字段必须保持 JSON 字符串类型，不能把数值或布尔值转成文本再写回。 */
+    private fun JsonObject.validOptionalText(vararg fields: String): Boolean = fields.all { field ->
+        val value = this[field]
+        value == null || value == JsonNull || value.asPrim()?.isString == true
+    }
+
+    /** 校验可空对象字段，同时保留合法 null 与未来扩展内容。 */
+    private fun JsonObject.validOptionalObject(vararg fields: String): Boolean = fields.all { field ->
+        val value = this[field]
+        value == null || value == JsonNull || value is JsonObject
+    }
+
+    /** 工作流数值只能来自有限 JSON 数字；坐标还须能安全用于 Float 画布。 */
+    private fun JsonObject.validOptionalNumber(field: String, integer: Boolean = false, canvas: Boolean = false): Boolean {
+        val value = this[field]
+        if (value == null || value == JsonNull) return true
+        val number = value.asPrim()?.takeUnless { it.isString } ?: return false
+        return if (integer) number.intOrNull != null else {
+            val double = number.doubleOrNull ?: return false
+            double.isFinite() && (!canvas || double.toFloat().isFinite())
         }
     }
 
-    /** 拉取单个工作流详情（`GET /api/v1/workflow/{id}`），含完整节点参数与连线。 */
-    suspend fun fetchWorkflowDetail(workflowId: Int): WorkflowItemDto? {
-        val resp = authedRequest(listOf("workflow", workflowId.toString())).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return null
-        val obj = root.asObj()?.get("data").asObj() ?: root.asObj() ?: return null
-        return parseWorkflowObject(obj)
+    /** 取得完整且可编辑的工作流详情；坏类型、重复身份及悬空连线均不可归一化后整体覆盖。 */
+    suspend fun fetchWorkflowDetail(workflowId: Int): Result<WorkflowItemDto> {
+        val root = readEditableResource(listOf("workflow", workflowId.toString())).getOrElse { return Result.failure(it) }
+        val obj = root.asObj() ?: return Result.failure(IllegalStateException("工作流详情格式错误，请重试"))
+        val actions = if (obj["actions"] == JsonNull) JsonArray(emptyList()) else obj["actions"].asArr()
+        val flows = if (obj["flows"] == JsonNull) JsonArray(emptyList()) else obj["flows"].asArr()
+        val actionsValid = actions != null && actions.all { node ->
+            val item = node.asObj()
+            item != null && item["id"].asPrim()?.takeIf { it.isString }?.content?.isNotBlank() == true &&
+                item["type"].asPrim()?.takeIf { it.isString }?.content?.isNotBlank() == true &&
+                item.validOptionalText("name", "description", "join_policy", "fail_policy", "branch_policy", "concurrency_key") &&
+                item.validOptionalObject("data", "position", "outputs", "retry") && item.validOptionalNumber("timeout", integer = true) &&
+                (item["inputs"] == null || item["inputs"] == JsonNull || item["inputs"].asArr()?.all { it.asPrim()?.isString == true } == true) &&
+                (item["position"].asObj()?.let { it.validOptionalNumber("x", canvas = true) && it.validOptionalNumber("y", canvas = true) } != false) &&
+                (item["retry"].asObj()?.let { it.validOptionalNumber("max_attempts", integer = true) && it.validOptionalNumber("interval") && it.validOptionalNumber("backoff") } != false)
+        }
+        val nodeIds = actions?.mapNotNull { it.asObj()?.get("id").asPrim()?.content }.orEmpty()
+        val flowsValid = flows != null && flows.all { edge ->
+            val item = edge.asObj()
+            item != null && item.validOptionalText("id", "source", "target", "condition", "join_policy", "branch_policy") &&
+                item.str("source") in nodeIds && item.str("target") in nodeIds && item.validOptionalObject("data") &&
+                (item["id"] == null || item["id"] == JsonNull || item.str("id")?.isNotBlank() == true) &&
+                (item["animated"] == null || item["animated"] == JsonNull || item["animated"] == JsonPrimitive(true) || item["animated"] == JsonPrimitive(false))
+        }
+        val edgeIds = flows?.mapNotNull { it.asObj()?.str("id") }.orEmpty()
+        val knownFieldsValid = obj["id"].asPrim()?.takeUnless { it.isString }?.intOrNull == workflowId &&
+            obj["name"].asPrim()?.isString == true && obj.validOptionalText("description", "timer", "trigger_type", "event_type") &&
+            obj.validOptionalObject("event_conditions", "execution_config") &&
+            obj.validOptionalNumber("definition_revision", integer = true) && (obj.int("definition_revision") ?: 0) >= 0 &&
+            (obj["execution_config"].asObj()?.validOptionalNumber("max_workers", integer = true) != false)
+        val parsed = parseWorkflowObject(obj)
+        if (!actionsValid || !flowsValid || !knownFieldsValid || nodeIds.toSet().size != nodeIds.size ||
+            edgeIds.toSet().size != edgeIds.size || parsed == null || parsed.name.isBlank()) {
+            return Result.failure(IllegalStateException("工作流详情不完整，请重试"))
+        }
+        return Result.success(parsed.copy(definitionLoaded = true))
     }
 
-    /** 拉取可用工作流动作节点目录（`GET /api/v1/workflow/actions`）。 */
-    suspend fun fetchWorkflowActionCatalog(): List<WorkflowActionCatalogDto> {
-        val resp = authedRequest(listOf("workflow", "actions")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val type = obj.str("type") ?: return@mapNotNull null
-            val dataObj = obj["data"].asObj()
-            WorkflowActionCatalogDto(
-                type = type,
-                name = obj.str("name") ?: type,
-                description = obj.str("description") ?: "",
-                dataJson = dataObj?.toString() ?: "{}",
-            )
+    /** 动作目录读取失败保留错误，禁止将缺失目录解释成没有可用动作。 */
+    suspend fun fetchWorkflowActionCatalog(): Result<List<WorkflowActionCatalogDto>> {
+        val root = readEditableResource(listOf("workflow", "actions")).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("actions").asArr()
+            ?: return Result.failure(IllegalStateException("动作目录格式错误，请重试"))
+        val catalog = rows.map { element ->
+            val obj = element.asObj() ?: return Result.failure(IllegalStateException("动作目录不完整，请重试"))
+            val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("动作目录不完整，请重试"))
+            if (obj["data"] != null && obj["data"] != JsonNull && obj["data"] !is JsonObject) return Result.failure(IllegalStateException("动作参数格式错误，请重试"))
+            WorkflowActionCatalogDto(type, obj.str("name") ?: type, obj.str("description") ?: "", obj["data"].asObj()?.toString() ?: "{}")
         }
+        return Result.success(catalog)
     }
 
     /** 新增工作流（`POST /api/v1/workflow/`，与 iOS `NativeWorkflowsPage` 一致）。 */
@@ -5066,26 +5213,58 @@ class MoviePilotRepository(context: Context) {
             trailingSlash = true,
         ).getOrNull() ?: return false to "请求失败"
         val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        val ok = resp.status in 200..299 && obj?.get("success") == JsonPrimitive(true)
         return ok to (obj?.str("message") ?: if (ok) "已创建工作流「${name.trim()}」" else "创建失败（HTTP ${resp.status}）")
     }
 
-    /** 保存/更新工作流定义、节点与连线（`PUT /api/v1/workflow/{id}`）。 */
-    suspend fun updateWorkflow(workflow: WorkflowItemDto): Pair<Boolean, String> {
-        val body = serializeWorkflowBody(workflow)
-        val resp = authedRequest(
-            segments = listOf("workflow", workflow.id.toString()),
-            method = "PUT",
-            body = body,
-        ).getOrNull() ?: return false to "请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        return ok to (obj?.str("message") ?: if (ok) "已保存工作流「${workflow.name.trim()}」" else "保存失败（HTTP ${resp.status}）")
+    /** 比较可编辑定义，排除运行状态、次数和执行时间，避免运行态变化造成假冲突。 */
+    private fun workflowDefinition(workflow: WorkflowItemDto): JsonObject {
+        val runtimeKeys = setOf(
+            "state",
+            "result",
+            "run_count",
+            "current_action",
+            "context",
+            "execution_state",
+            "add_time",
+            "last_time",
+            "definition_revision",
+            "expected_definition_revision",
+        )
+        return JsonObject(json.parseToJsonElement(serializeWorkflowBody(workflow)).asObj()!!.filterKeys { it !in runtimeKeys })
     }
 
-    suspend fun fetchWorkflowShares(page: Int = 1): List<WorkflowShareDto> {
-        val resp = authedRequest(listOf("workflow", "shares"), query = listOf("page" to page.toString(), "count" to "20")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
+    /** 保存前复读完整详情并携带定义版本，服务端 CAS 负责阻止 GET 到 PUT 间的丢更新。 */
+    suspend fun updateWorkflow(workflow: WorkflowItemDto, baseline: WorkflowItemDto): WorkflowUpdateResult {
+        if (!baseline.definitionLoaded || workflow.id != baseline.id || workflow.id <= 0) return WorkflowUpdateResult(false, "请先成功加载完整工作流详情")
+        val expectedRevision = baseline.definitionRevision
+            ?: return WorkflowUpdateResult(false, "工作流详情缺少版本信息，草稿已保留；请升级后端后重试")
+        val latest = fetchWorkflowDetail(workflow.id).getOrElse { return WorkflowUpdateResult(false, "无法确认最新工作流，草稿已保留，请重试") }
+        if (latest.definitionRevision == null) return WorkflowUpdateResult(false, "后端暂不支持工作流版本保护，请升级后端后重试；草稿已保留")
+        if (latest.definitionRevision != expectedRevision || workflowDefinition(latest) != workflowDefinition(baseline)) {
+            return WorkflowUpdateResult(false, "工作流已被其他操作修改，草稿已保留，请重新打开后核对")
+        }
+        if (workflowDefinition(workflow) == workflowDefinition(baseline)) return WorkflowUpdateResult(true, "没有需要保存的修改", expectedRevision)
+        val body = serializeWorkflowBody(workflow.copy(definitionRevision = expectedRevision, rawJson = latest.rawJson))
+        val resp = authedRequest(listOf("workflow", workflow.id.toString()), method = "PUT", body = body)
+            .getOrNull() ?: return WorkflowUpdateResult(false, "请求失败，草稿已保留")
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        if (resp.status == 409) return WorkflowUpdateResult(false, "工作流已被其他操作修改，草稿已保留，请重新打开后核对")
+        val ok = resp.status in 200..299 && obj?.get("success") == JsonPrimitive(true)
+        return WorkflowUpdateResult(
+            ok,
+            obj?.str("message") ?: if (ok) "已保存工作流「${workflow.name.trim()}」" else "保存失败（HTTP ${resp.status}），草稿已保留",
+            if (ok) expectedRevision + 1 else null,
+        )
+    }
+
+    /** 社区工作流读取失败显式返回错误，保留原有列表供重试。 */
+    suspend fun fetchWorkflowShares(page: Int = 1): Result<List<WorkflowShareDto>> {
+        val root = readEditableResource(listOf("workflow", "shares"), query = listOf("page" to page.toString(), "count" to "20"))
+            .getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("items").asArr() ?: root.asObj()?.get("list").asArr()
+            ?: return Result.failure(IllegalStateException("社区工作流列表格式错误，请重试"))
+        return Result.success(rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             WorkflowShareDto(
                 id = obj.int("id") ?: 0,
@@ -5098,7 +5277,7 @@ class MoviePilotRepository(context: Context) {
                 date = obj.str("date") ?: "",
                 rawJson = obj.toString(),
             )
-        }
+        })
     }
 
     /** 立即执行指定工作流（`POST /api/v1/workflow/{id}/run?from_begin=...`）。 */

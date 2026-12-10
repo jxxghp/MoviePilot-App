@@ -464,23 +464,66 @@ fun SubscribeSearchSettingsScreen(
     var isSaving by remember { mutableStateOf(false) }
     var rulePickerTarget by remember { mutableStateOf<String?>(null) }
     var allSites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
+    var sitesLoaded by remember { mutableStateOf(false) }
+    var isLoadingSites by remember { mutableStateOf(false) }
+    var siteReadError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     val siteIcons = remember { mutableStateMapOf<Int, String>() }
     var pickerTarget by remember { mutableStateOf<String?>(null) } // "rss" | "indexer"
     var defaultRuleDraft by remember { mutableStateOf<com.moviepilot.rustbridge.SubscribeItemDto?>(null) }
     var isSavingDefaultRule by remember { mutableStateOf(false) }
     var savedNotice by remember { mutableStateOf<String?>(null) }
+    var noticeIsError by remember { mutableStateOf(false) }
+    var defaultRuleType by remember { mutableStateOf<String?>(null) }
+    var isLoadingDefaultRule by remember { mutableStateOf(false) }
+    var defaultRuleReadFailed by remember { mutableStateOf(false) }
+
+    /** 站点目录失败保留未知状态与选择，重试成功后才允许打开选站面板。 */
+    suspend fun loadSiteOptions() {
+        isLoadingSites = true
+        try {
+            repository.fetchSettingSiteOptions().fold(
+                onSuccess = { rows ->
+                    allSites = rows
+                    sitesLoaded = true
+                    siteReadError = null
+                    rows.forEach { site -> site.iconUrl?.let { siteIcons[site.id] = it } }
+                },
+                onFailure = { siteReadError = "站点目录读取失败，请重试" },
+            )
+        } finally { isLoadingSites = false }
+    }
+
+    /** 重试只补齐未知字段，避免覆盖已编辑的设置。 */
+    suspend fun reloadSettings() {
+        isLoading = true
+        try {
+            val reloaded = repository.fetchSubscribeSearchSettings()
+            settings = settings.mergeUnread(reloaded)
+        } finally { isLoading = false }
+    }
+
+    /** 详情读取失败时保留错误与重试入口，不打开可覆盖默认值的编辑器。 */
+    fun loadDefaultRule(type: String) {
+        if (isLoadingDefaultRule || isSavingDefaultRule) return
+        defaultRuleType = type
+        isLoadingDefaultRule = true
+        scope.launch {
+            try {
+                repository.fetchDefaultSubscribeConfig(type).fold(
+                    onSuccess = { defaultRuleDraft = it; savedNotice = null; noticeIsError = false; defaultRuleReadFailed = false },
+                    onFailure = { savedNotice = "${type}默认订阅规则读取失败，请重试"; noticeIsError = true; defaultRuleReadFailed = true },
+                )
+            } finally { isLoadingDefaultRule = false }
+        }
+    }
 
     LaunchedEffect(Unit) {
         coroutineScope {
             val settingsDef = async { repository.fetchSubscribeSearchSettings() }
-            val sitesDef = async { repository.fetchSites() }
+            val sitesDef = async { loadSiteOptions() }
             settings = settingsDef.await()
-            val loadedSites = sitesDef.await()
-            allSites = loadedSites
-            loadedSites.forEach { site ->
-                site.iconUrl?.let { siteIcons[site.id] = it }
-            }
+            sitesDef.await()
         }
         isLoading = false
     }
@@ -492,16 +535,21 @@ fun SubscribeSearchSettingsScreen(
         actions = {
             Surface(
                 onClick = {
+                    if (!isLoading && !isSaving && settings.changedValues().isNotEmpty()) {
+                    isSaving = true
                     scope.launch {
-                        isSaving = true
                         try {
-                            savedNotice = if (repository.saveSubscribeSearchSettings(settings)) "已保存订阅与搜索设置" else "部分设置保存失败，请重试"
+                            val receipt = repository.saveSubscribeSearchSettings(settings)
+                            settings = receipt.settings
+                            noticeIsError = !receipt.success
+                            savedNotice = if (receipt.success) "已保存订阅与搜索设置" else "部分设置保存失败，草稿已保留，请重试"
                         } finally {
                             isSaving = false
                         }
                     }
+                    }
                 },
-                enabled = !isLoading && !isSaving && settings.ruleGroupsLoaded,
+                enabled = !isLoading && !isSaving && settings.changedValues().isNotEmpty(),
                 shape = CircleShape,
                 color = colors.accent,
                 contentColor = colors.primaryButtonFg,
@@ -517,9 +565,23 @@ fun SubscribeSearchSettingsScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             savedNotice?.let {
-                Text(it, color = colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
+            if (defaultRuleType != null && defaultRuleReadFailed && !isLoadingDefaultRule) {
+                TextButton(onClick = { defaultRuleType?.let(::loadDefaultRule) }) { Text("重试读取默认订阅规则") }
+            }
+            if (!isLoading && (settings.loadedValues.size < 6 || !settings.ruleGroupsLoaded)) {
+                Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { reloadSettings() } }, enabled = !isSaving) { Text("重试读取设置") }
+            }
+            siteReadError?.let { message ->
+                Text(message, color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { loadSiteOptions() } }, enabled = !isSaving && !isLoadingSites) { Text("重试读取站点") }
+            }
+            if (isLoadingDefaultRule) {
+                Text("正在读取默认订阅规则…", color = colors.textSecondary, modifier = Modifier.padding(horizontal = margin))
+            }
             if (isLoading) {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.FormPanel,
@@ -548,9 +610,9 @@ fun SubscribeSearchSettingsScreen(
                             Text("站点范围", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
                             CinematicPanel(padding = 0.dp, showsShadow = false) {
                                 Column {
-                                    SimpleSettingRow("订阅站点", "已选 ${settings.rssSiteIds.size} 站") { pickerTarget = "rss" }
+                                    SimpleSettingRow("订阅站点", if ("RssSites" in settings.loadedValues) "已选 ${settings.rssSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "RssSites" in settings.loadedValues) pickerTarget = "rss" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("搜索站点", "已选 ${settings.indexerSiteIds.size} 站") { pickerTarget = "indexer" }
+                                    SimpleSettingRow("搜索站点", if ("IndexerSites" in settings.loadedValues) "已选 ${settings.indexerSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "IndexerSites" in settings.loadedValues) pickerTarget = "indexer" }
                                 }
                             }
                         }
@@ -561,11 +623,11 @@ fun SubscribeSearchSettingsScreen(
                             Text("优先级规则组", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
                             CinematicPanel(padding = 0.dp, showsShadow = false) {
                                 Column {
-                                    SimpleSettingRow("订阅优先级规则", if (settings.subscribeRuleGroups.isEmpty()) "默认" else "已选 ${settings.subscribeRuleGroups.size} 组") { rulePickerTarget = "subscribe" }
+                                    SimpleSettingRow("订阅优先级规则", if ("SubscribeFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.subscribeRuleGroups.isEmpty()) "默认" else "已选 ${settings.subscribeRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "subscribe" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("洗版优先级规则", if (settings.bestVersionRuleGroups.isEmpty()) "默认" else "已选 ${settings.bestVersionRuleGroups.size} 组") { rulePickerTarget = "best" }
+                                    SimpleSettingRow("洗版优先级规则", if ("BestVersionFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.bestVersionRuleGroups.isEmpty()) "默认" else "已选 ${settings.bestVersionRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "best" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                                    SimpleSettingRow("搜索优先级规则", if (settings.searchRuleGroups.isEmpty()) "默认" else "已选 ${settings.searchRuleGroups.size} 组") { rulePickerTarget = "search" }
+                                    SimpleSettingRow("搜索优先级规则", if ("SearchFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.searchRuleGroups.isEmpty()) "默认" else "已选 ${settings.searchRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "search" }
                                 }
                             }
                         }
@@ -580,17 +642,17 @@ fun SubscribeSearchSettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("订阅模式", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Text(if ("SUBSCRIBE_MODE" in settings.loadedValues) "订阅模式" else "订阅模式（读取失败）", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         NativeAdaptivePill(
                                             title = "站点爬虫",
                                             selected = settings.subscribeMode != "rss",
-                                            onClick = { settings = settings.copy(subscribeMode = "spider") },
+                                            onClick = { if (!isSaving && "SUBSCRIBE_MODE" in settings.loadedValues) settings = settings.copy(subscribeMode = "spider") },
                                         )
                                         NativeAdaptivePill(
                                             title = "RSS 订阅",
                                             selected = settings.subscribeMode == "rss",
-                                            onClick = { settings = settings.copy(subscribeMode = "rss") },
+                                            onClick = { if (!isSaving && "SUBSCRIBE_MODE" in settings.loadedValues) settings = settings.copy(subscribeMode = "rss") },
                                         )
                                     }
                                 }
@@ -604,16 +666,16 @@ fun SubscribeSearchSettingsScreen(
                             CinematicPanel(padding = 0.dp, showsShadow = false) {
                                 Column {
                                     SimpleSettingRow("电影默认订阅规则", "画质与过滤预设") {
-                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("电影") }
+                                        loadDefaultRule("电影")
                                     }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                                     SimpleSettingRow("电视剧默认订阅规则", "画质与洗版预设") {
-                                        scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("电视剧") }
+                                        loadDefaultRule("电视剧")
                                     }
                                     if (musicFeatureEnabled) {
                                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                                         SimpleSettingRow("音乐默认订阅规则", "音质与码率预设") {
-                                            scope.launch { defaultRuleDraft = repository.fetchDefaultSubscribeConfig("音乐") }
+                                            loadDefaultRule("音乐")
                                         }
                                     }
                                 }
@@ -636,8 +698,9 @@ fun SubscribeSearchSettingsScreen(
                 scope.launch {
                     isSavingDefaultRule = true
                     try {
-                        val (ok, msg) = repository.saveDefaultSubscribeConfig(ruleDraft.type, updated)
+                        val (ok, msg) = if (updated == ruleDraft) true to "没有需要保存的修改" else repository.saveDefaultSubscribeConfig(ruleDraft.type, updated)
                         savedNotice = msg
+                        noticeIsError = !ok
                         if (ok) defaultRuleDraft = null
                     } finally {
                         isSavingDefaultRule = false
@@ -658,18 +721,20 @@ fun SubscribeSearchSettingsScreen(
                 Text(when (target) { "subscribe" -> "订阅优先级规则"; "best" -> "洗版优先级规则"; else -> "搜索优先级规则" }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 if (!settings.ruleGroupsLoaded) {
                     Text("规则组加载失败，请重试", color = colors.textSecondary)
-                    TextButton(onClick = { scope.launch { settings = repository.fetchSubscribeSearchSettings() } }) { Text("重新加载") }
+                    TextButton(onClick = { scope.launch { reloadSettings() } }) { Text("重新加载") }
                 } else {
                     val options = (settings.filterRuleGroups.map { it.name } + selected).distinct()
                     LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         items(listOf("") + options, key = { it }) { group ->
                             val checked = if (group.isEmpty()) selected.isEmpty() else group in selected
                             SimpleSettingRow(if (group.isEmpty()) "默认" else group, if (checked) "已选" else "") {
+                                if (!isSaving && !isLoading) {
                                 val next = if (group.isEmpty()) emptyList() else if (checked) selected - group else selected + group
                                 settings = when (target) {
                                     "subscribe" -> settings.copy(subscribeRuleGroups = next)
                                     "best" -> settings.copy(bestVersionRuleGroups = next)
                                     else -> settings.copy(searchRuleGroups = next)
+                                }
                                 }
                             }
                         }
@@ -704,8 +769,10 @@ fun SubscribeSearchSettingsScreen(
                         CinematicPanel(
                             padding = 12.dp,
                             modifier = Modifier.clickable {
-                                val next = if (selected) currentIds - site.id else currentIds + site.id
-                                settings = if (target == "rss") settings.copy(rssSiteIds = next) else settings.copy(indexerSiteIds = next)
+                                if (!isSaving && !isLoading) {
+                                    val next = if (selected) currentIds - site.id else currentIds + site.id
+                                    settings = if (target == "rss") settings.copy(rssSiteIds = next) else settings.copy(indexerSiteIds = next)
+                                }
                             },
                         ) {
                             Row(
@@ -753,6 +820,7 @@ fun MediaSourcesSettingsScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
 
+    /** 页面中可选择的媒体元数据来源。 */
     data class SourceSpec(
         val id: String,
         val title: String,
@@ -776,14 +844,25 @@ fun MediaSourcesSettingsScreen(
         )
     }
 
-    var selected by remember { mutableStateOf(setOf("themoviedb")) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var baseline by remember { mutableStateOf<Set<String>?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var noticeIsError by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
     var notice by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        selected = repository.fetchSearchSources()
-        isLoading = false
+    /** 只有成功响应才能成为可编辑和可保存的原值。 */
+    suspend fun loadSources() {
+        isLoading = true
+        try {
+            repository.fetchSearchSources().fold(
+                onSuccess = { selected = it; baseline = it; readError = null },
+                onFailure = { readError = "媒体来源读取失败，请重试" },
+            )
+        } finally { isLoading = false }
     }
+    LaunchedEffect(Unit) { loadSources() }
 
     ExpressiveTintedScaffold(
         title = "媒体数据源",
@@ -792,14 +871,20 @@ fun MediaSourcesSettingsScreen(
         actions = {
             Surface(
                 onClick = {
-                    if (!isLoading) {
+                    if (!isLoading && !isSaving && baseline != null && selected != baseline) {
+                        isSaving = true
                         scope.launch {
-                            val csv = selected.joinToString(",")
-                            repository.saveSettingValue("SEARCH_SOURCE", "\"$csv\"")
-                            notice = "已保存媒体搜索数据源"
+                            try {
+                                val draft = selected
+                                val ok = repository.saveSettingValue("SEARCH_SOURCE", kotlinx.serialization.json.JsonPrimitive(draft.joinToString(",")).toString())
+                                noticeIsError = !ok
+                                notice = if (ok) "已保存媒体搜索数据源" else "保存失败，草稿已保留，请重试"
+                                if (ok) baseline = draft
+                            } finally { isSaving = false }
                         }
                     }
                 },
+                enabled = !isLoading && !isSaving && baseline != null && selected != baseline,
                 shape = CircleShape,
                 color = colors.accent,
                 contentColor = colors.primaryButtonFg,
@@ -815,9 +900,13 @@ fun MediaSourcesSettingsScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             notice?.let {
-                Text(it, color = colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
+            readError?.let { error ->
+                Text(error, color = colors.danger, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { loadSources() } }, enabled = !isLoading && !isSaving) { Text("重试读取") }
+            }
             if (isLoading) {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.IconRow,
@@ -851,7 +940,7 @@ fun MediaSourcesSettingsScreen(
                                     if (isSel) Modifier.border(1.4.dp, colors.accent, RoundedCornerShape(18.dp)) else Modifier,
                                 )
                                 .clickable {
-                                    selected = if (isSel && selected.size > 1) selected - src.id else selected + src.id
+                                    if (!isSaving && baseline != null) selected = if (isSel && selected.size > 1) selected - src.id else selected + src.id
                                 },
                         ) {
                             Row(

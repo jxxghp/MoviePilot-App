@@ -54,6 +54,8 @@ struct NativeSystemModulesPage: View {
   @State private var domain: Domain
   @State private var isLoading = true
   @State private var loadFailed = false
+  @State private var loadedDomain: Domain?
+  @State private var loadGeneration = UUID()
   @State private var reloadToken = 0
 
   @State private var allSites: [NativeSiteScopeOption] = []
@@ -248,7 +250,8 @@ struct NativeSystemModulesPage: View {
             .accessibilityIdentifier("native-sysmod-scraping-save")
           } else if domain == .nettest {
             Button {
-              Task { await runAllNetTests() }
+              let generation = loadGeneration
+              Task { await runAllNetTests(generation: generation) }
             } label: {
               if isTestingAllNet {
                 ProgressView().controlSize(.small).tint(.primary)
@@ -277,6 +280,7 @@ struct NativeSystemModulesPage: View {
           }
         }
         .tint(.primary)
+        .disabled(isLoading || loadFailed || loadedDomain != domain)
       }
     }
     .task(id: "\(domain.rawValue)|\(reloadToken)|\(policyStore.isResourceSearchEnabled)") {
@@ -1062,7 +1066,8 @@ struct NativeSystemModulesPage: View {
               }
               Spacer(minLength: 6)
               Button {
-                Task { await runNetTest(target) }
+                let generation = loadGeneration
+                Task { await runNetTest(target, generation: generation) }
               } label: {
                 HStack(spacing: 4) {
                   if isTesting {
@@ -1138,13 +1143,24 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 按当前分区并发读取后端 `GET /api/v1/system/setting/{key}` 或网络测试目标。
+  /// 按进入时捕获的分区读取数据；仅当前请求可提交结果、错误与结束状态。
   private func load() async {
+    guard !Task.isCancelled else { return }
+    let requestedDomain = domain
+    let generation = UUID()
+    loadGeneration = generation
     isLoading = true
     loadFailed = false
-    defer { isLoading = false }
+    isTestingAllNet = false
+    testingTargetID = nil
+    defer {
+      if isCurrentLoad(for: requestedDomain, generation: generation) {
+        isLoading = false
+      }
+    }
     do {
-      switch domain {
+      var shouldRunNetworkTests = false
+      switch requestedDomain {
       case .siteScope:
         guard policyStore.isResourceSearchEnabled else { return }
         let sitesEndpoint = try APIEndpoint(path: ["site"], trailingSlash: true)
@@ -1154,9 +1170,12 @@ struct NativeSystemModulesPage: View {
         ).value
         async let indexerTask: [Int]? = readSetting("IndexerSites")
         async let rssTask: [Int]? = readSetting("RssSites")
-        allSites = try await sitesTask
-        let idx = Set(await indexerTask ?? [])
-        let rss = Set(await rssTask ?? [])
+        let (sites, indexer, subscribe) = try await (sitesTask, indexerTask, rssTask)
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        allSites = sites
+        let idx = Set(indexer ?? [])
+        let rss = Set(subscribe ?? [])
         selectedSearchSites = idx
         originalSearchSites = idx
         selectedSubscribeSites = rss
@@ -1164,24 +1183,39 @@ struct NativeSystemModulesPage: View {
       case .directories:
         async let dirsTask: [NativeDirectoryConfig]? = readSetting("Directories")
         async let storTask: [NativeStorageConfig]? = readSetting("Storages")
-        directories = await dirsTask ?? []
-        storages = await storTask ?? []
+        let (loadedDirectories, loadedStorages) = try await (dirsTask, storTask)
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        directories = loadedDirectories ?? []
+        storages = loadedStorages ?? []
       case .services:
         let allowDownloaderFetch = policyStore.isResourceSearchEnabled
         async let dlTask: [NativeServiceConfig]? =
           allowDownloaderFetch ? readSetting("Downloaders") : nil
         async let msTask: [NativeServiceConfig]? = readSetting("MediaServers")
-        downloaders = await dlTask ?? []
-        mediaservers = await msTask ?? []
+        let (loadedDownloaders, loadedMediaServers) = try await (dlTask, msTask)
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        downloaders = loadedDownloaders ?? []
+        mediaservers = loadedMediaServers ?? []
       case .notifications:
-        notifications = await readSetting("Notifications") ?? []
+        let loadedNotifications: [NativeNotificationConfig] =
+          try await readSetting("Notifications") ?? []
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        notifications = loadedNotifications
       case .rules:
         async let grpTask: [NativeFilterRuleGroup]? = readSetting("UserFilterRuleGroups")
         async let idTask: [String]? = readSetting("CustomIdentifiers")
-        ruleGroups = await grpTask ?? []
-        customIdentifiers = await idTask ?? []
+        let (loadedGroups, loadedIdentifiers) = try await (grpTask, idTask)
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        ruleGroups = loadedGroups ?? []
+        customIdentifiers = loadedIdentifiers ?? []
       case .scraping:
-        let raw: [String: Bool] = await readSetting("ScrapingSwitchs") ?? [:]
+        let raw: [String: Bool] = try await readSetting("ScrapingSwitchs") ?? [:]
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
         var merged: [String: Bool] = [:]
         for item in Self.scrapingLabels {
           merged[item.key] = raw[item.key] ?? true
@@ -1190,40 +1224,48 @@ struct NativeSystemModulesPage: View {
         originalScrapingSwitches = merged
       case .nettest:
         let endpoint = try APIEndpoint(path: ["system", "nettest", "targets"])
-        netTargets = try await session.request(
+        let loadedTargets = try await session.request(
           endpoint, as: [NativeNetTestTarget].self,
           requiring: PermissionRequirement(category: .admin)
         ).value
-        if netResults.isEmpty && !netTargets.isEmpty {
-          isLoading = false
-          await runAllNetTests()
-        }
+        try Task.checkCancellation()
+        guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+        netTargets = loadedTargets
+        shouldRunNetworkTests = netResults.isEmpty && !loadedTargets.isEmpty
       }
       try Task.checkCancellation()
+      guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
+      loadedDomain = requestedDomain
+      guard shouldRunNetworkTests else { return }
+      isLoading = false
+      await runAllNetTests(generation: generation)
     } catch is CancellationError {
       return
     } catch {
+      guard !Task.isCancelled, isCurrentLoad(for: requestedDomain, generation: generation) else {
+        return
+      }
       loadFailed = true
     }
   }
 
-  /// 读取单键系统配置并解包 `{value: T}`。
-  private func readSetting<T: Decodable & Sendable>(_ key: String) async -> T? {
-    do {
-      let endpoint = try APIEndpoint(path: ["system", "setting", key])
-      let wrapper = try await session.request(
-        endpoint, as: NativeSettingValueWrapper<T>.self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value
-      return wrapper.value
-    } catch {
-      return nil
-    }
+  /// 同时核对请求代次与可见分区，隔离切页、刷新和同分区重试的迟到响应。
+  private func isCurrentLoad(for requestedDomain: Domain, generation: UUID) -> Bool {
+    loadGeneration == generation && domain == requestedDomain
+  }
+
+  /// 严格读取单键配置；仅显式 null 表示未配置，错误必须进入页面重试状态。
+  private func readSetting<T: Decodable & Sendable>(_ key: String) async throws -> T? {
+    let endpoint = try APIEndpoint(path: ["system", "setting", key])
+    return try await session.request(
+      endpoint, as: NativeSettingValue<T>.self,
+      requiring: PermissionRequirement(category: .admin)
+    ).value.value
   }
 
   /// 单次保存搜索站点范围（`IndexerSites`）与订阅站点范围（`RssSites`）。
   private func saveSiteScopes() async {
-    guard !isSavingSiteScope else { return }
+    guard loadedDomain == .siteScope, !isLoading, !loadFailed, !isSavingSiteScope else { return }
     isSavingSiteScope = true
     defer { isSavingSiteScope = false }
     do {
@@ -1289,9 +1331,11 @@ struct NativeSystemModulesPage: View {
     await persistNotifications(next, successMessage: "已删除通知渠道「\(removed.name)」。")
   }
 
+  /// 完整渠道列表读取成功后才允许全量提交，防止新增覆盖未知配置。
   private func persistNotifications(
     _ next: [NativeNotificationConfig], successMessage: String
   ) async {
+    guard loadedDomain == .notifications, !isLoading, !loadFailed else { return }
     do {
       let body = try JSONEncoder().encode(next)
       let ep = try APIEndpoint(
@@ -1340,9 +1384,11 @@ struct NativeSystemModulesPage: View {
     await persistDirectories(next, successMessage: "已删除整理目录「\(removed.displayName)」。")
   }
 
+  /// 目录与存储目录均读取成功后才允许全量提交，并保留其它目录配置。
   private func persistDirectories(
     _ rawNext: [NativeDirectoryConfig], successMessage: String
   ) async {
+    guard loadedDomain == .directories, !isLoading, !loadFailed else { return }
     var normalized = rawNext
     for i in normalized.indices {
       normalized[i].priority = i
@@ -1363,6 +1409,7 @@ struct NativeSystemModulesPage: View {
 
   /// 单次保存刮削开关配置至 `POST /api/v1/system/setting/ScrapingSwitchs`。
   private func saveScrapingSwitches() async {
+    guard loadedDomain == .scraping, !isLoading, !loadFailed else { return }
     guard !isSavingScraping else { return }
     isSavingScraping = true
     defer { isSavingScraping = false }
@@ -1381,22 +1428,37 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 顺序自动测试全部网络目标（用于页面加载完成及右上角「测试全部」）。
-  private func runAllNetTests() async {
-    guard !isTestingAllNet, !netTargets.isEmpty else { return }
+  /// 顺序测试全部网络目标；请求失效后停止后续目标，结束状态仅归属于原请求。
+  private func runAllNetTests(generation: UUID) async {
+    guard !Task.isCancelled, isCurrentLoad(for: .nettest, generation: generation),
+      loadedDomain == .nettest,
+      !isTestingAllNet, !netTargets.isEmpty
+    else { return }
     isTestingAllNet = true
-    defer { isTestingAllNet = false }
+    defer {
+      if isCurrentLoad(for: .nettest, generation: generation) {
+        isTestingAllNet = false
+      }
+    }
     let snapshot = netTargets
     for target in snapshot {
-      if Task.isCancelled { break }
-      await runNetTest(target)
+      if Task.isCancelled || !isCurrentLoad(for: .nettest, generation: generation) { break }
+      await runNetTest(target, generation: generation)
     }
   }
 
-  /// 执行单个内置目标网络连通性测速。
-  private func runNetTest(_ target: NativeNetTestTarget) async {
+  /// 执行单目标测速，等待后验证请求代次，取消或过期请求不得写入成功或失败结果。
+  private func runNetTest(_ target: NativeNetTestTarget, generation: UUID) async {
+    guard !Task.isCancelled, isCurrentLoad(for: .nettest, generation: generation),
+      loadedDomain == .nettest,
+      !isLoading, !loadFailed
+    else { return }
     testingTargetID = target.id
-    defer { testingTargetID = nil }
+    defer {
+      if isCurrentLoad(for: .nettest, generation: generation) {
+        testingTargetID = nil
+      }
+    }
     do {
       let endpoint = try APIEndpoint(
         path: ["system", "nettest"],
@@ -1405,9 +1467,12 @@ struct NativeSystemModulesPage: View {
         endpoint, as: NativeNetTestTimePayload.self,
         requiring: PermissionRequirement(category: .admin)
       ).value
+      try Task.checkCancellation()
+      guard isCurrentLoad(for: .nettest, generation: generation) else { return }
       let ms = data.time.map { "\(Int($0.rounded())) ms" } ?? "连通正常"
       netResults[target.id] = NativeNetTestResult(success: true, summary: "连通正常 · \(ms)")
     } catch {
+      guard !Task.isCancelled, isCurrentLoad(for: .nettest, generation: generation) else { return }
       netResults[target.id] = NativeNetTestResult(success: false, summary: "连接超时或不可达")
     }
   }
