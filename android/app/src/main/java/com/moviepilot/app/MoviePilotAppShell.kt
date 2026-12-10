@@ -90,6 +90,7 @@ import com.moviepilot.designsystem.MediaZoomDismissContainer
 import com.moviepilot.designsystem.MediaZoomTransitionController
 import com.moviepilot.designsystem.MoviePilotBottomNavigationBar
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.AndroidKeepAlivePreferencesStore
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remotePageFocus
