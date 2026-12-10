@@ -34,6 +34,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 /** 已启用插件可绑定的桌面小组件目录描述项（兼容 `/api/v1/plugin/widgets/meta` 与仪表盘兜底）。 */
@@ -7424,11 +7425,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 AgentAttachmentDto(
                     kind = ao.str("kind") ?: "file",
                     ref = ao.str("ref") ?: "",
-                    url = resolveImageUrl(ao.str("url")) ?: ao.str("url") ?: "",
-                    downloadUrl = resolveImageUrl(ao.str("download_url")) ?: ao.str("download_url") ?: "",
+                    url = resolveAgentAttachmentUrl(ao.str("url") ?: ao.str("ref")),
+                    downloadUrl = resolveAgentAttachmentUrl(ao.str("download_url") ?: ao.str("url") ?: ao.str("ref")),
                     name = ao.str("name") ?: "",
                     mimeType = ao.str("mime_type") ?: "",
                     size = ao.lng("size") ?: 0L,
+                    sha256 = ao.str("sha256") ?: "",
                     localPath = ao.str("local_path") ?: "",
                 )
             } ?: emptyList()
@@ -7503,6 +7505,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         mimeType: String,
         bytes: ByteArray,
     ): AgentAttachmentDto? {
+        if (!isAgentAttachmentSizeAllowed(bytes.size.toLong())) return null
         val auth = _session.value as? SessionState.Authenticated ?: return null
         val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "upload"))
         val resp = runCatching {
@@ -7519,7 +7522,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (resp.status !in 200..299) return null
         val obj = extractObject(resp.body) ?: return null
         val ref = obj.str("ref") ?: obj.str("url") ?: return null
-        val rawUrl = obj.str("url") ?: ""
+        val serverSize = obj.lng("size") ?: return null
+        if (serverSize != bytes.size.toLong()) return null
+        val serverSha256 = obj.str("sha256").orEmpty()
+        if (serverSha256.isNotBlank() && !serverSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
+        val rawUrl = obj.str("url") ?: obj.str("ref") ?: ""
         val rawDl = obj.str("download_url") ?: rawUrl
         val inferredKind = obj.str("kind")?.takeIf { it.isNotBlank() } ?: when {
             mimeType.startsWith("image/") -> "image"
@@ -7529,13 +7536,47 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return AgentAttachmentDto(
             kind = inferredKind,
             ref = ref,
-            url = if (rawUrl.isNotBlank()) (resolveImageUrl(rawUrl) ?: rawUrl) else "",
-            downloadUrl = if (rawDl.isNotBlank()) (resolveImageUrl(rawDl) ?: rawDl) else "",
+            url = resolveAgentAttachmentUrl(rawUrl),
+            downloadUrl = resolveAgentAttachmentUrl(rawDl),
             name = obj.str("name") ?: fileName,
             mimeType = obj.str("mime_type") ?: mimeType,
-            size = obj.lng("size") ?: bytes.size.toLong(),
+            size = serverSize,
+            sha256 = serverSha256,
             localPath = obj.str("local_path") ?: "",
         )
+    }
+
+    /** 使用当前实例凭据完整取回 AI 附件，并按服务端回执大小拒绝短读或错误文件。 */
+    suspend fun fetchAgentAttachmentBytes(attachment: AgentAttachmentDto): ByteArray? {
+        val auth = _session.value as? SessionState.Authenticated ?: return null
+        val rawUrl = attachment.downloadUrl.ifBlank { attachment.url.ifBlank { attachment.ref } }
+        val url = resolveAgentAttachmentUrl(rawUrl)
+        if (url.isBlank() || !isAgentAttachmentSizeAllowed(attachment.size)) return null
+        val bytes = transport.downloadBytesBounded(url, auth.token, AGENT_ATTACHMENT_MAX_BYTES) ?: return null
+        if (bytes.size.toLong() != attachment.size) return null
+        val expectedSha256 = attachment.sha256.trim()
+        if (expectedSha256.isNotEmpty() && !expectedSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
+        return bytes
+    }
+
+    /** 计算 AI 附件完整字节的小写 SHA-256，用于上传回执和受保护取回的端到端校验。 */
+    private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    /** 将后端 AI 附件相对引用补全到当前实例的受保护 API 资源路径。 */
+    private fun resolveAgentAttachmentUrl(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return ""
+        val auth = _session.value as? SessionState.Authenticated
+        val base = auth?.serverUrl?.trimEnd('/') ?: return clean
+        return when {
+            clean.startsWith("http://") || clean.startsWith("https://") -> clean
+            clean.startsWith("/api/") -> "$base$clean"
+            clean.startsWith("/message/agent/file/") -> "$base/api/v1$clean"
+            clean.startsWith("message/agent/file/") -> "$base/api/v1/$clean"
+            else -> resolveImageUrl(clean) ?: clean
+        }
     }
 
     suspend fun triggerAgentCallback(
@@ -7983,6 +8024,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     companion object {
+        /** AI 附件单文件上限，与后端 Web Agent 上传合同保持一致（32 MiB）。 */
+        const val AGENT_ATTACHMENT_MAX_BYTES: Long = 32L * 1024L * 1024L
+
+        /** 判断附件字节数是否符合非空且不超过统一上限的上传合同。 */
+        fun isAgentAttachmentSizeAllowed(size: Long): Boolean =
+            size in 1L..AGENT_ATTACHMENT_MAX_BYTES
+
         /** 将媒体类型映射到公开系统默认订阅配置键（对齐 Web `useMediaSubscribe.ts`）。 */
         fun defaultSubscribeConfigKey(mediaType: String): String? =
             when (mediaType.trim().lowercase()) {

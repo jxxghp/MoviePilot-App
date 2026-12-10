@@ -20,7 +20,7 @@ public struct APIEndpoint: Sendable {
     trailingSlash: Bool = false
   ) throws {
     guard !path.isEmpty, path.count <= 64, path.allSatisfy(Self.validSegment),
-      (1...16 * 1024 * 1024).contains(maximumResponseBytes),
+      (1...32 * 1024 * 1024).contains(maximumResponseBytes),
       timeout.isFinite, timeout > 0, timeout <= 120,
       body.map({ $0.count <= 16 * 1024 * 1024 }) ?? true,
       body == nil || method != .get && method != .head

@@ -62,6 +62,7 @@ export {
 
 export {
   MoviePilotRepository,
+  AGENT_ATTACHMENT_MAX_BYTES,
   MpLoginResult,
   MpUsageReportingConfig,
   MpMediaItem,

@@ -1189,12 +1189,18 @@ export interface MpAgentToolEntry {
 
 export interface MpAgentAttachment {
   id: string;
+  ref: string;
   name: string;
   kind: string;
   mimeType: string;
   url: string;
+  downloadUrl: string;
   sizeBytes: number;
+  sha256: string;
 }
+
+/** 三端 AI 附件统一上限；客户端超过此值必须在读取完整文件前拒绝。 */
+export const AGENT_ATTACHMENT_MAX_BYTES: number = 32 * 1024 * 1024;
 
 /** 插件通过 `ChainEventType.RecommendSource` 动态注册的推荐榜单来源（`GET /api/v1/recommend/source`）。 */
 export interface MpRecommendSource {
@@ -2234,6 +2240,17 @@ export class MoviePilotRepository {
    * - 开启 `GLOBAL_IMAGE_CACHE` 时统一走 `/api/v1/system/cache/image?url=...` 复用后端代理与全局文件缓存；
    * - 关闭 `GLOBAL_IMAGE_CACHE` 时，豆瓣/媒体服务器/HTTP 走 `/system/img/0`，Bangumi 代理走 `/system/img/1`，其余公网 HTTPS 直连并在失败时由加载器自动回退 `/system/img/1`。
    */
+  /** 将后端 AI 附件引用补全到真实 `/api/v1` 资源路径，避免把相对引用发到站点根目录。 */
+  private resolveAgentAttachmentUrl(rawPath: string): string {
+    const clean = (rawPath ?? '').trim();
+    if (!clean || !this.baseUrl) { return clean; }
+    if (this.transport.isSameOriginUrl(clean)) { return clean; }
+    if (clean.startsWith('/api/')) { return `${this.baseUrl}${clean}`; }
+    if (clean.startsWith('message/agent/file/')) { return `${this.baseUrl}/api/v1/${clean}`; }
+    if (clean.startsWith('/message/agent/file/')) { return `${this.baseUrl}/api/v1${clean}`; }
+    return this.resolveImageUrl(clean);
+  }
+
   resolveImageUrl(rawPath: string, useCookies: boolean = false): string {
     const clean = (rawPath ?? '').trim();
     if (!clean || clean.toLowerCase() === 'null' || clean.toLowerCase() === 'none') { return ''; }
@@ -9214,11 +9231,14 @@ export class MoviePilotRepository {
         const kind = strVal(a, 'kind') || (mime.startsWith('image/') ? 'image' : (mime.startsWith('audio/') ? 'audio' : 'file'));
         atts.push({
           id: strVal(a, 'id', `att_${i}_${j}`),
+          ref: strVal(a, 'ref') || strVal(a, 'url') || strVal(a, 'path'),
           name: strVal(a, 'name') || strVal(a, 'filename', '附件'),
           kind: kind,
           mimeType: mime,
-          url: this.resolveImageUrl(strVal(a, 'url') || strVal(a, 'path')),
-          sizeBytes: Math.round(numVal(a, 'size', 0))
+          url: this.resolveAgentAttachmentUrl(strVal(a, 'url') || strVal(a, 'path') || strVal(a, 'ref')),
+          downloadUrl: this.resolveAgentAttachmentUrl(strVal(a, 'download_url') || strVal(a, 'url') || strVal(a, 'path') || strVal(a, 'ref')),
+          sizeBytes: Math.round(numVal(a, 'size', 0)),
+          sha256: strVal(a, 'sha256')
         });
       }
       out.push({
@@ -9249,21 +9269,42 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  async uploadAgentAttachment(bytes: Uint8Array, fileName: string, mimeType: string): Promise<MpAgentAttachment | null> {
+  /** 上传完整 AI 附件；调用方须先完成文件元数据检查，服务端回执大小必须与本地一致。 */
+  async uploadAgentAttachment(bytes: Uint8Array, fileName: string, mimeType: string, sessionId: string = ''): Promise<MpAgentAttachment | null> {
+    if (bytes.length <= 0 || bytes.length > AGENT_ATTACHMENT_MAX_BYTES) { return null; }
     const url = RustCoreBridge.buildV3EndpointUrl(this.baseUrl, ['message', 'agent', 'upload']);
-    const resp = await this.transport.uploadMultipart(url, this.token, 'file', fileName, mimeType, bytes);
+    const formFields: Record<string, string> = {};
+    if (sessionId.trim().length > 0) { formFields['session_id'] = sessionId; }
+    const resp = await this.transport.uploadMultipart(url, this.token, 'file', fileName, mimeType, bytes, formFields);
     if (resp.status < 200 || resp.status >= 300) { return null; }
     const r = unwrapObject(parseJsonSafe(resp.body));
     if (!r) { return null; }
+    const serverSize = Math.round(numVal(r, 'size', 0));
+    if (serverSize !== bytes.length) { return null; }
     const kind = mimeType.startsWith('image/') ? 'image' : (mimeType.startsWith('audio/') ? 'audio' : 'file');
+    const rawUrl = strVal(r, 'url') || strVal(r, 'path') || strVal(r, 'ref');
+    const rawDownloadUrl = strVal(r, 'download_url') || rawUrl;
     return {
       id: strVal(r, 'id') || strVal(r, 'file_id', `up_${Date.now()}`),
+      ref: strVal(r, 'ref') || rawUrl,
       name: strVal(r, 'name') || strVal(r, 'filename', fileName),
       kind: kind,
       mimeType: mimeType,
-      url: this.resolveImageUrl(strVal(r, 'url') || strVal(r, 'path')),
-      sizeBytes: bytes.length
+      url: this.resolveAgentAttachmentUrl(rawUrl),
+      downloadUrl: this.resolveAgentAttachmentUrl(rawDownloadUrl),
+      sizeBytes: serverSize,
+      sha256: strVal(r, 'sha256')
     };
+  }
+
+  /** 使用当前会话凭据完整取回 AI 附件；超过合同上限或短读均返回空值。 */
+  async fetchAgentAttachmentBytes(attachment: MpAgentAttachment): Promise<ArrayBuffer | null> {
+    const raw = attachment.downloadUrl || attachment.url || attachment.ref;
+    const url = this.resolveAgentAttachmentUrl(raw);
+    if (!url || attachment.sizeBytes <= 0 || attachment.sizeBytes > AGENT_ATTACHMENT_MAX_BYTES) { return null; }
+    const data = await this.transport.fetchBytesBounded(url, this.token, AGENT_ATTACHMENT_MAX_BYTES, 60000);
+    if (!data || data.byteLength !== attachment.sizeBytes) { return null; }
+    return data;
   }
 
   async triggerAgentCallback(payloadJson: string): Promise<boolean> {

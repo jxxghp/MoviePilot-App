@@ -741,12 +741,20 @@ export class NativeRcpTransport {
     fieldName: string,
     fileName: string,
     mimeType: string,
-    bytes: Uint8Array
+    bytes: Uint8Array,
+    formFields: Record<string, string> = {}
   ): Promise<NativeHttpResponse> {
     const boundary = `----MPHarmonyBoundary${Date.now()}`;
     const encoder = new util.TextEncoder();
     const safeName = fileName.replace(/"/g, '_');
-    const headStr = `--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="${safeName}"\r\nContent-Type: ${mimeType}\r\n\r\n`;
+    let formPrefix = '';
+    const fieldNames = Object.keys(formFields);
+    for (let i = 0; i < fieldNames.length; i++) {
+      const key = fieldNames[i];
+      const value = formFields[key] ?? '';
+      formPrefix += `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`;
+    }
+    const headStr = `${formPrefix}--${boundary}\r\nContent-Disposition: form-data; name="${fieldName}"; filename="${safeName}"\r\nContent-Type: ${mimeType}\r\n\r\n`;
     const tailStr = `\r\n--${boundary}--\r\n`;
     const headBytes = encoder.encodeInto(headStr);
     const tailBytes = encoder.encodeInto(tailStr);

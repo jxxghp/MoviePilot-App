@@ -471,7 +471,9 @@ public final class APIClient: Sendable {
     as type: Value.Type = Value.self
   ) async throws -> APIResult<Value> {
     try Task.checkCancellation()
-    guard fileData.count <= 32 * 1024 * 1024 else { throw APIError.invalidEndpoint }
+    guard fileData.count <= AgentAttachmentContract.maximumBytes else {
+      throw APIError.invalidEndpoint
+    }
     let url = try endpoint.url(for: address)
     let boundary = "Boundary-\(UUID().uuidString)"
     var body = Data()

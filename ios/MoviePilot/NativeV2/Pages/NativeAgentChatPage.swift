@@ -246,7 +246,7 @@ final class NativeAgentChatStore: ObservableObject {
     let userAttachments = uploads.map {
       NativeAgentAttachmentItem(
         kind: $0.kind, url: $0.url, downloadURL: $0.downloadURL, name: $0.name,
-        mimeType: $0.mimeType, size: $0.size)
+        mimeType: $0.mimeType, size: $0.size, sha256: $0.sha256)
     }
     let userDisplay = displayText ?? (text.isEmpty ? "（已发送附件）" : text)
     messages.append(
@@ -558,7 +558,8 @@ final class NativeAgentChatStore: ObservableObject {
           downloadURL: rawAtt["download_url"] as? String,
           name: rawAtt["name"] as? String,
           mimeType: rawAtt["mime_type"] as? String,
-          size: rawAtt["size"] as? Int)
+          size: rawAtt["size"] as? Int,
+          sha256: rawAtt["sha256"] as? String)
         if !messages[idx].attachments.contains(where: { $0.url == item.url }) {
           messages[idx].attachments.append(item)
         }
@@ -1657,12 +1658,23 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 预检本地文件大小后上传，确保超限附件不会被部分读取后误报成功。
   private func handleImportedFile(_ url: URL) async {
     isUploadingAttachment = true
     defer { isUploadingAttachment = false }
     let accessed = url.startAccessingSecurityScopedResource()
     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
     do {
+      // 先读取文件元信息，超限时不把完整文件加载进内存，也不把前缀当成成功附件。
+      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+      guard values.isRegularFile == true, let fileSize = values.fileSize else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "无法读取所选附件。")
+        return
+      }
+      guard AgentAttachmentContract.accepts(size: fileSize) else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "附件超过 32 MB，无法发送给智能助手。")
+        return
+      }
       let data = try Data(contentsOf: url)
       let mime =
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
@@ -1673,6 +1685,7 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 完成录音后按同一附件大小合同上传，失败时删除临时录音并提示用户。
   private func toggleVoiceRecording() async {
     if audioBridge.isRecording {
       guard let fileURL = audioBridge.finishRecording() else { return }
@@ -1680,6 +1693,16 @@ struct NativeAgentChatPage: View {
       defer {
         isUploadingAttachment = false
         try? FileManager.default.removeItem(at: fileURL)
+      }
+      guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+        values.isRegularFile == true, let fileSize = values.fileSize
+      else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "无法读取录音附件。")
+        return
+      }
+      if !AgentAttachmentContract.accepts(size: fileSize) {
+        store.feedback = NativeAgentFeedback(isError: true, message: "附件超过 32 MB，无法发送给智能助手。")
+        return
       }
       if let data = try? Data(contentsOf: fileURL), !data.isEmpty {
         await uploadAttachmentData(
@@ -1696,7 +1719,14 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 校验附件完整大小并检查服务端回执，避免部分数据被加入待发送列表。
   private func uploadAttachmentData(_ data: Data, fileName: String, mimeType: String) async {
+    guard AgentAttachmentContract.accepts(size: data.count) else {
+      store.feedback = NativeAgentFeedback(
+        isError: true,
+        message: data.isEmpty ? "无法读取所选附件。" : "附件超过 32 MB，无法发送给智能助手。")
+      return
+    }
     do {
       let ep = try APIEndpoint(path: ["message", "agent", "upload"], method: .post, timeout: 60)
       let uploaded = try await session.uploadMultipart(
@@ -1708,12 +1738,18 @@ struct NativeAgentChatPage: View {
         formFields: ["session_id": activeSessionID],
         as: NativeAgentUploadedAttachment.self
       ).value
+      guard uploaded.size == nil || uploaded.size == data.count,
+        uploaded.sha256 == nil || uploaded.sha256 == AgentAttachmentContract.sha256Hex(data)
+      else {
+        throw APIError.invalidResponse
+      }
       pendingUploads.append(uploaded)
     } catch {
       store.feedback = NativeAgentFeedback(isError: true, message: "上传附件「\(fileName)」失败。")
     }
   }
 
+  /// 通过受保护同源资源端点取回附件，使用与上传相同的 32 MB 上限拒绝超限响应。
   private func fetchAttachmentBytes(_ att: NativeAgentAttachmentItem) async throws -> Data {
     let rawURL = att.downloadURL ?? att.url
     guard let fileID = Self.extractAgentFileID(from: rawURL) else {
@@ -1722,8 +1758,14 @@ struct NativeAgentChatPage: View {
     let ep = try APIEndpoint(
       path: ["message", "agent", "file", fileID],
       responseContract: .payload,
-      maximumResponseBytes: 16 * 1024 * 1024)
-    return try await session.requestResourcePayload(ep).value
+      maximumResponseBytes: AgentAttachmentContract.maximumBytes)
+    let data = try await session.requestResourcePayload(ep).value
+    if let expected = att.sha256, !expected.isEmpty,
+      AgentAttachmentContract.sha256Hex(data) != expected
+    {
+      throw APIError.invalidResponse
+    }
+    return data
   }
 
   private func togglePlayAudioAttachment(_ att: NativeAgentAttachmentItem) async {
@@ -2305,6 +2347,7 @@ private struct NativeAgentAttachmentItem: Identifiable, Sendable {
   let name: String?
   let mimeType: String?
   let size: Int?
+  let sha256: String?
 
   var isImage: Bool {
     kind.lowercased() == "image" || (mimeType?.lowercased().hasPrefix("image/") == true)
@@ -2400,9 +2443,10 @@ private struct NativeAgentUploadedAttachment: Decodable, Sendable, Identifiable 
   let mimeType: String?
   let size: Int?
   let localPath: String?
+  let sha256: String?
 
   private enum CodingKeys: String, CodingKey {
-    case ref, kind, url, name, size
+    case ref, kind, url, name, size, sha256
     case downloadURL = "download_url"
     case mimeType = "mime_type"
     case localPath = "local_path"
@@ -2517,8 +2561,9 @@ private struct NativeAgentSessionDetailRaw: Decodable, Sendable {
     let name: String?
     let mimeType: String?
     let size: Int?
+    let sha256: String?
     private enum CodingKeys: String, CodingKey {
-      case kind, url, name, size
+      case kind, url, name, size, sha256
       case downloadURL = "download_url"
       case mimeType = "mime_type"
     }
@@ -2530,6 +2575,7 @@ private struct NativeAgentSessionDetailRaw: Decodable, Sendable {
       name = try? c.decodeIfPresent(String.self, forKey: .name)
       mimeType = try? c.decodeIfPresent(String.self, forKey: .mimeType)
       size = try? c.decodeIfPresent(Int.self, forKey: .size)
+      sha256 = try? c.decodeIfPresent(String.self, forKey: .sha256)
     }
   }
   struct RawSegment: Decodable, Sendable {
@@ -2626,7 +2672,7 @@ private struct NativeAgentSessionDetailRaw: Decodable, Sendable {
           guard let url = a.url, !url.isEmpty else { return nil }
           return NativeAgentAttachmentItem(
             kind: a.kind ?? "file", url: url, downloadURL: a.downloadURL, name: a.name,
-            mimeType: a.mimeType, size: a.size)
+            mimeType: a.mimeType, size: a.size, sha256: a.sha256)
         },
         choices: choices,
         isProtected: false

@@ -4,6 +4,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   MoviePilotRepository,
+  AGENT_ATTACHMENT_MAX_BYTES,
   MpAgentCommand,
   MpAgentSessionSummary,
   MpAgentToolEntry,
@@ -161,6 +162,12 @@ struct AgentMessageItemView {
     }
   }
 
+  /** 取回受保护附件并核对完整字节数，失败时不把部分响应当作可用文件。 */
+  private async downloadAttachment(att: MpAgentAttachment): Promise<void> {
+    const bytes = await MoviePilotRepository.shared().fetchAgentAttachmentBytes(att);
+    this.onNotice(bytes ? `已取回附件「${att.name}」（${bytes.byteLength} 字节）` : `附件「${att.name}」取回失败或已损坏`);
+  }
+
   @Builder
   markdownContentBuilder(rawText: string) {
     Column({ space: 6 }) {
@@ -310,6 +317,20 @@ struct AgentMessageItemView {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
             }
+          }
+
+          if (this.msg.attachments.length > 0) {
+            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+              ForEach(this.msg.attachments, (att: MpAgentAttachment) => {
+                Row() {
+                  NativeAdaptiveBadge({
+                    text: `${att.kind === 'image' ? '🖼' : (att.kind === 'audio' ? '🎙' : '📎')} ${att.name} (${formatByteSize(att.sizeBytes)})`,
+                    tintHex: this.accentHex
+                  })
+                }
+                .onClick(() => { this.downloadAttachment(att); })
+              }, (att: MpAgentAttachment) => att.id)
+            }.width('100%')
           }
 
           ForEach(this.msg.choices, (card: MpAgentChoiceCard, cIdx: number) => {
@@ -505,11 +526,27 @@ export struct HarmonyAgentChatPage {
     try {
       const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       const stat = fileIo.statSync(file.fd);
-      const buf = new ArrayBuffer(Math.min(stat.size, 20 * 1024 * 1024));
-      const readLen = fileIo.readSync(file.fd, buf);
+      if (stat.size <= 0 || stat.size > AGENT_ATTACHMENT_MAX_BYTES) {
+        fileIo.closeSync(file);
+        this.notice = stat.size > AGENT_ATTACHMENT_MAX_BYTES ? '附件超过 32 MiB，无法上传' : '不能上传空附件';
+        this.uploading = false;
+        return;
+      }
+      const buf = new ArrayBuffer(stat.size);
+      let offset = 0;
+      while (offset < stat.size) {
+        const readLen = fileIo.readSync(file.fd, buf, { offset: offset, length: stat.size - offset });
+        if (readLen <= 0) { break; }
+        offset += readLen;
+      }
       fileIo.closeSync(file);
-      const bytes = new Uint8Array(buf, 0, readLen);
-      const uploaded = await MoviePilotRepository.shared().uploadAgentAttachment(bytes, fileName, mimeType);
+      if (offset !== stat.size) {
+        this.notice = '附件读取不完整，未上传';
+        this.uploading = false;
+        return;
+      }
+      const bytes = new Uint8Array(buf);
+      const uploaded = await MoviePilotRepository.shared().uploadAgentAttachment(bytes, fileName, mimeType, this.activeSessionId);
       if (uploaded) {
         this.pendingAttachments = [...this.pendingAttachments, uploaded];
         this.notice = `已上传附件「${uploaded.name}」`;
@@ -650,7 +687,10 @@ export struct HarmonyAgentChatPage {
       itemObj['id'] = a.id;
       itemObj['name'] = a.name;
       itemObj['url'] = a.url;
+      itemObj['ref'] = a.ref;
+      itemObj['download_url'] = a.downloadUrl;
       itemObj['mime_type'] = a.mimeType;
+      itemObj['size'] = a.sizeBytes;
       if (a.kind === 'image') { imagesPayload.push(itemObj); } else { filesPayload.push(itemObj); }
     }
 

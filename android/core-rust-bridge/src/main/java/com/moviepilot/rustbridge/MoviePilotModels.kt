@@ -649,6 +649,7 @@ data class AgentAttachmentDto(
     val name: String = "",
     val mimeType: String = "",
     val size: Long = 0L,
+    @SerialName("sha256") val sha256: String = "",
     val localPath: String = "",
 )
 

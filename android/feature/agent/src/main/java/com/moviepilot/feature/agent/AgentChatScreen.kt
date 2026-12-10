@@ -92,7 +92,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -148,8 +147,72 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.UUID
+
+private const val AGENT_ATTACHMENT_READ_BUFFER_BYTES = 64 * 1024
+
+/**
+ * 读取智能助手附件并在内存中保留完整字节。
+ *
+ * 先使用内容提供方声明的大小拒绝明显超限文件；声明缺失或不可信时继续分块读取，
+ * 只在读到完整文件且不超过统一上限后才返回成功，避免截断后误报上传成功。
+ */
+internal fun readAgentAttachmentBytes(context: Context, uri: Uri): Result<ByteArray> {
+    val declaredSize = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index).takeIf { it >= 0L } else null
+            } else null
+        }
+    }.getOrNull()
+    if (declaredSize != null && !MoviePilotRepository.isAgentAttachmentSizeAllowed(declaredSize)) {
+        return Result.failure(IllegalArgumentException(agentAttachmentSizeError(declaredSize)))
+    }
+    return readAgentAttachmentStream(declaredSize) {
+        context.contentResolver.openInputStream(uri)
+    }
+}
+
+/** 读取录音临时文件，复用与文件选择相同的完整性和上限合同。 */
+internal fun readAgentAttachmentBytes(file: File): Result<ByteArray> {
+    val declaredSize = file.length()
+    if (!MoviePilotRepository.isAgentAttachmentSizeAllowed(declaredSize)) {
+        return Result.failure(IllegalArgumentException(agentAttachmentSizeError(declaredSize)))
+    }
+    return readAgentAttachmentStream(declaredSize) { file.inputStream() }
+}
+
+/** 将输入流完整读入附件缓冲区，检测短读、空文件和超过 32 MiB 的流式输入。 */
+internal fun readAgentAttachmentStream(
+    declaredSize: Long?,
+    open: () -> java.io.InputStream?,
+): Result<ByteArray> = runCatching {
+    val output = ByteArrayOutputStream((declaredSize ?: 0L).coerceAtMost(MoviePilotRepository.AGENT_ATTACHMENT_MAX_BYTES).toInt())
+    val buffer = ByteArray(AGENT_ATTACHMENT_READ_BUFFER_BYTES)
+    open()?.use { input ->
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) continue
+            if (output.size().toLong() + count > MoviePilotRepository.AGENT_ATTACHMENT_MAX_BYTES) {
+                throw IllegalArgumentException(agentAttachmentSizeError(output.size().toLong() + count))
+            }
+            output.write(buffer, 0, count)
+        }
+    } ?: throw IllegalStateException("无法读取所选文件")
+    val bytes = output.toByteArray()
+    if (!MoviePilotRepository.isAgentAttachmentSizeAllowed(bytes.size.toLong())) {
+        throw IllegalArgumentException(agentAttachmentSizeError(bytes.size.toLong()))
+    }
+    bytes
+}
+
+/** 返回统一且可直接展示给用户的附件体积错误。 */
+private fun agentAttachmentSizeError(size: Long): String =
+    if (size <= 0L) "无法读取所选文件" else "附件超过 32 MiB，无法发送给智能助手"
 
 /**
  * AI 智能助手全屏对话页（全量对齐 iOS Agent 接口能力）：
@@ -399,14 +462,12 @@ fun AgentChatScreen(
         scope.launch {
             isUploading = true
             feedbackBanner = null
-            val (name, mime, bytes) = withContext(Dispatchers.IO) {
+            val (name, mime, bytesResult) = withContext(Dispatchers.IO) {
                 val resolvedName = queryFileName(context, uri)
                 val resolvedMime = context.contentResolver.getType(uri) ?: fallbackMime
-                val data = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull()
-                Triple(resolvedName, resolvedMime, data)
+                Triple(resolvedName, resolvedMime, readAgentAttachmentBytes(context, uri))
             }
+            val bytes = bytesResult.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
                 val uploaded = repository.uploadAgentAttachment(activeSessionId, name, mime, bytes)
                 if (uploaded != null) {
@@ -415,7 +476,7 @@ fun AgentChatScreen(
                     feedbackBanner = true to "上传附件「$name」失败"
                 }
             } else {
-                feedbackBanner = true to "无法读取所选文件"
+                feedbackBanner = true to (bytesResult.exceptionOrNull()?.message ?: "无法读取所选文件")
             }
             isUploading = false
         }
@@ -461,7 +522,8 @@ fun AgentChatScreen(
         }
         scope.launch {
             isUploading = true
-            val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
+            val bytesResult = withContext(Dispatchers.IO) { readAgentAttachmentBytes(file) }
+            val bytes = bytesResult.getOrNull()
             file.delete()
             if (bytes != null && bytes.isNotEmpty()) {
                 val uploaded = repository.uploadAgentAttachment(activeSessionId, "voice_${System.currentTimeMillis()}.m4a", "audio/mp4", bytes)
@@ -471,6 +533,8 @@ fun AgentChatScreen(
                 } else {
                     feedbackBanner = true to "语音上传失败，请稍后重试"
                 }
+            } else {
+                feedbackBanner = true to (bytesResult.exceptionOrNull()?.message ?: "无法读取录音文件")
             }
             isUploading = false
         }
@@ -829,7 +893,15 @@ fun AgentChatScreen(
                     if (msg.role == "user") {
                         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (msg.attachments.isNotEmpty()) {
-                                AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it })
+                                AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it }, onDownload = { att ->
+                                    scope.launch {
+                                        feedbackBanner = if (repository.fetchAgentAttachmentBytes(att) != null) {
+                                            false to "附件已完整取回"
+                                        } else {
+                                            true to "附件取回失败或已损坏"
+                                        }
+                                    }
+                                })
                             }
                             if (msg.content.isNotBlank()) {
                                 val userMaxWidth = if (AdaptiveDeviceLayout.isWideCanvas()) 520.dp else 310.dp
@@ -895,7 +967,15 @@ fun AgentChatScreen(
 
                                     // 4. 回复附件（图片/文件/语音）
                                     if (msg.attachments.isNotEmpty()) {
-                                        AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it })
+                                        AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it }, onDownload = { att ->
+                                            scope.launch {
+                                                feedbackBanner = if (repository.fetchAgentAttachmentBytes(att) != null) {
+                                                    false to "附件已完整取回"
+                                                } else {
+                                                    true to "附件取回失败或已损坏"
+                                                }
+                                            }
+                                        })
                                     }
 
                                     // 5. 服务端交互选择卡（支持 callback 回传）
@@ -1439,9 +1519,9 @@ private fun AgentToolGroupCard(tools: List<AgentToolEntryDto>) {
 private fun AgentAttachmentsRow(
     attachments: List<AgentAttachmentDto>,
     onImageClick: (String) -> Unit,
+    onDownload: (AgentAttachmentDto) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
-    val uriHandler = LocalUriHandler.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         attachments.forEach { att ->
             if (att.kind == "image" && att.url.isNotBlank()) {
@@ -1461,8 +1541,7 @@ private fun AgentAttachmentsRow(
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceContainerHigh)
                         .clickable {
-                            val target = att.downloadUrl.ifBlank { att.url }
-                            if (target.startsWith("http")) runCatching { uriHandler.openUri(target) }
+                            onDownload(att)
                         }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,

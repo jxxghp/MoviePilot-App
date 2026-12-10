@@ -20,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
 import java.io.IOException
@@ -184,6 +185,40 @@ class NativeHttpTransport(
             }
             destFile.length() > 0L
         }
+    }
+
+    /** 流式取回受保护的 AI 附件；超出上限或响应短读时返回失败，禁止静默截断。 */
+    suspend fun downloadBytesBounded(
+        url: String,
+        token: String?,
+        maxBytes: Long,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        if (maxBytes <= 0L) return@withContext null
+        val onAuthFailure = authFailureHandler(url, token)
+        val reqBuilder = Request.Builder().url(url).get()
+        if (!token.isNullOrBlank()) reqBuilder.header("Authorization", "Bearer $token")
+        applyCloudflareAccessHeaders(reqBuilder, url)
+        client().newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            .newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    notifyAuthDecision(onAuthFailure, resp.code, resp.body?.string().orEmpty())
+                    return@use null
+                }
+                val body = resp.body ?: return@use null
+                if (body.contentLength() > maxBytes) return@use null
+                val output = ByteArrayOutputStream(minOf(body.contentLength().coerceAtLeast(0L), maxBytes).toInt())
+                val buffer = ByteArray(32 * 1024)
+                body.byteStream().use { input ->
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        if (output.size().toLong() + count > maxBytes) return@withContext null
+                        output.write(buffer, 0, count)
+                    }
+                }
+                output.toByteArray()
+            }
     }
 
     /**
