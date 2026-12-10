@@ -96,6 +96,8 @@ Repository 的 `nativePasskeySessionGeneration` 已存在，但没有绑定普�
 
 **触发 / 影响：** A 实例密码登录很慢，返回连接页切到 B，A 结果迟到，可能重新激活旧会话，或与当前地址关联保存。鸿蒙原生通行密钥已有 attempt / isActive 防护，密码流程未对齐；Android [密码登录](../../android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/MoviePilotRepository.kt#L747)检查登录代次。
 
+**2026-12-11 勘误：** 上句 Android 引用实际对应原生通行密钥流程，不能作为密码登录已有保护的证据。R03 复核确认 Android 密码登录同样缺少跨网络等待的尝试代次检查，纳入本组整改；A03 的 Android 普通已认证请求失效回调已有代次保护这一对比仍成立。39 组初始问题的编号与映射保持不变。
+
 **建议 / 验收：** 所有登录方式共享 attempt ID 与不可变实例快照，离页、换实例和重试统一作废旧尝试。覆盖迟到成功、OTP 挑战和迟到失败，确认不自动跳转、不保存到错误实例。
 
 ### A05 鸿蒙主 App 权限入口没有完整消费共享 RBAC
