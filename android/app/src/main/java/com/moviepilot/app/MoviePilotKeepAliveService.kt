@@ -113,12 +113,13 @@ class MoviePilotKeepAliveService : Service() {
     /** 本服务不提供绑定接口。 */
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /** dataSync 前台服务配额耗尽（Android 14 起回调）时必须数秒内停止，不能依赖 START_STICKY 绕过配额。 */
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    /** dataSync 前台服务配额耗尽（Android 15 起回调）时必须数秒内停止，不能依赖 START_STICKY 绕过配额。 */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopSafely()
     }
 
+    /** 取消在途轮询并移除常驻通知，确保超时或资格失效后服务及时退出。 */
     private fun stopSafely() {
         ready = false
         pollJob?.cancel()
@@ -172,6 +173,7 @@ class MoviePilotKeepAliveService : Service() {
                 .build()
         }
 
+        /** 仅开启保活、通知同步有效且已有认证会话时允许服务继续运行。 */
         private fun isEligible(context: Context): Boolean =
             AndroidKeepAlivePreferencesStore(context).backgroundKeepAliveEnabled &&
                 AndroidPushProvider.canReadNotifications(context) &&

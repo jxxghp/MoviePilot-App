@@ -3156,16 +3156,30 @@ class NativeApiRegressionTest {
         ApiFixture().use { api ->
             val requests = CopyOnWriteArrayList<String>()
             api.route = { exchange ->
-                requests += exchange.requestURI.path
                 assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
-                assertEquals("page=1&count=20", exchange.requestURI.rawQuery)
-                exchange.reply(200, """{"success":true,"data":[{"id":1,"title":"synthetic notice","mtype":"系统"}]}""")
+                when (exchange.requestURI.path) {
+                    "/a/api/v1/system/global/user" -> {
+                        assertNull(exchange.requestURI.rawQuery)
+                        exchange.reply(200, """{"success":true,"data":{"APP_RESOURCE_SEARCH_ENABLE":true}}""")
+                    }
+                    "/a/api/v1/message/notification" -> {
+                        requests += exchange.requestURI.path
+                        assertEquals("page=1&count=20", exchange.requestURI.rawQuery)
+                        exchange.reply(200, """{"success":true,"data":[{"id":1,"title":"synthetic notice","mtype":"系统"}]}""")
+                    }
+                    else -> fail("非预期请求：${exchange.requestURI.path}")
+                }
             }
             val repo = repository(); api.login(repo, "a")
             assertFalse(repo.secretStore.keepLogin)
             val original = repo.notificationSyncSession.value!!
             assertEquals(1, repo.fetchSentNotifications(expectedSession = original)?.size)
+            assertTrue((repo.session.value as SessionState.Authenticated).identity.avatar.isNullOrEmpty())
+            api.currentUser = { exchange ->
+                exchange.reply(200, """{"id":7,"name":"member-7","is_superuser":true,"avatar":"synthetic-avatar","permissions":{}}""")
+            }
             repo.hydrateAuthenticatedSession()
+            assertEquals("synthetic-avatar", (repo.session.value as SessionState.Authenticated).identity.avatar)
             assertSame(original, repo.notificationSyncSession.value)
             api.login(repo, "a")
             assertFalse(repo.isNotificationSyncSessionCurrent(original))
@@ -3178,7 +3192,7 @@ class NativeApiRegressionTest {
             assertFalse(other.isNotificationSyncSessionCurrent(current))
             repo.logout()
             assertNull(repo.notificationSyncSession.value)
-            assertEquals(1, requests.size)
+            assertEquals(listOf("/a/api/v1/message/notification"), requests)
         }
     }
 

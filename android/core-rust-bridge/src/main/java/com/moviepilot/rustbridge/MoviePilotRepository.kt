@@ -113,6 +113,7 @@ class MoviePilotRepository(context: Context) {
         if (notificationSyncAuth(snapshot) == null) 0 else commit()
     }
 
+    /** 在会话锁内解析通知快照，仅接受本仓库当前认证代次。 */
     private fun notificationSyncAuth(snapshot: NotificationSyncSessionSnapshot): SessionState.Authenticated? {
         if (snapshot.owner !== notificationSyncSessionOwner || snapshot.generation != sessionGeneration) return null
         return _session.value as? SessionState.Authenticated

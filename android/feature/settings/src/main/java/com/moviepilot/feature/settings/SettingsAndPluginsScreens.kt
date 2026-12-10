@@ -572,7 +572,7 @@ fun SettingsHubScreen(
                                         scope.launch {
                                             snackbar?.showSnackbar(
                                                 if (keepAlivePrefs.backgroundKeepAliveEnabled) {
-                                                    "已开启锁屏后台保活：退后台或锁屏期间将持续同步消息，通知栏会显示常驻通知"
+                                                    "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制"
                                                 } else {
                                                     "已关闭锁屏后台保活"
                                                 },
