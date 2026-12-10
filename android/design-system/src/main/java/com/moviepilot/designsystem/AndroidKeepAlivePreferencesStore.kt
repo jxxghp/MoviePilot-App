@@ -2,9 +2,6 @@ package com.moviepilot.designsystem
 
 import android.content.Context
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 /**
  * 锁屏 / 退后台消息保活偏好存储：
@@ -17,12 +14,14 @@ import androidx.compose.runtime.setValue
 class AndroidKeepAlivePreferencesStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var backgroundKeepAliveEnabled by mutableStateOf(prefs.getBoolean(KEY_ENABLED, false))
-        private set
+    private val enabled = SharedBooleanPreference.get(prefs, KEY_ENABLED, false)
 
+    val backgroundKeepAliveEnabled: Boolean
+        get() = enabled.value
+
+    /** 更新锁屏保活开关，并立即通知同进程其他观察者。 */
     fun updateEnabled(enabled: Boolean) {
-        backgroundKeepAliveEnabled = enabled
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        this.enabled.update(enabled)
     }
 
     companion object {

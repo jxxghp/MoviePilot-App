@@ -45,6 +45,7 @@
 
     <application
         android:allowBackup="false"
+        android:name=".MoviePilotApplication"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"

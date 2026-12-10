@@ -3151,6 +3151,123 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 当前非持久登录也可同步通知；水合不换代，登出/重登/跨仓库不得复用原快照。 */
+    @Test fun notificationSyncSharesActiveNonPersistentSessionAndRejectsOldGenerations() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                assertEquals("page=1&count=20", exchange.requestURI.rawQuery)
+                exchange.reply(200, """{"success":true,"data":[{"id":1,"title":"synthetic notice","mtype":"系统"}]}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            assertFalse(repo.secretStore.keepLogin)
+            val original = repo.notificationSyncSession.value!!
+            assertEquals(1, repo.fetchSentNotifications(expectedSession = original)?.size)
+            repo.hydrateAuthenticatedSession()
+            assertSame(original, repo.notificationSyncSession.value)
+            api.login(repo, "a")
+            assertFalse(repo.isNotificationSyncSessionCurrent(original))
+            assertNull(repo.fetchSentNotifications(expectedSession = original))
+            var committed = false
+            assertEquals(0, repo.commitNotificationSyncIfCurrent(original) { committed = true; 1 })
+            assertFalse(committed)
+            val current = repo.notificationSyncSession.value!!
+            val other = repository(); api.login(other, "a")
+            assertFalse(other.isNotificationSyncSessionCurrent(current))
+            repo.logout()
+            assertNull(repo.notificationSyncSession.value)
+            assertEquals(1, requests.size)
+        }
+    }
+
+    /** 旧后端 404 仅在同一认证代次内回退，保留原通知过滤合同。 */
+    @Test fun notificationsFallbackUsesPinnedAuthenticationAndOnlySentMessages() = runBlocking {
+        ApiFixture().use { api ->
+            val paths = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                paths += exchange.requestURI.path
+                assertEquals(listOf("Bearer synthetic-a-7"), exchange.requestHeaders["Authorization"])
+                when {
+                    exchange.requestURI.path.endsWith("/notification") -> exchange.reply(404, "{}")
+                    else -> exchange.reply(200,
+                        """{"success":true,"data":[{"id":2,"title":"sent","action":1},{"id":1,"title":"not sent","action":0}]}""")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val notices = repo.fetchSentNotifications()
+            assertEquals(listOf("sent"), notices?.map { it.title })
+            assertEquals(listOf("/a/api/v1/message/notification", "/a/api/v1/message/web"), paths)
+        }
+    }
+
+    /** 同服同令牌重登后的迟到成功/401/404 都丢弃，旧 404 不可向新代次补发回退。 */
+    @Test fun notificationsDiscardLateResponseAndCannotLogoutReloggedSession() = runBlocking {
+        for (status in listOf(200, 401, 404)) ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                requests += exchange.requestURI.path
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(status, if (status == 200) """{"success":true,"data":[{"title":"late"}]}""" else "{}")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.notificationSyncSession.value!!
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchSentNotifications(expectedSession = original) }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                assertFalse(repo.isNotificationSyncSessionCurrent(original))
+            } finally { release.countDown() }
+            assertNull(pending.await())
+            assertTrue(repo.session.value is SessionState.Authenticated)
+            assertEquals(listOf("/a/api/v1/message/notification"), requests)
+        }
+    }
+
+    /** 取消通知同步会实际取消 TCP 请求，不等后端答复，也不能降级成 null 成功。 */
+    @Test fun notificationCancellationTerminatesInflightRequestPromptly() = runBlocking {
+        ApiFixture().use { api ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            api.route = { exchange ->
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                exchange.reply(200, """{"success":true,"data":[]}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchSentNotifications() }
+            try {
+                assertTrue(entered.await(4, TimeUnit.SECONDS))
+                pending.cancel()
+                kotlinx.coroutines.withTimeout(1_500L) { pending.join() }
+                assertTrue(pending.isCancelled)
+                try { pending.await(); fail("通知取消不得折叠成正常返回") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 通知鉴权回调在仓库锁内固定，不能延后到 IO 线程把旧请求重新绑定到新会话。 */
+    @Test fun notificationsNeverRecaptureAuthHandlerInTransport() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { it.reply(401, """{"detail":"synthetic expired token"}""") }
+            val repo = repository(); api.login(repo, "a")
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ ->
+                recaptures.incrementAndGet()
+                error("notification auth handler must be pinned")
+            }
+            assertNull(repo.fetchSentNotifications())
+            assertEquals(0, recaptures.get())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.notificationSyncSession.value)
+        }
+    }
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false

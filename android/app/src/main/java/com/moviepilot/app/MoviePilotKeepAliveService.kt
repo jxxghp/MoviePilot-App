@@ -10,86 +10,131 @@ import android.content.pm.ServiceInfo
 import android.app.PendingIntent
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.moviepilot.designsystem.AndroidKeepAlivePreferencesStore
-import com.moviepilot.rustbridge.MoviePilotRepository
-import com.moviepilot.rustbridge.SessionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * 锁屏 / 退后台消息保活前台服务：
- * - 用户在设置中开启「锁屏后台保活」后持有 dataSync 前台服务常驻通知，
- *   在 App 退后台或被系统冻结期间持续执行 30s 增量通知轮询，
- *   弥补纯轮询方案（前台 LaunchedEffect 随进程死亡而停、WorkManager 15m 兜底在国产 ROM 不可靠）
- *   在锁屏场景下消息中断的问题；
- * - 会话由 [MoviePilotRepository] 进程单例在构造时从加密存储恢复，未登录时轮询自动跳过；
- * - Android 14+ dataSync 前台服务有约 6 小时系统超时，超时后由既有 WorkManager
- *   周期任务重拉兜底，并在下次打开 App 时按偏好重新拉起本服务。
+ * 可选的锁屏通知同步服务：在可见前台预启动，前台暂停轮询，退后台后接管 30 秒同步。
+ * Activity、服务和 Worker 共享进程会话；进程重建仍遵循用户的“保持登录”选择。
+ * Android 15+ dataSync 后台累计配额为每 24 小时 6 小时；耗尽即停止，WorkManager 尽力兜底，
+ * 不自动重启规避配额，也不保证绕过 Doze、强停或厂商后台限制。
  */
 class MoviePilotKeepAliveService : Service() {
-
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pollJob: Job? = null
-    private var serviceScope: CoroutineScope? = null
+    private var ready = false
 
+    /** 创建常驻通知并观察共享偏好、认证代次与进程前后台状态。 */
     override fun onCreate() {
         super.onCreate()
         val appContext = applicationContext
-        if (!AndroidKeepAlivePreferencesStore(appContext).backgroundKeepAliveEnabled) {
+        val repository = (application as MoviePilotApplication).repository
+        if (!isEligible(appContext)) {
             stopSelf()
             return
         }
         ensureKeepAliveChannel(appContext)
-        startForeground(
-            NOTIFICATION_ID,
-            buildKeepAliveNotification(appContext),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else {
-                0
-            },
-        )
-        serviceScope = CoroutineScope(Dispatchers.IO)
-        pollJob = serviceScope?.launch {
-            while (isActive) {
-                runCatching {
-                    pollOnce(appContext)
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                buildKeepAliveNotification(appContext),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } catch (_: RuntimeException) {
+            // 系统配额/启动限制或运行时撤权不能变成进程崩溃；不在后台反复重试。
+            stopSelf()
+            return
+        }
+        ready = true
+        val keepAlivePrefs = AndroidKeepAlivePreferencesStore(appContext)
+        pollJob = serviceScope.launch {
+            combine(
+                snapshotFlow { keepAlivePrefs.backgroundKeepAliveEnabled && AndroidPushProvider.canReadNotifications(appContext) },
+                repository.notificationSyncSession,
+                ProcessLifecycleOwner.get().lifecycle.currentStateFlow,
+            ) { enabled, session, lifecycleState ->
+                session to notificationPollOwner(
+                    authenticated = session != null,
+                    enabled = enabled,
+                    foreground = lifecycleState.isAtLeast(Lifecycle.State.STARTED),
+                )
+            }.distinctUntilChanged().collectLatest { (_, owner) ->
+                when (owner) {
+                    NotificationPollOwner.None -> stopSafely()
+                    NotificationPollOwner.Foreground -> awaitCancellation()
+                    NotificationPollOwner.KeepAlive -> {
+                        while (isActive) {
+                            if (!isEligible(appContext)) {
+                                stopSafely()
+                                break
+                            }
+                            try {
+                                AndroidNotificationSyncManager.pollAndPostOnce(appContext, repository)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // 网络失败保留旧水位，下轮重试；不记录地址、消息或凭据。
+                            }
+                            delay(30_000L)
+                        }
+                    }
                 }
-                delay(POLL_INTERVAL_MS)
             }
         }
     }
 
+    /** 仅有效服务请求普通进程回收后的恢复；恢复后重新核验资格，超时由 stopSelf 明确停止。 */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 被系统回收后按 START_STICKY 重建（Android 14 6 小时超时后的兜底重启路径）。
+        if (!ready || !isEligible(applicationContext)) {
+            stopSafely()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
+    /** 本服务不提供绑定接口。 */
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private suspend fun pollOnce(appContext: Context) {
-        if (!AndroidPushProvider.canReadNotifications(appContext)) return
-        val repository = MoviePilotRepository(appContext)
-        if (repository.session.value !is SessionState.Authenticated) return
-        AndroidNotificationSyncManager.pollAndPostOnce(appContext, repository)
+    /** dataSync 前台服务配额耗尽（Android 14 起回调）时必须数秒内停止，不能依赖 START_STICKY 绕过配额。 */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSafely()
     }
 
-    override fun onDestroy() {
+    private fun stopSafely() {
+        ready = false
         pollJob?.cancel()
-        serviceScope?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** 释放轮询与观察任务，阻止停机后的迟到投递。 */
+    override fun onDestroy() {
+        serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
         private const val NOTIFICATION_ID = 0x4B31
         private const val CHANNEL_ID = "moviepilot_keepalive"
-        private const val POLL_INTERVAL_MS = 30_000L
 
         /** 确保锁屏保活常驻通知渠道存在（低优先级：不响不弹，仅在通知栏静默显示）。 */
         fun ensureKeepAliveChannel(context: Context) {
@@ -127,13 +172,21 @@ class MoviePilotKeepAliveService : Service() {
                 .build()
         }
 
-        /** 按当前偏好启动保活服务；未开启或通知总开关关闭时不做任何事。 */
+        private fun isEligible(context: Context): Boolean =
+            AndroidKeepAlivePreferencesStore(context).backgroundKeepAliveEnabled &&
+                AndroidPushProvider.canReadNotifications(context) &&
+                (context.applicationContext as? MoviePilotApplication)?.repository?.notificationSyncSession?.value != null
+
+        /** 仅在用户可见前台按有效会话和偏好启动；系统拒绝启动时保留 Worker 兜底。 */
         fun startIfEnabled(context: Context) {
             val appContext = context.applicationContext
-            if (!AndroidKeepAlivePreferencesStore(appContext).backgroundKeepAliveEnabled) return
-            if (!AndroidPushProvider.canReadNotifications(appContext)) return
-            val intent = Intent(appContext, MoviePilotKeepAliveService::class.java)
-            ContextCompat.startForegroundService(appContext, intent)
+            if (!isEligible(appContext)) return
+            if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+            try {
+                ContextCompat.startForegroundService(appContext, Intent(appContext, MoviePilotKeepAliveService::class.java))
+            } catch (_: RuntimeException) {
+                // 包括 Android 12+ 后台启动限制或 dataSync 配额耗尽；不崩溃、不后台自旋重启。
+            }
         }
 
         /** 停止保活服务（用户关闭开关、登出、通知总开关关闭时调用）。 */
