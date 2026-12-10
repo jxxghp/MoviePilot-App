@@ -149,6 +149,7 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
   const transport = class {
     isAllowSelfSigned() { return false }
     setBaseUrl() {}
+    setSessionToken() {}
     clearCookies() {}
     async execute(url) {
       paths.push(url)
@@ -173,15 +174,18 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
     './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => manager } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: protocol },
     './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: load('NativePasskeyAuthenticator', {}) },
-    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '' }) } },
+    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '', invalidateAuthWrites() {},
+      async commitAuthSession(session, creds, remember, valid, committed) { if (!valid()) return false; committed(); return true } }) } },
   } })
   return { repo: new repository(), paths }
 }
 
-test('native repository activates only the current instance verified identity', async () => {
+test('native repository commits only the current instance verified identity', async () => {
   const { repo, paths } = repositoryHarness()
   const result = await repo.loginWithNativePasskey(instance, '', async () => '{"type":"public-key","id":"local"}', () => true)
   assert.equal(result.success, true)
+  assert.equal(repo.token, '')
+  assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.token, 'synthetic-native')
   assert.equal(repo.baseUrl, instance)
   assert.equal(paths.filter(path => path.endsWith('/finish')).length, 1)

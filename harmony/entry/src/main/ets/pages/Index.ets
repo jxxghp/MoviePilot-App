@@ -29,7 +29,7 @@ import {
   RustCoreBridge,
   NativeHuksStore,
   SavedServerEntry,
-  PersistedAuthSession,
+  MpLoginResult,
   MpImageLoader,
   MpMediaItem,
   MpCastMember,
@@ -230,7 +230,10 @@ struct Index {
     }
   }
 
+  /** 冷启动恢复绑定开始时的认证代次，不能覆盖已由交互切换的会话。 */
   private async bootstrapSessionAndAppearance(): Promise<void> {
+    const repoAtStart = MoviePilotRepository.shared();
+    const generation = repoAtStart.authLifecycleGeneration();
     const store = NativeHuksStore.shared();
     try {
       if (EntryAbility.storeInitPromise) {
@@ -247,8 +250,10 @@ struct Index {
         EntryAbility.markAppearanceHydratedAndSync();
       }
 
-      this.savedServers = await store.loadServersList();
+      const savedServers = await store.loadServersList();
       const activeSess = await store.loadActiveSession();
+      if (generation !== repoAtStart.authLifecycleGeneration()) { this.hydratingSession = false; return; }
+      this.savedServers = savedServers;
       if (activeSess && activeSess.serverUrl.length > 0 && activeSess.token.length > 0 && activeSess.keepLogin) {
         this.serverUrl = activeSess.serverUrl;
         this.userName = activeSess.userName || 'admin';
@@ -269,8 +274,8 @@ struct Index {
         this.serverUrl = this.savedServers[0].url;
         this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
       }
-    } catch {
-      // fallback to connect stage
+    } catch (error) {
+      if (((error as Error).message || '').includes('存储')) { this.showAuthCleanupFailure(); }
     }
     this.hydratingSession = false;
     this.consumePendingIntents();
@@ -713,6 +718,37 @@ struct Index {
     }
   }
 
+  /** 只接受同一实例已落盘的会话证明，根页不再重新关联可变地址或异步保存令牌。 */
+  private acceptCommittedLogin(result: MpLoginResult): void {
+    const repo = MoviePilotRepository.shared();
+    if (this.authStage !== 'login' || result.serverUrl !== this.serverUrl || !repo.isCommittedLogin(result)) { return; }
+    const serverUrl = result.serverUrl ?? '';
+    this.userName = result.userName; this.isSuperuser = result.isSuperuser; this.userAvatar = result.avatar;
+    this.userLevel = result.userLevel ?? MoviePilotRepository.parseJwtLevel(result.token) ?? 1;
+    const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
+      if (s.url === serverUrl) {
+        return {
+          id: s.id,
+          name: s.name,
+          url: s.url,
+          username: result.userName,
+          lastUsedMs: Date.now(),
+          allowSelfSigned: this.allowSelfSigned
+        };
+      }
+      return s;
+    });
+    this.savedServers = updatedServers;
+    NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
+    this.serverSwitchReturnStage = '';
+    this.authStage = 'main';
+    HarmonyAgentPetManager.shared().ensureLoaded(`${serverUrl}|${this.userName}`).catch(() => {});
+    this.triggerUsageReportIfAdmin();
+    this.consumePendingIntents();
+    repo.hydrateSession().catch(() => {});
+  }
+
+  /** 从地址选择返回时保留既有页面阶段。 */
   private restoreFromServerSwitch(): void {
     const prev = this.serverSwitchReturnStage;
     this.serverSwitchReturnStage = '';
@@ -723,6 +759,7 @@ struct Index {
     }
   }
 
+  /** 地址连接先撤销旧认证，确保迟到结果不能重新切回旧地址。 */
   private commitConnectedServer(url: string, selfSigned: boolean): void {
     const returningFromMain = this.serverSwitchReturnStage === 'main';
     const sameAuthenticatedServer = returningFromMain &&
@@ -747,7 +784,7 @@ struct Index {
         this.activePlayer = null;
       }
       MoviePilotRepository.shared().clearSession();
-      NativeHuksStore.shared().clearActiveSession().catch(() => {});
+      this.clearPersistedLogin();
       MpImageLoader.clearCache();
       clearEntityLogoCache();
       try {
@@ -772,6 +809,33 @@ struct Index {
     this.authStage = 'login';
   }
 
+  /** 内存立即注销；磁盘清理失败明确提示并提供重试，不承诺重启即可解决。 */
+  private clearPersistedLogin(retry: boolean = false): void {
+    const repo = MoviePilotRepository.shared();
+    if (retry) {
+      // 旧提示的按钮不得清除用户后来已经建立的新会话。
+      if (repo.token.length > 0 || this.authStage === 'main') { return; }
+      repo.cancelLoginAttempt();
+    }
+    const store = NativeHuksStore.shared();
+    const task = retry ? store.retryAuthCleanup() : store.clearActiveSession();
+    task.catch(() => { this.showAuthCleanupFailure(); });
+  }
+
+  /** 清理或冷启动恢复失败时给出准确后果及用户可执行的恢复动作。 */
+  private showAuthCleanupFailure(): void {
+    const repo = MoviePilotRepository.shared();
+    if (repo.token.length > 0 || this.authStage === 'main') { return; }
+    this.getUIContext().showAlertDialog({
+      title: '登录信息清理失败',
+      message: '当前界面已退出登录，但设备上的登录信息尚未确认清除。请重试清理；如果持续失败，请先清除应用数据，避免重新打开时恢复旧登录。',
+      autoCancel: false,
+      primaryButton: { value: '稍后处理', action: () => {} },
+      secondaryButton: { value: '重试清理', action: () => { this.clearPersistedLogin(true); } }
+    });
+  }
+
+  /** 同步撤销内存身份和旧提交，再排队清理持久化会话。 */
   private handleLogout(_fromSessionExpired: boolean = false): void {
     if (this.authStage !== 'main' && _fromSessionExpired) {
       return;
@@ -787,7 +851,7 @@ struct Index {
     }
     AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     MoviePilotRepository.shared().clearSession();
-    NativeHuksStore.shared().clearActiveSession().catch(() => {});
+    this.clearPersistedLogin();
     MpImageLoader.clearCache();
     clearEntityLogoCache();
     try {
@@ -1239,43 +1303,8 @@ struct Index {
             this.serverSwitchReturnStage = 'login';
             this.authStage = 'connect';
           },
-          onLoginSuccess: (token: string, name: string, isSu: boolean, avatar: string, keepLogin: boolean, userLv?: number) => {
-            const resolvedLevel = userLv ?? MoviePilotRepository.parseJwtLevel(token) ?? 1;
-            this.userName = name;
-            this.isSuperuser = isSu;
-            this.userAvatar = avatar;
-            this.userLevel = resolvedLevel;
-            const sess: PersistedAuthSession = {
-              serverUrl: this.serverUrl,
-              token: token,
-              userName: name,
-              isSuperuser: isSu,
-              userAvatar: avatar,
-              keepLogin: keepLogin,
-              allowSelfSigned: this.allowSelfSigned,
-              userLevel: resolvedLevel
-            };
-            NativeHuksStore.shared().saveActiveSession(sess).catch(() => {});
-            const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
-              if (s.url === this.serverUrl) {
-                return {
-                  id: s.id,
-                  name: s.name,
-                  url: s.url,
-                  username: name,
-                  lastUsedMs: Date.now(),
-                  allowSelfSigned: this.allowSelfSigned
-                };
-              }
-              return s;
-            });
-            this.savedServers = updatedServers;
-            NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
-            this.serverSwitchReturnStage = '';
-            this.authStage = 'main';
-            HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
-            this.triggerUsageReportIfAdmin();
-            this.consumePendingIntents();
+          onLoginSuccess: (result: MpLoginResult) => {
+            this.acceptCommittedLogin(result);
           }
         })
       } else if (this.isWideLayout()) {

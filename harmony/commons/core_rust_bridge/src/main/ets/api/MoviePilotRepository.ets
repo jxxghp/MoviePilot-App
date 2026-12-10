@@ -4,14 +4,18 @@ import { image } from '@kit.ImageKit';
 import { util, JSON as StorageJSON } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
 import { NativeRcpTransport, NativeHttpResponse, SseEventChunk, ByteRangeFetchResult } from '../network/NativeRcpTransport';
-import { NativeHuksStore } from '../security/NativeHuksStore';
+import { NativeHuksStore, PersistedAuthSession, SavedCredentialPair } from '../security/NativeHuksStore';
 import { CloudflareAccessOAuthManager } from './CloudflareAccessOAuthManager';
 import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
 
+/** 认证阶段身份结果；未提交前不代表活动会话。 */
 export interface MpLoginResult {
+  serverUrl?: string;
+  authAttempt?: number;
+  sessionGeneration?: number;
   success: boolean;
   requiresOtp: boolean;
   canceled?: boolean;
@@ -1839,6 +1843,7 @@ export class MoviePilotRepository {
   readonly transport: NativeRcpTransport = new NativeRcpTransport();
   private multiRatingsCache: Map<string, MpMediaRatingBadge[]> = new Map<string, MpMediaRatingBadge[]>();
   private nativePasskeySessionGeneration: number = 0;
+  private loginAttemptGeneration: number = 0;
   baseUrl: string = '';
   token: string = '';
   userName: string = '';
@@ -1986,11 +1991,13 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 缓存补读绑定账号代次，同地址重登也不能应用旧恢复结果。 */
   private async restoreCachedImageConfig(origin: string): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
     if (!origin || origin !== this.baseUrl) { return; }
     try {
       const raw = await NativeHuksStore.shared().loadString(this.imageConfigStorageKey(origin));
-      if (!raw || origin !== this.baseUrl) { return; }
+      if (!raw || origin !== this.baseUrl || generation !== this.nativePasskeySessionGeneration) { return; }
       const rec = asRec(parseJsonSafe(raw));
       if (!rec) { return; }
       this.applyGlobalImageRecord(rec, false);
@@ -2027,12 +2034,13 @@ export class MoviePilotRepository {
 
   /** 拉取后端全局图片缓存与自定义图片域名配置（对齐 Web 端 `/api/v1/system/global?token=moviepilot`）。 */
   async refreshGlobalImageSettings(): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
     const origin = this.baseUrl;
     if (!origin) { return; }
     try {
       const url = RustCoreBridge.buildV3EndpointUrl(origin, ['system', 'global'], { 'token': 'moviepilot' });
       const resp = await this.transport.execute(url, 'GET', '');
-      if (origin !== this.baseUrl) { return; }
+      if (origin !== this.baseUrl || generation !== this.nativePasskeySessionGeneration) { return; }
       if (resp.status === 200) {
         const root = unwrapObject(parseJsonSafe(resp.body));
         if (root) {
@@ -2043,10 +2051,10 @@ export class MoviePilotRepository {
     } catch {
       // fallback below
     }
-    if (origin === this.baseUrl && this.token.length > 0 && this.isSuperuser) {
+    if (generation === this.nativePasskeySessionGeneration && origin === this.baseUrl && this.token.length > 0 && this.isSuperuser) {
       try {
         const envResp = await this.get(['system', 'env']);
-        if (origin === this.baseUrl && envResp.status === 200) {
+        if (generation === this.nativePasskeySessionGeneration && origin === this.baseUrl && envResp.status === 200) {
           const envObj = unwrapObject(parseJsonSafe(envResp.body));
           if (envObj) {
             this.applyGlobalImageRecord(envObj, true);
@@ -2080,41 +2088,48 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 预热任务每次等待后核对原会话，旧任务不得为新账号启动补读。 */
   private async runImageContextBootstrap(origin: string): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
     await this.restoreCachedImageConfig(origin);
+    if (generation !== this.nativePasskeySessionGeneration || origin !== this.baseUrl) { return; }
     const jobs: Promise<void>[] = [this.refreshGlobalImageSettings()];
     if (this.token.length > 0 && !this.transport.hasCookie('MoviePilot')) {
       jobs.push(this.get(['media', 'source']).then(() => {}).catch(() => {}));
     }
     await Promise.all(jobs);
-    if (origin === this.baseUrl) {
+    if (generation === this.nativePasskeySessionGeneration && origin === this.baseUrl) {
       this.imageContextReadyOrigin = origin;
     }
   }
 
   /** 以新代次激活实例账号，废弃所有旧原生认证与注册尝试。 */
   configure(baseUrl: string, token: string, userName: string, isSuperuser: boolean, avatar: string = ''): void {
+    this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
     this.baseUrl = normalizedBase;
     this.transport.setBaseUrl(this.baseUrl);
     if (originChanged) {
+      this.token = '';
+      this.transport.setSessionToken('');
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
       MoviePilotRepository.setMusicEnabled(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
     this.token = token;
+    this.transport.setSessionToken(token);
     this.userName = userName;
     this.isSuperuser = isSuperuser;
-    if (avatar.length > 0) {
-      this.userAvatar = avatar;
-    }
+    this.userLevel = MoviePilotRepository.parseJwtLevel(token) ?? 1;
+    this.userAvatar = avatar;
   }
 
   /** 配置当前实例地址与自签名 HTTPS 证书策略。 */
   configureServer(baseUrl: string, allowSelfSigned: boolean = false): void {
+    this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
@@ -2122,6 +2137,8 @@ export class MoviePilotRepository {
     this.transport.setBaseUrl(this.baseUrl);
     this.transport.setAllowSelfSigned(allowSelfSigned);
     if (originChanged) {
+      this.token = '';
+      this.transport.setSessionToken('');
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
       MoviePilotRepository.setMusicEnabled(true);
@@ -2131,8 +2148,10 @@ export class MoviePilotRepository {
 
   /** 更新当前会话访问令牌。 */
   setAuthToken(token: string): void {
+    this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     this.token = token;
+    this.transport.setSessionToken(token);
   }
 
   /** 注册全局会话失效（HTTP 401 / 过期型 403）登出回调。 */
@@ -2142,8 +2161,11 @@ export class MoviePilotRepository {
 
   /** 清除当前身份，并阻止旧系统认证结果重新激活会话。 */
   clearSession(): void {
+    this.cancelLoginAttempt();
     this.nativePasskeySessionGeneration++;
     this.token = '';
+    this.transport.setSessionToken('');
+    this.userName = ''; this.isSuperuser = false; this.userLevel = 1;
     this.userAvatar = '';
     this.cachedMediaServers = [];
     this.cachedSubscriptions = null;
@@ -2403,16 +2425,102 @@ export class MoviePilotRepository {
     return this.transport.execute(url, 'DELETE', this.token, body, 'application/json');
   }
 
+  /** 新认证尝试同步撤销旧结果和落盘任务；密码、OTP 和两种通行密钥共用。 */
+  private beginLoginAttempt(serverUrl: string): number {
+    this.cancelLoginAttempt();
+    this.nativePasskeySessionGeneration++;
+    const originChanged = this.baseUrl !== serverUrl;
+    this.baseUrl = serverUrl;
+    this.transport.setBaseUrl(serverUrl);
+    this.transport.clearCookies();
+    this.token = '';
+    this.transport.setSessionToken('');
+    this.userName = ''; this.userAvatar = ''; this.isSuperuser = false; this.userLevel = 1;
+    if (originChanged) { this.resetImageConfigState(serverUrl); }
+    return this.loginAttemptGeneration;
+  }
+
+  /** 页面离开、重试、换实例或注销时立即撤销尚未提交的认证。 */
+  cancelLoginAttempt(): void {
+    this.loginAttemptGeneration++;
+    NativeHuksStore.shared().invalidateAuthWrites();
+  }
+
+  /** 核对认证结果的原始实例与尝试，不能使用可变表单关联旧结果。 */
+  isLoginAttemptCurrent(result: MpLoginResult): boolean {
+    return result.authAttempt === this.loginAttemptGeneration && result.serverUrl === this.baseUrl;
+  }
+
+  /** 失效尝试只返回取消，避免旧错误或 OTP 提示污染新的页面。 */
+  private canceledLogin(username: string): MpLoginResult {
+    return { success: false, requiresOtp: false, canceled: true, token: '', userName: username,
+      isSuperuser: false, avatar: '', message: '' };
+  }
+
+  /** 临时身份补读仅构造结果，绝不提前修改共享仓库或全局策略。 */
+  private async prepareLoginIdentity(result: MpLoginResult, serverUrl: string, attempt: number,
+    isCurrentAttempt: () => boolean): Promise<MpLoginResult> {
+    const valid = (): boolean => attempt === this.loginAttemptGeneration && isCurrentAttempt();
+    if (!valid()) { return this.canceledLogin(result.userName); }
+    try {
+      const url = RustCoreBridge.buildV3EndpointUrl(serverUrl, ['user', 'current']);
+      const response = await this.transport.execute(url, 'GET', result.token);
+      if (!valid()) { return this.canceledLogin(result.userName); }
+      const user = unwrapObject(parseJsonSafe(response.body));
+      if (response.status === 200 && user) {
+        result.userName = strVal(user, 'name', result.userName);
+        result.isSuperuser = boolVal(user, 'is_superuser', result.isSuperuser);
+        result.avatar = strVal(user, 'avatar', result.avatar);
+        result.userLevel = numVal(user, 'level', result.userLevel ?? 1);
+      }
+    } catch {
+      if (!valid()) { return this.canceledLogin(result.userName); }
+    }
+    result.serverUrl = serverUrl;
+    result.authAttempt = attempt;
+    return result;
+  }
+
+  /** 先严格持久化认证，再同步激活；任何挂起点失效均不能导航到主界面。 */
+  async commitLogin(result: MpLoginResult, keepLogin: boolean, allowSelfSigned: boolean,
+    credentials: SavedCredentialPair | null, remember: boolean | null,
+    isCurrentAttempt: () => boolean, onCommitted: () => void = () => {}): Promise<boolean> {
+    const valid = (): boolean => result.success && this.isLoginAttemptCurrent(result) && isCurrentAttempt();
+    if (!valid()) { return false; }
+    const session: PersistedAuthSession = { serverUrl: result.serverUrl ?? '', token: result.token,
+      userName: result.userName, isSuperuser: result.isSuperuser, userAvatar: result.avatar,
+      keepLogin: keepLogin, allowSelfSigned: allowSelfSigned, userLevel: result.userLevel };
+    return NativeHuksStore.shared().commitAuthSession(session, credentials, remember, valid, (): void => {
+      this.configure(session.serverUrl, result.token, result.userName, result.isSuperuser, result.avatar);
+      this.userLevel = result.userLevel ?? 1;
+      result.sessionGeneration = this.nativePasskeySessionGeneration;
+      // 根导航与最终激活共享同步提交点，离页事件只能发生在其前或其后。
+      onCommitted();
+    });
+  }
+
+  /** 冷启动或其他根级异步任务使用的非敏感认证生命周期代次。 */
+  authLifecycleGeneration(): number { return this.loginAttemptGeneration; }
+
+  /** 根页面仅接受已提交且仍属于原实例的活动身份。 */
+  isCommittedLogin(result: MpLoginResult): boolean {
+    return result.success && result.sessionGeneration === this.nativePasskeySessionGeneration
+      && result.serverUrl === this.baseUrl && result.token === this.token && this.token.length > 0;
+  }
+
   /** 登录并预热当前用户头像与服务端 Session Cookie。 */
-  async login(serverUrl: string, username: string, password: string, otpCode: string = ''): Promise<MpLoginResult> {
+  async login(serverUrl: string, username: string, password: string, otpCode: string = '', isCurrentAttempt: () => boolean = () => true): Promise<MpLoginResult> {
     const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
-    this.baseUrl = cleanUrl;
-    this.transport.setBaseUrl(cleanUrl);
+    const attempt = this.beginLoginAttempt(cleanUrl);
+    const valid = (): boolean => attempt === this.loginAttemptGeneration && isCurrentAttempt();
     await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
+    if (!valid()) { return this.canceledLogin(username); }
     await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
+    if (!valid()) { return this.canceledLogin(username); }
     const url = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['login', 'access-token']);
     const form = `username=${encodeURIComponent(username.trim())}&password=${encodeURIComponent(password)}&otp_password=${encodeURIComponent(otpCode.trim())}`;
     const resp = await this.transport.execute(url, 'POST', '', form, 'application/x-www-form-urlencoded');
+    if (!valid()) { return this.canceledLogin(username); }
     const cfChallenge = RustCoreBridge.detectCloudflareAccessChallenge(
       resp.status,
       resp.headers ?? {},
@@ -2452,20 +2560,16 @@ export class MoviePilotRepository {
         message: '服务器未返回有效访问令牌'
       };
     }
-    this.configure(cleanUrl, token, name, su, avatar);
-    this.userLevel = level;
-    await this.hydrateSession();
-    return {
-      success: true, requiresOtp: false, token: token, userName: this.userName,
-      isSuperuser: this.isSuperuser, avatar: this.userAvatar, userLevel: this.userLevel, message: ''
-    };
+    return this.prepareLoginIdentity({
+      success: true, requiresOtp: false, token: token, userName: name,
+      isSuperuser: su, avatar: avatar, userLevel: level, message: ''
+    }, cleanUrl, attempt, isCurrentAttempt);
   }
 
   /** 探测当前实例是否已启用系统通行密钥（`GET /api/v1/auth/providers`）。 */
   async probePasskeyEnabled(serverUrl: string): Promise<boolean> {
     try {
       const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
-      this.transport.setBaseUrl(cleanUrl);
       await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
       await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
       const url = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['auth', 'providers']);
@@ -2506,10 +2610,8 @@ export class MoviePilotRepository {
     isCurrentAttempt: () => boolean
   ): Promise<MpLoginResult> {
     const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
-    const generation = this.nativePasskeySessionGeneration;
-    // 同实例换账号、退出或外部切换会话，也必须作废系统面板中的旧挑战。
-    const isActive: () => boolean = (): boolean =>
-      generation === this.nativePasskeySessionGeneration && isCurrentAttempt();
+    const attempt = this.beginLoginAttempt(cleanUrl);
+    const isActive = (): boolean => attempt === this.loginAttemptGeneration && isCurrentAttempt();
     const failure: MpLoginResult = {
       success: false, requiresOtp: false, token: '', userName: username,
       isSuperuser: false, avatar: '', message: '未能完成通行密钥验证，请重新尝试。'
@@ -2519,6 +2621,7 @@ export class MoviePilotRepository {
       isSuperuser: false, avatar: '', message: ''
     };
     await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
+    if (!isActive()) { return canceled; }
     await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
     if (!isActive()) { return canceled; }
     const startUrl = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'native', 'authenticate', 'start']);
@@ -2569,12 +2672,10 @@ export class MoviePilotRepository {
     const name = strVal(me, 'name');
     const superuser = boolVal(me, 'is_superuser');
     const avatar = strVal(me, 'avatar');
-    this.configure(cleanUrl, token, name, superuser, avatar);
-    this.userLevel = numVal(me, 'level', MoviePilotRepository.parseJwtLevel(token) ?? 1);
-    return {
-      success: true, requiresOtp: false, token: token, userName: name,
-      isSuperuser: superuser, avatar: avatar, userLevel: this.userLevel, message: ''
-    };
+    return { success: true, requiresOtp: false, token: token, userName: name,
+      isSuperuser: superuser, avatar: avatar,
+      userLevel: numVal(me, 'level', MoviePilotRepository.parseJwtLevel(token) ?? 1), message: '',
+      serverUrl: cleanUrl, authAttempt: attempt };
   }
 
   /** 给管理弹窗绑定一次会话代次；该值不包含账号、令牌或认证资料。 */
@@ -2712,13 +2813,16 @@ export class MoviePilotRepository {
         message: '当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。'
       };
     }
-    this.baseUrl = cleanUrl;
-    this.transport.setBaseUrl(cleanUrl);
+    const attempt = this.beginLoginAttempt(cleanUrl);
+    const valid = (): boolean => attempt === this.loginAttemptGeneration && isCurrentAttempt();
     await CloudflareAccessOAuthManager.shared().hydrateOrigin(cleanUrl);
+    if (!valid()) { return this.canceledLogin(username); }
     await CloudflareAccessOAuthManager.shared().refreshIfNeeded(cleanUrl, this.transport.isAllowSelfSigned());
 
+    if (!valid()) { return this.canceledLogin(username); }
     const markerUrl = `${cleanUrl}/native-passkey.json`;
     const markerResp = await this.transport.execute(markerUrl, 'GET', '');
+    if (!valid()) { return this.canceledLogin(username); }
     if (RustCoreBridge.detectCloudflareAccessChallenge(
       markerResp.status, markerResp.headers ?? {}, markerResp.body, markerUrl
     ).isChallenge) {
@@ -2757,6 +2861,7 @@ export class MoviePilotRepository {
       JSON.stringify(startPayload),
       'application/json'
     );
+    if (!valid()) { return this.canceledLogin(username); }
     if (RustCoreBridge.detectCloudflareAccessChallenge(
       startResp.status, startResp.headers ?? {}, startResp.body, startUrl
     ).isChallenge) {
@@ -2781,6 +2886,7 @@ export class MoviePilotRepository {
         launchBrowser,
         externalBrowser
       );
+      if (!valid()) { return this.canceledLogin(username); }
       const verified = RustCoreBridge.verifyPasskeyCallback(
         callbackUrl,
         cleanUrl,
@@ -2802,6 +2908,7 @@ export class MoviePilotRepository {
       }
       finishBodyJson = verified.finishBodyJson;
     } catch (e) {
+      if (!valid()) { return this.canceledLogin(username); }
       const code = ((e as Error).message ?? '').trim();
       if (code === 'canceled') {
         return {
@@ -2822,6 +2929,7 @@ export class MoviePilotRepository {
       };
     }
 
+    if (!valid()) { return this.canceledLogin(username); }
     const finishUrl = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['mfa', 'passkey', 'authenticate', 'finish']);
     const finishResp = await this.transport.execute(
       finishUrl,
@@ -2830,6 +2938,7 @@ export class MoviePilotRepository {
       finishBodyJson,
       'application/json'
     );
+    if (!valid()) { return this.canceledLogin(username); }
     if (finishResp.status < 200 || finishResp.status >= 300) {
       return {
         success: false, requiresOtp: false, token: '', userName: username, isSuperuser: false, avatar: '',
@@ -2851,25 +2960,20 @@ export class MoviePilotRepository {
         message: '未能完成通行密钥验证，请重新尝试。'
       };
     }
-    // 页面离开或实例切换后，迟到的完成响应不能重新配置共享仓库。
-    if (!isCurrentAttempt()) {
-      return {
-        success: false, requiresOtp: false, canceled: true,
-        token: '', userName: username, isSuperuser: false, avatar: '', message: ''
-      };
-    }
-    this.configure(cleanUrl, token, name, su, avatar);
-    this.userLevel = level;
-    await this.hydrateSession();
-    return {
-      success: true, requiresOtp: false, token: token, userName: this.userName,
-      isSuperuser: this.isSuperuser, avatar: this.userAvatar, userLevel: this.userLevel, message: ''
-    };
+    return this.prepareLoginIdentity({ success: true, requiresOtp: false, token: token,
+      userName: name, isSuperuser: su, avatar: avatar, userLevel: level, message: ''
+    }, cleanUrl, attempt, isCurrentAttempt);
   }
 
+  /** 补读用户与全局资料只对发起时的同一会话生效。 */
   async hydrateSession(): Promise<void> {
+    const generation = this.nativePasskeySessionGeneration;
+    const origin = this.baseUrl;
+    const token = this.token;
+    const valid = (): boolean => generation === this.nativePasskeySessionGeneration && origin === this.baseUrl && token === this.token;
     try {
       const uResp = await this.get(['user', 'current']);
+      if (!valid()) { return; }
       if (uResp.status === 200) {
         const u = unwrapObject(parseJsonSafe(uResp.body));
         if (u) {
@@ -2894,14 +2998,15 @@ export class MoviePilotRepository {
     } catch {
       // ignore
     }
+    if (!valid()) { return; }
     try {
       await Promise.all([
         this.get(['media', 'source']).then(() => {}).catch(() => {}),
         this.refreshGlobalImageSettings(),
         this.fetchGlobalAgentPolicy().then(() => {}).catch(() => {})
       ]);
-      if (this.baseUrl.length > 0) {
-        this.imageContextReadyOrigin = this.baseUrl;
+      if (valid() && origin.length > 0) {
+        this.imageContextReadyOrigin = origin;
       }
     } catch {
       // ignore

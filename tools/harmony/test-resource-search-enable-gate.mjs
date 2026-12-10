@@ -42,6 +42,8 @@ function createRepoHarness(getHandler) {
   }
   const huks = {
     shared: () => ({
+      /** 撤销代次由认证专项验证，此处只提供业务方法需要的安全存储接口。 */
+      invalidateAuthWrites() {},
       loadString: async () => '',
       saveString: async () => {},
       saveWidgetSnapshot: async () => {},
@@ -53,11 +55,19 @@ function createRepoHarness(getHandler) {
       getAccessTokenForUrl: () => '',
     }),
   }
+  /** 替换系统网络，不替换被测仓库的业务开关与请求规划。 */
   class StubTransport {
+    /** 此夹具不发送真实网络请求。 */
     setBaseUrl() {}
+    /** 认证代次本身由 Transport 专项验证。 */
+    setSessionToken() {}
+    /** 本用例不依赖证书配置。 */
     setAllowSelfSigned() {}
+    /** 不持有真实 Cookie。 */
     clearCookies() {}
+    /** 令预热路径按尚未取得资源 Cookie 处理。 */
     hasCookie() { return false }
+    /** 默认响应仅用于未被业务夹具覆盖的请求。 */
     async execute() { return { status: 200, body: '{}' } }
   }
   vm.runInNewContext(compiledRepo.outputText, {

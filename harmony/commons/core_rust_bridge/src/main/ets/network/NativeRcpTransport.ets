@@ -17,20 +17,30 @@ export interface SseEventChunk {
   data: string;
 }
 
-/**
- * 鸿蒙原生网络传输层（基于 `@kit.NetworkKit` 系统 HTTP 栈）：
- * - 严格通过 `RustCoreBridge.serverAddressContains(baseUrl, url)` 守卫同源边界，绝不向第三方外链泄露 JWT 或 Cookie；
- * - 识别 401 与过期型 403（`RustCoreBridge.classifyAuthStatus === 'logout'`）并触发全局过期登出回调；
- * - 支持自签名 HTTPS 开关、表单、JSON、Multipart 上传与 `requestInStream` 分块流式 SSE。
- */
+/** 字节范围响应及源文件长度。 */
 export interface ByteRangeFetchResult {
   data: ArrayBuffer;
   totalSize: number;
   isPartial: boolean;
 }
 
+/** 请求发送时的实例与账号快照，临时候选令牌不会被误认成已激活会话。 */
+interface TransportSessionSnapshot {
+  baseUrl: string;
+  generation: number;
+  sessionToken: string;
+  requestToken: string;
+  onAuthExpired: (() => void) | null;
+}
+
+/**
+ * 系统 HTTP 传输层：同源凭据与请求代次共同保护 Cookie、图片、下载及 SSE；
+ * 过期响应不得修改新会话，普通权限不足仍交由 Rust 统一分类。
+ */
 export class NativeRcpTransport {
   private baseUrl: string = '';
+  private sessionGeneration: number = 0;
+  private sessionToken: string = '';
   private allowSelfSigned: boolean = false;
   private cookieJar: Map<string, string> = new Map<string, string>();
   onAuthExpired: (() => void) | null = null;
@@ -38,7 +48,55 @@ export class NativeRcpTransport {
 
   /** 绑定当前受信任的 MoviePilot 实例根地址（用于同源凭据守卫）。 */
   setBaseUrl(url: string): void {
+    this.sessionGeneration++;
+    if (this.baseUrl !== url.trim()) {
+      this.cookieJar.clear();
+    }
     this.baseUrl = url.trim();
+  }
+
+  /** 同步已激活令牌；相同实例更换账号或重新认证也撤销此前请求。 */
+  setSessionToken(token: string): void {
+    this.sessionGeneration++;
+    if (this.sessionToken !== token) {
+      this.cookieJar.clear();
+    }
+    this.sessionToken = token;
+  }
+
+  /** 在首次异步操作前固定请求归属与失效回调。 */
+  private captureSession(token: string): TransportSessionSnapshot {
+    return {
+      baseUrl: this.baseUrl, generation: this.sessionGeneration, sessionToken: this.sessionToken,
+      requestToken: token, onAuthExpired: this.onAuthExpired
+    };
+  }
+
+  /** 令牌值之外仍核对代次，覆盖同实例、同账号的注销后重新登录。 */
+  private isCurrentSession(session: TransportSessionSnapshot): boolean {
+    return session.generation === this.sessionGeneration && session.baseUrl === this.baseUrl &&
+      session.sessionToken === this.sessionToken;
+  }
+
+  /** 阻止业务调用方将旧会话的成功载荷当作新会话数据消费。 */
+  private requireCurrentSession(session: TransportSessionSnapshot): void {
+    if (!this.isCurrentSession(session)) {
+      throw new Error('会话已变化，请重新操作');
+    }
+  }
+
+  /** 为二进制错误响应提取有限文本，保留 Rust 对普通与过期型 403 的区分。 */
+  private authErrorText(result: string | Object): string {
+    if (typeof result === 'string') { return result.substring(0, 4096); }
+    if (result instanceof ArrayBuffer) {
+      try {
+        return util.TextDecoder.create('utf-8', { ignoreBOM: true })
+          .decodeToString(new Uint8Array(result).subarray(0, 4096));
+      } catch {
+        return '';
+      }
+    }
+    return '';
   }
 
   /** 设置是否信任自签名 HTTPS 证书。 */
@@ -46,23 +104,29 @@ export class NativeRcpTransport {
     this.allowSelfSigned = allow;
   }
 
+  /** 读取当前证书信任策略，供认证前置网关使用。 */
   isAllowSelfSigned(): boolean {
     return this.allowSelfSigned;
   }
 
+  /** 撤销在途响应后清空 Cookie，避免注销后被旧 Set-Cookie 恢复。 */
   clearCookies(): void {
+    this.sessionGeneration++;
     this.cookieJar.clear();
   }
 
+  /** 查询当前会话是否已取得指定资源 Cookie。 */
   hasCookie(name: string): boolean {
     return this.cookieJar.has(name);
   }
 
+  /** 资源图片端点依赖独立 Cookie，不能将图片 401 直接当作账号失效。 */
   private static isResourceCookieImageEndpoint(url: string): boolean {
     return url.includes('/api/v1/system/img/') || url.includes('/api/v1/system/cache/image') ||
       url.includes('/api/v1/mediaserver/chapter-image');
   }
 
+  /** 仅返回当前实例 Cookie；调用方仍需先检查同源边界。 */
   getCookieHeader(): string {
     const parts: string[] = [];
     this.cookieJar.forEach((value: string, key: string) => {
@@ -106,19 +170,22 @@ export class NativeRcpTransport {
     return RustCoreBridge.serverAddressContains(this.baseUrl, candidateUrl);
   }
 
-  private notifyAuthIfExpired(url: string, token: string, status: number, body: string): void {
-    if (!token || !this.isSameOriginUrl(url) || url.includes('/login/access-token')) {
+  /** 只有仍属于已激活账号的请求可调用原失效回调，候选认证令牌不登出旧账号。 */
+  private notifyAuthIfExpired(session: TransportSessionSnapshot, url: string, status: number, body: string): void {
+    if (!this.isCurrentSession(session) || !session.requestToken || session.requestToken !== session.sessionToken ||
+      !RustCoreBridge.serverAddressContains(session.baseUrl, url) || url.includes('/login/access-token')) {
       return;
     }
     if (RustCoreBridge.classifyAuthStatus(status, body) === 'logout') {
-      if (this.onAuthExpired) {
-        this.onAuthExpired();
+      if (session.onAuthExpired && session.onAuthExpired === this.onAuthExpired) {
+        session.onAuthExpired();
       }
     }
   }
 
-  private captureSetCookies(url: string, headerObj: Object | undefined, rawCookies: string = ''): void {
-    if (!this.isSameOriginUrl(url)) {
+  /** 将服务 Cookie 提交到发起请求时的同源会话，忽略已撤销请求。 */
+  private captureSetCookies(session: TransportSessionSnapshot, url: string, headerObj: Object | undefined, rawCookies: string = ''): void {
+    if (!this.isCurrentSession(session) || !RustCoreBridge.serverAddressContains(session.baseUrl, url)) {
       return;
     }
     if (headerObj) {
@@ -176,6 +243,7 @@ export class NativeRcpTransport {
     contentType: string = 'application/json',
     extraHeaders?: Record<string, string>
   ): Promise<NativeHttpResponse> {
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'application/json, text/plain, */*';
@@ -225,9 +293,10 @@ export class NativeRcpTransport {
 
     try {
       const resp = await client.request(url, reqOpts);
-      this.captureSetCookies(url, resp.header, resp.cookies ?? '');
+      this.requireCurrentSession(session);
+      this.captureSetCookies(session, url, resp.header, resp.cookies ?? '');
       const text = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result ?? '');
-      this.notifyAuthIfExpired(url, token, resp.responseCode, text);
+      this.notifyAuthIfExpired(session, url, resp.responseCode, text);
       let respEtag: string | undefined = undefined;
       const respHeaders: Record<string, string> = {};
       if (resp.header) {
@@ -265,6 +334,7 @@ export class NativeRcpTransport {
 
   /** 图片响应限制为 8MB，Cookie 刷新重试仍保持原来的同源边界。 */
   private async fetchBinaryInternal(url: string, token: string, allowCookieRefresh: boolean): Promise<ArrayBuffer | null> {
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'image/avif, image/webp, image/apng, image/jpeg, image/png, image/*;q=0.8';
@@ -295,12 +365,16 @@ export class NativeRcpTransport {
     let needCookieRefresh = false;
     try {
       const resp = await client.request(url, reqOpts);
+      if (!this.isCurrentSession(session)) { return null; }
+      this.captureSetCookies(session, url, resp.header, resp.cookies ?? '');
       if (resp.responseCode === 401 && sameOrigin && token.length > 0) {
-        if (isResourceCookieImg && allowCookieRefresh && this.baseUrl.length > 0) {
+        if (isResourceCookieImg && allowCookieRefresh && session.baseUrl.length > 0) {
           needCookieRefresh = true;
         } else if (!isResourceCookieImg) {
-          this.notifyAuthIfExpired(url, token, 401, '');
+          this.notifyAuthIfExpired(session, url, 401, '');
         }
+      } else if (resp.responseCode === 403) {
+        this.notifyAuthIfExpired(session, url, 403, this.authErrorText(resp.result));
       } else if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer &&
         resp.result.byteLength > 0 && resp.result.byteLength <= 8 * 1024 * 1024) {
         return resp.result as ArrayBuffer;
@@ -310,11 +384,11 @@ export class NativeRcpTransport {
     } finally {
       client.destroy();
     }
-    if (needCookieRefresh) {
+    if (needCookieRefresh && this.isCurrentSession(session)) {
       try {
-        const refreshUrl = RustCoreBridge.buildV3EndpointUrl(this.baseUrl, ['media', 'source'], {});
+        const refreshUrl = RustCoreBridge.buildV3EndpointUrl(session.baseUrl, ['media', 'source'], {});
         const refreshResp = await this.execute(refreshUrl, 'GET', token);
-        if (refreshResp.status >= 200 && refreshResp.status < 300 && this.cookieJar.has('MoviePilot')) {
+        if (this.isCurrentSession(session) && refreshResp.status >= 200 && refreshResp.status < 300 && this.cookieJar.has('MoviePilot')) {
           return await this.fetchBinaryInternal(url, token, false);
         }
       } catch {
@@ -338,6 +412,7 @@ export class NativeRcpTransport {
     if (!this.isSameOriginUrl(url) || maxBytes <= 0) {
       return null;
     }
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = '*/*';
@@ -354,9 +429,12 @@ export class NativeRcpTransport {
     let chunks: Uint8Array[] = [];
     let receivedBytes = 0;
     let exceededLimit = false;
+    let authErrorSample = '';
+    const errorDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
 
     client.on('headersReceive', (hdr: Object) => {
-      this.captureSetCookies(url, hdr);
+      if (!this.isCurrentSession(session)) { return; }
+      this.captureSetCookies(session, url, hdr);
       const rec = hdr as Record<string, Object>;
       const rawLen = rec['content-length'] ?? rec['Content-Length'];
       if (rawLen !== undefined && rawLen !== null) {
@@ -369,8 +447,16 @@ export class NativeRcpTransport {
     });
 
     client.on('dataReceive', (buf: ArrayBuffer) => {
+      if (!this.isCurrentSession(session)) { return; }
       if (exceededLimit || !buf || buf.byteLength === 0) {
         return;
+      }
+      if (authErrorSample.length < 4096) {
+        try {
+          authErrorSample += errorDecoder.decodeToString(new Uint8Array(buf).subarray(0, 4096), { stream: true });
+        } catch {
+          // 二进制数据无需文本解码成功，完整字节仍照常接收。
+        }
       }
       if (receivedBytes + buf.byteLength > maxBytes) {
         exceededLimit = true;
@@ -397,9 +483,9 @@ export class NativeRcpTransport {
     try {
       const code = await client.requestInStream(url, reqOpts);
       if (code === 401 || code === 403) {
-        this.notifyAuthIfExpired(url, token, code, '');
+        this.notifyAuthIfExpired(session, url, code, authErrorSample);
       }
-      if (!exceededLimit && code >= 200 && code < 300 && receivedBytes > 0 && receivedBytes <= maxBytes) {
+      if (this.isCurrentSession(session) && !exceededLimit && code >= 200 && code < 300 && receivedBytes > 0 && receivedBytes <= maxBytes) {
         if (chunks.length === 1) {
           return chunks[0].buffer as ArrayBuffer;
         }
@@ -442,6 +528,7 @@ export class NativeRcpTransport {
       return null;
     }
     const maxAccept = Math.max(0, endInclusive - startByte + 1) + 4096;
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Range'] = `bytes=${Math.max(0, Math.floor(startByte))}-${Math.max(0, Math.floor(endInclusive))}`;
@@ -482,8 +569,10 @@ export class NativeRcpTransport {
     }
     try {
       const resp = await client.request(cleanUrl, reqOpts);
+      if (!this.isCurrentSession(session)) { return null; }
+      this.notifyAuthIfExpired(session, cleanUrl, resp.responseCode, this.authErrorText(resp.result));
       if (this.isSameOriginUrl(cleanUrl)) {
-        this.captureSetCookies(cleanUrl, resp.header, resp.cookies ?? '');
+        this.captureSetCookies(session, cleanUrl, resp.header, resp.cookies ?? '');
       }
       if ((resp.responseCode !== 206 && resp.responseCode !== 200) || !(resp.result instanceof ArrayBuffer)) {
         return null;
@@ -552,6 +641,7 @@ export class NativeRcpTransport {
       return false;
     }
 
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = '*/*';
@@ -574,9 +664,11 @@ export class NativeRcpTransport {
     const errDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
 
     client.on('headersReceive', (hdr: Object) => {
-      this.captureSetCookies(url, hdr);
+      if (!this.isCurrentSession(session)) { return; }
+      this.captureSetCookies(session, url, hdr);
     });
     client.on('dataReceive', (buf: ArrayBuffer) => {
+      if (!this.isCurrentSession(session)) { return; }
       if (writeFailed || !fileHandle) {
         return;
       }
@@ -611,9 +703,9 @@ export class NativeRcpTransport {
     try {
       const code = await client.requestInStream(url, streamOpts);
       if (code === 401 || code === 403) {
-        this.notifyAuthIfExpired(url, token, code, errTextSample);
+        this.notifyAuthIfExpired(session, url, code, errTextSample);
       }
-      ok = !writeFailed && code >= 200 && code < 300 && writtenBytes > 0;
+      ok = this.isCurrentSession(session) && !writeFailed && code >= 200 && code < 300 && writtenBytes > 0;
     } catch {
       ok = false;
     } finally {
@@ -663,6 +755,7 @@ export class NativeRcpTransport {
     combined.set(bytes, headBytes.length);
     combined.set(tailBytes, headBytes.length + bytes.length);
 
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'application/json, */*';
@@ -694,9 +787,10 @@ export class NativeRcpTransport {
 
     try {
       const resp = await client.request(url, reqOpts);
-      this.captureSetCookies(url, resp.header);
+      this.requireCurrentSession(session);
+      this.captureSetCookies(session, url, resp.header);
       const text = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result ?? '');
-      this.notifyAuthIfExpired(url, token, resp.responseCode, text);
+      this.notifyAuthIfExpired(session, url, resp.responseCode, text);
       return { status: resp.responseCode, body: text };
     } finally {
       client.destroy();
@@ -713,6 +807,7 @@ export class NativeRcpTransport {
     extraHeaders: Record<string, string>,
     onEvent: (ev: SseEventChunk) => void
   ): Promise<number> {
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'text/event-stream, application/json, */*';
@@ -746,7 +841,7 @@ export class NativeRcpTransport {
       dataLines = [];
       const evName = currentEvent || 'message';
       currentEvent = 'message';
-      if (joined.length > 0 && joined !== '[DONE]') {
+      if (this.isCurrentSession(session) && joined.length > 0 && joined !== '[DONE]') {
         emittedAny = true;
         onEvent({ event: evName, data: joined });
       }
@@ -770,9 +865,11 @@ export class NativeRcpTransport {
     };
 
     client.on('headersReceive', (hdr: Object) => {
-      this.captureSetCookies(url, hdr);
+      if (!this.isCurrentSession(session)) { return; }
+      this.captureSetCookies(session, url, hdr);
     });
     client.on('dataReceive', (buf: ArrayBuffer) => {
+      if (!this.isCurrentSession(session)) { return; }
       const chunkStr = decoder.decodeToString(new Uint8Array(buf), { stream: true });
       consumeLines(chunkStr);
     });
@@ -791,15 +888,16 @@ export class NativeRcpTransport {
 
     try {
       const code = await client.requestInStream(url, streamOpts);
+      if (!this.isCurrentSession(session)) { return 0; }
       if (pending.length > 0) {
         consumeLines('\n');
       }
       flushEvent();
-      this.notifyAuthIfExpired(url, token, code, rawFallback);
-      if (!emittedAny && rawFallback.trim().length > 0) {
+      this.notifyAuthIfExpired(session, url, code, rawFallback);
+      if (this.isCurrentSession(session) && !emittedAny && rawFallback.trim().length > 0) {
         onEvent({ event: 'message', data: rawFallback.trim() });
       }
-      return code;
+      return this.isCurrentSession(session) ? code : 0;
     } finally {
       try {
         client.off('headersReceive');
@@ -820,6 +918,7 @@ export class NativeRcpTransport {
     extraHeaders: Record<string, string>,
     onEvent: (ev: SseEventChunk) => void
   ): () => void {
+    const session = this.captureSession(token);
     const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'text/event-stream, application/json, */*';
@@ -843,12 +942,13 @@ export class NativeRcpTransport {
     let pending = '';
     let dataLines: string[] = [];
     let disposed = false;
+    let authErrorSample = '';
 
     const flushEvent = () => {
       if (dataLines.length === 0) { return; }
       const joined = dataLines.join('\n').trim();
       dataLines = [];
-      if (!disposed && joined.length > 0 && joined !== '[DONE]') {
+      if (!disposed && this.isCurrentSession(session) && joined.length > 0 && joined !== '[DONE]') {
         onEvent({ event: 'message', data: joined });
       }
     };
@@ -868,11 +968,15 @@ export class NativeRcpTransport {
     };
 
     client.on('headersReceive', (hdr: Object) => {
-      this.captureSetCookies(url, hdr);
+      if (disposed || !this.isCurrentSession(session)) { return; }
+      this.captureSetCookies(session, url, hdr);
     });
     client.on('dataReceive', (buf: ArrayBuffer) => {
-      if (disposed) { return; }
+      if (disposed || !this.isCurrentSession(session)) { return; }
       const chunkStr = decoder.decodeToString(new Uint8Array(buf), { stream: true });
+      if (authErrorSample.length < 4096) {
+        authErrorSample += chunkStr.substring(0, 4096 - authErrorSample.length);
+      }
       consumeLines(chunkStr);
     });
 
@@ -888,12 +992,12 @@ export class NativeRcpTransport {
     }
 
     client.requestInStream(url, streamOpts).then((code: number) => {
-      if (disposed) { return; }
+      if (disposed || !this.isCurrentSession(session)) { return; }
       if (pending.length > 0) {
         consumeLines('\n');
       }
       flushEvent();
-      this.notifyAuthIfExpired(url, token, code, '');
+      this.notifyAuthIfExpired(session, url, code, authErrorSample);
     }).catch(() => {
       // 取消或网络中断均静默结束
     });
@@ -922,6 +1026,7 @@ export class NativeRcpTransport {
     onChunk: (delta: string) => void
   ): Promise<void> {
     this.setBaseUrl(baseUrl);
+    this.setSessionToken(token);
     const url = RustCoreBridge.buildV3EndpointUrl(baseUrl, ['message', 'agent', 'stream']);
     const payload = JSON.stringify({
       text: prompt,
