@@ -2628,7 +2628,6 @@ class NativeApiRegressionTest {
             val context = MemoryContext.create()
             val repo = MoviePilotRepository(context).also {
                 it.secretStore.keepLogin = false
-                it.secretStore.rememberCredentials = false
             }
             api.login(repo, "a")
             val session = repo.dashboardResourceSession.value!!
@@ -2869,7 +2868,6 @@ class NativeApiRegressionTest {
             val context = MemoryContext.create()
             val repo = MoviePilotRepository(context).also {
                 it.secretStore.keepLogin = false
-                it.secretStore.rememberCredentials = false
             }
             api.login(repo, "a")
             val session = repo.dashboardResourceSession.value!!
@@ -3154,7 +3152,6 @@ class NativeApiRegressionTest {
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
-        it.secretStore.rememberCredentials = false
     }
 }
 

@@ -450,13 +450,13 @@ fun LoginScreen(
     val context = LocalContext.current
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
     val scope = rememberCoroutineScope()
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
+    var username by remember(serverUrl) { mutableStateOf("") }
+    var password by remember(serverUrl) { mutableStateOf("") }
+    var otpCode by remember(serverUrl) { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showOtpField by remember { mutableStateOf(false) }
     var keepLogin by remember { mutableStateOf(repository.secretStore.keepLogin) }
-    var rememberCreds by remember { mutableStateOf(repository.secretStore.rememberCredentials) }
+    var rememberCreds by remember(serverUrl) { mutableStateOf(repository.secretStore.remembersCredentials(serverUrl)) }
     var loading by remember { mutableStateOf(false) }
     var passkeySupported by remember(serverUrl) { mutableStateOf(false) }
     var passkeyLoading by remember(serverUrl) { mutableStateOf(false) }
@@ -612,7 +612,13 @@ fun LoginScreen(
                         Text("记住账号密码", color = colors.textPrimary, fontSize = 15.sp)
                         Switch(
                             checked = rememberCreds,
-                            onCheckedChange = { rememberCreds = it; repository.secretStore.rememberCredentials = it },
+                            onCheckedChange = { enabled ->
+                                if (repository.secretStore.setRememberCredentials(serverUrl, enabled)) {
+                                    rememberCreds = enabled
+                                } else {
+                                    notice = "保存密码记忆选项失败，请重试"
+                                }
+                            },
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                             modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )

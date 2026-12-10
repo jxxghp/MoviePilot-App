@@ -357,7 +357,10 @@ class MoviePilotRepository(context: Context) {
                 secretStore.clearToken(activeUrl)
             }
         }
-        setSession(SessionState.NeedsLogin(activeUrl))
+        val notice = if (secretStore.discardedLegacySecrets) {
+            "安全存储已升级，请重新登录；如需记住账号密码，请确认该实例的记忆选项。"
+        } else null
+        setSession(SessionState.NeedsLogin(activeUrl, notice))
     }
 
     /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
@@ -407,7 +410,7 @@ class MoviePilotRepository(context: Context) {
         val hostTitle = normalized.substringAfter("://").substringBefore("/").substringBefore(":")
         secretStore.upsertServer(
             SavedServerEntry(
-                id = normalized.hashCode().toString(),
+                id = NativeSecretStore.instanceId(normalized),
                 name = hostTitle.ifBlank { normalized },
                 url = normalized,
                 lastUsedEpochMs = System.currentTimeMillis(),
@@ -560,12 +563,14 @@ class MoviePilotRepository(context: Context) {
         if (secretStore.keepLogin) {
             secretStore.saveToken(serverUrl, token)
         }
-        if (secretStore.rememberCredentials) {
+        if (secretStore.remembersCredentials(serverUrl)) {
             secretStore.saveCredentials(serverUrl, username.trim(), password)
+        } else {
+            secretStore.clearCredentials(serverUrl)
         }
         secretStore.upsertServer(
             SavedServerEntry(
-                id = serverUrl.hashCode().toString(),
+                id = NativeSecretStore.instanceId(serverUrl),
                 name = serverUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
                 url = serverUrl,
                 username = identity.name,
@@ -868,7 +873,7 @@ class MoviePilotRepository(context: Context) {
             if (secretStore.keepLogin) secretStore.saveToken(cleanUrl, token)
             secretStore.upsertServer(
                 SavedServerEntry(
-                    id = cleanUrl.hashCode().toString(),
+                    id = NativeSecretStore.instanceId(cleanUrl),
                     name = cleanUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
                     url = cleanUrl,
                     username = identity.name,
