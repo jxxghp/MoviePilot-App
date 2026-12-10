@@ -193,6 +193,20 @@ export {
   formatSpeed
 } from './src/main/ets/api/MoviePilotRepository';
 
+export {
+  HarmonyPermissionCategory,
+  HarmonyPermissionStatus,
+  HarmonyPermissionsSnapshot,
+  HarmonyPermissionState,
+  HarmonyPermissionRequirement,
+  harmonyPermissionsUnknown,
+  harmonyPermissionsLoading,
+  parseHarmonyPermissions,
+  harmonyPermissionAllows,
+  harmonyRouteRequirement,
+  harmonyRouteDeniedReason
+} from './src/main/ets/api/HarmonyPermissions';
+
 export { SubscribeAirSchedule, SubscribeAirSnapshot, SubscribeAirProjection } from './src/main/ets/api/SubscribeAirSchedule';
 
 export {
