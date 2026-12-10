@@ -17,8 +17,9 @@ import com.moviepilot.rustbridge.ContentInvalidationTracker
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SentNotificationItemDto
 import com.moviepilot.rustbridge.SessionState
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -32,7 +33,7 @@ import kotlin.math.abs
 object AndroidNotificationSyncManager {
     private const val WATERMARK_PREFS = "mp_android_notification_watermarks_v1"
     private const val WORK_UNIQUE_NAME = "moviepilot_periodic_notification_sync"
-    private val syncMutex = Mutex()
+    private val pollCoordinator = NotificationPollCoordinator(nowMs = { android.os.SystemClock.elapsedRealtime() })
 
     /** 检查当前设备是否具备在系统通知栏展示通知的权限与开关。 */
     fun canPostNotifications(context: Context): Boolean = AndroidPushProvider.canPostNotifications(context)
@@ -59,37 +60,45 @@ object AndroidNotificationSyncManager {
     }
 
     /** 执行一次增量同步：投递状态栏通知，并把新消息所属内容域登记为待刷新；返回实际投递条数。 */
-    suspend fun pollAndPostOnce(context: Context, repository: MoviePilotRepository): Int = syncMutex.withLock {
+    suspend fun pollAndPostOnce(context: Context, repository: MoviePilotRepository): Int {
         val appContext = context.applicationContext
-        if (!AndroidPushProvider.canReadNotifications(appContext)) return 0
         val prefs = SystemNotificationPreferencesStore(appContext)
-
-        val auth = repository.session.value as? SessionState.Authenticated ?: return 0
-        val normalizedOrigin = AndroidPushProvider.normalizeOrigin(auth.serverUrl) ?: auth.serverUrl.trim()
-        if (normalizedOrigin.isEmpty()) return 0
-
-        val fetched = repository.fetchSentNotifications(count = 20) ?: return 0
-        val scopeKey = ContentInvalidationTracker.scopeKey(auth.serverUrl, auth.identity.name)
-            ?: "$normalizedOrigin|${auth.identity.name.lowercase()}"
-        val currentWatermark = readWatermark(appContext, scopeKey)
-        val batch = AndroidPushProvider.computeIncrementalNotifications(
-            fetchedNewestFirst = fetched,
-            current = currentWatermark,
-            activeUserName = auth.identity.name,
-            includePlugin = prefs.includePluginNotifications,
-            includeSystem = prefs.includeSystemNotifications,
+        val snapshot = repository.notificationSyncSession.value
+        val coroutineContext = currentCoroutineContext()
+        return pollCoordinator.poll(
+            session = snapshot,
+            isCurrent = { snapshot != null && repository.isNotificationSyncSessionCurrent(snapshot) },
+            isEnabled = { AndroidPushProvider.canReadNotifications(appContext) },
+            fetch = { repository.fetchSentNotifications(count = 20, expectedSession = it) },
+            commit = { fetched ->
+                coroutineContext.ensureActive()
+                repository.commitNotificationSyncIfCurrent(checkNotNull(snapshot)) {
+                    coroutineContext.ensureActive()
+                    val auth = repository.session.value as? SessionState.Authenticated
+                        ?: return@commitNotificationSyncIfCurrent 0
+                    if (!AndroidPushProvider.canReadNotifications(appContext)) return@commitNotificationSyncIfCurrent 0
+                    val normalizedOrigin = AndroidPushProvider.normalizeOrigin(auth.serverUrl) ?: auth.serverUrl.trim()
+                    if (normalizedOrigin.isEmpty()) return@commitNotificationSyncIfCurrent 0
+                    val scopeKey = ContentInvalidationTracker.scopeKey(auth.serverUrl, auth.identity.name)
+                        ?: "$normalizedOrigin|${auth.identity.name.lowercase()}"
+                    val batch = AndroidPushProvider.computeIncrementalNotifications(
+                        fetchedNewestFirst = fetched,
+                        current = readWatermark(appContext, scopeKey),
+                        activeUserName = auth.identity.name,
+                        includePlugin = prefs.includePluginNotifications,
+                        includeSystem = prefs.includeSystemNotifications,
+                    )
+                    if (batch.contentKinds.isNotEmpty()) ContentInvalidationTracker.mark(scopeKey, batch.contentKinds)
+                    saveWatermark(appContext, scopeKey, batch.nextWatermark)
+                    if (batch.toDeliver.isEmpty() || !AndroidPushProvider.canPostNotifications(appContext)) {
+                        return@commitNotificationSyncIfCurrent 0
+                    }
+                    AndroidPushProvider.ensureChannels(appContext)
+                    batch.toDeliver.forEach { item -> postToStatusBar(appContext, normalizedOrigin, item) }
+                    batch.toDeliver.size
+                }
+            },
         )
-        val contentKinds = batch.contentKinds
-        if (contentKinds.isNotEmpty()) ContentInvalidationTracker.mark(scopeKey, contentKinds)
-        saveWatermark(appContext, scopeKey, batch.nextWatermark)
-        if (batch.toDeliver.isEmpty()) return 0
-
-        if (!AndroidPushProvider.canPostNotifications(appContext)) return 0
-        AndroidPushProvider.ensureChannels(appContext)
-        batch.toDeliver.forEach { item ->
-            postToStatusBar(appContext, normalizedOrigin, item)
-        }
-        return batch.toDeliver.size
     }
 
     /** 发送一条本机状态栏测试通知，便于用户立即核验系统通知权限与通知栏横幅展示。 */
@@ -183,12 +192,16 @@ class MoviePilotNotificationWorker(
         if (!AndroidPushProvider.canReadNotifications(applicationContext)) {
             return Result.success()
         }
-        val repository = MoviePilotRepository(applicationContext)
+        val repository = (applicationContext as MoviePilotApplication).repository
         if (repository.session.value !is SessionState.Authenticated) {
             return Result.success()
         }
-        runCatching {
+        try {
             AndroidNotificationSyncManager.pollAndPostOnce(applicationContext, repository)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 网络失败等下一次周期任务，不补写水位。
         }
         return Result.success()
     }

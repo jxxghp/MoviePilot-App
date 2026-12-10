@@ -98,6 +98,27 @@ class MoviePilotRepository(context: Context) {
     private var sessionGeneration = 0L
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val notificationSyncSessionOwner = Any()
+    private val _notificationSyncSession = MutableStateFlow<NotificationSyncSessionSnapshot?>(null)
+    /** 通知同步的认证代次，前台、服务和 Worker 共同观察，不受头像/权限水合影响。 */
+    val notificationSyncSession: StateFlow<NotificationSyncSessionSnapshot?> = _notificationSyncSession.asStateFlow()
+
+    /** 核验通知结果仍属于当前认证代次。 */
+    fun isNotificationSyncSessionCurrent(snapshot: NotificationSyncSessionSnapshot): Boolean = synchronized(sessionLock) {
+        notificationSyncAuth(snapshot) != null
+    }
+
+    /** 在认证锁内提交当前通知批次，避免登出/重登与迟到结果的本地副作用交错。 */
+    fun commitNotificationSyncIfCurrent(snapshot: NotificationSyncSessionSnapshot, commit: () -> Int): Int = synchronized(sessionLock) {
+        if (notificationSyncAuth(snapshot) == null) 0 else commit()
+    }
+
+    /** 在会话锁内解析通知快照，仅接受本仓库当前认证代次。 */
+    private fun notificationSyncAuth(snapshot: NotificationSyncSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== notificationSyncSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
     private val dashboardResourceSessionOwner = Any()
     private val _dashboardResourceSession = MutableStateFlow<DashboardResourceSessionSnapshot?>(null)
     /** 仪表盘实时指标的认证代次；资料水合不重启轮询，登出或切换登录使旧轮次失效。 */
@@ -298,6 +319,10 @@ class MoviePilotRepository(context: Context) {
             cachedMarketPlugins = null
         }
         _session.value = next
+        _notificationSyncSession.value = if (next is SessionState.Authenticated) {
+            _notificationSyncSession.value?.takeIf { !advancesGeneration }
+                ?: NotificationSyncSessionSnapshot(notificationSyncSessionOwner, sessionGeneration)
+        } else null
         _dashboardResourceSession.value = if (next is SessionState.Authenticated) {
             _dashboardResourceSession.value?.takeIf { !advancesGeneration }
                 ?: DashboardResourceSessionSnapshot(dashboardResourceSessionOwner, sessionGeneration)
@@ -936,6 +961,7 @@ class MoviePilotRepository(context: Context) {
         callTimeoutSeconds: Long? = null,
         cancellable: Boolean = false,
         expectedResourceSession: DashboardResourceSessionSnapshot? = null,
+        expectedNotificationSession: NotificationSyncSessionSnapshot? = null,
     ): Result<NativeHttpResponse> {
         if (!musicEnabled.value && (
                 segments.firstOrNull() == "music" ||
@@ -987,6 +1013,19 @@ class MoviePilotRepository(context: Context) {
                 }
                 handler
             }
+        } else if (expectedNotificationSession != null) {
+            synchronized(sessionLock) {
+                val expectedAuth = notificationSyncAuth(expectedNotificationSession)
+                if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
+                    return Result.failure(IllegalStateException("请求所属会话已切换"))
+                }
+                val handler: () -> Unit = {
+                    synchronized(sessionLock) {
+                        if (notificationSyncAuth(expectedNotificationSession) != null) logout("登录状态已过期，请重新登录")
+                    }
+                }
+                handler
+            }
         } else captureAuthFailureHandler(url, auth.token)
         val resp = runCatching {
             transport.execute(
@@ -998,9 +1037,13 @@ class MoviePilotRepository(context: Context) {
                 readTimeoutSeconds = readTimeoutSeconds,
                 callTimeoutSeconds = callTimeoutSeconds,
                 cancellable = cancellable,
-                authFailureHandlerOverride = if (expectedResourceSession != null) onAuthFailure else null,
+                authFailureHandlerOverride = if (expectedResourceSession != null || expectedNotificationSession != null) onAuthFailure else null,
             )
-        }.getOrElse { return Result.failure(it) }
+        }.getOrElse {
+            if (cancellable) currentCoroutineContext().ensureActive()
+            return Result.failure(it)
+        }
+        if (cancellable) currentCoroutineContext().ensureActive()
 
         if (RustCoreBridge.classifyAuthStatus(resp.status, resp.body) == "logout") {
             onAuthFailure?.invoke()
@@ -5704,19 +5747,39 @@ class MoviePilotRepository(context: Context) {
      * 若旧版后端返回 404 则回退 `GET /api/v1/message/web` 并仅保留 `action == 1` 发送记录）。
      * 网络异常或非 2xx 时返回 `null`，避免误改本地通知增量水位。
      */
-    suspend fun fetchSentNotifications(count: Int = 20): List<SentNotificationItemDto>? {
+    suspend fun fetchSentNotifications(
+        count: Int = 20,
+        expectedSession: NotificationSyncSessionSnapshot? = notificationSyncSession.value,
+    ): List<SentNotificationItemDto>? {
+        currentCoroutineContext().ensureActive()
+        val snapshot = expectedSession ?: return null
+        val auth = synchronized(sessionLock) { notificationSyncAuth(snapshot) } ?: return null
         val primaryResp = authedRequest(
             listOf("message", "notification"),
             query = listOf("page" to "1", "count" to count.toString()),
+            expectedSession = auth,
+            expectedNotificationSession = snapshot,
+            cancellable = true,
+            readTimeoutSeconds = 15,
+            callTimeoutSeconds = 20,
         ).getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (!isNotificationSyncSessionCurrent(snapshot)) return null
         val effectiveResp = if (primaryResp != null && primaryResp.status == 404) {
             authedRequest(
                 listOf("message", "web"),
                 query = listOf("page" to "1", "size" to count.toString()),
+                expectedSession = auth,
+                expectedNotificationSession = snapshot,
+                cancellable = true,
+                readTimeoutSeconds = 15,
+                callTimeoutSeconds = 20,
             ).getOrNull()
         } else {
             primaryResp
         }
+        currentCoroutineContext().ensureActive()
+        if (!isNotificationSyncSessionCurrent(snapshot)) return null
         if (effectiveResp == null || effectiveResp.status !in 200..299) return null
         val fromFallback = primaryResp?.status == 404
         return extractArray(effectiveResp.body).mapNotNull { el ->

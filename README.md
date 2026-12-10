@@ -80,6 +80,8 @@ bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
 
 ### 3. Android（Jetpack Compose + Rust UniFFI）
 
+在「设置 → 通知与个性化」中可开启默认关闭的「锁屏后台保活」。登录且通知同步开启时，服务以常驻通知尽力维持后台 30 秒轮询；关闭保活或退出登录后停止。Android 15+ 的 dataSync 后台运行受每 24 小时累计 6 小时配额限制，且不能绕过 Doze、强停或厂商后台限制；未开启或服务停止时由 WorkManager 低频兜底。
+
 ```zsh
 # 一键交叉编译 Rust 内核、运行单测并构建校验 Release APK
 bash tools/android/build-android.sh artifacts
