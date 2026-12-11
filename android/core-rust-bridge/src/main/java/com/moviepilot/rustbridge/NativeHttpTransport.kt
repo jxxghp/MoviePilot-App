@@ -13,10 +13,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,7 +33,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import java.util.concurrent.ConcurrentHashMap
+import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -47,47 +52,45 @@ data class NativeHttpResponse(
 /** Agent 业务帧保留真实响应控制头，避免 ACK 通道被误当成助手正文流。 */
 data class NativeAgentSseFrame(val event: SseEventFfi, val controlHeader: String?)
 
-/** 轻量线程安全内存 CookieJar：保存服务端同源短效资源 Cookie（如 MoviePilot 图片代理 Cookie）。 */
-private class InMemoryCookieJar : CookieJar {
-    private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
+/** 单次图片 Call 的实例和 Bearer 快照，后续代理重试与重定向不重新读取全局 Provider。 */
+private data class NativeImageRequest(val serverUrl: String?, val token: String?)
 
-    /** 按主机保存仍有效的响应 Cookie，同名同路径的新回执替换旧值。 */
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (cookies.isEmpty()) return
-        val list = store.computeIfAbsent(url.host) { mutableListOf() }
-        synchronized(list) {
-            cookies.forEach { incoming ->
-                list.removeAll { it.name == incoming.name && it.path == incoming.path }
-                if (incoming.expiresAt > System.currentTimeMillis()) {
-                    list.add(incoming)
-                }
-            }
+/** 响应正文完整读取或关闭后，用原请求快照接收 trailers，保留流式读取与取消语义。 */
+private class CookieResponseBody(
+    private val delegate: ResponseBody,
+    private val response: Response,
+    private val cookieRequest: NativeCookieRequest,
+    private val url: HttpUrl,
+) : ResponseBody() {
+    private var trailersSaved = false
+    private val source = object : ForwardingSource(delegate.source()) {
+        /** 仅在真实 EOF 后处理尾部，不提前读流或把截断内容当成完整响应。 */
+        override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also {
+            if (it == -1L) saveTrailers()
         }
-    }
 
-    /** 清除已过期项后按 Cookie 域、路径和安全属性匹配请求。 */
-    override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val list = store[url.host] ?: return emptyList()
-        val now = System.currentTimeMillis()
-        return synchronized(list) {
-            list.removeAll { it.expiresAt <= now }
-            list.filter { it.matches(url) }
+        /** 关闭可能由 OkHttp 有界排空尾部；未读完或取消导致的不可用 trailers 不续签。 */
+        override fun close() {
+            try { super.close() } finally { saveTrailers() }
         }
+    }.buffer()
+
+    /** 保留原 MIME，不改变调用方解码或文件类型判断。 */
+    override fun contentType() = delegate.contentType()
+
+    /** 保留已知长度和流式未知长度，不为 Cookie 处理缓存整个响应体。 */
+    override fun contentLength(): Long = delegate.contentLength()
+
+    /** 所有读取共用原流和单个尾部观察器。 */
+    override fun source(): BufferedSource = source
+
+    /** OkHttp 只允许在正文结束后读取 trailers；无论在何线程完成都只写回原代次。 */
+    private fun saveTrailers() {
+        if (trailersSaved) return
+        val trailers = runCatching { response.trailers() }.getOrNull() ?: return
+        trailersSaved = true
+        cookieRequest.save(url, Cookie.parseAll(url, trailers))
     }
-
-    /** 注销时清空当前传输保存的全部短效 Cookie。 */
-    fun clear() {
-        store.clear()
-    }
-}
-
-/** 单次请求已有完整 Cookie 头时只接收响应，避免 OkHttp 用资源 Cookie 覆盖手动合并的 CF Cookie。 */
-private class ManualRequestCookieJar(private val delegate: CookieJar) : CookieJar {
-    /** 保留同源响应的短效资源 Cookie 更新。 */
-    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = delegate.saveFromResponse(url, cookies)
-
-    /** 请求已固定完整 Cookie 头，空列表使 OkHttp 保留该头。 */
-    override fun loadForRequest(url: HttpUrl): List<Cookie> = emptyList()
 }
 
 /**
@@ -99,7 +102,7 @@ class NativeHttpTransport(
     @Volatile var authFailureHandlerProvider: ((requestUrl: String, token: String) -> (() -> Unit)?)? = null,
     @Volatile var cfAccessTokenProvider: ((requestUrl: String) -> String?)? = null,
 ) {
-    private val cookieJar = InMemoryCookieJar()
+    private val cookieSessions = NativeCookieSessions()
     private val defaultClient: OkHttpClient = buildClient(trustAll = false)
     private val selfSignedClient: OkHttpClient by lazy { buildClient(trustAll = true) }
 
@@ -107,35 +110,69 @@ class NativeHttpTransport(
     private fun client(): OkHttpClient =
         if (allowSelfSignedTls()) selfSignedClient else defaultClient
 
-    /**
-     * 仅为已授权同源请求合并 `Cookie: CF_Authorization=...`（保留 `resource_token`）与 `cf-access-token`；
-     * 绝不触碰 `Authorization: Bearer`。
-     */
-    private fun applyCloudflareAccessHeaders(
-        reqBuilder: Request.Builder,
-        requestUrl: String,
-        explicitCookieHeader: String? = null,
-    ) {
-        val cfToken = cfAccessTokenProvider?.invoke(requestUrl)?.trim().orEmpty()
-        if (cfToken.isEmpty()) return
-        val jarCookie = requestUrl.toHttpUrlOrNull()?.let { parsed ->
-            cookieJar.loadForRequest(parsed).joinToString("; ") { "${it.name}=${it.value}" }
-        }.orEmpty()
-        val baseCookie = listOfNotNull(
-            jarCookie.takeIf { it.isNotEmpty() },
-            explicitCookieHeader?.takeIf { it.isNotBlank() },
-        ).joinToString("; ")
-        val merged = RustCoreBridge.mergeCloudflareAccessCookie(baseCookie, cfToken)
-        if (merged.isNotEmpty()) {
-            reqBuilder.header("Cookie", merged)
-        }
-        reqBuilder.header("cf-access-token", cfToken)
+    /** 撤销旧 Cookie 代次并绑定仓库的新认证；调用方应在既有认证锁内完成。 */
+    fun replaceCookieSession(serverUrl: String?, token: String?) = cookieSessions.replace(serverUrl, token)
+
+    /** 请求入口同步捕获原代次和 CF Token，不能在 IO 线程按同名新登录重新取资格。 */
+    fun captureCookieRequest(url: String, token: String?): NativeCookieRequest {
+        val original = cookieSessions.capture(url, token)
+        if (!original.permits(url)) return original
+        return original.withCloudflareToken(cfAccessTokenProvider?.invoke(url))
     }
 
-    /** 只通知发起请求时捕获的会话，不能用返回响应时的新会话处理旧 401。 */
-    private fun notifyAuthDecision(handler: (() -> Unit)?, status: Int, body: String): String {
+    /** 登录尝试独占空 Cookie 容器；认证前只可补充本实例 CF 资格，不继承旧账号 Cookie。 */
+    internal fun beginLoginCookieRequest(serverUrl: String): NativeCookieRequest {
+        val candidate = cookieSessions.beginLogin(serverUrl)
+        return refreshLoginCookieRequest(candidate, serverUrl)
+    }
+
+    /** 刷新同一候选快照的 CF 资格，不因等待 Provider 而改绑活动认证代次或其它实例。 */
+    internal fun refreshLoginCookieRequest(original: NativeCookieRequest, url: String): NativeCookieRequest {
+        val base = original.serverUrl ?: return NativeCookieRequest.NONE
+        if (!original.isLoginCandidateFor(base) || !original.permits(url)) return NativeCookieRequest.NONE
+        return original.withCloudflareToken(cfAccessTokenProvider?.invoke(url))
+    }
+
+    /** 存储提交和新会话激活后移交本认证事务 Cookie；不从任何原活动 Jar 复制资源资格。 */
+    internal fun promoteLoginCookies(original: NativeCookieRequest, serverUrl: String, token: String) =
+        cookieSessions.promoteLogin(original, serverUrl, token)
+
+    /** 每一网络跳都使用同一请求快照，统一合并资源与 CF Cookie，并剥离外源或已撤销凭据。 */
+    private fun interceptCookieBoundary(chain: Interceptor.Chain): Response {
+        val original = chain.request()
+        val requestScope = original.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE
+        val url = original.url
+        val builder = original.newBuilder()
+        if (requestScope.permits(url.toString())) {
+            requestScope.token?.let { builder.header("Authorization", "Bearer $it") }
+            val explicitPairs = original.header("Cookie").orEmpty().split(';').map(String::trim)
+                .filter { it.substringBefore('=').isNotEmpty() && it.contains('=') }
+                .distinctBy { it.substringBefore('=') }
+            val explicitNames = explicitPairs.map { it.substringBefore('=') }.toSet()
+            val resourcePairs = requestScope.cookies(url).sortedByDescending { it.path.length }
+                .filter { it.name !in explicitNames }.map { "${it.name}=${it.value}" }
+            val baseCookie = (resourcePairs + explicitPairs).joinToString("; ")
+            val cfToken = requestScope.cloudflareToken
+            val merged = if (cfToken != null) RustCoreBridge.mergeCloudflareAccessCookie(baseCookie, cfToken) else baseCookie
+            builder.removeHeader("Cookie")
+            if (merged.isNotBlank()) builder.header("Cookie", merged)
+            if (cfToken != null) builder.header("cf-access-token", cfToken)
+        } else {
+            builder.removeHeader("Authorization").removeHeader("Cookie").removeHeader("cf-access-token")
+                .removeHeader("CF-Access-Client-Id").removeHeader("CF-Access-Client-Secret")
+        }
+        val response = chain.proceed(builder.build())
+        requestScope.save(url, Cookie.parseAll(url, response.headers))
+        val body = response.body ?: return response
+        return response.newBuilder().body(CookieResponseBody(body, response, requestScope, url)).build()
+    }
+
+    /** 只有原请求 Cookie 资格仍有效才通知失效处理器，防止同 Token 的迟捕获回调注销新登录。 */
+    private fun notifyAuthDecision(handler: (() -> Unit)?, status: Int, body: String, request: Request): String {
         val decision = RustCoreBridge.classifyAuthStatus(status, body)
-        if (decision == "logout") handler?.invoke()
+        if (decision == "logout" && request.tag(NativeCookieRequest::class.java)?.permits(request.url.toString()) == true) {
+            handler?.invoke()
+        }
         return decision
     }
 
@@ -143,28 +180,26 @@ class NativeHttpTransport(
     private fun authFailureHandler(url: String, token: String?): (() -> Unit)? =
         token?.takeIf { it.isNotBlank() }?.let { authFailureHandlerProvider?.invoke(url, it) }
 
-    /** 释放当前会话短效资源 Cookie。 */
-    fun clearCookies() {
-        cookieJar.clear()
-    }
+    /** 清除同时撤销在途请求的 Cookie 写入资格。 */
+    fun clearCookies() = cookieSessions.clear()
 
-    /** 导出当前同源内存 Cookie 列表（供 Media3 播放请求与 Vue 插件隔离容器复用，不跨源泄漏）。 */
-    fun exportCookieHeader(rawUrl: String): String {
+    /** 导出本次快照仍可使用的同实例 Cookie，不能拼接旧 Bearer 与新登录 Cookie。 */
+    fun exportCookieHeader(rawUrl: String, cookieRequest: NativeCookieRequest = captureCookieRequest(rawUrl, null)): String {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return ""
-        val base = cookieJar.loadForRequest(parsed).joinToString("; ") { "${it.name}=${it.value}" }
-        val cfToken = cfAccessTokenProvider?.invoke(rawUrl)?.trim().orEmpty()
-        return if (cfToken.isNotEmpty()) RustCoreBridge.mergeCloudflareAccessCookie(base, cfToken) else base
+        if (!cookieRequest.permits(rawUrl)) return ""
+        val base = cookieRequest.cookies(parsed).joinToString("; ") { "${it.name}=${it.value}" }
+        val cfToken = cookieRequest.cloudflareToken
+        return if (cfToken != null) RustCoreBridge.mergeCloudflareAccessCookie(base, cfToken) else base
     }
 
-    /** 导出单条 `Set-Cookie` 格式字符串列表（供 WebView `CookieManager.setCookie` 逐条写入）。 */
-    fun exportSetCookieEntries(rawUrl: String): List<String> {
+    /** 导出原始安全、域、路径及有效期属性，供隔离 WebView 逐条写入同实例 Cookie。 */
+    fun exportSetCookieEntries(rawUrl: String, cookieRequest: NativeCookieRequest = captureCookieRequest(rawUrl, null)): List<String> {
         val parsed = rawUrl.toHttpUrlOrNull() ?: return emptyList()
-        val entries = cookieJar.loadForRequest(parsed).map { c ->
-            "${c.name}=${c.value}; Path=${c.path.ifBlank { "/" }}"
-        }.toMutableList()
-        val cfToken = cfAccessTokenProvider?.invoke(rawUrl)?.trim().orEmpty()
-        if (cfToken.isNotEmpty()) {
-            entries.removeAll { it.startsWith("CF_Authorization=", ignoreCase = true) }
+        if (!cookieRequest.permits(rawUrl)) return emptyList()
+        val entries = cookieRequest.exportCookies(parsed).map(Cookie::toString).toMutableList()
+        val cfToken = cookieRequest.cloudflareToken
+        if (cfToken != null) {
+            entries.removeAll { it.substringBefore('=').equals("CF_Authorization", ignoreCase = true) }
             entries.add("CF_Authorization=$cfToken; Path=/")
         }
         return entries
@@ -178,31 +213,33 @@ class NativeHttpTransport(
         body: String? = null,
         destFile: File,
         contentType: String = "application/json; charset=utf-8",
-    ): Boolean = withContext(Dispatchers.IO) {
+        cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
+    ): Boolean {
         val onAuthFailure = authFailureHandler(url, token)
-        val reqBuilder = Request.Builder().url(url)
-        if (!token.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer $token")
-        }
-        applyCloudflareAccessHeaders(reqBuilder, url)
-        val reqBody = body?.toRequestBody(contentType.toMediaType())
-        when (method.uppercase()) {
-            "POST" -> reqBuilder.post(reqBody ?: "".toRequestBody(contentType.toMediaType()))
-            else -> reqBuilder.get()
-        }
-        val dlClient = client().newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
-        dlClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val errBody = resp.body?.string().orEmpty()
-                notifyAuthDecision(onAuthFailure, resp.code, errBody)
-                return@use false
+        return withContext(Dispatchers.IO) {
+            val reqBuilder = Request.Builder().url(url).tag(NativeCookieRequest::class.java, cookieRequest)
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
             }
-            val stream = resp.body?.byteStream() ?: return@use false
-            destFile.parentFile?.mkdirs()
-            destFile.outputStream().use { out ->
-                stream.copyTo(out, bufferSize = 32 * 1024)
+            val reqBody = body?.toRequestBody(contentType.toMediaType())
+            when (method.uppercase()) {
+                "POST" -> reqBuilder.post(reqBody ?: "".toRequestBody(contentType.toMediaType()))
+                else -> reqBuilder.get()
             }
-            destFile.length() > 0L
+            val dlClient = client().newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+            dlClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string().orEmpty()
+                    notifyAuthDecision(onAuthFailure, resp.code, errBody, resp.request)
+                    return@use false
+                }
+                val stream = resp.body?.byteStream() ?: return@use false
+                destFile.parentFile?.mkdirs()
+                destFile.outputStream().use { out ->
+                    stream.copyTo(out, bufferSize = 32 * 1024)
+                }
+                destFile.length() > 0L
+            }
         }
     }
 
@@ -216,25 +253,20 @@ class NativeHttpTransport(
         maxBytes: Long,
         authFailureHandlerOverride: (() -> Unit)? = null,
         includeInstanceCredentials: Boolean = true,
+        cookieRequest: NativeCookieRequest = if (includeInstanceCredentials) captureCookieRequest(url, token) else NativeCookieRequest.NONE,
     ): ByteArray? {
         if (maxBytes <= 0L) return null
         val onAuthFailure = if (includeInstanceCredentials) {
             authFailureHandlerOverride ?: authFailureHandler(url, token)
         } else null
         return withContext(Dispatchers.IO) {
-            val reqBuilder = Request.Builder().url(url).get()
+            val reqBuilder = Request.Builder().url(url)
+                .tag(NativeCookieRequest::class.java, if (includeInstanceCredentials) cookieRequest else NativeCookieRequest.NONE).get()
             if (includeInstanceCredentials) {
                 if (!token.isNullOrBlank()) reqBuilder.header("Authorization", "Bearer $token")
-                applyCloudflareAccessHeaders(reqBuilder, url)
             }
             val request = reqBuilder.build()
-            val call = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).apply {
-                // Cookie 本身不区分端口，不能只删除 Bearer 就宣称跨源隔离完成。
-                if (!includeInstanceCredentials) cookieJar(CookieJar.NO_COOKIES)
-                else if (request.header("Cookie") != null) {
-                    cookieJar(ManualRequestCookieJar(this@NativeHttpTransport.cookieJar))
-                }
-            }.build().newCall(request)
+            val call = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(request)
             suspendCancellableCoroutine { continuation ->
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
@@ -250,7 +282,7 @@ class NativeHttpTransport(
                                 if (!continuation.isActive) return
                                 if (!resp.isSuccessful) {
                                     val body = resp.body?.string().orEmpty()
-                                    if (continuation.isActive) notifyAuthDecision(onAuthFailure, resp.code, body)
+                                    if (continuation.isActive) notifyAuthDecision(onAuthFailure, resp.code, body, resp.request)
                                     null
                                 } else readBoundedAttachmentBody(resp, maxBytes)
                             }
@@ -301,6 +333,18 @@ class NativeHttpTransport(
             maxRequestsPerHost = 16
         }
         return client().newBuilder()
+            .apply {
+                interceptors().add(0, Interceptor { chain ->
+                    val original = chain.request()
+                    val server = serverUrlProvider()
+                    val token = tokenProvider()
+                    val scope = if (server.isNullOrBlank()) NativeCookieRequest.NONE
+                        else original.tag(NativeCookieRequest::class.java) ?: captureCookieRequest(server, token)
+                    chain.proceed(original.newBuilder()
+                        .tag(NativeCookieRequest::class.java, scope.restrictedTo(server))
+                        .tag(NativeImageRequest::class.java, NativeImageRequest(server, token)).build())
+                })
+            }
             .dispatcher(imageDispatcher)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -309,8 +353,10 @@ class NativeHttpTransport(
             .addInterceptor { chain ->
                 val original = chain.request()
                 val reqUrl = original.url.toString()
-                val server = serverUrlProvider()
-                val token = tokenProvider()
+                val fixedImage = original.tag(NativeImageRequest::class.java)
+                val server = fixedImage?.serverUrl
+                val token = fixedImage?.token
+                val cookieRequest = original.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE
                 val isSameOrigin = !server.isNullOrBlank() && RustCoreBridge.containsUrl(server, reqUrl)
                 if (isSameOrigin) {
                     val firstResp = chain.proceed(original)
@@ -318,9 +364,10 @@ class NativeHttpTransport(
                         reqUrl.contains("/api/v1/system/img/") ||
                             reqUrl.contains("/api/v1/system/cache/image") ||
                             reqUrl.contains("/api/v1/mediaserver/chapter-image")
-                    if (firstResp.code == 401 && isImageEndpoint && !server.isNullOrBlank() && !token.isNullOrBlank()) {
+                    if (firstResp.code == 401 && isImageEndpoint && !server.isNullOrBlank() &&
+                        !token.isNullOrBlank() && cookieRequest.permits(server)) {
                         firstResp.close()
-                        primeMediaSourceCookie(server, token)
+                        primeMediaSourceCookie(server, token, cookieRequest)
                         return@addInterceptor chain.proceed(original)
                     }
                     val isHtmlSpaFallback = firstResp.isSuccessful &&
@@ -360,43 +407,19 @@ class NativeHttpTransport(
                 val body = response.body ?: return@addInterceptor response
                 response.newBuilder().body(ImageResponseBody(body)).build()
             }
-            // 网络拦截器每一跳执行；应用拦截器只执行首跳，无法隔离重定向凭据。
-            .addNetworkInterceptor { chain ->
-                val original = chain.request()
-                val reqUrl = original.url.toString()
-                val server = serverUrlProvider()
-                val token = tokenProvider()
-                val isSameOrigin = !server.isNullOrBlank() && RustCoreBridge.containsUrl(server, reqUrl)
-                val nextReq = if (isSameOrigin) {
-                    val rb = original.newBuilder()
-                    if (!token.isNullOrBlank()) {
-                        rb.header("Authorization", "Bearer $token")
-                    }
-                    applyCloudflareAccessHeaders(rb, reqUrl, original.header("Cookie"))
-                    rb.build()
-                } else {
-                    original.newBuilder()
-                        .removeHeader("Authorization")
-                        .removeHeader("Cookie")
-                        .removeHeader("cf-access-token")
-                        .removeHeader("CF-Access-Client-Id")
-                        .removeHeader("CF-Access-Client-Secret")
-                        .build()
-                }
-                chain.proceed(nextReq)
-            }
             .build()
     }
 
     /** 预热或续签同源短效媒体资源 Cookie（供 `/api/v1/system/img/` 与 `/system/cache/image` 401 自动重试使用）。 */
-    private fun primeMediaSourceCookie(server: String, token: String) {
+    private fun primeMediaSourceCookie(server: String, token: String, cookieRequest: NativeCookieRequest) {
+        if (!cookieRequest.permits(server)) return
         runCatching {
             val primeUrl = "${server.trimEnd('/')}/api/v1/media/source"
             val primeBuilder = Request.Builder()
                 .url(primeUrl)
+                .tag(NativeCookieRequest::class.java, cookieRequest)
                 .header("Authorization", "Bearer $token")
                 .header("Accept", "application/json")
-            applyCloudflareAccessHeaders(primeBuilder, primeUrl)
             client().newCall(primeBuilder.build()).execute().close()
         }
     }
@@ -414,12 +437,14 @@ class NativeHttpTransport(
         /** 直连失败后只向实例图片代理重试，必要时先续签资源 Cookie。 */
         fun retryViaProxy(): okhttp3.Response {
             val fallbackUrl = externalFallbackUrlProvider?.invoke(reqUrl)
+                ?.takeIf { !server.isNullOrBlank() && RustCoreBridge.containsUrl(server, it) }
                 ?: "${server!!.trimEnd('/')}/api/v1/system/img/1?imgurl=${java.net.URLEncoder.encode(reqUrl, "UTF-8")}&cache=false"
             val fallbackReq = request.newBuilder().url(fallbackUrl).build()
             val retryResp = chain.proceed(fallbackReq)
-            if (retryResp.code == 401 && !server.isNullOrBlank() && !token.isNullOrBlank()) {
+            if (retryResp.code == 401 && !server.isNullOrBlank() && !token.isNullOrBlank() &&
+                request.tag(NativeCookieRequest::class.java)?.permits(server) == true) {
                 retryResp.close()
-                primeMediaSourceCookie(server, token)
+                primeMediaSourceCookie(server, token, request.tag(NativeCookieRequest::class.java) ?: NativeCookieRequest.NONE)
                 return chain.proceed(fallbackReq)
             }
             return retryResp
@@ -430,7 +455,8 @@ class NativeHttpTransport(
                 directResp.isSuccessful ||
                 (skipProxyOnNotFound && directResp.code == 404) ||
                 server.isNullOrBlank() ||
-                token.isNullOrBlank()
+                token.isNullOrBlank() ||
+                request.tag(NativeCookieRequest::class.java)?.permits(server) != true
             ) {
                 directResp
             } else {
@@ -438,7 +464,8 @@ class NativeHttpTransport(
                 retryViaProxy()
             }
         } catch (ioe: java.io.IOException) {
-            if (server.isNullOrBlank() || token.isNullOrBlank()) throw ioe
+            if (server.isNullOrBlank() || token.isNullOrBlank() ||
+                request.tag(NativeCookieRequest::class.java)?.permits(server) != true) throw ioe
             retryViaProxy()
         }
     }
@@ -472,7 +499,18 @@ class NativeHttpTransport(
     /** 构建共享传输客户端；普通 REST、SSE 和附件均禁止自动跟随重定向。 */
     private fun buildClient(trustAll: Boolean): OkHttpClient {
         val builder = OkHttpClient.Builder()
-            .cookieJar(cookieJar)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .addInterceptor { chain ->
+                // 普通入口已同步固定 tag；仅直接使用原生图片客户端的缺失 tag Call 在此捕获一次。
+                val original = chain.request()
+                val tagged = if (original.tag(NativeCookieRequest::class.java) == null) {
+                    val token = original.header("Authorization")?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")
+                    original.newBuilder().tag(NativeCookieRequest::class.java,
+                        captureCookieRequest(original.url.toString(), token)).build()
+                } else original
+                chain.proceed(tagged)
+            }
+            .addNetworkInterceptor(::interceptCookieBoundary)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -513,71 +551,73 @@ class NativeHttpTransport(
         callTimeoutSeconds: Long? = null,
         cancellable: Boolean = false,
         authFailureHandlerOverride: (() -> Unit)? = null,
-    ): NativeHttpResponse = withContext(Dispatchers.IO) {
+        cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
+    ): NativeHttpResponse {
         // 资源请求在仓库锁内固定代次；禁止延迟到 IO 调度后按同 URL/token 重新绑定新会话。
         val onAuthFailure = authFailureHandlerOverride ?: authFailureHandler(url, token)
-        val reqBuilder = Request.Builder().url(url)
-        if (!token.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer $token")
-        }
-        extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-        applyCloudflareAccessHeaders(reqBuilder, url, extraHeaders.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value)
-        val requestBody = body?.toRequestBody(contentType.toMediaType())
-        when (method.uppercase()) {
-            "GET" -> reqBuilder.get()
-            "POST" -> reqBuilder.post(requestBody ?: "".toRequestBody(contentType.toMediaType()))
-            "PUT" -> reqBuilder.put(requestBody ?: "".toRequestBody(contentType.toMediaType()))
-            "DELETE" -> if (requestBody != null) reqBuilder.delete(requestBody) else reqBuilder.delete()
-            "PATCH" -> reqBuilder.patch(requestBody ?: "".toRequestBody(contentType.toMediaType()))
-            else -> reqBuilder.method(method.uppercase(), requestBody)
-        }
-        val callClient = if (readTimeoutSeconds != null || callTimeoutSeconds != null) {
-            client().newBuilder().apply {
-                if (readTimeoutSeconds != null) readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
-                if (callTimeoutSeconds != null) callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
-            }.build()
-        } else {
-            client()
-        }
-        val call = callClient.newCall(reqBuilder.build())
-        if (cancellable) return@withContext suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                /** 取消后的网络失败不再投递；活动调用正常向协程传播异常。 */
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(e)
-                }
-
-                /** 在 OkHttp 回调线程读完并关闭响应体，不阻塞主线程或取消调用方。 */
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        val snapshot = response.use { resp ->
-                            if (!continuation.isActive) return
-                            val bodyText = resp.body?.string().orEmpty()
-                            if (!continuation.isActive) return
-                            notifyAuthDecision(onAuthFailure, resp.code, bodyText)
-                            NativeHttpResponse(
-                                status = resp.code,
-                                body = bodyText,
-                                headers = resp.headers.names().associateWith { resp.headers[it].orEmpty() },
-                            )
-                        }
-                        if (continuation.isActive) continuation.resume(snapshot)
-                    } catch (failure: Exception) {
-                        if (continuation.isActive) continuation.resumeWithException(failure)
+        return withContext(Dispatchers.IO) {
+            val reqBuilder = Request.Builder().url(url).tag(NativeCookieRequest::class.java, cookieRequest)
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+            val requestBody = body?.toRequestBody(contentType.toMediaType())
+            when (method.uppercase()) {
+                "GET" -> reqBuilder.get()
+                "POST" -> reqBuilder.post(requestBody ?: "".toRequestBody(contentType.toMediaType()))
+                "PUT" -> reqBuilder.put(requestBody ?: "".toRequestBody(contentType.toMediaType()))
+                "DELETE" -> if (requestBody != null) reqBuilder.delete(requestBody) else reqBuilder.delete()
+                "PATCH" -> reqBuilder.patch(requestBody ?: "".toRequestBody(contentType.toMediaType()))
+                else -> reqBuilder.method(method.uppercase(), requestBody)
+            }
+            val callClient = if (readTimeoutSeconds != null || callTimeoutSeconds != null) {
+                client().newBuilder().apply {
+                    if (readTimeoutSeconds != null) readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                    if (callTimeoutSeconds != null) callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+                }.build()
+            } else {
+                client()
+            }
+            val call = callClient.newCall(reqBuilder.build())
+            if (cancellable) return@withContext suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    /** 取消后的网络失败不再投递；活动调用正常向协程传播异常。 */
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
                     }
-                }
-            })
-        }
-        call.execute().use { resp ->
-            val headersMap = resp.headers.names().associateWith { resp.headers[it].orEmpty() }
-            val bodyText = resp.body?.string().orEmpty()
-            notifyAuthDecision(onAuthFailure, resp.code, bodyText)
-            NativeHttpResponse(
-                status = resp.code,
-                body = bodyText,
-                headers = headersMap,
-            )
+
+                    /** 在 OkHttp 回调线程读完并关闭响应体，不阻塞主线程或取消调用方。 */
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val snapshot = response.use { resp ->
+                                if (!continuation.isActive) return
+                                val bodyText = resp.body?.string().orEmpty()
+                                if (!continuation.isActive) return
+                                notifyAuthDecision(onAuthFailure, resp.code, bodyText, resp.request)
+                                NativeHttpResponse(
+                                    status = resp.code,
+                                    body = bodyText,
+                                    headers = resp.headers.names().associateWith { resp.headers[it].orEmpty() },
+                                )
+                            }
+                            if (continuation.isActive) continuation.resume(snapshot)
+                        } catch (failure: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(failure)
+                        }
+                    }
+                })
+            }
+            call.execute().use { resp ->
+                val headersMap = resp.headers.names().associateWith { resp.headers[it].orEmpty() }
+                val bodyText = resp.body?.string().orEmpty()
+                notifyAuthDecision(onAuthFailure, resp.code, bodyText, resp.request)
+                NativeHttpResponse(
+                    status = resp.code,
+                    body = bodyText,
+                    headers = headersMap,
+                )
+            }
         }
     }
 
@@ -591,6 +631,7 @@ class NativeHttpTransport(
         bytes: ByteArray,
         formFields: Map<String, String> = emptyMap(),
         authFailureHandlerOverride: (() -> Unit)? = null,
+        cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
     ): NativeHttpResponse {
         val onAuthFailure = authFailureHandlerOverride ?: authFailureHandler(url, token)
         return withContext(Dispatchers.IO) {
@@ -604,11 +645,11 @@ class NativeHttpTransport(
             )
             val reqBuilder = Request.Builder()
                 .url(url)
+                .tag(NativeCookieRequest::class.java, cookieRequest)
                 .post(bodyBuilder.build())
             if (!token.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }
-            applyCloudflareAccessHeaders(reqBuilder, url)
             val call = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
                 .newCall(reqBuilder.build())
             executeMultipartCancellable(call, onAuthFailure)
@@ -632,7 +673,7 @@ class NativeHttpTransport(
                             if (!continuation.isActive) return
                             val body = current.body?.string().orEmpty()
                             if (!continuation.isActive) return
-                            notifyAuthDecision(onAuthFailure, current.code, body)
+                            notifyAuthDecision(onAuthFailure, current.code, body, current.request)
                             NativeHttpResponse(current.code, body,
                                 current.headers.names().associateWith { current.headers[it].orEmpty() })
                         }
@@ -650,9 +691,10 @@ class NativeHttpTransport(
         token: String?,
         bodyJson: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
+        cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
     ): Flow<SseEventFfi> {
         val onAuthFailure = authFailureHandler(url, token)
-        return streamSseFrames(url, token, bodyJson, extraHeaders, onAuthFailure, requireEventStream = false)
+        return streamSseFrames(url, token, bodyJson, extraHeaders, onAuthFailure, requireEventStream = false, cookieRequest = cookieRequest)
             .map { it.event }
     }
 
@@ -662,9 +704,18 @@ class NativeHttpTransport(
         token: String?,
         bodyJson: String,
         authFailureHandler: () -> Unit,
+    ): Flow<NativeAgentSseFrame> = streamAgentSse(url, token, bodyJson, authFailureHandler, captureCookieRequest(url, token))
+
+    /** 显式 Cookie 快照与认证处理器一起跨越 Flow 收集边界，不重新捕获当前认证。 */
+    fun streamAgentSse(
+        url: String,
+        token: String?,
+        bodyJson: String,
+        authFailureHandler: () -> Unit,
+        cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
     ): Flow<NativeAgentSseFrame> = streamSseFrames(
         url, token, bodyJson, mapOf("X-MoviePilot-Agent-Interaction" to "1"),
-        authFailureHandler, requireEventStream = true,
+        authFailureHandler, requireEventStream = true, cookieRequest = cookieRequest,
     )
 
     /**
@@ -678,15 +729,16 @@ class NativeHttpTransport(
         extraHeaders: Map<String, String>,
         onAuthFailure: (() -> Unit)?,
         requireEventStream: Boolean,
+        cookieRequest: NativeCookieRequest,
     ): Flow<NativeAgentSseFrame> = callbackFlow {
         val reqBuilder = Request.Builder()
             .url(url)
+            .tag(NativeCookieRequest::class.java, cookieRequest)
             .header("Accept", "text/event-stream")
         if (!token.isNullOrBlank()) {
             reqBuilder.header("Authorization", "Bearer $token")
         }
         extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-        applyCloudflareAccessHeaders(reqBuilder, url, extraHeaders.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value)
         if (bodyJson != null) {
             reqBuilder.post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
         } else {
@@ -699,7 +751,7 @@ class NativeHttpTransport(
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         val errorBody = response.body?.string().orEmpty()
-                        val decision = notifyAuthDecision(onAuthFailure, response.code, errorBody)
+                        val decision = notifyAuthDecision(onAuthFailure, response.code, errorBody, response.request)
                         throw IllegalStateException(
                             if (decision == "logout") "登录状态已过期" else "SSE 流式连接失败 (HTTP ${response.code})",
                         )

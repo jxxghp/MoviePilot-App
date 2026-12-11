@@ -89,6 +89,7 @@ class LoginAttemptSnapshot internal constructor(
     val serverUrl: String,
     internal val keepLogin: Boolean,
     internal val rememberCredentials: Boolean,
+    internal val cookies: NativeCookieRequest,
 )
 
 /** 旧尝试的正常终止，不将离页或重试误报为网络错误。 */
@@ -118,6 +119,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private var sessionGeneration = 0L
     private val loginAttemptOwner = Any()
     private var loginAttemptGeneration = 0L
+    private var pendingLoginCookies: NativeCookieRequest? = null
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
     private val agentConversationSessionOwner = Any()
@@ -337,6 +339,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             cloudflareOAuth.accessTokenForUrl(requestUrl)
         }
         transport.authFailureHandlerProvider = ::captureAuthFailureHandler
+        // 仓库未激活实例时禁用 Cookie；独立传输测试的无实例模式不能成为业务默认资格。
+        transport.replaceCookieSession(null, null)
         restoreSessionIfPossible()
     }
 
@@ -356,7 +360,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         invalidatesLoginAttempt: Boolean = true,
     ) = synchronized(sessionLock) {
         if (advancesGeneration) {
-            if (invalidatesLoginAttempt) loginAttemptGeneration++
+            if (invalidatesLoginAttempt) {
+                loginAttemptGeneration++
+                pendingLoginCookies?.revoke()
+                pendingLoginCookies = null
+            }
             sessionGeneration++
             // 这里只排队撤销，不在认证锁内跨调度器等待；固定 service 资格立即失效。
             cachedAgentConversation?.second?.revokeScope()
@@ -364,6 +372,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             _pluginInstalledListSync.value = null
             cachedInstalledPlugins = null
             cachedMarketPlugins = null
+            val serverUrl = when (next) {
+                is SessionState.Authenticated -> next.serverUrl
+                is SessionState.NeedsLogin -> next.serverUrl
+                SessionState.Unconnected -> null
+            }
+            transport.replaceCookieSession(serverUrl, (next as? SessionState.Authenticated)?.token)
         }
         _session.value = next
         if (next is SessionState.Authenticated) {
@@ -391,14 +405,21 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 提交按钮同步捕获尝试；新认证同时撤销密码、OTP 和两种通行密钥的旧尝试。 */
     fun beginLoginAttempt(serverUrl: String): LoginAttemptSnapshot = synchronized(sessionLock) {
         loginAttemptGeneration++
+        pendingLoginCookies?.revoke()
         val normalized = RustCoreBridge.normalizeAddress(serverUrl).getOrNull()
+        val cookies = transport.beginLoginCookieRequest(normalized ?: serverUrl)
+        pendingLoginCookies = cookies
         LoginAttemptSnapshot(loginAttemptOwner, loginAttemptGeneration, normalized ?: serverUrl,
-            secretStore.keepLogin, normalized != null && secretStore.remembersCredentials(normalized))
+            secretStore.keepLogin, normalized != null && secretStore.remembersCredentials(normalized), cookies)
     }
 
     /** 仅撤销本页面持有的尝试，不影响后来页面或另一实例开始的新尝试。 */
     fun cancelLoginAttempt(attempt: LoginAttemptSnapshot) = synchronized(sessionLock) {
-        if (isLoginAttemptCurrent(attempt)) loginAttemptGeneration++
+        if (isLoginAttemptCurrent(attempt)) {
+            loginAttemptGeneration++
+            attempt.cookies.revoke()
+            if (pendingLoginCookies === attempt.cookies) pendingLoginCookies = null
+        }
     }
 
     /** 页面显示结果和跳转前再次核验；成功激活会话本身不会作废此凭证。 */
@@ -420,6 +441,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     } catch (error: LoginAttemptExpiredException) {
         currentCoroutineContext().ensureActive()
         LoginOutcome.Failure("", canceled = true)
+    } finally {
+        synchronized(sessionLock) {
+            // 拒绝错仓库或错实例调用不应撤销原提交者仍可使用的认证事务。
+            if (attempt.owner === loginAttemptOwner &&
+                RustCoreBridge.normalizeAddress(serverUrl).getOrDefault(serverUrl) == attempt.serverUrl
+            ) {
+                attempt.cookies.revoke()
+                if (pendingLoginCookies === attempt.cookies) pendingLoginCookies = null
+            }
+        }
     }
 
     /** 捕获普通网络异常并在成功、失败两条返回路径核对归属，绝不吞掉取消异常。 */
@@ -444,6 +475,19 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         handler
     }
+
+    /** 与原认证对象在同一锁内固定 Cookie 资格，拒绝同 URL / Token 的新登录冒充旧请求。 */
+    private fun captureRequestCookies(auth: SessionState.Authenticated): NativeCookieRequest = synchronized(sessionLock) {
+        if (_session.value !== auth) NativeCookieRequest.NONE
+        else transport.captureCookieRequest(auth.serverUrl, auth.token)
+    }
+
+    /** 登录 Cookie 只归当前认证事务；成功才移交，取消后不重绑活动会话。 */
+    private fun captureLoginCookies(attempt: LoginAttemptSnapshot, url: String): NativeCookieRequest =
+        synchronized(sessionLock) {
+            if (!isLoginAttemptCurrent(attempt)) NativeCookieRequest.NONE
+            else transport.refreshLoginCookieRequest(attempt.cookies, url)
+        }
 
     /** 从 JWT Payload 提取签发时的 `level`（用于重启恢复与 `/user/current` 未返回该字段时回退）。 */
     private fun parseJwtLevel(token: String): Int? {
@@ -661,6 +705,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     method = "POST",
                     body = form,
                     contentType = "application/x-www-form-urlencoded",
+                    cookieRequest = captureLoginCookies(attempt, url),
                 )
             }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
 
@@ -699,7 +744,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
             val identityResp = loginStep(attempt) {
                 val meUrl = RustCoreBridge.buildEndpointUrl(serverUrl, listOf("user", "current"))
-                transport.execute(cancellable = true, url = meUrl, method = "GET", token = token, authFailureHandlerOverride = {})
+                transport.execute(cancellable = true, url = meUrl, method = "GET", token = token,
+                    authFailureHandlerOverride = {}, cookieRequest = captureLoginCookies(attempt, meUrl))
             }.getOrNull()
 
             if (identityResp != null && RustCoreBridge.classifyAuthStatus(identityResp.status, identityResp.body) == "logout") {
@@ -738,7 +784,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 if (!persistLoginSecretsLocked(attempt, token, identity, username.trim() to password) { commitContext.ensureActive() }) {
                     return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
                 }
-                commitLoginSessionLocked(serverUrl, token, identity, permissions)
+                commitLoginSessionLocked(serverUrl, token, identity, permissions, attempt.cookies)
             }
             return LoginOutcome.Success(identity)
         }
@@ -747,12 +793,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 探测目标实例是否已启用系统通行密钥认证（`GET /api/v1/auth/providers`）。 */
     suspend fun probePasskeyEnabled(serverUrl: String): Boolean {
         val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrNull() ?: return false
+        val generation = synchronized(sessionLock) { sessionGeneration }
         cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val cookieRequest = synchronized(sessionLock) {
+            if (sessionGeneration != generation) return false
+            transport.captureCookieRequest(cleanUrl, null)
+        }
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("auth", "providers"))
         }.getOrNull() ?: return false
         val resp = runCatching {
-            transport.execute(cancellable = true, url = url, method = "GET", token = null)
+            transport.execute(cancellable = true, url = url, method = "GET", token = null, cookieRequest = cookieRequest)
         }.getOrNull() ?: return false
         if (resp.status != 200 || resp.body.isBlank()) return false
         return RustCoreBridge.parsePasskeyProviderEnabled(resp.body)
@@ -761,7 +812,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 探测当前实例是否已配置 Android 固定 RP 原生凭据；旧实例或网关拦截只隐藏入口。 */
     suspend fun probeNativePasskeyEnabled(serverUrl: String): Boolean {
         val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrNull() ?: return false
+        val generation = synchronized(sessionLock) { sessionGeneration }
         cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val cookieRequest = synchronized(sessionLock) {
+            if (sessionGeneration != generation) return false
+            transport.captureCookieRequest(cleanUrl, null)
+        }
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(
                 cleanUrl,
@@ -769,7 +825,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 listOf("platform" to "android", "instance_url" to cleanUrl),
             )
         }.getOrNull() ?: return false
-        val resp = runCatching { transport.execute(cancellable = true, url = url, method = "GET", token = null) }.getOrNull()
+        val resp = runCatching { transport.execute(cancellable = true, url = url, method = "GET", token = null,
+            cookieRequest = cookieRequest) }.getOrNull()
             ?: return false
         val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
             ?: return false
@@ -796,7 +853,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
             val markerUrl = "${cleanUrl.trimEnd('/')}/native-passkey.json"
             val markerResp = loginStep(attempt) {
-                transport.execute(cancellable = true, url = markerUrl, method = "GET", token = null)
+                transport.execute(cancellable = true, url = markerUrl, method = "GET", token = null,
+                    cookieRequest = captureLoginCookies(attempt, markerUrl))
             }.getOrElse {
                 return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
             }
@@ -825,6 +883,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     method = "POST",
                     body = startBodyJson,
                     contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, startUrl),
                 )
             }.getOrElse {
                 return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
@@ -892,6 +951,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     method = "POST",
                     body = verified.finishBodyJson,
                     contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, finishUrl),
                 )
             }.getOrElse {
                 return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
@@ -931,6 +991,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 transport.execute(
                     cancellable = true,
                     url = startUrl, method = "POST", body = startBody, contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, startUrl),
                 )
             }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
             if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
@@ -971,6 +1032,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 transport.execute(
                     cancellable = true,
                     url = finishUrl, method = "POST", body = finishBody, contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, finishUrl),
                 )
             }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
             ensureLoginAttempt(attempt)
@@ -1001,7 +1063,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         currentCoroutineContext().ensureActive()
         val identityResp = loginStep(attempt) {
             val meUrl = RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("user", "current"))
-            transport.execute(cancellable = true, url = meUrl, method = "GET", token = token, authFailureHandlerOverride = {})
+            transport.execute(cancellable = true, url = meUrl, method = "GET", token = token,
+                authFailureHandlerOverride = {}, cookieRequest = captureLoginCookies(attempt, meUrl))
         }.getOrNull()
 
         if (identityResp != null && RustCoreBridge.classifyAuthStatus(identityResp.status, identityResp.body) == "logout") {
@@ -1042,7 +1105,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (!persistLoginSecretsLocked(attempt, token, identity) { commitContext.ensureActive() }) {
                 return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
             }
-            commitLoginSessionLocked(cleanUrl, token, identity, permissions)
+            commitLoginSessionLocked(cleanUrl, token, identity, permissions, attempt.cookies)
         }
         return LoginOutcome.Success(identity)
     }
@@ -1071,7 +1134,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     ).isSuccess
 
     /** 存储成功后同步激活即为登录成功线性化点；图片/策略补读由根页面的 hydration 处理。 */
-    private fun commitLoginSessionLocked(serverUrl: String, token: String, identity: UserIdentity, permissions: PermissionsFfi) {
+    private fun commitLoginSessionLocked(
+        serverUrl: String,
+        token: String,
+        identity: UserIdentity,
+        permissions: PermissionsFfi,
+        loginCookies: NativeCookieRequest,
+    ) {
         _savedServers.value = secretStore.loadServers()
         clearSessionCaches()
         resourceCookiePrimed = false
@@ -1079,6 +1148,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         _musicEnabled.value = true
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
+        transport.promoteLoginCookies(loginCookies, serverUrl, token)
+        if (pendingLoginCookies === loginCookies) pendingLoginCookies = null
     }
 
     /** 先耐久撤销卡片读取再删除令牌；任一介质失败均不报告注销成功并保留登录页状态供重试。 */
@@ -1176,8 +1247,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 RustCoreBridge.buildEndpointUrl(auth.serverUrl, segments, query, trailingSlash)
             }.getOrElse { return Result.failure(it) }
         }
-        val onAuthFailure = if (expectedResourceSession != null) {
-            synchronized(sessionLock) {
+        val (onAuthFailure, cookieRequest) = synchronized(sessionLock) {
+            if (_session.value !== current) return Result.failure(IllegalStateException("请求所属会话已切换"))
+            val onAuthFailure = if (expectedResourceSession != null) {
                 val expectedAuth = dashboardResourceAuth(expectedResourceSession)
                 if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
                     return Result.failure(IllegalStateException("请求所属会话已切换"))
@@ -1188,9 +1260,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     }
                 }
                 handler
-            }
-        } else if (expectedNotificationSession != null) {
-            synchronized(sessionLock) {
+            } else if (expectedNotificationSession != null) {
                 val expectedAuth = notificationSyncAuth(expectedNotificationSession)
                 if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
                     return Result.failure(IllegalStateException("请求所属会话已切换"))
@@ -1201,8 +1271,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     }
                 }
                 handler
-            }
-        } else captureAuthFailureHandler(url, auth.token)
+            } else captureAuthFailureHandler(url, auth.token)
+            onAuthFailure to transport.captureCookieRequest(url, auth.token)
+        }
         val resp = runCatching {
             transport.execute(
                 url = url,
@@ -1214,6 +1285,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 callTimeoutSeconds = callTimeoutSeconds,
                 cancellable = cancellable,
                 authFailureHandlerOverride = onAuthFailure ?: {},
+                cookieRequest = cookieRequest,
             )
         }.getOrElse {
             if (cancellable) currentCoroutineContext().ensureActive()
@@ -1236,14 +1308,15 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         targetServerUrl: String? = null,
         expectedSession: SessionState.Authenticated? = null,
     ): GlobalImageConfigSnapshot {
-        val (generation, urlBase, baseline) = synchronized(sessionLock) {
+        val (readSnapshot, cookieRequest) = synchronized(sessionLock) {
             if (expectedSession != null && _session.value !== expectedSession) return globalImageConfig
             val currentUrl = (_session.value as? SessionState.Authenticated)?.serverUrl
                 ?: (_session.value as? SessionState.NeedsLogin)?.serverUrl
             val target = targetServerUrl ?: currentUrl ?: return globalImageConfig
             if (currentUrl != null && target != currentUrl) return globalImageConfig
-            Triple(sessionGeneration, target, globalImageConfig)
+            Triple(sessionGeneration, target, globalImageConfig) to transport.captureCookieRequest(target, null)
         }
+        val (generation, urlBase, baseline) = readSnapshot
         val endpoint = runCatching {
             RustCoreBridge.buildEndpointUrl(
                 urlBase,
@@ -1252,7 +1325,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             )
         }.getOrNull() ?: return globalImageConfig
         val resp = try {
-            transport.execute(url = endpoint, method = "GET", token = null, cancellable = true)
+            transport.execute(url = endpoint, method = "GET", token = null, cancellable = true, cookieRequest = cookieRequest)
         } catch (error: CancellationException) { throw error } catch (error: Exception) { return globalImageConfig }
         currentCoroutineContext().ensureActive()
         if (resp.status !in 200..299) return globalImageConfig
@@ -3767,7 +3840,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("system", "progress", processType))
         }.getOrNull() ?: return null
-        return transport.streamSse(url = url, token = auth.token)
+        return transport.streamSse(url = url, token = auth.token, cookieRequest = captureRequestCookies(auth))
     }
 
     /** 拉取整理历史；小组件严格模式区分服务失败与真实空历史。 */
@@ -7127,7 +7200,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val auth = _session.value as? SessionState.Authenticated ?: return null
         if (!RustCoreBridge.containsUrl(auth.serverUrl, url)) return null
         val resp = runCatching {
-            transport.execute(url = url, method = "GET", token = auth.token)
+            transport.execute(url = url, method = "GET", token = auth.token, cookieRequest = captureRequestCookies(auth))
         }.getOrNull() ?: return null
         return if (resp.status in 200..299 && resp.body.isNotBlank()) resp.body else null
     }
@@ -7173,7 +7246,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val ext = fileName.substringAfterLast('.', "")
         val payload = """{"storage":"${esc(storage)}","type":"file","path":"${esc(path)}","name":"${esc(fileName)}","extension":"${esc(ext)}"}"""
         val ok = runCatching {
-            transport.downloadToFile(url = url, method = "POST", token = auth.token, body = payload, destFile = destFile)
+            transport.downloadToFile(url = url, method = "POST", token = auth.token, body = payload, destFile = destFile,
+                cookieRequest = captureRequestCookies(auth))
         }.getOrDefault(false)
         return if (ok) destFile else null
     }
@@ -7433,6 +7507,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 method = method.uppercase(),
                 token = auth.token,
                 body = if (method.uppercase() in listOf("POST", "PUT", "PATCH")) paramsJson ?: "{}" else null,
+                cookieRequest = captureRequestCookies(auth),
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -7450,27 +7525,24 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 返回当前同源鉴权头（Authorization + Cookie + Cloudflare Access 网关令牌），专供 Media3 / MPV 播放与字幕预取复用。 */
-    fun buildPlaybackHeaders(targetUrl: String): Map<String, String> {
-        val auth = _session.value as? SessionState.Authenticated ?: return emptyMap()
-        if (!RustCoreBridge.containsUrl(auth.serverUrl, targetUrl)) return emptyMap()
+    fun buildPlaybackHeaders(targetUrl: String): Map<String, String> = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized emptyMap()
+        if (!RustCoreBridge.containsUrl(auth.serverUrl, targetUrl)) return@synchronized emptyMap()
         val map = mutableMapOf<String, String>()
         if (auth.token.isNotBlank()) map["Authorization"] = "Bearer ${auth.token}"
-        val rawCookie = transport.exportCookieHeader(targetUrl)
-        val cfToken = cloudflareOAuth.accessTokenForUrl(targetUrl)
-        val mergedCookie = if (!cfToken.isNullOrBlank()) {
-            RustCoreBridge.mergeCloudflareAccessCookie(rawCookie, cfToken)
-        } else {
-            rawCookie
-        }
-        if (mergedCookie.isNotBlank()) map["Cookie"] = mergedCookie
+        val cookies = transport.captureCookieRequest(targetUrl, auth.token)
+        val rawCookie = transport.exportCookieHeader(targetUrl, cookies)
+        val cfToken = cookies.cloudflareToken
+        if (rawCookie.isNotBlank()) map["Cookie"] = rawCookie
         if (!cfToken.isNullOrBlank()) map["cf-access-token"] = cfToken
-        return map
+        map
     }
 
     /** 导出同源 Cookie 条目，专供 Vue 模块联邦插件隔离 WebView 写入 `CookieManager`。 */
-    fun exportOriginCookieEntries(): List<String> {
-        val auth = _session.value as? SessionState.Authenticated ?: return emptyList()
-        return transport.exportSetCookieEntries(auth.serverUrl)
+    fun exportOriginCookieEntries(): List<String> = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized emptyList()
+        val baseUrl = "${auth.serverUrl.trimEnd('/')}/"
+        transport.exportSetCookieEntries(baseUrl, transport.captureCookieRequest(baseUrl, auth.token))
     }
 
     /** 查询当前管理员实例环境变量中的匿名版本统计开关与服务地址（失败返回 `null`）。 */
@@ -7602,9 +7674,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
             /** 首次发送前固定凭据和认证回调，帧交付前拒绝跨认证代次结果。 */
             override fun stream(payload: JsonObject): Flow<NativeAgentSseFrame> = flow {
-                val (auth, onAuthFailure) = captureAgentConversationAuth(snapshot)
+                val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(snapshot)
                 val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "stream"))
-                transport.streamAgentSse(url, auth.token, payload.toString(), onAuthFailure).collect { frame ->
+                transport.streamAgentSse(url, auth.token, payload.toString(), onAuthFailure, cookieRequest = cookieRequest).collect { frame ->
                     currentCoroutineContext().ensureActive()
                     if (!isCurrentScope()) throw CancellationException("Agent 认证资格已撤销")
                     emit(frame)
@@ -7615,14 +7687,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 在认证锁内固定真正发起请求的身份和撤销回调，不能在 IO 线程重新捕获新会话。 */
     private fun captureAgentConversationAuth(
         snapshot: AgentConversationSessionSnapshot,
-    ): Pair<SessionState.Authenticated, () -> Unit> = synchronized(sessionLock) {
+    ): Triple<SessionState.Authenticated, () -> Unit, NativeCookieRequest> = synchronized(sessionLock) {
         val auth = agentConversationAuth(snapshot) ?: throw CancellationException("Agent 认证资格已撤销")
         val onAuthFailure: () -> Unit = {
             synchronized(sessionLock) {
                 if (agentConversationAuth(snapshot) != null) logout("登录状态已过期，请重新登录")
             }
         }
-        auth to onAuthFailure
+        Triple(auth, onAuthFailure, transport.captureCookieRequest(auth.serverUrl, auth.token))
     }
 
     /** Agent REST 共用可取消真实传输与固定代次；拒绝把网络或业务失败折叠为空历史。 */
@@ -7634,11 +7706,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         query: List<Pair<String, String>> = emptyList(),
     ): NativeHttpResponse {
         currentCoroutineContext().ensureActive()
-        val (auth, onAuthFailure) = captureAgentConversationAuth(snapshot)
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(snapshot)
         val response = transport.execute(
             url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent") + path, query),
             method = method, token = auth.token, body = body, cancellable = true,
-            authFailureHandlerOverride = onAuthFailure,
+            authFailureHandlerOverride = onAuthFailure, cookieRequest = cookieRequest,
         )
         currentCoroutineContext().ensureActive()
         if (!isAgentConversationSessionCurrent(snapshot)) throw CancellationException("Agent 认证资格已撤销")
@@ -7713,13 +7785,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     ): AgentAttachmentDto? {
         if (!isAgentAttachmentSizeAllowed(bytes.size.toLong())) return null
         val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
-        val (auth, onAuthFailure) = captureAgentConversationAuth(pinned)
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(pinned)
         val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "upload"))
         val resp = try {
             transport.uploadMultipart(
                 url = url, token = auth.token, fieldName = "file", fileName = fileName,
                 mimeType = mimeType, bytes = bytes, formFields = mapOf("session_id" to sessionId),
-                authFailureHandlerOverride = onAuthFailure,
+                authFailureHandlerOverride = onAuthFailure, cookieRequest = cookieRequest,
             )
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
@@ -7751,7 +7823,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
     ): ByteArray? {
         val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
-        val (auth, onAuthFailure) = captureAgentConversationAuth(pinned)
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(pinned)
         val rawUrl = attachment.downloadUrl.ifBlank { attachment.url.ifBlank { attachment.ref } }
         val url = resolveAgentAttachmentUrl(rawUrl, auth)
         if (url.isBlank() || !isAgentAttachmentSizeAllowed(attachment.size)) return null
@@ -7760,7 +7832,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val bytes = transport.downloadBytesBounded(
             url, if (sameOrigin) auth.token else null, AGENT_ATTACHMENT_MAX_BYTES,
             authFailureHandlerOverride = downloadAuthFailure,
-            includeInstanceCredentials = sameOrigin,
+            includeInstanceCredentials = sameOrigin, cookieRequest = cookieRequest,
         )
         currentCoroutineContext().ensureActive()
         if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")

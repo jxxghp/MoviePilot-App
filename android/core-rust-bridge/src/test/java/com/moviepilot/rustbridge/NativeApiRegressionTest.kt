@@ -331,11 +331,13 @@ class NativeApiRegressionTest {
                 exchange.reply(200, """{"access_token":"synthetic-canceled"}""")
             }
             val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
-            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic") }
+            val ticket = repo.beginLoginAttempt(url)
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic", attempt = ticket) }
             try {
                 check(started.await(5, TimeUnit.SECONDS))
                 old.cancel(); release.countDown(); old.join()
                 assertTrue(old.isCancelled)
+                assertFalse("取消后候选回执必须立即失去写入资格", ticket.cookies.permits(url))
                 assertTrue(repo.session.value is SessionState.NeedsLogin)
                 assertNull(repo.secretStore.loadToken(url))
             } finally { release.countDown(); old.cancel() }
@@ -382,7 +384,9 @@ class NativeApiRegressionTest {
             assertTrue(repo.isLoginAttemptCurrent(current))
             assertFalse(repo.isLoginAttemptCurrent(old))
             assertTrue((repo.login("${api.base}/b", "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue("错误实例不得撤销原认证 Cookie", current.cookies.permits(url))
             assertTrue((repository().login(url, "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue("其他仓库不得撤销原认证 Cookie", current.cookies.permits(url))
             assertTrue(repo.login(url, "member", "synthetic", attempt = current) is LoginOutcome.Success)
             assertTrue(repo.isLoginAttemptCurrent(current))
         }
@@ -4443,6 +4447,298 @@ class NativeApiRegressionTest {
                 assertSame(current, repo.agentConversationSession.value)
                 assertTrue(repo.session.value is SessionState.Authenticated)
             } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 同身份重登后，旧 HTTP 响应的 Cookie 不能覆盖新认证代次已经续签的资源资格。 */
+    @Test fun lateResponseCookieCannotOverwriteIdenticalReloginCookie() = runBlocking {
+        verifyLateResponseCookieIsolation(deleteCookie = false)
+    }
+
+    /** 注销再登录后，旧响应的 Cookie 删除指令不能清掉新认证代次资源资格。 */
+    @Test fun lateResponseCookieDeletionCannotClearNewLoginCookie() = runBlocking {
+        verifyLateResponseCookieIsolation(deleteCookie = true)
+    }
+
+    /** 不经过连接页的同身份重登也必须退役旧资源 Cookie，不能只靠切实例时清理。 */
+    @Test fun identicalReloginWithoutReconnectRetiresExistingResourceCookie() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-original; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            assertEquals(listOf("resource_token=synthetic-original"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            val before = repo.agentConversationSession.value!!
+            val auth = repo.session.value as SessionState.Authenticated
+
+            // 必须直接调用生产 login；ApiFixture.login 内含 connectServer，会掩盖提交认证时漏清理的问题。
+            assertTrue(repo.login(auth.serverUrl, auth.identity.name, "synthetic") is LoginOutcome.Success)
+            val current = repo.agentConversationSession.value!!
+            assertNotSame(before, current)
+            assertEquals(auth.token, (repo.session.value as SessionState.Authenticated).token)
+            assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+            assertEquals(listOf(""), observedCookies.toList())
+            assertTrue(repo.exportOriginCookieEntries().isEmpty())
+            assertNull(repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+        }
+    }
+
+    /** 成功重登只移交本次登录响应及身份补读的候选 Cookie，并按真实先后顺序处理删除回执。 */
+    @Test fun successfulReloginPromotesOnlyCandidateResponseCookies() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val passwordCookies = CopyOnWriteArrayList<String>()
+            val identityCookies = CopyOnWriteArrayList<String>()
+            val probeCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") -> {
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-old-active; Path=/; HttpOnly")
+                        exchange.responseHeaders.add("Set-Cookie", "active_only=synthetic-old-only; Path=/; HttpOnly")
+                    }
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> probeCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            assertEquals(listOf("active_only=synthetic-old-only", "resource_token=synthetic-old-active"),
+                repo.exportOriginCookieEntries().map { it.substringBefore(';') }.sorted())
+            api.passwordLogin = { exchange ->
+                passwordCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-login-stage; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_keep=synthetic-login-only; Path=/a/api/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_delete=synthetic-login-delete; Path=/a/; HttpOnly")
+                exchange.reply(200, """{"access_token":"synthetic-a-7","user_name":"member-7","super_user":true,"permissions":{}}""")
+            }
+            api.currentUser = { exchange ->
+                identityCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-identity; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_delete=; Max-Age=0; Path=/a/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "identity_only=synthetic-identity-only; Path=/a/api/; HttpOnly")
+                exchange.reply(200, """{"id":7,"name":"member-7","is_superuser":true,"permissions":{}}""")
+            }
+
+            assertTrue(repo.login(beforeAuth.serverUrl, "member-7", "synthetic") is LoginOutcome.Success)
+            val currentAuth = repo.session.value as SessionState.Authenticated
+            assertNotSame(beforeAgent, repo.agentConversationSession.value)
+            assertEquals(beforeAuth.token, currentAuth.token)
+            assertEquals(listOf(""), passwordCookies.toList())
+            assertEquals(listOf("candidate_delete=synthetic-login-delete", "candidate_keep=synthetic-login-only",
+                "resource_token=synthetic-login-stage"), identityCookies.single().split(';').map(String::trim).sorted())
+            val expected = listOf("candidate_keep=synthetic-login-only", "identity_only=synthetic-identity-only",
+                "resource_token=synthetic-identity")
+            val probeUrl = "${api.base}/a/api/v1/probe-cookie"
+            assertEquals(expected, repo.exportOriginCookieEntries().map { it.substringBefore(';') }.sorted())
+            assertEquals(expected, repo.buildPlaybackHeaders(probeUrl).getValue("Cookie").split(';').map(String::trim).sorted())
+            assertEquals(200, repo.authedRequest(listOf("probe-cookie")).getOrThrow().status)
+            assertEquals(expected, probeCookies.single().split(';').map(String::trim).sorted())
+        }
+    }
+
+    /** 失败重登的候选响应即使带覆盖 Cookie，也不能替换既有认证代次的资源 Cookie。 */
+    @Test fun failedReloginDoesNotReplaceActiveResourceCookie() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val passwordCookies = CopyOnWriteArrayList<String>()
+            val probeCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-active; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> probeCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            api.passwordLogin = { exchange ->
+                passwordCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-rejected; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "failed_only=synthetic-rejected-only; Path=/a/; HttpOnly")
+                exchange.reply(401, """{"detail":"synthetic rejected credentials"}""")
+            }
+            api.currentUser = { fail("失败登录不应补读身份") }
+            val attempt = repo.beginLoginAttempt(beforeAuth.serverUrl)
+            assertTrue(repo.login(beforeAuth.serverUrl, "member-7", "synthetic-rejected", attempt = attempt) is LoginOutcome.Failure)
+            assertTrue("失败结果仍需允许当前页面显示", repo.isLoginAttemptCurrent(attempt))
+            assertFalse("失败事务的 Cookie 不能再接收回执", attempt.cookies.permits(beforeAuth.serverUrl))
+
+            assertSame(beforeAuth, repo.session.value)
+            assertSame(beforeAgent, repo.agentConversationSession.value)
+            assertEquals(listOf(""), passwordCookies.toList())
+            assertEquals(listOf("resource_token=synthetic-active"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            assertEquals("resource_token=synthetic-active", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+            assertEquals(200, repo.authedRequest(listOf("probe-cookie")).getOrThrow().status)
+            assertEquals(listOf("resource_token=synthetic-active"), probeCookies.toList())
+        }
+    }
+
+    /** 资料水合只替换用户 DTO，不退役同代 Cookie、Agent 身份或旧等值 expectedSession 的请求资格。 */
+    @Test fun hydrationKeepsCookieGenerationAndCompatibleExpectedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-hydration; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            val probeUrl = "${api.base}/a/api/v1/probe-cookie"
+            val beforeCookies = repo.transport.captureCookieRequest(probeUrl, beforeAuth.token)
+            api.currentUser = { exchange -> exchange.reply(200,
+                """{"id":7,"name":"member-7","avatar":"synthetic-hydrated-avatar","is_superuser":true,"permissions":{}}""") }
+
+            repo.hydrateAuthenticatedSession()
+
+            val hydrated = repo.session.value as SessionState.Authenticated
+            assertNotSame(beforeAuth, hydrated)
+            assertEquals("synthetic-hydrated-avatar", hydrated.identity.avatar)
+            assertSame(beforeAgent, repo.agentConversationSession.value)
+            assertTrue(beforeCookies.permits(probeUrl))
+            assertEquals("resource_token=synthetic-hydration", repo.buildPlaybackHeaders(probeUrl)["Cookie"])
+            assertEquals(listOf("resource_token=synthetic-hydration"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            val response = repo.authedRequest(listOf("probe-cookie"), expectedSession = beforeAuth).getOrThrow()
+            assertEquals(200, response.status)
+            assertEquals(listOf("resource_token=synthetic-hydration"), observedCookies.toList())
+            assertEquals("resource_token=synthetic-hydration", repo.transport.exportCookieHeader(probeUrl, beforeCookies))
+        }
+    }
+
+    /** 同主机不同挂载路径是不同实例，根路径 Cookie 不得随连接切换或迟到回执进入新实例。 */
+    @Test fun rootCookieCannotCrossInstancePathSwitchOrLateResponse() = runBlocking {
+        verifyInstanceSwitchCookieIsolation(differentPort = false)
+    }
+
+    /** 同主机不同端口是不同实例，Cookie 自身忽略端口的规则不能扩大原生认证资格。 */
+    @Test fun rootCookieCannotCrossInstancePortSwitchOrLateResponse() = runBlocking {
+        verifyInstanceSwitchCookieIsolation(differentPort = true)
+    }
+
+    /** 在真实连接和登录流程间切换实例，分别记录首个请求、当前导出及旧响应后的新 Cookie。 */
+    private suspend fun verifyInstanceSwitchCookieIsolation(differentPort: Boolean) = kotlinx.coroutines.coroutineScope {
+        ApiFixture().use { source ->
+            val other = if (differentPort) ApiFixture() else null
+            try {
+                val target = other ?: source
+                val repo = repository(); source.login(repo, "a")
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val firstTargetCookies = CopyOnWriteArrayList<String>()
+                val probeCookies = CopyOnWriteArrayList<String>()
+                val cookieRoute: (TestExchange) -> Unit = { exchange ->
+                    when {
+                        exchange.requestURI.path == "/a/api/v1/seed-cookie" ->
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-source; Path=/; HttpOnly")
+                        exchange.requestURI.path == "/a/api/v1/late-cookie" -> {
+                            entered.countDown()
+                            check(release.await(15, TimeUnit.SECONDS))
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-late-source; Path=/; HttpOnly")
+                        }
+                        exchange.requestURI.path == "/b/api/v1/seed-cookie" ->
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-target; Path=/; HttpOnly")
+                        exchange.requestURI.path == "/b/api/v1/probe-cookie" -> probeCookies +=
+                            exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                    }
+                    exchange.reply(200, "{}")
+                }
+                source.route = cookieRoute
+                target.route = cookieRoute
+                target.passwordLogin = { exchange ->
+                    firstTargetCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                    exchange.reply(200, """{"access_token":"synthetic-b-7","user_name":"member-7","user_id":7,"super_user":true,"permissions":{}}""")
+                }
+                assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                assertEquals(listOf("resource_token=synthetic-source"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                val late = async(kotlinx.coroutines.Dispatchers.IO) { repo.authedRequest(listOf("late-cookie")) }
+                try {
+                    assertTrue(entered.await(8, TimeUnit.SECONDS))
+                    val url = repo.connectServer("${target.base}/b").getOrThrow()
+                    assertTrue(repo.exportOriginCookieEntries().isEmpty())
+                    assertTrue(repo.login(url, "member-7", "synthetic") is LoginOutcome.Success)
+                    val current = repo.agentConversationSession.value!!
+                    val beforeSeed = repo.exportOriginCookieEntries().map { it.substringBefore(';') }
+                    assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                    assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                    assertEquals(listOf("resource_token=synthetic-target"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                    release.countDown()
+                    late.await()
+                    assertSame(current, repo.agentConversationSession.value)
+                    assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                    val afterLate = repo.exportOriginCookieEntries().map { it.substringBefore(';') }
+                    val playbackCookie = repo.buildPlaybackHeaders("${target.base}/b/api/v1/probe-cookie")["Cookie"]
+
+                    // 先执行完整迟到时序再断言，避免首请求已泄漏时让后半段从未真正经过网络。
+                    assertEquals(listOf(""), firstTargetCookies.toList())
+                    assertTrue(beforeSeed.isEmpty())
+                    assertEquals(listOf("", "resource_token=synthetic-target"), probeCookies.toList())
+                    assertEquals(listOf("resource_token=synthetic-target"), afterLate)
+                    assertEquals("resource_token=synthetic-target", playbackCookie)
+                } finally { release.countDown(); late.cancel() }
+            } finally { other?.close() }
+        }
+    }
+
+    /** 真实 HTTP 延迟响应跨越认证替换，观察实际下一次请求及原生导出而非只检查返回值。 */
+    private suspend fun verifyLateResponseCookieIsolation(deleteCookie: Boolean) = kotlinx.coroutines.coroutineScope {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/late-cookie") -> {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                        val cookie = if (deleteCookie) "resource_token=; Max-Age=0; Path=/"
+                            else "resource_token=synthetic-old; Path=/; HttpOnly"
+                        exchange.responseHeaders.add("Set-Cookie", cookie)
+                    }
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-current; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            val late = async(kotlinx.coroutines.Dispatchers.IO) { repo.authedRequest(listOf("late-cookie")) }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                if (deleteCookie) assertTrue(repo.logout())
+                // 保持同一服务地址直接重登，不能让 connectServer 的清理替代认证提交边界。
+                assertTrue(repo.login("${api.base}/a", "member-7", "synthetic") is LoginOutcome.Success)
+                val current = repo.agentConversationSession.value
+                assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                assertEquals("resource_token=synthetic-current", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+                assertEquals(listOf("resource_token=synthetic-current"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                release.countDown()
+                late.await()
+                assertSame(current, repo.agentConversationSession.value)
+                assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                assertEquals(listOf("resource_token=synthetic-current"), observedCookies.toList())
+                assertEquals("resource_token=synthetic-current", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+                assertEquals(listOf("resource_token=synthetic-current"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            } finally { release.countDown(); late.cancel() }
         }
     }
 
