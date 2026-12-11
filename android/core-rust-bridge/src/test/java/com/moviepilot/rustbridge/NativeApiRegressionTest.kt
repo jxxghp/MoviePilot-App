@@ -24,6 +24,68 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 四个真实榜单接口保留首次排名，同一专辑重复或更换标题不得重复进入 Compose 列表。 */
+    @Test fun musicFeedsDeduplicateAlbumsWithoutChangingFirstRankedMetadata() = runBlocking {
+        ApiFixture().use { api ->
+            val first = """{"media_id":"21159e3f-172e-43f6-aa7d-8e06a81fea49","title":"ARIRANG","artist":"synthetic artist","media_source":"musicbrainz"}"""
+            val renamed = first.replace("ARIRANG", "ARIRANG updated")
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[$first,$first,$renamed,{"media_id":"second","title":"Second","media_source":"musicbrainz"}]}""") }
+            val repo = repository(); api.login(repo, "a")
+            for (feed in listOf("douban", "weekly", "popular", "latest")) {
+                val albums = repo.fetchMusicFeed(feed)
+                assertEquals(feed, listOf("ARIRANG", "Second"), albums.map { it.title })
+            }
+        }
+    }
+
+    /** 去重按真实详情身份区分来源和发行，别名 ID 指向同一专辑时仍归为同一条。 */
+    @Test fun musicFeedIdentityPreservesSourcesAndReleaseVariants() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[
+                {"media_id":"alias-one","album_id":"album","title":"first","media_source":"musicbrainz"},
+                {"media_id":"alias-two","album_id":"album","title":"same album","media_source":"musicbrainz"},
+                {"media_id":"alias-one","album_id":"album","title":"other source","media_source":"douban"},
+                {"media_id":"alias-one","album_id":"album","musicbrainz_release_id":"release-one","title":"edition one","media_source":"musicbrainz"},
+                {"media_id":"alias-two","album_id":"album","musicbrainz_release_id":"release-one","title":"edition one renamed","media_source":"musicbrainz"},
+                {"media_id":"alias-one","album_id":"album","musicbrainz_release_id":"release-two","title":"edition two","media_source":"musicbrainz"}
+            ]}""") }
+            val repo = repository(); api.login(repo, "a")
+            val albums = repo.fetchMusicFeed("popular")
+            assertEquals(listOf("first", "other source", "edition one", "edition two"), albums.map { it.title })
+            assertEquals(listOf(null, null, "release-one", "release-two"), albums.map { it.releaseId })
+        }
+    }
+
+    /** 缺 ID 的旧响应按完整后备信息去重，不能误合并同名不同艺人或年份。 */
+    @Test fun musicFeedWithoutServerIdentityPreservesDistinctNamesakes() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[
+                {"title":"same title","artist":"artist A","year":"2024"},
+                {"title":"same title","artist":"artist A","year":"2024"},
+                {"title":"same title","artist":"artist B","year":"2024"},
+                {"title":"same title","artist":"artist A","year":"2025"}
+            ]}""") }
+            val repo = repository(); api.login(repo, "a")
+            val albums = repo.fetchMusicFeed("douban")
+            assertEquals(listOf("artist A|2024", "artist B|2024", "artist A|2025"), albums.map { "${it.artist}|${it.year}" })
+        }
+    }
+
+    /** 艺人作品接口与榜单遵循相同保序规则，不随重复条目的展示标题变更产生第二张卡片。 */
+    @Test fun musicArtistAlbumsUseTheSameStableDeduplication() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/albums")) exchange.reply(200, """{"success":true,"data":[
+                    {"media_id":"album","title":"first"},{"media_id":"album","title":"renamed"},
+                    {"media_id":"album","title":"release","musicbrainz_release_id":"edition"}
+                ]}""") else exchange.reply(200, """{"success":true,"data":{"name":"artist"}}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val artist = repo.fetchMusicArtistDetail("artist", "musicbrainz")!!
+            assertEquals(listOf("first", "release"), artist.albums.map { it.title })
+        }
+    }
+
     /** 注销撤销介质失败不得删除认证或报告成功，且当前进程立即拒绝读取旧卡片。 */
     @Test fun logoutFailsClosedWhenWidgetRevocationCannotPersist() = runBlocking {
         ApiFixture().use { api ->

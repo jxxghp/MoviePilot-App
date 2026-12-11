@@ -901,7 +901,7 @@ data class MediaEpisodeDto(
     val voteAverage: Double = 0.0,
 )
 
-/** 音乐专辑 / 榜单条目。 */
+/** 音乐专辑 / 榜单条目；区分服务端专辑身份与缺少 ID 时的展示后备信息。 */
 @Serializable
 data class MusicAlbumDto(
     val id: String = "",
@@ -917,11 +917,35 @@ data class MusicAlbumDto(
     val source: String = "douban",
     val voteAverage: Double = 0.0,
     val overview: String = "",
+    /** 是否具有服务端 ID；解析器以标题兼容旧响应时必须显式设为 false。 */
+    val hasServerIdentity: Boolean = id.isNotBlank() || albumId.isNotBlank(),
 ) {
     /** 用于查询 `/api/v1/music/album/{id}` 的首选专辑标识。 */
     val lookupAlbumId: String
         get() = albumId.ifBlank { id }
+
+    /**
+     * 音乐列表和去重共用的稳定身份；真实专辑不依赖可变标题，具体发行版保持独立。
+     * 缺少服务端 ID 时按来源、标题、艺人、年份和专辑类型区分，长度前缀避免分隔符碰撞。
+     */
+    val listIdentity: String
+        get() = buildString {
+            append(if (hasServerIdentity) "music:server:" else "music:metadata:")
+            val components = if (hasServerIdentity) {
+                listOf(source, lookupAlbumId, releaseId.orEmpty())
+            } else {
+                listOf(source, title, artist, year, albumType)
+            }
+            for (component in components) {
+                append(component.length)
+                append(':')
+                append(component)
+            }
+        }
 }
+
+/** 按列表稳定身份保留首次出现的专辑与原榜单顺序，不合并不同来源或具体发行版本。 */
+fun List<MusicAlbumDto>.distinctMusicAlbums(): List<MusicAlbumDto> = distinctBy { it.listIdentity }
 
 /** 音乐专辑单首曲目信息。 */
 @Serializable

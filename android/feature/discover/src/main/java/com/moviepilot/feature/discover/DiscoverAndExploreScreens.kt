@@ -154,6 +154,7 @@ import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaRatingBadgeDto
 import com.moviepilot.rustbridge.MediaSearchSourceDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
+import com.moviepilot.rustbridge.distinctMusicAlbums
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.RecommendSourceDto
@@ -1373,7 +1374,7 @@ fun DiscoverScreen(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            items(musicAlbums, key = { "dm_${it.id}_${it.title}" }) { album ->
+                                            items(musicAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
                                                 val side = posterWidth + 14.dp
                                                 Column(
                                                     modifier = Modifier
@@ -2479,7 +2480,7 @@ fun ExploreScreen(
                             )
                         }
                     }
-                    items(musicAlbums, key = { it.id + it.title }) { album ->
+                    items(musicAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
                         CinematicPanel(
                             padding = 10.dp,
                             cornerRadius = 20.dp,
@@ -3576,11 +3577,12 @@ fun MusicDiscoveryScreen(
     }
 
     val filteredAlbums = remember(albums, filterKeyword) {
+        val distinctAlbums = albums.distinctMusicAlbums()
         val kw = filterKeyword.trim().lowercase()
         if (kw.isEmpty()) {
-            albums
+            distinctAlbums
         } else {
-            albums.filter {
+            distinctAlbums.filter {
                 it.title.lowercase().contains(kw) || it.artist.lowercase().contains(kw)
             }
         }
@@ -3664,7 +3666,7 @@ fun MusicDiscoveryScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(filteredAlbums, key = { "${it.source}_${it.id}_${it.title}" }) { album ->
+                        items(filteredAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
                             val isResolvingThis = resolvingAlbumId == album.id
                             CinematicPanel(
                                 padding = 11.dp,

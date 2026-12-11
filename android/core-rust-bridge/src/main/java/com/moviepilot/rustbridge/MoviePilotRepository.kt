@@ -2157,9 +2157,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val fallbackSource = if (feed == "popular" || feed == "latest") "musicbrainz" else "douban"
         return extractArray(resp.body).mapNotNull { el ->
             parseMusicAlbumObj(el.asObj(), fallbackSource = fallbackSource)
-        }
+        }.distinctMusicAlbums()
     }
 
+    /** 兼容旧音乐响应的标题后备值，并显式保留真实 ID 的有无供列表身份使用。 */
     private fun parseMusicAlbumObj(obj: JsonObject?, fallbackSource: String = "musicbrainz"): MusicAlbumDto? {
         if (obj == null) return null
         val title = obj.str("title") ?: obj.str("name") ?: return null
@@ -2169,7 +2170,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val artistIdsList = obj["artist_ids"].asArr()?.mapNotNull {
             it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
         }.orEmpty()
-        val primaryId = obj.str("media_id") ?: obj.str("douban_id") ?: obj.str("id") ?: obj.str("album_id") ?: title
+        val serverId = sequenceOf("media_id", "douban_id", "id", "album_id")
+            .mapNotNull { obj.str(it)?.takeIf(String::isNotBlank) }.firstOrNull()
+        val primaryId = serverId ?: title
         val albumLookup = obj.str("album_id")?.takeIf { it.isNotBlank() } ?: primaryId
         val rawYear = obj.str("year") ?: obj.int("year")?.toString() ?: obj.str("release_date")?.take(4) ?: ""
         return MusicAlbumDto(
@@ -2186,6 +2189,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             source = obj.str("media_source")?.takeIf { it.isNotBlank() } ?: fallbackSource,
             voteAverage = obj.dbl("rating")?.takeIf { it > 0.0 } ?: obj.dbl("vote_average") ?: 0.0,
             overview = obj.str("overview") ?: "",
+            hasServerIdentity = serverId != null,
         )
     }
 
@@ -2265,10 +2269,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val albumsResp = albumsDeferred.await()
         val infoObj = if (infoResp != null && infoResp.status in 200..299) extractObject(infoResp.body) else null
         val parsedAlbums = if (albumsResp != null && albumsResp.status in 200..299) {
-            val seen = HashSet<String>()
             extractArray(albumsResp.body).mapNotNull { el ->
                 parseMusicAlbumObj(el.asObj(), fallbackSource = resolvedSource)
-            }.filter { seen.add("${it.source}|${it.id}|${it.title}") }
+            }.distinctMusicAlbums()
         } else {
             emptyList()
         }

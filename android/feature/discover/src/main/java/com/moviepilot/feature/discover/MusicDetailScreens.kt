@@ -87,6 +87,7 @@ import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.distinctMusicAlbums
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDetailDto
 import com.moviepilot.rustbridge.MusicAlbumDto
@@ -124,7 +125,7 @@ fun MusicAlbumDetailScreen(
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
     val scope = rememberCoroutineScope()
 
-    val lookupKey = "${seed.source}|${seed.lookupAlbumId}"
+    val lookupKey = seed.listIdentity
     var detail by remember(lookupKey) { mutableStateOf<MusicAlbumDetailDto?>(null) }
     var isLoading by remember(lookupKey) { mutableStateOf(true) }
     var isSubscribed by remember(lookupKey) { mutableStateOf(false) }
@@ -689,7 +690,7 @@ fun MusicArtistDetailScreen(
             detail?.lifeSpan?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
     }
-    val albums = detail?.albums.orEmpty()
+    val albums = detail?.albums.orEmpty().distinctMusicAlbums()
 
     ExpressiveTintedScaffold(
         title = displayName,
@@ -774,7 +775,7 @@ fun MusicArtistDetailScreen(
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    items(albums, key = { "${it.source}_${it.id}_${it.title}" }) { album ->
+                    items(albums, key = { it.listIdentity }) { album ->
                         val enrichedAlbum = if (album.artist.isBlank()) {
                             album.copy(artist = displayName, artistId = artistId)
                         } else {
