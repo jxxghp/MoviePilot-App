@@ -1,0 +1,101 @@
+/** 共享测试运行器只替换系统 ABI；所有消息、校验、回调和 SSE 逻辑来自实际 ArkTS。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+  'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript',
+  'openharmony/ets/build-tools/ets-loader/node_modules/typescript',
+  'ets/build-tools/ets-loader/node_modules/typescript',
+].map(relative => path.join(sdk, relative))).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compiler)
+const compiled = new Map()
+
+/** 对实际源码做 SDK 转译，不提取或重写生产方法体。 */
+function compile(file) {
+  if (!compiled.has(file)) {
+    const result = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+      reportDiagnostics: true,
+    })
+    assert.equal(result.diagnostics?.length ?? 0, 0, file)
+    compiled.set(file, result.outputText)
+  }
+  return compiled.get(file)
+}
+
+/** 每个测试有独立模块与原生网络状态，避免单例或全局会话污染。 */
+export function conversationRuntime() {
+  const modules = new Map(), clients = []
+  const http = { RequestMethod: { POST: 'POST' }, createHttp() {
+    let resolve, reject
+    const completion = new Promise((yes, no) => { resolve = yes; reject = no })
+    const listeners = new Map()
+    const client = {
+      completion, resolve, reject, listeners, destroys: 0,
+      requestInStream(url, options) { this.url = url; this.options = options; return completion },
+      on(name, listener) { listeners.set(name, listener) },
+      off(name) { listeners.delete(name) },
+      emit(name, value) { listeners.get(name)?.(value) },
+      destroy() { this.destroys++ },
+    }
+    clients.push(client)
+    return client
+  } }
+  const util = { TextDecoder: { create() {
+    const decoder = new TextDecoder()
+    return { decodeToString: (bytes, options) => decoder.decode(bytes, options) }
+  } } }
+  const rust = {
+    serverAddressContains: (base, url) => url === base || url.startsWith(`${base}/`),
+    mergeCfAccessCookie: (cookie, token) => `${cookie ? `${cookie}; ` : ''}CF_Authorization=${token}`,
+    classifyAuthStatus: (code, body) => code === 401 || code === 403 && body.includes('token expired')
+      ? 'logout' : 'forbidden',
+  }
+  /** 导入每一份真实依赖；允许替换的边界明确枚举。 */
+  function load(relative) {
+    const file = path.resolve(root, relative)
+    if (modules.has(file)) return modules.get(file)
+    const exports = {}
+    modules.set(file, exports)
+    vm.runInNewContext(compile(file), { exports, Uint8Array, ArrayBuffer, console,
+      require(name) {
+        if (name === '@kit.NetworkKit') return { http }
+        if (name === '@kit.CoreFileKit') return { fileIo: {} }
+        if (name === '@kit.ArkTS') return { util }
+        if (name === '../bridge/RustCoreBridge') return { RustCoreBridge: rust }
+        assert.ok(name.startsWith('.'), `未声明的测试替身 ${name}`)
+        const target = path.resolve(path.dirname(file), `${name}.ets`)
+        assert.ok(target.startsWith(`${root}/harmony/commons/core_rust_bridge/`))
+        return load(path.relative(root, target))
+      },
+    }, { filename: file })
+    return exports
+  }
+  const api = 'harmony/commons/core_rust_bridge/src/main/ets/api/'
+  return { load, clients,
+    ...load(`${api}AgentConversationModel.ets`),
+    ...load(`${api}AgentConversationAdapter.ets`),
+    ...load(`${api}AgentConversationCallbacks.ets`),
+    ...load('harmony/commons/core_rust_bridge/src/main/ets/network/NativeRcpTransport.ets'),
+  }
+}
+
+/** 消除 VM realm 的对象原型差异，保留所有业务值和空集合。 */
+export function plain(value) { return JSON.parse(JSON.stringify(value)) }
+
+/** 黄金夹具与后端 exclude_none 的相同比较规则；合法 null 的保真另有 codec 回归。 */
+export function normalized(value) {
+  if (Array.isArray(value)) return value.map(normalized)
+  if (value && typeof value === 'object') return Object.fromEntries(
+    Object.entries(value).filter(([, item]) => item !== null && item !== undefined)
+      .map(([key, item]) => [key, normalized(item)]))
+  return value
+}

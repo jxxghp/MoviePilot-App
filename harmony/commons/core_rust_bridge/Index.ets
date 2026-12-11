@@ -49,6 +49,34 @@ export {
   ByteRangeFetchResult
 } from './src/main/ets/network/NativeRcpTransport';
 
+// 规范会话核心先独立验证；页面接线由后续变更启用，导出保证 ArkTS 参与实际构建。
+export {
+  AgentConversationCodec,
+  AgentConversationTool,
+  AgentConversationSegment,
+  AgentConversationAttachment,
+  AgentConversationChoiceButton,
+  AgentConversationChoice,
+  AgentConversationSelection,
+  AgentConversationMessage,
+  AgentConversationHistory,
+  AgentConversationValidatedEvent
+} from './src/main/ets/api/AgentConversationModel';
+export {
+  AgentConversationAdapter,
+  AgentConversationRunContext,
+  AgentConversationApplyResult,
+  AgentConversationProtectedDelivery
+} from './src/main/ets/api/AgentConversationAdapter';
+export {
+  AgentConversationCallbacks,
+  AgentConversationOriginID,
+  AgentConversationCallbackTransaction,
+  AgentConversationCallbackData,
+  AgentConversationCallbackReceipt,
+  AgentConversationCallbackOutcome
+} from './src/main/ets/api/AgentConversationCallbacks';
+
 export {
   NativeHuksStore,
   SavedServerEntry,
