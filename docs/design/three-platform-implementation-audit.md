@@ -383,3 +383,15 @@ iOS [列表失败状态](../../ios/MoviePilot/NativeV2/Pages/NativeWorkflowsPage
 | 三端构建 / UI / 真机 / 通知 | 本轮未执行 | 本文不声称已完成上述运行验收 |
 
 Python 检查复用工作区 `MoviePilot/.venv/bin/python`，App 仓没有自己的虚拟环境。本轮没有为文档反复构建三端，也没有改动 App 实现。
+
+## 补充发现（原 39 组基线之外）
+
+### B16 iOS「我的」页后台服务卡片返回页面后不刷新
+
+**P2，已修复并通过模拟器夹具 / 真实服务回归，实体设备未验收。** 该问题不属于原 39 组编号，不能用 D02 的桌面小组件身份 / 清理合同代替。初始 `NativeDashboardPage` 命中 `dashboard|overview.v3` 会话缓存时恢复 `cached.schedules` 后直接返回；页面可见期间的定时任务只轮询 CPU、内存、网络和下载器，`dashboard/schedule` 只在全量加载或下拉刷新时请求。因此切换到其他 Tab 后再回到「我的」，后台服务列表会继续显示旧快照。请求失败还会被 `readDashboard` 静默转成 `nil`，无法让用户区分“暂时没有服务”和“仍在显示缓存”。
+
+**整改合同：** 主壳将当前 Tab 与前台状态传给同会话刷新协调器；「我的」页在重新选中、从后台回前台时立即刷新已启用的后台服务，停留期间约每 10 秒刷新一次。实时指标与后台服务在离开 Tab 或进入后台后停止轮询，使用请求代次和当前会话校验丢弃迟到响应。成功响应更新列表与会话缓存；失败保留同一会话的旧列表，明确显示“更新失败，显示缓存”和单卡片重试；没有旧列表时显示明确失败空态。
+
+**2026-12-11 验证进度：** 专用 iPhone 17 / iOS 27.0 模拟器的最终夹具回归 `testNativeDashboardRefreshesBackgroundServicesOnReturn` **1 项通过、0 失败、0 跳过**，实际覆盖停留期间列表更新、CPU / 内存继续更新、离开 Tab 及后台 11 秒无服务 / 遥测请求、失败保留缓存、显式重试与前台恢复。摘要为 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-retry/smoke-followup/summary.json`。iPhone 17 / iOS 26.1 模拟器连接本机真实 3001 的 `testLiveBackendDashboardRefreshesWhileVisible` 也 **1 项通过、0 失败、0 跳过**，覆盖周期成功刷新、Tab 返回及前台恢复；只保留无业务内容的计数摘要 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-live-dashboard-final/summary.json`，凭据和原始 XCTest 结果未保留。真实服务测试不注入失败，失败 / 暂停行为由夹具请求计数证明。
+
+**最终小修与边界：** 刷新计数仅在 DEBUG 且显式启用 UI 验收开关时暴露；正式无障碍值使用自然服务状态。该小修未改变刷新逻辑，最新测试包构建成功并再次通过真实 3001 UI **1/1**，最终摘要为 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-live-dashboard-a11y-final/summary.json`。严格 Swift 格式检查通过，Python 夹具现有 28 项回归通过（出现一条测试 socket 资源警告）。夹具 UI 中仍有 `Invalid frame dimension` 警告，源码位置尚未建立，作为 R22 待定位项保留；不宣称无警告。实体 iPhone 未验收，不能用上述模拟器结果替代。

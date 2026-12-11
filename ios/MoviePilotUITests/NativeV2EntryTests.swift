@@ -830,6 +830,85 @@ final class NativeV2EntryTests: XCTestCase {
     // 退出后内存身份销毁，测试脚本会清理含登录活动的原始结果包。
   }
 
+  /// 在真实后台只读验收后台服务卡片：验证停留、离页、后台与恢复时刷新版本的变化。
+  func testLiveBackendDashboardRefreshesWhileVisible() async throws {
+    continueAfterFailure = false
+    let input = try await readLiveBackendInput()
+    let backend = try XCTUnwrap(URLComponents(string: input.backendURL))
+    XCTAssertEqual(backend.scheme, "http")
+    XCTAssertEqual(backend.host, "127.0.0.1")
+    XCTAssertEqual(backend.port, 3001)
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    app.launchEnvironment["MOVIEPILOT_DASHBOARD_REFRESH_PROBE"] = "1"
+    app.launchArguments = arguments + ["-moviepilot.instance.selected.v1", ""]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(input.backendURL + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(input.username + "\n")
+    app.secureTextFields["native-v2-password"].typeText(input.password + "\n")
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("我的", app: app).waitForExistence(timeout: 25))
+    dismissSystemPasswordSavePrompt(app)
+    tap(tabButton("我的", app: app), app: app)
+    let card = app.descendants(matching: .any)["native-dashboard-services"].firstMatch
+    reveal(card, app: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 20))
+    let initialVersion = try liveDashboardRefreshVersion(card)
+    let periodicVersion = try await waitForLiveDashboardRefresh(after: initialVersion, card: card)
+    XCTAssertGreaterThan(periodicVersion, initialVersion)
+
+    tap(tabButton("发现", app: app), app: app)
+    try await Task.sleep(nanoseconds: 12_000_000_000)
+    tap(tabButton("我的", app: app), app: app)
+    let tabReturnVersion = try await waitForLiveDashboardRefresh(after: periodicVersion, card: card)
+    XCTAssertGreaterThan(tabReturnVersion, periodicVersion)
+
+    XCUIDevice.shared.press(.home)
+    let background = XCTNSPredicateExpectation(
+      predicate: NSPredicate(
+        format: "state == %d OR state == %d",
+        XCUIApplication.State.runningBackground.rawValue,
+        XCUIApplication.State.runningBackgroundSuspended.rawValue), object: app)
+    XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 8), .completed)
+    try await Task.sleep(nanoseconds: 12_000_000_000)
+    app.activate()
+    let foregroundVersion = try await waitForLiveDashboardRefresh(
+      after: tabReturnVersion, card: card)
+    XCTAssertGreaterThan(foregroundVersion, tabReturnVersion)
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 读取原生后台服务卡片最近一次成功刷新版本，不读取或保存任何真实服务名称与内容。
+  private func liveDashboardRefreshVersion(_ card: XCUIElement) throws -> Int {
+    let raw = try XCTUnwrap(card.value as? String)
+    return try XCTUnwrap(Int(raw))
+  }
+
+  /// 等待真实后台的下一次成功服务刷新，并返回卡片暴露的只增版本。
+  private func waitForLiveDashboardRefresh(after previous: Int, card: XCUIElement) async throws
+    -> Int
+  {
+    for _ in 0..<72 {
+      try await Task.sleep(nanoseconds: 250_000_000)
+      let current = try liveDashboardRefreshVersion(card)
+      if current > previous { return current }
+    }
+    XCTFail("等待真实后台服务列表刷新超时。")
+    return previous
+  }
+
   /// 只存在于测试运行器内存中的输入，不保存主 Token、真实资料或服务端响应正文。
   private struct LiveBackendInput: Decodable {
     let username: String
@@ -3305,6 +3384,131 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["GET api/v1/dashboard/statistic"], 2)
     XCTAssertEqual(counts["a"]?["GET api/v1/dashboard/schedule"], 2)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 「我的」页持续更新后台服务与遥测，离页及后台停止请求，返回后刷新并可恢复失败列表。
+  func testNativeDashboardRefreshesBackgroundServicesOnReturn() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    tap(tabButton("我的", app: app), app: app)
+
+    let originalService = app.staticTexts["合成媒体库扫描"]
+    reveal(originalService, app: app)
+    XCTAssertTrue(originalService.waitForExistence(timeout: 10))
+    let initialCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    XCTAssertGreaterThanOrEqual(initialCount, 1)
+    try await assertDashboardTelemetryRefreshes()
+    let countBeforePeriodicRefresh = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    try await configure("a", mode: "schedule-updated")
+    var periodicCount = countBeforePeriodicRefresh
+    for _ in 0..<60 where periodicCount <= countBeforePeriodicRefresh {
+      try await Task.sleep(nanoseconds: 250_000_000)
+      periodicCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    }
+    XCTAssertGreaterThan(periodicCount, countBeforePeriodicRefresh, "停留我的页时后台服务未在 15 秒内更新")
+    let updatedService = app.staticTexts["合成媒体库扫描（已更新）"]
+    XCTAssertTrue(updatedService.waitForExistence(timeout: 5))
+    XCTAssertFalse(originalService.exists)
+
+    tap(tabButton("发现", app: app), app: app)
+    try await assertDashboardTelemetryPauses()
+    try await configure("a", mode: "ready")
+    tap(tabButton("我的", app: app), app: app)
+
+    var scheduleCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    for _ in 0..<30 where scheduleCount <= periodicCount {
+      try await Task.sleep(nanoseconds: 100_000_000)
+      scheduleCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    }
+    XCTAssertGreaterThan(
+      scheduleCount, periodicCount,
+      "返回我的页后未重新请求后台服务；当前计数：\(scheduleCount)，原计数：\(periodicCount)"
+    )
+    XCTAssertTrue(originalService.waitForExistence(timeout: 10))
+    XCTAssertFalse(updatedService.exists)
+
+    tap(tabButton("发现", app: app), app: app)
+    try await configure("a", mode: "schedule-failed")
+    tap(tabButton("我的", app: app), app: app)
+    var failedRefreshCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    for _ in 0..<30 where failedRefreshCount <= scheduleCount {
+      try await Task.sleep(nanoseconds: 100_000_000)
+      failedRefreshCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    }
+    XCTAssertGreaterThan(failedRefreshCount, scheduleCount, "返回我的页后未发起后台服务失败重试")
+    let staleStatus = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "更新失败，显示缓存")
+    ).firstMatch
+    XCTAssertTrue(staleStatus.waitForExistence(timeout: 10))
+    XCTAssertTrue(originalService.exists)
+    scheduleCount = failedRefreshCount
+    let retry = app.buttons["native-dashboard-services-retry"]
+    XCTAssertTrue(retry.exists)
+    reveal(retry, app: app)
+    try await configure("a", mode: "schedule-updated")
+    tap(retry, app: app)
+    var countsAfterRetry = try await stats()
+    for _ in 0..<20
+    where (countsAfterRetry["a"]?["GET api/v1/dashboard/schedule"] ?? 0) <= scheduleCount {
+      try await Task.sleep(nanoseconds: 100_000_000)
+      countsAfterRetry = try await stats()
+    }
+    XCTAssertGreaterThan(
+      countsAfterRetry["a"]?["GET api/v1/dashboard/schedule"] ?? 0, scheduleCount)
+    let staleStatusDisappeared = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == false"), object: staleStatus)
+    XCTAssertEqual(XCTWaiter.wait(for: [staleStatusDisappeared], timeout: 10), .completed)
+    XCTAssertTrue(updatedService.waitForExistence(timeout: 10))
+    XCTAssertFalse(originalService.exists)
+
+    XCUIDevice.shared.press(.home)
+    let background = XCTNSPredicateExpectation(
+      predicate: NSPredicate(
+        format: "state == %d OR state == %d",
+        XCUIApplication.State.runningBackground.rawValue,
+        XCUIApplication.State.runningBackgroundSuspended.rawValue), object: app)
+    XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 5), .completed)
+    try await assertDashboardTelemetryPauses()
+    let backgroundScheduleCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    try await configure("a", mode: "ready")
+    app.activate()
+    XCTAssertTrue(originalService.waitForExistence(timeout: 10))
+    let foregroundScheduleCount = try await stats()["a"]?["GET api/v1/dashboard/schedule"] ?? 0
+    XCTAssertGreaterThan(foregroundScheduleCount, backgroundScheduleCount)
+    try await assertDashboardTelemetryRefreshes()
+    XCTAssertEqual(app.webViews.count, 0)
+    let finalCounts = try await stats()
+    XCTAssertEqual(finalCounts["unexpected"], [:])
+  }
+
+  /// 观察超过完整内存轮询周期，确认当前可见仪表盘的 CPU 和内存都继续发起真实请求。
+  private func assertDashboardTelemetryRefreshes() async throws {
+    let initial = try await stats()["a"] ?? [:]
+    let keys = ["GET api/v1/dashboard/cpu", "GET api/v1/dashboard/memory"]
+    var latest = initial
+    for _ in 0..<60
+    where keys.contains(where: { latest[$0, default: 0] <= initial[$0, default: 0] }) {
+      try await Task.sleep(nanoseconds: 250_000_000)
+      latest = try await stats()["a"] ?? [:]
+    }
+    for key in keys {
+      XCTAssertGreaterThan(latest[key, default: 0], initial[key, default: 0], "仪表盘遥测未继续轮询：\(key)")
+    }
+  }
+
+  /// 离开标签或进入后台后等待在途请求收敛，再跨过完整轮询周期确认私有遥测与服务都停止请求。
+  private func assertDashboardTelemetryPauses() async throws {
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+    let initial = try await stats()["a"] ?? [:]
+    try await Task.sleep(nanoseconds: 11_000_000_000)
+    let latest = try await stats()["a"] ?? [:]
+    for key in [
+      "GET api/v1/dashboard/cpu", "GET api/v1/dashboard/memory",
+      "GET api/v1/dashboard/network", "GET api/v1/dashboard/downloader",
+      "GET api/v1/dashboard/schedule",
+    ] {
+      XCTAssertEqual(latest[key, default: 0], initial[key, default: 0], "仪表盘离页后仍有请求：\(key)")
+    }
   }
 
   /// 单独授权 PT 搜索的普通账号可在播放偏好中绑定个人媒体服务器账号，影视和管理端点保持不可达。

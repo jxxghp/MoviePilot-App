@@ -80,6 +80,7 @@ def main():
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
+                             "testNativeDashboardRefreshesBackgroundServicesOnReturn",
                              "testNativeMediaSourceFailurePreservesSelection",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",
                              "testNativeDownloadsSubscriptionsAndCalendarFlows",

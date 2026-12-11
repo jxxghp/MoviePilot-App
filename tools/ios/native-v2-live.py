@@ -340,7 +340,10 @@ def main():
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--target", choices=("media", "plugins", "agent", "settings", "workflow"), default="media")
+    parser.add_argument(
+        "--target", choices=("media", "plugins", "agent", "settings", "workflow", "dashboard"),
+        default="media",
+    )
     parser.add_argument("--backend-port", type=int, default=3001)
     parser.add_argument("--username", default="admin")
     args = parser.parse_args()
@@ -378,8 +381,6 @@ def main():
     })
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    raw = output / "raw.xcresult"
-    exported = output / "attachments"
     environment = dict(os.environ)
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_INPUT_PORT"] = str(server.server_port)
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_NONCE"] = server.nonce
@@ -387,10 +388,32 @@ def main():
     temporary = Path("/Volumes/DISK/TmpBuild") / ("native-v2-live-" + secrets.token_hex(8))
     temporary.mkdir(parents=True)
     environment["TMPDIR"] = str(temporary)
+    # 模拟器安装器不能稳定读取外置卷中的测试副本；把已构建 Products staged 到内置缓存。
+    simulator_cache = Path.home() / "Library/Caches/MoviePilotSimulator" / (
+        "native-v2-live-" + secrets.token_hex(8)
+    )
+    simulator_products = simulator_cache / "Products"
+    simulator_cache.mkdir(parents=True, exist_ok=False)
+    try:
+        shutil.copytree(args.derived_data.resolve() / "Build/Products", simulator_products, symlinks=True)
+        staged_runs = list(simulator_products.glob("*.xctestrun"))
+        if len(staged_runs) != 1:
+            raise RuntimeError("需要唯一的 staged build-for-testing xctestrun 产物")
+    except BaseException:
+        server.payload = None
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        shutil.rmtree(simulator_cache, ignore_errors=True)
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    staged_run = staged_runs[0]
+    raw = simulator_cache / "smoke.xcresult"
+    exported = simulator_cache / "attachments"
     command = [
-        "xcodebuild", "-project", str(args.project), "-scheme", "MoviePilot",
+        "xcodebuild", "test-without-building",
         "-destination", "platform=iOS Simulator,id=" + args.device,
-        "-derivedDataPath", str(args.derived_data), "-clonedSourcePackagesDirPath",
+        "-xctestrun", str(staged_run), "-clonedSourcePackagesDirPath",
         "/Volumes/DISK/Xcode/SourcePackages", "-resultBundlePath", str(raw),
         "-parallel-testing-enabled", "NO", "-test-timeouts-enabled", "YES",
         "-default-test-execution-time-allowance", "900",
@@ -400,9 +423,10 @@ def main():
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
              "agent": "testLiveAgentPetRestoresAfterDialogs",
              "settings": "testLiveBackendSettingsLoadAndSave",
-             "workflow": "testLiveBackendWorkflowBasicEdit"}[args.target]
+            "workflow": "testLiveBackendWorkflowBasicEdit",
+            "dashboard": "testLiveBackendDashboardRefreshesWhileVisible"}[args.target]
         ),
-        "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_ALLOWED=YES", "test-without-building",
+        "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_ALLOWED=YES",
     ]
     evidence = {}
     result = None
@@ -481,12 +505,17 @@ def main():
             if match is not None
         )
         evidence["failedSourceLines"] = sorted(source_lines)
+        if args.target == "dashboard":
+            # XCTest 失败详情可能包含真实卡片的无障碍树；该目标只保留计数与测试源码行号。
+            evidence.pop("failureDetails", None)
+            evidence.pop("runnerErrors", None)
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
-        subprocess.run(
-            ["xcrun", "xcresulttool", "export", "attachments", "--path", str(raw), "--output-path", str(exported)],
-            env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
-        )
         if args.target in ("media", "plugins", "settings"):
+            exported.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["xcrun", "xcresulttool", "export", "attachments", "--path", str(raw), "--output-path", str(exported)],
+                env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+            )
             for row in json.loads((exported / "manifest.json").read_text()):
                 for attachment in row.get("attachments", []):
                     name = attachment.get("suggestedHumanReadableName", "")
@@ -509,6 +538,7 @@ def main():
         )
         shutil.rmtree(raw, ignore_errors=True)
         shutil.rmtree(exported, ignore_errors=True)
+        shutil.rmtree(simulator_cache, ignore_errors=True)
         shutil.rmtree(temporary, ignore_errors=True)
         if restore_selection is not None:
             while True:

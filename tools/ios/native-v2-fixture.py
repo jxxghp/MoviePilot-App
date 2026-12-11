@@ -301,6 +301,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 if name not in self.server.profiles or mode not in {
                     "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
+                    "schedule-updated", "schedule-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
@@ -751,7 +752,7 @@ class NativeHandler(BaseHTTPRequestHandler):
         }
 
     def business_endpoint(self, name, endpoint):
-        """验证当前服务令牌后回传固定合成媒体数据和标准 API envelope。"""
+        """验证当前服务令牌后回传合成业务数据，并为后台服务刷新回归提供可切换响应。"""
         query = parse_qs(urlsplit(self.path).query)
         page = query.get("page", ["1"])[0]
         with self.server.lock:
@@ -766,6 +767,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             mode = profile["mode"]
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
+            return
+        if endpoint == "api/v1/dashboard/schedule" and mode == "schedule-failed":
+            self.reply(503, {"success": False})
             return
         requires_discovery = (
             endpoint.startswith("api/v1/discover/")
@@ -1075,8 +1079,11 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/dashboard/storage":
             value = {"total_storage": 1_073_741_824, "used_storage": 536_870_912}
         elif endpoint == "api/v1/dashboard/schedule":
+            schedule_name = (
+                "合成媒体库扫描（已更新）" if mode == "schedule-updated" else "合成媒体库扫描"
+            )
             value = [{
-                "id": "fixture-library-scan", "name": "合成媒体库扫描", "provider": "MoviePilot",
+                "id": "fixture-library-scan", "name": schedule_name, "provider": "MoviePilot",
                 "progress_enable": True, "progress": 37.5, "progress_text_i18n": "正在检查",
                 "next_run_i18n": "明天 03:00",
             }]

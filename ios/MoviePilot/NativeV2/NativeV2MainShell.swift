@@ -49,6 +49,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var petStore: NativeAgentPetStore
+  @ObservedObject private var dashboardScheduleCoordinator:
+    NativeDashboardScheduleRefreshCoordinator
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
   @Environment(\.scenePhase) private var scenePhase
@@ -129,6 +131,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     self.pluginDestination = pluginDestination
     _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
+    _dashboardScheduleCoordinator = ObservedObject(
+      wrappedValue: NativeDashboardScheduleRefreshCoordinator.shared(for: session))
     _selectedTab = State(
       initialValue: snapshot.user.allows(.init(category: .discovery)) ? .discover : .mine)
   }
@@ -212,7 +216,12 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
     }
     .environmentObject(dynamicActionCenter)
-    .onAppear { consumeSystemRouteIfNeeded() }
+    .onAppear {
+      consumeSystemRouteIfNeeded()
+      dashboardScheduleCoordinator.setActive(
+        selectedTab == .mine && UIApplication.shared.applicationState == .active)
+    }
+    .onDisappear { dashboardScheduleCoordinator.setActive(false) }
     .onChange(of: routeHub.pendingTarget) { _ in consumeSystemRouteIfNeeded() }
     .onChange(of: pluginCapsuleManager.restoreRequestNonce) { _ in
       if let target = pluginCapsuleManager.currentSession {
@@ -228,8 +237,19 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         policyStore.refresh()
       }
     }
+    .onChange(of: selectedTab) { next in
+      dashboardScheduleCoordinator.setActive(
+        next == .mine && UIApplication.shared.applicationState == .active)
+    }
     .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
       policyStore.refresh()
+      dashboardScheduleCoordinator.setActive(selectedTab == .mine)
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+    ) {
+      _ in
+      dashboardScheduleCoordinator.setActive(false)
     }
     .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
       if !enabled {
@@ -1166,6 +1186,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             session: session,
             snapshot: snapshot,
             currentLanguage: currentLanguage,
+            scheduleCoordinator: dashboardScheduleCoordinator,
             onOpenMessages: { showsMessagesSheet = true }
           )
         } else {
