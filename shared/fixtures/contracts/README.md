@@ -6,6 +6,8 @@
 
 Schema 是版本化验收目标：桥协议保持 `moviepilot.pluginHost` / major 2，新增设备能力合同 `contractVersion=1`。R07c 必须联动原生执行器与 Frontend SDK 后才可报告该版本符合。`plugin-host-bridge-v2.json` 继续作为兼容方法目录，校验器核对全部 37 个设备方法与 12 个事件，不把目录声明当作实现证据。
 
+Agent 事件动作的 `controlHeader` 表示真实 HTTP 响应头；`context.channel` 仅描述预期场景，消费者不能据此跳过响应分类。标准 callback 成功包装必须含字符串 `message`，严格解码非法布尔类型。无替换排序、混合保护正文、两次未领取回执和 HTTP 200 业务失败提供独立预期，避免最终替换掩盖中间状态错误。`malformedEventCount` 与 `mainStreamOpen` 分别验收错误反馈和明确终态。
+
 `bridge.response` 的成功封套没有方法名，接收端必须通过 `payload.requestId` 找到原请求，再使用该方法的结果定义校验 `data`。`ok=true`、`completed`、系统界面已打开、用户取消和复制文本是不同事实；通知 `mechanism/persistent` 说明真实调度机制。能力报告中的平台支持与暂未授权分别表达。
 
 AI 上传附件上限为 32 MiB，服务端生成附件的公开元数据不受该上传限制；设备桥返回 Base64 的解码内容上限为 15 MiB。Schema 限制编码形式和长度，运行时仍要验证解码后的真实字节数、完整读取及摘要；无 Base64 的文件元数据不受 15 MiB 限制。`contentEncoding` 自身不证明内容完整，不能用形状校验替代实际字节验证。

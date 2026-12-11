@@ -16,7 +16,7 @@ import zlib
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
-def agent_history_fixture(rich=False):
+def agent_history_fixture(rich=False, choice=False, traditional=False):
     """创建独立、完整的后端历史，特殊模式额外保留待替换的附件和选择元数据。"""
     content = "推荐观看《合成电影 101》，评分 8.4。"
     assistant = {
@@ -34,6 +34,12 @@ def agent_history_fixture(rich=False):
             "choice_selection": {"choice_id": "previous-choice", "selected_label": "原选择"},
             "steering_message_id": "steering-history",
         })
+    if choice:
+        assistant["choices"] = [{
+            "id": "agent-choice-fixture", "title": "合成选择卡", "prompt": "请选择合成后续操作",
+            "buttons": [{"label": "合成选项", "callback_data": "synthetic:traditional" if traditional else "agent:choice:agent-choice-fixture:1",
+                         "description": "仅执行合成流程"}], "button_rows": [], "status": "pending",
+        }]
     return [{
         "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2, "is_processing": False,
         "messages": [
@@ -52,11 +58,16 @@ class NativeFixture(ThreadingHTTPServer):
     request_queue_size = 128
     # 控制端遗漏释放时明确失败，不让测试服务器或退出流程永久等待。
     agent_bootstrap_timeout = 12
+    agent_phase_timeout = 45
 
     def __init__(self, port):
         """绑定 IPv4 回环；允许测试使用系统分配端口，不暴露局域网服务。"""
         self.lock = threading.Lock()
         self.agent_bootstrap_release = {name: threading.Event() for name in ("a", "b", "new", "slow")}
+        self.agent_phase_release = {
+            name: {phase: threading.Event() for phase in ("callback", "main", "protected")}
+            for name in ("a", "b", "new", "slow")
+        }
         self.profiles = {
             name: {
                 "mode": "new" if name == "new" else "ready",
@@ -298,6 +309,19 @@ class NativeHandler(BaseHTTPRequestHandler):
                 value["unexpected"] = dict(self.server.unexpected)
             self.reply(200, value)
             return
+        if path == "/__native/agent/release" and self.command == "POST":
+            try:
+                config = json.loads(body)
+                name, phase = config["profile"], config["phase"]
+                if name not in self.server.agent_phase_release or phase not in self.server.agent_phase_release[name]:
+                    raise ValueError()
+            except (KeyError, ValueError, TypeError):
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                self.server.agent_phase_release[name][phase].set()
+            self.reply(200, {"success": True})
+            return
         if path == "/__native/settings" and self.command == "GET":
             name = parse_qs(urlsplit(self.path).query).get("profile", [""])[0]
             if name not in self.server.profiles:
@@ -331,6 +355,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "agent-message-replacement", "agent-bootstrap-delayed",
+                    "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
+                    "agent-callback-delayed", "agent-callback-traditional", "agent-steering-ack",
+                    "agent-steering-fallback", "agent-protected", "agent-malformed-event",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
                     "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
@@ -348,6 +375,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 elif mode != "agent-bootstrap-delayed":
                     self.server.agent_bootstrap_release[name].set()
                 if config.get("reset"):
+                    for event in self.server.agent_phase_release[name].values():
+                        event.set()
+                    self.server.agent_phase_release[name] = {
+                        phase: threading.Event() for phase in ("callback", "main", "protected")
+                    }
                     profile.pop("storage_files", None)
                     profile.pop("setting_values", None)
                     profile.pop("setting_writes", None)
@@ -466,7 +498,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                             "repo_url": "https://github.com/jxxghp/MoviePilot-Plugins", "install_count": 88,
                         },
                     ]
-                    profile["agent_sessions"] = agent_history_fixture(rich=mode == "agent-message-replacement")
+                    profile["agent_sessions"] = agent_history_fixture(
+                        rich=mode == "agent-message-replacement", choice=mode.startswith("agent-callback-"),
+                        traditional=mode == "agent-callback-traditional")
             self.reply(200, {"success": True})
             return
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
@@ -597,6 +631,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             if endpoint == "api/v1/subscribe/fork":
                 self.subscribe_fork_endpoint(name, body)
+                return
+            if endpoint == "api/v1/message/agent/callback":
+                self.agent_callback_endpoint(name, body)
                 return
             if endpoint == "api/v1/message/agent/stream":
                 self.agent_stream_endpoint(name, body)
@@ -2675,6 +2712,152 @@ export async function get(moduleName) {
             self.reply(504, {"success": False, "message": "合成 Agent 目录未收到释放指令", "data": None})
         return released
 
+    def wait_for_agent_phase(self, name, phase, release):
+        """挂起指定响应阶段，控制端显式放行；超时必须留下失败计数。"""
+        with self.server.lock:
+            self.server.profiles[name]["counts"][f"agent-{phase}-waiting"] += 1
+        released = release.wait(timeout=self.server.agent_phase_timeout)
+        with self.server.lock:
+            self.server.profiles[name]["counts"][f"agent-{phase}-{'released' if released else 'timeout'}"] += 1
+        return released
+
+    def agent_callback_endpoint(self, name, body):
+        """返回业务拒绝、畸形或完整选择回执；重复成功仍为 false，检验客户端单次续发。"""
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"]["POST api/v1/message/agent/callback"] += 1
+            mode = profile["mode"]
+            release = self.server.agent_phase_release[name]["callback"]
+        if self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False, "message": "", "data": None})
+            return
+        try:
+            payload = json.loads(body)
+            expected_callback = "synthetic:traditional" if mode == "agent-callback-traditional" else "agent:choice:agent-choice-fixture:1"
+            if (payload.get("session_id") != "sess-1" or payload.get("original_message_id") != "m2"
+                    or payload.get("callback_data") != expected_callback):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            self.reply(422, {"success": False, "message": "合成选择归属不匹配", "data": None})
+            return
+        if mode == "agent-callback-delayed" and not self.wait_for_agent_phase(name, "callback", release):
+            self.reply(504, {"success": False, "message": "合成回调未放行", "data": None})
+            return
+        if mode == "agent-callback-rejected":
+            self.reply(200, {"success": False, "message": "合成选择被拒绝", "data": None})
+            return
+        if mode == "agent-callback-malformed":
+            self.reply(200, {"success": True, "message": "", "data": {
+                "message": "合成后续命令", "already_selected": "false", "display_message": "合成选项", "traditional": False,
+            }})
+            return
+        traditional = mode == "agent-callback-traditional"
+        selection = {
+            "choice_id": "agent-choice-fixture", "title": "合成选择卡", "prompt": "请选择合成后续操作",
+            "selected_label": "合成选项", "selected_value": "合成后续命令",
+            "selected_description": "仅执行合成流程", "buttons": [], "button_rows": [],
+        }
+        feedback = {key: value for key, value in selection.items() if key != "choice_id"}
+        feedback["request_id"] = "agent-choice-fixture"
+        data = {
+            "message": "CALLBACK:synthetic-traditional" if traditional else "合成后续命令",
+            "already_selected": False, "display_message": "仅执行合成流程", "session_id": None if traditional else "sess-1",
+            "traditional": traditional, "original_message_id": "m2",
+            "original_chat_id": "traditional-chat-fixture" if traditional else None,
+            "choice_selection": None if traditional else selection, "feedback": None if traditional else feedback,
+        }
+        self.reply(200, {"success": True, "message": "", "data": data})
+
+    def agent_controlled_stream(self, name, mode, payload, ordinal):
+        """真实响应头与逐帧刷新覆盖 ACK、完整流回退及离页后的保护交付，不替代客户端归约。"""
+        sid = payload["session_id"]
+        assistant_id = f"assistant-server-{ordinal}"
+        is_ack = mode == "agent-steering-ack" and ordinal > 1
+        phase = "protected" if mode == "agent-protected" else "main"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name][phase]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if is_ack:
+            self.send_header("X-MoviePilot-Agent-Control", "steering")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            if is_ack:
+                self.write_agent_frame({"type": "start", "session_id": sid})
+                self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
+                                        "content": payload["text"]})
+                self.write_agent_frame({"type": "done"})
+                return
+            self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+            if ordinal > 1:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "回退完整回复"})
+                self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+                return
+            self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文前段" if mode == "agent-protected" else "主流前段"})
+            if mode == "agent-steering-fallback":
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-finished", "tool_name": "search",
+                                        "message": "已完成合成检索", "status": "running"})
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-finished", "tool_name": "search",
+                                        "message": "已完成合成检索", "status": "done"})
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-pending", "tool_name": "search",
+                                        "message": "等待合成检索", "status": "running"})
+                self.write_agent_frame({"type": "thinking", "assistant_message_id": assistant_id,
+                                        "status": "running", "started_at": 3100})
+            if mode == "agent-protected":
+                self.write_agent_frame({"content": "合成敏感凭据"}, event="interaction-protected")
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文后段"})
+            if not self.wait_for_agent_phase(name, phase, release):
+                self.write_agent_frame({"type": "error", "message": "合成阶段未放行"})
+                return
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-controlled-tail-attempted"] += 1
+            if mode == "agent-protected":
+                self.write_agent_frame({"content": "迟到合成敏感凭据"}, event="interaction-protected")
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文尾段"})
+            elif mode == "agent-steering-ack":
+                display = {"id": "user-steering", "role": "user", "createdAt": 3000, "status": "done",
+                           "content": "实时补充", "tools": [], "segments": [{"type": "text", "content": "实时补充"}],
+                           "attachments": [], "choices": [], "steering_message_id": "steering-fixture"}
+                self.write_agent_frame({"type": "steering", "status": "applied", "message_id": "steering-fixture",
+                                        "content": "实时补充", "display_message": display,
+                                        "assistant_message_id": assistant_id, "continuation_message_id": "assistant-continuation"})
+                assistant_id = "assistant-continuation"
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "主流后段"})
+            elif mode == "agent-malformed-event":
+                # 已知事件的嵌套数据故意畸形，客户端必须先完整校验，再推进 timeline。
+                display = {"id": "malformed-user", "role": "user", "createdAt": "invalid-time", "status": "done",
+                           "content": "不应插入的用户", "tools": [], "segments": [{"type": "text", "content": "不应插入的用户"}],
+                           "attachments": [], "choices": [], "steering_message_id": "malformed-steering"}
+                self.write_agent_frame({"type": "steering", "status": "applied", "message_id": "malformed-steering",
+                                        "content": "不应插入的用户", "display_message": display,
+                                        "assistant_message_id": assistant_id, "continuation_message_id": "malformed-continuation"})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "不应接收的尾帧"})
+            else:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "主流后段"})
+            self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-controlled-client-disconnected"] += 1
+        finally:
+            try:
+                self.write_agent_frame("[DONE]")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def write_agent_frame(self, value, event=None):
+        """每帧立即刷新到真实网络，named 保护事件故意不附 type 或 assistant 身份。"""
+        if event:
+            self.wfile.write(f"event: {event}\n".encode())
+        self.wfile.write((f"data: {json.dumps(value, ensure_ascii=False)}\n\n" if value != "[DONE]"
+                          else "data: [DONE]\n\n").encode())
+        self.wfile.flush()
+
     def agent_stream_endpoint(self, name, body):
         """以服务端身份发送真实事件形状，结束后由夹具自行持久化，禁止依赖客户端整段回写。"""
         with self.server.lock:
@@ -2693,6 +2876,24 @@ export async function get(moduleName) {
                 raise ValueError("invalid stream input")
         except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False})
+            return
+        if mode.startswith("agent-callback-"):
+            with self.server.lock:
+                counts = profile["counts"]
+                counts["agent-followup-echo-false"] += payload.get("echo_user") is False
+                counts["agent-followup-original-m2"] += payload.get("original_message_id") == "m2"
+                counts["agent-followup-session-sess-1"] += sid == "sess-1"
+                selection = payload.get("choice_selection")
+                counts["agent-followup-selection-complete"] += isinstance(selection, dict) and all(
+                    selection.get(key) == value for key, value in {
+                        "choice_id": "agent-choice-fixture", "selected_label": "合成选项",
+                        "selected_value": "合成后续命令", "selected_description": "仅执行合成流程",
+                    }.items()
+                )
+                counts["agent-followup-original-chat"] += payload.get("original_chat_id") == "traditional-chat-fixture"
+            # 继续使用普通真实 SSE，断言由 UI 请求计数负责，夹具不会替客户端构造正确载荷。
+        if mode in {"agent-steering-ack", "agent-steering-fallback", "agent-protected", "agent-malformed-event"}:
+            self.agent_controlled_stream(name, mode, payload, ordinal)
             return
         assistant_id = f"assistant-server-{ordinal}"
         target = None
@@ -2758,10 +2959,12 @@ export async function get(moduleName) {
                     if historical is not None:
                         historical.update(target)
                 user_content = payload.get("display_text") or text
+                if payload.get("echo_user", True):
+                    row["messages"].append(
+                        {"id": f"user-server-{ordinal}", "role": "user", "createdAt": 2000 + ordinal,
+                         "status": "done", "content": user_content, "tools": [],
+                         "segments": [{"type": "text", "content": user_content}], "attachments": [], "choices": []})
                 row["messages"].extend([
-                    {"id": f"user-server-{ordinal}", "role": "user", "createdAt": 2000 + ordinal,
-                     "status": "done", "content": user_content, "tools": [],
-                     "segments": [{"type": "text", "content": user_content}], "attachments": [], "choices": []},
                     {"id": assistant_id, "role": "assistant", "createdAt": 2000.5 + ordinal,
                      "status": "done", "content": content, "tools": tools,
                      "segments": ([{"type": "tool", "toolIndex": 0}] if tools else []) + [{"type": "text", "content": content}],

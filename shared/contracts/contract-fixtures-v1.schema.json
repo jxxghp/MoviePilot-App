@@ -98,6 +98,10 @@
             },
             "context": {
               "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -118,6 +122,10 @@
             },
             "context": {
               "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -158,6 +166,10 @@
             },
             "context": {
               "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -406,6 +418,10 @@
               "items": {
                 "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
               }
+            },
+            "malformedEventCount": {
+              "type": "integer",
+              "minimum": 0
             }
           },
           "required": [],
@@ -414,7 +430,8 @@
         },
         "phase": {
           "enum": [
-            "identity-history"
+            "identity-history",
+            "full-events"
           ]
         }
       },

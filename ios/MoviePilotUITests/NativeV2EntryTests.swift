@@ -2512,6 +2512,308 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// HTTP200 的业务拒绝沿用真实 APIEnvelope 拦截，不选中卡片，也不发送后续流。
+  func testNativeAgentCallbackBusinessFailureDoesNotContinue() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-rejected")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("POST api/v1/message/agent/callback")
+    XCTAssertTrue(app.staticTexts["提交选择项失败，请稍后重试。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(choice.exists)
+    XCTAssertFalse(app.staticTexts["已选择：合成选项"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 畸形 already_selected 不能降为 false 后执行，也不能把卡片标为已选择。
+  func testNativeAgentMalformedCallbackDoesNotSelectOrContinue() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-malformed")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("POST api/v1/message/agent/callback")
+    XCTAssertTrue(app.staticTexts["提交选择项失败，请稍后重试。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(choice.exists)
+    XCTAssertFalse(app.staticTexts["已选择：合成选项"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 快速双击返回未领取的成功回执，实际 Store 仍只提交一次并以 false echo 与完整选择续发。
+  func testNativeAgentCallbackDoubleTapContinuesOnceWithCompletePayload() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-success")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    choice.doubleTap()
+    XCTAssertTrue(app.staticTexts["已选择：合成选项"].waitForExistence(timeout: 8))
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已收到「合成后续命令」"))
+        .firstMatch.waitForExistence(timeout: 10))
+    try await waitForAgentFixtureCount("agent-followup-selection-complete")
+    // 选择被消费后没有第二个按钮可点击，给已排队的双击任务机会返回再核对网络次数。
+    try await Task.sleep(for: .milliseconds(300))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    for key in [
+      "agent-followup-echo-false", "agent-followup-original-m2",
+      "agent-followup-session-sess-1", "agent-followup-selection-complete",
+    ] {
+      XCTAssertEqual(counts["a"]?[key], 1)
+    }
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 传统回调保留回执返回的原聊天字段；不代表当前页面已从真实历史取得该来源。
+  func testNativeAgentTraditionalCallbackKeepsOriginalChat() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-traditional")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("agent-followup-original-chat")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-followup-original-chat"], 1)
+    XCTAssertEqual(counts["a"]?["agent-followup-original-m2"], 1)
+    XCTAssertEqual(counts["a"]?["agent-followup-echo-false"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 回调等待期间新建会话，放行旧成功回执不能选中新卡片或发起旧会话续流。
+  func testNativeAgentLateCallbackCannotWriteNewConversation() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-delayed")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("agent-callback-waiting")
+    tap(app.buttons["native-agent-new"], app: app)
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("callback")
+    try await waitForAgentFixtureCount("agent-callback-released")
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertFalse(app.staticTexts["已选择：合成选项"].exists)
+    XCTAssertFalse(app.staticTexts["合成选择卡"].exists)
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["agent-callback-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 同会话刷新历史不撤销在途选择事务；迟到合法回执仍产生唯一续发。
+  func testNativeAgentSameSessionRefreshRetainsPendingCallback() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-callback-delayed")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("agent-callback-waiting")
+    let before = try await stats()["a"]?["GET api/v1/message/agent/sessions/sess-1"] ?? 0
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let history = app.buttons["native-agent-session-sess-1"]
+    XCTAssertTrue(history.waitForExistence(timeout: 8))
+    tap(history, app: app)
+    try await waitForAgentFixtureValue(
+      "GET api/v1/message/agent/sessions/sess-1", equals: before + 1)
+    XCTAssertTrue(choice.waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("callback")
+    XCTAssertTrue(app.staticTexts["已选择：合成选项"].waitForExistence(timeout: 8))
+    try await waitForAgentFixtureCount("agent-followup-selection-complete")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-followup-echo-false"], 1)
+    XCTAssertEqual(counts["a"]?["agent-callback-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 显式停止把运行工具收为取消并保留既有终态，旧连接放行的尾帧不能再推进消息。
+  func testNativeAgentStopClosesRunningToolsAndRejectsLateTail() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-steering-fallback")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("开始任务", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    let pending = app.descendants(matching: .any)["native-agent-tool-tool-pending-running"]
+    let finished = app.descendants(matching: .any)["native-agent-tool-tool-finished-done"]
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
+    XCTAssertTrue(finished.exists)
+    tap(app.buttons["native-agent-stop"], app: app)
+    try await waitForAgentFixtureCount("POST api/v1/message/agent/sessions/sess-1/stop")
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-agent-tool-tool-pending-cancelled"]
+        .waitForExistence(timeout: 8))
+    XCTAssertTrue(finished.exists)
+    XCTAssertFalse(pending.exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-controlled-tail-attempted")
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertFalse(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "主流后段")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["主流前段"].exists)
+    XCTAssertTrue(finished.exists)
+    XCTAssertFalse(pending.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 已知事件的嵌套字段错误只报告失败，保留旧正文；不允许半插入用户、continuation 或继续处理尾帧。
+  func testNativeAgentMalformedKnownEventDoesNotPartiallyChangeTimeline() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-malformed-event")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证畸形事件", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["主流前段"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-controlled-tail-attempted")
+    XCTAssertTrue(
+      app.staticTexts["会话消息读取失败，请重新打开会话记录。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["主流前段"].exists)
+    XCTAssertFalse(app.staticTexts["不应插入的用户"].exists)
+    XCTAssertFalse(app.staticTexts["不应接收的尾帧"].exists)
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-agent-message-malformed-user"].exists)
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-agent-message-malformed-continuation"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    XCTAssertEqual(app.webViews.count, 0)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 实际 HTTP ACK 必须读到 queued/done，主流保持打开；applied 后只保留一条本地追问并创建 continuation。
+  func testNativeAgentSteeringAckKeepsMainAndMergesAppliedUser() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-steering-ack")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("开始任务", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["主流前段"].waitForExistence(timeout: 8))
+    try await sendAgentFixtureText("实时补充", app: app)
+    try await waitForAgentFixtureValue("POST api/v1/message/agent/stream", equals: 2)
+    XCTAssertTrue(
+      app.staticTexts["已将追问补充传达给正在执行的智能助手。"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForExistence(timeout: 8))
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-agent-message-assistant-server-2"].exists)
+    try await releaseAgentFixturePhase("main")
+    XCTAssertTrue(app.staticTexts["主流后段"].waitForExistence(timeout: 8))
+    XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "实时补充")).count, 1)
+    XCTAssertTrue(app.descendants(matching: .any)["native-agent-message-user-steering"].exists)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-agent-message-assistant-continuation"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 服务端未接受排队而返回完整流时，新旧主请求均消费到底，先结束的新请求不取消旧流尾段。
+  func testNativeAgentSteeringFallbackConsumesBothMainStreams() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-steering-fallback")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("开始任务", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["主流前段"].waitForExistence(timeout: 8))
+    try await sendAgentFixtureText("实时补充", app: app)
+    XCTAssertTrue(app.staticTexts["回退完整回复"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("main")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "主流后段"))
+        .firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["回退完整回复"].exists)
+    XCTAssertTrue(app.descendants(matching: .any)["native-agent-message-assistant-server-1"].exists)
+    XCTAssertTrue(app.descendants(matching: .any)["native-agent-message-assistant-server-2"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 2)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 敏感交付独立于普通正文，离页清空；关闭期间迟到的敏感帧不重现，普通流仍继续。
+  func testNativeAgentProtectedDeliveryClearsOnDismissalAndRejectsLateSecret() async throws {
+    let app = try await signInToNativeBusiness(mode: "agent-protected")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("查看合成结果", app: app)
+    try await waitForAgentFixtureCount("agent-protected-waiting")
+    XCTAssertTrue(app.staticTexts["合成敏感凭据"].waitForExistence(timeout: 8))
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "普通正文前段普通正文后段"))
+        .firstMatch.exists)
+    XCTAssertFalse(app.buttons["复制"].exists)
+    let close = app.buttons["native-agent-sheet-close"]
+    XCTAssertTrue(close.exists)
+    tap(close, app: app)
+    try await releaseAgentFixturePhase("protected")
+    try await waitForAgentFixtureCount("agent-protected-released")
+    try await openAgentConversation(app)
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "普通正文尾段"))
+        .firstMatch.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["合成敏感凭据"].exists)
+    XCTAssertFalse(app.staticTexts["迟到合成敏感凭据"].exists)
+    XCTAssertEqual(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier BEGINSWITH %@", "native-agent-protected-")
+      ).count, 0)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-protected-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 等待真实历史卡片恢复后返回可点击按钮，避免把未加载的初始消息误当失败。
+  private func openAgentFixtureChoice(_ app: XCUIApplication) async throws -> XCUIElement {
+    try await openAgentConversation(app)
+    let choice = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "native-agent-choice-agent-choice-fixture-")
+    ).firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    return choice
+  }
+
+  /// 从实际输入控件提交消息，空草稿时的停止按钮不会被当作发送按钮点击。
+  private func sendAgentFixtureText(_ value: String, app: XCUIApplication) async throws {
+    let input = app.textFields["native-agent-input"]
+    XCTAssertTrue(input.waitForExistence(timeout: 8))
+    focusTextField(input, app: app)
+    input.typeText(value)
+    tap(app.buttons["native-agent-send"], app: app)
+    dismissKeyboard(app)
+  }
+
+  /// 控制端只释放单个网络阶段，不改变运行模式或替客户端创建任何消息。
+  private func releaseAgentFixturePhase(_ phase: String) async throws {
+    var request = URLRequest(url: URL(string: base + "__native/agent/release")!)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: ["profile": "a", "phase": phase])
+    let (_, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+  }
+
+  /// 以实际请求次数等待第二条并发流，不依赖固定延时推测任务是否已发出。
+  private func waitForAgentFixtureValue(_ key: String, equals expected: Int) async throws {
+    for _ in 0..<50 {
+      if try await stats()["a"]?[key] ?? 0 == expected { return }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTFail("Agent 夹具计数未达到预期：\(key) = \(expected)")
+  }
+
   /// 助手休眠后有一部分贴到屏幕外；只点击实际可见热区，不依赖屏幕外的按钮中心。
   private func openAgentConversation(_ app: XCUIApplication) async throws {
     let petIDs = [

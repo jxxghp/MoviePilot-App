@@ -135,7 +135,7 @@ struct AgentConversationAdapterTests {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
     let context = adapter.beginRun(assistantUIID: "local")
     let event = Data(
-      #"{"type":"message_update","target_message":{"id":"local","content":"new","tools":[{"id":"a","message":""},{"id":"b","message":"B"}],"segments":{},"attachments":[],"choices":[]}}"#
+      #"{"type":"message_update","target_message":{"id":"local","content":"new","tools":[{"id":"a","message":""},{"id":"b","message":"B"}],"segments":{},"attachments":[],"choices":[],"status":"done"}}"#
         .utf8)
     #expect(
       try adapter.apply(eventName: "message", data: event, context: context, messages: &messages)
@@ -165,7 +165,8 @@ struct AgentConversationAdapterTests {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
     let context = adapter.beginRun(assistantUIID: "local")
     _ = try adapter.apply(
-      eventName: "start", data: Data(#"{"assistant_message_id":"wire"}"#.utf8), context: context,
+      eventName: "start",
+      data: Data(#"{"session_id":"session","assistant_message_id":"wire"}"#.utf8), context: context,
       messages: &messages)
     #expect(
       adapter.messageIndex(assistantWireID: "wire", context: context, messages: messages) == 0)

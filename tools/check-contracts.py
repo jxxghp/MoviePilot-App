@@ -26,6 +26,8 @@ REQUIRED_SEQUENCES = {
         "agent-identity-target-replacement", "agent-replacement-legacy-segments",
         "agent-history-full-roundtrip", "agent-replacement-target-missing",
         "agent-identity-stale-context", "agent-processing-empty-history",
+        "agent-order-without-replacement", "agent-protected-mixed-content",
+        "agent-callback-double-unclaimed", "agent-callback-business-rejection",
     },
     "settings": {"settings-unknown-does-not-write", "settings-partial-save-retry"},
     "device": {

@@ -947,14 +947,7 @@
               "const": true
             },
             "message": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "string"
             },
             "data": {
               "$ref": "#/$defs/CallbackData"
@@ -962,6 +955,7 @@
           },
           "required": [
             "success",
+            "message",
             "data"
           ],
           "additionalProperties": false
@@ -1335,6 +1329,31 @@
     },
     "steeringEvent": {
       "type": "object",
+      "if": {
+        "properties": {
+          "status": {
+            "const": "applied"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "display_message",
+          "continuation_message_id"
+        ],
+        "properties": {
+          "display_message": {
+            "properties": {
+              "role": {
+                "const": "user"
+              }
+            }
+          }
+        }
+      },
       "properties": {
         "type": {
           "const": "steering"

@@ -1,0 +1,384 @@
+import Foundation
+import MoviePilotCore
+import Testing
+
+@testable import MoviePilotAPI
+
+/// 共享黄金动作经过真实 URLSession、API 包装和 SSE 分帧后执行生产归约器。
+@Suite("Agent 真实传输与共享动作序列", .serialized)
+struct AgentConversationSequenceTests {
+  private static let sequenceIDs = [
+    "agent-order-and-replacement", "agent-callback-replay", "agent-protected-output",
+    "agent-transport-heartbeat-and-malformed", "agent-steering-ack-keeps-main-open",
+    "agent-steering-applied-timeline-boundary", "agent-order-without-replacement",
+    "agent-protected-mixed-content", "agent-callback-double-unclaimed",
+    "agent-callback-business-rejection",
+  ]
+
+  /// 新增非身份序列必须接入此生产边界，不能因固定参数表而悄悄遗漏。
+  @Test func coversEveryFullEventSequence() throws {
+    let actual = try fixtures().sequences.filter { $0.phase != "identity-history" }.map(\.id)
+    #expect(Set(actual) == Set(Self.sequenceIDs))
+    #expect(actual.count == Self.sequenceIDs.count)
+  }
+
+  /// 十条独立预期逐字段验证；控制头只取 HTTP 响应，不以夹具 channel 代替真实分类。
+  @Test(arguments: sequenceIDs)
+  func sharedProductionSequence(_ id: String) async throws {
+    let sequence = try #require(fixtures().sequences.first { $0.id == id })
+    let environment = sequence.environment
+    var messages = sequence.initial
+    var adapter = AgentConversationAdapter(
+      scopeID: "fixture-scope", sessionID: environment.sessionID,
+      clock: { environment.clockMs })
+    adapter.setProtectedPresentationActive(true)
+    let main = adapter.registerRequest(
+      runID: environment.mainRunID, assistantUIID: environment.localAssistantID)
+    var contexts = [main.runID: main]
+    var transaction: AgentConversationCallbackTransaction?
+    var followUps: [AgentConversationFollowUp] = []
+    var malformedEventCount = 0
+    var businessFailureCount = 0
+    let client = try client()
+    AgentSequenceURLProtocol.state.reset()
+    defer { client.cancel() }
+
+    var offset = 0
+    while offset < sequence.actions.count {
+      let action = sequence.actions[offset]
+      #expect(action.context.sessionID == environment.sessionID)
+      if action.kind == "callback" {
+        let source = try #require(messages.first { !$0.choices.isEmpty })
+        let card = try #require(source.choices.first)
+        let button = try #require(card.buttons.first ?? card.buttonRows.first?.first)
+        if transaction == nil {
+          transaction = adapter.beginCallback(
+            choiceID: card.id, messageUIID: source.id, callbackData: button.callbackData)
+        }
+        let submitted = try #require(transaction)
+        AgentSequenceURLProtocol.state.prepare(
+          body: try JSONEncoder().encode(#require(action.value)),
+          headers: ["Content-Type": "application/json"])
+        let requestBody: [String: JSONValue] = [
+          "session_id": .string(environment.sessionID),
+          "callback_data": .string(button.callbackData),
+          "original_message_id": .string(source.wireID),
+        ]
+        let endpoint = try APIEndpoint(
+          path: ["message", "agent", "callback"], method: .post,
+          body: JSONEncoder().encode(requestBody))
+        do {
+          let response = try await client.request(endpoint, as: AgentConversationCallbackData.self)
+          #expect(response.statusCode == 200)
+          switch try adapter.applyCallback(
+            response.value, transaction: submitted, messages: &messages)
+          {
+          case .followUp(let command):
+            followUps.append(command)
+            #expect(command.payload["echo_user"] == .bool(false))
+            #expect(command.payload["session_id"] == .string(environment.sessionID))
+            #expect(command.payload["original_message_id"] == .string(source.wireID))
+            let updated = try #require(messages.first { $0.id == source.id }?.choices.first)
+            #expect(updated.status == "selected")
+            #expect(updated.selectedLabel == response.value.choiceSelection?.selectedLabel)
+            #expect(updated.selectedValue == response.value.choiceSelection?.selectedValue)
+            #expect(
+              updated.selectedDescription == response.value.choiceSelection?.selectedDescription)
+            #expect(updated.buttons == card.buttons)
+            #expect(updated.buttonRows == card.buttonRows)
+          case .feedbackOnly, .rejected: break
+          }
+        } catch APIError.businessFailure {
+          #expect(try object(#require(action.value))["success"] == .bool(false))
+          businessFailureCount += 1
+          adapter.cancelCallback(transaction: submitted)
+          transaction = nil
+        }
+        offset += 1
+        continue
+      }
+
+      // 同一请求的相邻帧共享一次实际 HTTP 响应；跨请求切换仍复用已登记的运行身份。
+      var end = offset
+      var body = Data()
+      while end < sequence.actions.count {
+        let candidate = sequence.actions[end]
+        guard candidate.kind != "callback", candidate.context.runID == action.context.runID,
+          candidate.controlHeader == action.controlHeader
+        else { break }
+        body.append(try wireBytes(candidate))
+        end += 1
+      }
+      let context: AgentConversationRunContext
+      if let existing = contexts[action.context.runID] {
+        context = existing
+      } else {
+        context = adapter.registerRequest(
+          runID: action.context.runID, assistantUIID: "local-\(action.context.runID)")
+        contexts[action.context.runID] = context
+      }
+      var headers = ["Content-Type": "text/event-stream; charset=utf-8"]
+      if let control = action.controlHeader { headers["X-MoviePilot-Agent-Control"] = control }
+      AgentSequenceURLProtocol.state.prepare(body: body, headers: headers)
+      let endpoint = try APIEndpoint(
+        path: ["message", "agent", "stream"], method: .post,
+        body: Data(#"{"text":"合成请求","session_id":"session-fixture"}"#.utf8),
+        responseContract: .eventStream)
+      var receivedFrameCount = 0
+      for try await frame in client.streamEvents(
+        endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+      {
+        receivedFrameCount += 1
+        #expect(frame.controlHeader == action.controlHeader)
+        do {
+          let result = try adapter.apply(
+            eventName: frame.event, data: Data(frame.data.utf8), controlHeader: frame.controlHeader,
+            context: context, messages: &messages)
+          #expect(result != .recoveryRequired)
+          #expect(result != .unhandled)
+        } catch {
+          // 此序列继续送入结束哨兵以独立验收运输合同；页面遇坏帧的终止行为另由实际 UI 验收。
+          guard frame.data == "{broken}" else { throw error }
+          malformedEventCount += 1
+        }
+      }
+      let commentCount = sequence.actions[offset..<end].filter {
+        $0.kind == "transport" && $0.raw?.hasPrefix(":") == true
+      }.count
+      #expect(receivedFrameCount == end - offset - commentCount)
+      if action.context.channel == "steeringAck" {
+        #expect(!adapter.isRequestOpen(context))
+      }
+      offset = end
+    }
+
+    let snapshot = try #require(try adapter.snapshot(messages: messages, context: main))
+    let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(messages))
+    let persisted = try #require(
+      object(JSONDecoder().decode(JSONValue.self, from: snapshot))["messages"])
+    let current = adapter.messageIndex(assistantWireID: nil, context: main, messages: messages)
+      .map { messages[$0] }
+    let currentValue = try current.map {
+      try object(JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)))
+    }
+    for (key, expected) in sequence.expected {
+      switch key {
+      case "timeline": #expect(normalized(encoded) == normalized(expected))
+      case "history": #expect(normalized(persisted) == normalized(expected))
+      case "content", "tools", "segments", "choices", "attachments":
+        #expect(normalized(try #require(currentValue?[key])) == normalized(expected))
+      case "followUpCount": #expect(expected == .number(Double(followUps.count)))
+      case "choiceSelection":
+        #expect(
+          normalized(try #require(followUps.last?.payload["choice_selection"]))
+            == normalized(expected))
+      case "protectedOutput":
+        #expect(
+          expected == .string(adapter.protectedDeliveries.map(\.content).joined(separator: "\n")))
+      case "copyText":
+        #expect(
+          expected
+            == .string(messages.filter { !$0.isProtected }.map(\.content).joined(separator: "\n")))
+      case "exportText":
+        let restored = try JSONDecoder().decode(
+          [AgentConversationMessage].self, from: JSONEncoder().encode(persisted))
+        #expect(expected == .string(restored.map(\.content).joined(separator: "\n")))
+      case "mainStreamOpen": #expect(expected == .bool(adapter.isRequestOpen(main)))
+      case "activeAssistantId": #expect(expected == current.map { .string($0.wireID) })
+      case "malformedEventCount": #expect(expected == .number(Double(malformedEventCount)))
+      default: Issue.record("共享序列预期字段未接入：\(key)")
+      }
+    }
+    #expect(malformedEventCount == (sequence.expected["malformedEventCount"] == .number(1) ? 1 : 0))
+    #expect(businessFailureCount == (id == "agent-callback-business-rejection" ? 1 : 0))
+    for secret in adapter.protectedDeliveries {
+      #expect(!String(decoding: snapshot, as: UTF8.self).contains(secret.content))
+      #expect(!messages.contains { $0.content.contains(secret.content) })
+    }
+    let requests = AgentSequenceURLProtocol.state.requests()
+    #expect(!requests.isEmpty)
+    #expect(
+      requests.allSatisfy { $0.url?.host == "agent-contract.example" && $0.httpMethod == "POST" })
+    #expect(
+      requests.allSatisfy {
+        $0.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic.token"
+      })
+  }
+
+  /// 仓库共享 JSON 是唯一黄金输入，与既有 API 测试相同按源码路径寻找资源。
+  private func fixtures() throws -> AgentSequenceFixture {
+    let root = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    return try JSONDecoder().decode(
+      AgentSequenceFixture.self,
+      from: Data(
+        contentsOf: root.appendingPathComponent("shared/fixtures/contracts/agent-conversation.json")
+      ))
+  }
+
+  /// 只构造生产者发送的原始字节；全部行解析仍由 APIClient 执行。
+  private func wireBytes(_ action: AgentSequenceAction) throws -> Data {
+    switch action.kind {
+    case "transport": return Data(try #require(action.raw).utf8)
+    case "event":
+      let data = try JSONEncoder().encode(#require(action.value))
+      return Data("data: \(String(decoding: data, as: UTF8.self))\n\n".utf8)
+    case "frame":
+      let frame = try object(#require(action.value))
+      guard case .string(let event) = frame["event"] else {
+        throw AgentSequenceFixtureError.invalidShape
+      }
+      let data = try JSONEncoder().encode(#require(frame["data"]))
+      return Data("event: \(event)\ndata: \(String(decoding: data, as: UTF8.self))\n\n".utf8)
+    default: throw AgentSequenceFixtureError.invalidShape
+    }
+  }
+
+  /// 专用临时 session 拦截所有网络，不复用本机账号、Cookie 或其它测试的静态协议状态。
+  private func client() throws -> APIClient {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [AgentSequenceURLProtocol.self]
+    return try APIClient(
+      address: ServerAddress("https://agent-contract.example/"), token: "synthetic.token",
+      configuration: configuration)
+  }
+
+  /// 字段形状不符即失败，不能把错误夹具静默转为空对象。
+  private func object(_ value: JSONValue) throws -> [String: JSONValue] {
+    guard case .object(let object) = value else { throw AgentSequenceFixtureError.invalidShape }
+    return object
+  }
+
+  /// 可空字段省略与后端 exclude_none 等价；不删除空串、空集合或业务数值。
+  private func normalized(_ value: JSONValue) -> JSONValue {
+    switch value {
+    case .object(let object):
+      return .object(object.filter { $0.value != .null }.mapValues(normalized))
+    case .array(let array): return .array(array.map(normalized))
+    default: return value
+    }
+  }
+}
+
+/// 只解码序列使用的合同字段，正反例仍由标准 Schema 门禁单独验证。
+private struct AgentSequenceFixture: Decodable, Sendable {
+  let sequences: [AgentGoldenSequence]
+}
+
+/// 预期结果保持独立 JSON，不从生产归约器重建黄金输出。
+private struct AgentGoldenSequence: Decodable, Sendable {
+  let id: String
+  let phase: String?
+  let environment: AgentSequenceEnvironment
+  let initial: [AgentConversationMessage]
+  let actions: [AgentSequenceAction]
+  let expected: [String: JSONValue]
+}
+
+/// 固定时钟及消息身份使创建 continuation 的完整时间线可以逐字段比较。
+private struct AgentSequenceEnvironment: Decodable, Sendable {
+  let clockMs: Double
+  let mainRunID: String
+  let sessionID: String
+  let localAssistantID: String
+
+  /// 与共享环境键保持一致，不依赖平台命名风格。
+  private enum CodingKeys: String, CodingKey {
+    case clockMs
+    case mainRunID = "mainRunId"
+    case sessionID = "sessionId"
+    case localAssistantID = "localAssistantId"
+  }
+}
+
+/// 运输字节和响应控制头分开保存，不能预先把 ACK 解释成某个业务事件。
+private struct AgentSequenceAction: Decodable, Sendable {
+  let kind: String
+  let value: JSONValue?
+  let raw: String?
+  let context: AgentSequenceOwnership
+  let controlHeader: String?
+}
+
+/// 此处 channel 只读取来校验夹具，实际响应身份完全由 HTTP 控制头决定。
+private struct AgentSequenceOwnership: Decodable, Sendable {
+  let channel: String
+  let runID: String
+  let sessionID: String
+
+  /// 共享序列使用跨平台键名。
+  private enum CodingKeys: String, CodingKey {
+    case channel
+    case runID = "runId"
+    case sessionID = "sessionId"
+  }
+}
+
+/// 夹具结构错误必须明确失败，不能表现为成功的空消息。
+private enum AgentSequenceFixtureError: Error { case invalidShape }
+
+/// 同步 URLProtocol 工作线程与串行测试共享的合成响应，所有访问受锁保护。
+private final class AgentSequenceURLState: @unchecked Sendable {
+  private let lock = NSLock()
+  private var responseBody = Data()
+  private var responseHeaders: [String: String] = [:]
+  private var captured: [URLRequest] = []
+
+  /// 每条黄金序列从空捕获开始，不跨序列保存请求或结果。
+  func reset() {
+    lock.withLock {
+      captured = []
+      responseBody = Data()
+      responseHeaders = [:]
+    }
+  }
+
+  /// 每个真实 HTTP 请求只取得一份合成响应，测试不接管任何 SSE 行解析。
+  func prepare(body: Data, headers: [String: String]) {
+    lock.withLock {
+      responseBody = body
+      responseHeaders = headers
+    }
+  }
+
+  /// 捕获真实生产请求并返回不可变响应快照。
+  func answer(_ request: URLRequest) -> (Data, [String: String]) {
+    lock.withLock {
+      captured.append(request)
+      return (responseBody, responseHeaders)
+    }
+  }
+
+  /// 只向断言返回内存副本，不把合成认证头或请求写入日志。
+  func requests() -> [URLRequest] { lock.withLock { captured } }
+}
+
+/// 逐字节返回原始 SSE，真实 APIClient 必须自行处理 UTF-8、空行、命名事件与控制头。
+private final class AgentSequenceURLProtocol: URLProtocol, @unchecked Sendable {
+  static let state = AgentSequenceURLState()
+
+  /// 拦截所有来源，错误实现也不能触达外部或本机真实服务。
+  override class func canInit(with request: URLRequest) -> Bool { true }
+
+  /// 保留生产构造的 URL 与头，不替被测代码修正路由。
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+  /// 使用标准 URLSession 回调发送 HTTP 头和字节，不在夹具内归约业务事件。
+  override func startLoading() {
+    let (body, headers) = Self.state.answer(request)
+    guard let url = request.url,
+      let response = HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
+    else {
+      client?.urlProtocol(self, didFailWithError: APIError.invalidResponse)
+      return
+    }
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    for byte in body { client?.urlProtocol(self, didLoad: Data([byte])) }
+    client?.urlProtocolDidFinishLoading(self)
+  }
+
+  /// 同步合成响应没有额外任务或计时器需要撤销。
+  override func stopLoading() {}
+}

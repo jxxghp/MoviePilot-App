@@ -30,6 +30,9 @@ class NativeFixtureTests(unittest.TestCase):
 
     def tearDown(self):
         """等待夹具关闭，避免测试之间遗留监听端口。"""
+        for phases in self.server.agent_phase_release.values():
+            for release in phases.values():
+                release.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
@@ -323,6 +326,213 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
         self.assertFalse(any(key.startswith("PUT ") for key in counts["a"]))
         self.assertEqual(counts["unexpected"], {})
+
+    def configure_agent_mode(self, mode):
+        """重置单个合成实例的 Agent 场景与屏障，不读取真实账号。"""
+        status, _ = self.request("/__native/config", json.dumps({"profile": "a", "mode": mode, "reset": True}).encode())
+        self.assertEqual(status, 200)
+
+    def callback_request(self):
+        """发送生产按钮提交的原会话与服务端消息身份。"""
+        with self.server.lock:
+            traditional = self.server.profiles["a"]["mode"] == "agent-callback-traditional"
+        return self.request("/a/api/v1/message/agent/callback", json.dumps({
+            "session_id": "sess-1", "original_message_id": "m2",
+            "callback_data": "synthetic:traditional" if traditional else "agent:choice:agent-choice-fixture:1",
+        }).encode(), token="synthetic-native-a")
+
+    def wait_for_agent_count(self, key):
+        """等到真实处理线程经过屏障，再发出下一条控制请求。"""
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            _, counts = self.request("/__native/stats")
+            if counts["a"].get(key, 0) > 0:
+                return counts
+            time.sleep(0.005)
+        self.fail("合成 Agent 屏障未到达：" + key)
+
+    def release_agent_phase(self, phase):
+        """仅放行本场景指定阶段，不能顺带解除其他并发请求。"""
+        self.assertEqual(self.request("/__native/agent/release", json.dumps({"profile": "a", "phase": phase}).encode())[0], 200)
+
+    def test_agent_callback_modes_do_not_forge_followup_and_success_replays_remain_unclaimed(self):
+        """HTTP200 拒绝、坏类型与重复未领取回执保持不同；夹具从不替客户端发送下一请求。"""
+        for mode in ("agent-callback-success", "agent-callback-rejected", "agent-callback-malformed", "agent-callback-traditional"):
+            with self.subTest(mode=mode):
+                self.configure_agent_mode(mode)
+                history = self.read_agent_history()
+                self.assert_agent_contract("SessionDetail", history)
+                self.assertEqual(history["messages"][1]["choices"][0]["status"], "pending")
+                status, response = self.callback_request()
+                self.assertEqual(status, 200)
+                if mode == "agent-callback-malformed":
+                    self.assertIsInstance(response["data"]["already_selected"], str)
+                else:
+                    self.assert_agent_contract("CallbackResponse", response)
+                    if mode == "agent-callback-rejected":
+                        self.assertFalse(response["success"])
+                    else:
+                        self.assertFalse(response["data"]["already_selected"])
+                        _, replay = self.callback_request()
+                        self.assertFalse(replay["data"]["already_selected"])
+                        self.assertEqual(replay, response)
+                        self.assertEqual(response["data"]["traditional"], mode.endswith("traditional"))
+                _, counts = self.request("/__native/stats")
+                self.assertNotIn("POST api/v1/message/agent/stream", counts["a"])
+                if mode in {"agent-callback-rejected", "agent-callback-malformed"}:
+                    self.assertEqual(self.read_agent_history(), history)
+        self.assertEqual(self.request("/a/api/v1/message/agent/callback", b"{}", token="synthetic-native-b")[0], 401)
+        self.assertEqual(self.request("/a/api/v1/message/agent/callback", b"{}", token="synthetic-native-a")[0], 422)
+
+    def test_agent_callback_followup_records_actual_payload_without_repairing_it(self):
+        """计数反映真正提交字段，缺失 echo/selection 不由服务器补正；false echo 不重复保存用户。"""
+        self.configure_agent_mode("agent-callback-success")
+        self.agent_stream_events({"session_id": "sess-1", "text": "合成后续命令"})
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-followup-echo-false"], 0)
+        self.assertEqual(counts["a"]["agent-followup-selection-complete"], 0)
+        _, callback = self.callback_request()
+        data = callback["data"]
+        before = len(self.read_agent_history()["messages"])
+        self.agent_stream_events({"session_id": "sess-1", "text": data["message"], "echo_user": False,
+                                  "original_message_id": "m2", "choice_selection": data["choice_selection"]})
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-followup-echo-false"], 1)
+        self.assertEqual(counts["a"]["agent-followup-original-m2"], 1)
+        self.assertEqual(counts["a"]["agent-followup-selection-complete"], 1)
+        self.assertEqual(len(self.read_agent_history()["messages"]), before + 1)
+
+    def test_agent_delayed_callback_waits_for_its_own_control_and_has_bounded_timeout(self):
+        """迟到回执可精确安排在新建会话之后，无关放行不让回执提前返回。"""
+        self.configure_agent_mode("agent-callback-delayed")
+        result = []
+        reader = threading.Thread(target=lambda: result.append(self.callback_request()), daemon=True)
+        reader.start()
+        self.wait_for_agent_count("agent-callback-waiting")
+        self.release_agent_phase("main")
+        self.assertTrue(reader.is_alive())
+        self.release_agent_phase("callback")
+        reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        self.assertTrue(result[0][1]["success"])
+        self.configure_agent_mode("agent-callback-delayed")
+        self.server.agent_phase_timeout = 0.01
+        self.assertEqual(self.callback_request()[0], 504)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-callback-timeout"], 1)
+
+    def test_agent_steering_ack_uses_real_header_and_does_not_finish_waiting_main(self):
+        """两个真实 HTTP 请求交错，ACK 只结束自己的响应，主流按控制点继续发送 applied 与新助手。"""
+        self.configure_agent_mode("agent-steering-ack")
+        result = []
+        reader = threading.Thread(target=lambda: result.extend(self.agent_stream_events({"session_id": "sess-1", "text": "开始任务"})), daemon=True)
+        reader.start()
+        self.wait_for_agent_count("agent-main-waiting")
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"followup"}',
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(response.headers.get("X-MoviePilot-Agent-Control"), "steering")
+            frames = [line.removeprefix("data: ") for line in response.read().decode().splitlines() if line.startswith("data: ")]
+        self.assertEqual([json.loads(frame)["type"] for frame in frames[:-1]], ["start", "steering", "done"])
+        self.assertEqual(json.loads(frames[1])["message_id"], "steering-fixture")
+        self.assertTrue(reader.is_alive())
+        self.release_agent_phase("main")
+        reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual([event["type"] for event in result], ["start", "delta", "steering", "delta", "done"])
+        self.assertEqual(result[2]["continuation_message_id"], "assistant-continuation")
+        self.assertEqual(result[-1]["assistant_message_id"], "assistant-continuation")
+
+    def test_agent_steering_fallback_keeps_two_main_responses_independent(self):
+        """第二请求不带 ACK 控制头时返回完整流，第一请求仍能在它完成之后继续。"""
+        self.configure_agent_mode("agent-steering-fallback")
+        result = []
+        reader = threading.Thread(target=lambda: result.extend(self.agent_stream_events({"session_id": "sess-1", "text": "开始任务"})), daemon=True)
+        reader.start()
+        self.wait_for_agent_count("agent-main-waiting")
+        followup = self.agent_stream_events({"session_id": "sess-1", "text": "第二请求"})
+        self.assertEqual(followup[1]["content"], "回退完整回复")
+        self.assertTrue(reader.is_alive())
+        self.release_agent_phase("main")
+        reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(result[-2]["content"], "主流后段")
+        self.assertNotEqual(result[0]["assistant_message_id"], followup[0]["assistant_message_id"])
+
+    def test_agent_malformed_known_event_preserves_initial_valid_frames_and_sends_invalid_nested_type(self):
+        """真实 SSE 先展示合法正文，再发送已知 steering 的坏时间类型；不能把它当未知事件忽略。"""
+        self.configure_agent_mode("agent-malformed-event")
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"malformed"}',
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            initial = []
+            while len(initial) < 2:
+                line = response.readline().decode()
+                if line.startswith("data: "):
+                    initial.append(json.loads(line.removeprefix("data: ")))
+            self.wait_for_agent_count("agent-main-waiting")
+            self.assertEqual([event["type"] for event in initial], ["start", "delta"])
+            for event in initial:
+                self.assert_agent_contract("Event", event)
+            self.assertEqual(initial[-1]["content"], "主流前段")
+            self.release_agent_phase("main")
+            tail = [line.removeprefix("data: ") for line in response.read().decode().splitlines() if line.startswith("data: ")]
+        self.assertEqual(tail[-1], "[DONE]")
+        events = [json.loads(line) for line in tail[:-1]]
+        self.assertEqual([event["type"] for event in events], ["steering", "delta", "done"])
+        self.assertEqual(events[0]["display_message"]["createdAt"], "invalid-time")
+        self.assertEqual(events[0]["continuation_message_id"], "malformed-continuation")
+        self.assertEqual(events[1]["content"], "不应接收的尾帧")
+        self.assertNotIn("malformed-user", json.dumps(self.read_agent_history(), ensure_ascii=False))
+
+    def test_agent_stop_fixture_keeps_terminal_and_pending_tools_before_late_tail(self):
+        """Stop 端点不替客户端终结工具；原连接放行后仍尝试发尾帧，便于验收取消归约。"""
+        self.configure_agent_mode("agent-steering-fallback")
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"stop"}',
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            initial = []
+            while True:
+                line = response.readline().decode()
+                if line.startswith("data: "):
+                    event = json.loads(line.removeprefix("data: "))
+                    initial.append(event)
+                    if event["type"] == "thinking":
+                        break
+            self.wait_for_agent_count("agent-main-waiting")
+            self.assertEqual([(event.get("tool_id"), event.get("status")) for event in initial if event["type"] == "tool"],
+                             [("tool-finished", "running"), ("tool-finished", "done"), ("tool-pending", "running")])
+            self.assertEqual(initial[-1]["status"], "running")
+            self.assertEqual(self.request("/a/api/v1/message/agent/sessions/sess-1/stop", b"{}", token="synthetic-native-a")[0], 200)
+            self.release_agent_phase("main")
+            tail = response.read().decode()
+        self.assertIn("主流后段", tail)
+        counts = self.wait_for_agent_count("agent-controlled-tail-attempted")
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/sessions/sess-1/stop"], 1)
+        self.assertEqual(counts["a"]["agent-controlled-tail-attempted"], 1)
+
+    def test_agent_named_protected_delivery_is_separate_and_has_late_network_phase(self):
+        """命名敏感事件没有助手身份；普通正文与迟到保护事件仍可在同一真实连接交错。"""
+        self.configure_agent_mode("agent-protected")
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"secret"}',
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            initial = []
+            while True:
+                line = response.readline().decode()
+                initial.append(line)
+                if "普通正文后段" in line:
+                    break
+            self.wait_for_agent_count("agent-protected-waiting")
+            self.assertIn("event: interaction-protected\n", initial)
+            secret = next(json.loads(line.removeprefix("data: ")) for line in initial if "合成敏感凭据" in line)
+            self.assertEqual(secret, {"content": "合成敏感凭据"})
+            self.release_agent_phase("protected")
+            tail = response.read().decode()
+        self.assertIn("迟到合成敏感凭据", tail)
+        self.assertIn("普通正文尾段", tail)
+        self.assertTrue(tail.endswith("data: [DONE]\n\n"))
+        self.assertNotIn("合成敏感凭据", json.dumps(self.read_agent_history(), ensure_ascii=False))
 
     def test_agent_bootstrap_waits_after_counting_and_control_releases_original_directory(self):
         """启动目录可在新建会话后由控制端放行；统计与配置均不被等待线程持锁阻塞。"""

@@ -528,7 +528,8 @@
               ]
             ]
           }
-        }
+        },
+        "message": ""
       },
       "valid": true,
       "purpose": "首次领取结果保留完整反馈"
@@ -592,7 +593,8 @@
               ]
             ]
           }
-        }
+        },
+        "message": ""
       },
       "valid": true,
       "purpose": "重复领取只恢复反馈，不得再次发送"
@@ -668,7 +670,8 @@
             ]
           }
         },
-        "error": "失败"
+        "error": "失败",
+        "message": ""
       },
       "valid": false,
       "purpose": "成功失败不能混同"
@@ -910,6 +913,180 @@
         }
       },
       "valid": true
+    },
+    {
+      "id": "agent-callback-invalid-already-type",
+      "schema": "agent-conversation-v1.schema.json#/$defs/CallbackResponse",
+      "instance": {
+        "success": true,
+        "data": {
+          "message": "keep",
+          "already_selected": "true",
+          "display_message": "保留当前合成项",
+          "session_id": "session-fixture",
+          "traditional": false,
+          "choice_selection": {
+            "choice_id": "choice-fixture",
+            "title": "合成选择",
+            "prompt": "继续操作",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ]
+            ],
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留当前合成项"
+          },
+          "feedback": {
+            "request_id": "choice-fixture",
+            "title": "合成选择",
+            "prompt": "继续操作",
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留当前合成项",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ]
+            ]
+          }
+        },
+        "message": ""
+      },
+      "valid": false,
+      "purpose": "严格响应包装和业务布尔类型不可用默认值吞错"
+    },
+    {
+      "id": "agent-callback-missing-envelope-message",
+      "schema": "agent-conversation-v1.schema.json#/$defs/CallbackResponse",
+      "instance": {
+        "success": true,
+        "data": {
+          "message": "keep",
+          "already_selected": false,
+          "display_message": "保留当前合成项",
+          "session_id": "session-fixture",
+          "traditional": false,
+          "choice_selection": {
+            "choice_id": "choice-fixture",
+            "title": "合成选择",
+            "prompt": "继续操作",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ]
+            ],
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留当前合成项"
+          },
+          "feedback": {
+            "request_id": "choice-fixture",
+            "title": "合成选择",
+            "prompt": "继续操作",
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留当前合成项",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ]
+            ]
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "严格响应包装和业务布尔类型不可用默认值吞错"
+    },
+    {
+      "id": "agent-steering-applied-missing-display-message",
+      "schema": "agent-conversation-v1.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "applied",
+        "message_id": "steering-fixture",
+        "continuation_message_id": "continuation-fixture"
+      },
+      "valid": false,
+      "purpose": "applied 必须交付用户回显与后续助手身份，不能只把旧助手结束"
+    },
+    {
+      "id": "agent-steering-applied-missing-continuation-message-id",
+      "schema": "agent-conversation-v1.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "applied",
+        "message_id": "steering-fixture",
+        "display_message": {
+          "id": "user-fixture",
+          "role": "user",
+          "createdAt": 1000
+        }
+      },
+      "valid": false,
+      "purpose": "applied 必须交付用户回显与后续助手身份，不能只把旧助手结束"
+    },
+    {
+      "id": "agent-steering-applied-nonuser-display",
+      "schema": "agent-conversation-v1.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "applied",
+        "message_id": "steering-fixture",
+        "display_message": {
+          "id": "user-fixture",
+          "role": "assistant",
+          "createdAt": 1000
+        },
+        "continuation_message_id": "continuation-fixture"
+      },
+      "valid": false,
+      "purpose": "applied 的显示消息必须为用户回显"
     }
   ],
   "sequences": [
@@ -1167,7 +1344,8 @@
                   ]
                 ]
               }
-            }
+            },
+            "message": ""
           },
           "context": {
             "channel": "main",
@@ -1233,7 +1411,8 @@
                   ]
                 ]
               }
-            }
+            },
+            "message": ""
           },
           "context": {
             "channel": "main",
@@ -1367,7 +1546,9 @@
         "history": [],
         "copyText": "",
         "exportText": "",
-        "followUpCount": 0
+        "followUpCount": 0,
+        "malformedEventCount": 1,
+        "mainStreamOpen": false
       }
     },
     {
@@ -1410,7 +1591,8 @@
           "value": {
             "type": "start",
             "session_id": "session-fixture"
-          }
+          },
+          "controlHeader": "steering"
         },
         {
           "kind": "event",
@@ -1424,7 +1606,8 @@
             "status": "queued",
             "message_id": "steering-fixture",
             "content": "补充"
-          }
+          },
+          "controlHeader": "steering"
         },
         {
           "kind": "event",
@@ -1435,7 +1618,8 @@
           },
           "value": {
             "type": "done"
-          }
+          },
+          "controlHeader": "steering"
         },
         {
           "kind": "event",
@@ -2778,6 +2962,544 @@
         ],
         "isProcessing": true
       }
+    },
+    {
+      "id": "agent-order-without-replacement",
+      "purpose": "终态前保留文本与工具交错片段，不能被完整替换掩盖排序错误",
+      "initial": [
+        {
+          "id": "assistant-fixture",
+          "role": "assistant",
+          "createdAt": 1000,
+          "content": "",
+          "status": "streaming",
+          "tools": [],
+          "segments": [],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "value": {
+            "type": "delta",
+            "content": "前文"
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "value": {
+            "type": "tool",
+            "tool_id": "tool-fixture",
+            "tool_name": "search",
+            "message": "合成查询",
+            "status": "running"
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "value": {
+            "type": "delta",
+            "content": "后文"
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "type": "tool",
+            "tool_id": "tool-fixture",
+            "tool_name": "search",
+            "status": "done"
+          }
+        },
+        {
+          "kind": "event",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "type": "done"
+          }
+        }
+      ],
+      "expected": {
+        "content": "前文后文",
+        "tools": [
+          {
+            "id": "tool-fixture",
+            "tool_name": "search",
+            "message": "合成查询",
+            "status": "done"
+          }
+        ],
+        "segments": [
+          {
+            "type": "text",
+            "content": "前文"
+          },
+          {
+            "type": "tool",
+            "toolIndex": 0
+          },
+          {
+            "type": "text",
+            "content": "后文"
+          }
+        ],
+        "mainStreamOpen": false,
+        "followUpCount": 0
+      },
+      "domain": "agent",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "assistant-fixture"
+      },
+      "phase": "full-events"
+    },
+    {
+      "id": "agent-protected-mixed-content",
+      "purpose": "同轮普通正文与保护结果相互隔离，普通编解码和复制不含保护结果",
+      "initial": [
+        {
+          "id": "assistant-fixture",
+          "role": "assistant",
+          "createdAt": 1000,
+          "content": "",
+          "status": "streaming",
+          "tools": [],
+          "segments": [],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "type": "delta",
+            "content": "普通前文"
+          }
+        },
+        {
+          "kind": "frame",
+          "value": {
+            "event": "interaction-protected",
+            "data": {
+              "content": "合成保护标记"
+            }
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "type": "delta",
+            "content": "普通后文"
+          }
+        },
+        {
+          "kind": "event",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "type": "done"
+          }
+        }
+      ],
+      "expected": {
+        "content": "普通前文普通后文",
+        "copyText": "普通前文普通后文",
+        "exportText": "普通前文普通后文",
+        "protectedOutput": "合成保护标记",
+        "mainStreamOpen": false
+      },
+      "domain": "agent",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "assistant-fixture"
+      },
+      "phase": "full-events"
+    },
+    {
+      "id": "agent-callback-double-unclaimed",
+      "purpose": "服务端领取流前两次回执均 false，本地事务仍只发一个续流效果",
+      "initial": [
+        {
+          "id": "assistant-fixture",
+          "role": "assistant",
+          "createdAt": 1000,
+          "content": "前文",
+          "status": "done",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "前文"
+            }
+          ],
+          "attachments": [
+            {
+              "kind": "file",
+              "url": "/api/v1/message/agent/file/fixture",
+              "ref": "message/agent/file/fixture",
+              "download_url": "/api/v1/message/agent/file/fixture",
+              "name": "fixture.txt",
+              "mime_type": "text/plain",
+              "size": 3,
+              "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            }
+          ],
+          "choices": [
+            {
+              "id": "choice-fixture",
+              "title": "合成选择",
+              "prompt": "继续操作",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ]
+              ],
+              "status": "pending"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "callback",
+          "value": {
+            "success": true,
+            "data": {
+              "message": "keep",
+              "already_selected": false,
+              "display_message": "保留当前合成项",
+              "session_id": "session-fixture",
+              "traditional": false,
+              "choice_selection": {
+                "choice_id": "choice-fixture",
+                "title": "合成选择",
+                "prompt": "继续操作",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留当前合成项"
+                    }
+                  ]
+                ],
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留当前合成项"
+              },
+              "feedback": {
+                "request_id": "choice-fixture",
+                "title": "合成选择",
+                "prompt": "继续操作",
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留当前合成项",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留当前合成项"
+                    }
+                  ]
+                ]
+              }
+            },
+            "message": ""
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "callback",
+          "value": {
+            "success": true,
+            "data": {
+              "message": "keep",
+              "already_selected": false,
+              "display_message": "保留当前合成项",
+              "session_id": "session-fixture",
+              "traditional": false,
+              "choice_selection": {
+                "choice_id": "choice-fixture",
+                "title": "合成选择",
+                "prompt": "继续操作",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留当前合成项"
+                    }
+                  ]
+                ],
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留当前合成项"
+              },
+              "feedback": {
+                "request_id": "choice-fixture",
+                "title": "合成选择",
+                "prompt": "继续操作",
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留当前合成项",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留当前合成项"
+                    }
+                  ]
+                ]
+              }
+            },
+            "message": ""
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "followUpCount": 1,
+        "choiceSelection": {
+          "choice_id": "choice-fixture",
+          "title": "合成选择",
+          "prompt": "继续操作",
+          "buttons": [
+            {
+              "label": "保留",
+              "callback_data": "choice:fixture:0",
+              "description": "保留当前合成项"
+            }
+          ],
+          "button_rows": [
+            [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ]
+          ],
+          "selected_label": "保留",
+          "selected_value": "keep",
+          "selected_description": "保留当前合成项"
+        }
+      },
+      "domain": "agent",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "assistant-fixture"
+      },
+      "phase": "full-events"
+    },
+    {
+      "id": "agent-callback-business-rejection",
+      "purpose": "实际 API 包装拒绝 HTTP200 业务失败，不改选择卡且零续发",
+      "initial": [
+        {
+          "id": "assistant-fixture",
+          "role": "assistant",
+          "createdAt": 1000,
+          "content": "前文",
+          "status": "done",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "前文"
+            }
+          ],
+          "attachments": [
+            {
+              "kind": "file",
+              "url": "/api/v1/message/agent/file/fixture",
+              "ref": "message/agent/file/fixture",
+              "download_url": "/api/v1/message/agent/file/fixture",
+              "name": "fixture.txt",
+              "mime_type": "text/plain",
+              "size": 3,
+              "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            }
+          ],
+          "choices": [
+            {
+              "id": "choice-fixture",
+              "title": "合成选择",
+              "prompt": "继续操作",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留当前合成项"
+                  }
+                ]
+              ],
+              "status": "pending"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "callback",
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          },
+          "value": {
+            "success": false,
+            "message": "合成业务拒绝",
+            "data": null
+          }
+        }
+      ],
+      "expected": {
+        "followUpCount": 0,
+        "choices": [
+          {
+            "id": "choice-fixture",
+            "title": "合成选择",
+            "prompt": "继续操作",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留当前合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留当前合成项"
+                }
+              ]
+            ],
+            "status": "pending"
+          }
+        ]
+      },
+      "domain": "agent",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "assistant-fixture"
+      },
+      "phase": "full-events"
     }
   ]
 }
