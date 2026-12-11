@@ -130,6 +130,8 @@ Android [附件选择](../../android/feature/agent/src/main/java/com/moviepilot/
 
 **建议 / 验收：** 快照按实例与账号绑定；注销、忘记实例、会话失效立即清理并刷新桌面。A 用户放卡片 → 注销 → B 用户登录 → 切另一实例 → 杀主进程，任何阶段不得继续呈现 A 的私有条目；同时保留卡片布局与用户非敏感偏好。
 
+**2026-12-11 整改进度：** 上述为初始基线。Harmony 已补独立耐久撤销、作用域 / 代次 / JWT 到期上界、主 App 与 Form 同步校验及注销 / 重登录交错保护；最终 232 项 Node 回归和无签名 HAP 校验通过，本地提交 `ffcd934d`。模拟器已启动到锁屏，但 HDC 未连接且缺签名，未安装和交互验收。详见[路线图 R06](three-platform-remediation-roadmap.md#r06-卡片身份与清理)，保持待设备验收。
+
 ### A08 Android 关闭“记住账号密码”后旧密码仍会预填
 
 **P1，源码确认。** [开关回调](../../android/feature/auth/src/main/java/com/moviepilot/feature/auth/AuthScreens.kt#L612)只保存布尔值；[登录完成](../../android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/MoviePilotRepository.kt#L560)关闭时只是跳过新的 save，没有删除已有密码；[登录页初始化](../../android/feature/auth/src/main/java/com/moviepilot/feature/auth/AuthScreens.kt#L476)又不检查开关，直接读取旧凭据预填。登出只清 Token，不解决这个开关语义问题。iOS [setRememberCredentials](../../ios/MoviePilot/NativeV2/NativeAppModel.swift#L402)关闭后立即删除本实例凭据，并处理删除失败。
@@ -295,6 +297,8 @@ iOS [列表失败状态](../../ios/MoviePilot/NativeV2/Pages/NativeWorkflowsPage
 **P2，验收缺口。** 三端都有主体、正在播放与插件卡片，不能写作“鸿蒙没有卡片”。但 WidgetKit 的只读凭据与 App Groups、Glance 的后台 WorkManager、鸿蒙的主 App 快照是三种不同链路。除 A07 的明确缺陷外，还需统一每张卡片的实例 / 账号归属、读权限、脱敏、过期、插件卸载与恢复策略。
 
 **验收：** 未启用、拒绝共享凭据、登出、Token 失效、换实例、切账号、卸载插件、后台刷新失败、系统重启。刷新失败应保留上次有效内容并显示过期状态；注销则应清理私有内容，两者不能混用。
+
+**2026-12-11 整改进度：** Android `3cb1bcab` 与 Harmony `ffcd934d` 已补作用域、期限、迟到请求和清理边界；Android 另补注销时按实际卡片 ID 重绘、私有服务器标题清理，以及普通仪表盘失败保留旧桌面快照。Android 相关 615 项、Harmony 232 项及 APK / HAP 构建通过；这些不是桌面系统 UI 验收。Android 按用户选择暂缓，Harmony 缺 HDC / 签名，iOS 本轮桌面流程也未验收。后台定时联网拉新另属 D01 / R14，不因本项回归通过而标完成。证据与剩余矩阵见[路线图 R06](three-platform-remediation-roadmap.md#r06-卡片身份与清理)。
 
 ### D03 鸿蒙缺主 App 业务系统通知投递链路
 
