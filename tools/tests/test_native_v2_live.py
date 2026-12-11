@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 
@@ -95,6 +95,242 @@ class SettingsOutcomeTests(unittest.TestCase):
             ]
             (exported / "manifest.json").write_text(json.dumps([{"attachments": attachments}]))
             self.assertEqual(MODULE.settings_outcomes(exported), [expected])
+
+
+class AgentHistoryLiveProbeTests(unittest.TestCase):
+    """合成 HTTP 验证历史只读预检、一次性身份输入与公开证据的隐私边界。"""
+
+    def setUp(self):
+        """建立仅供内存替身使用的历史、认证及请求记录，不连接真实服务。"""
+        self.events = []
+        self.session_id = "synthetic/history?private#中文"
+        self.message_id = "synthetic-last-visible-message"
+        self.rows = [{"session_id": "synthetic-running"}, {"session_id": self.session_id}]
+        self.details = {
+            "synthetic-running": {"session_id": "synthetic-running", "is_processing": True, "messages": []},
+            self.session_id: {
+                "session_id": self.session_id, "is_processing": False,
+                "title": "synthetic-private-history-title",
+                "messages": [
+                    {"id": "synthetic-user", "role": "user", "createdAt": 1, "content": "synthetic-private-body"},
+                    {"id": self.message_id, "role": "assistant", "createdAt": 2,
+                     "content": "", "choices": [{"id": "synthetic-private-choice"}]},
+                    {"id": "synthetic-hidden", "role": "assistant", "createdAt": 3, "content": " "},
+                ],
+            },
+        }
+        self.login_response = {"access_token": "synthetic-history-token"}
+        self.list_response = None
+        self.http_patch = patch.object(MODULE, "urlopen", side_effect=self.urlopen)
+        self.http_patch.start()
+        self.addCleanup(self.http_patch.stop)
+
+    @staticmethod
+    def response(payload):
+        """将合成 JSON 包装成支持上下文管理的内存响应。"""
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def urlopen(self, request, timeout):
+        """只允许登录 POST 与历史 GET，任何配置恢复、流或写入端点立即失败。"""
+        target = urlsplit(request.full_url)
+        self.assertEqual((target.scheme, target.hostname, target.port), ("http", "127.0.0.1", 47031))
+        self.assertGreater(timeout, 0)
+        path = target.path.removeprefix("/api/v1/")
+        method = request.get_method()
+        self.events.append((method, path))
+        if path == "login/access-token":
+            self.assertEqual(method, "POST")
+            self.assertEqual(parse_qs(request.data.decode()), {
+                "username": ["synthetic-reader"], "password": ["synthetic-only"],
+            })
+            return self.response(self.login_response)
+        self.assertEqual(method, "GET")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-history-token")
+        if path == "message/agent/sessions":
+            self.assertEqual(parse_qs(target.query), {"page": ["1"], "count": ["30"]})
+            return self.response(self.list_response if self.list_response is not None
+                                 else {"success": True, "data": self.rows})
+        self.assertEqual(target.query, "")
+        self.assertEqual(target.fragment, "")
+        identities = {"message/agent/sessions/" + quote(key, safe=""): key for key in self.details}
+        self.assertIn(path, identities)
+        return self.response({"success": True, "data": self.details[identities[path]]})
+
+    @staticmethod
+    def probe():
+        """以无实际用途的凭据构造固定合成本机端口的预检对象。"""
+        return MODULE.AgentHistoryLiveProbe("synthetic-reader", "synthetic-only", 47031)
+
+    def test_preflight_uses_only_history_gets_and_selects_last_visible_identity(self):
+        """跳过运行中会话，安全编码路径，并只把最后可见身份交给一次性输入。"""
+        probe = self.probe()
+        self.assertEqual(probe.prepare(), {"agentSessionID": self.session_id, "agentMessageID": self.message_id})
+        self.assertEqual(self.events, [
+            ("POST", "login/access-token"), ("GET", "message/agent/sessions"),
+            ("GET", "message/agent/sessions/synthetic-running"),
+            ("GET", "message/agent/sessions/" + quote(self.session_id, safe="")),
+        ])
+        self.assertEqual(probe.report, {"verified": True, "readOnly": True, "sessionsListed": 2,
+                                        "detailsRead": 2, "messagesRead": 3, "visibleMessages": 2})
+        self.assertIsNone(probe.username)
+        self.assertIsNone(probe.password)
+        self.assertNotIn("synthetic", json.dumps(probe.report))
+        self.assertTrue(all(type(value) in (int, bool) for value in probe.report.values()))
+
+    def test_visibility_rejects_invalid_identity_time_and_collection_shapes(self):
+        """空用户行仍可见，空助手隐藏，错误字段不能成为假验收目标。"""
+        message = {"id": "synthetic-row", "role": "assistant", "createdAt": 1, "content": ""}
+        self.assertFalse(MODULE.AgentHistoryLiveProbe.is_visible_message(message))
+        for fields in ({"role": "user"}, {"content": "readable"}, {"tools": [{"id": "tool"}]},
+                       {"choices": [{"id": "choice"}]}, {"attachments": [{"url": "synthetic"}]}):
+            with self.subTest(fields=fields):
+                self.assertTrue(MODULE.AgentHistoryLiveProbe.is_visible_message({**message, **fields}))
+        for fields in ({"id": ""}, {"role": None}, {"createdAt": True}, {"createdAt": float("nan")},
+                       {"createdAt": float("inf")}, {"createdAt": "1"}, {"content": None},
+                       {"tools": {}}, {"attachments": "private"}, {"choices": None}):
+            with self.subTest(fields=fields):
+                self.assertFalse(MODULE.AgentHistoryLiveProbe.is_visible_message({**message, "content": "visible", **fields}))
+
+    def test_no_finished_visible_history_fails_without_fabricating_input(self):
+        """合法空、缺处理状态、非布尔状态和错误身份均不能伪造可验收历史。"""
+        for fields in ({"messages": []}, {"is_processing": None}, {"is_processing": 0},
+                       {"session_id": "synthetic-other"}, {"messages": "synthetic-private"}):
+            with self.subTest(fields=fields):
+                original = self.details[self.session_id]
+                self.details[self.session_id] = {**original, **fields}
+                probe = self.probe()
+                with self.assertRaisesRegex(RuntimeError, "没有取得可验收") as raised:
+                    probe.prepare()
+                self.assertFalse(probe.report["verified"])
+                self.assertNotIn("synthetic", str(raised.exception))
+                self.assertIsNone(probe.password)
+                self.details[self.session_id] = original
+
+    def test_failed_envelope_login_and_transport_are_sanitized(self):
+        """错误信封及带私有 URL 的网络异常都只产生固定失败原因。"""
+        for response in ({"success": False, "data": self.rows, "message": "synthetic-private"},
+                         {"success": True}, {"success": True, "data": {}}):
+            with self.subTest(response=response):
+                self.list_response = response
+                with self.assertRaises(RuntimeError) as raised:
+                    self.probe().prepare()
+                self.assertNotIn("synthetic", str(raised.exception))
+        self.list_response = None
+        self.login_response = {"access_token": ""}
+        self.events.clear()
+        with self.assertRaises(RuntimeError):
+            self.probe().prepare()
+        self.assertEqual(self.events, [("POST", "login/access-token")])
+        self.login_response = {"access_token": "synthetic-history-token"}
+        with patch.object(MODULE, "urlopen", side_effect=HTTPError(
+            "http://synthetic-private/history", 500, "synthetic-private-body", {}, None
+        )), self.assertRaises(RuntimeError) as raised:
+            self.probe().prepare()
+        self.assertNotIn("synthetic", str(raised.exception))
+
+    def test_public_evidence_whitelists_counts_and_booleans_for_success_and_failure(self):
+        """成功和失败报告均丢弃正文、身份、失败活动、URL 与未知预检字段。"""
+        for returncode, passed, failed, skipped, result in (
+            (0, 1, 0, 0, "Passed"), (1, 0, 1, 0, "Failed"), (0, 0, 0, 0, "Passed"),
+            (0, 0, 0, 1, "Passed"), (0, 1, 1, 0, "Passed"),
+        ):
+            with self.subTest(returncode=returncode, passed=passed, failed=failed, skipped=skipped, result=result):
+                value = {"result": result, "passedTests": passed, "failedTests": failed, "skippedTests": skipped,
+                         "failureDetails": self.session_id, "runnerErrors": self.message_id,
+                         "testFailures": [{"failureText": "synthetic-private-body"}], "backend": "synthetic-private"}
+                report = {**self.probe().report, "session_id": self.session_id, "content": "synthetic-private-body"}
+                evidence = MODULE.agent_history_evidence(value, report, returncode)
+                self.assertEqual(evidence["testPassed"], returncode == 0 and passed == 1 and failed == skipped == 0)
+                self.assertNotIn("synthetic", json.dumps(evidence))
+                self.assertTrue(all(type(item) in (int, bool) for key, item in evidence.items()
+                                    if key != "agentHistoryPreflight"))
+                self.assertTrue(all(type(item) in (int, bool) for item in evidence["agentHistoryPreflight"].values()))
+
+    def test_main_history_target_never_restores_configuration_or_exports_private_artifacts(self):
+        """合成运行器同时验证目标接线、凭据内存交付和失败原始活动的最终销毁。"""
+        for returncode, passed, failed, skipped in ((0, 1, 0, 0), (1, 0, 1, 0), (0, 0, 0, 0), (0, 0, 0, 1)):
+            expected_pass = returncode == 0 and passed == 1 and failed == skipped == 0
+            with self.subTest(returncode=returncode, passed=passed, skipped=skipped), tempfile.TemporaryDirectory(
+                prefix="agent-history-live-", dir="/Volumes/DISK/TmpBuild"
+            ) as temp_dir:
+                root = Path(temp_dir)
+                products = root / "derived/Build/Products"
+                products.mkdir(parents=True)
+                (products / "Synthetic.xctestrun").write_text("synthetic")
+                output = root / "evidence"
+                payloads, commands, raw_paths = [], [], []
+                original_server = MODULE.SessionInputServer
+
+                def input_server(payload):
+                    """捕获一次性合成输入，仅用于验证 UI 获得身份而报告不含身份。"""
+                    payloads.append(dict(payload))
+                    return original_server(payload)
+
+                def run(command, **kwargs):
+                    """只模拟测试及结果读取，禁止附件导出和任何真实构建或模拟器操作。"""
+                    commands.append(command)
+                    if command[0] == "xcodebuild":
+                        self.assertIn("-only-testing:MoviePilotUITests/NativeV2EntryTests/"
+                                      "testLiveBackendAgentHistoryRestoresCanonicalMessages", command)
+                        raw = Path(command[command.index("-resultBundlePath") + 1])
+                        raw.mkdir()
+                        (raw / "private-activity.txt").write_text(self.session_id)
+                        raw_paths.append(raw)
+                        return MODULE.subprocess.CompletedProcess(command, returncode, stdout=(
+                            "error: synthetic-private-body " + self.session_id + " " + self.message_id).encode())
+                    if "summary" in command:
+                        value = {"result": "Passed" if returncode == 0 else "Failed",
+                                 "passedTests": passed, "failedTests": failed, "skippedTests": skipped,
+                                 "testFailures": [{"testIdentifierString": self.session_id,
+                                                   "failureText": "synthetic-private-body " + self.message_id}]}
+                        return MODULE.subprocess.CompletedProcess(command, 0, stdout=json.dumps(value))
+                    if "tests" in command:
+                        return MODULE.subprocess.CompletedProcess(command, 0, stdout=json.dumps({"testNodes": []}))
+                    self.assertEqual(command[:3], ["xcrun", "simctl", "terminate"])
+                    return MODULE.subprocess.CompletedProcess(command, 0)
+
+                with patch("sys.argv", [str(SPEC.origin), "--target", "agent-history", "--device", "synthetic-device",
+                                         "--derived-data", str(root / "derived"), "--output", str(output),
+                                         "--backend-port", "47031", "--username", "synthetic-reader"]), \
+                        patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
+                        patch.object(MODULE, "SessionInputServer", side_effect=input_server), \
+                        patch.object(MODULE.Path, "home", return_value=root), \
+                        patch.object(MODULE.subprocess, "run", side_effect=run), \
+                        patch.object(MODULE, "agent_selection_restorer", side_effect=AssertionError("unexpected configuration access")), \
+                        patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(SystemExit) as raised:
+                    MODULE.main()
+                self.assertEqual(raised.exception.code, 0 if expected_pass else 1)
+                self.assertEqual(payloads[0]["agentSessionID"], self.session_id)
+                self.assertEqual(payloads[0]["agentMessageID"], self.message_id)
+                self.assertEqual(set(output.iterdir()), {output / "summary.json"})
+                evidence = json.loads((output / "summary.json").read_text())
+                self.assertEqual(evidence["testPassed"], expected_pass)
+                self.assertNotIn("synthetic", (output / "summary.json").read_text())
+                self.assertNotIn("synthetic", stdout.getvalue())
+                self.assertFalse(any(path.exists() for path in raw_paths))
+                self.assertFalse(any("export" in command for command in commands))
+
+    def test_main_failed_preflight_writes_only_safe_counts_and_does_not_launch_ui(self):
+        """没有可验收历史时留下准确失败计数，不启动模拟器或调用配置恢复器。"""
+        self.rows = []
+        with tempfile.TemporaryDirectory(prefix="agent-history-empty-", dir="/Volumes/DISK/TmpBuild") as temp_dir:
+            output = Path(temp_dir) / "evidence"
+            with patch("sys.argv", [str(SPEC.origin), "--target", "agent-history", "--device", "synthetic-device",
+                                     "--derived-data", temp_dir, "--output", str(output),
+                                     "--backend-port", "47031", "--username", "synthetic-reader"]), \
+                    patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
+                    patch.object(MODULE.subprocess, "run") as run, \
+                    patch.object(MODULE, "agent_selection_restorer") as restorer, \
+                    patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(SystemExit) as raised:
+                MODULE.main()
+            self.assertIn("未启动 UI", str(raised.exception))
+            run.assert_not_called()
+            restorer.assert_not_called()
+            evidence = json.loads((output / "summary.json").read_text())
+            self.assertFalse(evidence["testPassed"])
+            self.assertFalse(evidence["agentHistoryPreflight"]["verified"])
+            self.assertNotIn("synthetic", stdout.getvalue())
 
 
 class WorkflowLiveProbeTests(unittest.TestCase):

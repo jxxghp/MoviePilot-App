@@ -1620,6 +1620,1164 @@
         ],
         "followUpCount": 0
       }
+    },
+    {
+      "id": "agent-identity-target-replacement",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "start绑定服务端身份，替换历史目标并保留当前界面ID、原角色时间和选择快照",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "history-target",
+          "role": "assistant",
+          "createdAt": 1234.5,
+          "content": "旧正文",
+          "status": "done",
+          "tools": [
+            {
+              "id": "old-tool",
+              "tool_name": "search",
+              "message": "旧工具",
+              "status": "done"
+            }
+          ],
+          "segments": [
+            {
+              "type": "tool",
+              "toolIndex": 0
+            },
+            {
+              "type": "text",
+              "content": "旧正文"
+            }
+          ],
+          "attachments": [
+            {
+              "kind": "file",
+              "url": "message/agent/file/fixture-rich",
+              "ref": "message/agent/file/fixture-rich",
+              "download_url": "/api/v1/message/agent/file/fixture-rich",
+              "name": "fixture.txt",
+              "mime_type": "text/plain",
+              "size": 3,
+              "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "local_path": "/synthetic/fixture.txt"
+            }
+          ],
+          "choices": [
+            {
+              "id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "status": "selected",
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            }
+          ],
+          "choice_selection": {
+            "choice_id": "choice-preserved",
+            "title": "选择标题",
+            "prompt": "提示",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ]
+            ],
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留合成项"
+          },
+          "steering_message_id": "steering-preserved"
+        },
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "value": {
+            "type": "start",
+            "session_id": "session-fixture",
+            "assistant_message_id": "server-current"
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "value": {
+            "type": "message_update",
+            "target_message": {
+              "id": "history-target",
+              "content": "",
+              "status": "done",
+              "tools": [],
+              "segments": [],
+              "attachments": [],
+              "choices": []
+            }
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "timeline": [
+          {
+            "id": "history-target",
+            "role": "assistant",
+            "createdAt": 1234.5,
+            "content": "",
+            "status": "done",
+            "tools": [],
+            "segments": [],
+            "attachments": [],
+            "choices": [],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-preserved"
+          },
+          {
+            "id": "server-current",
+            "role": "assistant",
+            "createdAt": 2000,
+            "content": "当前正文",
+            "status": "streaming",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "当前正文"
+              }
+            ],
+            "attachments": [],
+            "choices": []
+          }
+        ],
+        "activeAssistantId": "server-current",
+        "uiMessageIds": [
+          "history-target",
+          "local-current"
+        ],
+        "recoveryRequired": false
+      }
+    },
+    {
+      "id": "agent-replacement-legacy-segments",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "缺省segments根据新工具与正文重建，不能继承旧片段",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "history-target",
+          "role": "assistant",
+          "createdAt": 1234.5,
+          "content": "旧正文",
+          "status": "done",
+          "tools": [
+            {
+              "id": "old-tool",
+              "tool_name": "search",
+              "message": "旧工具",
+              "status": "done"
+            }
+          ],
+          "segments": [
+            {
+              "type": "tool",
+              "toolIndex": 0
+            },
+            {
+              "type": "text",
+              "content": "旧正文"
+            }
+          ],
+          "attachments": [
+            {
+              "kind": "file",
+              "url": "message/agent/file/fixture-rich",
+              "ref": "message/agent/file/fixture-rich",
+              "download_url": "/api/v1/message/agent/file/fixture-rich",
+              "name": "fixture.txt",
+              "mime_type": "text/plain",
+              "size": 3,
+              "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "local_path": "/synthetic/fixture.txt"
+            }
+          ],
+          "choices": [
+            {
+              "id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "status": "selected",
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            }
+          ],
+          "choice_selection": {
+            "choice_id": "choice-preserved",
+            "title": "选择标题",
+            "prompt": "提示",
+            "buttons": [
+              {
+                "label": "保留",
+                "callback_data": "choice:fixture:0",
+                "description": "保留合成项"
+              }
+            ],
+            "button_rows": [
+              [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ]
+            ],
+            "selected_label": "保留",
+            "selected_value": "keep",
+            "selected_description": "保留合成项"
+          },
+          "steering_message_id": "steering-preserved"
+        },
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "value": {
+            "type": "message_update",
+            "target_message": {
+              "id": "history-target",
+              "content": "替换正文",
+              "status": "done",
+              "tools": [
+                {
+                  "id": "new-tool",
+                  "tool_name": "refresh",
+                  "message": "新工具",
+                  "status": "done"
+                }
+              ],
+              "attachments": [],
+              "choices": []
+            }
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "timeline": [
+          {
+            "id": "history-target",
+            "role": "assistant",
+            "createdAt": 1234.5,
+            "content": "替换正文",
+            "status": "done",
+            "tools": [
+              {
+                "id": "new-tool",
+                "tool_name": "refresh",
+                "message": "新工具",
+                "status": "done"
+              }
+            ],
+            "segments": [
+              {
+                "type": "tool",
+                "toolIndex": 0
+              },
+              {
+                "type": "text",
+                "content": "替换正文"
+              }
+            ],
+            "attachments": [],
+            "choices": [],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-preserved"
+          },
+          {
+            "id": "local-current",
+            "role": "assistant",
+            "createdAt": 2000,
+            "content": "当前正文",
+            "status": "streaming",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "当前正文"
+              }
+            ],
+            "attachments": [],
+            "choices": []
+          }
+        ],
+        "recoveryRequired": false
+      }
+    },
+    {
+      "id": "agent-history-full-roundtrip",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "完整历史与显示快照往返保留原时间、状态、选择快照、附件摘要与路径",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "value": {
+            "session_id": "session-fixture",
+            "messages": [
+              {
+                "id": "user-rich",
+                "role": "user",
+                "createdAt": 1200.25,
+                "content": "合成提问",
+                "status": "done",
+                "tools": [],
+                "segments": [
+                  {
+                    "type": "text",
+                    "content": "合成提问",
+                    "toolIndex": null
+                  }
+                ],
+                "attachments": [
+                  {
+                    "kind": "file",
+                    "url": "message/agent/file/fixture-rich",
+                    "ref": "message/agent/file/fixture-rich",
+                    "download_url": "/api/v1/message/agent/file/fixture-rich",
+                    "name": "fixture.txt",
+                    "mime_type": "text/plain",
+                    "size": 3,
+                    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    "local_path": "/synthetic/fixture.txt"
+                  }
+                ],
+                "choices": [],
+                "choice_selection": {
+                  "choice_id": "choice-preserved",
+                  "title": "选择标题",
+                  "prompt": "提示",
+                  "buttons": [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留合成项"
+                    }
+                  ],
+                  "button_rows": [
+                    [
+                      {
+                        "label": "保留",
+                        "callback_data": "choice:fixture:0",
+                        "description": "保留合成项"
+                      }
+                    ]
+                  ],
+                  "selected_label": "保留",
+                  "selected_value": "keep",
+                  "selected_description": "保留合成项"
+                },
+                "steering_message_id": "steering-user"
+              },
+              {
+                "id": "history-target",
+                "role": "assistant",
+                "createdAt": 1234.5,
+                "content": "旧正文",
+                "status": "done",
+                "tools": [
+                  {
+                    "id": "old-tool",
+                    "tool_name": "search",
+                    "message": "旧工具",
+                    "status": "done"
+                  }
+                ],
+                "segments": [
+                  {
+                    "type": "tool",
+                    "toolIndex": 0
+                  },
+                  {
+                    "type": "text",
+                    "content": "旧正文"
+                  }
+                ],
+                "attachments": [
+                  {
+                    "kind": "file",
+                    "url": "message/agent/file/fixture-rich",
+                    "ref": "message/agent/file/fixture-rich",
+                    "download_url": "/api/v1/message/agent/file/fixture-rich",
+                    "name": "fixture.txt",
+                    "mime_type": "text/plain",
+                    "size": 3,
+                    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    "local_path": "/synthetic/fixture.txt"
+                  }
+                ],
+                "choices": [
+                  {
+                    "id": "choice-preserved",
+                    "title": "选择标题",
+                    "prompt": "提示",
+                    "buttons": [
+                      {
+                        "label": "保留",
+                        "callback_data": "choice:fixture:0",
+                        "description": "保留合成项"
+                      }
+                    ],
+                    "button_rows": [
+                      [
+                        {
+                          "label": "保留",
+                          "callback_data": "choice:fixture:0",
+                          "description": "保留合成项"
+                        }
+                      ]
+                    ],
+                    "status": "selected",
+                    "selected_label": "保留",
+                    "selected_value": "keep",
+                    "selected_description": "保留合成项"
+                  }
+                ],
+                "choice_selection": {
+                  "choice_id": "choice-preserved",
+                  "title": "选择标题",
+                  "prompt": "提示",
+                  "buttons": [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留合成项"
+                    }
+                  ],
+                  "button_rows": [
+                    [
+                      {
+                        "label": "保留",
+                        "callback_data": "choice:fixture:0",
+                        "description": "保留合成项"
+                      }
+                    ]
+                  ],
+                  "selected_label": "保留",
+                  "selected_value": "keep",
+                  "selected_description": "保留合成项"
+                },
+                "steering_message_id": "steering-preserved"
+              }
+            ],
+            "is_processing": true
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "history": [
+          {
+            "id": "user-rich",
+            "role": "user",
+            "createdAt": 1200.25,
+            "content": "合成提问",
+            "status": "done",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "合成提问",
+                "toolIndex": null
+              }
+            ],
+            "attachments": [
+              {
+                "kind": "file",
+                "url": "message/agent/file/fixture-rich",
+                "ref": "message/agent/file/fixture-rich",
+                "download_url": "/api/v1/message/agent/file/fixture-rich",
+                "name": "fixture.txt",
+                "mime_type": "text/plain",
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "local_path": "/synthetic/fixture.txt"
+              }
+            ],
+            "choices": [],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-user"
+          },
+          {
+            "id": "history-target",
+            "role": "assistant",
+            "createdAt": 1234.5,
+            "content": "旧正文",
+            "status": "done",
+            "tools": [
+              {
+                "id": "old-tool",
+                "tool_name": "search",
+                "message": "旧工具",
+                "status": "done"
+              }
+            ],
+            "segments": [
+              {
+                "type": "tool",
+                "toolIndex": 0
+              },
+              {
+                "type": "text",
+                "content": "旧正文"
+              }
+            ],
+            "attachments": [
+              {
+                "kind": "file",
+                "url": "message/agent/file/fixture-rich",
+                "ref": "message/agent/file/fixture-rich",
+                "download_url": "/api/v1/message/agent/file/fixture-rich",
+                "name": "fixture.txt",
+                "mime_type": "text/plain",
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "local_path": "/synthetic/fixture.txt"
+              }
+            ],
+            "choices": [
+              {
+                "id": "choice-preserved",
+                "title": "选择标题",
+                "prompt": "提示",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留合成项"
+                    }
+                  ]
+                ],
+                "status": "selected",
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留合成项"
+              }
+            ],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-preserved"
+          }
+        ],
+        "roundTripMessages": [
+          {
+            "id": "user-rich",
+            "role": "user",
+            "createdAt": 1200.25,
+            "content": "合成提问",
+            "status": "done",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "合成提问",
+                "toolIndex": null
+              }
+            ],
+            "attachments": [
+              {
+                "kind": "file",
+                "url": "message/agent/file/fixture-rich",
+                "ref": "message/agent/file/fixture-rich",
+                "download_url": "/api/v1/message/agent/file/fixture-rich",
+                "name": "fixture.txt",
+                "mime_type": "text/plain",
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "local_path": "/synthetic/fixture.txt"
+              }
+            ],
+            "choices": [],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-user"
+          },
+          {
+            "id": "history-target",
+            "role": "assistant",
+            "createdAt": 1234.5,
+            "content": "旧正文",
+            "status": "done",
+            "tools": [
+              {
+                "id": "old-tool",
+                "tool_name": "search",
+                "message": "旧工具",
+                "status": "done"
+              }
+            ],
+            "segments": [
+              {
+                "type": "tool",
+                "toolIndex": 0
+              },
+              {
+                "type": "text",
+                "content": "旧正文"
+              }
+            ],
+            "attachments": [
+              {
+                "kind": "file",
+                "url": "message/agent/file/fixture-rich",
+                "ref": "message/agent/file/fixture-rich",
+                "download_url": "/api/v1/message/agent/file/fixture-rich",
+                "name": "fixture.txt",
+                "mime_type": "text/plain",
+                "size": 3,
+                "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "local_path": "/synthetic/fixture.txt"
+              }
+            ],
+            "choices": [
+              {
+                "id": "choice-preserved",
+                "title": "选择标题",
+                "prompt": "提示",
+                "buttons": [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ],
+                "button_rows": [
+                  [
+                    {
+                      "label": "保留",
+                      "callback_data": "choice:fixture:0",
+                      "description": "保留合成项"
+                    }
+                  ]
+                ],
+                "status": "selected",
+                "selected_label": "保留",
+                "selected_value": "keep",
+                "selected_description": "保留合成项"
+              }
+            ],
+            "choice_selection": {
+              "choice_id": "choice-preserved",
+              "title": "选择标题",
+              "prompt": "提示",
+              "buttons": [
+                {
+                  "label": "保留",
+                  "callback_data": "choice:fixture:0",
+                  "description": "保留合成项"
+                }
+              ],
+              "button_rows": [
+                [
+                  {
+                    "label": "保留",
+                    "callback_data": "choice:fixture:0",
+                    "description": "保留合成项"
+                  }
+                ]
+              ],
+              "selected_label": "保留",
+              "selected_value": "keep",
+              "selected_description": "保留合成项"
+            },
+            "steering_message_id": "steering-preserved"
+          }
+        ],
+        "isProcessing": true
+      }
+    },
+    {
+      "id": "agent-replacement-target-missing",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "不存在的替换目标发出恢复事实，不能覆盖当前助手",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "value": {
+            "type": "message_update",
+            "target_message": {
+              "id": "not-found",
+              "content": "不应写入",
+              "status": "done",
+              "tools": [],
+              "attachments": [],
+              "choices": []
+            }
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "timeline": [
+          {
+            "id": "local-current",
+            "role": "assistant",
+            "createdAt": 2000,
+            "content": "当前正文",
+            "status": "streaming",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "当前正文"
+              }
+            ],
+            "attachments": [],
+            "choices": []
+          }
+        ],
+        "recoveryRequired": true
+      }
+    },
+    {
+      "id": "agent-identity-stale-context",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "旧run或旧会话的start与替换不绑定或覆盖当前消息",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "event",
+          "value": {
+            "type": "start",
+            "session_id": "wrong-session",
+            "assistant_message_id": "late-server-id"
+          },
+          "context": {
+            "channel": "main",
+            "runId": "old-run",
+            "sessionId": "session-fixture"
+          }
+        },
+        {
+          "kind": "event",
+          "value": {
+            "type": "message_update",
+            "target_message": {
+              "id": "local-current",
+              "content": "迟到正文",
+              "status": "done",
+              "tools": [],
+              "attachments": [],
+              "choices": []
+            }
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "old-session"
+          }
+        }
+      ],
+      "expected": {
+        "timeline": [
+          {
+            "id": "local-current",
+            "role": "assistant",
+            "createdAt": 2000,
+            "content": "当前正文",
+            "status": "streaming",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "当前正文"
+              }
+            ],
+            "attachments": [],
+            "choices": []
+          }
+        ],
+        "uiMessageIds": [
+          "local-current"
+        ],
+        "recoveryRequired": false
+      }
+    },
+    {
+      "id": "agent-processing-empty-history",
+      "domain": "agent",
+      "phase": "identity-history",
+      "purpose": "后端仍在处理且历史为空时保留同会话本地流，不伪造完成历史",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true,
+        "mainRunId": "main-fixture",
+        "sessionId": "session-fixture",
+        "localAssistantId": "local-current"
+      },
+      "initial": [
+        {
+          "id": "local-current",
+          "role": "assistant",
+          "createdAt": 2000,
+          "content": "当前正文",
+          "status": "streaming",
+          "tools": [],
+          "segments": [
+            {
+              "type": "text",
+              "content": "当前正文"
+            }
+          ],
+          "attachments": [],
+          "choices": []
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "value": {
+            "session_id": "session-fixture",
+            "messages": [],
+            "is_processing": true
+          },
+          "context": {
+            "channel": "main",
+            "runId": "main-fixture",
+            "sessionId": "session-fixture"
+          }
+        }
+      ],
+      "expected": {
+        "history": [
+          {
+            "id": "local-current",
+            "role": "assistant",
+            "createdAt": 2000,
+            "content": "当前正文",
+            "status": "streaming",
+            "tools": [],
+            "segments": [
+              {
+                "type": "text",
+                "content": "当前正文"
+              }
+            ],
+            "attachments": [],
+            "choices": []
+          }
+        ],
+        "uiMessageIds": [
+          "local-current"
+        ],
+        "isProcessing": true
+      }
     }
   ]
 }

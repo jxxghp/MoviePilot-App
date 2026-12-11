@@ -916,6 +916,8 @@ final class NativeV2EntryTests: XCTestCase {
     let nextPageIdentities: [String]
     let backendURL: String
     let workflowID: Int?
+    let agentSessionID: String?
+    let agentMessageID: String?
   }
 
   /// 只编辑本次脚本创建的暂停手动工作流，脚本负责复读版本与图并删除临时记录。
@@ -1245,6 +1247,49 @@ final class NativeV2EntryTests: XCTestCase {
       throw XCTSkip("一次性本机输入已由另一项验收消费。")
     }
     return try JSONDecoder().decode(LiveBackendInput.self, from: data)
+  }
+
+  /// 通过真实登录和历史入口读取已有消息，不发送提问或修改服务端历史。
+  func testLiveBackendAgentHistoryRestoresCanonicalMessages() async throws {
+    continueAfterFailure = false
+    let input = try await readLiveBackendInput()
+    let sessionID = try XCTUnwrap(input.agentSessionID)
+    let messageID = try XCTUnwrap(input.agentMessageID)
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    app.launchArguments =
+      arguments + [
+        "-moviepilot.instance.selected.v1", "", "-nativeV2.showFloatingAssistant", "YES",
+      ]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(input.backendURL + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(input.username + "\n")
+    app.secureTextFields["native-v2-password"].typeText(input.password + "\n")
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("发现", app: app).waitForExistence(timeout: 30))
+    dismissSystemPasswordSavePrompt(app)
+    try await openAgentConversation(app)
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let history = app.buttons["native-agent-session-\(sessionID)"]
+    XCTAssertTrue(history.waitForExistence(timeout: 15))
+    tap(history, app: app)
+    let restored = app.descendants(matching: .any)["native-agent-message-\(messageID)"].firstMatch
+    XCTAssertTrue(restored.waitForExistence(timeout: 20))
+    XCTAssertFalse(app.staticTexts["读取会话记录失败。"].exists)
+    XCTAssertTrue(app.textFields["native-agent-input"].isEnabled)
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// 用真实 AgentPets 的舞台与渲染器验证弹窗往返；运行脚本负责恢复原有服务端选择。
@@ -2376,29 +2421,7 @@ final class NativeV2EntryTests: XCTestCase {
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
 
-    let mascotBtn = app.buttons["native-agent-floating-mascot"]
-    XCTAssertTrue(mascotBtn.waitForExistence(timeout: 8))
-    // 冷启动模拟器首次登录后，系统密码保存远端视图服务可能延迟数秒弹出并遮挡浮动助手按钮；轮询期间即时关闭该系统提示。
-    let mascotDeadline = Date().addingTimeInterval(20)
-    while Date() < mascotDeadline {
-      _ = dismissSystemPasswordSavePromptIfPresent(app)
-      if mascotBtn.exists && mascotBtn.isHittable {
-        break
-      }
-      try await Task.sleep(nanoseconds: 400_000_000)
-    }
-    _ = dismissSystemPasswordSavePromptIfPresent(app)
-    XCTAssertTrue(mascotBtn.isHittable, "浮动智能助手按钮被遮挡或不可点击")
-    mascotBtn.tap()
-    if !app.scrollViews["native-agent-scroll"].waitForExistence(timeout: 5) {
-      if dismissSystemPasswordSavePromptIfPresent(app), mascotBtn.waitForExistence(timeout: 5) {
-        mascotBtn.tap()
-      }
-    }
-    guard app.scrollViews["native-agent-scroll"].waitForExistence(timeout: 10) else {
-      XCTFail("智能助手对话面板未能在点击浮动入口后弹出")
-      return
-    }
+    try await openAgentConversation(app)
 
     let input = app.textFields["native-agent-input"]
     XCTAssertTrue(input.waitForExistence(timeout: 10))
@@ -2424,6 +2447,107 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
     XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/sess-1"], beforeOpen + 1)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 历史替换必须更新指定旧卡片，当前回复仍继续；客户端不能整段回写与后台落库竞争。
+  func testNativeAgentHistoricalReplacementKeepsCurrentReply() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-message-replacement")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let history = app.buttons["native-agent-session-sess-1"]
+    XCTAssertTrue(history.waitForExistence(timeout: 10))
+    tap(history, app: app)
+    XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["旧附件.txt"].exists)
+
+    let input = app.textFields["native-agent-input"]
+    tap(input, app: app)
+    input.typeText("更新历史卡片")
+    tap(app.buttons["native-agent-send"], app: app)
+    XCTAssertTrue(app.staticTexts["当前回复保留"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["已更新的合成选择"].exists)
+    XCTAssertFalse(app.staticTexts["已检索 TMDB 评分"].exists)
+    XCTAssertFalse(app.staticTexts["旧附件.txt"].exists)
+    XCTAssertFalse(app.staticTexts["推荐观看《合成电影 101》，评分 8.4。"].exists)
+
+    // 实时断言完成后才重读，不能由后端历史掩盖客户端错误的 message_update 路由。
+    tap(app.buttons["native-agent-sessions"], app: app)
+    XCTAssertTrue(history.waitForExistence(timeout: 10))
+    tap(history, app: app)
+    XCTAssertTrue(app.staticTexts["当前回复保留"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["已更新的合成选择"].exists)
+    XCTAssertFalse(app.staticTexts["已检索 TMDB 评分"].exists)
+    XCTAssertEqual(app.webViews.count, 0)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertFalse((counts["a"] ?? [:]).keys.contains { $0.hasPrefix("PUT api/v1/message/agent/") })
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 启动目录读取期间新建会话，迟到目录只能更新列表，不能再打开原历史。
+  func testNativeAgentNewConversationRejectsLateBootstrap() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-bootstrap-delayed")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await waitForAgentFixtureCount("agent-bootstrap-delayed-waiting")
+    let newConversation = app.buttons["native-agent-new"]
+    XCTAssertTrue(newConversation.waitForExistence(timeout: 5))
+    tap(newConversation, app: app)
+    try await configure("a", mode: "ready")
+    try await waitForAgentFixtureCount("agent-bootstrap-delayed-released")
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 8))
+    // 放行目录后给生产 Store 完成 MainActor 续体；没有请求详情是拒绝迟到恢复的直接证据。
+    try await Task.sleep(for: .seconds(1))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/sess-1"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["agent-bootstrap-delayed-timeout"] ?? 0, 0)
+    XCTAssertFalse(app.staticTexts["已检索 TMDB 评分"].exists)
+    XCTAssertFalse(app.staticTexts["推荐观看《合成电影 101》，评分 8.4。"].exists)
+    XCTAssertTrue(app.textFields["native-agent-input"].isEnabled)
+    XCTAssertEqual(app.webViews.count, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 助手休眠后有一部分贴到屏幕外；只点击实际可见热区，不依赖屏幕外的按钮中心。
+  private func openAgentConversation(_ app: XCUIApplication) async throws {
+    let petIDs = [
+      "native-agent-plugin-pet-renderer", "native-agent-plugin-pet-stage",
+      "native-agent-floating-mascot",
+    ]
+    let scroll = app.scrollViews["native-agent-scroll"]
+    for _ in 0..<30 {
+      _ = dismissSystemPasswordSavePromptIfPresent(app)
+      if scroll.exists { return }
+      for id in petIDs {
+        let pet = app.buttons[id]
+        guard pet.exists else { continue }
+        let visible = pet.frame.intersection(app.frame)
+        guard !visible.isNull, visible.width > 4, visible.height > 4 else { continue }
+        if pet.isHittable {
+          pet.tap()
+        } else {
+          app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: visible.midX - app.frame.minX, dy: visible.midY - app.frame.minY)
+          ).tap()
+        }
+        if scroll.waitForExistence(timeout: 3) { return }
+      }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    XCTFail("助手入口未能打开对话面板")
+  }
+
+  /// 等待夹具的实际请求屏障，避免依赖主机速度制造启动竞态。
+  private func waitForAgentFixtureCount(_ key: String) async throws {
+    for _ in 0..<50 {
+      if try await stats()["a"]?[key] ?? 0 > 0 { return }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    XCTFail("Agent 夹具请求未到达屏障：\(key)")
   }
 
   /// 从真实首页取图，媒体库主图、封面组、最新入库和继续观看均保留 Cookie 代理要求。

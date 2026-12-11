@@ -4,9 +4,12 @@ import importlib.util
 import json
 from pathlib import Path
 import threading
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from jsonschema import Draft202012Validator
 
 SPEC = importlib.util.spec_from_file_location(
     "native_fixture", Path(__file__).resolve().parents[1] / "ios/native-v2-fixture.py"
@@ -222,6 +225,162 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(detail["data"]["title"], payload["title"])
         _, stats = self.request("/__native/stats")
         self.assertEqual(stats["unexpected"], {})
+
+    def assert_agent_contract(self, definition, value):
+        """使用共享 Schema 检查实际 HTTP 输出，不复制原生适配器的归一化规则。"""
+        schema_path = Path(__file__).resolve().parents[2] / "shared/contracts/agent-conversation-v1.schema.json"
+        definitions = json.loads(schema_path.read_text(encoding="utf-8"))["$defs"]
+        Draft202012Validator({"$defs": definitions, "$ref": f"#/$defs/{definition}"}).validate(value)
+
+    def read_agent_history(self, sid="sess-1"):
+        """等待已发送终态的服务端写入结束，只读取历史，不替客户端补发保存。"""
+        for _ in range(40):
+            status, response = self.request(f"/a/api/v1/message/agent/sessions/{sid}", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            if not response["data"]["is_processing"]:
+                return response["data"]
+            time.sleep(0.005)
+        self.fail("合成后台未完成历史保存")
+
+    def agent_stream_events(self, body):
+        """通过真实 SSE 端点读取有序 JSON 帧，完成哨兵单独校验而不伪造成事件。"""
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=json.dumps(body).encode(),
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), "text/event-stream")
+            frames = [line.removeprefix("data: ") for line in response.read().decode().splitlines() if line.startswith("data: ")]
+        self.assertEqual(frames[-1], "[DONE]")
+        events = [json.loads(frame) for frame in frames[:-1]]
+        for event in events:
+            self.assert_agent_contract("Event", event)
+        return events
+
+    def test_agent_history_is_complete_and_reset_does_not_share_mutable_messages(self):
+        """初始与重置历史满足真实合同，实例间不能共享可变工具、附件和消息列表。"""
+        original = self.read_agent_history()
+        self.assert_agent_contract("SessionDetail", original)
+        self.assertEqual(original["messages"][1]["createdAt"], 1000.5)
+        self.assertEqual(original["messages"][1]["tools"][0]["id"], "tool-history")
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"agent-message-replacement","reset":true}')[0], 200)
+        rich = self.read_agent_history()
+        self.assert_agent_contract("SessionDetail", rich)
+        self.assertTrue(rich["messages"][1]["attachments"])
+        self.assertIn("choice_selection", rich["messages"][1])
+        _, other = self.request("/b/api/v1/message/agent/sessions/sess-1", token="synthetic-native-b")
+        self.assertEqual(other["data"], original)
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"ready","reset":true}')[0], 200)
+        self.assertEqual(self.read_agent_history(), original)
+
+    def test_agent_stream_binds_server_identity_and_persists_without_client_put(self):
+        """标准流由服务端落完整历史，现有历史工具和服务端助手身份都可重新读取。"""
+        events = self.agent_stream_events({"session_id": "sess-1", "text": "推荐电影"})
+        self.assertEqual([event["type"] for event in events], ["start", "tool", "tool", "delta", "delta", "done"])
+        self.assertEqual([event["status"] for event in events[1:3]], ["running", "done"])
+        for key in ("tool_id", "tool_name", "message"):
+            self.assertEqual(events[1][key], events[2][key])
+        assistant_id = events[0]["assistant_message_id"]
+        self.assertTrue(all(event["assistant_message_id"] == assistant_id for event in events))
+        history = self.read_agent_history()
+        self.assert_agent_contract("SessionDetail", history)
+        self.assertEqual(history["message_count"], 4)
+        self.assertEqual(history["messages"][1]["tools"][0]["message"], "已检索 TMDB 评分")
+        self.assertEqual(history["messages"][-1]["id"], assistant_id)
+        self.assertEqual(history["messages"][-1]["content"], "已收到「推荐电影」，推荐观看《合成电影 101》。")
+        self.assertEqual(history["messages"][-1]["tools"][0]["id"], events[1]["tool_id"])
+        self.assertEqual(history["messages"][-1]["tools"][0]["status"], "done")
+        self.assertEqual(self.request("/a/api/v1/message/agent/stream", b'{}', token="synthetic-native-b")[0], 401)
+        self.assertEqual(self.read_agent_history(), history)
+        _, counts = self.request("/__native/stats")
+        self.assertFalse(any(key.startswith("PUT ") for key in counts["a"]))
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_replacement_targets_history_and_keeps_current_reply_and_metadata(self):
+        """替换帧清除旧历史集合但保留原时间与关联，当前回复单独保存且无需客户端 PUT。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"agent-message-replacement","reset":true}')[0], 200)
+        original = self.read_agent_history()["messages"][1]
+        events = self.agent_stream_events({"session_id": "sess-1", "text": "继续推荐"})
+        self.assertEqual([event["type"] for event in events], ["start", "message_update", "delta", "done"])
+        self.assertEqual(events[0]["assistant_message_id"], "assistant-server-fixture")
+        target = events[1]["target_message"]
+        self.assertEqual(target["id"], "m2")
+        self.assertEqual(target["content"], "")
+        for key in ("tools", "segments", "attachments"):
+            self.assertEqual(target[key], [])
+        self.assertEqual(target["choices"][0]["title"], "已更新的合成选择")
+        history = self.read_agent_history()
+        self.assert_agent_contract("SessionDetail", history)
+        historical = history["messages"][1]
+        for key, value in target.items():
+            self.assertEqual(historical[key], value)
+        for key in ("role", "createdAt", "choice_selection", "steering_message_id"):
+            self.assertEqual(historical[key], original[key])
+        current = history["messages"][-1]
+        self.assertEqual(current["id"], events[0]["assistant_message_id"])
+        self.assertEqual(current["content"], "当前回复保留")
+        self.assertEqual(current["choices"], [])
+        self.assertEqual(len({message["id"] for message in history["messages"]}), 4)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
+        self.assertFalse(any(key.startswith("PUT ") for key in counts["a"]))
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_bootstrap_waits_after_counting_and_control_releases_original_directory(self):
+        """启动目录可在新建会话后由控制端放行；统计与配置均不被等待线程持锁阻塞。"""
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"agent-bootstrap-delayed","reset":true}')[0], 200)
+        result = []
+        errors = []
+        completed = threading.Event()
+
+        def read_directory():
+            """在独立 HTTP 线程保留待返回目录，向主测试报告异常而不是静默丢失。"""
+            try:
+                result.append(self.request("/a/api/v1/message/agent/sessions", token="synthetic-native-a"))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                completed.set()
+
+        reader = threading.Thread(target=read_directory, daemon=True)
+        reader.start()
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                _, counts = self.request("/__native/stats")
+                if counts["a"].get("agent-bootstrap-delayed-waiting") == 1:
+                    break
+                completed.wait(0.005)
+            self.assertEqual(counts["a"].get("GET api/v1/message/agent/sessions"), 1)
+            self.assertEqual(counts["a"].get("agent-bootstrap-delayed-waiting"), 1)
+            self.assertFalse(completed.is_set(), "目录在控制端放行前意外返回")
+            self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"ready"}')[0], 200)
+            self.assertTrue(completed.wait(timeout=2), "配置切换未能释放目录请求")
+        finally:
+            # 任意断言失败也释放请求，避免测试退出留下挂起的请求线程。
+            self.server.agent_bootstrap_release["a"].set()
+            reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(result[0][0], 200)
+        self.assertEqual([row["session_id"] for row in result[0][1]["data"]], ["sess-1"])
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-bootstrap-delayed-released"], 1)
+        self.assertNotIn("agent-bootstrap-delayed-timeout", counts["a"])
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_bootstrap_unreleased_directory_has_bounded_failure(self):
+        """遗漏控制指令明确返回 504，不能把超时伪造成空目录或成功读取。"""
+        self.server.agent_bootstrap_timeout = 0.01
+        self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"agent-bootstrap-delayed","reset":true}')[0], 200)
+        status, response = self.request("/a/api/v1/message/agent/sessions", token="synthetic-native-a")
+        self.assertEqual(status, 504)
+        self.assertFalse(response["success"])
+        self.assertIsNone(response["data"])
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["GET api/v1/message/agent/sessions"], 1)
+        self.assertEqual(counts["a"]["agent-bootstrap-delayed-waiting"], 1)
+        self.assertEqual(counts["a"]["agent-bootstrap-delayed-timeout"], 1)
+        self.assertNotIn("agent-bootstrap-delayed-released", counts["a"])
+        self.assertEqual(counts["unexpected"], {})
 
     def test_user_fixture_does_not_preserve_omitted_fields_for_client(self):
         """完整替换语义与后端一致，禁止夹具替客户端保留 OTP 而掩盖丢字段回归。"""

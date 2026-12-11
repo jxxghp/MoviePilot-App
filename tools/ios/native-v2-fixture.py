@@ -16,15 +16,47 @@ import zlib
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
+def agent_history_fixture(rich=False):
+    """创建独立、完整的后端历史，特殊模式额外保留待替换的附件和选择元数据。"""
+    content = "推荐观看《合成电影 101》，评分 8.4。"
+    assistant = {
+        "id": "m2", "role": "assistant", "createdAt": 1000.5, "status": "done",
+        "content": content,
+        "tools": [{"id": "tool-history", "tool_name": "search", "message": "已检索 TMDB 评分", "status": "done"}],
+        "segments": [{"type": "tool", "toolIndex": 0}, {"type": "text", "content": content}],
+        "attachments": [], "choices": [],
+    }
+    if rich:
+        assistant.update({
+            "attachments": [{"kind": "file", "url": "message/agent/file/old-fixture",
+                             "name": "旧附件.txt", "mime_type": "text/plain", "size": 3,
+                             "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}],
+            "choice_selection": {"choice_id": "previous-choice", "selected_label": "原选择"},
+            "steering_message_id": "steering-history",
+        })
+    return [{
+        "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2, "is_processing": False,
+        "messages": [
+            {"id": "m1", "role": "user", "createdAt": 1000, "status": "done",
+             "content": "推荐一部科幻片", "tools": [],
+             "segments": [{"type": "text", "content": "推荐一部科幻片"}], "attachments": [], "choices": []},
+            assistant,
+        ],
+    }]
+
+
 class NativeFixture(ThreadingHTTPServer):
     """四个部署子路径模拟隔离实例，控制端点只保存合成状态与请求计数。"""
 
     # 主壳会并发读取多组业务与图片；默认 5 个待接入连接会被突发请求挤满，导致夹具自身重置连接。
     request_queue_size = 128
+    # 控制端遗漏释放时明确失败，不让测试服务器或退出流程永久等待。
+    agent_bootstrap_timeout = 12
 
     def __init__(self, port):
         """绑定 IPv4 回环；允许测试使用系统分配端口，不暴露局域网服务。"""
         self.lock = threading.Lock()
+        self.agent_bootstrap_release = {name: threading.Event() for name in ("a", "b", "new", "slow")}
         self.profiles = {
             name: {
                 "mode": "new" if name == "new" else "ready",
@@ -153,15 +185,7 @@ class NativeFixture(ThreadingHTTPServer):
                         "repo_url": "https://github.com/jxxghp/MoviePilot-Plugins", "install_count": 88,
                     },
                 ],
-                "agent_sessions": [
-                    {
-                        "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2,
-                        "messages": [
-                            {"id": "m1", "role": "user", "content": "推荐一部科幻片", "tools": []},
-                            {"id": "m2", "role": "assistant", "content": "推荐观看《合成电影 101》，评分 8.4。", "tools": [{"message": "已检索 TMDB 评分"}]},
-                        ],
-                    }
-                ],
+                "agent_sessions": agent_history_fixture(),
             }
             for name in ("a", "b", "new", "slow")
         }
@@ -306,6 +330,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "agent-message-replacement", "agent-bootstrap-delayed",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
                     "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
@@ -315,6 +340,13 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             with self.server.lock:
                 profile = self.server.profiles[name]
+                previous_mode = profile["mode"]
+                if mode == "agent-bootstrap-delayed" and (previous_mode != mode or config.get("reset")):
+                    # 重置先释放先前请求；新一轮使用独立事件，不能继承之前的放行状态。
+                    self.server.agent_bootstrap_release[name].set()
+                    self.server.agent_bootstrap_release[name] = threading.Event()
+                elif mode != "agent-bootstrap-delayed":
+                    self.server.agent_bootstrap_release[name].set()
                 if config.get("reset"):
                     profile.pop("storage_files", None)
                     profile.pop("setting_values", None)
@@ -434,15 +466,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                             "repo_url": "https://github.com/jxxghp/MoviePilot-Plugins", "install_count": 88,
                         },
                     ]
-                    profile["agent_sessions"] = [
-                        {
-                            "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2,
-                            "messages": [
-                                {"id": "m1", "role": "user", "content": "推荐一部科幻片", "tools": []},
-                                {"id": "m2", "role": "assistant", "content": "推荐观看《合成电影 101》，评分 8.4。", "tools": [{"message": "已检索 TMDB 评分"}]},
-                            ],
-                        }
-                    ]
+                    profile["agent_sessions"] = agent_history_fixture(rich=mode == "agent-message-replacement")
             self.reply(200, {"success": True})
             return
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
@@ -865,6 +889,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                     {k: v for k, v in row.items() if k != "messages"}
                     for row in self.server.profiles[name]["agent_sessions"]
                 ]
+                release = self.server.agent_bootstrap_release[name]
+            if mode == "agent-bootstrap-delayed" and not self.wait_for_agent_bootstrap(name, release):
+                return
         elif re.fullmatch(r"api/v1/message/agent/sessions/[A-Za-z0-9_-]+", endpoint):
             sid = endpoint.rsplit("/", 1)[-1]
             with self.server.lock:
@@ -2636,11 +2663,24 @@ export async function get(moduleName) {
             },
         )
 
+    def wait_for_agent_bootstrap(self, name, release):
+        """目录请求已计数后等待控制端放行；等待不持有状态锁，超时返回明确的 504。"""
+        with self.server.lock:
+            self.server.profiles[name]["counts"]["agent-bootstrap-delayed-waiting"] += 1
+        released = release.wait(timeout=self.server.agent_bootstrap_timeout)
+        with self.server.lock:
+            outcome = "released" if released else "timeout"
+            self.server.profiles[name]["counts"][f"agent-bootstrap-delayed-{outcome}"] += 1
+        if not released:
+            self.reply(504, {"success": False, "message": "合成 Agent 目录未收到释放指令", "data": None})
+        return released
+
     def agent_stream_endpoint(self, name, body):
-        """返回标准 text/event-stream SSE 合成回复帧，包含工具调用与文本增量。"""
+        """以服务端身份发送真实事件形状，结束后由夹具自行持久化，禁止依赖客户端整段回写。"""
         with self.server.lock:
             profile = self.server.profiles[name]
             profile["counts"]["POST api/v1/message/agent/stream"] += 1
+            ordinal = profile["counts"]["POST api/v1/message/agent/stream"]
             mode = profile["mode"]
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
@@ -2649,15 +2689,56 @@ export async function get(moduleName) {
             payload = json.loads(body)
             sid = payload.get("session_id") or "sess-live"
             text = payload.get("text") or ""
-        except (ValueError, TypeError):
+            if not isinstance(sid, str) or not isinstance(text, str):
+                raise ValueError("invalid stream input")
+        except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False})
             return
-        frames = [
-            f'data: {json.dumps({"type": "tool", "message": "已检索本地媒体库与订阅", "session_id": sid}, ensure_ascii=False)}\n\n',
-            f'data: {json.dumps({"type": "delta", "delta": f"已收到「{text}」，", "session_id": sid}, ensure_ascii=False)}\n\n',
-            f'data: {json.dumps({"type": "delta", "delta": "推荐观看《合成电影 101》。", "session_id": sid}, ensure_ascii=False)}\n\n',
-            "data: [DONE]\n\n",
-        ]
+        assistant_id = f"assistant-server-{ordinal}"
+        target = None
+        tools = []
+        if mode == "agent-message-replacement":
+            # 测试须先打开 sess-1，才能证明旧卡片被实时替换而不是新历史读取掩盖错误。
+            sid = "sess-1"
+            assistant_id = "assistant-server-fixture" if ordinal == 1 else f"assistant-server-fixture-{ordinal}"
+            content = "当前回复保留"
+            target = {
+                "id": "m2", "content": "", "status": "done", "tools": [], "segments": [], "attachments": [],
+                "choices": [{
+                    "id": "replacement-choice", "title": "已更新的合成选择", "prompt": "请选择后续动作",
+                    "buttons": [{"label": "继续合成流程", "callback_data": "synthetic:continue", "description": "仅供夹具使用"}],
+                    "button_rows": [], "status": "pending",
+                }],
+            }
+            events = [
+                {"type": "start", "session_id": sid, "assistant_message_id": assistant_id},
+                {"type": "message_update", "assistant_message_id": assistant_id, "target_message": target},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": content},
+                {"type": "done", "assistant_message_id": assistant_id},
+            ]
+        else:
+            first_delta = f"已收到「{text}」，"
+            second_delta = "推荐观看《合成电影 101》。"
+            content = first_delta + second_delta
+            tools = [{"id": f"tool-stream-{ordinal}", "tool_name": "search", "message": "已检索本地媒体库与订阅", "status": "done"}]
+            events = [
+                {"type": "start", "session_id": sid, "assistant_message_id": assistant_id},
+                {"type": "tool", "assistant_message_id": assistant_id, "tool_id": tools[0]["id"],
+                 "tool_name": tools[0]["tool_name"], "message": tools[0]["message"], "status": "running"},
+                {"type": "tool", "assistant_message_id": assistant_id, "tool_id": tools[0]["id"],
+                 "tool_name": tools[0]["tool_name"], "message": tools[0]["message"], "status": "done"},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": first_delta},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": second_delta},
+                {"type": "done", "assistant_message_id": assistant_id},
+            ]
+        with self.server.lock:
+            row = next((row for row in profile["agent_sessions"] if row["session_id"] == sid), None)
+            if row is None:
+                row = {"session_id": sid, "title": "合成流式会话", "messages": [], "message_count": 0}
+                profile["agent_sessions"].append(row)
+            row["is_processing"] = True
+        frames = [f'data: {json.dumps(event, ensure_ascii=False)}\n\n' for event in events]
+        frames.append("data: [DONE]\n\n")
         raw = "".join(frames).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -2666,8 +2747,28 @@ export async function get(moduleName) {
         self.end_headers()
         try:
             self.wfile.write(raw)
+            self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+        finally:
+            # 与真实后台相同，发出终态后仍由服务端落历史；客户端断开不会取消这次保存。
+            with self.server.lock:
+                if target is not None:
+                    historical = next((message for message in row["messages"] if message["id"] == target["id"]), None)
+                    if historical is not None:
+                        historical.update(target)
+                user_content = payload.get("display_text") or text
+                row["messages"].extend([
+                    {"id": f"user-server-{ordinal}", "role": "user", "createdAt": 2000 + ordinal,
+                     "status": "done", "content": user_content, "tools": [],
+                     "segments": [{"type": "text", "content": user_content}], "attachments": [], "choices": []},
+                    {"id": assistant_id, "role": "assistant", "createdAt": 2000.5 + ordinal,
+                     "status": "done", "content": content, "tools": tools,
+                     "segments": ([{"type": "tool", "toolIndex": 0}] if tools else []) + [{"type": "text", "content": content}],
+                     "attachments": [], "choices": []},
+                ])
+                row["message_count"] = len(row["messages"])
+                row["is_processing"] = False
 
     def agent_display_endpoint(self, name, endpoint, body):
         """保存真实 Agent 展示消息合同，后续详情必须返回客户端提交的完整快照。"""

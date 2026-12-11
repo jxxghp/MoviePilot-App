@@ -8,8 +8,12 @@ Schema 是版本化验收目标：桥协议保持 `moviepilot.pluginHost` / majo
 
 `bridge.response` 的成功封套没有方法名，接收端必须通过 `payload.requestId` 找到原请求，再使用该方法的结果定义校验 `data`。`ok=true`、`completed`、系统界面已打开、用户取消和复制文本是不同事实；通知 `mechanism/persistent` 说明真实调度机制。能力报告中的平台支持与暂未授权分别表达。
 
-AI 附件上限为 32 MiB，设备桥返回 Base64 的解码内容上限为 15 MiB。Schema 限制编码形式和长度，运行时仍要验证解码后的真实字节数、完整读取及摘要；无 Base64 的文件元数据不受 15 MiB 限制。`contentEncoding` 自身不证明内容完整，不能用形状校验替代实际字节验证。
+AI 上传附件上限为 32 MiB，服务端生成附件的公开元数据不受该上传限制；设备桥返回 Base64 的解码内容上限为 15 MiB。Schema 限制编码形式和长度，运行时仍要验证解码后的真实字节数、完整读取及摘要；无 Base64 的文件元数据不受 15 MiB 限制。`contentEncoding` 自身不证明内容完整，不能用形状校验替代实际字节验证。
 
 Agent 黄金数据全部为合成内容；默认 SSE `event=message` 时以 `data.type` 分派。命名保护事件不得进入普通历史、复制或导出；心跳注释、坏 JSON、未知事件和 `[DONE]` 通过传输序列验收。`message_update` 包括空正文和空集合的完整替换；`already_selected=true` 只恢复首次反馈，不得再次续发。
 
 Agent 序列的 `environment.mainRunId` 与每个动作的 `context.channel/runId/sessionId` 是测试运行边界，不是新增后端字段。`steeringAck` 的短 ACK 流结束不能关闭 `main` 流或另建助手气泡；`steering.applied` 在原助手后插入用户消息和 continuation，后续 delta 按助手身份归属。Schema 的后端响应模型正例由合成 Pydantic `model_dump(mode="json")` 生成，保留默认 null（例如文本片段 `toolIndex=null`）；这些是合法输入证据，不能充当状态归约的预期答案。
+
+`phase=identity-history` 的六条序列独立验证身份绑定、历史目标替换、元数据编解码和处理中空历史；`kind=history` 是完整详情读取动作。iOS R07b1 执行这个明确子集，不能据此声称已有六条完整 Agent 序列通过。`uiMessageIds` 检查本地行身份，`timeline/history/roundTripMessages` 中的 `id` 检查服务端身份；省略可选 null 与后端 `exclude_none` 保存语义等价。
+
+历史编解码验收不意味着客户端可以自动整段回写。服务端成功轮次已有保存路径，而 `done` 可能早于落库；未有并发版本保护前，iOS 不在 start 或流末发送 `PUT /display`。处理中空详情保留同会话本地数组，完整恢复、传统中断、追问 ACK 和非空旧快照仍需对应后续序列及设备验收。

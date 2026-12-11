@@ -160,9 +160,15 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **R07a 本地证据（2026-12-11）：** 5 份 Draft 2020-12 Schema、273 个独立正反例、12 条动作序列，覆盖兼容目录的 37 个设备方法与 12 个事件。复核补正服务端生成附件大于上传 32 MiB 限制的合法形状，以及实际 SDK / 原生宿主的挂载、动作、宠物状态字段；拒绝重复 JSON 键、非有限数字、失效 / 远端引用、方法目录漂移和关键域 / 序列丢失。最终 Python 工具 99 项通过；此前 SwiftPM 既有 Swift Testing 518 项与 XCTest 29 项通过，最终共享资源加载 1/1 通过。Swift 严格格式、Ruff、sync-all 与 diff 检查通过。全量 Python 日志仍有 HTTPError ResourceWarning 和合成缺失插件 git fatal，测试结论 OK；未将这些输出当作产品失败或零警告。证据 `/Volumes/DISK/TmpBuild/moviepilot-r07a/evidence.json` 含源文件摘要与日志。机器校验不执行平台动作序列，R07b/c/d 与设备验收仍未完成。
 
-**R07b 的首个可独立实施边界：** 先在 iOS 完成保真消息模型、服务端身份绑定、完整目标替换与历史读写，形成 R07b1；Android / Harmony 对应适配及全事件序列随后实施。本步不宣称 R07b 全部完成。Core 模型直接成为 Store 的消息状态，旧正文 / 工具分支继续修改同一模型，不能增加另一套可写投影。界面行 ID 保持稳定，单独保存服务端 wire ID；`start.assistant_message_id` 绑定后，后续带服务端 ID 的事件和 `target_message.id` 均定位正确消息。缺失目标返回明确恢复信号，不改当前卡片充数。
+**R07b 的首个可独立实施边界：** 先在 iOS 完成保真消息模型、服务端身份绑定、完整目标替换与历史读取 / 编解码，形成 R07b1；Android / Harmony 对应适配及全事件序列随后实施。本步不宣称 R07b 全部完成。Core 模型直接成为 Store 的消息状态，旧正文 / 工具分支继续修改同一模型，不能增加另一套可写投影。界面行 ID 保持稳定，单独保存服务端 wire ID；`start.assistant_message_id` 绑定后，后续带服务端 ID 的事件和 `target_message.id` 均定位正确消息。缺失目标返回明确恢复信号，不改当前卡片充数。
 
-**R07b1 验收设计：** `message_update` 的空正文和空集合真实清除旧内容，显式空 `segments` 不被兼容重建；未给 role / createdAt 时保留原值。历史读取与保存保留 status、createdAt、选择及选择快照、steering ID、附件摘要与路径、有序片段；合法空历史与读取失败区分。流回执绑定运行身份，取消 / 换会话后不能改新运行或执行旧快照保存。以新增的身份 / 替换 / 历史子集黄金序列执行真实 Core 逻辑，并编译实际 Store 接线；已有六条完整 Agent 序列保留，待后续事件迁移逐条验收，不能记作 skip 后声称全部通过。完整 callback、保护通道、steering 主流 / ACK、processing 恢复及设备交互仍需后续实际实现和验收。
+**R07b1 验收设计：** `message_update` 的空正文和空集合真实清除旧内容，显式空 `segments` 不被兼容重建；role / createdAt、选择快照和 steering 关联沿用原目标，不被替换帧改写。历史读取与编解码保留 status、createdAt、选择及选择快照、steering ID、附件摘要与路径、有序片段；合法空历史与读取失败区分。处理中历史暂为空时保留同会话本地消息。流回执绑定运行身份，取消 / 换会话后不能改新运行。以新增六条身份 / 替换 / 历史子集黄金序列执行真实 Core 逻辑，并编译实际 Store 接线；已有六条完整 Agent 序列保留，待后续事件迁移逐条验收，不能记作 skip 后声称全部通过。完整 callback、保护通道、steering 主流 / ACK、processing 恢复及设备交互仍需后续实际实现和验收。
+
+**历史落库边界与后续缺陷：** 后端后台流先发布 `done` 再追加历史，普通 append 实际为列表扩展，完整 `PUT /display` 又没有版本条件；因此 start 或流末自动整段回写可导致重复或覆盖新结果。R07b1 删除这两类客户端自动回写，由服务端保存成功轮次，Core snapshot 仅为纯编解码能力，不宣称已执行写入。不能以延迟或一次 `is_processing=false` 读取替代写入版本条件。只读核对还发现传统流中断前未保存本轮、传统 `message_update` 追加而不更新旧目标、追问 ACK 后未 applied 即停止 / 异常可能丢历史，以及 iOS 把本地 sending 时的请求固定当短 ACK 而遗漏服务端完整流回退；这些属于 R07b 后续事件 / 持久化与 R08 / R09 恢复验收，当前仍未修复。处理中非空旧历史仍可能覆盖本地未落库轮次，当前空历史策略不代表完整恢复已完成。公共生成附件可能大于上传上限，现有下载消费的上限也须在附件消费子项独立对齐。
+
+**R07b1 本地证据（2026-12-11）：** Core 规范模型直接接入页面；六条子集动作和八个额外回归函数执行生产适配器，SwiftPM 全量 Swift Testing **528 项**与 XCTest **29 项**通过。共五份 Schema / 273 正反例 / 18 序列通过机器校验；Python 工具最终 **111 项**通过，其中 API-only 夹具 33 项、真实服务运行器的合成边界 24 项。App / Widget / UI Runner 批量构建成功，严格 Swift 格式、SSOT 和 diff 检查通过。iOS 26.1 专用模拟器的历史目标替换与迟到 bootstrap 两项通过；原有流式 / 历史回归经夹具补齐同工具 `running → done` 生命周期后 **1/1** 通过。第一次入口因休眠按钮中心在屏幕外失败，测试改为点击实际可见热区；第一次工具回归因夹具只发 `done` 被既有消费者丢弃，已保留失败摘要，终态先到的生产归约仍交后续完整事件子项，不以改夹具声称该缺陷已修好。
+
+**真实服务与证据范围：** 本机 3001 的已有已结束会话经原生登录、历史列表和消息恢复 **1/1** 通过；只读预检列出五条会话、读取两条详情，未发提问 / PUT / 删除，也不代表真实流式或进行中恢复通过。摘要 `/Volumes/DISK/TmpBuild/moviepilot-r07b1/live-history/summary.json` 仅含计数和布尔，原始登录活动、截图与结果包已销毁。模拟器三项通过分属 `ui-final-summary.json`（两项通过、一项早期失败）和 `ui-basic-retry-summary.json`（受影响项重跑通过），不能把前一个运行说成整组全绿。外置目录同名日志、`swift-full.log`、`python-final.log`、`evidence.json` 记录来源与摘要。仍有 `Invalid frame dimension` 与 `Publishing changes from within view updates` 运行警告，后者在发送按钮操作内复现，宠物 `updateUIView → thinking → playAction` 同步发布两属性是强候选，结果包栈无符号、尚未确认根因 / 运行基线；取证 `r22-publishing-warning-review.json` 已保留，R22 必须处理；没有零警告或实体 iPhone 验收结论。R07b/c/d 及 E03 仍保持未完成，未推送、发布或部署。
 
 ## 执行记录
 

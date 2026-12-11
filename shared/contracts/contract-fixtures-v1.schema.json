@@ -166,6 +166,26 @@
             "context"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "history"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/SessionDetail"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "context"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -367,11 +387,35 @@
             "ignoredEventCount": {
               "type": "integer",
               "minimum": 0
+            },
+            "uiMessageIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "recoveryRequired": {
+              "type": "boolean"
+            },
+            "isProcessing": {
+              "type": "boolean"
+            },
+            "roundTripMessages": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+              }
             }
           },
           "required": [],
           "additionalProperties": false,
           "minProperties": 1
+        },
+        "phase": {
+          "enum": [
+            "identity-history"
+          ]
         }
       },
       "required": [

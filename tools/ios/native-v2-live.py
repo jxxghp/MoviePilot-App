@@ -4,6 +4,7 @@
 import argparse
 import getpass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,8 @@ import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import subprocess
 import threading
-from urllib.parse import urlencode
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -138,6 +140,111 @@ class WorkflowLiveProbe:
         finally:
             self.report_path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2))
         return self.report
+
+
+class AgentHistoryLiveProbe:
+    """只读挑选可恢复的真实历史，身份仅交付一次性输入通道，报告只保留计数和布尔值。"""
+
+    def __init__(self, username, password, port):
+        """保留瞬时登录输入和固定本机地址，不将会话资料写入报告。"""
+        self.base = backend_api_base(port)
+        self.username, self.password = username, password
+        self.report = {
+            "verified": False, "readOnly": True, "sessionsListed": 0,
+            "detailsRead": 0, "messagesRead": 0, "visibleMessages": 0,
+        }
+
+    def request(self, path, headers):
+        """业务端点只允许 GET，并严格检查成功信封，错误不包含请求地址或响应正文。"""
+        with urlopen(Request(self.base + path, headers=headers), timeout=20) as response:
+            result = json.load(response)
+        if not isinstance(result, dict) or result.get("success") is not True or "data" not in result:
+            raise RuntimeError("历史只读预检未取得明确成功回执")
+        return result["data"]
+
+    @staticmethod
+    def is_visible_message(message):
+        """按原生消息可见规则筛选具备合法身份、时间和基本集合类型的历史消息。"""
+        if not isinstance(message, dict):
+            return False
+        identity, role, timestamp = (message.get(key) for key in ("id", "role", "createdAt"))
+        if (not isinstance(identity, str) or not identity.strip()
+                or not isinstance(role, str) or not role.strip()
+                or type(timestamp) not in (int, float) or not math.isfinite(timestamp)):
+            return False
+        content = message.get("content", "")
+        if not isinstance(content, str) or any(
+            not isinstance(message.get(key, []), list) for key in ("tools", "choices", "attachments")
+        ):
+            return False
+        return role == "user" or bool(content.strip()) or any(
+            message.get(key) for key in ("tools", "choices", "attachments")
+        )
+
+    def prepare(self):
+        """认证后只读目录和候选详情；没有已结束且有可见消息的历史时明确失败。"""
+        try:
+            request = Request(
+                self.base + "login/access-token",
+                data=urlencode({"username": self.username, "password": self.password}).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            with urlopen(request, timeout=20) as response:
+                result = json.load(response)
+            token = result.get("access_token") if isinstance(result, dict) else None
+            if not isinstance(token, str) or not token:
+                raise RuntimeError("历史只读预检登录失败")
+            headers = {"Authorization": "Bearer " + token}
+            rows = self.request("message/agent/sessions?" + urlencode({"page": 1, "count": 30}), headers)
+            if not isinstance(rows, list):
+                raise RuntimeError("历史只读预检目录无效")
+            self.report["sessionsListed"] = len(rows)
+            seen = set()
+            for row in rows[:30]:
+                session_id = row.get("session_id") if isinstance(row, dict) else None
+                if not isinstance(session_id, str) or not session_id.strip() or session_id in seen:
+                    continue
+                seen.add(session_id)
+                detail = self.request("message/agent/sessions/" + quote(session_id, safe=""), headers)
+                self.report["detailsRead"] += 1
+                if (not isinstance(detail, dict) or detail.get("session_id") != session_id
+                        or detail.get("is_processing") is not False
+                        or not isinstance(detail.get("messages"), list)):
+                    continue
+                messages = detail["messages"]
+                visible = [message for message in messages if self.is_visible_message(message)]
+                self.report["messagesRead"] += len(messages)
+                self.report["visibleMessages"] += len(visible)
+                if visible:
+                    self.report["verified"] = True
+                    return {"agentSessionID": session_id, "agentMessageID": visible[-1]["id"]}
+            raise RuntimeError("没有满足验收条件的已结束可见历史")
+        except Exception as error:
+            # HTTPError 等异常可能携带真实会话 URL，只向调用方暴露固定失败原因。
+            if isinstance(error, HTTPError):
+                error.close()
+            raise RuntimeError("历史只读预检失败：没有取得可验收的已结束历史。") from None
+        finally:
+            self.username = self.password = None
+
+
+def agent_history_evidence(value, report, returncode):
+    """真实历史验收仅公开测试计数和布尔结论，丢弃失败详情、身份及无障碍树。"""
+    evidence = {
+        key: value.get(key) if type(value.get(key)) is int else 0
+        for key in ("passedTests", "failedTests", "skippedTests")
+    }
+    evidence["runnerSucceeded"] = returncode == 0
+    evidence["testPassed"] = (
+        value.get("result") == "Passed" and evidence["passedTests"] == 1
+        and evidence["failedTests"] == 0 and evidence["skippedTests"] == 0 and returncode == 0
+    )
+    evidence["agentHistoryPreflight"] = {
+        key: item for key, item in report.items()
+        if key in {"verified", "readOnly", "sessionsListed", "detailsRead", "messagesRead", "visibleMessages"}
+        and type(item) in (int, bool)
+    }
+    return evidence
 
 
 class SessionInputServer(HTTPServer):
@@ -341,7 +448,7 @@ def main():
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--target", choices=("media", "plugins", "agent", "settings", "workflow", "dashboard"),
+        "--target", choices=("media", "plugins", "agent", "agent-history", "settings", "workflow", "dashboard"),
         default="media",
     )
     parser.add_argument("--backend-port", type=int, default=3001)
@@ -358,6 +465,17 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     username = args.username
     password = getpass.getpass("Backend password (hidden): ")
+    history_probe = AgentHistoryLiveProbe(username, password, args.backend_port) if args.target == "agent-history" else None
+    history_input = {}
+    if history_probe is not None:
+        try:
+            history_input = history_probe.prepare()
+        except Exception:
+            evidence = agent_history_evidence({}, history_probe.report, 1)
+            (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+            print(json.dumps(evidence, ensure_ascii=False), flush=True)
+            username = password = None
+            raise SystemExit("历史只读预检失败，未启动 UI 验收。") from None
     identities = (
         next_page_identities(username, password, port=args.backend_port)
         if args.target == "media" else []
@@ -377,7 +495,7 @@ def main():
         restore_selection = workflow_probe.finish
     server = SessionInputServer({
         "username": username, "password": password, "nextPageIdentities": identities,
-        "backendURL": backend_url,
+        "backendURL": backend_url, **history_input,
     })
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -422,6 +540,7 @@ def main():
             {"media": "testLiveBackendReadOnlyMediaScreens",
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
              "agent": "testLiveAgentPetRestoresAfterDialogs",
+             "agent-history": "testLiveBackendAgentHistoryRestoresCanonicalMessages",
              "settings": "testLiveBackendSettingsLoadAndSave",
             "workflow": "testLiveBackendWorkflowBasicEdit",
             "dashboard": "testLiveBackendDashboardRefreshesWhileVisible"}[args.target]
@@ -505,10 +624,12 @@ def main():
             if match is not None
         )
         evidence["failedSourceLines"] = sorted(source_lines)
-        if args.target == "dashboard":
+        if args.target in ("dashboard", "agent-history"):
             # XCTest 失败详情可能包含真实卡片的无障碍树；该目标只保留计数与测试源码行号。
             evidence.pop("failureDetails", None)
             evidence.pop("runnerErrors", None)
+        if history_probe is not None:
+            evidence = agent_history_evidence(value, history_probe.report, result.returncode)
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
         if args.target in ("media", "plugins", "settings"):
             exported.mkdir(parents=True, exist_ok=True)
@@ -559,7 +680,8 @@ def main():
             evidence["result"] = "Failed"
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
         print(json.dumps(evidence, ensure_ascii=False), flush=True)
-    raise SystemExit(result.returncode if result is not None and evidence.get("result") != "Failed" else 1)
+    passed = evidence.get("testPassed") if history_probe is not None else evidence.get("result") != "Failed"
+    raise SystemExit(result.returncode if result is not None and passed else 1)
 
 
 if __name__ == "__main__":

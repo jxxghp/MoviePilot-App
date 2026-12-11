@@ -23,6 +23,9 @@ REQUIRED_SEQUENCES = {
         "agent-order-and-replacement", "agent-callback-replay", "agent-protected-output",
         "agent-transport-heartbeat-and-malformed", "agent-steering-ack-keeps-main-open",
         "agent-steering-applied-timeline-boundary",
+        "agent-identity-target-replacement", "agent-replacement-legacy-segments",
+        "agent-history-full-roundtrip", "agent-replacement-target-missing",
+        "agent-identity-stale-context", "agent-processing-empty-history",
     },
     "settings": {"settings-unknown-does-not-write", "settings-partial-save-retry"},
     "device": {
