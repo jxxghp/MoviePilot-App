@@ -64,7 +64,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -1542,6 +1541,10 @@ fun PluginsCenterScreen(
                                 val isInstalling = installingIds[plugin.id] == true
                                 PluginCardItem(
                                     plugin = plugin,
+                                    authorAvatarUrl = repository.resolveImageUrl(
+                                        resolvePluginAuthorAvatarUrl(plugin.authorUrl, plugin.author),
+                                        maxWidth = 64,
+                                    ),
                                     isInstalledContext = pageIdx == 0,
                                     isInstalling = isInstalling,
                                     onCardClick = {
@@ -2036,6 +2039,7 @@ private fun formatPluginAuthorDisplay(raw: String): String {
 @Composable
 private fun PluginCardItem(
     plugin: PluginItemDto,
+    authorAvatarUrl: String?,
     isInstalledContext: Boolean,
     isInstalling: Boolean,
     onCardClick: () -> Unit,
@@ -2226,12 +2230,7 @@ private fun PluginCardItem(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.AccountCircle,
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(17.dp),
-                    )
+                    PluginAuthorAvatar(imageUrl = authorAvatarUrl)
                     Text(
                         text = formatPluginAuthorDisplay(plugin.author),
                         color = colors.textSecondary,
