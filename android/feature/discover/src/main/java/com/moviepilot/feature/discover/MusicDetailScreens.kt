@@ -690,6 +690,7 @@ fun MusicArtistDetailScreen(
         ).joinToString(" · ")
     }
     val albums = detail?.albums.orEmpty()
+    val albumItems = remember(albums) { buildMusicAlbumLazyItems(albums) }
 
     ExpressiveTintedScaffold(
         title = displayName,
@@ -774,7 +775,8 @@ fun MusicArtistDetailScreen(
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    items(albums, key = { "${it.source}_${it.id}_${it.title}" }) { album ->
+                    items(albumItems, key = { it.key }) { entry ->
+                        val album = entry.album
                         val enrichedAlbum = if (album.artist.isBlank()) {
                             album.copy(artist = displayName, artistId = artistId)
                         } else {
