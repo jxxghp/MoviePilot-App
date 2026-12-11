@@ -3,7 +3,6 @@
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 import tempfile
 import threading
@@ -15,11 +14,11 @@ from unittest.mock import patch
 
 
 def _test_temp_root() -> Path:
-    """本地优先使用外置构建盘，CI 使用 runner 临时目录存放小型合成夹具。"""
+    """本地优先使用外置构建盘；CI 将合成验收产物放在允许的模拟器缓存内。"""
     external = Path("/Volumes/DISK/TmpBuild")
     if external.is_dir():
         return external
-    return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+    return Path.home() / "Library/Caches/MoviePilotSimulator/tooling-tests"
 
 
 TEST_TEMP_ROOT = _test_temp_root()
@@ -563,7 +562,8 @@ class AgentHistoryLiveProbeTests(unittest.TestCase):
                 products = root / "derived/Build/Products"
                 products.mkdir(parents=True)
                 (products / "Synthetic.xctestrun").write_text("synthetic")
-                output = root / "evidence"
+                output = root / "Library/Caches/MoviePilotSimulator/evidence"
+                output.parent.mkdir(parents=True)
                 payloads, commands, raw_paths = [], [], []
                 original_server = MODULE.SessionInputServer
 
