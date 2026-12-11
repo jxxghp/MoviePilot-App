@@ -21,6 +21,16 @@ from urllib.request import Request, urlopen
 
 
 WORKFLOW_EDIT_DESCRIPTION = "MoviePilot native workflow edit accepted."
+EXTERNAL_TEMP_ROOT = Path("/Volumes/DISK/TmpBuild")
+
+
+def live_temporary_root():
+    """真实验收优先复用外置构建盘，无该卷时退回专用模拟器缓存目录。"""
+    if EXTERNAL_TEMP_ROOT.is_dir():
+        return EXTERNAL_TEMP_ROOT
+    root = Path.home() / "Library/Caches/MoviePilotSimulator/tooling-tests"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 class WorkflowLiveProbe:
@@ -643,7 +653,7 @@ def main():
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_INPUT_PORT"] = str(server.server_port)
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_NONCE"] = server.nonce
     environment["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
-    temporary = Path("/Volumes/DISK/TmpBuild") / ("native-v2-live-" + secrets.token_hex(8))
+    temporary = live_temporary_root() / ("native-v2-live-" + secrets.token_hex(8))
     temporary.mkdir(parents=True)
     environment["TMPDIR"] = str(temporary)
     # 模拟器安装器不能稳定读取外置卷中的测试副本；把已构建 Products staged 到内置缓存。

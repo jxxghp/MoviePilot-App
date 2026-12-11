@@ -88,6 +88,16 @@ class LiveInputBoundaryTests(unittest.TestCase):
             with self.subTest(port=port), self.assertRaises(ValueError):
                 MODULE.backend_api_base(port)
 
+    def test_live_temporary_root_uses_cache_when_external_volume_is_missing(self):
+        """无外置盘时验收脚本改用允许的模拟器缓存，并自动建立小型临时目录。"""
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP_ROOT) as temp_dir:
+            home = Path(temp_dir)
+            with patch.object(MODULE, "EXTERNAL_TEMP_ROOT", home / "missing-volume"), \
+                    patch.object(MODULE.Path, "home", return_value=home):
+                root = MODULE.live_temporary_root()
+            self.assertEqual(root, home / "Library/Caches/MoviePilotSimulator/tooling-tests")
+            self.assertTrue(root.is_dir())
+
 
 class FileRecognitionLiveProbeTests(unittest.TestCase):
     """使用合成 HTTP 验证真实文件识别验收的只读网络、所有权清理和报告脱敏。"""
