@@ -253,6 +253,52 @@ test('fetchDashboardStats：资源搜索禁用时跳过 dashboard/downloader 请
   assert.equal(stats.downloadSpeed, 2048)
 })
 
+// 严格读取必须区分接口失败和合法空集合；只断言长度以兼容 VM 返回数组。
+test('小组件严格读取拒绝失败或格式错误的接口，同时接受真实空数组', async () => {
+  let response = { status: 503, body: '{"detail":"unavailable"}' }
+  const { repo } = createRepoHarness(async () => response)
+
+  await assert.rejects(repo.fetchDownloads(true), /HTTP 503/)
+  await assert.rejects(repo.fetchTransferHistory(1, 20, undefined, true), /HTTP 503/)
+  await assert.rejects(repo.fetchSubscriptions(true), /HTTP 503/)
+
+  response = { status: 200, body: '{"detail":"not a list"}' }
+  await assert.rejects(repo.fetchDownloads(true), /响应格式无效/)
+  await assert.rejects(repo.fetchTransferHistory(1, 20, undefined, true), /响应格式无效/)
+  await assert.rejects(repo.fetchSubscriptions(true), /响应格式无效/)
+
+  response = { status: 200, body: '[]' }
+  assert.equal(Array.from(await repo.fetchDownloads(true)).length, 0)
+  assert.equal(Array.from(await repo.fetchTransferHistory(1, 20, undefined, true)).length, 0)
+  assert.equal(Array.from(await repo.fetchSubscriptions(true)).length, 0)
+})
+
+test('小组件严格仪表盘读取验证所有关键响应后才返回统计快照', async () => {
+  let failingPath = ''
+  const { repo } = createRepoHarness(async segments => {
+    const joined = segments.join('/')
+    if (joined === failingPath) return { status: 503, body: '{}' }
+    const bodies = {
+      'dashboard/statistic': '{"success":true,"data":{"movie_count":3,"tv_count":4}}',
+      'dashboard/storage': '{"success":true,"data":{"used_storage":20,"total_storage":100}}',
+      'dashboard/downloader': '{"success":true,"data":{"download_speed":5}}',
+      'dashboard/memory': '[10,12.5]',
+      'dashboard/transfer': '[]',
+      'dashboard/schedule': '[]',
+    }
+    return { status: 200, body: bodies[joined] ?? '{}' }
+  })
+
+  const stats = await repo.fetchDashboardStats(undefined, true)
+  assert.equal(stats.movieCount, 3)
+  assert.equal(stats.tvCount, 4)
+  for (const path of ['dashboard/statistic', 'dashboard/storage', 'dashboard/downloader',
+    'dashboard/memory', 'dashboard/transfer', 'dashboard/schedule']) {
+    failingPath = path
+    await assert.rejects(repo.fetchDashboardStats(undefined, true), /HTTP 503/)
+  }
+})
+
 test('hydrateSession：只把有效 user/current 权限解析为 resolved，错误响应保持 fail-closed', async () => {
   let body = JSON.stringify({
     id: 7, name: 'member', is_superuser: false,

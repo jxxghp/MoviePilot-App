@@ -18,6 +18,19 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { RustCoreBridge, MoviePilotRepository, CloudflareAccessOAuthManager } from '@moviepilot/core_rust_bridge';
 import { HarmonyAppearanceStore } from '@moviepilot/design_system';
 import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
+import {
+  NativeWidgetSessionEnvelope,
+  NativeWidgetReadGuard,
+  nativeWidgetScopeForIdentity,
+  nativeWidgetSessionEnvelope
+} from '@moviepilot/core_rust_bridge';
+
+/** 原生插件桥一次卡片写入捕获的账号、实例和认证代次。 */
+interface PluginWidgetSessionCapture extends NativeWidgetSessionEnvelope {
+  token: string;
+  server: string;
+  user: string;
+}
 
 /**
  * 鸿蒙端 Vue 联邦插件全量原生本地能力服务：
@@ -31,7 +44,11 @@ export class HarmonyPluginNativeCapabilities {
   private static readonly SECURE_PREF_NAME = 'mp_harmony_secure_store';
   private static readonly KEY_NOW_PLAYING_WIDGET = 'mp_now_playing_widget_v1';
   private static readonly KEY_PLUGIN_RUNTIME_WIDGETS = 'mp_plugin_runtime_widgets_v1';
+  private static readonly KEY_PLUGIN_WIDGET_SNAPSHOTS = 'mp_plugin_widgets_snapshots_v1';
   private static readonly KEY_ACTIVE_FORM_BINDINGS = 'mp_active_form_bindings_v1';
+  private static readonly KEY_ACTIVE_WIDGET_SCOPE = 'mp_active_widget_scope_v1';
+  private static readonly KEY_ACTIVE_WIDGET_GENERATION = 'mp_active_widget_generation_v1';
+  private static readonly KEY_WIDGET_READ_BLOCK = 'mp_widget_read_block_v1';
   private static readonly KEY_PENDING_WIDGET_EVENT = 'mp_pending_widget_plugin_event';
   private static readonly MAX_WIDGET_PAYLOAD_BYTES = 32 * 1024;
   private static readonly MAX_WIDGET_LAYOUT_DEPTH = 5;
@@ -95,7 +112,54 @@ export class HarmonyPluginNativeCapabilities {
   private lastEmittedVolumeSteps: number = -1;
   private widgetEventPollTimer: number = -1;
   private textEncoder: util.TextEncoder = new util.TextEncoder();
+  private widgetOwnerGeneration: number = -1;
+  private widgetOwnerToken: string = '';
+  private widgetOwnerServer: string = '';
+  private widgetOwnerUser: string = '';
+  private widgetOwnerClosed: boolean = false;
 
+  /** 返回当前插件桥可提交的卡片会话作用域与认证代次。 */
+  private async currentWidgetEnvelope(ctx: common.UIAbilityContext): Promise<PluginWidgetSessionCapture | null> {
+    const repo = MoviePilotRepository.shared();
+    const token = this.getAuthToken();
+    const bridgeServer = String(this.getServerUrl()).replace(/\/+$/, '');
+    const server = repo.baseUrl;
+    const user = repo.userName;
+    const generation = repo.nativePasskeySession();
+    if (this.widgetOwnerClosed || token.length === 0 || server.length === 0 || user.length === 0 || generation < 0 || bridgeServer !== server ||
+      generation !== this.widgetOwnerGeneration || token !== this.widgetOwnerToken || server !== this.widgetOwnerServer || user !== this.widgetOwnerUser) { return null; }
+    const pref = preferences.getPreferencesSync(ctx, { name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME });
+    if (String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_WIDGET_READ_BLOCK, '') ?? '') === 'logged_out') { return null; }
+    const scope = await nativeWidgetScopeForIdentity(server, user);
+    const activeScope = String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_WIDGET_SCOPE, '') ?? '');
+    if (activeScope.length > 0 && activeScope !== scope) { return null; }
+    if (repo.nativePasskeySession() !== generation || repo.token !== token || repo.baseUrl !== server || repo.userName !== user) { return null; }
+    if (!NativeWidgetReadGuard.allows(ctx, scope, generation)) { return null; }
+    const metadata = nativeWidgetSessionEnvelope(scope, generation, Date.now(), token);
+    return { scope: metadata.scope, generation: metadata.generation, state: metadata.state,
+      generatedAt: metadata.generatedAt, expiresAt: metadata.expiresAt, token: token, server: server, user: user };
+  }
+
+  /** 在插件桥执行持久化前同步确认快照仍属于捕获的认证会话。 */
+  private widgetEnvelopeStillCurrent(ctx: common.UIAbilityContext, envelope: PluginWidgetSessionCapture): boolean {
+    const repo = MoviePilotRepository.shared();
+    const token = this.getAuthToken();
+    if (this.widgetOwnerClosed || this.widgetOwnerGeneration !== envelope.generation || token.length === 0 || token !== envelope.token || repo.token !== envelope.token ||
+      repo.nativePasskeySession() !== envelope.generation || repo.baseUrl !== envelope.server || repo.userName !== envelope.user ||
+      String(this.getServerUrl()).replace(/\/+$/, '') !== repo.baseUrl ||
+      String(preferences.getPreferencesSync(ctx, { name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME })
+        .getSync(HarmonyPluginNativeCapabilities.KEY_WIDGET_READ_BLOCK, '') ?? '') === 'logged_out') {
+      return false;
+    }
+    const pref = preferences.getPreferencesSync(ctx, { name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME });
+    const activeScope = String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_WIDGET_SCOPE, '') ?? '');
+    const activeGeneration = Number(pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_WIDGET_GENERATION, -1));
+    if (activeScope !== envelope.scope || activeGeneration !== envelope.generation ||
+      !NativeWidgetReadGuard.allows(ctx, envelope.scope, envelope.generation)) { return false; }
+    return true;
+  }
+
+  /** 绑定当前插件标识；卡片身份仍固定在桥创建时的认证会话。 */
   setActivePluginId(pluginId: string, pluginName: string = ''): void {
     this.activePluginId = pluginId.trim();
     if (pluginName.trim().length > 0) {
@@ -105,6 +169,7 @@ export class HarmonyPluginNativeCapabilities {
     this.consumePendingWidgetPluginEvent();
   }
 
+  /** 创建绑定当前已验证账号的原生能力桥，迟到任务不能继承后续登录。 */
   constructor(
     getContext: () => common.UIAbilityContext | null,
     getServerUrl: () => string,
@@ -119,9 +184,16 @@ export class HarmonyPluginNativeCapabilities {
     this.sendResponse = sendResponse;
     this.sendDeviceEvent = sendDeviceEvent;
     this.openDeepLink = openDeepLink;
+    const repo = MoviePilotRepository.shared();
+    this.widgetOwnerGeneration = repo.nativePasskeySession();
+    this.widgetOwnerToken = repo.token;
+    this.widgetOwnerServer = repo.baseUrl;
+    this.widgetOwnerUser = repo.userName;
   }
 
+  /** 先撤销卡片写入资格，再释放媒体、录音和插件监听。 */
   cleanup(): void {
+    this.widgetOwnerClosed = true;
     this.cancelActiveRecording(false).catch(() => {});
     this.stopInlinePlayback(false).catch(() => {});
     this.clearNowPlayingSession().catch(() => {});
@@ -133,6 +205,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 按插件指定样式触发系统触觉反馈。 */
   triggerHaptic(style: string): void {
     try {
       const duration = (style === 'heavy' || style === 'error') ? 35 : (style === 'medium' || style === 'warning' ? 22 : 12);
@@ -145,6 +218,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 按桥消息类型分发原生能力，未知方法交由上层处理。 */
   handle(type: string, requestId: string, payload: Record<string, Object>): boolean {
     this.ensureVolumeListener();
     this.ensureWidgetEventPoller();
@@ -1326,6 +1400,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 在播放期间同步进度与卡片状态，并替换已有计时器。 */
   private startPlaybackProgressTimer(): void {
     this.stopPlaybackProgressTimer();
     this.playbackProgressTimer = setInterval(() => {
@@ -1338,6 +1413,7 @@ export class HarmonyPluginNativeCapabilities {
     }, 250);
   }
 
+  /** 停止播放进度轮询，避免释放后继续写入状态。 */
   private stopPlaybackProgressTimer(): void {
     if (this.playbackProgressTimer !== -1) {
       clearInterval(this.playbackProgressTimer);
@@ -1345,6 +1421,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 生成当前内联播放器状态的桥协议载荷。 */
   private currentPlaybackStatusObj(): Record<string, Object> {
     const out: Record<string, Object> = {
       'state': this.playbackState,
@@ -1359,6 +1436,7 @@ export class HarmonyPluginNativeCapabilities {
     return out;
   }
 
+  /** 将当前播放状态推送给插件消费方。 */
   private emitPlaybackState(): void {
     this.sendDeviceEvent('audio.play.state', JSON.stringify(this.currentPlaybackStatusObj()));
     HarmonyPluginCapsuleManager.shared().syncAudioPlaybackState(
@@ -1372,6 +1450,7 @@ export class HarmonyPluginNativeCapabilities {
 
   // MARK: - Status Bar / AVSession Now Playing (`audio.setNowPlaying` / `audio.clearNowPlaying`)
 
+  /** 校验插件播放元数据并同步系统播控与桌面卡片。 */
   private async handleAudioSetNowPlaying(requestId: string, payload: Record<string, Object>): Promise<void> {
     const title = typeof payload['title'] === 'string' ? (payload['title'] as string).trim() : '';
     if (title.length === 0) {
@@ -1430,6 +1509,7 @@ export class HarmonyPluginNativeCapabilities {
     this.sendOk(requestId, '{"registered":true}');
   }
 
+  /** 创建或更新插件系统媒体会话，并同步当前播放元数据。 */
   private async applyNowPlayingSession(
     title: string,
     artist: string,
@@ -1572,6 +1652,7 @@ export class HarmonyPluginNativeCapabilities {
     await this.syncNowPlayingWidgetStore(true, isPlaying, positionMs);
   }
 
+  /** 将真实播放器状态同步到系统媒体会话。 */
   private syncPluginAvSessionState(): void {
     const playing = this.playbackState === 'playing';
     if (this.pluginAvSession) {
@@ -1594,6 +1675,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 在同源鉴权边界内加载系统播控封面，失败时安全回退。 */
   private async resolveArtworkMediaImage(rawArtworkUrl: string): Promise<image.PixelMap | string | null> {
     const trimmed = rawArtworkUrl.trim();
     if (trimmed.length === 0) {
@@ -1668,6 +1750,7 @@ export class HarmonyPluginNativeCapabilities {
     return attachAuth ? null : fullUrl;
   }
 
+  /** 释放系统媒体会话与封面资源，并撤除播放卡片状态。 */
   private async clearNowPlayingSession(): Promise<void> {
     const wasActive = this.nowPlayingActive;
     this.nowPlayingActive = false;
@@ -1799,6 +1882,8 @@ export class HarmonyPluginNativeCapabilities {
       return;
     }
     try {
+      const envelope = await this.currentWidgetEnvelope(ctx);
+      if (!envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       const pref = preferences.getPreferencesSync(ctx, {
         name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME
       });
@@ -1819,23 +1904,89 @@ export class HarmonyPluginNativeCapabilities {
         'canPrevious': active ? this.nowPlayingCanPrevious : false,
         'durationMs': active ? Math.max(0, this.nowPlayingDurationMs) : 0,
         'positionMs': active ? Math.max(0, positionMs) : 0,
-        'updatedAt': Math.floor(Date.now() / 1000)
+        'updatedAt': Math.floor(Date.now() / 1000),
+        'scope': envelope.scope,
+        'generation': envelope.generation,
+        'state': envelope.state,
+        'generatedAt': envelope.generatedAt,
+        'expiresAt': envelope.expiresAt
       };
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       pref.putSync(HarmonyPluginNativeCapabilities.KEY_NOW_PLAYING_WIDGET, JSON.stringify(record));
       await pref.flush();
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       this.pushUpdateToActiveForms(pref, 'nowPlaying', record);
     } catch {
       // ignore preferences error
     }
   }
 
-  /** 读取已登记的活跃桌面卡片 `formId` 列表并推送 `formProvider.updateForm` 实时更新。 */
+  /** 保存可重新投影的插件卡片，单项保留原期限，移除操作不恢复旧条目。 */
+  private saveRuntimePluginProjection(
+    pref: preferences.Preferences,
+    envelope: PluginWidgetSessionCapture,
+    runtimeEntries: Record<string, Object>,
+    removedKey: string = ''
+  ): void {
+    const entries: Record<string, Object>[] = [];
+    const runtimeKeys = Object.keys(runtimeEntries);
+    const runtimeSet = new Set<string>(runtimeKeys);
+    // 保留当前会话未过期的后端卡片；运行态更新仅替换同一插件卡片，不延长其他条目的期限。
+    try {
+      const previous = JSON.parse(String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_WIDGET_SNAPSHOTS, '{}'))) as Record<string, Object>;
+      const previousEntries = previous['entries'];
+      if (String(previous['scope'] ?? '') === envelope.scope && Number(previous['generation']) === envelope.generation &&
+        Number(previous['expiresAt']) > Date.now() && Array.isArray(previousEntries)) {
+        const list = previousEntries as Object[];
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i] as Record<string, Object>;
+          if (item && String(item['compositeKey'] ?? '').toLowerCase() !== removedKey.toLowerCase() &&
+            !runtimeSet.has(String(item['compositeKey'] ?? '')) && Number(item['expiresAt']) > Date.now() &&
+            String(item['scope'] ?? '') === envelope.scope && Number(item['generation']) === envelope.generation) { entries.push(item); }
+        }
+      }
+    } catch { /* 无归属旧投影不迁移到当前账号。 */ }
+    for (let i = 0; i < runtimeKeys.length; i++) {
+      const raw = runtimeEntries[runtimeKeys[i]] as Record<string, Object>;
+      if (!raw || String(raw['scope'] ?? '') !== envelope.scope || Number(raw['generation']) !== envelope.generation ||
+        Number(raw['expiresAt']) <= Date.now()) { continue; }
+      const item: Record<string, Object> = {
+        'compositeKey': runtimeKeys[i], 'scope': envelope.scope, 'generation': envelope.generation,
+        'state': String(raw['state'] ?? 'ready'), 'generatedAt': Number(raw['generatedAt']), 'expiresAt': Number(raw['expiresAt']),
+        'pluginId': String(raw['pluginId'] ?? ''), 'pluginName': String(raw['pluginName'] ?? ''),
+        'widgetKey': String(raw['widgetKey'] ?? ''), 'title': String(raw['title'] ?? ''),
+        'subtitle': String(raw['subtitle'] ?? ''), 'kind': String(raw['kind'] ?? 'metrics'),
+        'accentHex': String(raw['accentHex'] ?? '#317AF7'), 'updatedAt': String(raw['updatedAt'] ?? ''),
+        'metricsJson': Array.isArray(raw['metrics']) ? JSON.stringify(raw['metrics']) : '[]',
+        'itemsJson': Array.isArray(raw['items']) ? JSON.stringify(raw['items']) : '[]',
+        'layoutJson': raw['layout'] && typeof raw['layout'] === 'object' ? JSON.stringify(raw['layout']) : ''
+      };
+      entries.push(item);
+    }
+    const snapshot: Record<string, Object> = {
+      'scope': envelope.scope, 'generation': envelope.generation, 'state': 'ready',
+      'generatedAt': envelope.generatedAt, 'expiresAt': envelope.expiresAt, 'entries': entries
+    };
+    pref.putSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_WIDGET_SNAPSHOTS, JSON.stringify(snapshot));
+  }
+
+  /** 只向仍属于当前会话的已登记卡片推送经过作用域与期限验证的数据。 */
   private pushUpdateToActiveForms(
     pref: preferences.Preferences,
     sourceKind: string,
     payloadObj: Record<string, Object>
   ): void {
     try {
+      const ctx = this.getContext();
+      const scope = String(payloadObj['scope'] ?? '');
+      const generation = Number(payloadObj['generation'] ?? -1);
+      if (!ctx || this.widgetOwnerClosed || generation !== this.widgetOwnerGeneration ||
+        MoviePilotRepository.shared().nativePasskeySession() !== generation ||
+        Number(payloadObj['expiresAt'] ?? 0) <= Date.now() ||
+        String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_WIDGET_SCOPE, '') ?? '') !== scope ||
+        Number(pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_WIDGET_GENERATION, -1)) !== generation ||
+        String(pref.getSync(HarmonyPluginNativeCapabilities.KEY_WIDGET_READ_BLOCK, '') ?? '') === 'logged_out' ||
+        !NativeWidgetReadGuard.allows(ctx, scope, generation)) { return; }
       const rawBindings = String(
         pref.getSync(HarmonyPluginNativeCapabilities.KEY_ACTIVE_FORM_BINDINGS, '') ?? ''
       );
@@ -1891,7 +2042,9 @@ export class HarmonyPluginNativeCapabilities {
         const dim = typeof target['dimension'] === 'string' ? (target['dimension'] as string) : '2*4';
         const formData: Record<string, Object> = {
           'formId': fid,
-          'dimension': dim
+          'dimension': dim,
+          'snapshotState': 'ready',
+          'statusText': ''
         };
         if (sourceKind === 'nowPlaying') {
           const keys = Object.keys(payloadObj);
@@ -2090,18 +2243,48 @@ export class HarmonyPluginNativeCapabilities {
       const existingRaw = String(
         pref.getSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, '{}') ?? '{}'
       );
+      const envelope = await this.currentWidgetEnvelope(ctx);
+      if (!envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) {
+        this.sendErr(requestId, 'STALE_WIDGET_SESSION', 401, '小组件会话已失效');
+        return;
+      }
       let map: Record<string, Object> = {};
       try {
         const parsed = JSON.parse(existingRaw) as Record<string, Object>;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          map = parsed;
+        const parsedScope = parsed && typeof parsed === 'object' ? String(parsed['scope'] ?? '') : '';
+        const parsedGeneration = parsed && typeof parsed === 'object' ? Number(parsed['generation']) : -1;
+        const parsedExpiry = parsed && typeof parsed === 'object' ? Number(parsed['expiresAt']) : 0;
+        const parsedEntries = parsed && typeof parsed === 'object' ? parsed['entries'] : null;
+        if (parsedScope === envelope.scope && parsedGeneration === envelope.generation && parsedExpiry > Date.now() &&
+          parsedEntries && typeof parsedEntries === 'object' && !Array.isArray(parsedEntries)) {
+          map = parsedEntries as Record<string, Object>;
         }
       } catch {
         map = {};
       }
+      entry['scope'] = envelope.scope;
+      entry['generation'] = envelope.generation;
+      entry['expiresAt'] = envelope.expiresAt;
+      entry['generatedAt'] = envelope.generatedAt;
+      entry['state'] = envelope.state;
       map[`${pluginId}::${widgetKey}`] = entry;
-      pref.putSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, JSON.stringify(map));
+      const runtimeEnvelope: Record<string, Object> = {
+        'scope': envelope.scope,
+        'generation': envelope.generation,
+        'state': envelope.state,
+        'generatedAt': envelope.generatedAt,
+        'expiresAt': envelope.expiresAt,
+        'entries': map
+      };
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      pref.putSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, JSON.stringify(runtimeEnvelope));
+      this.saveRuntimePluginProjection(pref, envelope, map);
       await pref.flush();
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      entry['scope'] = envelope.scope;
+      entry['generation'] = envelope.generation;
+      entry['expiresAt'] = envelope.expiresAt;
+      entry['state'] = envelope.state;
       this.pushUpdateToActiveForms(pref, 'pluginWidget', entry);
       this.sendOk(
         requestId,
@@ -2130,30 +2313,55 @@ export class HarmonyPluginNativeCapabilities {
       const pref = preferences.getPreferencesSync(ctx, {
         name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME
       });
+      const envelope = await this.currentWidgetEnvelope(ctx);
+      if (!envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) {
+        this.sendErr(requestId, 'STALE_WIDGET_SESSION', 401, '小组件会话已失效');
+        return;
+      }
       const existingRaw = String(
         pref.getSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, '{}') ?? '{}'
       );
       const nextMap: Record<string, Object> = {};
       try {
         const parsed = JSON.parse(existingRaw) as Record<string, Object>;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const keys = Object.keys(parsed);
+        const parsedEntries = parsed && typeof parsed === 'object' ? parsed['entries'] : null;
+        const parsedScope = parsed && typeof parsed === 'object' ? String(parsed['scope'] ?? '') : '';
+        const parsedGeneration = parsed && typeof parsed === 'object' ? Number(parsed['generation']) : -1;
+        const parsedExpiry = parsed && typeof parsed === 'object' ? Number(parsed['expiresAt']) : 0;
+        if (parsedScope === envelope.scope && parsedGeneration === envelope.generation && parsedExpiry > Date.now() &&
+          parsedEntries && typeof parsedEntries === 'object' && !Array.isArray(parsedEntries)) {
+          const keys = Object.keys(parsedEntries as Record<string, Object>);
           for (let i = 0; i < keys.length; i++) {
             const k = keys[i];
             if (k.toLowerCase() !== targetCompound) {
-              nextMap[k] = parsed[k];
+              nextMap[k] = (parsedEntries as Record<string, Object>)[k];
             }
           }
         }
       } catch {
         // reset corrupted map
       }
-      pref.putSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, JSON.stringify(nextMap));
+      const runtimeEnvelope: Record<string, Object> = {
+        'scope': envelope.scope,
+        'generation': envelope.generation,
+        'state': envelope.state,
+        'generatedAt': envelope.generatedAt,
+        'expiresAt': envelope.expiresAt,
+        'entries': nextMap
+      };
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      pref.putSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, JSON.stringify(runtimeEnvelope));
+      this.saveRuntimePluginProjection(pref, envelope, nextMap, targetCompound);
       await pref.flush();
+      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       const summary: Record<string, Object> = {
         'pluginId': pluginId,
         'widgetKey': widgetKey,
-        'removed': true
+        'removed': true,
+        'scope': envelope.scope,
+        'generation': envelope.generation,
+        'state': envelope.state,
+        'expiresAt': envelope.expiresAt
       };
       this.pushUpdateToActiveForms(pref, 'pluginWidget', summary);
       this.sendOk(
@@ -2166,7 +2374,7 @@ export class HarmonyPluginNativeCapabilities {
   }
 
   /** 列出当前活跃插件注册的所有运行态桌面卡片摘要（`widget.list`）。 */
-  private handleWidgetList(requestId: string): void {
+  private async handleWidgetList(requestId: string): Promise<void> {
     const pluginId = this.activePluginId.trim();
     const ctx = this.getContext();
     if (pluginId.length === 0 || !ctx) {
@@ -2174,6 +2382,8 @@ export class HarmonyPluginNativeCapabilities {
       return;
     }
     try {
+      const envelope = await this.currentWidgetEnvelope(ctx);
+      if (!envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { this.sendOk(requestId, '{"widgets":[]}'); return; }
       const pref = preferences.getPreferencesSync(ctx, {
         name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME
       });
@@ -2181,17 +2391,21 @@ export class HarmonyPluginNativeCapabilities {
         pref.getSync(HarmonyPluginNativeCapabilities.KEY_PLUGIN_RUNTIME_WIDGETS, '{}') ?? '{}'
       );
       const parsed = JSON.parse(raw) as Record<string, Object>;
+      const parsedEntries = parsed && typeof parsed === 'object' ? parsed['entries'] : null;
       const prefix = `${pluginId}::`.toLowerCase();
       const out: Object[] = [];
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const keys = Object.keys(parsed).sort();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsedEntries &&
+        typeof parsedEntries === 'object' && !Array.isArray(parsedEntries) && String(parsed['scope'] ?? '') === envelope.scope &&
+        Number(parsed['generation']) === envelope.generation && Number(parsed['expiresAt']) > Date.now()) {
+        const keys = Object.keys(parsedEntries as Record<string, Object>).sort();
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i];
           if (!k.toLowerCase().startsWith(prefix)) {
             continue;
           }
-          const rec = parsed[k] as Record<string, Object>;
-          if (!rec || typeof rec !== 'object') {
+          const rec = (parsedEntries as Record<string, Object>)[k] as Record<string, Object>;
+          if (!rec || typeof rec !== 'object' || String(rec['scope'] ?? '') !== envelope.scope ||
+            Number(rec['generation']) !== envelope.generation || Number(rec['expiresAt']) <= Date.now()) {
             continue;
           }
           const item: Record<string, Object> = {
@@ -2487,6 +2701,7 @@ export class HarmonyPluginNativeCapabilities {
   }
 }
 
+/** 设备或后端媒体流的地址及仅限该资源使用的请求头。 */
 interface ResolvedStreamSource {
   url: string;
   authHeader: string;

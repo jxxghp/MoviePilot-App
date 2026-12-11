@@ -93,7 +93,8 @@ function randomIv12(): Uint8Array {
  * ADR-02 鸿蒙原生安全凭据存储（`@kit.UniversalKeystoreKit` HUKS AES-256-GCM + Preferences）：
  * - 在硬件信任根内通过 HUKS AES-GCM 12-byte Nonce + 128-bit AE Tag 加解密敏感 Token 与账号密码；
  * - 模拟器无硬件 TEE 会话能力时平滑降级至沙盒 Preferences 编码存储，绝不丢失登录状态；
- * - 统一持久化活动登录态、已保存服务器列表、记住的凭据、主题外观配置及桌面卡片快照。
+ * - 统一持久化活动登录态、已保存服务器列表、记住的凭据与主题外观配置。
+ * - 桌面卡片快照由卡片同步服务统一管理，本存储不再读写或异步删除其共享键。
  */
 export class NativeHuksStore {
   private static readonly KEY_ALIAS: string = 'moviepilot_huks_aes256_v1';
@@ -102,7 +103,6 @@ export class NativeHuksStore {
   private static readonly KEY_ACTIVE_SESSION: string = 'mp_active_session_v2';
   private static readonly KEY_SAVED_SERVERS: string = 'mp_saved_servers_v2';
   private static readonly KEY_APPEARANCE_JSON: string = 'mp_appearance_snapshot_v2';
-  static readonly KEY_WIDGET_SNAPSHOT: string = 'mp_widget_snapshot_v1';
   private static readonly AAD_BYTES: Uint8Array = utf8Encode('MoviePilotHarmonyV3');
 
   private static instance: NativeHuksStore | null = null;
@@ -688,16 +688,6 @@ export class NativeHuksStore {
   /** 读取主题外观与模块配置 JSON。 */
   async loadAppearanceJson(): Promise<string> {
     return this.loadString(NativeHuksStore.KEY_APPEARANCE_JSON);
-  }
-
-  /** 保存桌面服务卡片只读缓存快照。 */
-  async saveWidgetSnapshot(json: string): Promise<void> {
-    await this.saveString(NativeHuksStore.KEY_WIDGET_SNAPSHOT, json);
-  }
-
-  /** 读取桌面服务卡片只读缓存快照。 */
-  async loadWidgetSnapshot(): Promise<string> {
-    return this.loadString(NativeHuksStore.KEY_WIDGET_SNAPSHOT);
   }
 
   /** 保存匿名版本统计所需的本机偏好键值（随机 installation_id 或 24 小时节流时间戳）。 */

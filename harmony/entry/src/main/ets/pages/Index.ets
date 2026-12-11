@@ -72,6 +72,7 @@ import {
 } from '@moviepilot/plugin_host';
 
 import EntryAbility from '../entryability/EntryAbility';
+import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'more'];
 const DIAGNOSTIC_SECTIONS: string[] = ['check', 'schedulers', 'logs', 'words', 'recognize', 'network'];
@@ -156,6 +157,26 @@ struct Index {
 
   private onAppearanceModeChanged(): void {
     EntryAbility.syncAppearanceMode(this.appearanceMode);
+  }
+
+  /** 清除前一会话的小组件私有快照并即时刷新为登录提示，保留用户的卡片布局偏好。 */
+  private clearWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) {
+      HarmonyWidgetSyncService.shared().clearWidgetPrivateSnapshots(hostCtx as common.Context).catch(() => {
+        this.getUIContext().showAlertDialog({
+          title: '卡片隐私状态清理失败',
+          message: '卡片隐私状态清理未全部确认。请重试退出；持续失败时请移除桌面卡片并清除应用数据。',
+          primaryButton: { value: '知道了', action: () => {} }
+        });
+      });
+    }
+  }
+
+  /** 认证恢复或新登录完成后立即采集当前账号卡片，不等待下一次前台生命周期。 */
+  private refreshWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true).catch(() => {}); }
   }
 
   aboutToAppear(): void {
@@ -280,14 +301,21 @@ struct Index {
         this.userLevel = repo.userLevel;
         this.normalizeNavigationForPermissions();
         this.authStage = 'main';
+        this.refreshWidgetSnapshotsForCurrentSession();
         HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
         this.consumePendingIntents();
-      } else if (this.savedServers.length > 0) {
-        this.serverUrl = this.savedServers[0].url;
-        this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+      } else {
+        this.clearWidgetSnapshotsForCurrentSession();
+        if (this.savedServers.length > 0) {
+          this.serverUrl = this.savedServers[0].url;
+          this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+        }
       }
     } catch (error) {
+      if (generation === repoAtStart.authLifecycleGeneration()) {
+        this.clearWidgetSnapshotsForCurrentSession();
+      }
       if (((error as Error).message || '').includes('存储')) { this.showAuthCleanupFailure(); }
     }
     this.hydratingSession = false;
@@ -899,6 +927,7 @@ struct Index {
     NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
     this.serverSwitchReturnStage = '';
     this.authStage = 'main';
+    this.refreshWidgetSnapshotsForCurrentSession();
     this.normalizeNavigationForPermissions();
     HarmonyAgentPetManager.shared().ensureLoaded(`${serverUrl}|${this.userName}`).catch(() => {});
     this.triggerUsageReportIfAdmin();
@@ -946,6 +975,7 @@ struct Index {
         this.activePlayer = null;
       }
       MoviePilotRepository.shared().clearSession();
+      this.clearWidgetSnapshotsForCurrentSession();
       this.clearPersistedLogin();
       MpImageLoader.clearCache();
       clearEntityLogoCache();
@@ -1013,6 +1043,7 @@ struct Index {
     }
     AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     MoviePilotRepository.shared().clearSession();
+    this.clearWidgetSnapshotsForCurrentSession();
     this.clearPersistedLogin();
     MpImageLoader.clearCache();
     clearEntityLogoCache();

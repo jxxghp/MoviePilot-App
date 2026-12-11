@@ -211,6 +211,14 @@ export {
 export { SubscribeAirSchedule, SubscribeAirSnapshot, SubscribeAirProjection } from './src/main/ets/api/SubscribeAirSchedule';
 
 export {
+  NativeWidgetSessionEnvelope,
+  NativeWidgetReadGuard,
+  NATIVE_WIDGET_SNAPSHOT_TTL_MS,
+  nativeWidgetScopeForIdentity,
+  nativeWidgetSessionEnvelope
+} from './src/main/ets/api/NativeWidgetSession';
+
+export {
   HarmonyUsageReporter
 } from './src/main/ets/api/HarmonyUsageReporter';
 

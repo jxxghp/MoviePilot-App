@@ -139,13 +139,16 @@ test('password results are inactive until one strict commit, and root rejects st
     HarmonyMediaZoomStore: { clear() {} },
   })
   repo.hydrateSession = async () => {}
-  const rootPage = new Root()
+  const rootPage = new Root(); let widgetRefreshes = 0
   Object.assign(rootPage, { authStage: 'login', serverUrl: 'https://other.example', savedServers: [],
     selectedTab: 'dashboard', routeStack: [], routeZoomKeys: [], permissionState: result.permissionState,
     userName: '', userAvatar: '', userLevel: 1, isSuperuser: false, resourceSearchEnable: true, musicEnabled: true,
-    tabsController: { changeIndex() {} }, showPermissionToast() {}, triggerUsageReportIfAdmin() {}, consumePendingIntents() {} })
+    tabsController: { changeIndex() {} }, showPermissionToast() {}, triggerUsageReportIfAdmin() {}, consumePendingIntents() {},
+    refreshWidgetSnapshotsForCurrentSession() { widgetRefreshes++ } })
   rootPage.acceptCommittedLogin(result); assert.equal(rootPage.authStage, 'login')
+  assert.equal(widgetRefreshes, 0)
   rootPage.serverUrl = address; rootPage.acceptCommittedLogin(result); assert.equal(rootPage.authStage, 'main')
+  assert.equal(widgetRefreshes, 1)
   repo.configure(address, 'synthetic-next', 'next', false)
   assert.equal(repo.isCommittedLogin(result), false)
 })

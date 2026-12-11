@@ -17,6 +17,7 @@ interface MainCardItem {
   hasProgress: boolean;
 }
 
+/** 仅接受普通对象作为主体指标或明细条目。 */
 function asMainRec(val: Object | null | undefined): Record<string, Object> | null {
   if (val !== null && val !== undefined && typeof val === 'object' && !Array.isArray(val)) {
     return val as Record<string, Object>;
@@ -24,6 +25,7 @@ function asMainRec(val: Object | null | undefined): Record<string, Object> | nul
   return null;
 }
 
+/** 解析主体卡片有界指标列表，无数据时生成固定概览占位。 */
 function parseMainMetrics(rawJson: string, movies: number, tvs: number, speed: string): MainCardMetric[] {
   const out: MainCardMetric[] = [];
   try {
@@ -54,6 +56,7 @@ function parseMainMetrics(rawJson: string, movies: number, tvs: number, speed: s
   return out;
 }
 
+/** 解析近期明细和有限进度，限制桌面展示条目数量。 */
 function parseMainItems(rawJson: string): MainCardItem[] {
   const out: MainCardItem[] = [];
   try {
@@ -101,9 +104,11 @@ struct WidgetCard {
   @LocalStorageProp('tvs') tvs: number = 0;
   @LocalStorageProp('speed') speed: string = '0 B/s';
   @LocalStorageProp('updatedAt') updatedAt: string = '';
+  @LocalStorageProp('statusText') statusText: string = '';
   @LocalStorageProp('metricsJson') metricsJson: string = '[]';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
 
+  /** 将统计语义色映射为系统深浅色可用的颜色。 */
   private resolveToneColor(tone: string): ResourceColor {
     if (tone === 'accent' || tone === 'primary') { return '#3B82F6'; }
     if (tone === 'success') { return '#22C55E'; }
@@ -113,6 +118,7 @@ struct WidgetCard {
     return $r('sys.color.font_primary');
   }
 
+  /** 以统一标题与数值样式绘制一项主体指标。 */
   @Builder
   private metricCell(metric: MainCardMetric) {
     Column({ space: 2 }) {
@@ -136,6 +142,7 @@ struct WidgetCard {
     .layoutWeight(1)
   }
 
+  /** 按尺寸展示主体分区、隐私开关和快照状态。 */
   build() {
     Column({ space: 8 }) {
       // 顶栏：品牌名称 + 可点击切换的模块胶囊
@@ -197,6 +204,14 @@ struct WidgetCard {
         }
       }
       .width('100%')
+
+      if (this.statusText.length > 0) {
+        Text(this.statusText)
+          .fontSize(11)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(2)
+          .width('100%')
+      }
 
       // 主体指标与明细
       if (this.dimension === '2*2') {

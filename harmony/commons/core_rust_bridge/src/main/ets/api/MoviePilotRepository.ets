@@ -1722,6 +1722,7 @@ function asRec(v: Object | null | undefined): Record<string, Object> | null {
   return null;
 }
 
+/** 只接纳数组值，避免对象响应进入列表消费。 */
 function asArr(v: Object | null | undefined): Object[] {
   if (v !== null && v !== undefined && Array.isArray(v)) {
     return v as Object[];
@@ -1729,6 +1730,7 @@ function asArr(v: Object | null | undefined): Object[] {
   return [];
 }
 
+/** 读取字符串字段并将缺失或空值转换为明确默认值。 */
 function strVal(obj: Record<string, Object> | null, key: string, fallback: string = ''): string {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -1736,6 +1738,7 @@ function strVal(obj: Record<string, Object> | null, key: string, fallback: strin
   return String(v);
 }
 
+/** 读取有限数值字段，畸形数字按调用方默认值处理。 */
 function numVal(obj: Record<string, Object> | null, key: string, fallback: number = 0): number {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -1744,6 +1747,7 @@ function numVal(obj: Record<string, Object> | null, key: string, fallback: numbe
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** 兼容布尔与字符串字段，缺失时保留明确默认状态。 */
 function boolVal(obj: Record<string, Object> | null, key: string, fallback: boolean = false): boolean {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -1781,6 +1785,7 @@ function parseDefaultEnabledFeature(root: Record<string, Object> | null, key: st
   return true;
 }
 
+/** 解析业务 JSON，畸形响应交由调用方按失败或空态处理。 */
 function parseJsonSafe(raw: string): Object | null {
   try {
     if (!raw || raw.trim().length === 0) { return null; }
@@ -1809,6 +1814,26 @@ function unwrapArray(parsed: Object | null): Object[] {
   return [];
 }
 
+/** 确认列表响应确实包含数组，区分合法空列表与解析失败后的空值回退。 */
+function hasArrayPayload(parsed: Object | null): boolean {
+  if (Array.isArray(parsed)) { return true; }
+  const rec = asRec(parsed);
+  if (!rec) { return false; }
+  if (Array.isArray(rec['data']) || Array.isArray(rec['list']) || Array.isArray(rec['items']) || Array.isArray(rec['results'])) {
+    return true;
+  }
+  const dataRec = asRec(rec['data']);
+  return dataRec !== null && (Array.isArray(dataRec['list']) || Array.isArray(dataRec['items']) || Array.isArray(dataRec['results']));
+}
+
+/** 小组件严格读取时要求成功 HTTP，避免把认证或网络错误伪装为新鲜空数据。 */
+function requireWidgetResponse(response: NativeHttpResponse, label: string): void {
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`${label}读取失败（HTTP ${response.status}）`);
+  }
+}
+
+/** 解包对象型 data 信封，同时兼容后端直接对象响应。 */
 function unwrapObject(parsed: Object | null): Record<string, Object> | null {
   const rec = asRec(parsed);
   if (!rec) { return null; }
@@ -4205,7 +4230,7 @@ export class MoviePilotRepository {
   }
 
   /** 拉取仪表盘汇总统计；当资源搜索策略关闭或显式禁用时跳过 `dashboard/downloader` 请求。 */
-  async fetchDashboardStats(includeDownloader?: boolean): Promise<MpDashboardStats> {
+  async fetchDashboardStats(includeDownloader?: boolean, strictWidget: boolean = false): Promise<MpDashboardStats> {
     const shouldFetchDownloader = includeDownloader === undefined
       ? MoviePilotRepository.isResourceSearchEnabled()
       : includeDownloader;
@@ -4225,6 +4250,22 @@ export class MoviePilotRepository {
       this.get(['dashboard', 'transfer']),
       this.get(['dashboard', 'schedule'])
     ]);
+    if (strictWidget) {
+      const labels = ['仪表盘统计', '存储统计', '下载器统计', '内存统计', '流量统计', '计划任务统计'];
+      for (let i = 0; i < results.length; i++) {
+        requireWidgetResponse(results[i], labels[i]);
+      }
+      if (!unwrapObject(parseJsonSafe(results[0].body)) || !unwrapObject(parseJsonSafe(results[1].body)) ||
+        (shouldFetchDownloader && !unwrapObject(parseJsonSafe(results[2].body)))) {
+        throw new Error('仪表盘统计响应格式无效');
+      }
+      const memoryParsed = parseJsonSafe(results[3].body);
+      const memoryArray = Array.isArray(memoryParsed) && (memoryParsed as Object[]).length >= 2;
+      if (!memoryArray && !unwrapObject(memoryParsed)) { throw new Error('内存统计响应格式无效'); }
+      if (!hasArrayPayload(parseJsonSafe(results[4].body)) || !hasArrayPayload(parseJsonSafe(results[5].body))) {
+        throw new Error('流量或计划任务统计响应格式无效');
+      }
+    }
     const st = unwrapObject(parseJsonSafe(results[0].body));
     if (st) {
       stats.movieCount = numVal(st, 'movie_count');
@@ -4280,18 +4321,6 @@ export class MoviePilotRepository {
     const sched = unwrapArray(parseJsonSafe(results[5].body));
     stats.scheduleCount = sched.length;
 
-    // 同步写入桌面服务卡片快照
-    try {
-      const widgetSnap: Record<string, Object> = {};
-      widgetSnap['server'] = this.baseUrl.replace(/^https?:\/\//, '').split('/')[0] || 'MoviePilot';
-      widgetSnap['movies'] = stats.movieCount;
-      widgetSnap['tvs'] = stats.tvCount;
-      widgetSnap['music'] = stats.musicCount ?? 0;
-      widgetSnap['speed'] = formatSpeed(stats.downloadSpeed);
-      await NativeHuksStore.shared().saveWidgetSnapshot(JSON.stringify(widgetSnap));
-    } catch {
-      // ignore widget snapshot write error
-    }
     return stats;
   }
 
@@ -4520,9 +4549,12 @@ export class MoviePilotRepository {
   }
 
   /** 拉取订阅列表，供列表、编辑及文件弹窗共用。 */
-  async fetchSubscriptions(): Promise<MpSubscribeItem[]> {
+  async fetchSubscriptions(strictWidget: boolean = false): Promise<MpSubscribeItem[]> {
     const resp = await this.get(['subscribe'], {}, true);
-    if (resp.status !== 200) { return []; }
+    if (strictWidget) {
+      requireWidgetResponse(resp, '订阅列表');
+      if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('订阅列表响应格式无效'); }
+    } else if (resp.status !== 200) { return []; }
     const arr = unwrapArray(parseJsonSafe(resp.body));
     const out: MpSubscribeItem[] = [];
     for (let i = 0; i < arr.length; i++) {
@@ -5011,9 +5043,13 @@ export class MoviePilotRepository {
     return out;
   }
 
-  async fetchDownloads(): Promise<MpDownloadTask[]> {
+  /** 拉取下载任务；卡片严格模式区分真实空列表与 HTTP 或格式失败。 */
+  async fetchDownloads(strictWidget: boolean = false): Promise<MpDownloadTask[]> {
     const resp = await this.get(['download'], {}, true);
-    if (resp.status !== 200) { return []; }
+    if (strictWidget) {
+      requireWidgetResponse(resp, '下载任务');
+      if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('下载任务响应格式无效'); }
+    } else if (resp.status !== 200) { return []; }
     const arr = unwrapArray(parseJsonSafe(resp.body));
     const out: MpDownloadTask[] = [];
     for (let i = 0; i < arr.length; i++) {
@@ -5269,7 +5305,8 @@ export class MoviePilotRepository {
     });
   }
 
-  async fetchTransferHistory(page: number = 1, count: number = 30, statusOnly?: boolean): Promise<MpTransferHistoryItem[]> {
+  /** 按分页拉取整理历史；严格卡片读取遇到服务或格式失败时拒绝发布新快照。 */
+  async fetchTransferHistory(page: number = 1, count: number = 30, statusOnly?: boolean, strictWidget: boolean = false): Promise<MpTransferHistoryItem[]> {
     const q: Record<string, string> = {};
     q['page'] = String(page);
     q['count'] = String(count);
@@ -5277,7 +5314,10 @@ export class MoviePilotRepository {
       q['status'] = 'true';
     }
     const resp = await this.get(['history', 'transfer'], q);
-    if (resp.status !== 200) { return []; }
+    if (strictWidget) {
+      requireWidgetResponse(resp, '整理历史');
+      if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('整理历史响应格式无效'); }
+    } else if (resp.status !== 200) { return []; }
     const arr = unwrapArray(parseJsonSafe(resp.body));
     const out: MpTransferHistoryItem[] = [];
     for (let i = 0; i < arr.length; i++) {
