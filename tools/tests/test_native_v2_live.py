@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -11,6 +12,17 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 from unittest.mock import patch
+
+
+def _test_temp_root() -> Path:
+    """本地优先使用外置构建盘，CI 使用 runner 临时目录存放小型合成夹具。"""
+    external = Path("/Volumes/DISK/TmpBuild")
+    if external.is_dir():
+        return external
+    return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+
+
+TEST_TEMP_ROOT = _test_temp_root()
 
 SPEC = importlib.util.spec_from_file_location(
     "native_live", Path(__file__).resolve().parents[1] / "ios/native-v2-live.py"
@@ -80,8 +92,8 @@ class FileRecognitionLiveProbeTests(unittest.TestCase):
     """使用合成 HTTP 验证真实文件识别验收的只读网络、所有权清理和报告脱敏。"""
 
     def setUp(self):
-        """全部临时对象位于外置盘，预检只接触本组合成端口和凭据。"""
-        self.temp = tempfile.TemporaryDirectory(prefix="native-recognition-probe-tests-", dir="/Volumes/DISK/TmpBuild")
+        """在隔离临时根内创建夹具，预检只接触本组合成端口和凭据。"""
+        self.temp = tempfile.TemporaryDirectory(prefix="native-recognition-probe-tests-", dir=TEST_TEMP_ROOT)
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
         self.root_patch = patch.object(MODULE.FileRecognitionLiveProbe, "ROOT", self.root)
@@ -374,7 +386,7 @@ class SettingsOutcomeTests(unittest.TestCase):
 
     def test_only_known_outcomes_are_retained_once(self):
         """保留未执行说明，过滤未知内容、错误附件名和目录外引用。"""
-        with tempfile.TemporaryDirectory(prefix="native-live-outcomes-", dir="/Volumes/DISK/TmpBuild") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="native-live-outcomes-", dir=TEST_TEMP_ROOT) as temp_dir:
             exported = Path(temp_dir)
             expected = "真实服务没有启用站点，订阅站点保存未执行；继续验收媒体源。"
             (exported / "safe.txt").write_text(expected)
@@ -545,7 +557,7 @@ class AgentHistoryLiveProbeTests(unittest.TestCase):
         for returncode, passed, failed, skipped in ((0, 1, 0, 0), (1, 0, 1, 0), (0, 0, 0, 0), (0, 0, 0, 1)):
             expected_pass = returncode == 0 and passed == 1 and failed == skipped == 0
             with self.subTest(returncode=returncode, passed=passed, skipped=skipped), tempfile.TemporaryDirectory(
-                prefix="agent-history-live-", dir="/Volumes/DISK/TmpBuild"
+                prefix="agent-history-live-", dir=TEST_TEMP_ROOT
             ) as temp_dir:
                 root = Path(temp_dir)
                 products = root / "derived/Build/Products"
@@ -607,7 +619,7 @@ class AgentHistoryLiveProbeTests(unittest.TestCase):
     def test_main_failed_preflight_writes_only_safe_counts_and_does_not_launch_ui(self):
         """没有可验收历史时留下准确失败计数，不启动模拟器或调用配置恢复器。"""
         self.rows = []
-        with tempfile.TemporaryDirectory(prefix="agent-history-empty-", dir="/Volumes/DISK/TmpBuild") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="agent-history-empty-", dir=TEST_TEMP_ROOT) as temp_dir:
             output = Path(temp_dir) / "evidence"
             with patch("sys.argv", [str(SPEC.origin), "--target", "agent-history", "--device", "synthetic-device",
                                      "--derived-data", temp_dir, "--output", str(output),
@@ -631,7 +643,7 @@ class WorkflowLiveProbeTests(unittest.TestCase):
 
     def setUp(self):
         """隔离合成工作流和临时报告，只替换被测模块的网络边界。"""
-        self.folder = tempfile.TemporaryDirectory(prefix="workflow-live-probe-", dir="/Volumes/DISK/TmpBuild")
+        self.folder = tempfile.TemporaryDirectory(prefix="workflow-live-probe-", dir=TEST_TEMP_ROOT)
         self.addCleanup(self.folder.cleanup)
         self.rows = {91: {"id": 91, "name": "existing-workflow", "state": "P"}}
         self.events = []
@@ -930,7 +942,7 @@ class SettingsRestorerTests(unittest.TestCase):
         """单次或两次读取瞬断会在三次预算内恢复，并以脱敏报告记录实际尝试数。"""
         for failures in (1, 2):
             with self.subTest(failures=failures), tempfile.TemporaryDirectory(
-                prefix="native-live-retry-", dir="/Volumes/DISK/TmpBuild"
+                prefix="native-live-retry-", dir=TEST_TEMP_ROOT
             ) as temp_dir:
                 self.values = json.loads(json.dumps(self.original))
                 self.mode = self.original_mode
@@ -973,7 +985,7 @@ class SettingsRestorerTests(unittest.TestCase):
     def test_retry_exhaustion_continues_and_later_closure_can_recover(self):
         """三次耗尽仅标记目标字段失败，其他字段照常恢复，保留闭包可再次成功。"""
         with tempfile.TemporaryDirectory(
-            prefix="native-live-exhaustion-", dir="/Volumes/DISK/TmpBuild"
+            prefix="native-live-exhaustion-", dir=TEST_TEMP_ROOT
         ) as temp_dir:
             report_path = Path(temp_dir) / "restoration.json"
             self.values = json.loads(json.dumps(self.original))

@@ -649,9 +649,16 @@ class NativeSecretStoreTest {
         assertTrue(store.authenticationRecoveryNotice.orEmpty().contains("恢复失败"))
     }
 
-    /** 文件日志以同步文件内容和原子替换维持阶段，清理后重开必须确认确实无记录。 */
+    /** 文件日志以同步内容和原子替换维持阶段；测试临时数据优先放外置盘，CI 使用隔离目录。 */
     @Test fun fileAuthenticationJournalRoundTripsAndClearsDurableRecord() {
-        val root = java.io.File("/Volumes/DISK/TmpBuild/moviepilot-remediation-r03/journal-tests")
+        val externalRoot = java.io.File("/Volumes/DISK/TmpBuild")
+        val temporaryRoot = if (externalRoot.isDirectory) {
+            externalRoot
+        } else {
+            java.io.File(System.getenv("RUNNER_TEMP") ?: System.getProperty("java.io.tmpdir"))
+        }
+        val root = java.io.File(temporaryRoot, "moviepilot-remediation-r03/journal-tests")
+        assertTrue(root.mkdirs() || root.isDirectory)
         val directory = java.io.File(root, java.util.UUID.randomUUID().toString())
         assertTrue(directory.mkdirs())
         try {
