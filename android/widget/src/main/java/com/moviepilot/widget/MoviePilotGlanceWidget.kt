@@ -90,6 +90,7 @@ import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,6 +216,8 @@ data class AppWidgetSectionSnapshot(
     val updatedAt: String,
     val metrics: List<AppWidgetMetricEntry>,
     val items: List<AppWidgetItemEntry>,
+    val freshness: String = "fresh",
+    val hasScopedSnapshot: Boolean = false,
 )
 
 /** APP 主体桌面小组件配置与 4 类核心快照读取仓。 */
@@ -287,7 +290,23 @@ object AppDesktopWidgetStore {
         showMediaNames: Boolean,
     ): AppWidgetSectionSnapshot {
         val snap = context.getSharedPreferences(SNAPSHOT_PREF_NAME, Context.MODE_PRIVATE)
-        val server = snap.getString("server", "MoviePilot") ?: "MoviePilot"
+        val sectionPrefix = "${content}_"
+        val hasSectionEnvelope = listOf(
+            NativeWidgetSessionStore.OWNER_KEY,
+            NativeWidgetSessionStore.SCOPE_KEY,
+            NativeWidgetSessionStore.GENERATION_KEY,
+        ).any { snap.contains("$sectionPrefix$it") }
+        val freshnessPrefix = if (hasSectionEnvelope) sectionPrefix else ""
+        val freshness = NativeWidgetSessionStore.freshness(context, snap, prefix = freshnessPrefix).name.lowercase()
+        val hasScopedSnapshot = NativeWidgetSessionStore.matchesActiveScope(context, snap, prefix = freshnessPrefix)
+        val showCachedData = hasScopedSnapshot && freshness in setOf("fresh", "stale")
+        val serverFreshness = NativeWidgetSessionStore.freshness(context, snap)
+        val showServer = showCachedData && NativeWidgetSessionStore.matchesActiveScope(context, snap) &&
+            serverFreshness in setOf(
+                NativeWidgetSessionStore.Freshness.FRESH,
+                NativeWidgetSessionStore.Freshness.STALE,
+            )
+        val server = if (showServer) snap.getString("server", "MoviePilot") ?: "MoviePilot" else "MoviePilot"
         val fallbackUpdated = snap.getString("updated_at", "") ?: ""
         val rawSection = snap.getString(content, null)
         if (!rawSection.isNullOrBlank()) {
@@ -320,8 +339,10 @@ object AppDesktopWidgetStore {
                     content = content,
                     title = title,
                     updatedAt = updatedAt,
-                    metrics = metrics,
-                    items = rawItems,
+                    metrics = if (showCachedData) metrics else emptyList(),
+                    items = if (showCachedData) rawItems else emptyList(),
+                    freshness = freshness,
+                    hasScopedSnapshot = hasScopedSnapshot,
                 )
             }
         }
@@ -357,8 +378,10 @@ object AppDesktopWidgetStore {
             content = content,
             title = titleForContent(content),
             updatedAt = fallbackUpdated,
-            metrics = fallbackMetrics,
+            metrics = if (showCachedData) fallbackMetrics else emptyList(),
             items = emptyList(),
+            freshness = freshness,
+            hasScopedSnapshot = hasScopedSnapshot,
         )
     }
 }
@@ -396,7 +419,15 @@ class RefreshAppWidgetAction : ActionCallback {
         parameters: ActionParameters,
     ) {
         withContext(Dispatchers.IO) {
-            runCatching { MoviePilotRepository(context.applicationContext).syncAppWidgetSnapshot() }
+            val expectedWidgetGeneration = NativeWidgetSessionStore.currentGeneration(context) ?: return@withContext
+            val refreshed = runCatching { MoviePilotRepository.shared(context.applicationContext).syncAppWidgetSnapshot() }.getOrDefault(false)
+            if (!refreshed) {
+                NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                    context,
+                    expectedWidgetGeneration,
+                    context.getSharedPreferences(AppDesktopWidgetStore.SNAPSHOT_PREF_NAME, Context.MODE_PRIVATE),
+                )
+            }
         }
         notifyMainWidgetUpdated(context, glanceId)
     }
@@ -686,9 +717,15 @@ private fun MoviePilotMainWidgetCard(
 
         GlanceSpacer(GlanceModifier.defaultWeight())
 
-        if (section.updatedAt.isNotBlank()) {
+        if (section.freshness != "fresh" || section.updatedAt.isNotBlank()) {
             GlanceText(
-                text = "更新于 ${section.updatedAt}",
+                text = when (section.freshness) {
+                    "logged_out" -> "已退出登录 · 登录后查看"
+                    "unavailable" -> "暂无此账号快照 · 打开 App 刷新"
+                    "expired" -> "数据已过期 · 打开 App 刷新"
+                    "stale" -> if (section.hasScopedSnapshot) "刷新失败 · 显示同账号缓存 ${section.updatedAt}" else "刷新失败 · 暂无可用缓存"
+                    else -> "更新于 ${section.updatedAt}"
+                },
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(palette.textSecondary),
@@ -793,7 +830,7 @@ private fun AppWidgetConfigureScreen(
                 ),
             )
             withContext(Dispatchers.IO) {
-                runCatching { MoviePilotRepository(context.applicationContext).syncAppWidgetSnapshot() }
+                runCatching { MoviePilotRepository.shared(context.applicationContext).syncAppWidgetSnapshot() }
             }
             runCatching {
                 val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)

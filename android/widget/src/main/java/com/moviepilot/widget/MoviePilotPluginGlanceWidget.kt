@@ -107,6 +107,7 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.PluginWidgetMetaDto
 import com.moviepilot.rustbridge.SessionState
@@ -142,6 +143,8 @@ data class PluginDesktopWidgetConfig(
     val updatedAt: String = "",
     val widgetKey: String = "",
     val payloadJson: String = "",
+    val freshness: String = "fresh",
+    val hasScopedSnapshot: Boolean = false,
 )
 
 /** 插件小组件自定义按钮交互动作定义。 */
@@ -430,6 +433,10 @@ object PluginDesktopWidgetStore {
     fun loadConfig(context: Context, appWidgetId: Int): PluginDesktopWidgetConfig? {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val kind = prefs.getString("w_${appWidgetId}_kind", null) ?: return null
+        val freshness = NativeWidgetSessionStore.freshness(context, prefs, prefix = "w_${appWidgetId}_")
+            .name.lowercase()
+        val hasScopedSnapshot = NativeWidgetSessionStore.matchesActiveScope(context, prefs, prefix = "w_${appWidgetId}_")
+        val showCachedData = hasScopedSnapshot && freshness in setOf("fresh", "stale")
         val rawLines = prefs.getString("w_${appWidgetId}_lines", "").orEmpty()
         val parsedLines = runCatching {
             (json.parseToJsonElement(rawLines) as? JsonArray)?.mapNotNull { el ->
@@ -440,27 +447,34 @@ object PluginDesktopWidgetStore {
             appWidgetId = appWidgetId,
             kind = kind,
             pluginId = prefs.getString("w_${appWidgetId}_plugin_id", "").orEmpty(),
-            pluginName = prefs.getString("w_${appWidgetId}_plugin_name", "").orEmpty(),
+            pluginName = if (kind == "overview" && !showCachedData) "MoviePilot" else prefs.getString("w_${appWidgetId}_plugin_name", "").orEmpty(),
             dashboardKey = prefs.getString("w_${appWidgetId}_dash_key", "").orEmpty(),
-            dashboardName = prefs.getString("w_${appWidgetId}_dash_name", "").orEmpty(),
+            // 过期或刷新失败时不投影服务端仪表盘名称，避免旧账号私有标题继续出现在桌面卡片。
+            dashboardName = if (freshness == "fresh") prefs.getString("w_${appWidgetId}_dash_name", "").orEmpty() else "",
             targetSurface = prefs.getString("w_${appWidgetId}_surface", "data") ?: "data",
-            subtitle = prefs.getString("w_${appWidgetId}_subtitle", "").orEmpty(),
-            badgeText = prefs.getString("w_${appWidgetId}_badge", "").orEmpty(),
-            lines = parsedLines,
+            subtitle = if (showCachedData) prefs.getString("w_${appWidgetId}_subtitle", "").orEmpty() else "",
+            badgeText = if (showCachedData) prefs.getString("w_${appWidgetId}_badge", "").orEmpty() else "",
+            lines = if (showCachedData) parsedLines else emptyList(),
             updatedAt = prefs.getString("w_${appWidgetId}_updated", "").orEmpty(),
             widgetKey = prefs.getString("w_${appWidgetId}_widget_key", "").orEmpty(),
-            payloadJson = prefs.getString("w_${appWidgetId}_payload_json", "").orEmpty(),
+            payloadJson = if (showCachedData) prefs.getString("w_${appWidgetId}_payload_json", "").orEmpty() else "",
+            freshness = freshness,
+            hasScopedSnapshot = hasScopedSnapshot,
         )
     }
 
-    /** 原子写入配置和数据快照，并登记已配置的小组件 ID。 */
-    fun saveConfig(context: Context, config: PluginDesktopWidgetConfig) {
+    /** 保存桌面布局和当前账号范围的数据快照；读端按信封拒绝过期私有内容。 */
+    fun saveConfig(context: Context, config: PluginDesktopWidgetConfig, sourceEnvelopePrefix: String? = null, stale: Boolean = false) {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val encodedLines = JsonArray(config.lines.map { JsonPrimitive(it) }).toString()
         val allIds = (prefs.getStringSet("configured_ids", emptySet()) ?: emptySet()).toMutableSet()
         allIds += config.appWidgetId.toString()
-        prefs.edit()
-            .putStringSet("configured_ids", allIds)
+        val editor = if (sourceEnvelopePrefix == null) {
+            NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), context, prefix = "w_${config.appWidgetId}_", stale = stale)
+        } else {
+            NativeWidgetSessionStore.copySnapshotEnvelope(prefs.edit(), context, prefs, sourceEnvelopePrefix, "w_${config.appWidgetId}_", stale)
+        }
+        editor.putStringSet("configured_ids", allIds)
             .putString("w_${config.appWidgetId}_kind", config.kind)
             .putString("w_${config.appWidgetId}_plugin_id", config.pluginId)
             .putString("w_${config.appWidgetId}_plugin_name", config.pluginName)
@@ -474,6 +488,29 @@ object PluginDesktopWidgetStore {
             .putString("w_${config.appWidgetId}_widget_key", config.widgetKey)
             .putString("w_${config.appWidgetId}_payload_json", config.payloadJson)
             .apply()
+    }
+
+    /** 仅当运行态快照仍为捕获时的同一份数据且会话代次未变时，提交后台读取结果。 */
+    fun saveRuntimeSnapshotIfCurrent(
+        context: Context,
+        appWidgetId: Int,
+        pluginId: String,
+        widgetKey: String,
+        expectedRuntimeJson: String,
+        expectedGeneration: String,
+        config: PluginDesktopWidgetConfig,
+        stale: Boolean = false,
+    ): Boolean {
+        if (expectedRuntimeJson.isBlank() || expectedGeneration.isBlank()) return false
+        var saved = false
+        val generationMatched = NativeWidgetSessionStore.commitIfCurrent(context, expectedGeneration) {
+            val currentRuntimeJson = loadRuntimeSnapshotJson(context, pluginId, widgetKey)
+            if (currentRuntimeJson == expectedRuntimeJson && config.appWidgetId == appWidgetId) {
+                saveConfig(context, config, "rt_${pluginId}_${widgetKey.ifBlank { "default" }}_", stale)
+                saved = true
+            }
+        }
+        return generationMatched && saved
     }
 
     /** 删除小组件专属配置与快照，不影响其余桌面实例。 */
@@ -509,6 +546,12 @@ object PluginDesktopWidgetStore {
     fun loadRuntimeSnapshotJson(context: Context, pluginId: String, widgetKey: String): String? {
         if (pluginId.isBlank()) return null
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val envelopePrefix = "rt_${pluginId}_${widgetKey.ifBlank { "default" }}_"
+        if (!NativeWidgetSessionStore.matchesActiveScope(context, prefs, envelopePrefix) ||
+            NativeWidgetSessionStore.freshness(context, prefs, prefix = envelopePrefix) !in setOf(
+                NativeWidgetSessionStore.Freshness.FRESH,
+                NativeWidgetSessionStore.Freshness.STALE,
+            )) return null
         val direct = prefs.getString("rt_${pluginId}_$widgetKey", null)?.takeIf { it.isNotBlank() }
         if (direct != null) return direct
         if (widgetKey.isBlank()) {
@@ -519,6 +562,7 @@ object PluginDesktopWidgetStore {
 
     /** 读取 `"rt_catalog"` 中由本机插件运行态登记的可选小组件清单（兼容 `StringSet` 复合键与 JSON 数组格式）。 */
     fun listRuntimeCatalog(context: Context): List<PluginWidgetMetaDto> {
+        if (!NativeWidgetSessionStore.hasActiveScope(context)) return emptyList()
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val rawCatalog = prefs.all["rt_catalog"] ?: return emptyList()
         if (rawCatalog is Set<*>) {
@@ -528,7 +572,7 @@ object PluginDesktopWidgetStore {
                     val pid = composite.substringBefore("::", "").trim()
                     val wkey = composite.substringAfter("::", "").trim()
                     if (pid.isEmpty()) return@mapNotNull null
-                    val entryJson = prefs.getString("rt_${pid}_$wkey", null)?.takeIf { it.isNotBlank() }
+                    val entryJson = loadRuntimeSnapshotJson(context, pid, wkey) ?: return@mapNotNull null
                     val obj = entryJson?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
                     val pname = (obj?.get("pluginName") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" } ?: pid
                     val wname = (obj?.get("title") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" } ?: pname
@@ -556,6 +600,7 @@ object PluginDesktopWidgetStore {
                 ?.takeIf { it.isNotBlank() && it != "null" } ?: pid
             val wkey = (obj["widgetKey"] as? JsonPrimitive ?: obj["key"] as? JsonPrimitive)?.content
                 ?.takeIf { it != "null" }.orEmpty()
+            if (loadRuntimeSnapshotJson(context, pid, wkey) == null) return@mapNotNull null
             val wname = (obj["name"] as? JsonPrimitive ?: obj["title"] as? JsonPrimitive)?.content
                 ?.takeIf { it.isNotBlank() && it != "null" } ?: pname
             val kind = (obj["kind"] as? JsonPrimitive)?.content?.takeIf { it != "null" } ?: "custom"
@@ -574,13 +619,19 @@ object PluginDesktopWidgetStore {
         }
     }
 
+    /** 将插件秒级或毫秒级时间戳统一为秒，避免错误选择旧运行态快照。 */
     private fun normalizeEpochSeconds(raw: Double): Double =
         if (raw > 1_000_000_000_000.0) raw / 1000.0 else raw
 
     /** 拉取单个已配置小组件的最新状态（优先融合运行态新鲜缓存与 `/api/v1/plugin/widgets/{id}`，404 时平滑回退旧仪表盘）。 */
     suspend fun syncWidgetData(context: Context, appWidgetId: Int): PluginDesktopWidgetConfig? = withContext(Dispatchers.IO) {
         val current = loadConfig(context, appWidgetId) ?: return@withContext null
-        val repo = MoviePilotRepository(context.applicationContext)
+        val expectedScopeGeneration = NativeWidgetSessionStore.currentGeneration(context)
+            ?: return@withContext current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
+        val repo = MoviePilotRepository.shared(context.applicationContext)
+        if (NativeWidgetSessionStore.currentGeneration(context) != expectedScopeGeneration) {
+            return@withContext current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
+        }
         val nowStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
         when (current.kind) {
@@ -617,8 +668,14 @@ object PluginDesktopWidgetStore {
                         updatedAt = nowStr,
                         payloadJson = chosenJson,
                     )
-                    saveConfig(context, updated)
-                    return@withContext updated
+                    val fromRuntime = runtimeRaw != null && chosenJson == runtimeRaw
+                    val committed = if (fromRuntime) {
+                        saveRuntimeSnapshotIfCurrent(context, appWidgetId, current.pluginId, effectiveKey,
+                            chosenJson, expectedScopeGeneration, updated, stale = remoteParsed == null)
+                    } else {
+                        NativeWidgetSessionStore.commitIfCurrent(context, expectedScopeGeneration) { saveConfig(context, updated) }
+                    }
+                    return@withContext if (committed) updated.copy(freshness = if (remoteParsed == null) "stale" else "fresh") else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
                 }
 
                 // 404 或旧版后端回退至 `/api/v1/plugin/dashboard/{id}/{key}`
@@ -630,12 +687,21 @@ object PluginDesktopWidgetStore {
                 } else {
                     emptyList()
                 }
-                val updated = current.copy(
-                    lines = if (extracted.isNotEmpty()) extracted else current.lines.ifEmpty { listOf("点击打开插件查看完整实时仪表盘") },
-                    updatedAt = nowStr,
-                )
-                saveConfig(context, updated)
-                updated
+                if (extracted.isNotEmpty()) {
+                    val updated = current.copy(lines = extracted, updatedAt = nowStr)
+                    val committed = NativeWidgetSessionStore.commitIfCurrent(context, expectedScopeGeneration) {
+                        saveConfig(context, updated)
+                    }
+                    if (committed) updated else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
+                } else {
+                    val marked = NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                        context,
+                        expectedScopeGeneration,
+                        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE),
+                        prefix = "w_${appWidgetId}_",
+                    )
+                    if (marked) current.copy(freshness = "stale") else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
+                }
             }
 
             "plugin_launch" -> {
@@ -648,28 +714,51 @@ object PluginDesktopWidgetStore {
                         badgeText = if (matched.state) "已启用 · v${matched.version}" else "未启用 · v${matched.version}",
                         updatedAt = nowStr,
                     )
-                    saveConfig(context, updated)
-                    updated
+                    val committed = NativeWidgetSessionStore.commitIfCurrent(context, expectedScopeGeneration) {
+                        saveConfig(context, updated)
+                    }
+                    if (committed) updated else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
                 } else {
-                    current
+                    val marked = NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                        context,
+                        expectedScopeGeneration,
+                        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE),
+                        prefix = "w_${appWidgetId}_",
+                    )
+                    if (marked) current.copy(freshness = "stale") else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
                 }
             }
 
             else -> {
-                runCatching { repo.fetchDashboardStats() }
-                val snap = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
-                val movies = snap.getInt("movies", 0)
-                val tvs = snap.getInt("tvs", 0)
-                val speed = snap.getString("speed", "0 B/s") ?: "0 B/s"
-                val server = snap.getString("server", "MoviePilot") ?: "MoviePilot"
+                val stats = runCatching { repo.fetchDashboardStats(strictWidget = true) }
+                if (NativeWidgetSessionStore.currentGeneration(context) != expectedScopeGeneration) {
+                    return@withContext current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
+                }
+                if (stats.isFailure) {
+                    NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                        context,
+                        expectedScopeGeneration,
+                        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE),
+                        prefix = "w_${appWidgetId}_",
+                    )
+                    return@withContext current.copy(freshness = "stale")
+                }
+                val dashboard = stats.getOrThrow()
+                val movies = dashboard.movieCount
+                val tvs = dashboard.tvCount
+                val speed = "%.1f KiB/s".format(Locale.getDefault(), dashboard.downloadSpeed / 1024.0)
+                val server = (repo.session.value as? com.moviepilot.rustbridge.SessionState.Authenticated)
+                    ?.serverUrl?.substringAfter("://")?.substringBefore("/").orEmpty().ifBlank { "MoviePilot" }
                 val updated = current.copy(
                     pluginName = server,
                     badgeText = "实时下载 $speed",
                     lines = listOf("电影入库：$movies 部", "剧集入库：$tvs 部"),
                     updatedAt = nowStr,
                 )
-                saveConfig(context, updated)
-                updated
+                val committed = NativeWidgetSessionStore.commitIfCurrent(context, expectedScopeGeneration) {
+                    saveConfig(context, updated)
+                }
+                if (committed) updated else current.copy(freshness = "expired", lines = emptyList(), payloadJson = "")
             }
         }
     }
@@ -943,11 +1032,22 @@ private fun PluginWidgetCardContent(
                     "overview" -> config.badgeText.ifBlank { "实例概览" }
                     else -> buildString {
                         append(config.pluginName.ifBlank { "插件小组件" })
-                        if (config.updatedAt.isNotBlank()) append(" · ${config.updatedAt}")
+                    when (config.freshness) {
+                        "expired" -> append(" · 数据已过期")
+                        "stale" -> append(" · 刷新失败，显示缓存")
+                        else -> if (config.updatedAt.isNotBlank()) append(" · ${config.updatedAt}")
+                    }
                     }
                 }
+                val visibleTagLine = if (config.freshness == "fresh") tagLine else when (config.freshness) {
+                    "logged_out" -> "已退出登录 · 登录后查看"
+                    "unavailable" -> "当前账号暂无快照 · 打开 App 刷新"
+                    "expired" -> "数据已过期 · 打开 App 刷新"
+                    "stale" -> "刷新失败 · 显示同账号缓存"
+                    else -> tagLine
+                }
                 GlanceText(
-                    text = tagLine,
+                    text = visibleTagLine,
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.textSecondary),
@@ -979,6 +1079,24 @@ private fun PluginWidgetCardContent(
         }
 
         GlanceSpacer(GlanceModifier.glanceHeight(8.dp))
+
+        if (config.freshness != "fresh") {
+            GlanceText(
+                text = when (config.freshness) {
+                    "logged_out" -> "已退出登录 · 登录后查看插件卡片"
+                    "unavailable" -> "当前账号暂无插件快照 · 打开 App 刷新"
+                    "expired" -> "插件数据已过期 · 打开 App 重新连接"
+                    "stale" -> if (config.hasScopedSnapshot) "刷新失败 · 显示同账号缓存" else "刷新失败 · 暂无可用缓存"
+                    else -> "正在加载插件数据"
+                },
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(palette.textSecondary),
+                    fontSize = 10.5.sp,
+                ),
+            )
+            GlanceSpacer(GlanceModifier.glanceHeight(4.dp))
+        }
 
         // 优先使用结构化插件小组件载荷（custom 布局树 / metrics / list / poster）
         if (payload != null) {
@@ -1537,11 +1655,13 @@ class MoviePilotPluginWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == PluginDesktopWidgetStore.ACTION_RUNTIME_UPDATED) {
+            val expectedGeneration = NativeWidgetSessionStore.currentGeneration(context.applicationContext)
             val targetPluginId = intent.getStringExtra("plugin_id").orEmpty()
             val pending = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val appContext = context.applicationContext
+                    val generation = expectedGeneration ?: return@launch
                     val manager = GlanceAppWidgetManager(appContext)
                     val configuredIds = PluginDesktopWidgetStore.listConfiguredIds(appContext)
                     configuredIds.forEach { wid ->
@@ -1553,8 +1673,13 @@ class MoviePilotPluginWidgetReceiver : GlanceAppWidgetReceiver() {
                             if (rtJson != null && parsed != null) {
                                 val nowStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
                                 val summary = PluginWidgetPayloadParser.summarizeLines(parsed)
-                                PluginDesktopWidgetStore.saveConfig(
+                                PluginDesktopWidgetStore.saveRuntimeSnapshotIfCurrent(
                                     appContext,
+                                    wid,
+                                    cfg.pluginId,
+                                    effectiveKey,
+                                    rtJson,
+                                    generation,
                                     cfg.copy(
                                         dashboardName = parsed.title.ifBlank { cfg.dashboardName },
                                         subtitle = parsed.subtitle.ifBlank { cfg.subtitle },
@@ -1631,7 +1756,7 @@ class PluginWidgetConfigureActivity : ComponentActivity() {
         window.setBackgroundDrawable(
             ColorDrawable(if (initialDark) android.graphics.Color.BLACK else 0xFFF4F6FA.toInt()),
         )
-        val repository = MoviePilotRepository(applicationContext)
+        val repository = MoviePilotRepository.shared(applicationContext)
 
         setContent {
             MoviePilotTheme(appearanceStore = appearanceStore) {

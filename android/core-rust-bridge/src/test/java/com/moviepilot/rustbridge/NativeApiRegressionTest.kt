@@ -23,6 +23,28 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 注销撤销介质失败不得删除认证或报告成功，且当前进程立即拒绝读取旧卡片。 */
+    @Test fun logoutFailsClosedWhenWidgetRevocationCannotPersist() = runBlocking {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            api.login(repo, "a")
+            val auth = repo.session.value as SessionState.Authenticated
+            val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), context).putString("private", "synthetic").commit()
+            context.rejectWidgetJournalWrites = true
+
+            assertFalse(repo.logout())
+            assertSame(auth, repo.session.value)
+            assertEquals(auth.token, repo.secretStore.loadToken(auth.serverUrl))
+            assertNull(NativeWidgetSessionStore.currentGeneration(context))
+            assertEquals(NativeWidgetSessionStore.Freshness.LOGGED_OUT, NativeWidgetSessionStore.freshness(context, prefs))
+            context.rejectWidgetJournalWrites = false
+            assertTrue(repo.logout())
+            assertNull(repo.secretStore.loadToken(auth.serverUrl))
+        }
+    }
+
     /** 密码挑战后首次提交验证码即可登录；复制分组空白不能改变六位口令或丢失前导零。 */
     @Test fun passwordLoginAcceptsFirstOtpSubmissionIncludingGroupedCopies() = runBlocking {
         for (input in listOf("012345", "012 345", "\t012\u00a0345\n", "012\u202f345")) {
@@ -3249,6 +3271,99 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 普通仪表盘任一关键接口 503 不得用降级零值覆盖已有卡片，也不能延长原到期时间。 */
+    @Test fun nonStrictDashboardFailuresKeepScopedWidgetValuesStaleWithoutRenewal() = runBlocking {
+        for (failedMetric in listOf("statistic", "storage", "downloader", "transfer", "cpu", "memory")) {
+            ApiFixture().use { api ->
+                api.route = { exchange ->
+                    val metric = exchange.requestURI.path.substringAfterLast('/')
+                    if (metric == failedMetric) exchange.reply(503, """{"detail":"synthetic unavailable"}""") else when (metric) {
+                        "statistic" -> exchange.reply(200, """{"movie_count":12,"tv_count":4}""")
+                        "storage" -> exchange.reply(200, """{"used_storage":1024,"total_storage":4096}""")
+                        "downloader" -> exchange.reply(200, """{"download_speed":2048}""")
+                        "transfer" -> exchange.reply(200, "[1,2,3]")
+                        "cpu" -> exchange.reply(200, "15.5")
+                        "memory" -> exchange.reply(200, """{"usage":42.0}""")
+                        else -> exchange.reply(404, "{}")
+                    }
+                }
+                val context = MemoryContext.create()
+                val repo = testRepository(context).also { it.secretStore.keepLogin = false }
+                api.login(repo, "a")
+                val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                val created = System.currentTimeMillis() - 60_000
+                NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), context, nowMs = created, prefix = "overview_")
+                    .putInt("movies", 88).putInt("tvs", 77).putString("overview", "synthetic cached overview").commit()
+                val expires = prefs.getLong("overview_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0)
+                val generation = prefs.getString("overview_${NativeWidgetSessionStore.GENERATION_KEY}", null)
+
+                repo.fetchDashboardStats(includeDownloader = true)
+
+                assertEquals(88, prefs.getInt("movies", 0))
+                assertEquals(77, prefs.getInt("tvs", 0))
+                assertEquals("synthetic cached overview", prefs.getString("overview", null))
+                assertEquals(created, prefs.getLong("overview_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0))
+                assertEquals(expires, prefs.getLong("overview_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0))
+                assertEquals(generation, prefs.getString("overview_${NativeWidgetSessionStore.GENERATION_KEY}", null))
+                assertEquals(NativeWidgetSessionStore.Freshness.STALE, NativeWidgetSessionStore.freshness(context, prefs, prefix = "overview_"))
+            }
+        }
+    }
+
+    /** 仪表盘概览局部刷新只续期概览分区，不应将下载等未更新分区的旧快照误标为新鲜。 */
+    @Test fun partialDashboardStatsRefreshDoesNotRenewOtherWidgetSections() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/dashboard/statistic") ->
+                        exchange.reply(200, """{"movie_count":12,"tv_count":4}""")
+                    exchange.requestURI.path.endsWith("/dashboard/storage") ->
+                        exchange.reply(200, """{"used_storage":1024,"total_storage":4096}""")
+                    exchange.requestURI.path.endsWith("/dashboard/downloader") ->
+                        exchange.reply(200, """{"download_speed":2048,"upload_speed":512,"download_size":8192}""")
+                    exchange.requestURI.path.endsWith("/dashboard/transfer") ->
+                        exchange.reply(200, """[1,2,3,4,5,6,7]""")
+                    exchange.requestURI.path.endsWith("/dashboard/cpu") -> exchange.reply(200, "15.5")
+                    exchange.requestURI.path.endsWith("/dashboard/memory") ->
+                        exchange.reply(200, """{"usage":42.0}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val context = MemoryContext.create()
+            val repo = testRepository(context).also { it.secretStore.keepLogin = false }
+            api.login(repo, "a")
+            val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            val oldGenerated = System.currentTimeMillis() - NativeWidgetSessionStore.STALE_AFTER_MS - 1_000L
+            var editor = prefs.edit()
+            editor = NativeWidgetSessionStore.stampCurrentScope(editor, context, nowMs = oldGenerated)
+            listOf("overview", "downloads", "imports", "subscriptions").forEach { section ->
+                editor = NativeWidgetSessionStore.stampCurrentScope(
+                    editor,
+                    context,
+                    nowMs = oldGenerated,
+                    prefix = "${section}_",
+                )
+                editor.putString(section, "{\"content\":\"$section\",\"metrics\":[],\"items\":[]}")
+            }
+            editor.putLong(NativeWidgetSessionStore.EXPIRES_AT_KEY, oldGenerated + NativeWidgetSessionStore.SNAPSHOT_TTL_MS)
+                .commit()
+            val oldDownloadsGenerated = prefs.getLong("downloads_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L)
+            val oldDownloadsExpiry = prefs.getLong("downloads_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0L)
+            val oldGlobalGenerated = prefs.getLong(NativeWidgetSessionStore.GENERATED_AT_KEY, 0L)
+
+            repo.fetchDashboardStats()
+
+            assertTrue(prefs.getLong("overview_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L) > oldGenerated)
+            assertEquals(oldDownloadsGenerated, prefs.getLong("downloads_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L))
+            assertEquals(oldDownloadsExpiry, prefs.getLong("downloads_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0L))
+            assertEquals(oldGlobalGenerated, prefs.getLong(NativeWidgetSessionStore.GENERATED_AT_KEY, 0L))
+            assertEquals(
+                NativeWidgetSessionStore.Freshness.STALE,
+                NativeWidgetSessionStore.freshness(context, prefs, prefix = "downloads_"),
+            )
+        }
+    }
+
     /** 音乐默认开启，关闭后阻止网络分支，影视请求保持可用并在切换会话时复原。 */
     @Test fun musicPolicyPreservesCompatibilityAndStopsRequests() = runBlocking {
         ApiFixture().use { api ->
@@ -4048,6 +4163,7 @@ private class TestExchange(request: RecordedRequest) {
 private class MemoryContext : ContextWrapper(null) {
     private lateinit var stores: MutableMap<String, SharedPreferences>
     var rejectCommits: Boolean = false
+    var rejectWidgetJournalWrites: Boolean = false
     /** 返回本案例自身，避免委托到无 Android Runtime 的父上下文。 */
     override fun getApplicationContext(): Context = this
     /** 按偏好文件隔离内存值，与 Android SharedPreferences 的立即可见语义一致。 */
@@ -4062,6 +4178,17 @@ private class MemoryContext : ContextWrapper(null) {
             return (type.getMethod("allocateInstance", Class::class.java)
                 .invoke(field.get(null), MemoryContext::class.java) as MemoryContext).also {
                 it.stores = java.util.concurrent.ConcurrentHashMap()
+                val owner = it
+                NativeWidgetSessionStore.useJournalForTesting(it, object : WidgetSessionJournal {
+                    private var record: WidgetSessionRecord? = null
+                    /** 内存介质仅用于既有 JVM 网络测试，耐久语义另由真实文件专项测试覆盖。 */
+                    override fun read(): WidgetSessionRecord? = record
+                    /** 故障注入必须保留旧介质内容，模拟未能开始耐久写入。 */
+                    override fun write(record: WidgetSessionRecord?) {
+                        check(!owner.rejectWidgetJournalWrites) { "synthetic widget storage failure" }
+                        this.record = record
+                    }
+                })
             }
         }
     }

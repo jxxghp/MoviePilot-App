@@ -51,6 +51,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,6 +75,8 @@ data class NowPlayingWidgetState(
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
     val updatedAt: Long = 0L,
+    val freshness: String = "expired",
+    val hasScopedSnapshot: Boolean = false,
 )
 
 /** 正在播放桌面小组件持久化读写与乐观状态翻转工具。 */
@@ -88,6 +91,11 @@ object NowPlayingWidgetStore {
     /** 读取 `"mp_now_playing_widget_v1"` 快照。 */
     fun load(context: Context): NowPlayingWidgetState {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val freshness = NativeWidgetSessionStore.freshness(context, prefs).name.lowercase()
+        val hasScopedSnapshot = NativeWidgetSessionStore.matchesActiveScope(context, prefs)
+        if (!hasScopedSnapshot || freshness !in setOf("fresh", "stale")) {
+            return NowPlayingWidgetState(freshness = freshness, hasScopedSnapshot = hasScopedSnapshot)
+        }
         return NowPlayingWidgetState(
             active = prefs.getBoolean("active", false),
             pluginId = prefs.getString("plugin_id", "").orEmpty(),
@@ -105,27 +113,28 @@ object NowPlayingWidgetStore {
             durationMs = prefs.getLong("duration_ms", 0L).coerceAtLeast(0L),
             positionMs = prefs.getLong("position_ms", 0L).coerceAtLeast(0L),
             updatedAt = prefs.getLong("updated_at", 0L),
+            freshness = freshness,
+            hasScopedSnapshot = hasScopedSnapshot,
         )
     }
 
     /** 乐观翻转 `"is_playing"` 或 `"liked"` 状态，保证桌面点击零延迟视觉响应。 */
     fun applyOptimisticBroadcastAction(context: Context, broadcastAction: String): NowPlayingWidgetState {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("active", false)) return load(context)
-        val editor = prefs.edit()
-        when (broadcastAction) {
-            ACTION_MEDIA_TOGGLE -> {
-                val cur = prefs.getBoolean("is_playing", false)
-                editor.putBoolean("is_playing", !cur)
-            }
-            ACTION_MEDIA_LIKE -> {
-                if (prefs.getBoolean("has_like", false)) {
-                    val cur = prefs.getBoolean("liked", false)
-                    editor.putBoolean("liked", !cur)
+        val generation = NativeWidgetSessionStore.currentGeneration(context) ?: return load(context)
+        NativeWidgetSessionStore.commitIfCurrent(context, generation) {
+            val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            if (NativeWidgetSessionStore.matchesActiveScope(context, prefs) &&
+                NativeWidgetSessionStore.freshness(context, prefs) in setOf(NativeWidgetSessionStore.Freshness.FRESH, NativeWidgetSessionStore.Freshness.STALE) &&
+                prefs.getBoolean("active", false)) {
+                val editor = prefs.edit()
+                when (broadcastAction) {
+                    ACTION_MEDIA_TOGGLE -> editor.putBoolean("is_playing", !prefs.getBoolean("is_playing", false))
+                    ACTION_MEDIA_LIKE -> if (prefs.getBoolean("has_like", false)) editor.putBoolean("liked", !prefs.getBoolean("liked", false))
                 }
+                // 乐观操作只修改交互状态，不能续期、改写生成时间或把旧快照绑定到新账号。
+                editor.apply()
             }
         }
-        editor.putLong("updated_at", System.currentTimeMillis()).apply()
         return load(context)
     }
 
@@ -267,7 +276,13 @@ private fun NowPlayingWidgetContent(
             )
             Spacer(GlanceModifier.height(6.dp))
             Text(
-                text = "当前暂无播放中的插件音频 · 点击打开 MoviePilot",
+                text = when (state.freshness) {
+                    "logged_out" -> "已退出登录 · 登录后查看播放信息"
+                    "unavailable" -> "当前账号暂无播放快照 · 打开 App 刷新"
+                    "expired" -> "播放信息已过期 · 打开 App 重新连接"
+                    "stale" -> if (state.hasScopedSnapshot) "刷新失败 · 显示同账号播放缓存" else "刷新失败 · 暂无播放缓存"
+                    else -> "当前暂无播放中的插件音频 · 点击打开 MoviePilot"
+                },
                 maxLines = 2,
                 style = TextStyle(
                     color = ColorProvider(palette.textSecondary),
@@ -287,9 +302,10 @@ private fun NowPlayingWidgetContent(
             .filter { it.isNotEmpty() }
             .toList()
     }
-    val subtitleLine = remember(state.artist, state.album, state.pluginName) {
+    val subtitleLine = remember(state.artist, state.album, state.pluginName, state.freshness) {
         listOf(state.artist, state.album).filter { it.isNotBlank() }.joinToString(" · ")
             .ifBlank { state.pluginName.ifBlank { "MoviePilot" } }
+            .let { line -> if (state.freshness == "stale") "缓存较旧 · $line" else line }
     }
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)

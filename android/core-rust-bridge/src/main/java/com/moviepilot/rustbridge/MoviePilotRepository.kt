@@ -342,6 +342,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             cachedMarketPlugins = null
         }
         _session.value = next
+        if (next is SessionState.Authenticated) {
+            NativeWidgetSessionStore.activateSession(appContext, next)
+        } else {
+            NativeWidgetSessionStore.deactivateSession(appContext)
+        }
         _notificationSyncSession.value = if (next is SessionState.Authenticated) {
             _notificationSyncSession.value?.takeIf { !advancesGeneration }
                 ?: NotificationSyncSessionSnapshot(notificationSyncSessionOwner, sessionGeneration)
@@ -447,6 +452,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 return
             } else {
                 secretStore.clearToken(activeUrl)
+                NativeWidgetSessionStore.clearPrivateData(appContext)
             }
         }
         val notice = secretStore.authenticationRecoveryNotice ?: if (secretStore.discardedLegacySecrets) {
@@ -509,6 +515,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             val normalized = RustCoreBridge.normalizeAddress(rawUrl)
                 .getOrElse { return Result.failure(it) }
             val hostTitle = normalized.substringAfter("://").substringBefore("/").substringBefore(":")
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) {
+                return Result.failure(IOException("桌面私有数据未能安全撤销，请重试"))
+            }
             val saved = secretStore.saveAndActivateServer(
                 SavedServerEntry(
                     id = NativeSecretStore.instanceId(normalized),
@@ -521,6 +530,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 return Result.failure(IOException(secretStore.authenticationRecoveryNotice ?: "本机服务配置未能保存，请重试"))
             }
             beforeActivate()
+            NativeWidgetSessionStore.clearPrivateData(appContext)
             _savedServers.value = secretStore.loadServers()
             clearSessionCaches()
             setSession(SessionState.NeedsLogin(normalized))
@@ -531,8 +541,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 先耐久保存目标地址，再完成旧实例收尾并激活所选服务。 */
     fun selectSavedServer(entry: SavedServerEntry, beforeActivate: () -> Unit = {}): Boolean {
         synchronized(sessionLock) {
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) return false
             if (!secretStore.setActiveServerUrl(entry.url)) return false
             beforeActivate()
+            NativeWidgetSessionStore.clearPrivateData(appContext)
             globalImageConfig = secretStore.loadGlobalImageConfig(entry.url) ?: GlobalImageConfigSnapshot()
             resourceCookiePrimed = false
             clearSessionCaches()
@@ -559,6 +571,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
         synchronized(sessionLock) {
+            NativeWidgetSessionStore.clearPrivateData(appContext)
             _resourceSearchEnabled.value = true
             _musicEnabled.value = true
             setSession(SessionState.Unconnected)
@@ -575,12 +588,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 SessionState.Unconnected -> null
             }
             val forgetsCurrent = current?.let { RustCoreBridge.normalizeAddress(it).getOrNull() == identity } ?: false
+            if (forgetsCurrent && !NativeWidgetSessionStore.deactivateSession(appContext)) return false
             if (!runCatching { secretStore.forgetServer(identity) }.getOrDefault(false)) return false
             cloudflareOAuth.clearSession(identity)
             _savedServers.value = secretStore.loadServers()
             if (forgetsCurrent) {
                 transport.clearCookies()
                 clearSessionCaches()
+                NativeWidgetSessionStore.clearPrivateData(appContext)
                 setSession(SessionState.Unconnected)
             }
             return true
@@ -1038,7 +1053,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
     }
 
-    /** 先耐久删除当前令牌，再使在途响应和会话缓存失效；存储失败时保留已登录状态供重试。 */
+    /** 先耐久撤销卡片读取再删除令牌；任一介质失败均不报告注销成功并保留登录页状态供重试。 */
     fun logout(notice: String? = null): Boolean {
         synchronized(sessionLock) {
             val current = _session.value
@@ -1047,9 +1062,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 is SessionState.NeedsLogin -> current.serverUrl
                 SessionState.Unconnected -> null
             }
+            // 在删除认证之前完成耐久撤销；失败不报告注销成功，当前进程的读端仍闭锁。
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) return false
             if (url != null) {
                 if (!runCatching { secretStore.clearToken(url) }.getOrDefault(false)) return false
             }
+            NativeWidgetSessionStore.clearPrivateData(appContext)
             transport.clearCookies()
             resourceCookiePrimed = false
             clearSessionCaches()
@@ -2541,7 +2559,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         )
     }
 
-    suspend fun fetchSubscriptions(forceRefresh: Boolean = true): List<SubscribeItemDto> {
+    /** 拉取订阅列表；小组件严格模式下 HTTP 或响应格式失败会抛出异常，避免把空列表误作新快照。 */
+    suspend fun fetchSubscriptions(forceRefresh: Boolean = true, strictWidget: Boolean = false): List<SubscribeItemDto> {
+        if (strictWidget) {
+            val resp = widgetResponseOrThrow(listOf("subscribe"), trailingSlash = true)
+            require(hasArrayPayload(resp.body)) { "订阅响应格式无效" }
+            val parsed = extractArray(resp.body).mapNotNull { el -> el.asObj()?.let(::parseSubscribeItem) }
+            cachedSubscriptions = parsed
+            cachedSubscriptionsAtMs = System.currentTimeMillis()
+            return parsed
+        }
         if (!forceRefresh) {
             cachedSubscriptions?.let { return it }
         }
@@ -3447,9 +3474,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok to msg
     }
 
-    suspend fun fetchDownloads(downloaderName: String? = null): List<DownloadTaskDto> {
+    /** 拉取下载任务；小组件严格模式要求成功 HTTP 与可解析数组，避免网络失败被当成空任务列表。 */
+    suspend fun fetchDownloads(downloaderName: String? = null, strictWidget: Boolean = false): List<DownloadTaskDto> {
         val query = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
-        val resp = authedRequest(listOf("download"), query = query, trailingSlash = true).getOrNull() ?: return emptyList()
+        val resp = if (strictWidget) widgetResponseOrThrow(listOf("download"), query = query, trailingSlash = true)
+        else authedRequest(listOf("download"), query = query, trailingSlash = true).getOrNull() ?: return emptyList()
+        if (strictWidget) require(hasArrayPayload(resp.body)) { "下载任务响应格式无效" }
         return extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val media = obj["media"].asObj()
@@ -3709,10 +3739,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return transport.streamSse(url = url, token = auth.token)
     }
 
-    suspend fun fetchTransferHistory(search: String = ""): Pair<Int, List<TransferHistoryDto>> {
+    /** 拉取整理历史；小组件严格模式区分服务失败与真实空历史。 */
+    suspend fun fetchTransferHistory(search: String = "", strictWidget: Boolean = false): Pair<Int, List<TransferHistoryDto>> {
         val query = if (search.isBlank()) listOf("page" to "1", "count" to "50") else listOf("title" to search, "page" to "1", "count" to "50")
-        val resp = authedRequest(listOf("history", "transfer"), query = query).getOrNull() ?: return 0 to emptyList()
+        val resp = if (strictWidget) widgetResponseOrThrow(listOf("history", "transfer"), query = query)
+        else authedRequest(listOf("history", "transfer"), query = query).getOrNull() ?: return 0 to emptyList()
         val dataObj = extractObject(resp.body)
+        if (strictWidget) require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
         val total = dataObj?.int("total") ?: 0
         val list = extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
@@ -3854,18 +3887,45 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 拉取仪表盘核心统计数据；`includeDownloader = false`（或关闭 `APP_RESOURCE_SEARCH_ENABLE`）时跳过下载器实时速率请求。 */
-    suspend fun fetchDashboardStats(includeDownloader: Boolean = _resourceSearchEnabled.value): DashboardStatsDto {
-        val statObj = extractObject(authedRequest(listOf("dashboard", "statistic")).getOrNull()?.body)
-        val storageObj = extractObject(authedRequest(listOf("dashboard", "storage")).getOrNull()?.body)
-        val dlObj = if (includeDownloader) {
-            extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
-        } else {
-            null
+    /** 拉取仪表盘核心统计；普通页面允许局部降级，但只有关键响应全成功才发布桌面快照，失败保留原期限缓存。 */
+    suspend fun fetchDashboardStats(
+        includeDownloader: Boolean = _resourceSearchEnabled.value,
+        strictWidget: Boolean = false,
+    ): DashboardStatsDto {
+        val (snapshotAuth, snapshotGeneration) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
         }
-        val transferArr = extractArray(authedRequest(listOf("dashboard", "transfer")).getOrNull()?.body)
-        val cpuResp = authedRequest(listOf("dashboard", "cpu")).getOrNull()?.body
-        val memObj = extractObject(authedRequest(listOf("dashboard", "memory")).getOrNull()?.body)
+        val expectedWidgetGeneration = snapshotAuth?.let {
+            NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.token)
+        }
+        val statisticResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "statistic"))
+            else authedRequest(listOf("dashboard", "statistic")).getOrNull()
+        val storageResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "storage"))
+            else authedRequest(listOf("dashboard", "storage")).getOrNull()
+        val statObj = extractObject(statisticResponse?.body)
+        val storageObj = extractObject(storageResponse?.body)
+        if (strictWidget) require(statObj != null && storageObj != null) { "仪表盘统计响应格式无效" }
+        val downloaderResponse = if (includeDownloader) {
+            if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "downloader"))
+                else authedRequest(listOf("dashboard", "downloader")).getOrNull()
+        } else null
+        val dlObj = extractObject(downloaderResponse?.body)
+        if (strictWidget && includeDownloader) require(dlObj != null) { "下载器统计响应格式无效" }
+        val transferResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "transfer"))
+            else authedRequest(listOf("dashboard", "transfer")).getOrNull()
+        val transferArr = extractArray(transferResponse?.body)
+        if (strictWidget) require(hasArrayPayload(transferResponse?.body)) { "流量统计响应格式无效" }
+        val cpuResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "cpu"))
+            else authedRequest(listOf("dashboard", "cpu")).getOrNull()
+        val cpuResp = cpuResponse?.body
+        if (strictWidget) {
+            val cpuRoot = runCatching { json.parseToJsonElement(cpuResp.orEmpty()) }.getOrNull()
+            require(cpuRoot is JsonPrimitive || (cpuRoot as? JsonObject)?.get("data") is JsonPrimitive) { "CPU 统计响应格式无效" }
+        }
+        val memoryResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "memory"))
+            else authedRequest(listOf("dashboard", "memory")).getOrNull()
+        val memObj = extractObject(memoryResponse?.body)
+        if (strictWidget) require(memObj != null) { "内存统计响应格式无效" }
 
         val cpuVal = runCatching {
             val root = json.parseToJsonElement(cpuResp ?: "{}")
@@ -3903,8 +3963,48 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             memoryPercent = memUsage,
             transfer7Days = days,
         )
-        persistWidgetSnapshot(stats)
+        if (!strictWidget) {
+            val keyResponses = listOfNotNull(statisticResponse, storageResponse, transferResponse, cpuResponse, memoryResponse) +
+                listOfNotNull(downloaderResponse)
+            val expectedCount = if (includeDownloader) 6 else 5
+            val complete = keyResponses.size == expectedCount && keyResponses.all { it.status in 200..299 } &&
+                statObj != null && storageObj != null && (!includeDownloader || dlObj != null) &&
+                hasArrayPayload(transferResponse?.body) && memObj != null &&
+                DashboardResourceUsageParser.cpuPercent(cpuResp.orEmpty()) != null
+            if (complete) {
+                persistWidgetSnapshot(stats, snapshotAuth, snapshotGeneration)
+            } else if (expectedWidgetGeneration != null) {
+                synchronized(sessionLock) {
+                    if (snapshotGeneration == sessionGeneration && _session.value === snapshotAuth) {
+                        val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                        val prefix = if (prefs.contains("overview_${NativeWidgetSessionStore.GENERATION_KEY}")) "overview_" else ""
+                        NativeWidgetSessionStore.markRefreshFailedIfCurrent(appContext, expectedWidgetGeneration, prefs, prefix)
+                    }
+                }
+            }
+        }
         return stats
+    }
+
+    /** 请求并严格校验小组件使用的 API 响应，避免传输或 HTTP 失败被转换成空业务数据。 */
+    private suspend fun widgetResponseOrThrow(
+        segments: List<String>,
+        query: List<Pair<String, String>> = emptyList(),
+        trailingSlash: Boolean = false,
+    ): NativeHttpResponse {
+        val response = authedRequest(segments, query = query, trailingSlash = trailingSlash).getOrThrow()
+        check(response.status in 200..299) { "小组件数据请求失败（HTTP ${response.status}）" }
+        return response
+    }
+
+    /** 确认响应体实际含数组字段，区分合法空数组与错误对象被通用解析器降级的结果。 */
+    private fun hasArrayPayload(body: String?): Boolean {
+        val root = runCatching { json.parseToJsonElement(body.orEmpty()) }.getOrNull() ?: return false
+        if (root is JsonArray) return true
+        val obj = root as? JsonObject ?: return false
+        val data = obj["data"]
+        return data is JsonArray || (data as? JsonObject)?.let { it["list"] is JsonArray || it["items"] is JsonArray } == true ||
+            obj["list"] is JsonArray || obj["items"] is JsonArray
     }
 
     private fun formatRateLabel(bytesPerSec: Double): String = when {
@@ -3978,9 +4078,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    private fun persistWidgetSnapshot(stats: DashboardStatsDto) {
-        runCatching {
-            val serverHost = (_session.value as? SessionState.Authenticated)?.serverUrl
+    /** 仅更新主体概览分区的作用域与期限，避免续期其它未刷新的卡片分区。 */
+    private fun persistWidgetSnapshot(
+        stats: DashboardStatsDto,
+        expectedAuth: SessionState.Authenticated?,
+        expectedGeneration: Long,
+    ) {
+        if (expectedAuth == null) return
+        synchronized(sessionLock) {
+            if (sessionGeneration != expectedGeneration || _session.value !== expectedAuth) return
+            val widgetGeneration = NativeWidgetSessionStore.generationForAuthentication(appContext, expectedAuth.serverUrl, expectedAuth.token)
+                ?: return
+            NativeWidgetSessionStore.commitIfCurrent(appContext, widgetGeneration) {
+            runCatching {
+            val serverHost = expectedAuth.serverUrl
                 ?.substringAfter("://")
                 ?.substringBefore("/")
                 ?.ifBlank { "MoviePilot" } ?: "MoviePilot"
@@ -3988,7 +4099,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
             val overviewJson = buildOverviewSectionJson(stats, nowTime).toString()
             val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
-            val editor = prefs.edit()
+            var editor = NativeWidgetSessionStore.stampCurrentScope(
+                prefs.edit(),
+                appContext,
+                prefix = "overview_",
+            )
                 .putInt("movies", stats.movieCount)
                 .putInt("tvs", stats.tvCount)
                 .putString("speed", speedStr)
@@ -4014,6 +4129,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     )
                     put("items", JsonArray(emptyList()))
                 }
+                editor = NativeWidgetSessionStore.stampCurrentScope(
+                    editor,
+                    appContext,
+                    prefix = "imports_",
+                )
                 editor.putString("imports", fallbackImports.toString())
             }
             editor.apply()
@@ -4021,25 +4141,48 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 setPackage(appContext.packageName)
             }
             appContext.sendBroadcast(updateIntent)
+            }
+            }
         }
     }
 
     /** 完整同步 APP 主体桌面小组件的 4 类核心快照（`overview` / `downloads` / `imports` / `subscriptions`）至 `"mp_widget_snapshot_v1"`。 */
     suspend fun syncAppWidgetSnapshot(): Boolean = coroutineScope {
-        if (_session.value !is SessionState.Authenticated) return@coroutineScope false
+        val (expectedAuth, expectedGeneration) = synchronized(sessionLock) {
+            val auth = _session.value as? SessionState.Authenticated ?: return@coroutineScope false
+            auth to sessionGeneration
+        }
+        val expectedWidgetGeneration = NativeWidgetSessionStore.currentGeneration(appContext)
+            ?: return@coroutineScope false
         runCatching {
-            val statsDef = async { runCatching { fetchDashboardStats() }.getOrNull() }
-            val dlDef = async { runCatching { fetchDownloads() }.getOrDefault(emptyList()) }
-            val histDef = async { runCatching { fetchTransferHistory() }.getOrDefault(0 to emptyList()) }
-            val subDef = async { runCatching { fetchSubscriptions(forceRefresh = false) }.getOrDefault(emptyList()) }
+            val statsDef = async { runCatching { fetchDashboardStats(strictWidget = true) } }
+            val dlDef = async { runCatching { fetchDownloads(strictWidget = true) } }
+            val histDef = async { runCatching { fetchTransferHistory(strictWidget = true) } }
+            val subDef = async { runCatching { fetchSubscriptions(forceRefresh = true, strictWidget = true) } }
 
-            val stats = statsDef.await() ?: DashboardStatsDto()
-            val downloads = dlDef.await()
-            val (historyTotal, historyItems) = histDef.await()
-            val subs = subDef.await()
+            val statsResult = statsDef.await()
+            val downloadsResult = dlDef.await()
+            val historyResult = histDef.await()
+            val subscriptionsResult = subDef.await()
+            if (listOf(statsResult, downloadsResult, historyResult, subscriptionsResult).any { it.isFailure }) {
+                val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                listOf("", "overview_", "downloads_", "imports_", "subscriptions_").forEach { prefix ->
+                    NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                        appContext,
+                        expectedWidgetGeneration,
+                        prefs,
+                        prefix = prefix,
+                    )
+                }
+                return@runCatching false
+            }
+            val stats = statsResult.getOrThrow()
+            val downloads = downloadsResult.getOrThrow()
+            val (historyTotal, historyItems) = historyResult.getOrThrow()
+            val subs = subscriptionsResult.getOrThrow()
             val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-            val serverHost = (_session.value as? SessionState.Authenticated)?.serverUrl
-                ?.substringAfter("://")
+            val serverHost = expectedAuth.serverUrl
+                .substringAfter("://")
                 ?.substringBefore("/")
                 ?.ifBlank { "MoviePilot" } ?: "MoviePilot"
 
@@ -4169,8 +4312,19 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 )
             }
 
-            appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
-                .edit()
+            val committed = synchronized(sessionLock) {
+                if (sessionGeneration != expectedGeneration || _session.value !== expectedAuth) return@synchronized false
+                NativeWidgetSessionStore.commitIfCurrent(appContext, expectedWidgetGeneration) {
+                val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                var editor = NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext)
+                listOf("overview", "downloads", "imports", "subscriptions").forEach { section ->
+                    editor = NativeWidgetSessionStore.stampCurrentScope(
+                        editor,
+                        appContext,
+                        prefix = "${section}_",
+                    )
+                }
+                editor
                 .putInt("movies", stats.movieCount)
                 .putInt("tvs", stats.tvCount)
                 .putString("speed", formatRateLabel(stats.downloadSpeed))
@@ -4181,6 +4335,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 .putString("imports", importsObj.toString())
                 .putString("subscriptions", subscriptionsObj.toString())
                 .apply()
+                }
+            }
+            if (!committed) return@runCatching false
 
             val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
                 setPackage(appContext.packageName)
@@ -8024,6 +8181,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     companion object {
+        private val sharedRepositories = java.util.WeakHashMap<Context, MoviePilotRepository>()
+
+        /** Activity、桌面配置和后台 Worker 共用进程会话，禁止旁路恢复旧令牌重置全局卡片归属。 */
+        fun shared(context: Context): MoviePilotRepository = synchronized(sharedRepositories) {
+            val application = context.applicationContext
+            sharedRepositories.getOrPut(application) { MoviePilotRepository(application) }
+        }
+
         /** AI 附件单文件上限，与后端 Web Agent 上传合同保持一致（32 MiB）。 */
         const val AGENT_ATTACHMENT_MAX_BYTES: Long = 32L * 1024L * 1024L
 

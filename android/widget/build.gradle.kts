@@ -30,6 +30,8 @@ dependencies {
     api(libs.androidx.glance.material3)
     implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
+    // 仅测试真实插件桥与桌面共享存储，不让正式 widget 依赖插件宿主。
+    testImplementation(project(":core-plugin-host"))
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.work:work-testing:${libs.versions.workRuntime.get()}")
     // 与 PluginWidgetUpdateTest 的 API 29 / 35 和 Robolectric 4.14.1 保持一致。

@@ -41,6 +41,7 @@ import androidx.core.content.FileProvider
 import com.moviepilot.pluginhost.R
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -150,11 +151,13 @@ class AndroidPluginNativeCapabilities(
         private const val MEDIA_INFO_AUDIO_RENDERING_START_CODE = 4
     }
 
+    /** 播放元数据中的一行时间同步歌词。 */
     private data class NowPlayingLyricLine(
         val timeMs: Long,
         val text: String,
     )
 
+    /** 播放通知和桌面组件共用的插件自定义操作。 */
     private data class NowPlayingCustomAction(
         val id: String,
         val title: String,
@@ -224,6 +227,7 @@ class AndroidPluginNativeCapabilities(
     private var mediaSession: MediaSession? = null
     private var mediaActionReceiver: BroadcastReceiver? = null
     private var nowPlayingActive: Boolean = false
+    @Volatile private var nowPlayingWidgetGeneration: String? = null
     private var nowPlayingTitle: String = ""
     private var nowPlayingArtist: String = ""
     private var nowPlayingAlbum: String = ""
@@ -242,6 +246,7 @@ class AndroidPluginNativeCapabilities(
     private var nowPlayingArtworkBitmap: Bitmap? = null
     private var nowPlayingWidgetArtworkPath: String = ""
 
+    /** 结束当前插件的媒体与系统监听，释放 Activity 和前台能力引用。 */
     fun cleanup() {
         mainHandler.post {
             cancelActiveRecording(emitEvent = false)
@@ -258,7 +263,11 @@ class AndroidPluginNativeCapabilities(
         }
     }
 
+    /** 在请求入队前捕获认证代次，后台排队与媒体回调不能借用后续账号。 */
     fun handle(type: String, requestId: String, payload: JsonObject): Boolean {
+        val widgetGeneration = if (type in setOf("audio.play", "audio.setNowPlaying", "widget.update", "widget.remove", "widget.list")) {
+            sessionProvider()?.let { NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.authToken) }
+        } else null
         ensureSystemReceiversRegistered()
         when (type) {
             "device.capabilities" -> handleCapabilities(requestId)
@@ -284,7 +293,7 @@ class AndroidPluginNativeCapabilities(
             "audio.record.status" -> mainHandler.post {
                 sendSuccess(requestId, currentRecordStatusJson())
             }
-            "audio.play" -> executor.execute { handleAudioPlay(requestId, payload) }
+            "audio.play" -> executor.execute { handleAudioPlay(requestId, payload, widgetGeneration) }
             "audio.pause" -> mainHandler.post { handleAudioPause(requestId) }
             "audio.resume" -> mainHandler.post { handleAudioResume(requestId) }
             "audio.stop" -> mainHandler.post {
@@ -298,15 +307,15 @@ class AndroidPluginNativeCapabilities(
             "audio.setSystemVolume" -> mainHandler.post { handleSetSystemVolume(requestId, payload) }
             "audio.setSpectrum" -> mainHandler.post { handleAudioSetSpectrum(requestId, payload) }
             "audio.status" -> mainHandler.post { sendSuccess(requestId, currentPlaybackStatusJson()) }
-            "audio.setNowPlaying" -> mainHandler.post { handleAudioSetNowPlaying(requestId, payload) }
+            "audio.setNowPlaying" -> mainHandler.post { handleAudioSetNowPlaying(requestId, payload, widgetGeneration) }
             "audio.clearNowPlaying" -> mainHandler.post {
                 clearNowPlayingNotification()
                 sendSuccess(requestId, buildJsonObject { put("cleared", true) })
             }
             "media.playNative" -> handlePlayNativeMedia(requestId, payload)
-            "widget.update" -> executor.execute { handleWidgetUpdate(requestId, payload) }
-            "widget.remove" -> executor.execute { handleWidgetRemove(requestId, payload) }
-            "widget.list" -> executor.execute { handleWidgetList(requestId) }
+            "widget.update" -> executor.execute { handleWidgetUpdate(requestId, payload, widgetGeneration) }
+            "widget.remove" -> executor.execute { handleWidgetRemove(requestId, payload, widgetGeneration) }
+            "widget.list" -> executor.execute { handleWidgetList(requestId, widgetGeneration) }
             else -> return false
         }
         return true
@@ -984,7 +993,8 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Inline Audio Playback (`audio.*`)
 
-    private fun handleAudioPlay(requestId: String, payload: JsonObject) {
+    /** 播放请求保留最初认证代次，异步播放器准备完成仍使用同一归属。 */
+    private fun handleAudioPlay(requestId: String, payload: JsonObject, widgetGeneration: String?) {
         val loop = (payload["loop"] as? JsonPrimitive)?.booleanOrNull ?: false
         val volume = ((payload["volume"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0f, 1f)
         val rate = ((payload["rate"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0.5f, 2.0f)
@@ -1081,6 +1091,7 @@ class AndroidPluginNativeCapabilities(
             // 起播缓冲阶段先把状态栏播控与前端状态置于 buffering（speed=0f），防止未出声期间进度条提前空跑。
             if (showInStatusBar && playTitle.isNotBlank()) {
                 applyNowPlayingNotification(
+            widgetGeneration = widgetGeneration,
                     title = playTitle,
                     artist = playArtist,
                     album = playAlbum,
@@ -1180,6 +1191,7 @@ class AndroidPluginNativeCapabilities(
                         val durMs = player.duration.coerceAtLeast(0)
                         if (showInStatusBar && playTitle.isNotBlank()) {
                             applyNowPlayingNotification(
+                                widgetGeneration = widgetGeneration,
                                 title = playTitle,
                                 artist = playArtist,
                                 album = playAlbum,
@@ -1818,7 +1830,8 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Status Bar / MediaSession Now Playing (`audio.setNowPlaying` / `audio.clearNowPlaying`)
 
-    private fun handleAudioSetNowPlaying(requestId: String, payload: JsonObject) {
+    /** 由前端设置播放元数据时绑定请求入队时的认证代次。 */
+    private fun handleAudioSetNowPlaying(requestId: String, payload: JsonObject, widgetGeneration: String?) {
         val title = payload["title"]?.strOrNull()?.trim().orEmpty()
         if (title.isBlank()) {
             sendError(requestId, "INVALID_PARAMS", 400, "title 不能为空")
@@ -1863,6 +1876,7 @@ class AndroidPluginNativeCapabilities(
         }.orEmpty()
 
         applyNowPlayingNotification(
+            widgetGeneration = widgetGeneration,
             title = title,
             artist = artist,
             album = album,
@@ -2160,7 +2174,9 @@ class AndroidPluginNativeCapabilities(
         return session
     }
 
+    /** 仅为仍有效的原认证元数据更新媒体通知和桌面快照。 */
     private fun applyNowPlayingNotification(
+        widgetGeneration: String?,
         title: String,
         artist: String,
         album: String,
@@ -2179,6 +2195,8 @@ class AndroidPluginNativeCapabilities(
         liked: Boolean? = null,
         customActions: List<NowPlayingCustomAction> = emptyList(),
     ) {
+        if (widgetGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != widgetGeneration) return
+        nowPlayingWidgetGeneration = widgetGeneration
         nowPlayingActive = true
         nowPlayingTitle = title
         nowPlayingArtist = artist
@@ -2504,6 +2522,11 @@ class AndroidPluginNativeCapabilities(
 
     /** 同步当前播放元数据与状态至「正在播放」桌面小组件共享存储并发送广播刷新。 */
     private fun syncNowPlayingWidgetPrefs(active: Boolean, isPlaying: Boolean) {
+        val expectedGeneration = nowPlayingWidgetGeneration ?: return
+        val bridgeGeneration = sessionProvider()?.let { session ->
+            NativeWidgetSessionStore.generationForAuthentication(appContext, session.serverUrl, session.authToken)
+        }
+        if (bridgeGeneration != expectedGeneration) return
         val pid = activePluginId.trim()
         val pname = resolveActivePluginDisplayName()
         val title = if (active) nowPlayingTitle else ""
@@ -2526,28 +2549,30 @@ class AndroidPluginNativeCapabilities(
         val nowSec = System.currentTimeMillis() / 1000L
         executor.execute {
             runCatching {
-                val prefs = appContext.getSharedPreferences(PREF_NOW_PLAYING_WIDGET, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putBoolean("active", active)
-                    .putString("plugin_id", pid)
-                    .putString("plugin_name", pname)
-                    .putString("title", title)
-                    .putString("artist", artist)
-                    .putString("album", album)
-                    .putString("lyrics", lyrics)
-                    .putString("artwork_path", artPath)
-                    .putBoolean("is_playing", active && isPlaying)
-                    .putBoolean("liked", liked)
-                    .putBoolean("has_like", hasLike)
-                    .putBoolean("can_next", canNext)
-                    .putBoolean("can_prev", canPrev)
-                    .putLong("duration_ms", durMs)
-                    .putLong("position_ms", posMs)
-                    .putLong("updated_at", nowSec)
-                    .apply()
-                appContext.sendBroadcast(
-                    Intent(ACTION_NOW_PLAYING_UPDATED).setPackage(appContext.packageName),
-                )
+                NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+                    val prefs = appContext.getSharedPreferences(PREF_NOW_PLAYING_WIDGET, Context.MODE_PRIVATE)
+                    NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext)
+                        .putBoolean("active", active)
+                        .putString("plugin_id", pid)
+                        .putString("plugin_name", pname)
+                        .putString("title", title)
+                        .putString("artist", artist)
+                        .putString("album", album)
+                        .putString("lyrics", lyrics)
+                        .putString("artwork_path", artPath)
+                        .putBoolean("is_playing", active && isPlaying)
+                        .putBoolean("liked", liked)
+                        .putBoolean("has_like", hasLike)
+                        .putBoolean("can_next", canNext)
+                        .putBoolean("can_prev", canPrev)
+                        .putLong("duration_ms", durMs)
+                        .putLong("position_ms", posMs)
+                        .putLong("updated_at", nowSec)
+                        .apply()
+                    appContext.sendBroadcast(
+                        Intent(ACTION_NOW_PLAYING_UPDATED).setPackage(appContext.packageName),
+                    )
+                }
             }
         }
     }
@@ -2637,7 +2662,11 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 处理插件运行态推送桌面小组件数据（`widget.update`）。 */
-    private fun handleWidgetUpdate(requestId: String, payload: JsonObject) {
+    private fun handleWidgetUpdate(requestId: String, payload: JsonObject, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "登录状态已过期，请重新登录后刷新小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendError(requestId, "NO_ACTIVE_PLUGIN", 400, "当前无活跃插件上下文")
@@ -2708,13 +2737,19 @@ class AndroidPluginNativeCapabilities(
             return
         }
 
-        val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
-        val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
-        catalog.add("$pluginId::$widgetKey")
-        prefs.edit()
-            .putString("rt_${pluginId}_$widgetKey", encoded)
-            .putStringSet("rt_catalog", catalog)
-            .apply()
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+            val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
+            val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
+            catalog.add("$pluginId::$widgetKey")
+            NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext, nowMs = System.currentTimeMillis(), prefix = "rt_${pluginId}_${widgetKey}_")
+                .putString("rt_${pluginId}_$widgetKey", encoded)
+                .putStringSet("rt_catalog", catalog)
+                .apply()
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后刷新小组件")
+            return
+        }
 
         appContext.sendBroadcast(
             Intent(ACTION_PLUGIN_WIDGET_RUNTIME_UPDATED).setPackage(appContext.packageName),
@@ -2731,13 +2766,18 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 移除当前插件指定的运行态桌面小组件缓存（`widget.remove`）。 */
-    private fun handleWidgetRemove(requestId: String, payload: JsonObject) {
+    private fun handleWidgetRemove(requestId: String, payload: JsonObject, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后操作小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendError(requestId, "NO_ACTIVE_PLUGIN", 400, "当前无活跃插件上下文")
             return
         }
         val widgetKey = normalizeWidgetKey(payload["widgetKey"])
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
         val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
         val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
         catalog.removeAll { it.equals("$pluginId::$widgetKey", ignoreCase = true) }
@@ -2745,6 +2785,11 @@ class AndroidPluginNativeCapabilities(
             .remove("rt_${pluginId}_$widgetKey")
             .putStringSet("rt_catalog", catalog)
             .apply()
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后操作小组件")
+            return
+        }
         appContext.sendBroadcast(
             Intent(ACTION_PLUGIN_WIDGET_RUNTIME_UPDATED).setPackage(appContext.packageName),
         )
@@ -2759,7 +2804,11 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 列出当前活跃插件已注册的所有运行态桌面小组件摘要（`widget.list`）。 */
-    private fun handleWidgetList(requestId: String) {
+    private fun handleWidgetList(requestId: String, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后读取小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendSuccess(requestId, buildJsonObject { put("widgets", buildJsonArray {}) })
@@ -2771,6 +2820,10 @@ class AndroidPluginNativeCapabilities(
         val summaries = buildJsonArray {
             catalog.filter { it.startsWith(prefix, ignoreCase = true) }.sorted().forEach { entry ->
                 val wKey = entry.substringAfter("::")
+                val envelopePrefix = "rt_${pluginId}_${wKey}_"
+                if (!NativeWidgetSessionStore.matchesActiveScope(appContext, prefs, envelopePrefix) ||
+                    NativeWidgetSessionStore.freshness(appContext, prefs, prefix = envelopePrefix) !in setOf(
+                        NativeWidgetSessionStore.Freshness.FRESH, NativeWidgetSessionStore.Freshness.STALE)) return@forEach
                 val raw = prefs.getString("rt_${pluginId}_$wKey", null) ?: return@forEach
                 val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@forEach
                 add(
@@ -2785,7 +2838,12 @@ class AndroidPluginNativeCapabilities(
                 )
             }
         }
-        sendSuccess(requestId, buildJsonObject { put("widgets", summaries) })
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+            sendSuccess(requestId, buildJsonObject { put("widgets", summaries) })
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后读取小组件")
+        }
     }
 
     private fun resolveStorageStreamUrl(
