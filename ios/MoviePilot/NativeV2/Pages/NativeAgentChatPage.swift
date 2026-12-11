@@ -326,7 +326,7 @@ final class NativeAgentChatStore: ObservableObject {
     historyRequestID = UUID()
     recoveryRequired = false
     let context = conversation.registerRequest(
-      assistantUIID: UUID().uuidString, userUIID: userUIID)
+      assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
     isSending = true
     processingPollTask?.cancel()
     processingPollTask = nil

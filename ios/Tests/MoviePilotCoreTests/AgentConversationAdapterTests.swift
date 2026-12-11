@@ -28,7 +28,7 @@ struct AgentConversationAdapterTests {
     let assistantID = try #require(environment["localAssistantId"] as? String)
     var messages = try decode([AgentConversationMessage].self, sequence["initial"])
     var adapter = AgentConversationAdapter(scopeID: "fixture-scope", sessionID: sessionID)
-    let context = adapter.beginRun(runID: runID, assistantUIID: assistantID)
+    let context = adapter.beginRun(runID: runID, assistantUIID: assistantID, messages: &messages)
     var recoveryRequired = false
     var isProcessing = false
     for action in try #require(sequence["actions"] as? [[String: Any]]) {
@@ -74,7 +74,7 @@ struct AgentConversationAdapterTests {
   @Test func runOwnershipAndSnapshotBoundary() throws {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "local-session")
     var messages = [localMessage()]
-    let old = adapter.beginRun(runID: "run-one", assistantUIID: "local")
+    let old = adapter.beginRun(runID: "run-one", assistantUIID: "local", messages: &messages)
     #expect(
       try adapter.apply(
         eventName: "start",
@@ -84,7 +84,7 @@ struct AgentConversationAdapterTests {
     #expect(adapter.sessionID == "server-session")
     #expect(messages[0].id == "local")
     #expect(messages[0].wireID == "wire")
-    let fresh = adapter.beginRun(runID: "run-two", assistantUIID: "local")
+    let fresh = adapter.beginRun(runID: "run-two", assistantUIID: "local", messages: &messages)
     #expect(!adapter.isCurrent(old))
     #expect(try adapter.snapshot(messages: messages, context: old) == nil)
     let wrongScope = AgentConversationRunContext(
@@ -113,7 +113,7 @@ struct AgentConversationAdapterTests {
         ])
     ]
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
-    let context = adapter.beginRun(assistantUIID: "local")
+    let context = adapter.beginRun(assistantUIID: "local", messages: &messages)
     let event = Data(
       #"{"type":"message_update","target_message":{"id":"local","role":"user","createdAt":999,"content":"","tools":[],"segments":[],"attachments":[],"choices":[],"status":"done","choice_selection":null,"steering_message_id":"wrong"}}"#
         .utf8)
@@ -133,7 +133,7 @@ struct AgentConversationAdapterTests {
   @Test func replacementLegacySegmentsAndEmptyTools() throws {
     var messages = [localMessage()]
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
-    let context = adapter.beginRun(assistantUIID: "local")
+    let context = adapter.beginRun(assistantUIID: "local", messages: &messages)
     let event = Data(
       #"{"type":"message_update","target_message":{"id":"local","content":"new","tools":[{"id":"a","message":""},{"id":"b","message":"B"}],"segments":{},"attachments":[],"choices":[],"status":"done"}}"#
         .utf8)
@@ -163,7 +163,7 @@ struct AgentConversationAdapterTests {
   @Test func wireRoutingAndProtectedSnapshot() throws {
     var messages = [localMessage()]
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
-    let context = adapter.beginRun(assistantUIID: "local")
+    let context = adapter.beginRun(assistantUIID: "local", messages: &messages)
     _ = try adapter.apply(
       eventName: "start",
       data: Data(#"{"session_id":"session","assistant_message_id":"wire"}"#.utf8), context: context,
@@ -196,8 +196,8 @@ struct AgentConversationAdapterTests {
   /// 传统 SSE 完成哨兵属于运输层，不会触发恢复错误或更改正文。
   @Test func transportDoneSentinelDoesNotMutateMessages() throws {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
-    let context = adapter.beginRun(assistantUIID: "local")
     var messages = [localMessage()]
+    let context = adapter.beginRun(assistantUIID: "local", messages: &messages)
     let original = messages
     #expect(
       try adapter.apply(

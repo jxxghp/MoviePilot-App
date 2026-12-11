@@ -16,7 +16,7 @@ import zlib
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
-def agent_history_fixture(rich=False, choice=False, traditional=False):
+def agent_history_fixture(rich=False, choice=False, traditional=False, nullable_choice=False):
     """创建独立、完整的后端历史，特殊模式额外保留待替换的附件和选择元数据。"""
     content = "推荐观看《合成电影 101》，评分 8.4。"
     assistant = {
@@ -40,6 +40,11 @@ def agent_history_fixture(rich=False, choice=False, traditional=False):
             "buttons": [{"label": "合成选项", "callback_data": "synthetic:traditional" if traditional else "agent:choice:agent-choice-fixture:1",
                          "description": "仅执行合成流程"}], "button_rows": [], "status": "pending",
         }]
+        if nullable_choice:
+            assistant["choices"][0].update({
+                "title": "待清除旧标题", "prompt": "待清除旧提示", "selected_value": "待清除旧值",
+                "selected_description": "待清除旧说明",
+            })
     return [{
         "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2, "is_processing": False,
         "messages": [
@@ -358,8 +363,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "music-disabled-refreshed",
                     "agent-message-replacement", "agent-bootstrap-delayed",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
-                    "agent-callback-delayed", "agent-callback-traditional", "agent-steering-ack",
+                    "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
                     "agent-steering-fallback", "agent-protected", "agent-malformed-event",
+                    "agent-foreign-done", "agent-foreign-error",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
                     "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
@@ -502,7 +508,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     ]
                     profile["agent_sessions"] = agent_history_fixture(
                         rich=mode == "agent-message-replacement", choice=mode.startswith("agent-callback-"),
-                        traditional=mode == "agent-callback-traditional")
+                        traditional=mode in {"agent-callback-traditional", "agent-callback-traditional-null"},
+                        nullable_choice=mode == "agent-callback-traditional-null")
             self.reply(200, {"success": True})
             return
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
@@ -2774,7 +2781,7 @@ export async function get(moduleName) {
             return
         try:
             payload = json.loads(body)
-            expected_callback = "synthetic:traditional" if mode == "agent-callback-traditional" else "agent:choice:agent-choice-fixture:1"
+            expected_callback = "synthetic:traditional" if mode in {"agent-callback-traditional", "agent-callback-traditional-null"} else "agent:choice:agent-choice-fixture:1"
             if (payload.get("session_id") != "sess-1" or payload.get("original_message_id") != "m2"
                     or payload.get("callback_data") != expected_callback):
                 raise ValueError()
@@ -2792,7 +2799,7 @@ export async function get(moduleName) {
                 "message": "合成后续命令", "already_selected": "false", "display_message": "合成选项", "traditional": False,
             }})
             return
-        traditional = mode == "agent-callback-traditional"
+        traditional = mode in {"agent-callback-traditional", "agent-callback-traditional-null"}
         selection = {
             "choice_id": "agent-choice-fixture", "title": "合成选择卡", "prompt": "请选择合成后续操作",
             "selected_label": "合成选项", "selected_value": "合成后续命令",
@@ -2807,6 +2814,16 @@ export async function get(moduleName) {
             "original_chat_id": "traditional-chat-fixture" if traditional else None,
             "choice_selection": None if traditional else selection, "feedback": None if traditional else feedback,
         }
+        if mode == "agent-callback-traditional-null":
+            # 传统来源可显式清空，不能被客户端缺省来源和旧卡片展示值补回。
+            data.update({
+                "original_message_id": None, "original_chat_id": None,
+                "choice_selection": {
+                    "choice_id": "agent-choice-fixture", "title": None, "prompt": "",
+                    "selected_label": None, "selected_value": None, "selected_description": None,
+                    "buttons": [], "button_rows": [],
+                },
+            })
         self.reply(200, {"success": True, "message": "", "data": data})
 
     def agent_controlled_stream(self, name, mode, payload, ordinal):
@@ -2850,6 +2867,16 @@ export async function get(moduleName) {
                                         "message": "等待合成检索", "status": "running"})
                 self.write_agent_frame({"type": "thinking", "assistant_message_id": assistant_id,
                                         "status": "running", "started_at": 3100})
+            if mode in {"agent-foreign-done", "agent-foreign-error"}:
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-foreign-pending", "tool_name": "search",
+                                        "message": "当前请求仍在执行", "status": "running"})
+                foreign = {"type": "done" if mode == "agent-foreign-done" else "error", "assistant_message_id": "m2"}
+                if mode == "agent-foreign-error":
+                    foreign["message"] = "不应显示的外来错误"
+                self.write_agent_frame(foreign)
+                with self.server.lock:
+                    self.server.profiles[name]["counts"]["agent-foreign-terminal-sent"] += 1
             if mode == "agent-protected":
                 self.write_agent_frame({"content": "合成敏感凭据"}, event="interaction-protected")
                 self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文后段"})
@@ -2861,6 +2888,10 @@ export async function get(moduleName) {
             if mode == "agent-protected":
                 self.write_agent_frame({"content": "迟到合成敏感凭据"}, event="interaction-protected")
                 self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文尾段"})
+            elif mode in {"agent-foreign-done", "agent-foreign-error"}:
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-foreign-pending", "status": "done"})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "自有终态前的后段"})
             elif mode == "agent-steering-ack":
                 display = {"id": "user-steering", "role": "user", "createdAt": 3000, "status": "done",
                            "content": "实时补充", "tools": [], "segments": [{"type": "text", "content": "实时补充"}],
@@ -2932,8 +2963,17 @@ export async function get(moduleName) {
                     }.items()
                 )
                 counts["agent-followup-original-chat"] += payload.get("original_chat_id") == "traditional-chat-fixture"
+                if mode == "agent-callback-traditional-null":
+                    counts["agent-followup-original-message-null"] += "original_message_id" in payload and payload["original_message_id"] is None
+                    counts["agent-followup-original-chat-null"] += "original_chat_id" in payload and payload["original_chat_id"] is None
+                    counts["agent-followup-selection-null-exact"] += selection == {
+                        "choice_id": "agent-choice-fixture", "title": None, "prompt": "",
+                        "selected_label": None, "selected_value": None, "selected_description": None,
+                        "buttons": [], "button_rows": [],
+                    }
             # 继续使用普通真实 SSE，断言由 UI 请求计数负责，夹具不会替客户端构造正确载荷。
-        if mode in {"agent-steering-ack", "agent-steering-fallback", "agent-protected", "agent-malformed-event"}:
+        if mode in {"agent-steering-ack", "agent-steering-fallback", "agent-protected", "agent-malformed-event",
+                    "agent-foreign-done", "agent-foreign-error"}:
             self.agent_controlled_stream(name, mode, payload, ordinal)
             return
         assistant_id = f"assistant-server-{ordinal}"

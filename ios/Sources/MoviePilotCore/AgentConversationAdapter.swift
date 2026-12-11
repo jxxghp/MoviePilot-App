@@ -429,18 +429,27 @@ public struct AgentConversationAdapter: Sendable {
     self.clock = clock
   }
 
-  /// 兼容旧调用方的新主流入口；明确替换上一运行。
-  public mutating func beginRun(runID: String = UUID().uuidString, assistantUIID: String)
-    -> AgentConversationRunContext
-  {
+  /// 明确替换全部运行，先在唯一消息数组中退役旧请求的活动展示，再登记新主流。
+  public mutating func beginRun(
+    runID: String = UUID().uuidString, assistantUIID: String,
+    messages: inout [AgentConversationMessage]
+  ) -> AgentConversationRunContext {
+    for runID in Array(requests.keys) {
+      guard var state = requests[runID] else { continue }
+      retire(&state, messages: &messages)
+    }
     requests = [:]
-    return registerRequest(runID: runID, assistantUIID: assistantUIID)
+    return registerRequest(runID: runID, assistantUIID: assistantUIID, messages: &messages)
   }
 
-  /// 登记独立 HTTP 请求；服务端可以把补充输入回退为新主流，旧主流仍须消费。
+  /// 不同运行独立登记；复用运行名时只退役被替换请求拥有的活动展示，保留并行请求。
   public mutating func registerRequest(
-    runID: String = UUID().uuidString, assistantUIID: String, userUIID: String? = nil
+    runID: String = UUID().uuidString, assistantUIID: String, userUIID: String? = nil,
+    messages: inout [AgentConversationMessage]
   ) -> AgentConversationRunContext {
+    if var previous = requests[runID] {
+      retire(&previous, messages: &messages)
+    }
     let context = AgentConversationRunContext(
       scopeID: scopeID, runID: runID, sessionID: sessionID, assistantUIID: assistantUIID,
       generation: nextOrder)
@@ -456,20 +465,28 @@ public struct AgentConversationAdapter: Sendable {
   public mutating func cancelRequests(messages: inout [AgentConversationMessage]) {
     for runID in Array(requests.keys) {
       guard var state = requests[runID], state.open else { continue }
-      state.open = false
-      for index in messages.indices where state.ownedAssistantIDs.contains(messages[index].id) {
-        if messages[index].status == "streaming" { messages[index].status = "cancelled" }
-        if messages[index].thinking != nil { messages[index].thinking = false }
-        for tool in messages[index].tools.indices
-        where messages[index].tools[tool].status == "running" {
-          messages[index].tools[tool].status = "cancelled"
-        }
-      }
+      retire(&state, messages: &messages)
       requests[runID] = state
     }
     callbackTransactions = [:]
     protectedDeliveries = []
     protectedGeneration = UUID()
+  }
+
+  /// 请求取消或被替换时仅终止其拥有的活动项，正文、历史及既有成功和失败结果保持原样。
+  private func retire(
+    _ state: inout RequestState, messages: inout [AgentConversationMessage]
+  ) {
+    guard state.open else { return }
+    state.open = false
+    for index in messages.indices where state.ownedAssistantIDs.contains(messages[index].id) {
+      if messages[index].status == "streaming" { messages[index].status = "cancelled" }
+      if messages[index].thinking != nil { messages[index].thinking = false }
+      for tool in messages[index].tools.indices
+      where messages[index].tools[tool].status == "running" {
+        messages[index].tools[tool].status = "cancelled"
+      }
+    }
   }
 
   /// 取消整个会话的登记及回调事务，所有迟到结果失效。
@@ -557,6 +574,21 @@ public struct AgentConversationAdapter: Sendable {
     ]
     guard known.contains(type) else { return .ignored }
     let validated = try AgentConversationEventValidation.validate(type, object: object)
+    if ["done", "error"].contains(type), let suppliedID = object["assistant_message_id"] {
+      guard let wireID = Self.string(suppliedID),
+        let index = messages.firstIndex(where: { $0.wireID == wireID }),
+        messages[index].id == state.currentAssistantID
+          || state.ownedAssistantIDs.contains(messages[index].id)
+      else { return .recoveryRequired }
+    }
+    if type == "start", state.channel != "steering",
+      let wireID = Self.string(object["assistant_message_id"]),
+      let index = messages.firstIndex(where: { $0.wireID == wireID }),
+      messages[index].id != state.currentAssistantID
+        && !state.ownedAssistantIDs.contains(messages[index].id)
+    {
+      return .recoveryRequired
+    }
     commitRequestState = true
     if type == "interaction-protected" {
       if protectedPresentationActive && state.protectedGeneration == protectedGeneration,
@@ -590,12 +622,13 @@ public struct AgentConversationAdapter: Sendable {
     }
     switch type {
     case "start":
-      if let session = Self.string(object["session_id"]) { sessionID = session }
       if let wireID = Self.string(object["assistant_message_id"]) {
         guard bindAssistant(wireID, state: &state, messages: &messages) else {
+          commitRequestState = false
           return .recoveryRequired
         }
       }
+      if let session = Self.string(object["session_id"]) { sessionID = session }
       return .applied
     case "message_update":
       guard let target = object["target_message"] as? [String: Any],

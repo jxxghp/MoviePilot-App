@@ -2760,6 +2760,41 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 传统回执的明确 null 清除旧标题和来源；真实续发必须原样保留选择 null，双击只消费一次。
+  func testNativeAgentTraditionalCallbackNullClearsOldCardAndContinuesOnce() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-callback-traditional-null")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    XCTAssertTrue(app.staticTexts["待清除旧标题"].exists)
+    XCTAssertTrue(app.staticTexts["待清除旧提示"].exists)
+    choice.doubleTap()
+    XCTAssertTrue(app.staticTexts["已选择：合成选项"].waitForExistence(timeout: 8))
+    try await waitForAgentFixtureCount("agent-followup-selection-null-exact")
+    XCTAssertTrue(app.staticTexts["待清除旧标题"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["待清除旧提示"].exists)
+    XCTAssertFalse(choice.exists)
+    XCTAssertTrue(
+      app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS %@", "已收到「CALLBACK:synthetic-traditional」")
+      )
+      .firstMatch.waitForExistence(timeout: 8))
+    // 给已排队的双击回调机会返回；精确 null 计数来自真实 POST 载荷，未由夹具补齐。
+    try await Task.sleep(for: .milliseconds(300))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    for key in [
+      "agent-followup-original-message-null", "agent-followup-original-chat-null",
+      "agent-followup-selection-null-exact", "agent-followup-echo-false",
+      "agent-followup-session-sess-1",
+    ] {
+      XCTAssertEqual(counts["a"]?[key], 1)
+    }
+    XCTAssertEqual(app.webViews.count, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 回调等待期间新建会话，放行旧成功回执不能选中新卡片或发起旧会话续流。
   func testNativeAgentLateCallbackCannotWriteNewConversation() async throws {
     let app = try await signInToNativeBusiness(mode: "agent-callback-delayed")
@@ -2837,6 +2872,58 @@ final class NativeV2EntryTests: XCTestCase {
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
     XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 没有 message/content 的外来 done 不能提前关闭当前请求或把运行工具改成错误。
+  func testNativeAgentForeignDoneWithoutBodyKeepsCurrentRequestOpen() async throws {
+    try await verifyNativeAgentForeignTerminal(mode: "agent-foreign-done")
+  }
+
+  /// 外来 error 只触发明确恢复提示，当前主流仍能接收自己的后续正文和终态。
+  func testNativeAgentForeignErrorKeepsCurrentRequestOpen() async throws {
+    try await verifyNativeAgentForeignTerminal(mode: "agent-foreign-error")
+  }
+
+  /// 外来终态已被实际 Store 消费后观察 Stop 和工具，再由网络屏障放行自有尾帧。
+  private func verifyNativeAgentForeignTerminal(mode: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: mode)
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证外来终态", app: app)
+    try await waitForAgentFixtureCount("agent-foreign-terminal-sent")
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(
+      app.staticTexts["会话消息已变化，请重新打开会话记录。"].waitForExistence(timeout: 8))
+    let running = app.descendants(matching: .any)["native-agent-tool-tool-foreign-pending-running"]
+    XCTAssertTrue(running.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertTrue(app.staticTexts["主流前段"].exists)
+    XCTAssertFalse(app.staticTexts["不应显示的外来错误"].exists)
+    XCTAssertFalse(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "自有终态前的后段")).firstMatch
+        .exists)
+
+    try await releaseAgentFixturePhase("main")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "自有终态前的后段"))
+        .firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-agent-tool-tool-foreign-pending-done"]
+        .waitForExistence(timeout: 8))
+    XCTAssertFalse(running.exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["不应显示的外来错误"].exists)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-agent-message-assistant-server-1"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-foreign-terminal-sent"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-released"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/sess-1/stop"] ?? 0, 0)
+    XCTAssertEqual(app.webViews.count, 0)
     XCTAssertEqual(counts["unexpected"], [:])
   }
 

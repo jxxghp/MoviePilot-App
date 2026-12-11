@@ -142,6 +142,203 @@ struct AgentConversationCallbackTests {
     #expect(messages[0].choices[0].selectedLabel == "A")
   }
 
+  /// 可空反馈优先于选择快照，明确 null 清除旧标题并保留续发快照中的空值。
+  @Test(arguments: ["feedback", "selection"])
+  func explicitNullTitleUsesPresenceInsteadOfNilFallback(_ source: String) throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    var selected = selection()
+    var acknowledged = feedback()
+    if source == "feedback" {
+      acknowledged["title"] = .null
+      selected["title"] = .string("selection title")
+    } else {
+      acknowledged.removeValue(forKey: "title")
+      selected["title"] = .null
+    }
+    var value = valid()
+    value["choice_selection"] = .object(selected)
+    value["feedback"] = .object(acknowledged)
+    let outcome = try adapter.applyCallback(
+      callback(value), transaction: transaction, messages: &messages)
+    #expect(messages[0].choices[0].title == nil)
+    guard case .followUp(let command) = outcome else {
+      Issue.record("合法空标题回执没有续发")
+      return
+    }
+    #expect(command.payload["choice_selection"] == .object(selected))
+  }
+
+  /// 传统回执都省略的字段保留旧值，不把缺省误判成清空或覆盖已有选择标签。
+  @Test func omittedTraditionalFieldsPreserveExistingChoiceValues() throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    messages[0].choices[0].selectedLabel = "old label"
+    messages[0].choices[0].selectedValue = "old value"
+    messages[0].choices[0].selectedDescription = "old description"
+    let old = messages[0].choices[0]
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    _ = try adapter.applyCallback(
+      callback(traditional()), transaction: transaction, messages: &messages)
+    let updated = messages[0].choices[0]
+    #expect(updated.title == old.title)
+    #expect(updated.prompt == old.prompt)
+    #expect(updated.buttons == old.buttons)
+    #expect(updated.buttonRows == old.buttonRows)
+    #expect(updated.selectedLabel == old.selectedLabel)
+    #expect(updated.selectedValue == old.selectedValue)
+    #expect(updated.selectedDescription == old.selectedDescription)
+    #expect(updated.status == "selected")
+  }
+
+  /// 传统选择快照允许 null 值清除旧字段，空标签仍按实际点击按钮补显示文字。
+  @Test func traditionalSelectionNullClearsValuesAndPreservesWirePresence() throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    messages[0].choices[0].selectedLabel = "old label"
+    messages[0].choices[0].selectedValue = "old value"
+    messages[0].choices[0].selectedDescription = "old description"
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    let selected: [String: JSONValue] = [
+      "choice_id": .string("c"), "title": .null, "selected_label": .null,
+      "selected_value": .null, "selected_description": .null,
+    ]
+    var value = traditional()
+    value["choice_selection"] = .object(selected)
+    let outcome = try adapter.applyCallback(
+      callback(value), transaction: transaction, messages: &messages)
+    let updated = messages[0].choices[0]
+    #expect(updated.title == nil)
+    #expect(updated.selectedLabel == "A")
+    #expect(updated.selectedValue == nil)
+    #expect(updated.selectedDescription == nil)
+    guard case .followUp(let command) = outcome else {
+      Issue.record("传统明确空值回执没有续发")
+      return
+    }
+    #expect(command.payload["choice_selection"] == .object(selected))
+  }
+
+  /// 明确空字符串和空集合覆盖旧卡片，而不是触发缺省回退恢复原布局。
+  @Test func emptyPromptAndCollectionsReplaceOldChoiceFields() throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    var selected = selection()
+    var acknowledged = feedback()
+    for key in ["buttons", "button_rows"] {
+      selected[key] = .array([])
+      acknowledged[key] = .array([])
+    }
+    selected["prompt"] = .string("")
+    acknowledged["prompt"] = .string("")
+    selected["selected_description"] = .null
+    acknowledged["selected_description"] = .null
+    var value = valid()
+    value["choice_selection"] = .object(selected)
+    value["feedback"] = .object(acknowledged)
+    _ = try adapter.applyCallback(
+      callback(value), transaction: transaction, messages: &messages)
+    #expect(messages[0].choices[0].prompt.isEmpty)
+    #expect(messages[0].choices[0].buttons.isEmpty)
+    #expect(messages[0].choices[0].buttonRows.isEmpty)
+    #expect(messages[0].choices[0].selectedDescription == nil)
+  }
+
+  /// 来源字段只有缺省时才能回退，显式 null 必须穿过解码和续发负载保持为空。
+  @Test(arguments: [false, true])
+  func explicitNullOriginsRemainDifferentFromAbsentFields(_ explicitNull: Bool) throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    var value = traditional()
+    if explicitNull {
+      value["original_message_id"] = .null
+      value["original_chat_id"] = .null
+    }
+    let receipt = try callback(value)
+    #expect(receipt.originalMessageID == (explicitNull ? JSONValue.null : nil))
+    #expect(receipt.originalChatID == (explicitNull ? JSONValue.null : nil))
+    let outcome = try adapter.applyCallback(
+      receipt, transaction: transaction, messages: &messages)
+    guard case .followUp(let command) = outcome else {
+      Issue.record("来源回执没有续发")
+      return
+    }
+    #expect(command.payload["original_message_id"] == (explicitNull ? .null : .string("wire")))
+    #expect(command.payload["original_chat_id"] == (explicitNull ? JSONValue.null : nil))
+  }
+
+  /// 选择快照重新编码必须保留原来的缺省、明确 null 和空集合，不补字段也不丢空值。
+  @Test func selectionReencodingPreservesAbsentNullAndEmptyCollections() throws {
+    let minimal: [String: JSONValue] = ["choice_id": .string("c")]
+    let nullable: [String: JSONValue] = [
+      "choice_id": .string("c"), "title": .null, "selected_label": .null,
+      "selected_value": .null, "selected_description": .null, "prompt": .string(""),
+      "buttons": .array([]), "button_rows": .array([]),
+    ]
+    let absentDescription: JSONValue = .object([
+      "label": .string("A"), "callback_data": .string("select-a"),
+    ])
+    let nullDescription: JSONValue = .object([
+      "label": .string("B"), "callback_data": .string("select-b"), "description": .null,
+    ])
+    let nested: [String: JSONValue] = [
+      "choice_id": .string("c"),
+      "buttons": .array([absentDescription, nullDescription]),
+      "button_rows": .array([.array([nullDescription, absentDescription])]),
+    ]
+    for value in [minimal, nullable, nested] {
+      let decoded = try JSONDecoder().decode(
+        AgentConversationSelection.self, from: JSONEncoder().encode(value))
+      let encoded = try JSONDecoder().decode(
+        JSONValue.self, from: JSONEncoder().encode(decoded))
+      #expect(encoded == .object(value))
+    }
+  }
+
+  /// 非空类型字段的 null 是非法回执，拒绝后卡片与事务都保持原状且仍可领取合法结果。
+  @Test(arguments: [
+    "selection-prompt", "selection-buttons", "selection-button_rows",
+    "feedback-prompt", "feedback-buttons", "feedback-button_rows",
+  ])
+  func nullForRequiredValueTypesRejectsAtomically(_ variant: String) throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    let original = messages
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    var value = valid()
+    let parts = variant.split(separator: "-", maxSplits: 1).map(String.init)
+    let key = parts[0] == "selection" ? "choice_selection" : "feedback"
+    var fields = parts[0] == "selection" ? selection() : feedback()
+    fields[parts[1]] = .null
+    value[key] = .object(fields)
+    #expect(throws: (any Error).self) {
+      _ = try adapter.applyCallback(
+        callback(value), transaction: transaction, messages: &messages)
+    }
+    #expect(messages == original)
+    let outcome = try adapter.applyCallback(
+      callback(valid()), transaction: transaction, messages: &messages)
+    guard case .followUp = outcome else {
+      Issue.record("拒绝非法空值后事务已被提前消费")
+      return
+    }
+  }
+
   /// 构造受同一认证作用域约束的归约器。
   private func makeAdapter() -> AgentConversationAdapter {
     .init(scopeID: "scope", sessionID: "session")
@@ -163,6 +360,14 @@ struct AgentConversationCallbackTests {
       "display_message": .string("description"), "session_id": .string("session"),
       "traditional": .bool(false), "choice_selection": .object(selection()),
       "feedback": .object(feedback()),
+    ]
+  }
+
+  /// 构造不强制携带 Agent 选择收据的合法传统回调，便于验证字段缺省语义。
+  private func traditional() -> [String: JSONValue] {
+    [
+      "message": .string("CALLBACK:select-a"), "already_selected": .bool(false),
+      "display_message": .string("select-a"), "traditional": .bool(true),
     ]
   }
 

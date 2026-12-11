@@ -22,6 +22,99 @@ struct AgentConversationSequenceTests {
     #expect(actual.count == Self.sequenceIDs.count)
   }
 
+  /// 实际 API 解包、类型解码、卡片更新和续发写入均保留 null、缺省与空值，不经黄金序列归一化。
+  @Test(arguments: ["null", "absent", "empty"])
+  func callbackFieldPresenceSurvivesTransportAndFollowUp(_ variant: String) async throws {
+    let client = try client()
+    defer { client.cancel() }
+    AgentSequenceURLProtocol.state.reset()
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages = try JSONDecoder().decode(
+      [AgentConversationMessage].self,
+      from: Data(
+        #"[{"id":"wire","role":"assistant","createdAt":1000,"content":"","choices":[{"id":"c","title":"old title","prompt":"old prompt","buttons":[{"label":"A","callback_data":"select-a"}],"button_rows":[],"status":"pending","selected_value":"old value","selected_description":"old description"}]}]"#
+          .utf8))
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    let transaction = try #require(pending)
+    var selection: [String: JSONValue] = ["choice_id": .string("c")]
+    var data: [String: JSONValue] = [
+      "message": .string("continue"), "already_selected": .bool(false),
+      "display_message": .string("selected"), "traditional": .bool(true),
+      "session_id": .string("session"),
+    ]
+    if variant != "absent" {
+      for field in ["title", "selected_label", "selected_value", "selected_description"] {
+        selection[field] = variant == "null" ? .null : .string("")
+      }
+      selection["prompt"] = .string("")
+      selection["buttons"] = .array([])
+      selection["button_rows"] = .array([])
+      data["original_message_id"] = .null
+      data["original_chat_id"] = .null
+    }
+    data["choice_selection"] = .object(selection)
+    let response: [String: JSONValue] = [
+      "success": .bool(true), "message": .string(""), "data": .object(data),
+    ]
+    AgentSequenceURLProtocol.state.prepare(
+      body: try JSONEncoder().encode(response), headers: ["Content-Type": "application/json"])
+    let callbackEndpoint = try APIEndpoint(
+      path: ["message", "agent", "callback"], method: .post,
+      body: JSONEncoder().encode(["callback_data": "select-a", "session_id": "session"]))
+    let received = try await client.request(
+      callbackEndpoint, as: AgentConversationCallbackData.self)
+    let outcome = try adapter.applyCallback(
+      received.value, transaction: transaction, messages: &messages)
+    guard case .followUp(let command) = outcome else {
+      Issue.record("合法传统回执没有生成续发")
+      return
+    }
+    let card = try #require(messages.first?.choices.first)
+    switch variant {
+    case "null":
+      #expect(card.title == nil)
+      #expect(card.selectedValue == nil)
+      #expect(card.selectedDescription == nil)
+      #expect(card.selectedLabel == "A")
+    case "empty":
+      #expect(card.title == "")
+      #expect(card.selectedValue == "")
+      #expect(card.selectedDescription == "")
+      #expect(card.selectedLabel == "")
+    default:
+      #expect(card.title == "old title")
+      #expect(card.selectedValue == "old value")
+      #expect(card.selectedDescription == "old description")
+    }
+    #expect(card.prompt == (variant == "absent" ? "old prompt" : ""))
+    #expect(card.buttons.count == (variant == "absent" ? 1 : 0))
+    #expect(command.payload["choice_selection"] == .object(selection))
+    #expect(
+      command.payload["original_message_id"] == (variant == "absent" ? .string("wire") : .null))
+    #expect(command.payload["original_chat_id"] == (variant == "absent" ? nil : .null))
+    AgentSequenceURLProtocol.state.prepare(
+      body: Data("data: [DONE]\n\n".utf8),
+      headers: ["Content-Type": "text/event-stream; charset=utf-8"])
+    let followUp = try APIEndpoint(
+      path: ["message", "agent", "stream"], method: .post,
+      body: JSONEncoder().encode(command.payload), responseContract: .eventStream)
+    var frameCount = 0
+    for try await frame in client.streamEvents(
+      followUp, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+    {
+      #expect(frame.data == "[DONE]")
+      frameCount += 1
+    }
+    #expect(frameCount == 1)
+    let sent = try #require(AgentSequenceURLProtocol.state.bodies().last)
+    #expect(try JSONDecoder().decode([String: JSONValue].self, from: sent) == command.payload)
+    let replay = try adapter.applyCallback(
+      received.value, transaction: transaction, messages: &messages)
+    #expect(replay == .rejected)
+    #expect(AgentSequenceURLProtocol.state.requests().count == 2)
+  }
+
   /// 十条独立预期逐字段验证；控制头只取 HTTP 响应，不以夹具 channel 代替真实分类。
   @Test(arguments: sequenceIDs)
   func sharedProductionSequence(_ id: String) async throws {
@@ -33,7 +126,8 @@ struct AgentConversationSequenceTests {
       clock: { environment.clockMs })
     adapter.setProtectedPresentationActive(true)
     let main = adapter.registerRequest(
-      runID: environment.mainRunID, assistantUIID: environment.localAssistantID)
+      runID: environment.mainRunID, assistantUIID: environment.localAssistantID, messages: &messages
+    )
     var contexts = [main.runID: main]
     var transaction: AgentConversationCallbackTransaction?
     var followUps: [AgentConversationFollowUp] = []
@@ -114,7 +208,8 @@ struct AgentConversationSequenceTests {
         context = existing
       } else {
         context = adapter.registerRequest(
-          runID: action.context.runID, assistantUIID: "local-\(action.context.runID)")
+          runID: action.context.runID, assistantUIID: "local-\(action.context.runID)",
+          messages: &messages)
         contexts[action.context.runID] = context
       }
       var headers = ["Content-Type": "text/event-stream; charset=utf-8"]
@@ -324,11 +419,13 @@ private final class AgentSequenceURLState: @unchecked Sendable {
   private var responseBody = Data()
   private var responseHeaders: [String: String] = [:]
   private var captured: [URLRequest] = []
+  private var capturedBodies: [Data] = []
 
   /// 每条黄金序列从空捕获开始，不跨序列保存请求或结果。
   func reset() {
     lock.withLock {
       captured = []
+      capturedBodies = []
       responseBody = Data()
       responseHeaders = [:]
     }
@@ -346,12 +443,32 @@ private final class AgentSequenceURLState: @unchecked Sendable {
   func answer(_ request: URLRequest) -> (Data, [String: String]) {
     lock.withLock {
       captured.append(request)
+      capturedBodies.append(bodyBytes(request))
       return (responseBody, responseHeaders)
     }
   }
 
   /// 只向断言返回内存副本，不把合成认证头或请求写入日志。
   func requests() -> [URLRequest] { lock.withLock { captured } }
+
+  /// 返回已发送请求的原始 JSON 字节，精确核对显式 null，避免归一化丢失证据。
+  func bodies() -> [Data] { lock.withLock { capturedBodies } }
+
+  /// URLSession 可将 body 转换为流；只在合成协议边界完整捕获，不替业务编码器修改内容。
+  private func bodyBytes(_ request: URLRequest) -> Data {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let count = stream.read(&buffer, maxLength: buffer.count)
+      if count <= 0 { break }
+      data.append(contentsOf: buffer.prefix(count))
+    }
+    return data
+  }
 }
 
 /// 逐字节返回原始 SSE，真实 APIClient 必须自行处理 UTF-8、空行、命名事件与控制头。

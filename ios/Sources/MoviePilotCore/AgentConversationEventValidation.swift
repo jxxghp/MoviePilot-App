@@ -18,11 +18,11 @@ enum AgentConversationEventValidation {
     if let suppliedType = object["type"] as? String, suppliedType != type {
       throw AgentConversationError.invalidEvent
     }
-    try string(object, "assistant_message_id", nonempty: true)
+    try string(object, "assistant_message_id", nonempty: true, identity: true)
     switch type {
     case "start":
       try keys(object, allowed: ["session_id"])
-      try string(object, "session_id", required: true, nonempty: true)
+      try string(object, "session_id", required: true, nonempty: true, identity: true)
     case "delta":
       try keys(object, allowed: ["content", "delta", "text"])
       for field in ["content", "delta", "text"] { try string(object, field) }
@@ -32,7 +32,9 @@ enum AgentConversationEventValidation {
     case "tool":
       try keys(
         object, allowed: ["tool_id", "tool_call_id", "id", "tool_name", "message", "status"])
-      for field in ["tool_id", "tool_call_id", "id"] { try string(object, field, nonempty: true) }
+      for field in ["tool_id", "tool_call_id", "id"] {
+        try string(object, field, nonempty: true, identity: true)
+      }
       try string(object, "tool_name", nullable: true)
       try string(object, "message")
       try oneOf(object, "status", values: ["running", "done", "error"])
@@ -72,9 +74,9 @@ enum AgentConversationEventValidation {
           "createdAt",
         ])
       try oneOf(object, "status", values: ["queued", "applied"], required: true)
-      try string(object, "message_id", required: true, nonempty: true)
+      try string(object, "message_id", required: true, nonempty: true, identity: true)
       try string(object, "content")
-      try string(object, "continuation_message_id", nonempty: true)
+      try string(object, "continuation_message_id", nonempty: true, identity: true)
       try number(object, "createdAt")
       if let nested = object["display_message"] {
         try message(dictionary(nested))
@@ -116,12 +118,12 @@ enum AgentConversationEventValidation {
         "choices", "choice_selection", "steering_message_id", "thinking", "thinking_started_at",
         "thinking_elapsed_ms",
       ])
-    try string(object, "id", required: true, nonempty: true)
+    try string(object, "id", required: true, nonempty: true, identity: true)
     try oneOf(object, "role", values: ["user", "assistant", "system"], required: !replacement)
     try number(object, "createdAt", required: !replacement)
     try string(object, "content", required: replacement)
     try string(object, "status", required: replacement)
-    try string(object, "steering_message_id", nonempty: true, nullable: true)
+    try string(object, "steering_message_id", nonempty: true, nullable: true, identity: true)
     if let value = object["thinking"],
       !(value is NSNumber && CFGetTypeID(value as! NSNumber) == CFBooleanGetTypeID())
     {
@@ -139,7 +141,9 @@ enum AgentConversationEventValidation {
       guard ["id", "tool_id", "tool_call_id"].contains(where: { tool[$0] != nil }) else {
         throw AgentConversationError.invalidEvent
       }
-      for field in ["id", "tool_id", "tool_call_id"] { try string(tool, field, nonempty: true) }
+      for field in ["id", "tool_id", "tool_call_id"] {
+        try string(tool, field, nonempty: true, identity: true)
+      }
       try string(tool, "tool_name", nullable: true)
       try string(tool, "status")
       try string(tool, "message")
@@ -173,7 +177,7 @@ enum AgentConversationEventValidation {
     }
     if let selection = object["choice_selection"], !(selection is NSNull) {
       let selection = try dictionary(selection)
-      try string(selection, "choice_id", required: true, nonempty: true)
+      try string(selection, "choice_id", required: true, nonempty: true, identity: true)
       try onlyKeys(
         selection,
         allowed: [
@@ -219,7 +223,7 @@ enum AgentConversationEventValidation {
         "id", "title", "prompt", "buttons", "button_rows", "status", "selected_label",
         "selected_value", "selected_description",
       ])
-    try string(object, "id", required: true, nonempty: true)
+    try string(object, "id", required: true, nonempty: true, identity: true)
     for field in ["title", "selected_label", "selected_value", "selected_description"] {
       try string(object, field, nullable: true)
     }
@@ -251,17 +255,19 @@ enum AgentConversationEventValidation {
     guard Set(object.keys).isSubset(of: allowed) else { throw AgentConversationError.invalidEvent }
   }
 
-  /// 必需字符串与合法 null 显式区分，不允许坏类型被默认值吞掉。
+  /// 必需字符串与合法 null 显式区分；身份拒绝纯空白但保留原始精确值，显示文本不裁剪。
   private static func string(
     _ object: [String: Any], _ key: String, required: Bool = false, nonempty: Bool = false,
-    nullable: Bool = false
+    nullable: Bool = false, identity: Bool = false
   ) throws {
     guard let value = object[key] else {
       if required { throw AgentConversationError.invalidEvent }
       return
     }
     if nullable && value is NSNull { return }
-    guard let value = value as? String, !nonempty || !value.isEmpty else {
+    guard let value = value as? String, !nonempty || !value.isEmpty,
+      !identity || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else {
       throw AgentConversationError.invalidEvent
     }
   }

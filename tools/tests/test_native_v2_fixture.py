@@ -394,7 +394,7 @@ class NativeFixtureTests(unittest.TestCase):
     def callback_request(self):
         """发送生产按钮提交的原会话与服务端消息身份。"""
         with self.server.lock:
-            traditional = self.server.profiles["a"]["mode"] == "agent-callback-traditional"
+            traditional = self.server.profiles["a"]["mode"] in {"agent-callback-traditional", "agent-callback-traditional-null"}
         return self.request("/a/api/v1/message/agent/callback", json.dumps({
             "session_id": "sess-1", "original_message_id": "m2",
             "callback_data": "synthetic:traditional" if traditional else "agent:choice:agent-choice-fixture:1",
@@ -460,6 +460,96 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(counts["a"]["agent-followup-original-m2"], 1)
         self.assertEqual(counts["a"]["agent-followup-selection-complete"], 1)
         self.assertEqual(len(self.read_agent_history()["messages"]), before + 1)
+
+    def test_agent_traditional_callback_nulls_remain_explicit_in_real_receipt_and_followup(self):
+        """传统回执清除旧可空字段，只有实际提交的 null 来源和完整选择才记为正确续发。"""
+        self.configure_agent_mode("agent-callback-traditional-null")
+        history = self.read_agent_history()
+        self.assert_agent_contract("SessionDetail", history)
+        card = history["messages"][1]["choices"][0]
+        self.assertEqual(card["title"], "待清除旧标题")
+        self.assertEqual(card["selected_value"], "待清除旧值")
+        self.assertEqual(card["selected_description"], "待清除旧说明")
+        self.assertNotIn("selected_label", card)
+        status, response = self.callback_request()
+        self.assertEqual(status, 200)
+        self.assert_agent_contract("CallbackResponse", response)
+        data = response["data"]
+        self.assertTrue(data["traditional"])
+        self.assertIsNone(data["feedback"])
+        self.assertIsNone(data["original_message_id"])
+        self.assertIsNone(data["original_chat_id"])
+        expected_selection = {
+            "choice_id": "agent-choice-fixture", "title": None, "prompt": "",
+            "selected_label": None, "selected_value": None, "selected_description": None,
+            "buttons": [], "button_rows": [],
+        }
+        self.assertEqual(data["choice_selection"], expected_selection)
+        self.assertEqual(self.read_agent_history(), history)
+        _, initial_counts = self.request("/__native/stats")
+        self.assertNotIn("POST api/v1/message/agent/stream", initial_counts["a"])
+        # 错误省略和错误还原旧值都经过网络；服务端只能记录，不能替客户端补正确字段。
+        self.agent_stream_events({"session_id": "sess-1", "text": data["message"], "echo_user": False})
+        self.agent_stream_events({"session_id": "sess-1", "text": data["message"], "echo_user": False,
+                                  "original_message_id": "m2", "original_chat_id": "old-chat",
+                                  "choice_selection": {"choice_id": "agent-choice-fixture", "title": "old"}})
+        _, wrong_counts = self.request("/__native/stats")
+        for key in ("agent-followup-original-message-null", "agent-followup-original-chat-null", "agent-followup-selection-null-exact"):
+            self.assertEqual(wrong_counts["a"][key], 0)
+        before = len(self.read_agent_history()["messages"])
+        self.agent_stream_events({"session_id": "sess-1", "text": data["message"], "echo_user": False,
+                                  "original_message_id": None, "original_chat_id": None,
+                                  "choice_selection": data["choice_selection"]})
+        _, counts = self.request("/__native/stats")
+        for key in ("agent-followup-original-message-null", "agent-followup-original-chat-null", "agent-followup-selection-null-exact"):
+            self.assertEqual(counts["a"][key], 1)
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/callback"], 1)
+        self.assertEqual(len(self.read_agent_history()["messages"]), before + 1)
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_foreign_terminals_arrive_before_controlled_owned_tail(self):
+        """外来 done 无正文、error 合法带消息；网络仍保持开放并只在放行后发送自有工具和终态。"""
+        for terminal in ("done", "error"):
+            with self.subTest(terminal=terminal):
+                self.configure_agent_mode("agent-foreign-" + terminal)
+                history = self.read_agent_history()
+                request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"foreign terminal"}',
+                                  headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+                with urlopen(request, timeout=5) as response:
+                    initial = []
+                    while len(initial) < 4:
+                        line = response.readline().decode()
+                        if line.startswith("data: "):
+                            event = json.loads(line.removeprefix("data: "))
+                            self.assert_agent_contract("Event", event)
+                            initial.append(event)
+                    self.assertEqual([event["type"] for event in initial], ["start", "delta", "tool", terminal])
+                    self.assertEqual(initial[-1]["assistant_message_id"], "m2")
+                    self.assertNotEqual(initial[0]["assistant_message_id"], initial[-1]["assistant_message_id"])
+                    if terminal == "done":
+                        self.assertEqual(set(initial[-1]), {"type", "assistant_message_id"})
+                    else:
+                        self.assertEqual(initial[-1]["message"], "不应显示的外来错误")
+                    self.assertEqual(initial[2]["status"], "running")
+                    counts = self.wait_for_agent_count("agent-main-waiting")
+                    self.assertEqual(counts["a"]["agent-foreign-terminal-sent"], 1)
+                    self.assertNotIn("agent-controlled-tail-attempted", counts["a"])
+                    self.assertEqual(self.read_agent_history(), history)
+                    self.release_agent_phase("main")
+                    frames = [line.removeprefix("data: ") for line in response.read().decode().splitlines() if line.startswith("data: ")]
+                self.assertEqual(frames[-1], "[DONE]")
+                tail = [json.loads(frame) for frame in frames[:-1]]
+                for event in tail:
+                    self.assert_agent_contract("Event", event)
+                    self.assertEqual(event["assistant_message_id"], initial[0]["assistant_message_id"])
+                self.assertEqual([event["type"] for event in tail], ["tool", "delta", "done"])
+                self.assertEqual(tail[0]["status"], "done")
+                self.assertEqual(tail[1]["content"], "自有终态前的后段")
+                _, counts = self.request("/__native/stats")
+                self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
+                self.assertEqual(counts["a"]["agent-main-released"], 1)
+                self.assertNotIn("agent-main-timeout", counts["a"])
+                self.assertEqual(counts["unexpected"], {})
 
     def test_agent_delayed_callback_waits_for_its_own_control_and_has_bounded_timeout(self):
         """迟到回执可精确安排在新建会话之后，无关放行不让回执提前返回。"""

@@ -17,7 +17,10 @@ struct AgentConversationEventValidationTests {
     "replacement-bad-tool",
     "steering-bad-created-at", "steering-bad-attachment", "steering-wrong-role",
     "protected-bad-content", "done-bad-content",
-    "error-bad-message", "wrong-type", "unknown-known-field",
+    "error-bad-message", "wrong-type", "unknown-known-field", "tool-blank-id", "choice-blank-id",
+    "replacement-blank-id", "replacement-blank-tool-id", "replacement-blank-choice-id",
+    "replacement-blank-selection-id", "steering-blank-message-id", "steering-blank-continuation-id",
+    "steering-blank-display-id", "steering-blank-steering-id",
   ])
   func malformedKnownEventDoesNotMutateMessages(_ variant: String) throws {
     for populated in [false, true] {
@@ -25,7 +28,7 @@ struct AgentConversationEventValidationTests {
         scopeID: "scope", sessionID: "session", clock: { 1000 })
       adapter.setProtectedPresentationActive(true)
       var messages: [AgentConversationMessage] = populated ? [activeAssistant()] : []
-      let request = adapter.registerRequest(runID: "main", assistantUIID: "a")
+      let request = adapter.registerRequest(runID: "main", assistantUIID: "a", messages: &messages)
       let original = messages
       let frame = try badFrame(variant)
       #expect(throws: (any Error).self) {
@@ -42,7 +45,7 @@ struct AgentConversationEventValidationTests {
   @Test func documentedLegacyAliasesAndUnknownEventAreAccepted() throws {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session", clock: { 1000 })
     var messages: [AgentConversationMessage] = []
-    let request = adapter.registerRequest(runID: "main", assistantUIID: "a")
+    let request = adapter.registerRequest(runID: "main", assistantUIID: "a", messages: &messages)
     _ = try adapter.apply(
       eventName: "delta", data: data(["delta": "old-"]), context: request, messages: &messages)
     _ = try adapter.apply(
@@ -75,7 +78,7 @@ struct AgentConversationEventValidationTests {
     var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
     adapter.setProtectedPresentationActive(true)
     var messages: [AgentConversationMessage] = []
-    let request = adapter.registerRequest(runID: "main", assistantUIID: "a")
+    let request = adapter.registerRequest(runID: "main", assistantUIID: "a", messages: &messages)
     #expect(throws: (any Error).self) {
       try adapter.apply(
         eventName: "interaction-protected", data: data(["content": 123]), context: request,
@@ -95,6 +98,7 @@ struct AgentConversationEventValidationTests {
     case "tool-status": return ["type": "tool", "tool_id": "t", "status": "not-a-state"]
     case "tool-message": return ["type": "tool", "message": false]
     case "tool-empty-id": return ["type": "tool", "tool_id": "", "status": "running"]
+    case "tool-blank-id": return ["type": "tool", "tool_id": " \t\n", "status": "running"]
     case "thinking-negative": return ["type": "thinking", "status": "done", "elapsed_ms": -1]
     case "thinking-boolean": return ["type": "thinking", "status": "running", "started_at": true]
     case "thinking-status": return ["type": "thinking", "status": "error"]
@@ -117,6 +121,23 @@ struct AgentConversationEventValidationTests {
         "type": "choice",
         "choice": ["id": "c", "buttons": [["label": "", "callback_data": "data"]]],
       ]
+    case "choice-blank-id": return ["type": "choice", "choice": ["id": " \t\n"]]
+    case "replacement-blank-id":
+      var target = replacement()
+      target["id"] = " \t\n"
+      return ["type": "message_update", "target_message": target]
+    case "replacement-blank-tool-id":
+      var target = replacement()
+      target["tools"] = [["id": " \t\n", "message": "tool"]]
+      return ["type": "message_update", "target_message": target]
+    case "replacement-blank-choice-id":
+      var target = replacement()
+      target["choices"] = [["id": " \t\n"]]
+      return ["type": "message_update", "target_message": target]
+    case "replacement-blank-selection-id":
+      var target = replacement()
+      target["choice_selection"] = ["choice_id": " \t\n"]
+      return ["type": "message_update", "target_message": target]
     case "replacement-bad-content":
       var target = replacement()
       target["content"] = 123
@@ -141,6 +162,26 @@ struct AgentConversationEventValidationTests {
       var event = steering()
       var message = try #require(event["display_message"] as? [String: Any])
       message["role"] = "assistant"
+      event["display_message"] = message
+      return event
+    case "steering-blank-message-id":
+      var event = steering()
+      event["message_id"] = " \t\n"
+      return event
+    case "steering-blank-continuation-id":
+      var event = steering()
+      event["continuation_message_id"] = " \t\n"
+      return event
+    case "steering-blank-display-id":
+      var event = steering()
+      var message = try #require(event["display_message"] as? [String: Any])
+      message["id"] = " \t\n"
+      event["display_message"] = message
+      return event
+    case "steering-blank-steering-id":
+      var event = steering()
+      var message = try #require(event["display_message"] as? [String: Any])
+      message["steering_message_id"] = " \t\n"
       event["display_message"] = message
       return event
     case "protected-bad-content": return ["type": "interaction-protected", "content": 123]
