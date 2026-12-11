@@ -18,7 +18,9 @@ def _test_temp_root() -> Path:
     external = Path("/Volumes/DISK/TmpBuild")
     if external.is_dir():
         return external
-    return Path.home() / "Library/Caches/MoviePilotSimulator/tooling-tests"
+    temporary_root = Path.home() / "Library/Caches/MoviePilotSimulator/tooling-tests"
+    temporary_root.mkdir(parents=True, exist_ok=True)
+    return temporary_root
 
 
 TEST_TEMP_ROOT = _test_temp_root()
