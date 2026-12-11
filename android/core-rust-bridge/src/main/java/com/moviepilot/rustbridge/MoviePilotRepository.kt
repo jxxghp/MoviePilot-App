@@ -7,6 +7,10 @@ import android.util.Log
 import com.moviepilot.rustcore.PermissionsFfi
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,6 +120,23 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private var loginAttemptGeneration = 0L
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val agentConversationSessionOwner = Any()
+    private val _agentConversationSession = MutableStateFlow<AgentConversationSessionSnapshot?>(null)
+    /** Agent 认证代次独立于资料水合，页面不得用地址或账号字符串替代此资格。 */
+    val agentConversationSession: StateFlow<AgentConversationSessionSnapshot?> = _agentConversationSession.asStateFlow()
+    private var cachedAgentConversation: Pair<AgentConversationSessionSnapshot, AgentConversationController>? = null
+
+    /** 同一仓库当前认证代次才能接收 Agent 网络结果与界面操作。 */
+    fun isAgentConversationSessionCurrent(snapshot: AgentConversationSessionSnapshot): Boolean = synchronized(sessionLock) {
+        agentConversationAuth(snapshot) != null
+    }
+
+    /** 调用方持有认证锁；不把同 URL / token 的新登录误认为原代次。 */
+    private fun agentConversationAuth(snapshot: AgentConversationSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== agentConversationSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
     private val notificationSyncSessionOwner = Any()
     private val _notificationSyncSession = MutableStateFlow<NotificationSyncSessionSnapshot?>(null)
     /** 通知同步的认证代次，前台、服务和 Worker 共同观察，不受头像/权限水合影响。 */
@@ -337,6 +358,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (advancesGeneration) {
             if (invalidatesLoginAttempt) loginAttemptGeneration++
             sessionGeneration++
+            // 这里只排队撤销，不在认证锁内跨调度器等待；固定 service 资格立即失效。
+            cachedAgentConversation?.second?.revokeScope()
+            cachedAgentConversation = null
             _pluginInstalledListSync.value = null
             cachedInstalledPlugins = null
             cachedMarketPlugins = null
@@ -347,6 +371,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         } else {
             NativeWidgetSessionStore.deactivateSession(appContext)
         }
+        _agentConversationSession.value = if (next is SessionState.Authenticated) {
+            _agentConversationSession.value?.takeIf { !advancesGeneration }
+                ?: AgentConversationSessionSnapshot(agentConversationSessionOwner, sessionGeneration, UUID.randomUUID().toString())
+        } else null
         _notificationSyncSession.value = if (next is SessionState.Authenticated) {
             _notificationSyncSession.value?.takeIf { !advancesGeneration }
                 ?: NotificationSyncSessionSnapshot(notificationSyncSessionOwner, sessionGeneration)
@@ -7530,23 +7558,126 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== AI 智能助手（全量对齐 iOS `/api/v1/message/agent/*`） ====================
 
-    suspend fun fetchAgentCommands(): List<AgentCommandDto> {
-        val resp = authedRequest(listOf("message", "agent", "commands")).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            val cmd = o.str("command") ?: o.str("name") ?: return@mapNotNull null
+    /** 同一认证代次共用唯一会话控制器，普通离页不会丢失仍在执行的流。 */
+    fun agentConversationController(
+        snapshot: AgentConversationSessionSnapshot,
+        initialSessionId: String,
+        dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    ): AgentConversationController? = synchronized(sessionLock) {
+        if (agentConversationAuth(snapshot) == null) return@synchronized null
+        cachedAgentConversation?.takeIf { it.first === snapshot }?.second
+            ?: AgentConversationController(agentConversationService(snapshot), snapshot.scopeId, initialSessionId, dispatcher)
+                .also { cachedAgentConversation = snapshot to it }
+    }
+
+    /** 创建固定认证归属的实际网络服务；每个异步返回再次校验，旧响应不能提交到新登录。 */
+    fun agentConversationService(snapshot: AgentConversationSessionSnapshot): AgentConversationService =
+        object : AgentConversationService {
+            /** 原认证资格在同身份重登时也会失效。 */
+            override fun isCurrentScope(): Boolean = isAgentConversationSessionCurrent(snapshot)
+
+            /** 使用同一严格 codec 保留历史原始字段与服务端会话身份。 */
+            override suspend fun history(sessionId: String): AgentConversationHistory {
+                val response = agentConversationRequest(snapshot, listOf("sessions", sessionId))
+                return AgentConversationCodec.history(agentConversationData(response))
+            }
+
+            /** callback 的业务失败仍交付完整信封，由唯一事务决定是否改变选择和续发。 */
+            override suspend fun callback(payload: JsonObject): JsonElement = Json.parseToJsonElement(
+                agentConversationRequest(snapshot, listOf("callback"), "POST", payload.toString()).body,
+            )
+
+            /** stopped=false 是合法的“无进行中任务”，HTTP 成功不等于业务停止成功。 */
+            override suspend fun stop(sessionId: String): Boolean {
+                val data = agentConversationData(
+                    agentConversationRequest(snapshot, listOf("sessions", sessionId, "stop"), "POST"),
+                ) as? JsonObject ?: error("停止结果格式无效")
+                val stopped = data["stopped"] as? JsonPrimitive ?: error("停止结果格式无效")
+                if (stopped.isString) error("停止结果格式无效")
+                return stopped.booleanOrNull ?: error("停止结果格式无效")
+            }
+
+            /** 首次发送前固定凭据和认证回调，帧交付前拒绝跨认证代次结果。 */
+            override fun stream(payload: JsonObject): Flow<NativeAgentSseFrame> = flow {
+                val (auth, onAuthFailure) = captureAgentConversationAuth(snapshot)
+                val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "stream"))
+                transport.streamAgentSse(url, auth.token, payload.toString(), onAuthFailure).collect { frame ->
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentScope()) throw CancellationException("Agent 认证资格已撤销")
+                    emit(frame)
+                }
+            }
+        }
+
+    /** 在认证锁内固定真正发起请求的身份和撤销回调，不能在 IO 线程重新捕获新会话。 */
+    private fun captureAgentConversationAuth(
+        snapshot: AgentConversationSessionSnapshot,
+    ): Pair<SessionState.Authenticated, () -> Unit> = synchronized(sessionLock) {
+        val auth = agentConversationAuth(snapshot) ?: throw CancellationException("Agent 认证资格已撤销")
+        val onAuthFailure: () -> Unit = {
+            synchronized(sessionLock) {
+                if (agentConversationAuth(snapshot) != null) logout("登录状态已过期，请重新登录")
+            }
+        }
+        auth to onAuthFailure
+    }
+
+    /** Agent REST 共用可取消真实传输与固定代次；拒绝把网络或业务失败折叠为空历史。 */
+    private suspend fun agentConversationRequest(
+        snapshot: AgentConversationSessionSnapshot,
+        path: List<String>,
+        method: String = "GET",
+        body: String? = null,
+        query: List<Pair<String, String>> = emptyList(),
+    ): NativeHttpResponse {
+        currentCoroutineContext().ensureActive()
+        val (auth, onAuthFailure) = captureAgentConversationAuth(snapshot)
+        val response = transport.execute(
+            url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent") + path, query),
+            method = method, token = auth.token, body = body, cancellable = true,
+            authFailureHandlerOverride = onAuthFailure,
+        )
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(snapshot)) throw CancellationException("Agent 认证资格已撤销")
+        if (response.status !in 200..299) error("智能助手请求失败 (HTTP ${response.status})")
+        return response
+    }
+
+    /** 标准信封必须明确业务成功；错误体不直接展示，避免泄漏服务地址或内部信息。 */
+    private fun agentConversationData(response: NativeHttpResponse): JsonElement {
+        val envelope = Json.parseToJsonElement(response.body) as? JsonObject ?: error("智能助手结果格式无效")
+        val success = envelope["success"] as? JsonPrimitive ?: error("智能助手结果格式无效")
+        if (success.isString || success.booleanOrNull != true) error("智能助手请求未成功，请重试")
+        return envelope["data"]?.takeUnless { it == JsonNull } ?: error("智能助手结果缺少数据")
+    }
+
+    /** 读取当前认证可用指令；请求失败明确抛出，页面保留原目录并提示重试。 */
+    suspend fun fetchAgentCommands(
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): List<AgentCommandDto> {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val data = agentConversationData(agentConversationRequest(pinned, listOf("commands"))) as? JsonArray
+            ?: error("智能助手指令格式无效")
+        return data.map { el ->
+            val o = el.asObj() ?: error("智能助手指令格式无效")
+            val cmd = o.str("command") ?: o.str("name") ?: error("智能助手指令格式无效")
             AgentCommandDto(command = cmd, description = o.str("description") ?: "")
         }
     }
 
-    suspend fun fetchAgentSessions(page: Int = 1, count: Int = 30): List<AgentSessionSummaryDto> {
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "sessions"),
-            query = listOf("page" to page.toString(), "count" to count.toString()),
-        ).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            val sid = o.str("session_id") ?: o.str("id") ?: return@mapNotNull null
+    /** 历史目录绑定原认证快照；空目录和读取失败保持不同结果。 */
+    suspend fun fetchAgentSessions(
+        page: Int = 1,
+        count: Int = 30,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): List<AgentSessionSummaryDto> {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val data = agentConversationData(agentConversationRequest(
+            pinned, listOf("sessions"), query = listOf("page" to page.toString(), "count" to count.toString()),
+        )) as? JsonArray ?: error("会话目录格式无效")
+        return data.map { el ->
+            val o = el.asObj() ?: error("会话目录格式无效")
+            val sid = o.str("session_id") ?: o.str("id") ?: error("会话目录格式无效")
             AgentSessionSummaryDto(
                 sessionId = sid,
                 title = o.str("title")?.takeIf { it.isNotBlank() } ?: "新对话",
@@ -7557,160 +7688,80 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    suspend fun fetchAgentSessionDetail(sessionId: String): Pair<List<AgentChatMessageDto>, Boolean>? {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId)).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val isProcessing = obj.bool("is_processing") ?: false
-        val rawMsgs = obj["messages"].asArr() ?: JsonArray(emptyList())
-        val parsed = rawMsgs.mapIndexedNotNull { idx, el ->
-            val m = el.asObj() ?: return@mapIndexedNotNull null
-            val role = m.str("role") ?: "assistant"
-            val content = m.str("content") ?: m.str("message") ?: ""
-            val tools = m["tools"].asArr()?.mapNotNull { tEl ->
-                val to = tEl.asObj() ?: return@mapNotNull null
-                AgentToolEntryDto(
-                    id = to.str("id") ?: "t-$idx",
-                    toolName = to.str("tool_name") ?: "",
-                    message = to.str("message") ?: to.str("tool_name") ?: "调用工具",
-                    structured = to.bool("structured") ?: true,
-                    status = to.str("status") ?: "done",
-                )
-            } ?: emptyList()
-            val attachments = m["attachments"].asArr()?.mapNotNull { aEl ->
-                val ao = aEl.asObj() ?: return@mapNotNull null
-                AgentAttachmentDto(
-                    kind = ao.str("kind") ?: "file",
-                    ref = ao.str("ref") ?: "",
-                    url = resolveAgentAttachmentUrl(ao.str("url") ?: ao.str("ref")),
-                    downloadUrl = resolveAgentAttachmentUrl(ao.str("download_url") ?: ao.str("url") ?: ao.str("ref")),
-                    name = ao.str("name") ?: "",
-                    mimeType = ao.str("mime_type") ?: "",
-                    size = ao.lng("size") ?: 0L,
-                    sha256 = ao.str("sha256") ?: "",
-                    localPath = ao.str("local_path") ?: "",
-                )
-            } ?: emptyList()
-            val choices = m["choices"].asArr()?.mapNotNull { cEl ->
-                parseChoiceCard(cEl.asObj())
-            } ?: emptyList()
-            if (role != "user" && content.isBlank() && tools.isEmpty() && attachments.isEmpty() && choices.isEmpty()) {
-                return@mapIndexedNotNull null
-            }
-            AgentChatMessageDto(
-                id = m.str("id") ?: "msg-$idx-${System.currentTimeMillis()}",
-                role = role,
-                content = content,
-                tools = tools,
-                attachments = attachments,
-                choices = choices,
-                isProtected = m.bool("is_protected") ?: false,
-            )
-        }
-        return parsed to isProcessing
+    /** 只有原认证代次的服务端业务成功才报告删除成功。 */
+    suspend fun deleteAgentSession(
+        sessionId: String,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): Boolean {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val response = agentConversationRequest(pinned, listOf("sessions", sessionId), "DELETE")
+        val envelope = Json.parseToJsonElement(response.body) as? JsonObject ?: return false
+        val success = envelope["success"] as? JsonPrimitive ?: return false
+        return !success.isString && success.booleanOrNull == true
     }
 
-    private fun parseChoiceCard(obj: JsonObject?): AgentChoiceCardDto? {
-        if (obj == null) return null
-        val buttons = obj["buttons"].asArr()?.flatMap { rowEl ->
-            when (rowEl) {
-                is JsonArray -> rowEl.mapNotNull { b ->
-                    val bo = b.asObj() ?: return@mapNotNull null
-                    AgentChoiceButtonDto(
-                        label = bo.str("label") ?: bo.str("text") ?: return@mapNotNull null,
-                        callbackData = bo.str("callback_data") ?: bo.str("data") ?: "",
-                    )
-                }
-                is JsonObject -> listOfNotNull(
-                    rowEl.str("label")?.let { AgentChoiceButtonDto(it, rowEl.str("callback_data") ?: "") },
-                )
-                else -> emptyList()
-            }
-        } ?: emptyList()
-        if (buttons.isEmpty()) return null
-        return AgentChoiceCardDto(
-            id = obj.str("id") ?: UUID.randomUUID().toString(),
-            title = obj.str("title") ?: obj.str("prompt") ?: "",
-            buttons = buttons,
-            selectedLabel = obj.str("selected_label"),
-        )
-    }
-
-    suspend fun deleteAgentSession(sessionId: String): Boolean {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId), method = "DELETE").getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
-    suspend fun stopAgentSession(sessionId: String): Boolean {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId, "stop"), method = "POST").getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
-    suspend fun saveAgentSessionDisplay(sessionId: String, title: String, messagesJson: String): Boolean {
-        val body = """{"title":"${esc(title.take(40))}","messages":$messagesJson}"""
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "sessions", sessionId, "display"),
-            method = "PUT",
-            body = body,
-        ).getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
+    /** 上传回执必须符合真实附件合同并匹配完整字节；取消和认证撤销保持取消语义。 */
     suspend fun uploadAgentAttachment(
         sessionId: String,
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
     ): AgentAttachmentDto? {
         if (!isAgentAttachmentSizeAllowed(bytes.size.toLong())) return null
-        val auth = _session.value as? SessionState.Authenticated ?: return null
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val (auth, onAuthFailure) = captureAgentConversationAuth(pinned)
         val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "upload"))
-        val resp = runCatching {
+        val resp = try {
             transport.uploadMultipart(
-                url = url,
-                token = auth.token,
-                fieldName = "file",
-                fileName = fileName,
-                mimeType = mimeType,
-                bytes = bytes,
-                formFields = mapOf("session_id" to sessionId),
+                url = url, token = auth.token, fieldName = "file", fileName = fileName,
+                mimeType = mimeType, bytes = bytes, formFields = mapOf("session_id" to sessionId),
+                authFailureHandlerOverride = onAuthFailure,
             )
-        }.getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val ref = obj.str("ref") ?: obj.str("url") ?: return null
-        val serverSize = obj.lng("size") ?: return null
-        if (serverSize != bytes.size.toLong()) return null
-        val serverSha256 = obj.str("sha256").orEmpty()
-        if (serverSha256.isNotBlank() && !serverSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
-        val rawUrl = obj.str("url") ?: obj.str("ref") ?: ""
-        val rawDl = obj.str("download_url") ?: rawUrl
-        val inferredKind = obj.str("kind")?.takeIf { it.isNotBlank() } ?: when {
-            mimeType.startsWith("image/") -> "image"
-            mimeType.startsWith("audio/") -> "audio"
-            else -> "file"
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
+            return null
         }
-        return AgentAttachmentDto(
-            kind = inferredKind,
-            ref = ref,
-            url = resolveAgentAttachmentUrl(rawUrl),
-            downloadUrl = resolveAgentAttachmentUrl(rawDl),
-            name = obj.str("name") ?: fileName,
-            mimeType = obj.str("mime_type") ?: mimeType,
-            size = serverSize,
-            sha256 = serverSha256,
-            localPath = obj.str("local_path") ?: "",
-        )
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
+        if (resp.status !in 200..299) return null
+        return runCatching {
+            val raw = agentConversationData(resp)
+            val item = AgentConversationCodec.validateEvent("attachment", buildJsonObject { put("attachment", raw) })
+                .attachment ?: return null
+            if (item.ref.isNullOrBlank() || item.size != bytes.size.toLong() || item.status != "ready" ||
+                item.sha256 == null || !item.sha256!!.equals(sha256Hex(bytes), ignoreCase = true)) return null
+            AgentAttachmentDto(
+                kind = item.kind, ref = item.ref!!,
+                url = resolveAgentAttachmentUrl(item.url, auth),
+                downloadUrl = resolveAgentAttachmentUrl(item.downloadUrl ?: item.url, auth),
+                name = item.name ?: fileName, mimeType = item.mimeType ?: mimeType,
+                size = item.size!!, sha256 = item.sha256!!, localPath = item.localPath.orEmpty(),
+            )
+        }.getOrNull()
     }
 
-    /** 使用当前实例凭据完整取回 AI 附件，并按服务端回执大小拒绝短读或错误文件。 */
-    suspend fun fetchAgentAttachmentBytes(attachment: AgentAttachmentDto): ByteArray? {
-        val auth = _session.value as? SessionState.Authenticated ?: return null
+    /** 附件下载固定认证代次与原回调，跨源地址不携带实例凭据，旧回执不交付页面。 */
+    suspend fun fetchAgentAttachmentBytes(
+        attachment: AgentAttachmentDto,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): ByteArray? {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val (auth, onAuthFailure) = captureAgentConversationAuth(pinned)
         val rawUrl = attachment.downloadUrl.ifBlank { attachment.url.ifBlank { attachment.ref } }
-        val url = resolveAgentAttachmentUrl(rawUrl)
+        val url = resolveAgentAttachmentUrl(rawUrl, auth)
         if (url.isBlank() || !isAgentAttachmentSizeAllowed(attachment.size)) return null
-        val bytes = transport.downloadBytesBounded(url, auth.token, AGENT_ATTACHMENT_MAX_BYTES) ?: return null
-        if (bytes.size.toLong() != attachment.size) return null
+        val sameOrigin = RustCoreBridge.containsUrl(auth.serverUrl, url)
+        val downloadAuthFailure: () -> Unit = if (sameOrigin) onAuthFailure else ({})
+        val bytes = transport.downloadBytesBounded(
+            url, if (sameOrigin) auth.token else null, AGENT_ATTACHMENT_MAX_BYTES,
+            authFailureHandlerOverride = downloadAuthFailure,
+            includeInstanceCredentials = sameOrigin,
+        )
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
+        if (bytes == null || bytes.size.toLong() != attachment.size) return null
         val expectedSha256 = attachment.sha256.trim()
         if (expectedSha256.isNotEmpty() && !expectedSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
         return bytes
@@ -7722,52 +7773,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     /** 将后端 AI 附件相对引用补全到当前实例的受保护 API 资源路径。 */
-    private fun resolveAgentAttachmentUrl(raw: String?): String {
+    private fun resolveAgentAttachmentUrl(
+        raw: String?,
+        auth: SessionState.Authenticated? = _session.value as? SessionState.Authenticated,
+    ): String {
         val clean = raw?.trim().orEmpty()
         if (clean.isBlank()) return ""
-        val auth = _session.value as? SessionState.Authenticated
         val base = auth?.serverUrl?.trimEnd('/') ?: return clean
         return when {
             clean.startsWith("http://") || clean.startsWith("https://") -> clean
             clean.startsWith("/api/") -> "$base$clean"
             clean.startsWith("/message/agent/file/") -> "$base/api/v1$clean"
             clean.startsWith("message/agent/file/") -> "$base/api/v1/$clean"
-            else -> resolveImageUrl(clean) ?: clean
+            else -> "$base/${clean.trimStart('/')}"
         }
-    }
-
-    suspend fun triggerAgentCallback(
-        sessionId: String,
-        callbackData: String,
-        originalMessageId: String,
-    ): Pair<String, String>? {
-        val body = """{"session_id":"${esc(sessionId)}","callback_data":"${esc(callbackData)}","original_message_id":"${esc(originalMessageId)}"}"""
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "callback"),
-            method = "POST",
-            body = body,
-        ).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val msg = obj.str("message").orEmpty()
-        val display = obj.str("display_message") ?: msg
-        return msg to display
-    }
-
-    fun streamAgentChatPayload(payloadJson: String): Flow<SseEventFfi>? {
-        val auth = _session.value as? SessionState.Authenticated ?: return null
-        val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "stream"))
-        return transport.streamSse(
-            url = url,
-            token = auth.token,
-            bodyJson = payloadJson,
-            extraHeaders = mapOf("X-MoviePilot-Agent-Interaction" to "1"),
-        )
-    }
-
-    fun streamAgentChat(prompt: String, sessionId: String = "android-default"): Flow<SseEventFfi>? {
-        val body = """{"text":"${esc(prompt)}","display_text":"${esc(prompt)}","session_id":"${esc(sessionId)}","echo_user":true}"""
-        return streamAgentChatPayload(body)
     }
 
     // ==================== Agent 助手形象（`plugin/agent_pets` + `user/config/AgentPet`） ====================

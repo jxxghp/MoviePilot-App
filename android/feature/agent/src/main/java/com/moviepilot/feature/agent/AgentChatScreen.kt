@@ -72,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -118,33 +119,24 @@ import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.rustbridge.AgentAttachmentDto
-import com.moviepilot.rustbridge.AgentChatMessageDto
-import com.moviepilot.rustbridge.AgentChoiceButtonDto
-import com.moviepilot.rustbridge.AgentChoiceCardDto
+import com.moviepilot.rustbridge.AgentConversationAttachment
+import com.moviepilot.rustbridge.AgentConversationChoice
+import com.moviepilot.rustbridge.AgentConversationChoiceButton
+import com.moviepilot.rustbridge.AgentConversationMessage
+import com.moviepilot.rustbridge.AgentConversationTool
 import com.moviepilot.rustbridge.AgentCommandDto
 import com.moviepilot.rustbridge.AgentSessionSummaryDto
-import com.moviepilot.rustbridge.AgentToolEntryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.ByteArrayOutputStream
@@ -214,14 +206,29 @@ internal fun readAgentAttachmentStream(
 private fun agentAttachmentSizeError(size: Long): String =
     if (size <= 0L) "无法读取所选文件" else "附件超过 32 MiB，无法发送给智能助手"
 
-/**
- * AI 智能助手全屏对话页（全量对齐 iOS Agent 接口能力）：
- * - 真实历史会话读写、切换、新建、删除与展示快照持久化；
- * - 实时 SSE 流式输出 + 结构化工具调用分组折叠卡片（运行中 / 完成 / 失败）；
- * - 完整 Markdown 渲染（标题、粗斜体、行内代码、可复制代码块、引用块、列表、表格、链接）；
- * - 图片选择 / 文件选择 / 麦克风 AAC 语音录制上传与图文预览；
- * - 交互选择卡回调与随时中断当前任务。
- */
+/** 捕获一次页面异步动作的固定认证、会话及展示归属，不含任何凭据。 */
+private data class AgentPageOperation(
+    val controller: com.moviepilot.rustbridge.AgentConversationController,
+    val snapshot: com.moviepilot.rustbridge.AgentConversationSessionSnapshot,
+    val sessionId: String,
+    val epoch: Long,
+    val conversationEpoch: Long,
+    val page: AgentPageActivityReturnGate,
+) {
+    /** 每个等待返回后重新核对，不能把旧文件、录音或提示写入新页面。 */
+    fun isCurrent(repository: MoviePilotRepository): Boolean =
+        isConversationCurrent(repository) && controller.isPresentationCurrent(epoch)
+
+    /** 系统窗口允许短暂后台，仍绑定原认证、组合页面及会话代次。 */
+    fun isConversationCurrent(repository: MoviePilotRepository): Boolean =
+        isPageCurrent(repository) && controller.isConversationCurrent(conversationEpoch)
+
+    /** 实例级目录不随会话切换失效，但不能写入已离页或已换认证的页面。 */
+    fun isPageCurrent(repository: MoviePilotRepository): Boolean =
+        page.isActive && repository.isAgentConversationSessionCurrent(snapshot) && controller.isCurrentScope()
+}
+
+/** 原生 Agent 页只读取规范 Controller；页面草稿与上传附件不充当第二份会话状态。 */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AgentChatScreen(
@@ -236,9 +243,9 @@ fun AgentChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val json = remember { Json { ignoreUnknownKeys = true; isLenient = true } }
     val prefs = remember(context) { context.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE) }
     val authState = repository.session.collectAsState().value as? com.moviepilot.rustbridge.SessionState.Authenticated
+    val snapshot = repository.agentConversationSession.collectAsState().value
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val accountScopeKey = remember(authState?.serverUrl, authState?.identity?.id, authState?.identity?.name) {
         val srv = authState?.serverUrl?.trim()?.lowercase().orEmpty()
@@ -246,801 +253,423 @@ fun AgentChatScreen(
             ?: authState?.identity?.name?.trim()?.lowercase().orEmpty()
         if (srv.isNotEmpty() && uid.isNotEmpty()) "last_session_id|$srv|$uid" else null
     }
-
-    var activeSessionId by remember(accountScopeKey) {
-        mutableStateOf(
-            accountScopeKey?.let { key -> prefs.getString(key, null)?.takeIf { it.isNotBlank() } }
-                ?: "android-${UUID.randomUUID().toString().take(12)}",
-        )
+    val startup = remember(snapshot) {
+        AgentPageSessionStartup(accountScopeKey?.let { key -> prefs.getString(key, null) }) {
+            "android-${UUID.randomUUID().toString().take(12)}"
+        }
     }
-    var sessions by remember { mutableStateOf<List<AgentSessionSummaryDto>>(emptyList()) }
-    var commands by remember { mutableStateOf<List<AgentCommandDto>>(emptyList()) }
-    var isInitialLoading by remember { mutableStateOf(true) }
-    var isLoadingSessions by remember { mutableStateOf(false) }
-
-    var input by remember { mutableStateOf(initialPrompt) }
-    var isStreaming by remember { mutableStateOf(false) }
-    var streamJob by remember { mutableStateOf<Job?>(null) }
-    var feedbackBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) } // isError to msg
-
-    var showHistorySheet by remember { mutableStateOf(false) }
-    var showAttachSheet by remember { mutableStateOf(false) }
-    var previewImageUrl by remember { mutableStateOf<String?>(null) }
-
-    val pendingUploads = remember { mutableStateListOf<AgentAttachmentDto>() }
-    var isUploading by remember { mutableStateOf(false) }
-
-    // 语音录音状态（MediaRecorder AAC .m4a）
-    var isRecording by remember { mutableStateOf(false) }
-    var recordingSeconds by remember { mutableIntStateOf(0) }
-    var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var recordingFile by remember { mutableStateOf<File?>(null) }
-
-    val messages = remember { mutableStateListOf<AgentChatMessageDto>() }
-
-    fun welcomeMessage(allowResourceSearch: Boolean = resourceSearchEnabled): AgentChatMessageDto = if (allowResourceSearch) {
-        AgentChatMessageDto(
-            id = "welcome-${System.currentTimeMillis()}",
-            role = "assistant",
-            content = "## 智能助手\n\n我可以帮你搜索影片、管理追剧订阅、查看站点流量、上传图片或文件分析，并执行 `/skills` 命令。\n\n1. 发送 `/skills` 查看已安装技能与市场\n2. 询问「查看最近入库和下载队列状态」\n3. 点击左下角 `+` 上传图片/文件，或点击麦克风发送语音",
-            quickOptions = listOf("/skills", "查看最近入库", "检查站点健康状态", "推荐高分 4K 电影"),
-        )
-    } else {
-        AgentChatMessageDto(
-            id = "welcome-${System.currentTimeMillis()}",
-            role = "assistant",
-            content = "## 智能助手\n\n我可以帮你搜索影片、管理追剧订阅、查看整理记录与媒体库状态、上传图片或文件分析，并执行 `/skills` 命令。\n\n1. 发送 `/skills` 查看已安装技能与市场\n2. 询问「查看今日整理记录与媒体库状态」\n3. 点击左下角 `+` 上传图片/文件，或点击麦克风发送语音",
-            quickOptions = listOf("/skills", "查看最近入库", "查看今日整理记录与媒体库状态", "推荐高分 4K 电影"),
-        )
+    val controller = remember(repository, snapshot) {
+        snapshot?.let { repository.agentConversationController(it, startup.initialSessionId) }
     }
+    if (snapshot == null || controller == null) {
+        ExpressiveTintedScaffold(title = "智能助手", onBack = onBack) {
+            Text("请重新连接服务后使用智能助手。", modifier = Modifier.padding(20.dp), color = colors.textSecondary)
+        }
+        return
+    }
+    val presentation by controller.state.collectAsState()
+    val activeSessionId = presentation.sessionId
+    val conversationEpoch = presentation.conversationEpoch
+    val messages = controller.messages
+    var sessions by remember(controller) { mutableStateOf<List<AgentSessionSummaryDto>>(emptyList()) }
+    var commands by remember(controller) { mutableStateOf<List<AgentCommandDto>>(emptyList()) }
+    var isInitialLoading by remember(controller) { mutableStateOf(true) }
+    var isLoadingSessions by remember(controller) { mutableStateOf(false) }
+    var sessionRead by remember(controller) { mutableStateOf(0L) }
+    var commandRead by remember(controller) { mutableStateOf(0L) }
+    var sessionsError by remember(controller) { mutableStateOf<String?>(null) }
+    var commandsError by remember(controller) { mutableStateOf<String?>(null) }
+    val activityReturnGate = remember(controller) { AgentPageActivityReturnGate(controller) }
+    val operationCleanup = remember(controller) { AgentPageVisibleOperationCleanup() }
+    val operationJobs = remember(controller) { java.util.concurrent.ConcurrentHashMap.newKeySet<Job>() }
+    var input by remember(controller) { mutableStateOf(initialPrompt) }
+    var feedbackBanner by remember(controller, conversationEpoch) { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var dismissedNotice by remember(controller, conversationEpoch) { mutableStateOf<String?>(null) }
+    var showHistorySheet by remember(controller) { mutableStateOf(false) }
+    var showAttachSheet by remember(controller) { mutableStateOf(false) }
+    var previewImageUrl by remember(controller, conversationEpoch) { mutableStateOf<String?>(null) }
+    val pendingUploads = remember(controller, conversationEpoch) { mutableStateListOf<AgentAttachmentDto>() }
+    var uploadCount by remember(controller, conversationEpoch) { mutableIntStateOf(0) }
+    val isUploading = uploadCount > 0
+    var isRecording by remember(controller) { mutableStateOf(false) }
+    var recordingSeconds by remember(controller) { mutableIntStateOf(0) }
+    var activeRecorder by remember(controller) { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember(controller) { mutableStateOf<File?>(null) }
+    var recordingOperation by remember(controller) { mutableStateOf<AgentPageOperation?>(null) }
+    // 系统选择器和权限窗可能跨越换会话；保留发起资格而非回调时重新捕获。
+    var pickerOperation by remember { mutableStateOf<AgentPageOperation?>(null) }
+    var permissionOperation by remember { mutableStateOf<AgentPageOperation?>(null) }
 
-    LaunchedEffect(resourceSearchEnabled) {
-        if (messages.size == 1 && messages[0].id.startsWith("welcome-")) {
-            messages[0] = welcomeMessage(resourceSearchEnabled)
+    /** 结束旧可见周期独占的上传、录音与预览；系统返回票据由独立页面寿命管理。 */
+    fun clearVisibleOperations() {
+        operationJobs.toList().forEach { it.cancel() }
+        operationJobs.clear()
+        runCatching { activeRecorder?.stop() }
+        runCatching { activeRecorder?.release() }
+        activeRecorder = null
+        recordingFile?.delete()
+        recordingFile = null
+        recordingOperation = null
+        isRecording = false
+        pendingUploads.clear()
+        uploadCount = 0
+        previewImageUrl = null
+    }
+    /** 先清理旧归属再开启新动作，避免异步重组的旧清理误取消新上传。 */
+    fun synchronizeVisibleOperations() = operationCleanup.synchronize(controller.state.value, ::clearVisibleOperations)
+
+    /** 当前动作开始时固定归属，普通等待使用严格可见周期，系统窗口另核对会话代次。 */
+    fun captureOperation(): AgentPageOperation {
+        synchronizeVisibleOperations()
+        return controller.state.value.let { state ->
+            AgentPageOperation(controller, snapshot, state.sessionId, state.presentationEpoch, state.conversationEpoch, activityReturnGate)
         }
     }
 
-    val tts = remember {
+    /** 选择器和权限回调先等原页面重新可见，不能借回调重新捕获另一会话的身份。 */
+    fun resumeActivityResult(operation: AgentPageOperation?, consume: (AgentPageOperation) -> Unit) {
+        if (operation == null || !operation.isConversationCurrent(repository)) return
+        scope.launch {
+            val epoch = operation.page.awaitPresentation(operation.conversationEpoch) ?: return@launch
+            synchronizeVisibleOperations()
+            val resumed = operation.copy(sessionId = operation.controller.sessionId, epoch = epoch)
+            if (resumed.isCurrent(repository)) consume(resumed)
+        }
+    }
+    DisposableEffect(activityReturnGate) {
+        onDispose {
+            activityReturnGate.dispose()
+            clearVisibleOperations()
+            pickerOperation = null
+            permissionOperation = null
+        }
+    }
+
+    val tts = remember(controller) {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.SIMPLIFIED_CHINESE
-            }
+            if (status == TextToSpeech.SUCCESS) engine?.language = Locale.SIMPLIFIED_CHINESE
         }
         engine
     }
-    DisposableEffect(Unit) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(controller, lifecycleOwner) {
+        var ownerToken: Long? = null
+        /** 可见周期才接收秘密；后台或离页清除保护与回调资格，普通网络流继续。 */
+        fun syncVisibility() {
+            val visible = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            if (visible && ownerToken == null) {
+                ownerToken = controller.attachPresentation()
+                synchronizeVisibleOperations()
+            }
+            if (!visible) {
+                ownerToken?.let(controller::detachPresentation)
+                ownerToken = null
+                synchronizeVisibleOperations()
+                tts.stop()
+            }
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> syncVisibility() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        syncVisibility()
         onDispose {
-            runCatching { activeRecorder?.stop(); activeRecorder?.release() }
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            ownerToken?.let(controller::detachPresentation)
             tts.stop()
             tts.shutdown()
         }
     }
-
+    LaunchedEffect(controller, activeSessionId, presentation.presentationEpoch, presentation.conversationEpoch) {
+        synchronizeVisibleOperations()
+    }
+    LaunchedEffect(controller, activeSessionId, presentation.sessionEstablished) {
+        if (repository.isAgentConversationSessionCurrent(snapshot)) {
+            agentSessionIdToPersist(controller.state.value)?.let { id ->
+                accountScopeKey?.let { key -> prefs.edit().putString(key, id).apply() }
+            }
+        }
+    }
     LaunchedEffect(isRecording) {
         if (isRecording) {
             recordingSeconds = 0
-            while (isRecording) {
-                delay(1000)
-                recordingSeconds += 1
-            }
+            while (isRecording) { delay(1000); recordingSeconds += 1 }
         }
     }
+    LaunchedEffect(presentation.revision) {
+        if (messages.isNotEmpty()) runCatching { listState.animateScrollToItem(messages.lastIndex) }
+    }
 
+    /** 历史目录响应只回到原展示；后发读取不会被较早目录结果覆盖。 */
     suspend fun refreshSessions() {
+        val operation = captureOperation()
+        val read = ++sessionRead
         isLoadingSessions = true
-        sessions = repository.fetchAgentSessions()
-        isLoadingSessions = false
-    }
-
-    suspend fun openSession(sessionId: String, silentOnEmpty: Boolean = false) {
-        streamJob?.cancel()
-        streamJob = null
-        isStreaming = false
-        val detail = repository.fetchAgentSessionDetail(sessionId)
-        if (detail != null) {
-            activeSessionId = sessionId
-            accountScopeKey?.let { key -> prefs.edit().putString(key, sessionId).apply() }
-            messages.clear()
-            if (detail.first.isEmpty()) {
-                messages.add(welcomeMessage())
-            } else {
-                messages.addAll(detail.first)
+        try {
+            val result = repository.fetchAgentSessions(snapshot = snapshot)
+            if (operation.isPageCurrent(repository) && read == sessionRead) {
+                sessions = result
+                sessionsError = null
             }
-            isStreaming = detail.second
-            feedbackBanner = null
-        } else if (!silentOnEmpty) {
-            feedbackBanner = true to "读取历史会话失败"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (operation.isPageCurrent(repository) && read == sessionRead) {
+                sessionsError = "会话目录读取失败，请重试。"
+                feedbackBanner = true to sessionsError!!
+            }
+        } finally {
+            if (operation.isPageCurrent(repository) && read == sessionRead) isLoadingSessions = false
         }
     }
-
-    fun startNewSession() {
-        streamJob?.cancel()
-        streamJob = null
-        isStreaming = false
-        activeSessionId = "android-${UUID.randomUUID().toString().take(12)}"
-        accountScopeKey?.let { key -> prefs.edit().remove(key).apply() }
-        messages.clear()
-        messages.add(welcomeMessage())
+    /** 指令目录失败保留先前结果，不以预置命令冒充服务端读取成功。 */
+    suspend fun refreshCommands() {
+        val operation = captureOperation()
+        val read = ++commandRead
+        try {
+            val result = repository.fetchAgentCommands(snapshot = snapshot)
+            if (operation.isPageCurrent(repository) && read == commandRead) {
+                commands = result
+                commandsError = null
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (operation.isPageCurrent(repository) && read == commandRead) {
+                commandsError = "指令目录读取失败，请重试。"
+                feedbackBanner = true to commandsError!!
+            }
+        }
+    }
+    /** 切换只委托 Controller，保留严格完整历史与本地运行代次合同。 */
+    fun openSession(id: String) {
+        if (!captureOperation().isCurrent(repository)) return
         pendingUploads.clear()
+        input = ""
         feedbackBanner = null
+        controller.openSession(id)
     }
-
-    suspend fun persistSnapshot() {
-        val visible = messages.filter { !it.id.startsWith("welcome-") && !it.isProtected && (it.role == "user" || it.content.isNotBlank() || it.tools.isNotEmpty() || it.attachments.isNotEmpty()) }
-        if (visible.isEmpty()) return
-        val nowMs = System.currentTimeMillis()
-        val arr = buildJsonArray {
-            visible.forEachIndexed { index, msg ->
-                add(
-                    buildJsonObject {
-                        put("id", msg.id)
-                        put("role", msg.role)
-                        put("content", msg.content)
-                        put("createdAt", nowMs - (visible.size - index) * 1000L)
-                        put("status", "done")
-                        put(
-                            "tools",
-                            buildJsonArray {
-                                msg.tools.forEach { t ->
-                                    add(
-                                        buildJsonObject {
-                                            put("id", t.id)
-                                            put("message", t.message)
-                                            put("status", t.status)
-                                            put("structured", t.structured)
-                                            if (t.toolName.isNotBlank()) put("tool_name", t.toolName)
-                                        },
-                                    )
-                                }
-                            },
-                        )
-                        put(
-                            "attachments",
-                            buildJsonArray {
-                                msg.attachments.forEach { a ->
-                                    add(
-                                        buildJsonObject {
-                                            put("kind", a.kind)
-                                            put("url", a.url)
-                                            if (a.downloadUrl.isNotBlank()) put("download_url", a.downloadUrl)
-                                            if (a.name.isNotBlank()) put("name", a.name)
-                                            if (a.mimeType.isNotBlank()) put("mime_type", a.mimeType)
-                                            if (a.size > 0L) put("size", a.size)
-                                        },
-                                    )
-                                }
-                            },
-                        )
-                    },
-                )
-            }
-        }
-        val title = visible.firstOrNull { it.role == "user" && it.content.isNotBlank() }?.content?.trim()?.take(40) ?: "新对话"
-        repository.saveAgentSessionDisplay(activeSessionId, title, arr.toString())
-    }
-
-    LaunchedEffect(accountScopeKey) {
-        streamJob?.cancel()
-        streamJob = null
-        isStreaming = false
-        messages.clear()
-        sessions = emptyList()
-        commands = emptyList()
-        isInitialLoading = true
-        coroutineScope {
-            val cmdDef = async { repository.fetchAgentCommands() }
-            val sessDef = async { refreshSessions() }
-            commands = cmdDef.await()
-            sessDef.await()
-        }
-        val savedId = accountScopeKey?.let { key -> prefs.getString(key, null)?.takeIf { it.isNotBlank() } }
-        val targetId = when {
-            savedId != null && sessions.any { it.sessionId == savedId } -> savedId
-            sessions.isNotEmpty() -> sessions.first().sessionId
-            else -> null
-        }
-        if (targetId != null && initialPrompt.isBlank()) {
-            openSession(targetId, silentOnEmpty = true)
-        } else if (targetId == null) {
-            activeSessionId = "android-${UUID.randomUUID().toString().take(12)}"
+    /** 新建只改变当前 Controller 的会话，不从页面写入或重建展示快照。 */
+    fun startNewSession() {
+        if (!captureOperation().isCurrent(repository)) return
+        val id = "android-${UUID.randomUUID().toString().take(12)}"
+        controller.newSession(id)
+        if (controller.sessionId == id && repository.isAgentConversationSessionCurrent(snapshot)) {
             accountScopeKey?.let { key -> prefs.edit().remove(key).apply() }
         }
-        if (messages.isEmpty()) {
-            messages.add(welcomeMessage())
+        pendingUploads.clear()
+        input = ""
+        feedbackBanner = null
+    }
+    LaunchedEffect(controller) {
+        val operation = captureOperation()
+        try {
+            coroutineScope {
+                val cmd = async { refreshCommands() }
+                val history = async { refreshSessions() }
+                cmd.await(); history.await()
+            }
+            val epoch = operation.page.awaitPresentation(operation.conversationEpoch) ?: return@LaunchedEffect
+            if (operation.isConversationCurrent(repository) && controller.isPresentationCurrent(epoch) && controller.messages.isEmpty() && !controller.state.value.busy && initialPrompt.isBlank()) {
+                // 只恢复明确保存的会话，不把历史列表第一项冒充用户选择。
+                startup.sessionToRestore(controller.state.value, controller.messages.isEmpty(), initialPrompt.isBlank())
+                    ?.let(controller::openSession)
+            }
+        } finally {
+            if (operation.isPageCurrent(repository)) isInitialLoading = false
         }
-        isInitialLoading = false
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            runCatching { listState.animateScrollToItem(messages.lastIndex) }
-        }
-    }
-
-    fun uploadUri(uri: Uri, fallbackMime: String) {
+    /** 系统文件返回后和每个读取 / 上传等待后均核对原会话；旧结果不能进入新草稿。 */
+    fun uploadUri(uri: Uri, fallbackMime: String, operation: AgentPageOperation) {
+        if (!operation.isCurrent(repository)) return
         scope.launch {
-            isUploading = true
+            uploadCount++
             feedbackBanner = null
-            val (name, mime, bytesResult) = withContext(Dispatchers.IO) {
-                val resolvedName = queryFileName(context, uri)
-                val resolvedMime = context.contentResolver.getType(uri) ?: fallbackMime
-                Triple(resolvedName, resolvedMime, readAgentAttachmentBytes(context, uri))
-            }
-            val bytes = bytesResult.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                val uploaded = repository.uploadAgentAttachment(activeSessionId, name, mime, bytes)
-                if (uploaded != null) {
-                    pendingUploads.add(uploaded)
-                } else {
-                    feedbackBanner = true to "上传附件「$name」失败"
+            try {
+                val (name, mime, bytesResult) = withContext(Dispatchers.IO) {
+                    Triple(queryFileName(context, uri), context.contentResolver.getType(uri) ?: fallbackMime,
+                        readAgentAttachmentBytes(context, uri))
                 }
-            } else {
-                feedbackBanner = true to (bytesResult.exceptionOrNull()?.message ?: "无法读取所选文件")
+                if (!operation.isCurrent(repository)) return@launch
+                val bytes = bytesResult.getOrNull()
+                if (bytes == null) {
+                    feedbackBanner = true to (bytesResult.exceptionOrNull()?.message ?: "无法读取所选文件")
+                    return@launch
+                }
+                val uploaded = repository.uploadAgentAttachment(operation.sessionId, name, mime, bytes, snapshot = operation.snapshot)
+                if (!operation.isCurrent(repository)) return@launch
+                if (uploaded != null) pendingUploads.add(uploaded) else feedbackBanner = true to "上传附件「$name」失败"
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (operation.isCurrent(repository)) feedbackBanner = true to "上传失败，请稍后重试。"
+            } finally {
+                if (operation.isCurrent(repository)) uploadCount = (uploadCount - 1).coerceAtLeast(0)
             }
-            isUploading = false
-        }
+        }.also { job -> operationJobs.add(job); job.invokeOnCompletion { operationJobs.remove(job) } }
     }
-
     val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) uploadUri(uri, "image/jpeg")
+        val operation = pickerOperation
+        pickerOperation = null
+        if (uri != null) resumeActivityResult(operation) { resumed -> uploadUri(uri, "image/jpeg", resumed) }
     }
     val filePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) uploadUri(uri, "application/octet-stream")
+        val operation = pickerOperation
+        pickerOperation = null
+        if (uri != null) resumeActivityResult(operation) { resumed -> uploadUri(uri, "application/octet-stream", resumed) }
     }
-
-    fun beginRecording() {
+    /** 录音与发起页面绑定，失败也释放 recorder 和本次独占临时文件。 */
+    fun beginRecording(operation: AgentPageOperation) {
+        if (!operation.isCurrent(repository) || isRecording) return
+        val file = File(context.cacheDir, "agent_voice_${UUID.randomUUID()}.m4a")
+        var recorder: MediaRecorder? = null
         runCatching {
-            val outFile = File(context.cacheDir, "agent_voice_${UUID.randomUUID()}.m4a")
-            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
-            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            rec.setAudioSamplingRate(24000)
-            rec.setAudioChannels(1)
-            rec.setOutputFile(outFile.absolutePath)
-            rec.prepare()
-            rec.start()
-            activeRecorder = rec
-            recordingFile = outFile
+            recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            val current = requireNotNull(recorder)
+            current.setAudioSource(MediaRecorder.AudioSource.MIC)
+            current.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            current.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            current.setAudioSamplingRate(24000)
+            current.setAudioChannels(1)
+            current.setOutputFile(file.absolutePath)
+            current.prepare(); current.start()
+            activeRecorder = current
+            recordingFile = file
+            recordingOperation = operation
             isRecording = true
             feedbackBanner = null
         }.onFailure {
-            feedbackBanner = true to "启动录音失败，请检查麦克风权限"
+            runCatching { recorder?.release() }
+            file.delete()
+            if (operation.isCurrent(repository)) feedbackBanner = true to "启动录音失败，请检查麦克风权限"
         }
     }
-
+    /** 上传录音不跨页面续接，取消、异常及成功均清理独占临时文件。 */
     fun finishRecording(sendImmediately: Boolean) {
         val file = recordingFile
-        runCatching { activeRecorder?.stop(); activeRecorder?.release() }
-        activeRecorder = null
-        recordingFile = null
-        isRecording = false
-        if (!sendImmediately || file == null || !file.exists()) {
+        val operation = recordingOperation
+        runCatching { activeRecorder?.stop() }
+        runCatching { activeRecorder?.release() }
+        activeRecorder = null; recordingFile = null; recordingOperation = null; isRecording = false
+        if (!sendImmediately || file == null || operation == null || !operation.isCurrent(repository)) {
             file?.delete()
             return
         }
         scope.launch {
-            isUploading = true
-            val bytesResult = withContext(Dispatchers.IO) { readAgentAttachmentBytes(file) }
-            val bytes = bytesResult.getOrNull()
-            file.delete()
-            if (bytes != null && bytes.isNotEmpty()) {
-                val uploaded = repository.uploadAgentAttachment(activeSessionId, "voice_${System.currentTimeMillis()}.m4a", "audio/mp4", bytes)
+            uploadCount++
+            try {
+                val result = withContext(Dispatchers.IO) { readAgentAttachmentBytes(file) }
+                if (!operation.isCurrent(repository)) return@launch
+                val bytes = result.getOrNull()
+                if (bytes == null) {
+                    feedbackBanner = true to (result.exceptionOrNull()?.message ?: "无法读取录音文件")
+                    return@launch
+                }
+                val uploaded = repository.uploadAgentAttachment(operation.sessionId, file.name, "audio/mp4", bytes, snapshot = operation.snapshot)
+                if (!operation.isCurrent(repository)) return@launch
                 if (uploaded != null) {
                     pendingUploads.add(uploaded)
-                    feedbackBanner = false to "语音已录制并上传，可点发送提交给智能助手"
-                } else {
-                    feedbackBanner = true to "语音上传失败，请稍后重试"
-                }
-            } else {
-                feedbackBanner = true to (bytesResult.exceptionOrNull()?.message ?: "无法读取录音文件")
+                    feedbackBanner = false to "语音已上传，可点发送提交给智能助手"
+                } else feedbackBanner = true to "语音上传失败，请稍后重试"
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (operation.isCurrent(repository)) feedbackBanner = true to "语音上传失败，请稍后重试。"
+            } finally {
+                file.delete()
+                if (operation.isCurrent(repository)) uploadCount = (uploadCount - 1).coerceAtLeast(0)
             }
-            isUploading = false
-        }
+        }.also { job -> operationJobs.add(job); job.invokeOnCompletion { operationJobs.remove(job) } }
     }
-
     val recordAudioPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) beginRecording() else feedbackBanner = true to "请授予麦克风权限后再使用语音输入"
+        val operation = permissionOperation
+        permissionOperation = null
+        resumeActivityResult(operation) { resumed ->
+            if (granted) beginRecording(resumed) else feedbackBanner = true to "请授予麦克风权限后再使用语音输入"
+        }
     }
-
-    fun sendPrompt(
-        rawText: String,
-        displayTextOverride: String? = null,
-        originalMessageId: String? = null,
-    ) {
+    /** 发送只提交负载和附件给 Controller，只有接受后才清空页面草稿。 */
+    fun sendPrompt(rawText: String) {
+        if (!captureOperation().isCurrent(repository)) return
         val clean = rawText.trim()
-        val uploadsSnapshot = pendingUploads.toList()
-        if (clean.isEmpty() && uploadsSnapshot.isEmpty()) return
-
-        input = ""
-        pendingUploads.clear()
-        feedbackBanner = null
-
-        val userDisplay = displayTextOverride ?: if (clean.isEmpty()) "（已发送附件）" else clean
-        messages.add(
-            AgentChatMessageDto(
-                id = "u-${System.currentTimeMillis()}",
-                role = "user",
-                content = userDisplay,
-                attachments = uploadsSnapshot,
-            ),
-        )
-
-        val payloadObj = buildJsonObject {
+        val uploads = pendingUploads.toList()
+        if (clean.isEmpty() && uploads.isEmpty()) return
+        val payload = buildJsonObject {
             put("text", clean)
-            put("display_text", userDisplay)
-            put("session_id", activeSessionId)
-            put("echo_user", true)
-            val imgs = uploadsSnapshot.filter { it.kind == "image" }.map { it.ref }.filter { it.isNotBlank() }
-            if (imgs.isNotEmpty()) put("images", buildJsonArray { imgs.forEach { add(JsonPrimitive(it)) } })
-            val auds = uploadsSnapshot.filter { it.kind == "audio" }.map { it.ref }.filter { it.isNotBlank() }
-            if (auds.isNotEmpty()) put("audio_refs", buildJsonArray { auds.forEach { add(JsonPrimitive(it)) } })
-            val files = uploadsSnapshot.filter { it.kind != "image" && it.kind != "audio" }
-            if (files.isNotEmpty()) {
-                put(
-                    "files",
-                    buildJsonArray {
-                        files.forEach { f ->
-                            add(
-                                buildJsonObject {
-                                    put("ref", f.ref)
-                                    if (f.name.isNotBlank()) put("name", f.name)
-                                    if (f.mimeType.isNotBlank()) put("mime_type", f.mimeType)
-                                    if (f.size > 0L) put("size", f.size)
-                                    if (f.localPath.isNotBlank()) put("local_path", f.localPath)
-                                    put("status", "ready")
-                                },
-                            )
-                        }
-                    },
-                )
-            }
-            if (!originalMessageId.isNullOrBlank()) put("original_message_id", originalMessageId)
+            put("display_text", if (clean.isEmpty()) "（已发送附件）" else clean)
+            val images = uploads.filter { it.kind == "image" }.map { it.ref }.filter { it.isNotBlank() }
+            if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(JsonPrimitive(it)) } })
+            val audio = uploads.filter { it.kind == "audio" }.map { it.ref }.filter { it.isNotBlank() }
+            if (audio.isNotEmpty()) put("audio_refs", buildJsonArray { audio.forEach { add(JsonPrimitive(it)) } })
+            val files = uploads.filter { it.kind != "image" && it.kind != "audio" }
+            if (files.isNotEmpty()) put("files", buildJsonArray {
+                files.forEach { file -> add(buildJsonObject {
+                    put("ref", file.ref); put("name", file.name); put("mime_type", file.mimeType)
+                    put("size", file.size); put("status", "ready")
+                    if (file.localPath.isNotBlank()) put("local_path", file.localPath)
+                }) }
+            })
         }
-
-        // 若任务正在运行中，作为追问补充发送
-        if (isStreaming) {
-            scope.launch {
-                val flow = repository.streamAgentChatPayload(payloadObj.toString())
-                flow?.catch {}?.collect { ev ->
-                    if (ev.event.equals("steering", ignoreCase = true)) {
-                        feedbackBanner = false to "已将补充指令传达给正在执行的智能助手"
-                    }
-                }
-            }
-            return
-        }
-
-        val assistantId = "a-${System.currentTimeMillis()}"
-        messages.add(
-            AgentChatMessageDto(
-                id = assistantId,
-                role = "assistant",
-                content = "",
-                thinkingText = "正在思考并连接智能助手...",
-                isStreaming = true,
-            ),
-        )
-        isStreaming = true
-
-        streamJob?.cancel()
-        streamJob = scope.launch {
-            val flow = repository.streamAgentChatPayload(payloadObj.toString())
-            val accumulated = StringBuilder()
-            if (flow != null) {
-                flow.catch {
-                    feedbackBanner = true to "智能助手连接中断，请检查服务状态或模型配置"
-                }.collect { ev ->
-                    val idx = messages.indexOfFirst { it.id == assistantId }
-                    if (idx < 0) return@collect
-                    val dataObj = runCatching { json.parseToJsonElement(ev.data).jsonObject }.getOrNull()
-                    val eventType = (dataObj?.get("type")?.jsonPrimitive?.contentOrNull ?: ev.event).lowercase()
-
-                    when (eventType) {
-                        "start" -> {
-                            dataObj?.get("session_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { sid ->
-                                activeSessionId = sid
-                                accountScopeKey?.let { key -> prefs.edit().putString(key, sid).apply() }
-                            }
-                        }
-                        "thinking" -> {
-                            val hint = dataObj?.get("message")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("content")?.jsonPrimitive?.contentOrNull
-                                ?: ev.data.takeIf { it.isNotBlank() && !it.startsWith("{") }
-                                ?: "正在深度思考..."
-                            messages[idx] = messages[idx].copy(thinkingText = hint)
-                        }
-                        "tool", "tool_call" -> {
-                            val rawId = dataObj?.get("tool_id")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("tool_call_id")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("id")?.jsonPrimitive?.contentOrNull
-                            val tName = dataObj?.get("tool_name")?.jsonPrimitive?.contentOrNull.orEmpty()
-                            val rawStatus = (dataObj?.get("status")?.jsonPrimitive?.contentOrNull ?: "running").lowercase()
-                            val normStatus = when (rawStatus) {
-                                "error", "failed" -> "error"
-                                "done", "completed", "success" -> "done"
-                                else -> "running"
-                            }
-                            val tMsg = dataObj?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                                ?: tName.ifBlank { ev.data.take(60).ifBlank { "调用工具" } }
-                            val currentTools = messages[idx].tools.toMutableList()
-                            if (!rawId.isNullOrBlank()) {
-                                val existingIdx = currentTools.indexOfFirst { it.id == rawId }
-                                if (existingIdx >= 0) {
-                                    currentTools[existingIdx] = currentTools[existingIdx].copy(
-                                        status = normStatus,
-                                        message = currentTools[existingIdx].message.ifBlank { tMsg },
-                                    )
-                                } else {
-                                    currentTools.add(AgentToolEntryDto(id = rawId, toolName = tName, message = tMsg, structured = true, status = normStatus))
-                                }
-                            } else if (normStatus == "running") {
-                                for (i in currentTools.indices) {
-                                    if (currentTools[i].status == "running") currentTools[i] = currentTools[i].copy(status = "done")
-                                }
-                                currentTools.add(AgentToolEntryDto(id = "tool-${UUID.randomUUID()}", toolName = tName, message = tMsg, structured = false, status = "running"))
-                            }
-                            messages[idx] = messages[idx].copy(tools = currentTools)
-                        }
-                        "delta" -> {
-                            val chunk = dataObj?.get("content")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("delta")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("text")?.jsonPrimitive?.contentOrNull
-                                ?: ""
-                            if (chunk.isNotEmpty()) {
-                                accumulated.append(chunk)
-                                val updatedTools = messages[idx].tools.map { if (it.status == "running" && !it.structured) it.copy(status = "done") else it }
-                                messages[idx] = messages[idx].copy(
-                                    content = accumulated.toString(),
-                                    thinkingText = null,
-                                    tools = updatedTools,
-                                )
-                            }
-                        }
-                        "message_update" -> {
-                            val target = dataObj?.get("target_message")?.jsonObject ?: dataObj
-                            val full = target?.get("content")?.jsonPrimitive?.contentOrNull
-                                ?: target?.get("message")?.jsonPrimitive?.contentOrNull
-                            if (!full.isNullOrBlank()) {
-                                accumulated.clear()
-                                accumulated.append(full)
-                                messages[idx] = messages[idx].copy(content = full, thinkingText = null)
-                            }
-                        }
-                        "attachment" -> {
-                            val attObj = dataObj?.get("attachment")?.jsonObject ?: dataObj
-                            val rawUrl = attObj?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
-                            if (rawUrl.isNotBlank()) {
-                                val resolvedUrl = repository.resolveImageUrl(rawUrl) ?: rawUrl
-                                val att = AgentAttachmentDto(
-                                    kind = attObj?.get("kind")?.jsonPrimitive?.contentOrNull ?: "file",
-                                    url = resolvedUrl,
-                                    downloadUrl = attObj?.get("download_url")?.jsonPrimitive?.contentOrNull?.let { repository.resolveImageUrl(it) ?: it } ?: resolvedUrl,
-                                    name = attObj?.get("name")?.jsonPrimitive?.contentOrNull ?: "附件",
-                                    mimeType = attObj?.get("mime_type")?.jsonPrimitive?.contentOrNull.orEmpty(),
-                                    size = attObj?.get("size")?.jsonPrimitive?.longOrNull ?: 0L,
-                                )
-                                if (messages[idx].attachments.none { it.url == att.url }) {
-                                    messages[idx] = messages[idx].copy(attachments = messages[idx].attachments + att)
-                                }
-                            }
-                        }
-                        "choice" -> {
-                            val cObj = dataObj?.get("choice")?.jsonObject ?: dataObj
-                            val btns = cObj?.get("buttons")?.let { el ->
-                                runCatching {
-                                    el.jsonArray.flatMap { row ->
-                                        when (row) {
-                                            is JsonArray -> row.mapNotNull { b ->
-                                                val bo = b.jsonObject
-                                                val lbl = bo["label"]?.jsonPrimitive?.contentOrNull ?: bo["text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                                                AgentChoiceButtonDto(lbl, bo["callback_data"]?.jsonPrimitive?.contentOrNull ?: "")
-                                            }
-                                            is JsonObject -> listOfNotNull(
-                                                row["label"]?.jsonPrimitive?.contentOrNull?.let {
-                                                    AgentChoiceButtonDto(it, row["callback_data"]?.jsonPrimitive?.contentOrNull ?: "")
-                                                },
-                                            )
-                                            else -> emptyList()
-                                        }
-                                    }
-                                }.getOrNull()
-                            }.orEmpty()
-                            if (btns.isNotEmpty()) {
-                                val card = AgentChoiceCardDto(
-                                    id = cObj?.get("id")?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString(),
-                                    title = cObj?.get("title")?.jsonPrimitive?.contentOrNull ?: cObj?.get("prompt")?.jsonPrimitive?.contentOrNull.orEmpty(),
-                                    buttons = btns,
-                                )
-                                messages[idx] = messages[idx].copy(choices = messages[idx].choices.filterNot { it.id == card.id } + card)
-                            }
-                        }
-                        "interaction-protected" -> {
-                            val secret = dataObj?.get("content")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("message")?.jsonPrimitive?.contentOrNull
-                                ?: ""
-                            if (secret.isNotBlank()) {
-                                if (accumulated.isNotEmpty()) accumulated.append("\n\n")
-                                accumulated.append(secret)
-                                messages[idx] = messages[idx].copy(content = accumulated.toString(), isProtected = true, thinkingText = null)
-                            }
-                        }
-                        "error" -> {
-                            val errMsg = dataObj?.get("message")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("error")?.jsonPrimitive?.contentOrNull
-                                ?: "智能助手执行出错"
-                            feedbackBanner = true to errMsg
-                            messages[idx] = messages[idx].copy(
-                                tools = messages[idx].tools.map { if (it.status == "running") it.copy(status = "error") else it },
-                            )
-                        }
-                        "done" -> {
-                            val finalMsg = dataObj?.get("message")?.jsonPrimitive?.contentOrNull
-                                ?: dataObj?.get("content")?.jsonPrimitive?.contentOrNull
-                            if (!finalMsg.isNullOrBlank() && accumulated.isEmpty()) {
-                                accumulated.append(finalMsg)
-                            }
-                            messages[idx] = messages[idx].copy(
-                                content = accumulated.toString(),
-                                thinkingText = null,
-                                tools = messages[idx].tools.map { if (it.status == "running") it.copy(status = "done") else it },
-                                isStreaming = false,
-                            )
-                        }
-                        else -> if (!ev.isDone) {
-                            val fallbackText = dataObj?.get("content")?.jsonPrimitive?.contentOrNull
-                                ?: ev.data.takeIf { it.isNotBlank() && !it.startsWith("{") }
-                            if (!fallbackText.isNullOrBlank()) {
-                                accumulated.append(fallbackText)
-                                messages[idx] = messages[idx].copy(content = accumulated.toString(), thinkingText = null)
-                            }
-                        }
-                    }
-                }
-            }
-            val finalIdx = messages.indexOfFirst { it.id == assistantId }
-            if (finalIdx >= 0) {
-                val cur = messages[finalIdx]
-                val finalContent = if (accumulated.isBlank() && cur.attachments.isEmpty() && cur.choices.isEmpty()) {
-                    "已完成处理，若未返回内容请检查服务端 AI 模型配置。"
-                } else {
-                    accumulated.toString().ifBlank { cur.content }
-                }
-                messages[finalIdx] = cur.copy(
-                    content = finalContent,
-                    thinkingText = null,
-                    tools = cur.tools.map { if (it.status == "running") it.copy(status = "done") else it },
-                    isStreaming = false,
-                )
-            }
-            isStreaming = false
-            persistSnapshot()
-            refreshSessions()
+        if (controller.send(payload, uploads.map(::canonicalAgentAttachment))) {
+            input = ""; pendingUploads.clear(); feedbackBanner = null
         }
     }
-
-    val currentSessionTitle = remember(sessions, activeSessionId) {
-        sessions.firstOrNull { it.sessionId == activeSessionId }?.title?.takeIf { it.isNotBlank() }
+    /** 附件下载复用已有验证器，完成反馈仍属于发起会话，不从保护区取得输入。 */
+    fun downloadAttachment(attachment: AgentAttachmentDto) {
+        val operation = captureOperation()
+        if (!operation.isCurrent(repository)) return
+        scope.launch {
+            try {
+                val bytes = repository.fetchAgentAttachmentBytes(attachment, snapshot = operation.snapshot)
+                if (operation.isCurrent(repository)) feedbackBanner = if (bytes != null) false to "附件已完整取回" else true to "附件取回失败或已损坏"
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (operation.isCurrent(repository)) feedbackBanner = true to "附件取回失败，请稍后重试。"
+            }
+        }.also { job -> operationJobs.add(job); job.invokeOnCompletion { operationJobs.remove(job) } }
     }
-
+    val currentSessionTitle = sessions.firstOrNull { it.sessionId == activeSessionId }?.title?.takeIf { it.isNotBlank() }
+    val notice = feedbackBanner ?: presentation.notice.takeIf { it.isNotEmpty() && it != dismissedNotice }
+        ?.let { presentation.noticeIsError to it }
     ExpressiveTintedScaffold(
-        title = activePetName?.takeIf { it.isNotBlank() } ?: "智能助手",
-        subtitle = currentSessionTitle,
+        title = activePetName?.takeIf { it.isNotBlank() } ?: "智能助手", subtitle = currentSessionTitle,
         onBack = onBack,
         actions = {
-            if (onOpenPetPicker != null) {
-                ExpressiveHeaderActionButton(
-                    icon = Icons.Rounded.AutoAwesome,
-                    contentDescription = "更换助手形象",
-                    onClick = onOpenPetPicker,
-                )
-            }
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.EditNote,
-                contentDescription = "新对话",
-                onClick = { startNewSession() },
-            )
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.History,
-                contentDescription = "历史会话",
-                onClick = {
-                    isLoadingSessions = true
-                    showHistorySheet = true
-                    scope.launch { refreshSessions() }
-                },
-            )
+            if (onOpenPetPicker != null) ExpressiveHeaderActionButton(Icons.Rounded.AutoAwesome, "更换助手形象", onClick = onOpenPetPicker)
+            ExpressiveHeaderActionButton(Icons.Rounded.EditNote, "新对话", onClick = { startNewSession() })
+            ExpressiveHeaderActionButton(Icons.Rounded.History, "历史会话", onClick = { showHistorySheet = true; scope.launch { refreshSessions() } })
         },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
-        ) {
-            feedbackBanner?.let { (isErr, msg) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = margin, vertical = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isErr) colors.danger.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(msg, color = if (isErr) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { feedbackBanner = null }, modifier = Modifier.size(22.dp)) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            notice?.let { (isError, text) ->
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = margin, vertical = 6.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(if (isError) colors.danger.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, color = if (isError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { feedbackBanner = null; dismissedNotice = presentation.notice }, modifier = Modifier.size(22.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = colors.textMuted, modifier = Modifier.size(15.dp))
                     }
                 }
             }
-
-            if (isInitialLoading && messages.isEmpty()) {
-                NativeCardListSkeleton(
-                    style = SkeletonCardStyle.ChatBubbles,
-                    count = 4,
-                    contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp),
-                    modifier = Modifier.weight(1f),
-                )
+            if ((isInitialLoading || presentation.loading) && messages.isEmpty()) {
+                NativeCardListSkeleton(style = SkeletonCardStyle.ChatBubbles, count = 4,
+                    contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), modifier = Modifier.weight(1f))
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                items(messages, key = { it.id }) { msg ->
-                    if (msg.role == "user") {
-                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (msg.attachments.isNotEmpty()) {
-                                AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it }, onDownload = { att ->
-                                    scope.launch {
-                                        feedbackBanner = if (repository.fetchAgentAttachmentBytes(att) != null) {
-                                            false to "附件已完整取回"
-                                        } else {
-                                            true to "附件取回失败或已损坏"
-                                        }
-                                    }
-                                })
-                            }
-                            if (msg.content.isNotBlank()) {
-                                val userMaxWidth = if (AdaptiveDeviceLayout.isWideCanvas()) 520.dp else 310.dp
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = userMaxWidth)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(colors.accent)
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Text(msg.content, color = colors.primaryButtonFg, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = 0.20f))
-                                    .border(0.7.dp, colors.accent.copy(alpha = 0.42f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(17.dp))
-                            }
-
-                            CinematicPanel(
-                                padding = 14.dp,
-                                showsShadow = false,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    // 1. 思考态提示
-                                    msg.thinkingText?.let { think ->
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                            Text(think, color = colors.textSecondary, fontSize = 12.5.sp)
-                                        }
-                                    }
-
-                                    // 2. 结构化工具调用分组折叠提示卡
-                                    if (msg.tools.isNotEmpty()) {
-                                        AgentToolGroupCard(tools = msg.tools)
-                                    }
-
-                                    // 3. 完整 Markdown 渲染 + 语音朗读入口
-                                    if (msg.content.isNotBlank()) {
-                                        ExpressiveMarkdownContent(markdown = msg.content)
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            IconButton(
-                                                onClick = { tts.speak(msg.content, TextToSpeech.QUEUE_FLUSH, null, msg.id) },
-                                                modifier = Modifier.size(28.dp),
-                                            ) {
-                                                Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "朗读回复", tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                    }
-
-                                    // 4. 回复附件（图片/文件/语音）
-                                    if (msg.attachments.isNotEmpty()) {
-                                        AgentAttachmentsRow(msg.attachments, onImageClick = { previewImageUrl = it }, onDownload = { att ->
-                                            scope.launch {
-                                                feedbackBanner = if (repository.fetchAgentAttachmentBytes(att) != null) {
-                                                    false to "附件已完整取回"
-                                                } else {
-                                                    true to "附件取回失败或已损坏"
-                                                }
-                                            }
-                                        })
-                                    }
-
-                                    // 5. 服务端交互选择卡（支持 callback 回传）
-                                    msg.choices.forEach { card ->
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(colors.chipFill)
-                                                .padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            if (card.title.isNotBlank()) {
-                                                Text(card.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                card.buttons.forEach { btn ->
-                                                    val isSelected = card.selectedLabel == btn.label
-                                                    NativeAdaptivePill(
-                                                        title = btn.label,
-                                                        selected = isSelected,
-                                                        onClick = {
-                                                            scope.launch {
-                                                                val res = repository.triggerAgentCallback(activeSessionId, btn.callbackData, msg.id)
-                                                                val mIdx = messages.indexOfFirst { it.id == msg.id }
-                                                                if (mIdx >= 0) {
-                                                                    val updatedChoices = messages[mIdx].choices.map { c ->
-                                                                        if (c.id == card.id) c.copy(selectedLabel = btn.label) else c
-                                                                    }
-                                                                    messages[mIdx] = messages[mIdx].copy(choices = updatedChoices)
-                                                                }
-                                                                if (res != null && res.first.isNotBlank()) {
-                                                                    sendPrompt(res.first, displayTextOverride = res.second.ifBlank { "选择：${btn.label}" }, originalMessageId = msg.id)
-                                                                }
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // 6. 快捷引导动作按钮
-                                    if (msg.quickOptions.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            msg.quickOptions.forEach { opt ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(colors.accent.copy(alpha = 0.12f))
-                                                        .border(0.8.dp, colors.accent.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
-                                                        .clickable { sendPrompt(opt) }
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                ) {
-                                                    Text(opt, color = colors.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                LazyColumn(state = listState, modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (messages.isEmpty()) item(key = "welcome") {
+                        AgentWelcomeContent(resourceSearchEnabled, onSend = ::sendPrompt)
+                    }
+                    items(messages, key = { it.uiId }) { message ->
+                        AgentConversationMessageRow(message, presentation.revision,
+                            presentation.pendingChoiceIds, repository,
+                            onImageClick = { if (captureOperation().isCurrent(repository)) previewImageUrl = it },
+                            onDownload = ::downloadAttachment,
+                            onSpeak = { if (captureOperation().isCurrent(repository)) tts.speak(message.content, TextToSpeech.QUEUE_FLUSH, null, message.uiId) },
+                            onChoose = { choice, button -> controller.choose(choice.id, message.uiId, button.callbackData) })
+                    }
+                    items(controller.protectedDeliveries, key = { "protected-${it.id}" }) { delivery ->
+                        // 保护内容仅用原生纯文本，不经过 Markdown、TTS、复制或附件导出。
+                        CinematicPanel(padding = 14.dp, showsShadow = false) {
+                            Text(delivery.content, color = colors.textPrimary, fontSize = 14.sp)
                         }
                     }
-                }
                 }
             }
 
@@ -1176,7 +805,10 @@ fun AgentChatScreen(
                                     finishRecording(sendImmediately = true)
                                 } else {
                                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) beginRecording() else recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    if (granted) beginRecording(captureOperation()) else {
+                                        permissionOperation = captureOperation()
+                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -1191,14 +823,8 @@ fun AgentChatScreen(
                     val canSend = input.isNotBlank() || pendingUploads.isNotEmpty()
                     IconButton(
                         onClick = {
-                            if (isStreaming && !canSend) {
-                                streamJob?.cancel()
-                                streamJob = null
-                                isStreaming = false
-                                scope.launch {
-                                    repository.stopAgentSession(activeSessionId)
-                                    feedbackBanner = false to "已停止当前任务"
-                                }
+                            if (presentation.busy && !canSend) {
+                                controller.stop()
                             } else if (canSend) {
                                 sendPrompt(input)
                             }
@@ -1208,17 +834,17 @@ fun AgentChatScreen(
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    isStreaming && !canSend -> colors.danger
+                                    presentation.busy && !canSend -> colors.danger
                                     canSend -> colors.accent
                                     else -> colors.surfaceContainerHigh
                                 },
                             ),
                     ) {
                         Icon(
-                            imageVector = if (isStreaming && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                            contentDescription = if (isStreaming && !canSend) "停止生成" else "发送",
+                            imageVector = if (presentation.busy && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                            contentDescription = if (presentation.busy && !canSend) "停止生成" else "发送",
                             tint = when {
-                                isStreaming && !canSend -> Color.White
+                                presentation.busy && !canSend -> Color.White
                                 canSend -> colors.primaryButtonFg
                                 else -> colors.textMuted
                             },
@@ -1258,6 +884,10 @@ fun AgentChatScreen(
                         },
                     )
                 }
+                sessionsError?.let { error ->
+                    Text(error, color = colors.danger, fontSize = 13.sp)
+                    TextButton(onClick = { scope.launch { refreshSessions() } }) { Text("重试") }
+                }
                 if (isLoadingSessions && sessions.isEmpty()) {
                     NativeCardListSkeleton(
                         style = SkeletonCardStyle.IconRow,
@@ -1265,7 +895,7 @@ fun AgentChatScreen(
                         contentPadding = PaddingValues(0.dp),
                         scrollable = false,
                     )
-                } else if (sessions.isEmpty()) {
+                } else if (sessions.isEmpty() && sessionsError == null) {
                     CinematicPanel(padding = 20.dp, showsShadow = false) {
                         Text("暂无历史对话记录，发送首条消息后会自动保存会话。", color = colors.textSecondary, fontSize = 13.5.sp)
                     }
@@ -1308,10 +938,18 @@ fun AgentChatScreen(
                                     IconButton(
                                         onClick = {
                                             scope.launch {
-                                                val ok = repository.deleteAgentSession(sess.sessionId)
-                                                if (ok) {
-                                                    sessions = sessions.filterNot { it.sessionId == sess.sessionId }
-                                                    if (activeSessionId == sess.sessionId) startNewSession()
+                                                val operation = captureOperation()
+                                                try {
+                                                    val ok = repository.deleteAgentSession(sess.sessionId, snapshot = operation.snapshot)
+                                                    if (operation.isCurrent(repository)) {
+                                                        if (ok) {
+                                                            sessions = sessions.filterNot { it.sessionId == sess.sessionId }
+                                                            if (controller.sessionId == sess.sessionId) startNewSession()
+                                                        } else feedbackBanner = true to "删除会话失败，请重试。"
+                                                    }
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                                catch (_: Exception) {
+                                                    if (operation.isCurrent(repository)) feedbackBanner = true to "删除会话失败，请重试。"
                                                 }
                                             }
                                         },
@@ -1348,6 +986,7 @@ fun AgentChatScreen(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             showAttachSheet = false
+                            pickerOperation = captureOperation()
                             imagePickerLauncher.launch("image/*")
                         },
                     )
@@ -1358,6 +997,7 @@ fun AgentChatScreen(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             showAttachSheet = false
+                            pickerOperation = captureOperation()
                             filePickerLauncher.launch(arrayOf("*/*"))
                         },
                     )
@@ -1369,18 +1009,19 @@ fun AgentChatScreen(
                         onClick = {
                             showAttachSheet = false
                             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                            if (granted) beginRecording() else recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            if (granted) beginRecording(captureOperation()) else {
+                                        permissionOperation = captureOperation()
+                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                         },
                     )
                 }
 
-                val cmdList = commands.ifEmpty {
-                    listOf(
-                        AgentCommandDto("/skills", "查看已安装技能与技能市场"),
-                        AgentCommandDto("/clear", "清空当前会话上下文"),
-                        AgentCommandDto("/help", "查看智能助手使用帮助"),
-                    )
+                commandsError?.let { error ->
+                    Text(error, color = colors.danger, fontSize = 13.sp)
+                    TextButton(onClick = { scope.launch { refreshCommands() } }) { Text("重试") }
                 }
+                val cmdList = commands
                 Text("快捷命令", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     cmdList.take(8).forEach { cmd ->
@@ -1436,16 +1077,148 @@ fun AgentChatScreen(
     }
 }
 
-/** 结构化工具调用分组折叠提示卡（运行中自动展开最新进度，完成后可一键折叠/展开详情）。 */
+/** 欢迎与引导是页面空态，不写入规范会话或服务端历史。 */
 @Composable
-private fun AgentToolGroupCard(tools: List<AgentToolEntryDto>) {
+private fun AgentWelcomeContent(resourceSearchEnabled: Boolean, onSend: (String) -> Unit) {
     val colors = LocalMoviePilotColors.current
-    val runningCount = tools.count { it.status == "running" }
+    CinematicPanel(padding = 14.dp, showsShadow = false) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("智能助手", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("搜索影片、管理订阅、查询媒体库，或上传图片、文件和语音进行分析。", color = colors.textSecondary, fontSize = 13.sp)
+            val options = listOf("/skills", "查看最近入库",
+                if (resourceSearchEnabled) "检查站点健康状态" else "查看今日整理记录与媒体库状态", "推荐高分 4K 电影")
+            options.forEach { option ->
+                Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(colors.accent.copy(alpha = 0.12f)).clickable { onSend(option) }.padding(12.dp)) {
+                    Text(option, color = colors.accent, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 行直接观察规范对象，revision 强制刷新同引用的可变正文与嵌套结构，外层 key 仍是 uiId。 */
+@Composable
+private fun AgentConversationMessageRow(
+    message: AgentConversationMessage,
+    revision: Long,
+    pendingChoiceIds: Set<String>,
+    repository: MoviePilotRepository,
+    onImageClick: (String) -> Unit,
+    onDownload: (AgentAttachmentDto) -> Unit,
+    onSpeak: () -> Unit,
+    onChoose: (AgentConversationChoice, AgentConversationChoiceButton) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val content = remember(message, revision) { message.content }
+    val attachments = message.attachments.map { downloadAgentAttachment(it, repository::resolveImageUrl) }
+    if (message.role == "user") {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, onImageClick, onDownload)
+            if (content.isNotEmpty()) {
+                Box(modifier = Modifier.widthIn(max = if (AdaptiveDeviceLayout.isWideCanvas()) 520.dp else 310.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(colors.accent).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text(content, color = colors.primaryButtonFg, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        return
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(colors.accent.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(17.dp))
+        }
+        CinematicPanel(padding = 14.dp, showsShadow = false, modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (message.thinking == true) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        Text("正在思考...", color = colors.textSecondary, fontSize = 12.5.sp)
+                    }
+                }
+                // 旧版缺失 segments 已在 codec 中重建；显式空 segments 不重新拼回正文或工具。
+                message.segments.forEach { segment ->
+                    when (segment.type) {
+                        "text" -> segment.content?.takeIf { it.isNotEmpty() }?.let { ExpressiveMarkdownContent(it) }
+                        "tool" -> segment.toolIndex?.let { index -> message.tools.getOrNull(index) }
+                            ?.let { AgentToolGroupCard(listOf(it), revision) }
+                    }
+                }
+                if (content.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = onSpeak, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "朗读回复", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, onImageClick, onDownload)
+                message.choices.forEach { card ->
+                    AgentConversationChoiceCard(card, revision, card.id in pendingChoiceIds) { onChoose(card, it) }
+                }
+                when (message.status) {
+                    "cancelled" -> Text("已停止", color = colors.textMuted, fontSize = 12.sp)
+                    "error" -> Text("本次回复未完成", color = colors.danger, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 完整展示二维选择、描述与实际选择结果，不用 callback 编码冒充 selected_value。 */
+@Composable
+private fun AgentConversationChoiceCard(
+    card: AgentConversationChoice,
+    revision: Long,
+    pending: Boolean,
+    onChoose: (AgentConversationChoiceButton) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val rows = remember(card, revision) { agentChoiceRows(card) }
+    val enabled = !pending && card.status != "selected"
+    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.chipFill).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        card.title?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) }
+        if (card.prompt.isNotEmpty()) Text(card.prompt, color = colors.textSecondary, fontSize = 13.sp)
+        rows.forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { button ->
+                    val selected = agentChoiceButtonSelected(card, button)
+                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) colors.accent.copy(alpha = 0.18f) else colors.surfaceContainerHigh)
+                        .clickable(enabled = enabled) { onChoose(button) }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(button.label, color = if (selected) colors.accent else colors.textPrimary, fontSize = 13.sp)
+                        button.description?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+        if (pending) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CircularProgressIndicator(color = colors.accent, strokeWidth = 1.8.dp, modifier = Modifier.size(13.dp))
+                Text("正在提交选择...", color = colors.textSecondary, fontSize = 12.sp)
+            }
+        }
+        if (card.status == "selected") {
+            card.selectedLabel?.let { Text("已选择：$it", color = colors.success, fontSize = 12.5.sp) }
+            card.selectedValue?.takeIf { it.isNotEmpty() && it != card.selectedLabel }?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+            card.selectedDescription?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
+        }
+    }
+}
+
+/** 结构化工具在 segments 原位置显示，revision 同步刷新原生可变工具的进度。 */
+@Composable
+private fun AgentToolGroupCard(tools: List<AgentConversationTool>, revision: Long) {
+    val colors = LocalMoviePilotColors.current
+    val runningCount = remember(tools, revision) { tools.count { it.status == "running" } }
     val errorCount = tools.count { it.status == "error" }
+    val cancelledCount = tools.count { it.status == "cancelled" }
     var expanded by remember(runningCount > 0) { mutableStateOf(runningCount > 0) }
     val headerText = when {
         runningCount > 0 -> "正在调用工具 (${tools.size}) · ${tools.lastOrNull { it.status == "running" }?.message.orEmpty()}"
         errorCount > 0 -> "工具调用完成（${tools.size} 项，${errorCount} 项异常）"
+        cancelledCount > 0 -> "工具调用已停止（${cancelledCount} 项）"
         else -> "已完成 ${tools.size} 项工具调用"
     }
 
@@ -1467,7 +1240,7 @@ private fun AgentToolGroupCard(tools: List<AgentToolEntryDto>) {
                 CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(15.dp))
             } else {
                 Icon(
-                    if (errorCount > 0) Icons.Rounded.ErrorOutline else Icons.Rounded.Build,
+                    if (errorCount > 0) Icons.Rounded.ErrorOutline else if (cancelledCount > 0) Icons.Rounded.Stop else Icons.Rounded.Build,
                     contentDescription = null,
                     tint = if (errorCount > 0) colors.warning else colors.success,
                     modifier = Modifier.size(16.dp),
@@ -1500,10 +1273,11 @@ private fun AgentToolGroupCard(tools: List<AgentToolEntryDto>) {
                         when (t.status) {
                             "running" -> CircularProgressIndicator(color = colors.accent, strokeWidth = 1.8.dp, modifier = Modifier.size(13.dp))
                             "error" -> Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = colors.danger, modifier = Modifier.size(14.dp))
+                            "cancelled" -> Icon(Icons.Rounded.Stop, contentDescription = "已停止", tint = colors.textMuted, modifier = Modifier.size(14.dp))
                             else -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.success, modifier = Modifier.size(14.dp))
                         }
-                        if (t.toolName.isNotBlank()) {
-                            NativeAdaptiveBadge(t.toolName, tint = colors.accent)
+                        if (!t.toolName.isNullOrBlank()) {
+                            NativeAdaptiveBadge(t.toolName.orEmpty(), tint = colors.accent)
                         }
                         Text(t.message, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     }
@@ -1560,6 +1334,7 @@ private fun AgentAttachmentsRow(
     }
 }
 
+/** 附件和命令入口沿用原生面板样式，不负责业务或会话状态。 */
 @Composable
 private fun AgentActionCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -1767,6 +1542,7 @@ private fun ExpressiveMarkdownContent(markdown: String) {
     }
 }
 
+/** 将普通消息的行内标记转为展示样式，链接仅显示标签且不会隐式执行 URL。 */
 private fun buildInlineMarkdown(text: String, accentColor: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
     val pattern = Regex("(\\*\\*[^*]+\\*\\*|~~[^~]+~~|`[^`]+`|\\[[^\\]]+\\]\\([^)]+\\)|\\*[^*]+\\*)")
     var last = 0
@@ -1801,6 +1577,7 @@ private fun buildInlineMarkdown(text: String, accentColor: Color, codeBg: Color)
     if (last < text.length) append(text.substring(last))
 }
 
+/** 查询系统选择器展示名称，提供方缺失时仅使用本次 URI 的非秘密文件名。 */
 private fun queryFileName(context: Context, uri: Uri): String {
     val cursor = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

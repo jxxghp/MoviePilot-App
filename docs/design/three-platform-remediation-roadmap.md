@@ -11,7 +11,7 @@
 ## 状态与执行约定
 
 - 当前分支：`codex/three-platform-remediation`，起点与获取的 `origin/v2` 一致。
-- 当前唯一活动叶子：**R07b4b Android 实际网络与页面接线**；U01 iOS 文件管理识别结果已修复并通过模拟器夹具 / 真实 3001，实体 iPhone 未验收。Harmony R07b3b2 本地提交 `f6fb4192` 已通过最终 503 项和未签名 HAP，设备 / 真实 3001 流式尚未验收。Android 设备验收按用户选择暂缓，代码整改继续；其余各叶已有验收边界保持。
+- 当前唯一活动叶子：**R07b5a Android Cookie 归属与 CF 兼容**；R07b4b 实际 Repository / HTTP / Compose 接线已通过本地 908 项、Lint 和 arm64 Release APK 校验，Android 设备验收按用户选择暂缓。U01 iOS 文件管理识别结果已修复并通过模拟器夹具 / 真实 3001，实体 iPhone 未验收。Harmony R07b3b2 本地提交 `f6fb4192` 已通过最终 503 项和未签名 HAP，设备 / 真实 3001 流式尚未验收。其余各叶已有验收边界保持。
 - 一次只激活一个叶子的代码编辑；同叶子内可并行实现、回归或只读复核，其他叶子只做独立准备。
 - 状态使用：待开始、实施中、本地验证通过、待设备验收、完成、阻塞。每次推进记录证据，不把生成资源同步、编译、安装与真实交互混同。
 - 新发现若不是当前叶子成立所必需，登记为后续叶子；不把所有问题堆进一个不可审阅变更。
@@ -29,7 +29,7 @@
 | 1 身份与数据 | R04 鸿蒙 RBAC 消费 | A05 | 实际用户权限在菜单、操作、路由和深链一致生效，后端仍负责最终鉴权 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R05 AI 附件字节完整性 | A06 | 统一限制与完整读写；超限明确拒绝；不截断；上传与取回可闭环 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R06 卡片身份与清理 | A07、D02 | 实例 / 账号绑定；注销和换账号立即清私有快照；失败与注销不同处理 | 本地验证通过，待设备验收 |
-| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 本地验证通过，R07b4a Android 核心本地验证通过，当前 R07b4b 实际接线，其余待开始 |
+| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b 本地验证通过，当前 R07b5a Cookie 归属收口，其余待开始 |
 | 2 AI 与共享合同 | R08 鸿蒙 AI 事件与交互恢复 | B01 | choice、attachment、替换、保护、回调和历史可完整往返；依赖 R07 对应合同 | 待开始 |
 | 2 AI 与共享合同 | R09 AI 历史任务与内容操作 | B02、B03 | 运行任务恢复、附件操作、消息顺序、链接与格式、删除反馈及朗读能力准确 | 待开始 |
 | 3 主要业务 | R10 完整分页与消息分类 | B04、B13、B14 | 历史 / 社区 / 会话可翻页，筛选搜索不受首批截断，空分类仍可查后续 | 待开始 |
@@ -141,7 +141,7 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **设备边界：** 先前 R06 APK 已安装到 Android API 35 `emulator-5580`，并建立端口映射；用户选择暂缓 Android 设备验收，尚无本轮卡片登录 / 注销 / 换账号的 UI 验收。真实 3001 当前认证可用，不能再把早期密码拒绝记为现存阻塞。iOS B16 已有模拟器夹具及真实 3001 UI 通过，R06 桌面卡片设备流程与实体 iPhone 仍未验收。主机已安装 HarmonyOS API 26.0.1 模拟器，本轮启动到锁屏，但 `uiLayout` / `fill` 返回 `HDC not connected`；已知 SDK 目录未找到 `hdc`，项目也没有签名配置，因此 HAP 未安装、交互未验收。任务启动的模拟器已停止并复核。R06 保持“本地验证通过，待设备验收”；设备上仍须覆盖放置卡片、普通失败、注销、换实例 / 账号、进程重启与过期。未推送、发布或部署。
 
-## R07 业务与设备桥契约基础（R07b4b 已激活）
+## R07 业务与设备桥契约基础（R07b5a 已激活）
 
 **初始缺口：** `shared/contracts/plugin-host-bridge-v2.json` 是协议目录，不能验证单条消息的参数和结果。Rust SSE 只分帧，事件消费仍散落于三端页面；Harmony 使用默认 `event = "message"` 优先于 `data.type`，会与后端主要使用 `data.type` 的帧不一致。现有源码字符串断言不能证明平台实际消费语义。
 
@@ -219,9 +219,25 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **R07b4a 本地证据（2026-12-11）：** Android 新增规范模型 / 严格 codec、单一归约器与完整 callback 事务核心。初轮聚焦 73 项、桥接全量 348 项通过；独立复核发现重复 runId / beginRun 未取消旧展示、显式外来助手 ID 的 done / error 可误关闭请求，四项回归先全部失败，补修后桥接 352/352；再发现显式空白助手 ID 被误当省略，新增 11 类已知事件原子拒绝回归先红后绿，最终桥接 **353/353**（29 套件，零失败 / 错误 / 跳过）通过，其中 codec 13、callback 20、adapter 29、共享序列 16。16 条共享序列的网络动作通过真实宿主 Rust SSE parser；codec 逐 ID 核对 26 个相关共享用例，callback 解码覆盖 7 个用例及 1 个请求用例。共享资源摘要一致，sync-all 与合同校验（5 Schema / 278 例 / 22 序列 / 37 方法 / 12 事件）通过。四个身份 / 退役红色回归及一个空白身份红色回归、最终 XML、源文件摘要与已有 overridePathCheck / ndk.dir 警告保留在 `/Volumes/DISK/TmpBuild/moviepilot-r07b4a/evidence.json`。本机测试使用外置 init script 选择 NDK 27.2，不证明规定 NDK 27.0 的 APK。
 
-**R07b4a 验收边界：** 核心尚未接真实 Repository / Compose；逐字符调用 Rust String 接口不证明 HTTP UTF-8 字节解码、响应控制头、OkHttp 取消或设备显示。未构建 APK、未运行设备交互，Android 设备按用户选择暂缓。非空旧历史合并与回调丢失恢复仍待 R08 / R09。复核另发现 iOS / Harmony 请求替换及终态身份具有同类风险，callback 显式 null 清除语义也有差异，登记 R07b5 三端收口；不因 Android 核心通过就宣称其余平台已修。R07 / E03 保持未完成，未推送、发布或部署。
+**R07b4a 当时验收边界：** 核心当时尚未接真实 Repository / Compose；逐字符调用 Rust String 接口不证明 HTTP UTF-8 字节解码、响应控制头、OkHttp 取消或设备显示。当时未构建 APK、未运行设备交互，Android 设备按用户选择暂缓。非空旧历史合并与回调丢失恢复仍待 R08 / R09。复核另发现 iOS / Harmony 请求替换及终态身份具有同类风险，callback 显式 null 清除语义也有差异，登记 R07b5 三端收口；不因 Android 核心通过就宣称其余平台已修。R07 / E03 保持未完成，未推送、发布或部署。
 
 **R07b4b 当前实施合同：** 将同一规范核心接入实际 Repository、认证快照与 Compose 页面。HTTP 层保留系统处理进度 SSE 兼容入口，新增真实控制头、首帧前 HTTP 状态 / MIME 门禁、真实 UTF-8 解码、独立 Call 取消和 Rust parser 释放。Repository 以不含凭据的认证代次固定所有请求归属，同身份重登也撤销旧结果，资料水合保持代次。Controller 串行拥有唯一消息状态、完整 callback 事务、停止在途登记、迟到历史与保护显示资格；页面直接读取该状态，以稳定 uiId 和明确 revision 刷新，不维护另一份可写 DTO，不自动 PUT 展示快照。保护内容仅独立纯文本展示，离页清除并拒绝迟到内容。组合回归必须执行真实 Repository / HTTP / Controller，不以源码字符串断言代替；编译、相关单测、Lint / APK 与 Android 设备证据分别报告。该叶本地通过后才进入 R07b5。
+
+**R07b4b 本地证据（2026-12-11）：** 规范核心已进入实际 Repository 与 Compose；旧有损历史 DTO、Pair 回调、HTTP 成功即停止成功和自动展示 PUT 均已移除。实际 Repository / HTTP / Controller 组合验证完整历史、来源类型、回调单次续流、认证水合与同身份重登拒绝。真实 OkHttp 字节经过 UTF-8 解码及 Rust parser，覆盖状态 / MIME、控制头、EOF、独立取消、multipart 与下载完整性。两项已知别名停止绕过、一项停止后别名迁移不清理，以及两项规范目录 / 多停止合流回归先红后修；停止登记按规范会话合并 marker 集合，每份回执只释放自己的资格。页面直接读唯一规范对象，稳定 uiId 加 revision 驱动重绘；系统选择器短暂后台可返回原会话，离页、认证撤销、切走再回同 ID 均拒绝旧结果，合法 start 别名规范化不丢附件，随机空草稿不再被当成已保存历史，目录失败与空目录区分且不会因后台卡加载。
+
+附件跨源只去 Bearer 仍会让同主机不同端口携带资源 Cookie；实际回归已复现后补修为公开模式隔离 Bearer / Cookie / CF 及外部 `Set-Cookie`。首次用例主机名也发生变化而误绿的记录保留；修正同主机不同端口后先红后绿。新私有下载测试又暴露 OkHttp 覆盖手动 CF Cookie，现用下载请求专用 CookieJar 保留完整 Cookie 与服务端续签；其他网络入口的同类问题进入 R07b5a，不宣称已统一修复。
+
+最终九模块 **908/908**（83 套件，零失败 / 错误 / 跳过）通过，其中桥接 **423**、Controller **35**、真实传输 **23**、Agent 页面辅助逻辑 **17**；实际 Repository 新增 12 项计入其全套 126。Agent 页面回归已加入既有 `build-android.sh` 门禁。`app:lintDebug`、`app:assembleRelease`、APK 包及 `apksigner` 校验通过，arm64 APK SHA-256 为 `2d4fc3a1fa22151f1cc4fd23ea1228be0aa63f9eecb19a03d877fe003b06d81c`，本地 Debug 证书签名，不作为正式发行包。Python 工具 **132**、共享合同 **278 例 / 22 序列 / 37 方法 / 12 事件**、SSOT 均通过。证据索引 `/Volumes/DISK/TmpBuild/moviepilot-r07b4b/evidence.json` 保留最终 XML、失败记录、日志及包摘要。16 条编译警告定位均为未修改源码；Lint 仍有 **778 Warning / 1 Hint**，均未定位至本叶修改文件，R22 继续处理；Python 资源警告及预期缺插件 stderr 仍保留，不能称零警告。
+
+**R07b4b 验收边界：** 本机使用外置 init script 选择 NDK 27.2，未验证规定 NDK 27.0 的环境；没有远端 CI 证据。主机辅助回归与 APK 不证明 Compose 真实显示、系统文件选择器或设备录音，Android 设备验收按用户选择暂缓；本叶未做真实 3001 Agent 流式 / callback / 恢复验收。完整非空历史合并、callback 效果丢失恢复、生成附件超过 32 MiB 和实际保存 / 导出仍待 R08 / R09。R07b5a 继续处理认证 Cookie / CF，iOS / Harmony 身份及 null 差异分别由 b5b / b5c 收口。R07 / E03 及总目标未完成，未推送、发布或部署。
+
+**R07b5 后续分解合同：** 三个叶子分别收口，R07b4b 本地门禁通过后只激活一个；不重复已完成的核心 / 接线回归，也不把未验收平台算完成。
+
+| 叶子 | 必须交付的行为与证据 | 依赖与状态 |
+| --- | --- | --- |
+| R07b5a Android Cookie 归属与 CF 兼容 | 真实 REST / SSE / multipart 请求同时保留资源及 CF Cookie；按既有认证代次和实例边界固定请求 Cookie 归属，实际回归核对同身份重登、换实例、迟到 `Set-Cookie`、公开请求及 Cookie 导出。不得另建认证逻辑。先验证旧认证迟到写入风险，再按证据修复，不能直接把风险描述当已确认漏洞 | 依赖 R07b4b 本地门禁；已激活。附件下载已局部修复的 CF 头覆盖须保持，其他入口仍待真实回归；原生导出通过不能代替插件隔离容器端到端验收，容器接同一资格列入 R07c |
+| R07b5b iOS 消费身份与 null 收口 | 重复运行身份 / beginRun 必须退役旧展示，显式外来终态不能关闭当前请求，callback 显式 null 必须清除旧字段；实际生产消费器回归和受影响模拟器路径验收 | 依赖 R07b4b 已记录的跨平台发现；待开始 |
+| R07b5c HarmonyOS 消费身份与 null 收口 | 同类请求退役、终态身份及 callback null 语义与共享合同一致；真实生产 Controller / Repository 组合回归、ArkTS 编译与 HAP 校验，设备边界单列 | 依赖 R07b4b 已记录的跨平台发现；待开始 |
 
 
 ## U01 用户补充：iOS 文件管理识别结果误判（本地及模拟器验证通过）
@@ -255,3 +271,4 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 | 2026-12-11 | R07b3b2 本地验证通过，激活 R07b4a | Harmony 规范状态已接生产 Repository / 页面；停止 / 迟到历史 / 上传离页竞态及内层展示键补修后，最终 Node 503 项、未签名 HAP 与包校验通过，219 条警告均对应旧来源但未修。实际 Repository + Controller 的 HTTP callback 唯一续流有主机证据，ArkUI / 真实 3001 仍待验收。证据见 `/Volumes/DISK/TmpBuild/moviepilot-r07b3b2/evidence.json`。下一叶子为 Android 规范核心，后续仍须接真实 Repository / Compose；R07 / E03 未完成，未推送、发布或部署。 |
 | 2026-12-11 | U01 文件识别补修，恢复 R07b4a | iOS 正式信封解包、30 字段 DTO 与页面接线已修；API 4 项、Swift 554 + XCTest 29、Python 132，以及三种独立夹具场景通过。真实 3001 菜单路径 UI 1/1，截图导出补修后再次 1/1，样本清理及设置恢复通过；实体设备未验收。证据见 `/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/evidence.json`。原 39 组及 R07 / E03 不因补充修复而标完成；未推送、发布或部署。 |
 | 2026-12-11 | R07b4a 本地验证通过，激活 R07b4b | Android 规范核心初轮 73 / 全量 348，通过独立复核新增四个红色回归后补修，最终桥接 353/353（含空白身份补修），16 条序列使用真实 Rust parser；合同与同步通过。证据 `/Volumes/DISK/TmpBuild/moviepilot-r07b4a/evidence.json`。核心尚未接真实 HTTP / 页面，Android 设备继续暂缓；iOS / Harmony 同类身份及 null 差异登记 R07b5。R07 / E03 未完成，未推送、发布或部署。 |
+| 2026-12-11 | R07b4b 本地验证通过，激活 R07b5a | Android 真实 HTTP / Repository / Compose 规范接线，生命周期与停止别名竞态补修后，九模块 908/908、Lint、arm64 Release APK 包 / 签名校验、Python 132 及合同 / SSOT 通过。跨端口 Cookie 与私有下载 CF 覆盖先红后修；其他入口 Cookie 归属留 b5a。证据 `/Volumes/DISK/TmpBuild/moviepilot-r07b4b/evidence.json`。APK 为本地 Debug 签名 / NDK 27.2 环境，778 Lint Warning / 1 Hint 保留，Android 设备继续暂缓；iOS / Harmony 身份与 null、三端恢复及 R07 / E03 未完成。未推送、发布或部署。 |

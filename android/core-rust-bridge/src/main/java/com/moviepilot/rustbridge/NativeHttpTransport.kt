@@ -2,9 +2,12 @@ package com.moviepilot.rustbridge
 
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -41,10 +44,14 @@ data class NativeHttpResponse(
     val headers: Map<String, String>,
 )
 
+/** Agent 业务帧保留真实响应控制头，避免 ACK 通道被误当成助手正文流。 */
+data class NativeAgentSseFrame(val event: SseEventFfi, val controlHeader: String?)
+
 /** 轻量线程安全内存 CookieJar：保存服务端同源短效资源 Cookie（如 MoviePilot 图片代理 Cookie）。 */
 private class InMemoryCookieJar : CookieJar {
     private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
 
+    /** 按主机保存仍有效的响应 Cookie，同名同路径的新回执替换旧值。 */
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         val list = store.computeIfAbsent(url.host) { mutableListOf() }
@@ -58,6 +65,7 @@ private class InMemoryCookieJar : CookieJar {
         }
     }
 
+    /** 清除已过期项后按 Cookie 域、路径和安全属性匹配请求。 */
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         val list = store[url.host] ?: return emptyList()
         val now = System.currentTimeMillis()
@@ -67,9 +75,19 @@ private class InMemoryCookieJar : CookieJar {
         }
     }
 
+    /** 注销时清空当前传输保存的全部短效 Cookie。 */
     fun clear() {
         store.clear()
     }
+}
+
+/** 单次请求已有完整 Cookie 头时只接收响应，避免 OkHttp 用资源 Cookie 覆盖手动合并的 CF Cookie。 */
+private class ManualRequestCookieJar(private val delegate: CookieJar) : CookieJar {
+    /** 保留同源响应的短效资源 Cookie 更新。 */
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = delegate.saveFromResponse(url, cookies)
+
+    /** 请求已固定完整 Cookie 头，空列表使 OkHttp 保留该头。 */
+    override fun loadForRequest(url: HttpUrl): List<Cookie> = emptyList()
 }
 
 /**
@@ -85,6 +103,7 @@ class NativeHttpTransport(
     private val defaultClient: OkHttpClient = buildClient(trustAll = false)
     private val selfSignedClient: OkHttpClient by lazy { buildClient(trustAll = true) }
 
+    /** 复用与用户证书选项对应的客户端，避免每次请求重新建立连接池。 */
     private fun client(): OkHttpClient =
         if (allowSelfSignedTls()) selfSignedClient else defaultClient
 
@@ -187,38 +206,80 @@ class NativeHttpTransport(
         }
     }
 
-    /** 流式取回受保护的 AI 附件；超出上限或响应短读时返回失败，禁止静默截断。 */
+    /**
+     * 固定原认证回调并可取消地完整读取有界附件，不在 IO 重新捕获新登录身份。
+     * 公开跨源模式同时隔离 Bearer、Cookie 和 CF 凭据，并拒绝将外部 Cookie 写回实例缓存。
+     */
     suspend fun downloadBytesBounded(
         url: String,
         token: String?,
         maxBytes: Long,
-    ): ByteArray? = withContext(Dispatchers.IO) {
-        if (maxBytes <= 0L) return@withContext null
-        val onAuthFailure = authFailureHandler(url, token)
-        val reqBuilder = Request.Builder().url(url).get()
-        if (!token.isNullOrBlank()) reqBuilder.header("Authorization", "Bearer $token")
-        applyCloudflareAccessHeaders(reqBuilder, url)
-        client().newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
-            .newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    notifyAuthDecision(onAuthFailure, resp.code, resp.body?.string().orEmpty())
-                    return@use null
-                }
-                val body = resp.body ?: return@use null
-                if (body.contentLength() > maxBytes) return@use null
-                val output = ByteArrayOutputStream(minOf(body.contentLength().coerceAtLeast(0L), maxBytes).toInt())
-                val buffer = ByteArray(32 * 1024)
-                body.byteStream().use { input ->
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        if (output.size().toLong() + count > maxBytes) return@withContext null
-                        output.write(buffer, 0, count)
-                    }
-                }
-                output.toByteArray()
+        authFailureHandlerOverride: (() -> Unit)? = null,
+        includeInstanceCredentials: Boolean = true,
+    ): ByteArray? {
+        if (maxBytes <= 0L) return null
+        val onAuthFailure = if (includeInstanceCredentials) {
+            authFailureHandlerOverride ?: authFailureHandler(url, token)
+        } else null
+        return withContext(Dispatchers.IO) {
+            val reqBuilder = Request.Builder().url(url).get()
+            if (includeInstanceCredentials) {
+                if (!token.isNullOrBlank()) reqBuilder.header("Authorization", "Bearer $token")
+                applyCloudflareAccessHeaders(reqBuilder, url)
             }
+            val request = reqBuilder.build()
+            val call = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).apply {
+                // Cookie 本身不区分端口，不能只删除 Bearer 就宣称跨源隔离完成。
+                if (!includeInstanceCredentials) cookieJar(CookieJar.NO_COOKIES)
+                else if (request.header("Cookie") != null) {
+                    cookieJar(ManualRequestCookieJar(this@NativeHttpTransport.cookieJar))
+                }
+            }.build().newCall(request)
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    /** 取消后网络异常不再回投到页面，新调用仍独立运行。 */
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+
+                    /** 读中取消关闭本次 socket；短读和超限不能返回成功截断数据。 */
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val bytes = response.use { resp ->
+                                if (!continuation.isActive) return
+                                if (!resp.isSuccessful) {
+                                    val body = resp.body?.string().orEmpty()
+                                    if (continuation.isActive) notifyAuthDecision(onAuthFailure, resp.code, body)
+                                    null
+                                } else readBoundedAttachmentBody(resp, maxBytes)
+                            }
+                            if (continuation.isActive) continuation.resume(bytes)
+                        } catch (failure: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(failure)
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    /** 响应体读完才交付，不为未知长度预分配巨量内存；调用方负责关闭响应。 */
+    private fun readBoundedAttachmentBody(response: Response, maxBytes: Long): ByteArray? {
+        val body = response.body ?: return null
+        if (body.contentLength() > maxBytes) return null
+        val output = ByteArrayOutputStream(minOf(body.contentLength().coerceAtLeast(0L), 32_768L).toInt())
+        val buffer = ByteArray(32 * 1024)
+        body.byteStream().use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                if (output.size().toLong() + count > maxBytes) return null
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
     }
 
     /**
@@ -350,6 +411,7 @@ class NativeHttpTransport(
         externalFallbackUrlProvider: ((externalUrl: String) -> String?)?,
         skipProxyOnNotFound: Boolean,
     ): okhttp3.Response {
+        /** 直连失败后只向实例图片代理重试，必要时先续签资源 Cookie。 */
         fun retryViaProxy(): okhttp3.Response {
             val fallbackUrl = externalFallbackUrlProvider?.invoke(reqUrl)
                 ?: "${server!!.trimEnd('/')}/api/v1/system/img/1?imgurl=${java.net.URLEncoder.encode(reqUrl, "UTF-8")}&cache=false"
@@ -407,6 +469,7 @@ class NativeHttpTransport(
         return encodedName
     }
 
+    /** 构建共享传输客户端；普通 REST、SSE 和附件均禁止自动跟随重定向。 */
     private fun buildClient(trustAll: Boolean): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .cookieJar(cookieJar)
@@ -419,8 +482,11 @@ class NativeHttpTransport(
 
         if (trustAll) {
             val tm = object : X509TrustManager {
+                /** 仅在用户明确允许自签名证书的客户端中跳过客户端证书链检查。 */
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                /** 仅在用户明确允许自签名证书的客户端中跳过服务端证书链检查。 */
                 override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                /** 信任策略不声明任何额外颁发者列表。 */
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             }
             val ssl = SSLContext.getInstance("TLS").apply {
@@ -515,7 +581,7 @@ class NativeHttpTransport(
         }
     }
 
-    /** 执行 Multipart 文件/图片/语音上传请求。 */
+    /** 上传在 IO 调度前固定认证处理器；协程取消只终止本次 Multipart Call。 */
     suspend fun uploadMultipart(
         url: String,
         token: String?,
@@ -524,47 +590,95 @@ class NativeHttpTransport(
         mimeType: String,
         bytes: ByteArray,
         formFields: Map<String, String> = emptyMap(),
-    ): NativeHttpResponse = withContext(Dispatchers.IO) {
-        val onAuthFailure = authFailureHandler(url, token)
-        val bodyBuilder = okhttp3.MultipartBody.Builder()
-            .setType(okhttp3.MultipartBody.FORM)
-        formFields.forEach { (k, v) -> bodyBuilder.addFormDataPart(k, v) }
-        bodyBuilder.addFormDataPart(
-            fieldName,
-            fileName,
-            bytes.toRequestBody(mimeType.toMediaType()),
-        )
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .post(bodyBuilder.build())
-        if (!token.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer $token")
-        }
-        applyCloudflareAccessHeaders(reqBuilder, url)
-        client().newBuilder().readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
-            .newCall(reqBuilder.build()).execute().use { resp ->
-                val headersMap = resp.headers.names().associateWith { resp.headers[it].orEmpty() }
-                val bodyText = resp.body?.string().orEmpty()
-                notifyAuthDecision(onAuthFailure, resp.code, bodyText)
-                NativeHttpResponse(
-                    status = resp.code,
-                    body = bodyText,
-                    headers = headersMap,
-                )
+        authFailureHandlerOverride: (() -> Unit)? = null,
+    ): NativeHttpResponse {
+        val onAuthFailure = authFailureHandlerOverride ?: authFailureHandler(url, token)
+        return withContext(Dispatchers.IO) {
+            val bodyBuilder = okhttp3.MultipartBody.Builder()
+                .setType(okhttp3.MultipartBody.FORM)
+            formFields.forEach { (k, v) -> bodyBuilder.addFormDataPart(k, v) }
+            bodyBuilder.addFormDataPart(
+                fieldName,
+                fileName,
+                bytes.toRequestBody(mimeType.toMediaType()),
+            )
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .post(bodyBuilder.build())
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
             }
+            applyCloudflareAccessHeaders(reqBuilder, url)
+            val call = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+                .newCall(reqBuilder.build())
+            executeMultipartCancellable(call, onAuthFailure)
+        }
     }
 
-    /**
-     * 建立 SSE 流式通道，使用 UTF-8 字符流按行解码避免多字节中文字符跨块截断为 U+FFFD，
-     * 并在非 2xx 响应时触发 Rust 认证态分类后以 Kotlin `Flow` 向下游分发事件帧。
-     */
+    /** 上传等待响应和读回执期间均保留取消钩子，响应体无论成功、失败或取消都关闭。 */
+    private suspend fun executeMultipartCancellable(call: Call, onAuthFailure: (() -> Unit)?): NativeHttpResponse =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                /** 活动调用传播网络失败，已取消上传不再投递结果。 */
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                /** 在 OkHttp 线程完整读取回执，不能在返回时重新捕获新账号失效回调。 */
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val snapshot = response.use { current ->
+                            if (!continuation.isActive) return
+                            val body = current.body?.string().orEmpty()
+                            if (!continuation.isActive) return
+                            notifyAuthDecision(onAuthFailure, current.code, body)
+                            NativeHttpResponse(current.code, body,
+                                current.headers.names().associateWith { current.headers[it].orEmpty() })
+                        }
+                        if (continuation.isActive) continuation.resume(snapshot)
+                    } catch (failure: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(failure)
+                    }
+                }
+            })
+        }
+
+    /** 兼容系统及进度 SSE 入口，保留其既有响应 MIME 行为和额外请求头。 */
     fun streamSse(
         url: String,
         token: String?,
         bodyJson: String? = null,
         extraHeaders: Map<String, String> = emptyMap(),
-    ): Flow<SseEventFfi> = flow {
+    ): Flow<SseEventFfi> {
         val onAuthFailure = authFailureHandler(url, token)
+        return streamSseFrames(url, token, bodyJson, extraHeaders, onAuthFailure, requireEventStream = false)
+            .map { it.event }
+    }
+
+    /** Agent 使用发起时固定的认证失效处理器，检查 HTTP/MIME 后才交付业务帧。 */
+    fun streamAgentSse(
+        url: String,
+        token: String?,
+        bodyJson: String,
+        authFailureHandler: () -> Unit,
+    ): Flow<NativeAgentSseFrame> = streamSseFrames(
+        url, token, bodyJson, mapOf("X-MoviePilot-Agent-Interaction" to "1"),
+        authFailureHandler, requireEventStream = true,
+    )
+
+    /**
+     * 每次收集拥有独立 Call；取消回调直接关闭 socket，既能解除响应头等待，也能解除正文阻塞读。
+     * UTF-8 reader 按完整行交给真实 Rust parser，避免多字节字符或 UTF-16 代理对跨分块损坏。
+     */
+    private fun streamSseFrames(
+        url: String,
+        token: String?,
+        bodyJson: String?,
+        extraHeaders: Map<String, String>,
+        onAuthFailure: (() -> Unit)?,
+        requireEventStream: Boolean,
+    ): Flow<NativeAgentSseFrame> = callbackFlow {
         val reqBuilder = Request.Builder()
             .url(url)
             .header("Accept", "text/event-stream")
@@ -579,27 +693,46 @@ class NativeHttpTransport(
             reqBuilder.get()
         }
         val streamClient = client().newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
-        val parser = RustCoreBridge.createSseParser()
-        streamClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                val errBody = resp.body?.string().orEmpty()
-                val decision = notifyAuthDecision(onAuthFailure, resp.code, errBody)
-                throw IllegalStateException(
-                    if (decision == "logout") "登录状态已过期" else "SSE 流式连接失败 (HTTP ${resp.code})",
-                )
-            }
-            val bodyStream = resp.body?.byteStream() ?: return@use
-            BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8)).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    for (ev in parser.pushChunk("$line\n")) {
-                        emit(ev)
+        val call = streamClient.newCall(reqBuilder.build())
+        val reading = launch(Dispatchers.IO) {
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val errorBody = response.body?.string().orEmpty()
+                        val decision = notifyAuthDecision(onAuthFailure, response.code, errorBody)
+                        throw IllegalStateException(
+                            if (decision == "logout") "登录状态已过期" else "SSE 流式连接失败 (HTTP ${response.code})",
+                        )
+                    }
+                    if (requireEventStream && response.header("Content-Type")
+                            ?.substringBefore(';')?.trim()?.equals("text/event-stream", ignoreCase = true) != true) {
+                        throw IllegalStateException("智能助手返回了非流式响应，请重新打开会话记录。")
+                    }
+                    val controlHeader = response.header("X-MoviePilot-Agent-Control")
+                    val bodyStream = response.body?.byteStream()
+                        ?: throw IllegalStateException("SSE 响应缺少正文")
+                    RustCoreBridge.createSseParser().use { parser ->
+                        BufferedReader(InputStreamReader(bodyStream, Charsets.UTF_8)).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                for (event in parser.pushChunk("$line\n")) {
+                                    send(NativeAgentSseFrame(event, controlHeader))
+                                }
+                            }
+                        }
+                        for (event in parser.finish()) send(NativeAgentSseFrame(event, controlHeader))
                     }
                 }
-            }
-            for (ev in parser.finish()) {
-                emit(ev)
+                close()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                close(failure)
             }
         }
-    }.flowOn(Dispatchers.IO)
+        awaitClose {
+            call.cancel()
+            reading.cancel()
+        }
+    }
 }

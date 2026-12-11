@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -4072,6 +4073,322 @@ class NativeApiRegressionTest {
             assertNull(repo.notificationSyncSession.value)
         }
     }
+
+    /** 完整历史保留小数时间、空消息、显式空片段与二维选择描述，不再过滤成第二份 DTO。 */
+    @Test fun agentHistoryUsesCanonicalCodecWithoutDroppingFields() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            api.route = { it.reply(200, agentHistoryEnvelope()) }
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            val history = service.history("session")
+            assertEquals("session", history.sessionId)
+            assertEquals(2, history.messages.size)
+            assertEquals(1000.125, history.messages[0].createdAt, 0.0)
+            assertTrue(history.messages[0].segments.isEmpty())
+            assertEquals("", history.messages[1].content)
+            val choice = history.messages[0].choices.single()
+            assertEquals("detail", choice.buttonRows.single().single().description)
+            assertEquals("title", choice.title)
+            assertFalse(history.isProcessing)
+        }
+    }
+
+    /** 单条坏消息不能被 mapNotNull 静默丢弃，也不能把业务失败当成空历史。 */
+    @Test fun agentHistoryRejectsMalformedMessagesAndBusinessFailure() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            for (body in listOf(
+                agentHistoryEnvelope().replace("1000.125", "\"bad\""),
+                """{"success":false,"message":"synthetic denied","data":null}""",
+                """{"success":true,"data":{"session_id":"session","is_processing":false,"messages":[null]}}""",
+            )) {
+                api.route = { it.reply(200, body) }
+                try { service.history("session"); fail("坏历史必须明确失败") }
+                catch (_: IllegalStateException) { }
+                catch (_: IllegalArgumentException) { }
+            }
+        }
+    }
+
+    /** 完整 callback 信封保留业务失败、整数和显式 null，不折叠为两个字符串。 */
+    @Test fun agentCallbackReturnsCompleteBusinessReceiptAndTypedOrigins() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"session_id":"session","callback_data":"encoded","original_message_id":7,"original_chat_id":null}""",
+            ).jsonObject
+            for (body in listOf(agentCallbackEnvelope(), """{"success":false,"message":"synthetic denied","data":null}""")) {
+                api.route = { exchange ->
+                    assertEquals(payload, kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()))
+                    exchange.reply(200, body)
+                }
+                assertEquals(kotlinx.serialization.json.Json.parseToJsonElement(body), service.callback(payload))
+            }
+        }
+    }
+
+    /** 停止必须同时检查业务成功与严格布尔，合法 stopped=false 不能当作停止失败。 */
+    @Test fun agentStopDistinguishesNoTaskFromBusinessOrProtocolFailure() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            for (stopped in listOf(true, false)) {
+                api.route = { it.reply(200, """{"success":true,"data":{"stopped":$stopped}}""") }
+                assertEquals(stopped, service.stop("session"))
+            }
+            for (body in listOf(
+                """{"success":false,"message":"denied","data":{"stopped":true}}""",
+                """{"success":true,"data":{"stopped":"true"}}""",
+                """{"success":true,"data":{}}""",
+            )) {
+                api.route = { it.reply(200, body) }
+                try { service.stop("session"); fail("不能将 HTTP 200 当作已停止") }
+                catch (_: IllegalStateException) { }
+            }
+        }
+    }
+
+    /** 同身份同令牌重登撤销旧历史回执；旧 401 不能注销新登录。 */
+    @Test fun agentLateHistoryAndUnauthorizedResponseCannotCrossIdenticalRelogin() = runBlocking {
+        for (status in listOf(200, 401)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val old = repo.agentConversationSession.value!!
+            val service = repo.agentConversationService(old)
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/sessions/session")) {
+                    entered.countDown(); check(release.await(15, TimeUnit.SECONDS))
+                    exchange.reply(status, if (status == 200) agentHistoryEnvelope() else """{"detail":"expired synthetic token"}""")
+                } else exchange.reply(200, "{}")
+            }
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { service.history("session") }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                val current = repo.agentConversationSession.value!!
+                assertNotSame(old, current)
+                assertFalse(repo.isAgentConversationSessionCurrent(old))
+                release.countDown()
+                try { pending.await(); fail("旧历史不能交给新登录") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+                assertTrue(repo.session.value is SessionState.Authenticated)
+                assertSame(current, repo.agentConversationSession.value)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 水合保持资格与唯一 Controller；同身份重登会清理旧私有状态并创建新 Controller。 */
+    @Test fun agentControllerCacheFollowsAuthGenerationRatherThanIdentityStrings() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            ApiFixture().use { api ->
+                val repo = repository(); api.login(repo, "a")
+                val first = repo.agentConversationSession.value!!
+                val controller = repo.agentConversationController(first, "session", dispatcher)!!
+                repo.hydrateAuthenticatedSession()
+                assertSame(first, repo.agentConversationSession.value)
+                assertSame(controller, repo.agentConversationController(first, "different-initial", dispatcher))
+                api.login(repo, "a")
+                val second = repo.agentConversationSession.value!!
+                assertNotSame(first, second)
+                assertNull(repo.agentConversationController(first, "session", dispatcher))
+                kotlinx.coroutines.withTimeout(5_000) { while (!controller.state.value.disposed) kotlinx.coroutines.delay(10) }
+                assertTrue(controller.messages.isEmpty())
+                val fresh = repo.agentConversationController(second, "session", dispatcher)!!
+                assertNotSame(controller, fresh)
+                kotlinx.coroutines.withContext(dispatcher) { fresh.dispose() }
+            }
+        }
+    }
+
+    /** Agent 的固定认证回调不能在 IO 重新捕获，当前 401 仍准确撤销本代次。 */
+    @Test fun agentRequestsPinAuthFailureHandlerBeforeIoDispatch() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("must stay pinned") }
+            api.route = { it.reply(401, """{"detail":"expired synthetic token"}""") }
+            try { repo.agentConversationService(snapshot).history("session"); fail("旧认证必须失败") }
+            catch (_: kotlinx.coroutines.CancellationException) { }
+            assertEquals(0, recaptures.get())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.agentConversationSession.value)
+        }
+    }
+
+    /** 目录成功空集合与失败明确不同，删除也不能只检查 HTTP 状态。 */
+    @Test fun agentDirectoriesAndDeleteRequireBusinessSuccess() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            api.route = { it.reply(200, """{"success":true,"data":[]}""") }
+            assertTrue(repo.fetchAgentCommands(snapshot).isEmpty())
+            assertTrue(repo.fetchAgentSessions(snapshot = snapshot).isEmpty())
+            api.route = { it.reply(200, """{"success":false,"message":"denied","data":null}""") }
+            try { repo.fetchAgentCommands(snapshot); fail("目录失败不能显示无指令") }
+            catch (_: IllegalStateException) { }
+            try { repo.fetchAgentSessions(snapshot = snapshot); fail("目录失败不能显示无会话") }
+            catch (_: IllegalStateException) { }
+            assertFalse(repo.deleteAgentSession("session", snapshot))
+            api.route = { it.reply(200, """{"success":true,"message":"done","data":null}""") }
+            assertTrue(repo.deleteAgentSession("session", snapshot))
+        }
+    }
+
+    /** 上传结果完整校验摘要、大小和 ready 状态，再提供可发送的真实引用。 */
+    @Test fun agentUploadRequiresCanonicalReceiptMatchingCompleteBytes() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val bytes = "synthetic attachment".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val item = """{"kind":"file","url":"/api/v1/message/agent/file/synthetic","ref":"/api/v1/message/agent/file/synthetic","name":"synthetic.txt","mime_type":"text/plain","size":${bytes.size},"sha256":"$digest","status":"ready"}"""
+            api.route = { it.reply(200, """{"success":true,"data":$item}""") }
+            val uploaded = repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot)!!
+            assertEquals(digest, uploaded.sha256)
+            assertEquals(bytes.size.toLong(), uploaded.size)
+            assertEquals("${api.base}/a/api/v1/message/agent/file/synthetic", uploaded.url)
+            for (bad in listOf(item.replace(digest, "0".repeat(64)), item.replace("ready", "pending"), item.replace("\"sha256\":\"$digest\",", ""))) {
+                api.route = { it.reply(200, """{"success":true,"data":$bad}""") }
+                assertNull(repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot))
+            }
+        }
+    }
+
+    /** 真实 Repository / HTTP / Controller 回调只续发一次且没有展示快照 PUT。 */
+    @Test fun agentCanonicalControllerConsumesRealHistoryCallbackAndUniqueStream() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            ApiFixture().use { api ->
+                val repo = repository(); api.login(repo, "a")
+                val requests = CopyOnWriteArrayList<Pair<String, String>>()
+                val followUps = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+                val callbacks = java.util.concurrent.atomic.AtomicInteger()
+                api.route = { exchange ->
+                    val path = exchange.requestURI.path
+                    requests += exchange.requestMethod to path
+                    when {
+                        path.endsWith("/sessions/session") -> exchange.reply(200, agentHistoryEnvelope())
+                        path.endsWith("/callback") -> {
+                            callbacks.incrementAndGet()
+                            val request = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                            assertEquals(kotlinx.serialization.json.JsonPrimitive(7), request["original_message_id"])
+                            assertEquals(kotlinx.serialization.json.JsonNull, request["original_chat_id"])
+                            exchange.reply(200, agentCallbackEnvelope())
+                        }
+                        path.endsWith("/stream") -> {
+                            followUps += kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                            exchange.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+                            exchange.reply(200, "data: {\"type\":\"start\",\"session_id\":\"session\",\"assistant_message_id\":\"follow-up\"}\n\ndata: {\"type\":\"delta\",\"assistant_message_id\":\"follow-up\",\"content\":\"completed\"}\n\ndata: {\"type\":\"done\",\"assistant_message_id\":\"follow-up\"}\n\n")
+                        }
+                        else -> exchange.reply(404, "{}")
+                    }
+                }
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    kotlinx.coroutines.withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    kotlinx.coroutines.withTimeout(5_000) { while (controller.state.value.loading) kotlinx.coroutines.delay(10) }
+                    kotlinx.coroutines.withContext(dispatcher) {
+                        assertEquals(2, controller.messages.size)
+                        val message = controller.messages.first()
+                        assertTrue(controller.choose("choice", message.uiId, "encoded", kotlinx.serialization.json.JsonPrimitive(7), kotlinx.serialization.json.JsonNull))
+                        assertFalse(controller.choose("choice", message.uiId, "encoded"))
+                    }
+                    kotlinx.coroutines.withTimeout(5_000) { while (controller.state.value.pendingChoiceIds.isNotEmpty() || controller.state.value.busy) kotlinx.coroutines.delay(10) }
+                    kotlinx.coroutines.withContext(dispatcher) {
+                        assertEquals(1, callbacks.get())
+                        assertEquals(1, followUps.size)
+                        val payload = followUps.single()
+                        assertEquals(kotlinx.serialization.json.JsonPrimitive(false), payload["echo_user"])
+                        assertEquals(kotlinx.serialization.json.JsonPrimitive(7), payload["original_message_id"])
+                        assertEquals(kotlinx.serialization.json.JsonNull, payload["original_chat_id"])
+                        assertEquals("selected", controller.messages.first().choices.single().status)
+                        assertEquals("completed", controller.messages.last().content)
+                        assertEquals("done", controller.messages.last().status)
+                        assertEquals(0, controller.messages.count { it.role == "user" })
+                    }
+                    assertFalse(requests.any { it.first == "PUT" || it.second.endsWith("/display") })
+                } finally { kotlinx.coroutines.withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 同源附件保留资源 Cookie；即使同主机不同端口，跨源公开附件也不得携带实例凭据。 */
+    @Test fun agentDownloadKeepsCanonicalBytesAndSameOriginCredentials() = runBlocking {
+        ApiFixture().use { api ->
+            MockWebServer().use { external ->
+                external.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                val repo = repository(); api.login(repo, "a")
+                val snapshot = repo.agentConversationSession.value!!
+                val bytes = "complete synthetic bytes".toByteArray()
+                val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                var sameOriginDownloads = 0
+                api.route = { exchange ->
+                    assertEquals("Bearer synthetic-a-7", exchange.requestHeaders.entries.first { it.key.equals("Authorization", true) }.value.single())
+                    if (sameOriginDownloads++ > 0) {
+                        assertEquals("resource_token=synthetic-resource", exchange.requestHeaders.entries
+                            .first { it.key.equals("Cookie", true) }.value.single())
+                    }
+                    exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-resource; Path=/; HttpOnly")
+                    exchange.reply(200, String(bytes))
+                }
+                val item = AgentAttachmentDto(url = "/api/v1/message/agent/file/synthetic", size = bytes.size.toLong(), sha256 = hash)
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
+                assertNull(repo.fetchAgentAttachmentBytes(item.copy(sha256 = "0".repeat(64)), snapshot))
+                external.enqueue(MockResponse().setBody(okio.Buffer().write(bytes))
+                    .setHeader("Set-Cookie", "resource_token=synthetic-external; Path=/; HttpOnly"))
+                // MockWebServer.url 默认用 localhost；显式统一 IP 才真正覆盖 Cookie 忽略端口的边界。
+                val externalUrl = external.url("/public").newBuilder().host("127.0.0.1").build()
+                assertEquals(URI(api.base).host, externalUrl.host)
+                assertFalse(URI(api.base).port == externalUrl.port)
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item.copy(url = externalUrl.toString()), snapshot))
+                val externalRequest = external.takeRequest(3, TimeUnit.SECONDS)!!
+                assertNull(externalRequest.getHeader("Authorization"))
+                assertNull(externalRequest.getHeader("Cookie"))
+                // 跨源响应即使同主机，也不得污染后续实例请求所用的资源 Cookie。
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
+            }
+        }
+    }
+
+    /** 下载和上传返回时重新核对原代次，迟到 200 / 401 都不能写到同身份重登后的页面。 */
+    @Test fun agentLateAttachmentResponsesCannotCrossIdenticalRelogin() = runBlocking {
+        for (upload in listOf(false, true)) for (status in listOf(200, 401)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val bytes = "synthetic bytes".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.contains("/message/agent/")) {
+                    entered.countDown(); check(release.await(15, TimeUnit.SECONDS))
+                    val body = if (!upload) String(bytes) else """{"success":true,"data":{"kind":"file","url":"/file","ref":"/file","size":${bytes.size},"sha256":"$digest","status":"ready"}}"""
+                    exchange.reply(status, if (status == 200) body else """{"detail":"expired synthetic token"}""")
+                } else exchange.reply(200, "{}")
+            }
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                if (upload) repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot)
+                else repo.fetchAgentAttachmentBytes(AgentAttachmentDto(url = "/api/v1/message/agent/file/synthetic", size = bytes.size.toLong()), snapshot)
+            }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                val current = repo.agentConversationSession.value!!
+                release.countDown()
+                try { pending.await(); fail("迟到附件不能交付新登录") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+                assertSame(current, repo.agentConversationSession.value)
+                assertTrue(repo.session.value is SessionState.Authenticated)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 合成历史保留空行、显式空片段与完整选择布局，用于真实 HTTP 解码和组合回归。 */
+    private fun agentHistoryEnvelope(): String = """{"success":true,"message":"ok","data":{"session_id":"session","is_processing":false,"messages":[{"id":"assistant","role":"assistant","content":"before","createdAt":1000.125,"status":"done","segments":[],"choices":[{"id":"choice","title":"title","prompt":"prompt","buttons":[],"button_rows":[[{"label":"label","callback_data":"encoded","description":"detail"}]]}]},{"id":"empty","role":"assistant","content":"","createdAt":1001.5,"status":"done"}]}}"""
+
+    /** 标准现代 callback 回执，整数和显式 null 来源在后续请求中保持 JSON 类型。 */
+    private fun agentCallbackEnvelope(): String = """{"success":true,"message":"ok","data":{"message":"selected prompt","already_selected":false,"display_message":"label","traditional":false,"session_id":"session","original_message_id":7,"original_chat_id":null,"choice_selection":{"choice_id":"choice","selected_label":"label","selected_value":"value","selected_description":"detail"},"feedback":{"request_id":"choice","selected_label":"label","selected_value":"value","selected_description":"detail"}}}"""
 
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
     private fun repository(): MoviePilotRepository = testRepository(MemoryContext.create()).also {
