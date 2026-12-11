@@ -87,8 +87,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -139,6 +141,7 @@ import com.moviepilot.rustbridge.CalendarEntryDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SubscribeDownloadFileDto
 import com.moviepilot.rustbridge.SubscribeEpisodeFileGroupDto
 import com.moviepilot.rustbridge.SubscribeFilesInfoDto
@@ -198,6 +201,7 @@ fun SubscriptionsScreen(
     val snackbar = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val session by key(repository) { repository.session.collectAsState() }
 
     val filterKeys = remember(musicFeatureEnabled) { listOf("all", "movie", "tv", "music").filter { musicFeatureEnabled || it != "music" } }
     var selectedCategory by rememberSaveable(initialCategory) {
@@ -214,6 +218,27 @@ fun SubscriptionsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var lastLoadedAtMs by remember { mutableLongStateOf(initialCachedAtMs) }
     var isAutoReloading by remember { mutableStateOf(false) }
+    val avatarSession = session as? SessionState.Authenticated
+    val avatarIdentity = avatarSession?.identity
+    // 完整凭据仅在 remember 内存作用域中比较；资料头像水合不更换目录缓存代次。
+    val avatarScope = remember(
+        repository, avatarSession?.serverUrl, avatarSession?.token,
+        avatarIdentity?.id, avatarIdentity?.name, avatarIdentity?.isSuperuser,
+    ) {
+        SubscriptionAvatarScope(repository, avatarSession?.serverUrl, avatarSession?.token, avatarIdentity)
+    }
+    val currentAvatarScope by rememberUpdatedState(avatarScope)
+    val subscriptionOwners = remember(items) { subscriptionOwnerNames(items) }
+    val currentSubscriptionOwners by rememberUpdatedState(subscriptionOwners)
+    // collectAsState自身切换Flow时可能短暂保留旧值，key保证新认证作用域同步使用空目录。
+    val directory = key(avatarScope) { avatarScope.directory.collectAsState().value }
+    // 每帧只投影当前列表的精确来源；账号优先级和插件图标回退与网页一致。
+    val subscriptionAvatarSources = subscriptionAvatarSources(
+        currentUser = avatarIdentity,
+        ownerNames = subscriptionOwners,
+        directory = directory,
+        resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
+    )
     var editingItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
@@ -257,6 +282,25 @@ fun SubscriptionsScreen(
             loadSubs(forceRefresh = true)
         } else {
             autoReloadIfNeeded()
+        }
+    }
+
+    // 唯一目录读取入口：owner 更新只向同一协程送入快照，不取消/重启在途读取；头像水合不触发重读。
+    LaunchedEffect(avatarScope) {
+        fun isCurrentAvatarScope(): Boolean {
+            val latest = repository.session.value as? SessionState.Authenticated
+            return currentAvatarScope === avatarScope && avatarScope.matches(
+                repository, latest?.serverUrl, latest?.token, latest?.identity,
+            )
+        }
+        snapshotFlow { currentSubscriptionOwners }.collect { owners ->
+            avatarScope.loadDirectoryIfNeeded(
+                ownerNames = owners,
+                fetchUsers = { repository.fetchUsers() },
+                fetchPlugins = { repository.fetchPlugins(installedOnly = true) },
+                resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
+                isCurrentScope = ::isCurrentAvatarScope,
+            )
         }
     }
 
@@ -433,7 +477,7 @@ fun SubscriptionsScreen(
                             }
 
                             CinematicPanel(
-                                padding = 14.dp,
+                                padding = 0.dp,
                                 modifier = Modifier.combinedClickable(
                                     onClickLabel = "查看关联下载与媒体库文件",
                                     onClick = { viewingFilesItem = sub },
@@ -444,8 +488,12 @@ fun SubscriptionsScreen(
                                     },
                                 ),
                             ) {
+                                SubscriptionRowBackdrop(
+                                    sub = sub,
+                                    modifier = Modifier.matchParentSize(),
+                                )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -466,6 +514,15 @@ fun SubscriptionsScreen(
                                             )
                                         } else {
                                             Text(sub.name.take(2), color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                        val ownerName = sub.username.trim()
+                                        if (ownerName.isNotBlank()) {
+                                            SubscriptionUserAvatar(
+                                                username = ownerName,
+                                                imageUrl = subscriptionAvatarSources[ownerName]?.imageUrl,
+                                                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                                                isPlugin = subscriptionAvatarSources[ownerName]?.isPlugin == true,
+                                            )
                                         }
                                     }
 
