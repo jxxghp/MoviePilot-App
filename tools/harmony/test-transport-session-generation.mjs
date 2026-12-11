@@ -19,6 +19,12 @@ assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compiler)
 const source = fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/network/NativeRcpTransport.ets'), 'utf8')
+const parserSource = fs.readFileSync(path.join(root,
+  'harmony/commons/core_rust_bridge/src/main/ets/network/NativeSseParser.ets'), 'utf8')
+const compiledParser = ts.transpileModule(parserSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+})
+assert.equal(compiledParser.diagnostics?.length ?? 0, 0)
 const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
 })
@@ -45,6 +51,8 @@ function harness() {
   const writes = []
   const removed = []
   const exports = {}
+  const parserExports = {}
+  vm.runInNewContext(compiledParser.outputText, { exports: parserExports })
   const rust = {
     serverAddressContains: (base, url) => Boolean(base) && (url === base || url.startsWith(`${base}/`)),
     buildV3EndpointUrl: (base, segments) => `${base}/api/v1/${segments.join('/')}`,
@@ -94,6 +102,7 @@ function harness() {
       if (name === '@kit.CoreFileKit') return { fileIo }
       if (name === '@kit.ArkTS') return { util }
       if (name === '../bridge/RustCoreBridge') return { RustCoreBridge: rust }
+      if (name === './NativeSseParser') return parserExports
       throw new Error(`unexpected import: ${name}`)
     },
   })
@@ -310,6 +319,7 @@ test('SSE POST 同一数据块切换账号后不再发送事件，迟到头和�
     events.push(event.data)
     h.transport.setSessionToken(nextToken)
   })
+  h.clients[0].emit('headersReceive', { 'Content-Type': 'text/event-stream' })
   h.clients[0].emit('dataReceive', bytes('data: first\n\ndata: second\n\n'))
   h.clients[0].emit('headersReceive', { 'set-cookie': 'MoviePilot=old' })
   h.clients[0].completion.resolve(401)

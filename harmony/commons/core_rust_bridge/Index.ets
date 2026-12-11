@@ -45,6 +45,7 @@ export {
   NativeRcpTransport,
   NativeHttpResponse,
   SseEventChunk,
+  NativeSsePostRequest,
   ByteRangeFetchResult
 } from './src/main/ets/network/NativeRcpTransport';
 

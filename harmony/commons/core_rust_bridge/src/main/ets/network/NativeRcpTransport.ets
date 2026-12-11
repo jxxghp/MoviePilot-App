@@ -2,6 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { RustCoreBridge } from '../bridge/RustCoreBridge';
+import { NativeSseParser, NativeSseFrame } from './NativeSseParser';
 
 /** 原生网络响应快照。 */
 export interface NativeHttpResponse {
@@ -15,6 +16,15 @@ export interface NativeHttpResponse {
 export interface SseEventChunk {
   event: string;
   data: string;
+  id?: string;
+  isDone?: boolean;
+  controlHeader?: string;
+}
+
+/** 单次 POST 流的终态与显式撤销句柄；会话撤销返回 0，用户取消明确拒绝。 */
+export interface NativeSsePostRequest {
+  completion: Promise<number>;
+  cancel: () => void;
 }
 
 /** 字节范围响应及源文件长度。 */
@@ -42,6 +52,8 @@ export class NativeRcpTransport {
   private sessionGeneration: number = 0;
   private sessionToken: string = '';
   private allowSelfSigned: boolean = false;
+  private nextSsePostID: number = 0;
+  private activeSsePosts: Map<number, () => void> = new Map<number, () => void>();
   private cookieJar: Map<string, string> = new Map<string, string>();
   onAuthExpired: (() => void) | null = null;
   cfAccessTokenProvider: ((requestUrl: string) => string) | null = null;
@@ -49,6 +61,7 @@ export class NativeRcpTransport {
   /** 绑定当前受信任的 MoviePilot 实例根地址（用于同源凭据守卫）。 */
   setBaseUrl(url: string): void {
     this.sessionGeneration++;
+    this.revokeSsePosts();
     if (this.baseUrl !== url.trim()) {
       this.cookieJar.clear();
     }
@@ -58,6 +71,7 @@ export class NativeRcpTransport {
   /** 同步已激活令牌；相同实例更换账号或重新认证也撤销此前请求。 */
   setSessionToken(token: string): void {
     this.sessionGeneration++;
+    this.revokeSsePosts();
     if (this.sessionToken !== token) {
       this.cookieJar.clear();
     }
@@ -112,7 +126,27 @@ export class NativeRcpTransport {
   /** 撤销在途响应后清空 Cookie，避免注销后被旧 Set-Cookie 恢复。 */
   clearCookies(): void {
     this.sessionGeneration++;
+    this.revokeSsePosts();
     this.cookieJar.clear();
+  }
+
+  /** 会话撤销立即结束全部在途 POST；不等待系统网络回调，兼容旧代次的 0 状态。 */
+  private revokeSsePosts(): void {
+    this.activeSsePosts.forEach((revoke: () => void) => { revoke(); });
+    this.activeSsePosts.clear();
+  }
+
+  /** HTTP 响应头不区分大小写，避免平台规范化方式改变 ACK 与 MIME 判断。 */
+  private static sseHeader(headers: Object, name: string): string {
+    const values = headers as Record<string, Object>;
+    const keys = Object.keys(values);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === name) {
+        const value = values[keys[i]];
+        return value === undefined || value === null ? '' : String(value);
+      }
+    }
+    return '';
   }
 
   /** 查询当前会话是否已取得指定资源 Cookie。 */
@@ -805,9 +839,7 @@ export class NativeRcpTransport {
     }
   }
 
-  /**
-   * 发起真实 SSE 流式 POST 请求（基于 `requestInStream` 增量分块解码 + 同源凭据守卫）。
-   */
+  /** 兼容既有异步签名，完整终态与显式取消能力由 startSsePost 提供。 */
   async streamSsePost(
     url: string,
     token: string,
@@ -815,10 +847,25 @@ export class NativeRcpTransport {
     extraHeaders: Record<string, string>,
     onEvent: (ev: SseEventChunk) => void
   ): Promise<number> {
+    return this.startSsePost(url, token, payloadJson, extraHeaders, onEvent).completion;
+  }
+
+  /**
+   * 登记可撤销 POST SSE：UTF-8 与分帧分别保真，回调异常归入 Promise，终态仅清理一次。
+   * 系统 requestInStream 在 dataEnd 后才返回 HTTP 状态；实时帧仅能先按 Content-Type 门禁。
+   */
+  startSsePost(
+    url: string,
+    token: string,
+    payloadJson: string,
+    extraHeaders: Record<string, string>,
+    onEvent: (ev: SseEventChunk) => void
+  ): NativeSsePostRequest {
     const session = this.captureSession(token);
     const client = http.createHttp();
+    const requestID = this.nextSsePostID++;
     const header: Record<string, string> = {};
-    header['Accept'] = 'text/event-stream, application/json, */*';
+    header['Accept'] = 'text/event-stream';
     header['Content-Type'] = 'application/json';
     const sameOrigin = this.isSameOriginUrl(url);
     if (sameOrigin && token.length > 0) {
@@ -826,95 +873,139 @@ export class NativeRcpTransport {
     }
     if (sameOrigin) {
       const cookieStr = this.getCookieHeader();
-      if (cookieStr.length > 0) {
-        header['Cookie'] = cookieStr;
-      }
+      if (cookieStr.length > 0) { header['Cookie'] = cookieStr; }
       this.applyCloudflareHeaders(header, url);
     }
     const keys = Object.keys(extraHeaders);
-    for (let i = 0; i < keys.length; i++) {
-      header[keys[i]] = extraHeaders[keys[i]];
-    }
-
+    for (let i = 0; i < keys.length; i++) { header[keys[i]] = extraHeaders[keys[i]]; }
     const decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-    let pending = '';
-    let currentEvent = 'message';
-    let dataLines: string[] = [];
-    let emittedAny = false;
-    let rawFallback = '';
+    const parser = new NativeSseParser(1024 * 1024);
+    let disposed = false;
+    let headerSeen = false;
+    let isSse = false;
+    let controlHeader = '';
+    let receivedBytes = 0;
+    let authErrorSample = '';
+    let preheaderDecoded = '';
+    let resolveCompletion: (code: number) => void = (_code: number) => {};
+    let rejectCompletion: (error: Error) => void = (_error: Error) => {};
+    const completion = new Promise<number>((resolve, reject) => {
+      resolveCompletion = resolve;
+      rejectCompletion = reject;
+    });
+    // 句柄可先保存后等待；标记拒绝已观察，但不改变调用方 await 原 Promise 的失败语义。
+    completion.catch(() => {});
 
-    const flushEvent = () => {
-      if (dataLines.length === 0) { return; }
-      const joined = dataLines.join('\n').trim();
-      dataLines = [];
-      const evName = currentEvent || 'message';
-      currentEvent = 'message';
-      if (this.isCurrentSession(session) && joined.length > 0 && joined !== '[DONE]') {
-        emittedAny = true;
-        onEvent({ event: evName, data: joined });
+    const settle = (code: number, error: Error | null, authStatus: number = 0): void => {
+      if (disposed) { return; }
+      disposed = true;
+      preheaderDecoded = '';
+      this.activeSsePosts.delete(requestID);
+      try { client.off('headersReceive'); } catch { /* 其他监听仍须分别释放。 */ }
+      try { client.off('dataReceive'); } catch { /* 网络栈可已自动结束。 */ }
+      try { client.destroy(); } catch { /* 终态仍须完成，不能再次销毁。 */ }
+      if (authStatus > 0) {
+        // 先撤销自身登记，认证回调更换会话时不会把本次 HTTP 错误改为状态 0。
+        try { this.notifyAuthIfExpired(session, url, authStatus, authErrorSample); } catch { /* 回调异常不逃逸到系统线程。 */ }
+      }
+      if (error) { rejectCompletion(error); } else { resolveCompletion(code); }
+    };
+    const revoke = (): void => { settle(0, null); };
+    const cancel = (): void => { settle(0, new Error('SSE_CANCELLED')); };
+    this.activeSsePosts.set(requestID, revoke);
+
+    const deliver = (frames: NativeSseFrame[]): void => {
+      for (let i = 0; i < frames.length; i++) {
+        if (disposed || !this.isCurrentSession(session)) { return; }
+        const frame = frames[i];
+        onEvent({ event: frame.event, data: frame.data, id: frame.id,
+          isDone: frame.isDone, controlHeader: controlHeader.length > 0 ? controlHeader : undefined });
       }
     };
-
-    const consumeLines = (text: string) => {
-      rawFallback += text;
-      pending += text;
-      const lines = pending.split('\n');
-      pending = lines.pop() ?? '';
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].replace(/\r$/, '');
-        if (line.length === 0) {
-          flushEvent();
-        } else if (line.startsWith('event:')) {
-          currentEvent = line.substring(6).trim();
-        } else if (line.startsWith('data:')) {
-          dataLines.push(line.substring(5).trim());
+    const consume = (text: string): void => {
+      if (authErrorSample.length < 4096) {
+        authErrorSample += text.substring(0, 4096 - authErrorSample.length);
+      }
+      // 接口未承诺响应头与正文回调的先后；头前正文仍受累计 8 MiB 字节上限约束。
+      if (!headerSeen) {
+        preheaderDecoded += text;
+        return;
+      }
+      if (isSse) { deliver(parser.push(text)); }
+    };
+    client.on('headersReceive', (headers: Object) => {
+      if (disposed || !this.isCurrentSession(session)) { return; }
+      try {
+        this.captureSetCookies(session, url, headers);
+        const mime = NativeRcpTransport.sseHeader(headers, 'content-type').split(';')[0].trim().toLowerCase();
+        isSse = mime === 'text/event-stream';
+        controlHeader = NativeRcpTransport.sseHeader(headers, 'x-moviepilot-agent-control');
+        headerSeen = true;
+      } catch {
+        settle(0, new Error('SSE_HEADERS_INVALID'));
+        return;
+      }
+      const pending = preheaderDecoded;
+      preheaderDecoded = '';
+      if (isSse && pending.length > 0) {
+        try {
+          deliver(parser.push(pending));
+        } catch {
+          settle(0, new Error('SSE_EVENT_INVALID'));
         }
       }
-    };
-
-    client.on('headersReceive', (hdr: Object) => {
-      if (!this.isCurrentSession(session)) { return; }
-      this.captureSetCookies(session, url, hdr);
     });
-    client.on('dataReceive', (buf: ArrayBuffer) => {
-      if (!this.isCurrentSession(session)) { return; }
-      const chunkStr = decoder.decodeToString(new Uint8Array(buf), { stream: true });
-      consumeLines(chunkStr);
-    });
-
-    const streamOpts: http.HttpRequestOptions = {
-      method: http.RequestMethod.POST,
-      header: header,
-      extraData: payloadJson,
-      connectTimeout: 20000,
-      readTimeout: 180000,
-      usingCache: false
-    };
-    if (this.allowSelfSigned) {
-      streamOpts.remoteValidation = 'skip';
-    }
-
-    try {
-      const code = await client.requestInStream(url, streamOpts);
-      if (!this.isCurrentSession(session)) { return 0; }
-      if (pending.length > 0) {
-        consumeLines('\n');
-      }
-      flushEvent();
-      this.notifyAuthIfExpired(session, url, code, rawFallback);
-      if (this.isCurrentSession(session) && !emittedAny && rawFallback.trim().length > 0) {
-        onEvent({ event: 'message', data: rawFallback.trim() });
-      }
-      return this.isCurrentSession(session) ? code : 0;
-    } finally {
+    client.on('dataReceive', (buffer: ArrayBuffer) => {
+      if (disposed || !this.isCurrentSession(session)) { return; }
       try {
-        client.off('headersReceive');
-        client.off('dataReceive');
+        receivedBytes += buffer.byteLength;
+        if (receivedBytes > 8 * 1024 * 1024) {
+          settle(0, new Error('SSE_RESPONSE_TOO_LARGE'));
+          return;
+        }
+        consume(decoder.decodeToString(new Uint8Array(buffer), { stream: true }));
       } catch {
-        // ignore listener cleanup
+        settle(0, new Error('SSE_EVENT_INVALID'));
       }
-      client.destroy();
+    });
+    const options: http.HttpRequestOptions = {
+      method: http.RequestMethod.POST, header: header, extraData: payloadJson,
+      connectTimeout: 20000, readTimeout: 180000, usingCache: false
+    };
+    if (this.allowSelfSigned) { options.remoteValidation = 'skip'; }
+    try {
+      client.requestInStream(url, options).then((code: number) => {
+        if (disposed) { return; }
+        if (!this.isCurrentSession(session)) { revoke(); return; }
+        try {
+          const tail = decoder.decodeToString(new Uint8Array(0), { stream: false });
+          if (authErrorSample.length < 4096) {
+            authErrorSample += tail.substring(0, 4096 - authErrorSample.length);
+          }
+          if (code < 200 || code >= 300) {
+            settle(0, new Error(`SSE_HTTP_${code}`), code);
+            return;
+          }
+          if (!isSse) {
+            settle(0, new Error('SSE_CONTENT_TYPE_INVALID'));
+            return;
+          }
+          deliver(parser.push(tail));
+          if (disposed) { return; }
+          deliver(parser.finish());
+          if (!disposed) { settle(code, null); }
+        } catch {
+          settle(0, new Error('SSE_EVENT_INVALID'));
+        }
+      }).catch(() => {
+        if (disposed) { return; }
+        if (!this.isCurrentSession(session)) { revoke(); return; }
+        settle(0, new Error('SSE_NETWORK_ERROR'));
+      });
+    } catch {
+      settle(0, new Error('SSE_NETWORK_ERROR'));
     }
+    return { completion: completion, cancel: cancel };
   }
 
   /**

@@ -3,7 +3,7 @@ import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } f
 import { image } from '@kit.ImageKit';
 import { util, JSON as StorageJSON } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
-import { NativeRcpTransport, NativeHttpResponse, SseEventChunk, ByteRangeFetchResult } from '../network/NativeRcpTransport';
+import { NativeRcpTransport, NativeHttpResponse, SseEventChunk, NativeSsePostRequest, ByteRangeFetchResult } from '../network/NativeRcpTransport';
 import { NativeHuksStore, PersistedAuthSession, SavedCredentialPair } from '../security/NativeHuksStore';
 import { CloudflareAccessOAuthManager } from './CloudflareAccessOAuthManager';
 import { PasskeyAuthManager } from './PasskeyAuthManager';
@@ -9347,14 +9347,21 @@ export class MoviePilotRepository {
     return data;
   }
 
+  /** 提交既有选择回调；完整业务回执与续发效果仍待规范会话消费适配接入。 */
   async triggerAgentCallback(payloadJson: string): Promise<boolean> {
     const resp = await this.postJson(['message', 'agent', 'callback'], payloadJson);
     return resp.status >= 200 && resp.status < 300;
   }
 
+  /** 兼容现有页面调用，完整请求句柄由 startAgentChatPayload 提供。 */
   async streamAgentChatPayload(payloadJson: string, onEvent: (ev: SseEventChunk) => void): Promise<number> {
+    return this.startAgentChatPayload(payloadJson, onEvent).completion;
+  }
+
+  /** 发起可显式取消的 Agent POST 流，业务归约由调用方消费保真事件完成。 */
+  startAgentChatPayload(payloadJson: string, onEvent: (ev: SseEventChunk) => void): NativeSsePostRequest {
     const url = RustCoreBridge.buildV3EndpointUrl(this.baseUrl, ['message', 'agent', 'stream']);
-    return this.transport.streamSsePost(
+    return this.transport.startSsePost(
       url,
       this.token,
       payloadJson,
