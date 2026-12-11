@@ -49,7 +49,7 @@ export {
   ByteRangeFetchResult
 } from './src/main/ets/network/NativeRcpTransport';
 
-// 规范会话核心先独立验证；页面接线由后续变更启用，导出保证 ArkTS 参与实际构建。
+// 规范会话与生命周期由实际聊天页面共享消费，消息仅有一份可写状态。
 export {
   AgentConversationCodec,
   AgentConversationTool,
@@ -65,6 +65,7 @@ export {
 export {
   AgentConversationAdapter,
   AgentConversationRunContext,
+  AgentConversationHistoryContext,
   AgentConversationApplyResult,
   AgentConversationProtectedDelivery
 } from './src/main/ets/api/AgentConversationAdapter';
@@ -76,6 +77,10 @@ export {
   AgentConversationCallbackReceipt,
   AgentConversationCallbackOutcome
 } from './src/main/ets/api/AgentConversationCallbacks';
+export {
+  AgentConversationController,
+  AgentConversationService
+} from './src/main/ets/api/AgentConversationController';
 
 export {
   NativeHuksStore,

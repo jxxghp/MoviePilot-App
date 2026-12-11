@@ -19,8 +19,12 @@ const address = 'https://instance.example/moviepilot'
 /** 提供显式释放点，测试不依赖墙钟定时器或碰巧的线程顺序。 */
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 
-/** 只替换系统边界；生产方法由 SDK 编译后执行。 */
-function compile(code, mocks = {}, globals = {}) {
+/** 只加载仓库新增的纯会话依赖，其它未声明导入仍然失败。 */
+const agentPureImports = new Set(['./AgentConversationModel', './AgentConversationAdapter',
+  './AgentConversationCallbacks', './AgentConversationController'])
+
+/** 只替换系统边界；生产方法与白名单内纯依赖由 SDK 编译后递归执行。 */
+function compile(code, mocks = {}, globals = {}, pureModules = new Map()) {
   const compiled = ts.transpileModule(code, { compilerOptions: {
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
   }, reportDiagnostics: true })
@@ -28,6 +32,12 @@ function compile(code, mocks = {}, globals = {}) {
   const exports = {}
   vm.runInNewContext(compiled.outputText, { exports, require: name => {
     if (name in mocks) return mocks[name]
+    if (agentPureImports.has(name)) {
+      if (!pureModules.has(name)) {
+        pureModules.set(name, compile(source(`${api}api/${name.slice(2)}.ets`), mocks, globals, pureModules))
+      }
+      return pureModules.get(name)
+    }
     throw new Error(`unexpected import ${name}`)
   }, Uint8Array, Map, ...globals })
   return exports

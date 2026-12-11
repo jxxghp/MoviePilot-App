@@ -31,6 +31,14 @@ export interface AgentConversationProtectedDelivery {
   content: string;
 }
 
+/** 历史读取独立于 SSE 请求，读取序号与撤销代次共同阻止旧详情覆盖新状态。 */
+export interface AgentConversationHistoryContext {
+  scopeID: string;
+  sessionID: string;
+  generation: number;
+  sequence: number;
+}
+
 /** 请求私有状态只保存消息归属，不创建第二份消息投影。 */
 class AgentConversationRequestState {
   context: AgentConversationRunContext;
@@ -66,6 +74,7 @@ export class AgentConversationAdapter {
   private generation: number = 0;
   private nextRequestOrder: number = 0;
   private nextLocalIdentity: number = 0;
+  private historySequence: number = 0;
   private protectedGeneration: number = 0;
   private protectedPresentationActive: boolean = false;
   private requests: Map<string, AgentConversationRequestState> = new Map<string, AgentConversationRequestState>();
@@ -298,6 +307,26 @@ export class AgentConversationAdapter {
   /** 同会话历史恢复保持本地行身份；后台尚未落盘的空历史不能清除当前消息。 */
   replaceHistory(history: AgentConversationHistory, context: AgentConversationRunContext): AgentConversationApplyResult {
     if (!this.isCurrent(context)) { return this.result('ignored'); }
+    return this.applyHistory(history);
+  }
+
+  /** 读取历史不创建开放流，也不改变 callback 的撤销代次。 */
+  beginHistoryRead(): AgentConversationHistoryContext {
+    return { scopeID: this.scopeID, sessionID: this.sessionID,
+      generation: this.generation, sequence: ++this.historySequence };
+  }
+
+  /** 仅最后一次、原会话原代次的读取可恢复状态，停止和切换后迟到结果无效。 */
+  restoreHistory(history: AgentConversationHistory, context: AgentConversationHistoryContext): AgentConversationApplyResult {
+    if (context.scopeID !== this.scopeID || context.sessionID !== this.sessionID ||
+      context.generation !== this.generation || context.sequence !== this.historySequence) {
+      return this.result('ignored');
+    }
+    return this.applyHistory(history);
+  }
+
+  /** 两个受身份保护的读取入口共用同一规范恢复逻辑，不维护历史消息副本。 */
+  private applyHistory(history: AgentConversationHistory): AgentConversationApplyResult {
     if (history.session_id !== this.sessionID) { return this.result('recoveryRequired'); }
     if (history.is_processing && history.messages.length === 0) {
       this.isProcessing = true;

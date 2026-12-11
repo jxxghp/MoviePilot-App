@@ -11,6 +11,9 @@ import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReport
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
 import { HarmonyPermissionState, parseHarmonyPermissions } from './HarmonyPermissions';
+import { AgentConversationCodec, AgentConversationHistory } from './AgentConversationModel';
+import { AgentConversationCallbacks } from './AgentConversationCallbacks';
+import { AgentConversationController } from './AgentConversationController';
 
 /** 创建权限尚未完成校验的状态，兼容脱离 ArkUI 的仓库测试夹具。 */
 function newUnknownPermissionState(): HarmonyPermissionState {
@@ -1887,6 +1890,7 @@ export class MoviePilotRepository {
   private multiRatingsCache: Map<string, MpMediaRatingBadge[]> = new Map<string, MpMediaRatingBadge[]>();
   private nativePasskeySessionGeneration: number = 0;
   private loginAttemptGeneration: number = 0;
+  private cachedAgentConversation: AgentConversationController | null = null;
   baseUrl: string = '';
   token: string = '';
   userName: string = '';
@@ -1895,6 +1899,33 @@ export class MoviePilotRepository {
   userLevel: number = 1;
   /** 当前用户权限解析状态；未完成服务端校验前不向 UI 授予受保护入口。 */
   permissionState: HarmonyPermissionState = newUnknownPermissionState();
+
+  /** 用既有认证代次标识对话归属，不包含令牌、实例地址或用户资料。 */
+  agentConversationScopeID(): string {
+    return `harmony-agent:${this.nativePasskeySessionGeneration}`;
+  }
+
+  /** 同一认证代次复用唯一对话控制器，页面重入不创建第二套可写消息状态。 */
+  getAgentConversationController(): AgentConversationController {
+    const scope = this.agentConversationScopeID();
+    if (this.cachedAgentConversation && this.cachedAgentConversation.scopeID === scope) {
+      return this.cachedAgentConversation;
+    }
+    const previous = this.cachedAgentConversation;
+    this.cachedAgentConversation = null;
+    if (previous) { previous.dispose(); }
+    const controller = new AgentConversationController(this);
+    this.cachedAgentConversation = controller;
+    return controller;
+  }
+
+  /** 所有认证代次变更共用释放入口，先撤销旧归属再释放流、回调和订阅。 */
+  private advanceNativeSessionGeneration(): void {
+    const previous = this.cachedAgentConversation;
+    this.cachedAgentConversation = null;
+    this.nativePasskeySessionGeneration++;
+    if (previous) { previous.dispose(); }
+  }
 
   /** 从不可变 sub 派生存储归属；无法确认账号时不使用共享桶。 */
   accountStorageScope(): string {
@@ -2152,7 +2183,7 @@ export class MoviePilotRepository {
   configure(baseUrl: string, token: string, userName: string, isSuperuser: boolean, avatar: string = '',
     permissionState: HarmonyPermissionState = newUnknownPermissionState()): void {
     this.cancelLoginAttempt();
-    this.nativePasskeySessionGeneration++;
+    this.advanceNativeSessionGeneration();
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
     this.baseUrl = normalizedBase;
@@ -2177,7 +2208,7 @@ export class MoviePilotRepository {
   /** 配置当前实例地址与自签名 HTTPS 证书策略。 */
   configureServer(baseUrl: string, allowSelfSigned: boolean = false): void {
     this.cancelLoginAttempt();
-    this.nativePasskeySessionGeneration++;
+    this.advanceNativeSessionGeneration();
     const normalizedBase = RustCoreBridge.normalizeServerAddress(baseUrl);
     const originChanged = normalizedBase !== this.baseUrl;
     this.baseUrl = normalizedBase;
@@ -2196,7 +2227,7 @@ export class MoviePilotRepository {
   /** 更新当前会话访问令牌。 */
   setAuthToken(token: string): void {
     this.cancelLoginAttempt();
-    this.nativePasskeySessionGeneration++;
+    this.advanceNativeSessionGeneration();
     this.token = token;
     this.permissionState = newUnknownPermissionState();
     this.transport.setSessionToken(token);
@@ -2210,7 +2241,7 @@ export class MoviePilotRepository {
   /** 清除当前身份，并阻止旧系统认证结果重新激活会话。 */
   clearSession(): void {
     this.cancelLoginAttempt();
-    this.nativePasskeySessionGeneration++;
+    this.advanceNativeSessionGeneration();
     this.token = '';
     this.transport.setSessionToken('');
     this.userName = ''; this.isSuperuser = false; this.userLevel = 1;
@@ -2488,7 +2519,7 @@ export class MoviePilotRepository {
   /** 新认证尝试同步撤销旧结果和落盘任务；密码、OTP 和两种通行密钥共用。 */
   private beginLoginAttempt(serverUrl: string): number {
     this.cancelLoginAttempt();
-    this.nativePasskeySessionGeneration++;
+    this.advanceNativeSessionGeneration();
     const originChanged = this.baseUrl !== serverUrl;
     this.baseUrl = serverUrl;
     this.transport.setBaseUrl(serverUrl);
@@ -9236,74 +9267,38 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** AI 智能助手：拉取单条会话完整历史（含工具调用分组与附件）。 */
-  async fetchAgentSessionDetail(sessionId: string): Promise<MpAgentChatMessage[]> {
+  /** 严格读取正式详情信封及完整规范历史，失败不能伪装成合法空消息。 */
+  async fetchAgentSessionDetail(sessionId: string): Promise<AgentConversationHistory> {
     const resp = await this.get(['message', 'agent', 'sessions', sessionId]);
-    if (resp.status !== 200) { return []; }
-    const root = unwrapObject(parseJsonSafe(resp.body));
-    const rawMsgs = root
-      ? (asArr(root['display_messages']).length > 0 ? asArr(root['display_messages']) : asArr(root['messages']))
-      : unwrapArray(parseJsonSafe(resp.body));
-    const out: MpAgentChatMessage[] = [];
-    for (let i = 0; i < rawMsgs.length; i++) {
-      const r = asRec(rawMsgs[i]);
-      if (!r) { continue; }
-      const role = strVal(r, 'role', 'assistant').toLowerCase();
-      const tools: MpAgentToolEntry[] = [];
-      const rawTools = asArr(r['tools']).length > 0 ? asArr(r['tools']) : asArr(r['tool_calls']);
-      for (let j = 0; j < rawTools.length; j++) {
-        const t = asRec(rawTools[j]);
-        if (!t) { continue; }
-        tools.push({
-          id: strVal(t, 'id', `t_${i}_${j}`),
-          name: strVal(t, 'name') || strVal(t, 'tool_name', '工具调用'),
-          status: strVal(t, 'status', 'done'),
-          summary: strVal(t, 'summary') || strVal(t, 'title'),
-          detail: strVal(t, 'result') || strVal(t, 'output') || strVal(t, 'arguments')
-        });
-      }
-      const atts: MpAgentAttachment[] = [];
-      const rawAtts = asArr(r['attachments']).concat(asArr(r['images'])).concat(asArr(r['files']));
-      for (let j = 0; j < rawAtts.length; j++) {
-        const a = asRec(rawAtts[j]);
-        if (!a) { continue; }
-        const mime = strVal(a, 'mime_type') || strVal(a, 'content_type');
-        const kind = strVal(a, 'kind') || (mime.startsWith('image/') ? 'image' : (mime.startsWith('audio/') ? 'audio' : 'file'));
-        atts.push({
-          id: strVal(a, 'id', `att_${i}_${j}`),
-          ref: strVal(a, 'ref') || strVal(a, 'url') || strVal(a, 'path'),
-          name: strVal(a, 'name') || strVal(a, 'filename', '附件'),
-          kind: kind,
-          mimeType: mime,
-          url: this.resolveAgentAttachmentUrl(strVal(a, 'url') || strVal(a, 'path') || strVal(a, 'ref')),
-          downloadUrl: this.resolveAgentAttachmentUrl(strVal(a, 'download_url') || strVal(a, 'url') || strVal(a, 'path') || strVal(a, 'ref')),
-          sizeBytes: Math.round(numVal(a, 'size', 0)),
-          sha256: strVal(a, 'sha256')
-        });
-      }
-      out.push({
-        id: strVal(r, 'id', `m_${i}`),
-        role: role === 'human' ? 'user' : role,
-        content: strVal(r, 'content') || strVal(r, 'text'),
-        tools: tools,
-        attachments: atts,
-        choices: [],
-        timestamp: strVal(r, 'timestamp') || strVal(r, 'created_at')
-      });
+    const envelope = this.agentResponseEnvelope(resp);
+    if (envelope['success'] !== true) {
+      throw new Error((envelope['message'] as string) || '读取会话记录失败');
     }
-    return out;
+    return AgentConversationCodec.history(envelope['data']);
   }
 
+  /** 显式删除指定服务端会话，同时校验 HTTP 与正式业务信封结果。 */
   async deleteAgentSession(sessionId: string): Promise<boolean> {
     const resp = await this.deleteReq(['message', 'agent', 'sessions', sessionId]);
-    return resp.status >= 200 && resp.status < 300;
+    const envelope = this.agentResponseEnvelope(resp);
+    return envelope['success'] as boolean;
   }
 
+  /** 返回服务端是否实际停止活动任务；合法 stopped=false 表示当前没有活动任务。 */
   async stopAgentSession(sessionId: string): Promise<boolean> {
     const resp = await this.postJson(['message', 'agent', 'sessions', sessionId, 'stop'], '{}');
-    return resp.status >= 200 && resp.status < 300;
+    const envelope = this.agentResponseEnvelope(resp);
+    if (envelope['success'] !== true) {
+      throw new Error((envelope['message'] as string) || '停止会话任务失败');
+    }
+    const data = AgentConversationCodec.object(envelope['data']);
+    if (Object.keys(data).some((key: string): boolean => key !== 'stopped') || typeof data['stopped'] !== 'boolean') {
+      throw new Error('停止会话任务回执格式错误');
+    }
+    return data['stopped'] as boolean;
   }
 
+  /** 仅供显式保存展示快照使用，规范控制器不会在开始或结束流时自动整段回写。 */
   async saveAgentSessionDisplay(sessionId: string, payloadJson: string): Promise<boolean> {
     const resp = await this.putJson(['message', 'agent', 'sessions', sessionId, 'display'], payloadJson);
     return resp.status >= 200 && resp.status < 300;
@@ -9347,10 +9342,31 @@ export class MoviePilotRepository {
     return data;
   }
 
-  /** 提交既有选择回调；完整业务回执与续发效果仍待规范会话消费适配接入。 */
-  async triggerAgentCallback(payloadJson: string): Promise<boolean> {
+  /** 返回完整且严格预检的选择信封，业务失败由规范回调事务展示且不触发续流。 */
+  async triggerAgentCallback(payloadJson: string): Promise<Object> {
     const resp = await this.postJson(['message', 'agent', 'callback'], payloadJson);
-    return resp.status >= 200 && resp.status < 300;
+    const envelope = this.agentResponseEnvelope(resp);
+    AgentConversationCallbacks.decodeEnvelope(envelope);
+    return envelope;
+  }
+
+  /** 正式 Agent HTTP 接口只接受明确的业务信封，不把坏 JSON、数组或裸详情宽松解包。 */
+  private agentResponseEnvelope(response: NativeHttpResponse): Record<string, Object> {
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Agent 请求失败（HTTP ${response.status}）`);
+    }
+    let raw: Object;
+    try { raw = JSON.parse(response.body) as Object; } catch { throw new Error('Agent 回执不是有效 JSON'); }
+    const envelope = AgentConversationCodec.object(raw);
+    const keys = Object.keys(envelope);
+    if (keys.some((key: string): boolean => !['success', 'message', 'data'].includes(key)) ||
+      typeof envelope['success'] !== 'boolean' || typeof envelope['message'] !== 'string' || !keys.includes('data')) {
+      throw new Error('Agent 回执业务信封格式错误');
+    }
+    if (envelope['success'] === false && envelope['data'] !== null) {
+      throw new Error('Agent 失败回执不能包含成功数据');
+    }
+    return envelope;
   }
 
   /** 兼容现有页面调用，完整请求句柄由 startAgentChatPayload 提供。 */

@@ -25,8 +25,12 @@ const ts = require(compilerPath)
 const instance = 'https://instance.example/moviepilot'
 const b64 = bytes => Buffer.from(bytes).toString('base64url')
 
+/** 新会话依赖保持真实实现，只有列出的同目录纯模块允许递归加载。 */
+const agentPureImports = new Set(['./AgentConversationModel', './AgentConversationAdapter',
+  './AgentConversationCallbacks', './AgentConversationController'])
+
 /** 只替换操作系统能力，实际协议解析、请求转换和错误映射保持产品源码。 */
-function load(name, mocks) {
+function load(name, mocks, pureModules = new Map()) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', `${name}.ets`), 'utf8')
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
@@ -37,6 +41,12 @@ function load(name, mocks) {
     exports, Uint8Array, canIUse: () => mocks.supported !== false,
     require: name => {
       if (mocks.imports?.[name]) return mocks.imports[name]
+      if (agentPureImports.has(name)) {
+        if (!pureModules.has(name)) {
+          pureModules.set(name, load(name.slice(2), { ...mocks, moduleExports: true }, pureModules))
+        }
+        return pureModules.get(name)
+      }
       // 排期缓存按需初始化，通行密钥用例无需启动订阅专用模块。
       if (name === './SubscribeAirSchedule') return {}
       if (name === '@kit.ArkTS') return { util: {
