@@ -85,6 +85,20 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertNotIn("played", cards[3])
         self.assertEqual(self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-b")[0], 401)
 
+    def test_music_disabled_refresh_changes_movies_without_removing_discovery(self):
+        """关闭策略后的新影视身份区分真实刷新与旧缓存，普通关闭场景仍保留原合成数据。"""
+        for mode, first_id in [("music-ready", "101"), ("music-disabled", "101"),
+                               ("music-disabled-refreshed", "121")]:
+            config = json.dumps({"profile": "a", "mode": mode, "reset": True}).encode()
+            self.assertEqual(self.request("/__native/config", config)[0], 200)
+            status, policy = self.request("/a/api/v1/system/global/user", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            self.assertEqual(policy["data"].get("MUSIC_ENABLE", True), mode == "music-ready")
+            status, movies = self.request("/a/api/v1/discover/tmdb_movies?page=1", token="synthetic-native-a")
+            self.assertEqual(status, 200)
+            self.assertEqual(movies["data"][0]["media_id"], first_id)
+            self.assertEqual(movies["data"][0]["type"], "电影")
+
     def test_file_recognition_returns_formal_context_envelope(self):
         """成功识别通过真实 HTTP 返回统一信封，季集与媒体字段不能被展平。"""
         config = b'{"profile":"a","mode":"file-recognition","reset":true}'

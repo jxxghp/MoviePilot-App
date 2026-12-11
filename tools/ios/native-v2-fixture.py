@@ -355,6 +355,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "music-disabled-refreshed",
                     "agent-message-replacement", "agent-bootstrap-delayed",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-steering-ack",
@@ -866,6 +867,8 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint in {"api/v1/discover/tmdb_movies", "api/v1/discover/tmdb_tvs"}:
             is_movie = endpoint.endswith("tmdb_movies")
             first_id = 101 if is_movie else 111
+            if mode == "music-disabled-refreshed":
+                first_id = 121 if is_movie else 141
             ids = range(first_id, first_id + 12) if page == "1" else [first_id + 12] if page == "2" else []
             value = [self.media(item_id, "电影" if is_movie else "电视剧") for item_id in ids]
         elif endpoint in {
@@ -1818,7 +1821,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
                         "AI_AGENT_PET": "",
                         "APP_RESOURCE_SEARCH_ENABLE": mode != "resource-search-disabled",
-                        **({"MUSIC_ENABLE": False} if mode == "music-disabled" else {}),
+                        **({"MUSIC_ENABLE": False} if mode in {"music-disabled", "music-disabled-refreshed"} else {}),
                     },
                 },
             )

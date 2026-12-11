@@ -2243,12 +2243,16 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 冷启动读取音乐关闭策略后，发现、搜索和默认规则入口均隐藏且不发起音乐请求。
+  /// 冷启动读取音乐关闭策略后仍显示影视推荐，只隐藏音乐入口且不发起音乐请求。
   func testNativeMusicDisabledHidesDiscoverySearchAndSettings() async throws {
     let app = try await signInToNativeBusiness(mode: "music-disabled")
     defer { app.terminate() }
 
     tap(tabButton("发现", app: app), app: app)
+    XCTAssertTrue(app.buttons["native-discover-more-热门电影"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["native-discover-more-热门剧集"].waitForExistence(timeout: 10))
+    try await waitForArtwork("a", minimum: 4)
+    capture("native-v2-music-disabled-discovery")
     let movieCategory = app.buttons["native-discover-category-tmdb_movies"]
     reveal(movieCategory, app: app)
     XCTAssertTrue(movieCategory.waitForExistence(timeout: 10))
@@ -2275,6 +2279,41 @@ final class NativeV2EntryTests: XCTestCase {
     }
     XCTAssertTrue(musicRequests.isEmpty)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 已加载音乐后从后台刷新关闭策略，影视发现取得新数据且可进入全部海报网格。
+  func testNativeMusicDisabledAfterRefreshKeepsMovieDiscovery() async throws {
+    let app = try await signInToNativeBusiness(mode: "music-ready")
+    defer { app.terminate() }
+    let movies = app.buttons["native-discover-more-热门电影"]
+    XCTAssertTrue(movies.waitForExistence(timeout: 15))
+    let before = try await stats()
+    XCUIDevice.shared.press(.home)
+    try await configure("a", mode: "music-disabled-refreshed")
+    app.activate()
+    XCTAssertTrue(tabButton("发现", app: app).waitForExistence(timeout: 10))
+    XCTAssertTrue(movies.waitForExistence(timeout: 15))
+    let refreshedMovie = app.buttons["native-discover-poster-themoviedb|121|电影"]
+    reveal(refreshedMovie, app: app)
+    XCTAssertTrue(refreshedMovie.waitForExistence(timeout: 15))
+    let movieCategory = app.buttons["native-discover-category-tmdb_movies"]
+    reveal(movieCategory, app: app)
+    XCTAssertTrue(movieCategory.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-discover-category-music"].exists)
+    capture("native-v2-music-disabled-refreshed-discovery")
+    reveal(movies, app: app)
+    tap(movies, app: app)
+    XCTAssertTrue(
+      app.buttons["native-discover-grid-poster-themoviedb|121|电影"].waitForExistence(timeout: 10))
+    let counts = try await stats()
+    XCTAssertGreaterThan(
+      counts["a"]?["GET api/v1/system/global/user"] ?? 0,
+      before["a"]?["GET api/v1/system/global/user"] ?? 0)
+    XCTAssertGreaterThan(
+      counts["a"]?["discover:tmdb_movies:1"] ?? 0,
+      before["a"]?["discover:tmdb_movies:1"] ?? 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// 缺省音乐策略保持开启，并通过统一探索页验证专辑曲目、订阅与艺术家详情，零 WebView。
