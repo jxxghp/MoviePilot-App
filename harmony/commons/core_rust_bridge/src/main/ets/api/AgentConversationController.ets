@@ -347,17 +347,17 @@ export class AgentConversationController {
     this.changed();
   }
 
-  /** 帧完整校验失败时让实际 Transport 终止本请求，不公开原始坏帧。 */
+  /** 合法身份冲突只提示恢复并保留当前流；结构错误仍让 Transport 终止所属请求。 */
   private receive(frame: SseEventChunk, request: AgentConversationLiveRequest): void {
     if (!this.acceptsRequest(request)) { return; }
-    request.channel = frame.controlHeader?.toLowerCase() === 'steering' ? 'steering' : request.channel;
     try {
       const result = this.adapter.apply(frame.event, frame.data, frame.controlHeader, request.context);
       if (result.kind === 'recoveryRequired') {
-        request.failure = true;
-        this.showResult(this.adapter.failRequest('会话内容身份发生变化，请重新打开会话记录。', request.context));
-        throw new Error('AGENT_RECOVERY_REQUIRED');
+        this.feedback = '会话内容身份发生变化，请重新打开会话记录。';
+        this.changed();
+        return;
       }
+      request.channel = frame.controlHeader?.toLowerCase() === 'steering' ? 'steering' : request.channel;
       this.showResult(result);
       if (result.isError) { request.failure = true; }
       if (!this.adapter.isRequestOpen(request.context) && request.channel !== 'steering') {

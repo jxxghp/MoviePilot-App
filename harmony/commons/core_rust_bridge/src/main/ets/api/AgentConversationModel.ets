@@ -127,7 +127,7 @@ export class AgentConversationCodec {
     AgentConversationCodec.onlyKeys(row, ['id', 'session_id', 'client_session_id', 'title', 'preview',
       'channel', 'source', 'user_id', 'username', 'original_chat_id', 'message_count', 'created_at',
       'updated_at', 'messages', 'is_processing']);
-    AgentConversationCodec.string(row, 'session_id', true, true);
+    AgentConversationCodec.identity(row, 'session_id', true);
     AgentConversationCodec.boolean(row, 'is_processing', true);
     const messages = AgentConversationCodec.array(row, 'messages', true)
       .map((item: Object): AgentConversationMessage => AgentConversationCodec.message(item));
@@ -159,7 +159,7 @@ export class AgentConversationCodec {
     const row = AgentConversationCodec.object(value);
     AgentConversationCodec.onlyKeys(row, ['id', 'title', 'prompt', 'buttons', 'button_rows', 'status',
       'selected_label', 'selected_value', 'selected_description']);
-    AgentConversationCodec.string(row, 'id', true, true);
+    AgentConversationCodec.identity(row, 'id', true);
     AgentConversationCodec.choiceFields(row);
     AgentConversationCodec.string(row, 'status');
     const result: AgentConversationChoice = {
@@ -180,7 +180,7 @@ export class AgentConversationCodec {
     const row = AgentConversationCodec.object(value);
     AgentConversationCodec.onlyKeys(row, ['choice_id', 'title', 'prompt', 'buttons', 'button_rows',
       'selected_label', 'selected_value', 'selected_description']);
-    AgentConversationCodec.string(row, 'choice_id', true, true);
+    AgentConversationCodec.identity(row, 'choice_id', true);
     AgentConversationCodec.choiceFields(row);
     const result: AgentConversationSelection = { choice_id: row['choice_id'] as string };
     if (row['title'] !== undefined) result.title = row['title'] as string | null;
@@ -273,11 +273,11 @@ export class AgentConversationCodec {
     if (!known.includes(type)) return result;
     AgentConversationCodec.string(object, 'type');
     if (object['type'] !== undefined && object['type'] !== type) throw new Error('Agent 会话合同：事件类型不一致');
-    AgentConversationCodec.string(object, 'assistant_message_id', false, true);
+    AgentConversationCodec.identity(object, 'assistant_message_id');
     switch (type) {
       case 'start':
         AgentConversationCodec.eventKeys(object, ['session_id']);
-        AgentConversationCodec.string(object, 'session_id', true, true);
+        AgentConversationCodec.identity(object, 'session_id', true);
         break;
       case 'delta':
         AgentConversationCodec.eventKeys(object, ['content', 'delta', 'text']);
@@ -286,7 +286,7 @@ export class AgentConversationCodec {
         break;
       case 'tool':
         AgentConversationCodec.eventKeys(object, ['tool_id', 'tool_call_id', 'id', 'tool_name', 'message', 'status']);
-        ['tool_id', 'tool_call_id', 'id'].forEach((key: string): void => AgentConversationCodec.string(object, key, false, true));
+        ['tool_id', 'tool_call_id', 'id'].forEach((key: string): void => AgentConversationCodec.identity(object, key));
         AgentConversationCodec.string(object, 'tool_name', false, false, true);
         AgentConversationCodec.string(object, 'message');
         AgentConversationCodec.oneOf(object, 'status', ['running', 'done', 'error']);
@@ -316,9 +316,9 @@ export class AgentConversationCodec {
       case 'steering':
         AgentConversationCodec.eventKeys(object, ['status', 'message_id', 'content', 'display_message', 'continuation_message_id', 'createdAt']);
         AgentConversationCodec.oneOf(object, 'status', ['queued', 'applied'], true);
-        AgentConversationCodec.string(object, 'message_id', true, true);
+        AgentConversationCodec.identity(object, 'message_id', true);
         AgentConversationCodec.string(object, 'content');
-        AgentConversationCodec.string(object, 'continuation_message_id', false, true);
+        AgentConversationCodec.identity(object, 'continuation_message_id');
         AgentConversationCodec.number(object, 'createdAt');
         if (object['display_message'] !== undefined) result.steeringMessage = AgentConversationCodec.message(object['display_message']);
         if (object['status'] === 'applied' && (result.steeringMessage?.role !== 'user' || object['continuation_message_id'] === undefined)) {
@@ -349,12 +349,12 @@ export class AgentConversationCodec {
   private static readMessage(row: Record<string, Object>, replacing: boolean): AgentConversationMessage {
     AgentConversationCodec.onlyKeys(row, ['id', 'role', 'content', 'createdAt', 'status', 'tools', 'segments',
       'attachments', 'choices', 'choice_selection', 'steering_message_id', 'thinking', 'thinking_started_at', 'thinking_elapsed_ms']);
-    AgentConversationCodec.string(row, 'id', true, true);
+    AgentConversationCodec.identity(row, 'id', true);
     AgentConversationCodec.oneOf(row, 'role', ['user', 'assistant', 'system'], !replacing);
     AgentConversationCodec.number(row, 'createdAt', !replacing);
     AgentConversationCodec.string(row, 'content', replacing);
     AgentConversationCodec.string(row, 'status', replacing);
-    AgentConversationCodec.string(row, 'steering_message_id', false, true, true);
+    AgentConversationCodec.identity(row, 'steering_message_id', false, true);
     AgentConversationCodec.boolean(row, 'thinking');
     AgentConversationCodec.number(row, 'thinking_started_at', false, false, false, true);
     AgentConversationCodec.number(row, 'thinking_elapsed_ms');
@@ -389,7 +389,7 @@ export class AgentConversationCodec {
   private static tool(value: Object): AgentConversationTool {
     const row = AgentConversationCodec.object(value);
     AgentConversationCodec.onlyKeys(row, ['id', 'tool_id', 'tool_call_id', 'tool_name', 'message', 'text', 'status', 'structured']);
-    ['id', 'tool_id', 'tool_call_id'].forEach((key: string): void => AgentConversationCodec.string(row, key, false, true));
+    ['id', 'tool_id', 'tool_call_id'].forEach((key: string): void => AgentConversationCodec.identity(row, key));
     ['message', 'text', 'status'].forEach((key: string): void => AgentConversationCodec.string(row, key));
     AgentConversationCodec.requireOne(row, ['id', 'tool_id', 'tool_call_id']);
     AgentConversationCodec.requireOne(row, ['message', 'text']);
@@ -561,6 +561,16 @@ export class AgentConversationCodec {
     if (value === undefined && !required) return;
     if (value === null && nullable) return;
     if (typeof value !== 'string' || (nonempty && (value as string).length === 0)) throw new Error('Agent 会话合同：字符串字段错误 ' + key);
+  }
+
+  /** 身份必须含非空白字符，但保持可用原串，避免擅自归一化关联键。 */
+  private static identity(row: Record<string, Object>, key: string, required: boolean = false,
+    nullable: boolean = false): void {
+    AgentConversationCodec.string(row, key, required, true, nullable);
+    const value = row[key];
+    if (typeof value === 'string' && (value as string).trim().length === 0) {
+      throw new Error('Agent 会话合同：身份字段错误 ' + key);
+    }
   }
 
   /** 数字必须有限，整数与非负约束按字段声明执行，布尔值不能冒充数字。 */

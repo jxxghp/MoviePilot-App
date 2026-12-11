@@ -156,8 +156,10 @@ export class AgentConversationCallbacks {
       'selected_value', 'selected_description'];
     for (let i = 0; i < fields.length; i++) {
       const key = fields[i];
-      const value = feedback?.[key] ?? selected?.[key];
-      if (value !== undefined && value !== null) { updated[key] = value; }
+      // 仅缺省字段回退；显式 null 清旧值，空文本和空布局也是真实替换。
+      const feedbackValue = feedback?.[key];
+      const value = feedbackValue !== undefined ? feedbackValue : selected?.[key];
+      if (value !== undefined) { updated[key] = value; }
     }
     if (updated['selected_label'] === undefined || updated['selected_label'] === null) {
       let button = old.buttons.find(item => item.callback_data === transaction.callbackData);

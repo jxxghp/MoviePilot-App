@@ -101,14 +101,30 @@ export class AgentConversationAdapter {
   /** 返回回调事务撤销代次；普通发送与同会话历史刷新不改变它。 */
   getGeneration(): number { return this.generation; }
 
-  /** 兼容明确替换旧运行的入口；并发发送应使用 registerRequest 保留所有主流。 */
+  /** 明确替换全部运行前先验证助手身份，再退役旧展示；独立回调及保护展示资格保持不变。 */
   beginRun(runID: string, assistantUIID: string, userUIID: string = ''): AgentConversationRunContext {
+    this.requireAvailableAssistant(assistantUIID);
+    this.requests.forEach((state: AgentConversationRequestState) => { this.retireRequest(state); });
     this.requests.clear();
     return this.registerRequest(runID, assistantUIID, userUIID);
   }
 
-  /** 登记独立请求；开放请求不能复用助手行身份，只有后续主流事件才能创建气泡。 */
+  /** 登记独立请求；同名替换只退役原请求展示，开放请求的助手身份仍不能复用。 */
   registerRequest(runID: string, assistantUIID: string, userUIID: string = ''): AgentConversationRunContext {
+    this.requireAvailableAssistant(assistantUIID);
+    const previous = this.requests.get(runID);
+    if (previous) { this.retireRequest(previous); }
+    const context: AgentConversationRunContext = {
+      scopeID: this.scopeID, runID: runID, sessionID: this.sessionID,
+      assistantUIID: assistantUIID, channel: 'main', generation: this.nextRequestOrder++
+    };
+    this.requests.set(runID, new AgentConversationRequestState(context, userUIID, this.protectedGeneration));
+    this.activeRun = context;
+    return context;
+  }
+
+  /** 身份预检必须先于退役或清空登记，不能通过替换运行抢占另一个开放助手。 */
+  private requireAvailableAssistant(assistantUIID: string): void {
     let identityInUse = false;
     this.requests.forEach((state: AgentConversationRequestState) => {
       if (state.open && (state.context.assistantUIID === assistantUIID ||
@@ -117,13 +133,6 @@ export class AgentConversationAdapter {
       }
     });
     if (identityInUse) { throw new Error('AGENT_ASSISTANT_IDENTITY_IN_USE'); }
-    const context: AgentConversationRunContext = {
-      scopeID: this.scopeID, runID: runID, sessionID: this.sessionID,
-      assistantUIID: assistantUIID, channel: 'main', generation: this.nextRequestOrder++
-    };
-    this.requests.set(runID, new AgentConversationRequestState(context, userUIID, this.protectedGeneration));
-    this.activeRun = context;
-    return context;
   }
 
   /** 核对全部发起时身份；服务端规范化会话名不会撤销已经登记的请求。 */
@@ -159,24 +168,27 @@ export class AgentConversationAdapter {
 
   /** 关闭开放请求并明确取消尚在运行的本地条目，保留正文及已有工具终态。 */
   cancelRequests(): void {
-    this.requests.forEach((state: AgentConversationRequestState) => {
-      state.cancelled = true;
-      if (!state.open) { return; }
-      state.open = false;
-      for (let i = 0; i < this.messages.length; i++) {
-        const message = this.messages[i];
-        if (!state.ownedAssistantIDs.has(message.uiId)) { continue; }
-        if (message.status === 'streaming') { message.status = 'cancelled'; }
-        if (message.thinking !== undefined && message.thinking !== null) { message.thinking = false; }
-        for (let j = 0; j < message.tools.length; j++) {
-          if (message.tools[j].status === 'running') { message.tools[j].status = 'cancelled'; }
-        }
-      }
-    });
+    this.requests.forEach((state: AgentConversationRequestState) => { this.retireRequest(state); });
     this.generation++;
     this.isProcessing = false;
     this.protectedDeliveries = [];
     this.protectedGeneration++;
+  }
+
+  /** 仅退役指定请求拥有的活动消息与工具，不重写正文、历史或已经完成的结果。 */
+  private retireRequest(state: AgentConversationRequestState): void {
+    state.cancelled = true;
+    if (!state.open) { return; }
+    state.open = false;
+    for (let i = 0; i < this.messages.length; i++) {
+      const message = this.messages[i];
+      if (!state.ownedAssistantIDs.has(message.uiId)) { continue; }
+      if (message.status === 'streaming') { message.status = 'cancelled'; }
+      if (message.thinking !== undefined && message.thinking !== null) { message.thinking = false; }
+      for (let j = 0; j < message.tools.length; j++) {
+        if (message.tools[j].status === 'running') { message.tools[j].status = 'cancelled'; }
+      }
+    }
   }
 
   /** 撤销所有登记和回调代次；迟到事件、历史及快照不能借新会话身份生效。 */
@@ -234,6 +246,18 @@ export class AgentConversationAdapter {
       return this.result('ignored');
     }
     const validated = AgentConversationCodec.validateEvent(type, object);
+    if ((type === 'done' || type === 'error') && object['assistant_message_id'] !== undefined) {
+      const wireID = this.identity(object['assistant_message_id']);
+      const target = this.messages.find((message: AgentConversationMessage) => message.id === wireID);
+      if (wireID === undefined || !target || (target.uiId !== state.currentAssistantID &&
+        !state.ownedAssistantIDs.has(target.uiId))) { return this.result('recoveryRequired'); }
+    }
+    if (type === 'start' && channel !== 'steering') {
+      const wireID = this.identity(object['assistant_message_id']);
+      if (wireID !== undefined && !this.bindAssistant(wireID, state)) {
+        return this.result('recoveryRequired');
+      }
+    }
     state.channel = channel;
     if (type === 'interaction-protected') {
       const content = this.text(object['content']) ?? this.text(object['message']);
@@ -248,10 +272,6 @@ export class AgentConversationAdapter {
     switch (type) {
       case 'start': {
         const session = this.identity(object['session_id']);
-        const wireID = this.identity(object['assistant_message_id']);
-        if (wireID !== undefined && !this.bindAssistant(wireID, state)) {
-          return this.result('recoveryRequired');
-        }
         if (session !== undefined) { this.sessionID = session; }
         return this.result('applied');
       }

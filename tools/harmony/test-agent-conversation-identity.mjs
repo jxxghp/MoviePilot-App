@@ -1,0 +1,191 @@
+/** 执行真实 Harmony 归约器的请求退役与精确终态身份；系统 ABI 替身不代替 Controller 或设备验收。 */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { conversationRuntime, plain } from './agent-conversation-test-runtime.mjs'
+
+const { AgentConversationCodec: Codec, AgentConversationAdapter: Adapter,
+  AgentConversationCallbacks: Callbacks } = conversationRuntime()
+
+/** 固定时钟与实例会话，普通消息始终只存在于生产适配器数组。 */
+function adapter(messages = []) { return new Adapter('scope', 'session', messages, () => 1000) }
+
+/** 经真实 JSON 边界投递对象，不复制生产归约逻辑。 */
+function apply(a, context, value, header) {
+  return a.apply('message', JSON.stringify(value), header, context)
+}
+
+/** 独立定义历史消息，生产 codec 仅负责解码与补合法缺省字段。 */
+function message(id, role = 'assistant', extra = {}) {
+  return Codec.message({ id, role, content: '', createdAt: 1, ...extra })
+}
+
+/** 为请求绑定独立 wire 身份，并建立正文、思考和三种工具状态。 */
+function running(a, runID, uiID, wireID = `${uiID}-wire`) {
+  const context = a.registerRequest(runID, uiID)
+  apply(a, context, { type: 'start', session_id: 'session', assistant_message_id: wireID })
+  apply(a, context, { type: 'delta', content: `retained-${uiID}` })
+  apply(a, context, { type: 'thinking', status: 'running' })
+  for (const status of ['running', 'done', 'error']) {
+    apply(a, context, { type: 'tool', tool_id: status, status })
+  }
+  return context
+}
+
+/** 验证本请求的拥有条目已退役，既有正文和工具成功或失败结果不能被覆盖。 */
+function assertRetired(a, uiID) {
+  const retired = a.messages.find(item => item.uiId === uiID)
+  assert.equal(retired.status, 'cancelled')
+  assert.equal(retired.thinking, false)
+  assert.equal(retired.content, `retained-${uiID}`)
+  assert.deepEqual(plain(retired.tools.map(item => item.status)), ['cancelled', 'done', 'error'])
+}
+
+test('同runID换新助手先退役旧拥有展示，独立并行和历史工具不受影响', () => {
+  const a = adapter([message('history', 'assistant', { tools: [{ id: 'old', message: 'old', status: 'running' }] })])
+  const old = running(a, 'same', 'old')
+  const parallel = running(a, 'parallel', 'parallel')
+  const parallelBefore = plain(a.currentMessage(parallel))
+  const fresh = a.registerRequest('same', 'replacement')
+  assertRetired(a, 'old')
+  assert.equal(a.isCurrent(old), false)
+  assert.equal(a.isRequestOpen(fresh), true)
+  assert.equal(a.isRequestOpen(parallel), true)
+  assert.deepEqual(plain(a.currentMessage(parallel)), parallelBefore)
+  assert.equal(a.messages[0].tools[0].status, 'running')
+  const before = plain(a.messages)
+  assert.equal(apply(a, old, { type: 'delta', content: 'late' }).kind, 'ignored')
+  assert.deepEqual(plain(a.messages), before)
+})
+
+test('beginRun退役所有旧开放请求，保留历史及已完成工具', () => {
+  const a = adapter([message('history', 'assistant', { tools: [{ id: 'old', message: 'old', status: 'running' }] })])
+  const one = running(a, 'one', 'one')
+  const two = running(a, 'two', 'two')
+  const fresh = a.beginRun('fresh', 'fresh')
+  assertRetired(a, 'one')
+  assertRetired(a, 'two')
+  assert.equal(a.isCurrent(one), false)
+  assert.equal(a.isCurrent(two), false)
+  assert.equal(a.isRequestOpen(fresh), true)
+  assert.equal(a.messages[0].tools[0].status, 'running')
+})
+
+for (const operation of ['registerRequest', 'beginRun']) {
+  for (const identity of ['old', 'parallel', 'continuation']) {
+    test(`${operation}拒绝复用开放${identity}助手身份时原子保留旧请求`, () => {
+      const a = adapter()
+      const old = running(a, 'same', 'old')
+      const parallel = running(a, 'parallel', 'parallel')
+      apply(a, parallel, {
+        type: 'steering', status: 'applied', message_id: 'stable',
+        assistant_message_id: 'parallel-wire', continuation_message_id: 'continuation',
+        display_message: { id: 'applied-user', role: 'user', createdAt: 2, content: '补充' },
+      })
+      const before = plain(a.messages), active = plain(a.activeRun), generation = a.getGeneration()
+      assert.throws(() => a[operation]('same', identity), /AGENT_ASSISTANT_IDENTITY_IN_USE/)
+      assert.deepEqual(plain(a.messages), before)
+      assert.deepEqual(plain(a.activeRun), active)
+      assert.equal(a.getGeneration(), generation)
+      assert.equal(a.isRequestOpen(old), true)
+      assert.equal(a.isRequestOpen(parallel), true)
+      apply(a, old, { type: 'delta', assistant_message_id: 'old-wire', content: '-continued' })
+      assert.equal(a.currentMessage(old).content, 'retained-old-continued')
+    })
+  }
+}
+
+for (const operation of ['registerRequest', 'beginRun']) {
+  test(`${operation}替换保留独立按钮事务与保护展示代次`, () => {
+    const a = adapter([message('card-message', 'assistant', { choices: [{ id: 'choice',
+      buttons: [{ label: 'A', callback_data: 'answer' }], status: 'pending' }] })])
+    const callbacks = new Callbacks(a)
+    const transaction = callbacks.begin('choice', 'card-message', 'answer')
+    assert.ok(transaction)
+    a.setProtectedPresentationActive(true)
+    const old = running(a, 'same', 'old')
+    apply(a, old, { type: 'interaction-protected', content: 'synthetic-secret-before' })
+    const callbackBefore = plain(callbacks.requestPayload(transaction)), generation = a.getGeneration()
+    const fresh = a[operation]('same', 'fresh')
+    assertRetired(a, 'old')
+    assert.equal(a.getGeneration(), generation)
+    assert.deepEqual(plain(callbacks.requestPayload(transaction)), callbackBefore)
+    assert.deepEqual(plain(a.protectedDeliveries.map(item => item.content)), ['synthetic-secret-before'])
+    apply(a, fresh, { type: 'interaction-protected', content: 'synthetic-secret-after' })
+    assert.deepEqual(plain(a.protectedDeliveries.map(item => item.content)),
+      ['synthetic-secret-before', 'synthetic-secret-after'])
+  })
+}
+
+for (const type of ['done', 'error']) {
+  for (const content of [false, true]) {
+    for (const target of ['history', 'parallel-wire', 'user', 'missing', 'main-ui']) {
+      for (const header of [undefined, 'steering']) {
+        test(`外来${type}/${content ? '有正文' : '无正文'}/${target}/${header ?? 'main'}整帧拒绝`, () => {
+          const a = adapter([message('history'), message('user', 'user', { content: 'question' })])
+          const main = running(a, 'main', 'main-ui', 'main-wire')
+          const parallel = running(a, 'parallel', 'parallel', 'parallel-wire')
+          const before = plain(a.messages)
+          const frame = { type, assistant_message_id: target }
+          if (type === 'error') frame.message = content ? 'foreign failure' : ''
+          else if (content) frame.content = 'foreign final content'
+          assert.equal(apply(a, main, frame, header).kind, 'recoveryRequired')
+          assert.deepEqual(plain(a.messages), before)
+          assert.equal(a.getSessionID(), 'session')
+          assert.equal(a.isRequestOpen(main), true)
+          assert.equal(a.isRequestOpen(parallel), true)
+          apply(a, main, { type: 'delta', assistant_message_id: 'main-wire', content: '-continued' })
+          assert.equal(a.currentMessage(main).content, 'retained-main-ui-continued')
+        })
+      }
+    }
+  }
+}
+
+for (const type of ['done', 'error']) {
+  for (const explicit of [false, true]) {
+    test(`${type}合法${explicit ? '精确wire' : '省略'}终态只结束本请求`, () => {
+      const a = adapter(), main = running(a, 'main', 'main-ui', 'main-wire')
+      const parallel = running(a, 'parallel', 'parallel')
+      const before = plain(a.currentMessage(parallel)), frame = { type }
+      if (explicit) frame.assistant_message_id = 'main-wire'
+      if (type === 'error') frame.message = 'failed'
+      const result = apply(a, main, frame)
+      assert.equal(result.kind, type === 'done' ? 'applied' : 'feedback')
+      assert.equal(a.isRequestOpen(main), false)
+      assert.equal(a.isRequestOpen(parallel), true)
+      assert.equal(a.currentMessage(main).status, type)
+      assert.equal(a.currentMessage(main).thinking, false)
+      assert.deepEqual(plain(a.currentMessage(main).tools.map(item => item.status)), ['error', 'done', 'error'])
+      assert.equal(a.currentMessage(main).content, 'retained-main-ui')
+      assert.deepEqual(plain(a.currentMessage(parallel)), before)
+    })
+  }
+}
+
+test('steering分段后仍接纳本请求拥有的旧助手精确wire终态', () => {
+  const a = adapter(), main = running(a, 'main', 'main-ui', 'main-wire')
+  apply(a, main, { type: 'steering', status: 'applied', message_id: 'stable',
+    assistant_message_id: 'main-wire', continuation_message_id: 'after',
+    display_message: { id: 'applied-user', role: 'user', createdAt: 2, content: '补充' } })
+  apply(a, main, { type: 'delta', assistant_message_id: 'after', content: 'continued' })
+  assert.equal(apply(a, main, { type: 'done', assistant_message_id: 'main-wire' }).kind, 'applied')
+  assert.equal(a.isRequestOpen(main), false)
+  assert.equal(a.messages.find(item => item.id === 'after').status, 'done')
+})
+
+test('start绑定历史身份拒绝时不提交session或channel，后续合法start仍可绑定', () => {
+  const a = adapter([message('history')]), request = a.registerRequest('main', 'main-ui')
+  const before = plain(a.messages)
+  assert.equal(a.requests.get('main').channel, 'pending')
+  assert.equal(apply(a, request, { type: 'start', session_id: 'rejected', assistant_message_id: 'history' }).kind,
+    'recoveryRequired')
+  assert.equal(a.getSessionID(), 'session')
+  assert.equal(a.requests.get('main').channel, 'pending')
+  assert.equal(a.requests.get('main').ownedAssistantIDs.size, 0)
+  assert.equal(a.isRequestOpen(request), true)
+  assert.deepEqual(plain(a.messages), before)
+  assert.equal(apply(a, request, { type: 'start', session_id: 'accepted', assistant_message_id: 'accepted-wire' }).kind,
+    'applied')
+  assert.equal(a.getSessionID(), 'accepted')
+  assert.equal(a.currentMessage(request).id, 'accepted-wire')
+})

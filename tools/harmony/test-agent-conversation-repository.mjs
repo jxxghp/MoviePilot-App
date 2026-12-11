@@ -49,7 +49,7 @@ function runtime({ actualController = false } = {}) {
       let resolve, reject
       const result = new Promise((yes, no) => { resolve = yes; reject = no })
       const listeners = new Map()
-      const client = { destroys: 0, resolve, reject,
+      const client = { destroys: 0, resolve, reject, listeners,
         request(url, options) { this.url = url; this.options = options; return result },
         requestInStream(url, options) { this.url = url; this.options = options; return result },
         on(name, listener) { listeners.set(name, listener) }, off(name) { listeners.delete(name) },
@@ -104,6 +104,44 @@ function respond(h, data, { status = 200, success = true, message = '', raw, hea
   const client = h.clients.at(-1)
   client.resolve({ responseCode: status, result: raw ?? JSON.stringify({ success, message, data }), header: headers })
   return client
+}
+
+/** 推进真实传输及控制器的 Promise 收尾，不借助计时器猜测完成顺序。 */
+async function flush() { for (let step = 0; step < 12; step++) await Promise.resolve() }
+
+/** 把完整事件写为系统收到的 SSE 字节，仍由生产 Parser 与 Controller 处理。 */
+function streamFrames(client, ...events) {
+  const wire = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
+  client.emit('dataReceive', new TextEncoder().encode(wire).buffer)
+}
+
+/** 通过正式历史 HTTP 和两条实际 POST 流建立历史、当前与并行三种消息归属。 */
+async function activeConversation() {
+  const h = runtime({ actualController: true }), controller = h.repo.getAgentConversationController()
+  controller.attach(() => {})
+  const opening = controller.openSession('synthetic-terminal-session')
+  respond(h, { session_id: 'synthetic-terminal-session', is_processing: false,
+    messages: [{ id: 'historical-wire', role: 'assistant', createdAt: 1000,
+      content: '历史正文保持', status: 'done' }] })
+  await opening
+  assert.equal(await controller.send('当前提问', []), true)
+  const current = h.clients.at(-1)
+  current.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+  streamFrames(current,
+    { type: 'start', session_id: controller.sessionID, assistant_message_id: 'current-wire' },
+    { type: 'delta', content: '当前前段', assistant_message_id: 'current-wire' },
+    { type: 'thinking', status: 'running', started_at: 1001, assistant_message_id: 'current-wire' },
+    { type: 'tool', tool_id: 'current-tool', tool_name: 'search', message: '当前查询', status: 'running',
+      assistant_message_id: 'current-wire' })
+  assert.equal(await controller.send('并行提问', []), true)
+  const parallel = h.clients.at(-1)
+  parallel.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+  streamFrames(parallel,
+    { type: 'start', session_id: controller.sessionID, assistant_message_id: 'parallel-wire' },
+    { type: 'delta', content: '并行前段', assistant_message_id: 'parallel-wire' },
+    { type: 'tool', tool_id: 'parallel-tool', tool_name: 'search', message: '并行查询', status: 'running',
+      assistant_message_id: 'parallel-wire' })
+  return { ...h, controller, current, parallel }
 }
 
 test('历史 HTTP 正式信封进入完整 canonical DTO，保留 processing、身份、选择与附件', async () => {
@@ -312,6 +350,124 @@ test('真实Repo缓存Controller经正式HTTP历史和callback仅产生一次续
   assert.equal(controller.notice, '')
   assert.equal(h.clients.length, 3) // GET 历史、POST callback、POST 续流，没有 PUT。
   assert.ok(updates > 1)
+})
+
+for (const terminal of [
+  { name: '无正文done', value: { type: 'done' } },
+  { name: '带正文done', value: { type: 'done', message: '不得写入的外来正文' } },
+  { name: 'error', value: { type: 'error', message: '不得展示的外来失败' } },
+]) for (const target of ['historical-wire', 'parallel-wire']) {
+  test(`真实Repo组合的外来${terminal.name}指向${target}只提示恢复，继续消费自有工具正文和终态`, async () => {
+    const h = await activeConversation(), c = h.controller
+    const before = plain(c.messages)
+    streamFrames(h.current, { ...terminal.value, assistant_message_id: target })
+    await flush()
+    assert.deepEqual(plain(c.messages), before, '外来终态不能结束当前消息或修改历史、并行消息')
+    assert.equal(c.notice, '会话内容身份发生变化，请重新打开会话记录。')
+    assert.equal(c.busy, true)
+    assert.equal(h.current.destroys, 0, '恢复提示不能取消真实系统流')
+    assert.equal(h.current.listeners.size, 2)
+    assert.equal(h.parallel.destroys, 0)
+    streamFrames(h.current,
+      { type: 'tool', tool_id: 'current-tool', tool_name: 'search', message: '当前查询完成', status: 'done',
+        assistant_message_id: 'current-wire' },
+      { type: 'delta', content: '自有后段', assistant_message_id: 'current-wire' },
+      { type: 'done', assistant_message_id: 'current-wire' })
+    h.current.resolve(200)
+    await flush()
+    const own = c.messages.find(item => item.id === 'current-wire')
+    assert.equal(own.content, '当前前段自有后段')
+    assert.equal(own.status, 'done')
+    assert.equal(own.thinking, false)
+    assert.equal(own.tools[0].status, 'done')
+    assert.equal(own.tools[0].message, '当前查询', '既有工具说明按合同保留，后续done只结束其状态')
+    assert.deepEqual(plain(c.messages.find(item => item.id === 'historical-wire')), before[0])
+    assert.deepEqual(plain(c.messages.find(item => item.id === 'parallel-wire')),
+      before.find(item => item.id === 'parallel-wire'))
+    assert.equal(c.busy, true, '当前done不能关闭另一并行流')
+    assert.equal(h.current.destroys, 1)
+    assert.equal(h.current.listeners.size, 0)
+    assert.equal(h.parallel.destroys, 0)
+    streamFrames(h.parallel,
+      { type: 'tool', tool_id: 'parallel-tool', tool_name: 'search', message: '并行查询完成', status: 'done',
+        assistant_message_id: 'parallel-wire' },
+      { type: 'delta', content: '并行后段', assistant_message_id: 'parallel-wire' },
+      { type: 'done', assistant_message_id: 'parallel-wire' })
+    h.parallel.resolve(200)
+    await flush()
+    assert.equal(c.messages.find(item => item.id === 'parallel-wire').content, '并行前段并行后段')
+    assert.equal(c.messages.find(item => item.id === 'parallel-wire').status, 'done')
+    assert.equal(c.busy, false)
+    assert.equal(c.notice, '会话内容身份发生变化，请重新打开会话记录。')
+    assert.equal(h.parallel.destroys, 1)
+    assert.equal(h.parallel.listeners.size, 0)
+    assert.deepEqual(h.clients.map(item => [item.options.method, item.url]), [
+      ['GET', `${h.base}/api/v1/message/agent/sessions/synthetic-terminal-session`],
+      ['POST', `${h.base}/api/v1/message/agent/stream`],
+      ['POST', `${h.base}/api/v1/message/agent/stream`],
+    ], '无重试、补偿请求、自动停止或展示历史PUT')
+    c.dispose()
+    assert.equal(h.current.destroys, 1, '已完成句柄不能重复取消')
+    assert.equal(h.parallel.destroys, 1)
+  })
+}
+
+for (const ending of ['error', 'EOF']) {
+  test(`真实Repo组合拒绝外来终态后仍保留所属${ending}失败语义`, async () => {
+    const h = await activeConversation(), c = h.controller
+    const before = plain(c.messages)
+    streamFrames(h.current, { type: 'done', assistant_message_id: 'historical-wire' })
+    assert.equal(c.messages.find(item => item.id === 'current-wire').status, 'streaming')
+    if (ending === 'error') streamFrames(h.current,
+      { type: 'error', assistant_message_id: 'current-wire', message: '所属请求执行失败' })
+    h.current.resolve(200)
+    await flush()
+    assert.equal(c.messages.find(item => item.id === 'current-wire').status, 'error')
+    assert.equal(c.messages.find(item => item.id === 'current-wire').content, '当前前段')
+    assert.equal(c.messages.find(item => item.id === 'current-wire').tools[0].status, 'error')
+    assert.equal(c.notice, ending === 'error' ? '所属请求执行失败' : '智能助手连接中断，请重新打开会话记录。')
+    assert.equal(h.current.destroys, 1)
+    assert.deepEqual(plain(c.messages.find(item => item.id === 'historical-wire')), before[0])
+    assert.deepEqual(plain(c.messages.find(item => item.id === 'parallel-wire')),
+      before.find(item => item.id === 'parallel-wire'))
+    assert.equal(c.busy, true)
+    c.dispose()
+    await flush()
+    assert.equal(h.current.destroys, 1)
+    assert.equal(h.parallel.destroys, 1)
+    assert.equal(h.clients.length, 3)
+  })
+}
+
+for (const invalid of [
+  { type: 'done', assistant_message_id: false },
+  { type: 'error', assistant_message_id: 'historical-wire', message: { unsafe: '不得展示的坏帧' } },
+  { type: 'error', assistant_message_id: 'historical-wire' },
+]) test(`真实Repo组合仍拒绝结构错误${JSON.stringify(invalid)}并只终止所属流`, async () => {
+  const h = await activeConversation(), c = h.controller, before = plain(c.messages)
+  streamFrames(h.current, invalid)
+  await flush()
+  assert.equal(h.current.destroys, 1)
+  assert.equal(h.current.listeners.size, 0)
+  assert.equal(h.parallel.destroys, 0)
+  assert.equal(c.messages.find(item => item.id === 'current-wire').status, 'error')
+  assert.equal(c.messages.find(item => item.id === 'current-wire').content, '当前前段')
+  assert.equal(c.notice, '智能助手响应格式无效，已停止接收本次回复。')
+  assert.deepEqual(plain(c.messages.find(item => item.id === 'historical-wire')), before[0])
+  assert.deepEqual(plain(c.messages.find(item => item.id === 'parallel-wire')),
+    before.find(item => item.id === 'parallel-wire'))
+  h.current.resolve(200)
+  streamFrames(h.parallel,
+    { type: 'tool', tool_id: 'parallel-tool', tool_name: 'search', message: '并行查询完成', status: 'done' },
+    { type: 'delta', content: '有效后段' }, { type: 'done' })
+  h.parallel.resolve(200)
+  await flush()
+  assert.equal(c.messages.find(item => item.id === 'parallel-wire').content, '并行前段有效后段')
+  assert.equal(c.messages.find(item => item.id === 'parallel-wire').status, 'done')
+  assert.equal(h.current.destroys, 1)
+  assert.equal(h.parallel.destroys, 1)
+  assert.equal(c.busy, false)
+  assert.equal(h.clients.length, 3)
 })
 
 test('真实Repo缓存的Controller在认证变更后清消息并拒绝旧对象发送', async () => {

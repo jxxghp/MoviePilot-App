@@ -239,6 +239,35 @@ test('忙碌期间补充输入由真实 steering 头分类，ACK 不生成助手
   assert.equal(c.busy, false)
 })
 
+test('合法身份恢复反馈不失败或取消当前流，自有后续帧仍正常完成', async () => {
+  const h = harness(), c = h.controller
+  await open(h, 'session', [message('historical', 'assistant', '历史保持', { status: 'done' })])
+  await c.send('当前提问', [])
+  const stream = h.streams[0]
+  headers(stream)
+  frame(stream, { type: 'start', session_id: c.sessionID, assistant_message_id: 'current' })
+  frame(stream, { type: 'delta', content: '前段' })
+  const before = plain(c.messages)
+  frame(stream, { type: 'start', session_id: c.sessionID, assistant_message_id: 'historical' })
+  await flush()
+  assert.deepEqual(plain(c.messages), before)
+  assert.equal(c.notice, '会话内容身份发生变化，请重新打开会话记录。')
+  assert.equal(c.busy, true)
+  assert.equal(stream.client.destroys, 0)
+  assert.equal(stream.client.listeners.size, 2)
+  frame(stream, { type: 'delta', content: '后段', assistant_message_id: 'current' })
+  frame(stream, { type: 'done', assistant_message_id: 'current' })
+  await complete(stream)
+  assert.equal(c.messages.find(item => item.id === 'current').content, '前段后段')
+  assert.equal(c.messages.find(item => item.id === 'current').status, 'done')
+  assert.deepEqual(plain(c.messages[0]), before[0])
+  assert.equal(c.busy, false)
+  assert.equal(stream.client.destroys, 1)
+  assert.equal(stream.client.listeners.size, 0)
+  assert.equal(h.streams.length, 1)
+  assert.equal(h.stops.length, 0)
+})
+
 test('坏 JSON 由真实 Transport 终止本请求，不公开原文或中断另一独立流', async () => {
   const h = harness(), c = h.controller
   await c.send('one', [])

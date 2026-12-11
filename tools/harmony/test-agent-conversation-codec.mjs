@@ -34,6 +34,46 @@ function plain(value) { return JSON.parse(JSON.stringify(value)) }
 /** 构造最小合法服务端消息，不依赖生产缺省实现创建预期。 */
 function minimal(extra = {}) { return { id: 'assistant', role: 'assistant', createdAt: 123.5, ...extra } }
 
+/** 身份校验只判定原串是否有非空白字符，不改写可用身份。 */
+function identityInputs(id) {
+  return [
+    ['消息', () => Codec.message(minimal({ id }))],
+    ['补充消息', () => Codec.message(minimal({ steering_message_id: id }))],
+    ['会话', () => Codec.history({ session_id: id, messages: [], is_processing: false })],
+    ['卡片', () => Codec.choice({ id })],
+    ['选择', () => Codec.selection({ choice_id: id })],
+    ...['id', 'tool_id', 'tool_call_id'].map(key => [`工具${key}`, () =>
+      Codec.message(minimal({ tools: [{ [key]: id, message: '' }] }))]),
+    ['事件助手', () => Codec.validateEvent('done', { assistant_message_id: id })],
+    ['事件会话', () => Codec.validateEvent('start', { session_id: id })],
+    ['事件补充', () => Codec.validateEvent('steering', { status: 'queued', message_id: id })],
+    ['事件续答', () => Codec.validateEvent('steering', { status: 'queued', message_id: 'stable', continuation_message_id: id })],
+    ...['id', 'tool_id', 'tool_call_id'].map(key => [`事件工具${key}`, () =>
+      Codec.validateEvent('tool', { [key]: id, status: 'running' })]),
+  ]
+}
+
+for (const identity of ['', ' ', '\t\r\n', '\u3000']) {
+  test(`所有身份入口拒绝纯空白 ${JSON.stringify(identity)}`, () => {
+    for (const [label, decode] of identityInputs(identity)) assert.throws(decode, label)
+  })
+}
+
+test('有效身份保留原始前后空白，按钮显示字符串仍按非空合同处理', () => {
+  const id = ' \t真实身份\n '
+  for (const [, decode] of identityInputs(id)) assert.doesNotThrow(decode)
+  const message = Codec.message(minimal({ id, steering_message_id: id,
+    tools: [{ id, message: '' }], choices: [{ id, buttons: [{ label: ' ', callback_data: '\t' }] }],
+    choice_selection: { choice_id: id } }))
+  assert.equal(message.id, id)
+  assert.equal(message.steering_message_id, id)
+  assert.equal(message.tools[0].id, id)
+  assert.equal(message.choices[0].id, id)
+  assert.equal(message.choice_selection.choice_id, id)
+  assert.deepEqual(plain(message.choices[0].buttons), [{ label: ' ', callback_data: '\t' }])
+  assert.equal(Codec.history({ session_id: id, messages: [], is_processing: false }).session_id, id)
+})
+
 /** 递归检查原有合同字段，允许规范模型补齐可选集合的默认值。 */
 function includes(original, encoded, at = '') {
   if (original === null || typeof original !== 'object') return assert.deepEqual(encoded, original, at)
