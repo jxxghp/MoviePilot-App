@@ -348,6 +348,8 @@ iOS [列表失败状态](../../ios/MoviePilot/NativeV2/Pages/NativeWorkflowsPage
 
 **建议：** 扩充机器可验证的事件 / 参数 / 返回值合同及黄金夹具，覆盖 choice、callback、processing 恢复、附件大小与截断、分享结果、定时通知和部分支持。契约测试必须调用真实平台适配器的业务逻辑，不能只断言 Rust 能解析或文件包含某个字符串。
 
+**整改进展（2026-12-11）：** R07a 已加入标准 JSON Schema、方法 / 事件覆盖、正反例和确定性资源同步；具体数量与门禁证据见[路线图 R07](three-platform-remediation-roadmap.md#r07-业务与设备桥契约基础r07b1-已激活)。这只建立机器合同基础，动作序列仍须由三端生产适配器实际执行，E03 不标完成。
+
 ### E04 架构与能力说明存在历史残留
 
 **P3，源码 / 文档确认。** 工作区 AGENTS 仍描述 iOS 优先、Android 延后和业务复用 WebView；[App 自身 AGENTS](../../AGENTS.md)及实际入口已是三端全原生，应明确旧文档适用范围。README 仍把统一版本写成唯一事实源，但 [sync-version.py](../../tools/sync-version.py#L41)已支持平台独立版本；iOS 播放器介绍也未充分反映 MPV。插件接入文档标注基于 `2.0.7`，本文基线为 `2.1.3`。

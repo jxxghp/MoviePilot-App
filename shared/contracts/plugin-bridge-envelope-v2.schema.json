@@ -1,0 +1,3681 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moviepilot.local/contracts/plugin-bridge-envelope-v2.schema.json",
+  "title": "插件桥 v2 消息封套",
+  "description": "保持 protocol/major；设备方法参数引用 v1 合同。bridge.response data 必须再按 requestId 关联的方法结果定义验证，ok 本身不证明能力成功。插件 props、API body、Agent 插件事件 data 是显式开放业务扩展点，不能充当原生设备参数。",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/WebToHost"
+    },
+    {
+      "$ref": "#/$defs/HostToWeb"
+    }
+  ],
+  "$defs": {
+    "Identifier": {
+      "$ref": "plugin-device-v1.schema.json#/$defs/Identifier"
+    },
+    "JsonValue": {
+      "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "Success": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "ok": {
+          "const": true
+        },
+        "data": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "requestId",
+        "ok",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "Failure": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "requestId",
+        "ok",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "ApiRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "HEAD",
+            "OPTIONS"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/api/v1/"
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "bodyEncoding": {
+          "enum": [
+            "json",
+            "base64",
+            "multipart",
+            "text"
+          ]
+        },
+        "responseType": {
+          "enum": [
+            "json",
+            "text",
+            "blob",
+            "arraybuffer"
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "method",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "HeaderAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "icon": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "loading": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "CapsuleAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "destructive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Rect": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "SafeArea": {
+      "type": "object",
+      "properties": {
+        "top": {
+          "type": "number"
+        },
+        "right": {
+          "type": "number"
+        },
+        "bottom": {
+          "type": "number"
+        },
+        "left": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ],
+      "additionalProperties": false
+    },
+    "WebToHost": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "shell.ready"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "shellVersion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "vuetifyVersion": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "shellVersion"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.mounted"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "mountId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.error"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                },
+                "recoverable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "stage",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.close"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.minimize"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "subtitle": {
+                  "type": "string"
+                },
+                "statusText": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "jump",
+                    "mini"
+                  ]
+                },
+                "isPlaying": {
+                  "type": "boolean"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CapsuleAction"
+                  }
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                },
+                "keepOutsideApp": {
+                  "type": "boolean"
+                },
+                "requestOverlayPermission": {
+                  "type": "boolean"
+                },
+                "mountId": {
+                  "type": "string"
+                },
+                "pluginId": {
+                  "type": "string"
+                },
+                "pluginName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.capsule.update"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "subtitle": {
+                  "type": "string"
+                },
+                "statusText": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "jump",
+                    "mini"
+                  ]
+                },
+                "isPlaying": {
+                  "type": "boolean"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CapsuleAction"
+                  }
+                },
+                "mountId": {
+                  "type": "string"
+                },
+                "pluginId": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.restore"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                },
+                "mountId": {
+                  "type": "string"
+                },
+                "pluginId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.action"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string"
+                },
+                "payload": {
+                  "$ref": "#/$defs/JsonValue"
+                }
+              },
+              "required": [
+                "mountId",
+                "payload"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.open"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "draft": {
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.close"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.emit"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "data": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  }
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.pet.anchor"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "rect": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Rect"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "mountId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rect"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.pet.interacting"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "mountId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "active"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.pet.say"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                },
+                "mountId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "api.request"
+            },
+            "payload": {
+              "$ref": "#/$defs/ApiRequest"
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "api.abort"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "ui.toast"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": [
+                    "success",
+                    "info",
+                    "warning",
+                    "error"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "level",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "ui.confirm"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "confirmText": {
+                  "type": "string"
+                },
+                "cancelText": {
+                  "type": "string"
+                },
+                "destructive": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "ui.header"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "subtitle": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/HeaderAction"
+                  }
+                }
+              },
+              "required": [
+                "title",
+                "actions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "nav.backResult"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "handled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mountId",
+                "handled"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "nav.openRoute"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "deepLink": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "deepLink"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "nav.openExternal"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https?://"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.capabilities"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.info"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.permission"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "permission": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/Permission"
+                },
+                "request": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "permission",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.haptic"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "style": {
+                  "enum": [
+                    "light",
+                    "medium",
+                    "heavy",
+                    "selection",
+                    "success",
+                    "warning",
+                    "error"
+                  ]
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.clipboard"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.clipboard.read"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.share"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "base64": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/Base64"
+                },
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fileName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "base64"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.keepAwake"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "enabled",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.notify"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "body": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "delaySec": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "title",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.pickMedia"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "enum": [
+                    "library",
+                    "camera"
+                  ]
+                },
+                "mediaType": {
+                  "enum": [
+                    "image",
+                    "video",
+                    "any"
+                  ]
+                },
+                "multiple": {
+                  "type": "boolean"
+                },
+                "maxCount": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "includeBase64": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.pickFile"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "accept": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "multiple": {
+                  "type": "boolean"
+                },
+                "includeBase64": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.saveMedia"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "base64": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/Base64"
+                },
+                "apiPath": {
+                  "type": "string",
+                  "pattern": "^/api/v1/"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fileName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "base64"
+                  ]
+                },
+                {
+                  "required": [
+                    "apiPath"
+                  ]
+                },
+                {
+                  "required": [
+                    "url"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.scanCode"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "prompt": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.authenticate"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.start"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "format": {
+                  "enum": [
+                    "m4a",
+                    "wav"
+                  ]
+                },
+                "sampleRate": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "channels": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2
+                },
+                "bitRate": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "maxDurationSec": {
+                  "type": "number",
+                  "minimum": 0.001
+                },
+                "metering": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.pause"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.resume"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.stop"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "includeBase64": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.cancel"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.record.status"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.play"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "base64": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/Base64"
+                },
+                "apiPath": {
+                  "type": "string",
+                  "pattern": "^/api/v1/"
+                },
+                "storage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "artist": {
+                  "type": "string"
+                },
+                "album": {
+                  "type": "string"
+                },
+                "artworkUrl": {
+                  "type": "string"
+                },
+                "showInStatusBar": {
+                  "type": "boolean"
+                },
+                "loop": {
+                  "type": "boolean"
+                },
+                "volume": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "rate": {
+                  "type": "number",
+                  "minimum": 0.01
+                },
+                "startPositionMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "spectrum": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/SpectrumOptions"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "base64"
+                  ]
+                },
+                {
+                  "required": [
+                    "apiPath"
+                  ]
+                },
+                {
+                  "required": [
+                    "storage",
+                    "path"
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "storage": [
+                  "path"
+                ],
+                "path": [
+                  "storage"
+                ]
+              }
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.pause"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.resume"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.status"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.stop"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.seek"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "positionMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "positionMs",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.setRate"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "rate": {
+                  "type": "number",
+                  "minimum": 0.01
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "rate",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.setVolume"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "volume": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "volume",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.getSystemVolume"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.setSystemVolume"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "volume": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "showUI": {
+                  "type": "boolean"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "volume",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.setSpectrum"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "bands": {
+                  "type": "integer",
+                  "minimum": 8,
+                  "maximum": 256
+                },
+                "intervalMs": {
+                  "type": "integer",
+                  "minimum": 30,
+                  "maximum": 500
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "enabled",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.setNowPlaying"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "artist": {
+                  "type": "string"
+                },
+                "album": {
+                  "type": "string"
+                },
+                "artworkUrl": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "positionMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "isPlaying": {
+                  "type": "boolean"
+                },
+                "isBuffering": {
+                  "type": "boolean"
+                },
+                "rate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "canNext": {
+                  "type": "boolean"
+                },
+                "canPrevious": {
+                  "type": "boolean"
+                },
+                "canSeek": {
+                  "type": "boolean"
+                },
+                "lyrics": {
+                  "type": "string"
+                },
+                "lyricLines": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "plugin-device-v1.schema.json#/$defs/LyricLine"
+                  }
+                },
+                "liked": {
+                  "type": "boolean"
+                },
+                "customActions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "plugin-device-v1.schema.json#/$defs/CustomAction"
+                  }
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "title",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "audio.clearNowPlaying"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "media.playNative"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "storage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fileName": {
+                  "type": "string"
+                },
+                "itemId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "server": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "enum": [
+                    "audio",
+                    "video"
+                  ]
+                },
+                "artworkUrl": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "required": [
+                    "url"
+                  ]
+                },
+                {
+                  "required": [
+                    "storage",
+                    "path"
+                  ]
+                },
+                {
+                  "required": [
+                    "itemId",
+                    "server"
+                  ]
+                }
+              ],
+              "dependentRequired": {
+                "storage": [
+                  "path"
+                ],
+                "path": [
+                  "storage"
+                ],
+                "itemId": [
+                  "server"
+                ],
+                "server": [
+                  "itemId"
+                ]
+              }
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "widget.update"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "widgetKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "title": {
+                  "type": "string"
+                },
+                "subtitle": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "metrics",
+                    "list",
+                    "poster",
+                    "nowPlaying",
+                    "custom"
+                  ]
+                },
+                "tapAction": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/WidgetAction"
+                },
+                "metrics": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "plugin-device-v1.schema.json#/$defs/WidgetMetric"
+                  }
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "plugin-device-v1.schema.json#/$defs/WidgetItem"
+                  }
+                },
+                "layout": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/WidgetNode"
+                },
+                "layouts": {
+                  "type": "object",
+                  "properties": {
+                    "small": {
+                      "$ref": "plugin-device-v1.schema.json#/$defs/WidgetNode"
+                    },
+                    "medium": {
+                      "$ref": "plugin-device-v1.schema.json#/$defs/WidgetNode"
+                    },
+                    "large": {
+                      "$ref": "plugin-device-v1.schema.json#/$defs/WidgetNode"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "title",
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "widget.remove"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "widgetKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "widget.list"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "$ref": "#/$defs/Identifier"
+                }
+              },
+              "required": [
+                "requestId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HostToWeb": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.mount"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "pluginId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sourcePluginId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "pluginName": {
+                  "type": "string"
+                },
+                "pluginVersion": {
+                  "type": "string"
+                },
+                "surface": {
+                  "enum": [
+                    "config",
+                    "dataPage",
+                    "dashboard",
+                    "appPage",
+                    "agentPet"
+                  ]
+                },
+                "navKey": {
+                  "type": "string"
+                },
+                "remoteEntryUrl": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "showSwitch": {
+                  "type": "boolean"
+                },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  }
+                },
+                "user": {
+                  "$ref": "#/$defs/User"
+                },
+                "visualTokens": {
+                  "$ref": "#/$defs/VisualTokens"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "safeArea": {
+                  "$ref": "#/$defs/SafeArea"
+                },
+                "agentPet": {
+                  "$ref": "#/$defs/AgentPet"
+                },
+                "exposeComponent": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "agentHostState": {
+                  "$ref": "#/$defs/AgentState"
+                }
+              },
+              "required": [
+                "mountId",
+                "pluginId",
+                "surface",
+                "remoteEntryUrl",
+                "visualTokens"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "plugin.unmount"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "theme.update"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "visualTokens": {
+                  "$ref": "#/$defs/VisualTokens"
+                }
+              },
+              "required": [
+                "visualTokens"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "locale.update"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "locale"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "safeArea.update"
+            },
+            "payload": {
+              "$ref": "#/$defs/SafeArea"
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "nav.back"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "mountId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "host.action"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "actionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "actionId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "capsule.action"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "actionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "actionId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "bridge.response"
+            },
+            "payload": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Success"
+                },
+                {
+                  "$ref": "#/$defs/Failure"
+                }
+              ]
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "device.event"
+            },
+            "payload": {
+              "$ref": "plugin-device-v1.schema.json#/$defs/Event"
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.state"
+            },
+            "payload": {
+              "$ref": "#/$defs/AgentState"
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "moviepilot.pluginHost"
+            },
+            "major": {
+              "const": 2
+            },
+            "type": {
+              "const": "agent.event"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "data": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  }
+                },
+                "at": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "source",
+                "data",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "major",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "VisualTokens": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "platform": {
+          "enum": [
+            "ios",
+            "android",
+            "harmony"
+          ]
+        },
+        "backgroundPreset": {
+          "type": "string"
+        },
+        "isAmoledBlack": {
+          "type": "boolean"
+        },
+        "highContrast": {
+          "type": "boolean"
+        },
+        "fontFamily": {
+          "type": "string"
+        },
+        "accentHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+        },
+        "onAccentHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+        },
+        "textPrimaryHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+        },
+        "textSecondaryHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+        },
+        "solidSurfaceHex": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+        },
+        "surfaceGlassRgba": {
+          "type": "string"
+        },
+        "surfaceElevatedRgba": {
+          "type": "string"
+        },
+        "surfaceBorderRgba": {
+          "type": "string"
+        },
+        "fieldFillRgba": {
+          "type": "string"
+        },
+        "fieldBorderRgba": {
+          "type": "string"
+        },
+        "chipFillRgba": {
+          "type": "string"
+        },
+        "chipBorderRgba": {
+          "type": "string"
+        },
+        "dividerRgba": {
+          "type": "string"
+        },
+        "surfaceBlurPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "panelRadiusPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sheetRadiusPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "borderWidthPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "semantic": {
+          "type": "object",
+          "properties": {
+            "success": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+            },
+            "warning": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+            },
+            "danger": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+            },
+            "info": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+            },
+            "brand": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$"
+            }
+          },
+          "required": [
+            "success",
+            "warning",
+            "danger",
+            "info",
+            "brand"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "platform",
+        "accentHex",
+        "textPrimaryHex",
+        "textSecondaryHex",
+        "surfaceGlassRgba",
+        "surfaceElevatedRgba",
+        "surfaceBorderRgba",
+        "surfaceBlurPx",
+        "solidSurfaceHex",
+        "fieldFillRgba",
+        "fieldBorderRgba",
+        "chipFillRgba",
+        "chipBorderRgba",
+        "dividerRgba",
+        "panelRadiusPx",
+        "sheetRadiusPx",
+        "borderWidthPx",
+        "semantic"
+      ],
+      "additionalProperties": false
+    },
+    "User": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "superUser": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "avatar": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "discovery": {
+              "type": "boolean"
+            },
+            "search": {
+              "type": "boolean"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "manage": {
+              "type": "boolean"
+            },
+            "admin": {
+              "type": "boolean"
+            },
+            "features": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            }
+          },
+          "required": [
+            "discovery",
+            "search",
+            "subscribe",
+            "manage",
+            "admin"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "userName",
+        "superUser",
+        "level",
+        "permissions"
+      ],
+      "additionalProperties": false
+    },
+    "AgentPet": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "stage",
+            "renderer"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bubbles": {
+          "enum": [
+            "host",
+            "self"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "AgentState": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "panelOpen": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "phase": {
+          "enum": [
+            "idle",
+            "thinking",
+            "tool",
+            "awaiting",
+            "done",
+            "error"
+          ]
+        },
+        "toolName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageVisible": {
+          "type": "boolean"
+        },
+        "motionAllowed": {
+          "type": "boolean"
+        },
+        "reducedMotion": {
+          "type": "boolean"
+        },
+        "theme": {
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "isMobile": {
+          "type": "boolean"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number"
+            },
+            "height": {
+              "type": "number"
+            },
+            "keyboardInset": {
+              "type": "number"
+            },
+            "safeArea": {
+              "$ref": "#/$defs/SafeArea"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "keyboardInset",
+            "safeArea"
+          ],
+          "additionalProperties": false
+        },
+        "panelRect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dock": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "bounds": {
+                  "$ref": "#/$defs/Rect"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Rect"
+                  }
+                }
+              },
+              "required": [
+                "bounds",
+                "items"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intent": {
+          "enum": [
+            "thinking",
+            "idle"
+          ]
+        },
+        "motionActive": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  }
+}

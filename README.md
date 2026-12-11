@@ -57,8 +57,12 @@ MoviePilot-App/
 ### 1. SSOT 同步与 Rust 共享内核
 
 ```zsh
-# 同步版本号、Design Tokens、多语言与共享资产并校验零漂移
+# 使用项目虚拟环境；共享机器合同校验另需以下依赖
+python3 -m pip install -r tools/requirements.txt
+
+# 同步版本号、Design Tokens、多语言、共享资产与测试夹具并校验零漂移
 python3 tools/sync-all.py && python3 tools/sync-all.py --check
+python3 tools/check-contracts.py
 python3 -m unittest discover -s tools/tests
 
 # Rust 代码格式化、Clippy 静态检查与黄金夹具单元测试
