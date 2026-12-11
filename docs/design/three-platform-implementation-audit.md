@@ -401,3 +401,13 @@ Python 检查复用工作区 `MoviePilot/.venv/bin/python`，App 仓没有自己
 **2026-12-11 验证进度：** 专用 iPhone 17 / iOS 27.0 模拟器的最终夹具回归 `testNativeDashboardRefreshesBackgroundServicesOnReturn` **1 项通过、0 失败、0 跳过**，实际覆盖停留期间列表更新、CPU / 内存继续更新、离开 Tab 及后台 11 秒无服务 / 遥测请求、失败保留缓存、显式重试与前台恢复。摘要为 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-retry/smoke-followup/summary.json`。iPhone 17 / iOS 26.1 模拟器连接本机真实 3001 的 `testLiveBackendDashboardRefreshesWhileVisible` 也 **1 项通过、0 失败、0 跳过**，覆盖周期成功刷新、Tab 返回及前台恢复；只保留无业务内容的计数摘要 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-live-dashboard-final/summary.json`，凭据和原始 XCTest 结果未保留。真实服务测试不注入失败，失败 / 暂停行为由夹具请求计数证明。
 
 **最终小修与边界：** 刷新计数仅在 DEBUG 且显式启用 UI 验收开关时暴露；正式无障碍值使用自然服务状态。该小修未改变刷新逻辑，最新测试包构建成功并再次通过真实 3001 UI **1/1**，最终摘要为 `/Volumes/DISK/TmpBuild/moviepilot-r24/ios-live-dashboard-a11y-final/summary.json`。严格 Swift 格式检查通过，Python 夹具现有 28 项回归通过（出现一条测试 socket 资源警告）。夹具 UI 中仍有 `Invalid frame dimension` 警告，源码位置尚未建立，作为 R22 待定位项保留；不宣称无警告。实体 iPhone 未验收，不能用上述模拟器结果替代。
+
+### U01 iOS 文件管理已取得识别信息却提示未识别
+
+**P2，用户补充，已修复并通过模拟器夹具 / 真实服务回归，实体设备未验收。** 不改变原 39 组编号。用户提供的文件为 `Running.Point.S01E08.2160p.NF.WEB-DL.DV.H.265.DDP5.1.Atmos-ADWeb.mkv`。本机真实 3001 HTTP 与后端 `ResponseAPIRouter` 均确认该接口实际返回 `{success,message,data:Context}`；iOS 原先以 `.payload` 直接读取全可选 Context，因此错误地得到空字段。不是后台没有匹配到影片，也不是文件后缀未被识别。Android / Harmony 同类入口已经解包，未据此判为相同故障。
+
+**修复：** [生产 API 模型](../../ios/Sources/MoviePilotAPI/FileRecognitionContext.swift)统一指定 `.envelope`，原有 30 个字段与 CodingKeys 无损迁入 API 模块；[文件管理页](../../ios/MoviePilot/NativeV2/Pages/NativeFileManagerPage.swift)直接使用该模型与 endpoint。真正空 Context 继续提示未识别；业务拒绝和协议失败显示脱敏的“识别失败”，不再把失败包装误判为合法空结果。
+
+**本地证据：** APIClient / URLSession 新增 4 项回归，覆盖正式信封、中文路径、空 Context、业务失败及坏信封；Swift 全量 554 项及 XCTest 29 项通过。专用 iPhone 17 / iOS 26.1 的最终生产构建已有成功、空结果与业务失败三个不同场景通过，分别保留逐用例证据；不是同一个三项全绿批次。Python 工具全量 132 项通过。真实 3001 名称及独立零字节同名样本预检均返回「男篮女主」与 S01E08；实际菜单 / 逐级目录导航的真实 UI **1 项通过、0 失败、0 跳过**，预检及样本所有权清理均通过，摘要为 `/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/live-ui-navigation/summary.json`。首轮深链导航失败保留在 `live-ui/summary.json`，不计为通过。夹具与实际菜单验收的 UI 测试编译版本分别留证，生产 `MoviePilot.debug.dylib` 的 SHA-256 一致。
+
+**证据与边界：** 外置任务索引为 `/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/evidence.json`。结果截图白名单补齐 XCTest 的数字 / UUID 后缀后，工具模块最终 34 项通过，同一编译包再次真实 UI **1/1**，摘要及已目视核对的结果图在 `live-ui-evidence/`。保留初轮缺 E2E 开关导致三项跳过、长按附带播放请求、复用夹具旧计数导致失败及模拟器动画等待中断记录；最终单项使用原有严格断言，不放行意外请求。Reduce Motion 已恢复原整数 0，专用模拟器已关闭，任务内置缓存及一次性临时目录已清理，保留外置证据。构建存量警告已有源码映射；布局尺寸、动画空闲等待、长按与子按钮联动及 Python 资源警告仍在 R22 留证，不宣称零警告。模拟器识别只证明请求和结果展示，不代表原视频内容读取、播放或实体 iPhone 验收。未推送或发布。

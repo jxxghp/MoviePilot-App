@@ -10,9 +10,11 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import subprocess
 import threading
+import tempfile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -140,6 +142,144 @@ class WorkflowLiveProbe:
         finally:
             self.report_path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2))
         return self.report
+
+
+class FileRecognitionLiveProbe:
+    """只创建外置任务盘中的空媒体样本，真实后端只读识别，清理严格限于本次所有物。"""
+
+    FILE_NAME = "Running.Point.S01E08.2160p.NF.WEB-DL.DV.H.265.DDP5.1.Atmos-ADWeb.mkv"
+    ROOT = Path("/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition")
+
+    def __init__(self, username, password, port, report_path):
+        """瞬时凭据只留内存，目录及文件尚未创建时也可安全执行清理。"""
+        self.base = backend_api_base(port)
+        self.username, self.password = username, password
+        self.report_path = Path(report_path)
+        self.directory = None
+        self.file_path = None
+        self.directory_identity = None
+        self.file_identity = None
+        self.report = {
+            "readOnlyBackend": True, "testFileCreated": False,
+            "preflightPassed": False, "cleanupVerified": False,
+        }
+
+    @staticmethod
+    def identity(value):
+        """仅使用设备和 inode 确认本次创建的对象，不能按同名路径删除后来替换的文件。"""
+        return value.st_dev, value.st_ino
+
+    def prepare(self):
+        """识别独立零字节样本并严格检查真实信封；失败或中断也立即清理本次所有物。"""
+        if self.directory is not None:
+            raise RuntimeError("文件识别预检不能重复创建样本。")
+        try:
+            self.ROOT.mkdir(parents=True, exist_ok=True)
+            self.directory = Path(tempfile.mkdtemp(prefix="native-file-recognition-", dir=self.ROOT))
+            self.directory_identity = self.identity(self.directory.lstat())
+            self.file_path = self.directory / self.FILE_NAME
+            with self.file_path.open("xb"):
+                pass
+            self.file_identity = self.identity(self.file_path.lstat())
+            self.report["testFileCreated"] = True
+            login = Request(
+                self.base + "login/access-token",
+                data=urlencode({"username": self.username, "password": self.password}).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            with urlopen(login, timeout=20) as response:
+                token = json.load(response)["access_token"]
+            self.username = self.password = None
+            if not isinstance(token, str) or not token:
+                raise RuntimeError("文件识别预检登录未取得有效会话。")
+            request = Request(
+                self.base + "media/recognize_file?" + urlencode({"path": str(self.file_path)}),
+                headers={"Authorization": "Bearer " + token},
+            )
+            with urlopen(request, timeout=100) as response:
+                payload = json.load(response)
+            if (not isinstance(payload, dict) or payload.get("success") is not True
+                    or not isinstance(payload.get("message"), str)
+                    or not isinstance(payload.get("data"), dict)):
+                raise RuntimeError("文件识别预检未取得正式成功信封。")
+            media = payload["data"].get("media_info")
+            meta = payload["data"].get("meta_info")
+            title = media.get("title") if isinstance(media, dict) else None
+            if (not isinstance(title, str) or not title.strip() or not isinstance(meta, dict)
+                    or type(meta.get("begin_season")) is not int or meta["begin_season"] != 1
+                    or type(meta.get("begin_episode")) is not int or meta["begin_episode"] != 8):
+                raise RuntimeError("文件识别预检没有得到有效片名和 S01E08。")
+            self.report["preflightPassed"] = True
+            return {
+                "recognitionDirectory": str(self.directory), "recognitionFileName": self.FILE_NAME,
+                "recognitionTitle": title.strip(),
+            }
+        except BaseException:
+            self.username = self.password = None
+            self.finish()
+            raise RuntimeError("文件识别预检失败，未启动 UI 验收。") from None
+
+    def finish(self):
+        """仅删除仍属于本次且内容未改变的空样本，再移除空目录，不递归删除意外内容。"""
+        clean = True
+        if self.directory is not None:
+            try:
+                directory_stat = self.directory.lstat()
+                if (not stat.S_ISDIR(directory_stat.st_mode)
+                        or self.identity(directory_stat) != self.directory_identity):
+                    clean = False
+                else:
+                    if self.file_path is not None:
+                        try:
+                            file_stat = self.file_path.lstat()
+                            if (stat.S_ISREG(file_stat.st_mode) and file_stat.st_size == 0
+                                    and self.identity(file_stat) == self.file_identity):
+                                self.file_path.unlink()
+                            else:
+                                clean = False
+                        except FileNotFoundError:
+                            pass
+                    if clean:
+                        self.directory.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                clean = False
+        self.report["cleanupVerified"] = clean
+        self.report_path.write_text(json.dumps(self.report, ensure_ascii=False, indent=2))
+        return dict(self.report)
+
+
+def file_recognition_evidence(value, report, returncode):
+    """只保留验收计数、布尔预检和清理结论，失败详情不携带账号活动、路径或响应正文。"""
+    keys = ("passedTests", "failedTests", "skippedTests")
+    counts = {key: value.get(key) if type(value.get(key)) is int else 0 for key in keys}
+    ui_passed = (returncode == 0 and value.get("result") == "Passed"
+                 and counts == {"passedTests": 1, "failedTests": 0, "skippedTests": 0})
+    checks = {key: report.get(key) is True for key in (
+        "readOnlyBackend", "testFileCreated", "preflightPassed", "cleanupVerified",
+    )}
+    return {
+        "result": "Passed" if ui_passed and all(checks.values()) else "Failed",
+        **counts, "uiPassed": ui_passed, "fileRecognitionVerification": checks,
+        "failedSourceLines": [line for line in value.get("failedSourceLines", []) if type(line) is int],
+    }
+
+
+def live_screenshot_name(target, name):
+    """文件识别只导出明确的结果截图；其余既有验收保留原业务截图命名约定。"""
+    if not isinstance(name, str):
+        return None
+    if target == "file-recognition":
+        if re.fullmatch(
+            r"native-file-recognition-live-result(?:_[0-9]+)?"
+            r"(?:_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?\.png", name,
+        ):
+            return "native-file-recognition-live-result.png"
+        return None
+    if name.startswith("native-v2-live-") and name.endswith(".png"):
+        return name.split("_")[0] + ".png"
+    return None
 
 
 class AgentHistoryLiveProbe:
@@ -448,7 +588,7 @@ def main():
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--target", choices=("media", "plugins", "agent", "agent-history", "settings", "workflow", "dashboard"),
+        "--target", choices=("media", "plugins", "agent", "agent-history", "settings", "workflow", "dashboard", "file-recognition"),
         default="media",
     )
     parser.add_argument("--backend-port", type=int, default=3001)
@@ -541,6 +681,7 @@ def main():
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
              "agent": "testLiveAgentPetRestoresAfterDialogs",
              "agent-history": "testLiveBackendAgentHistoryRestoresCanonicalMessages",
+             "file-recognition": "testLiveBackendFileRecognitionDisplaysMedia",
              "settings": "testLiveBackendSettingsLoadAndSave",
             "workflow": "testLiveBackendWorkflowBasicEdit",
             "dashboard": "testLiveBackendDashboardRefreshesWhileVisible"}[args.target]
@@ -550,7 +691,15 @@ def main():
     evidence = {}
     result = None
     restored = None
+    recognition_probe = None
     try:
+        if args.target == "file-recognition":
+            recognition_probe = FileRecognitionLiveProbe(
+                username, password, args.backend_port, output / "file-recognition-verification.json",
+            )
+            recognition_input = recognition_probe.prepare()
+            with server.lock:
+                server.payload.update(recognition_input)
         if workflow_probe is not None:
             workflow_id = workflow_probe.prepare()
             with server.lock:
@@ -624,14 +773,14 @@ def main():
             if match is not None
         )
         evidence["failedSourceLines"] = sorted(source_lines)
-        if args.target in ("dashboard", "agent-history"):
+        if args.target in ("dashboard", "agent-history", "file-recognition"):
             # XCTest 失败详情可能包含真实卡片的无障碍树；该目标只保留计数与测试源码行号。
             evidence.pop("failureDetails", None)
             evidence.pop("runnerErrors", None)
         if history_probe is not None:
             evidence = agent_history_evidence(value, history_probe.report, result.returncode)
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
-        if args.target in ("media", "plugins", "settings"):
+        if args.target in ("media", "plugins", "settings", "file-recognition"):
             exported.mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 ["xcrun", "xcresulttool", "export", "attachments", "--path", str(raw), "--output-path", str(exported)],
@@ -640,12 +789,13 @@ def main():
             for row in json.loads((exported / "manifest.json").read_text()):
                 for attachment in row.get("attachments", []):
                     name = attachment.get("suggestedHumanReadableName", "")
-                    if name.startswith("native-v2-live-") and name.endswith(".png"):
-                        shutil.copy2(exported / attachment["exportedFileName"], output / (name.split("_")[0] + ".png"))
+                    screenshot_name = live_screenshot_name(args.target, name)
+                    if screenshot_name is not None:
+                        shutil.copy2(exported / attachment["exportedFileName"], output / screenshot_name)
         if args.target == "settings":
             evidence["settingsOutcomes"] = settings_outcomes(exported)
             (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
-        if workflow_probe is None:
+        if workflow_probe is None and args.target != "file-recognition":
             print(json.dumps(evidence, ensure_ascii=False), flush=True)
     finally:
         server.payload = None
@@ -661,6 +811,14 @@ def main():
         shutil.rmtree(exported, ignore_errors=True)
         shutil.rmtree(simulator_cache, ignore_errors=True)
         shutil.rmtree(temporary, ignore_errors=True)
+        if recognition_probe is not None:
+            recognition_report = recognition_probe.finish()
+            evidence = file_recognition_evidence(
+                evidence, recognition_report, result.returncode if result is not None else 1,
+            )
+            evidence["backend"] = backend_url
+            (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+            print(json.dumps(evidence, ensure_ascii=False), flush=True)
         if restore_selection is not None:
             while True:
                 try:

@@ -76,6 +76,299 @@ class LiveInputBoundaryTests(unittest.TestCase):
                 MODULE.backend_api_base(port)
 
 
+class FileRecognitionLiveProbeTests(unittest.TestCase):
+    """使用合成 HTTP 验证真实文件识别验收的只读网络、所有权清理和报告脱敏。"""
+
+    def setUp(self):
+        """全部临时对象位于外置盘，预检只接触本组合成端口和凭据。"""
+        self.temp = tempfile.TemporaryDirectory(prefix="native-recognition-probe-tests-", dir="/Volumes/DISK/TmpBuild")
+        self.root = Path(self.temp.name)
+        self.addCleanup(self.temp.cleanup)
+        self.root_patch = patch.object(MODULE.FileRecognitionLiveProbe, "ROOT", self.root)
+        self.root_patch.start()
+        self.addCleanup(self.root_patch.stop)
+        self.events = []
+        self.payload = {"success": True, "message": "", "data": {
+            "media_info": {"title": "synthetic-private-title"},
+            "meta_info": {"begin_season": 1, "begin_episode": 8},
+        }}
+        self.login = {"access_token": "synthetic-recognition-token"}
+        self.http_patch = patch.object(MODULE, "urlopen", side_effect=self.urlopen)
+        self.http_patch.start()
+        self.addCleanup(self.http_patch.stop)
+
+    def urlopen(self, request, timeout):
+        """仅接受登录 POST 和单个文件识别 GET，拒绝配置写入或用户文件操作。"""
+        target = urlsplit(request.full_url)
+        self.assertEqual((target.scheme, target.hostname, target.port), ("http", "127.0.0.1", 47031))
+        self.assertGreater(timeout, 0)
+        path = target.path.removeprefix("/api/v1/")
+        self.events.append((request.get_method(), path))
+        if path == "login/access-token":
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(parse_qs(request.data.decode()), {
+                "username": ["synthetic-reader"], "password": ["synthetic-only"],
+            })
+            return io.BytesIO(json.dumps(self.login).encode())
+        self.assertEqual(path, "media/recognize_file")
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-recognition-token")
+        query = parse_qs(target.query)
+        self.assertEqual(set(query), {"path"})
+        sample = Path(query["path"][0])
+        self.assertEqual(sample.name, MODULE.FileRecognitionLiveProbe.FILE_NAME)
+        self.assertTrue(sample.parent.is_relative_to(self.root))
+        self.assertEqual(sample.read_bytes(), b"")
+        return io.BytesIO(json.dumps(self.payload).encode())
+
+    def probe(self):
+        """为一轮验收创建瞬时凭据持有者，报告始终写在样本目录以外。"""
+        return MODULE.FileRecognitionLiveProbe(
+            "synthetic-reader", "synthetic-only", 47031, self.root / "verification.json",
+        )
+
+    def test_preflight_reads_formal_context_and_cleans_only_owned_empty_sample(self):
+        """真实形状数据只进入一次性 UI 输入，证据仅保留布尔结论且清理可重复。"""
+        probe = self.probe()
+        payload = probe.prepare()
+        self.assertEqual(payload, {
+            "recognitionDirectory": str(probe.directory),
+            "recognitionFileName": MODULE.FileRecognitionLiveProbe.FILE_NAME,
+            "recognitionTitle": "synthetic-private-title",
+        })
+        self.assertEqual(self.events, [("POST", "login/access-token"), ("GET", "media/recognize_file")])
+        self.assertIsNone(probe.username)
+        self.assertIsNone(probe.password)
+        self.assertTrue(probe.file_path.exists())
+        self.assertEqual(set(probe.directory.iterdir()), {probe.file_path})
+        report = probe.finish()
+        self.assertTrue(all(report.values()))
+        self.assertFalse(probe.directory.exists())
+        self.assertEqual(probe.finish(), report)
+        self.assertEqual(json.loads(probe.report_path.read_text()), report)
+        self.assertNotIn("synthetic", probe.report_path.read_text())
+        self.assertNotIn(str(probe.directory), probe.report_path.read_text())
+
+    def test_invalid_context_never_starts_ui_and_cleans_created_sample(self):
+        """业务失败、裸 Context、无片名或错误季集不能计作成功预检。"""
+        valid = self.payload
+        invalid = [
+            {"success": False, "message": "synthetic-private", "data": None},
+            valid["data"],
+            {"success": True, "message": "", "data": None},
+            {"success": True, "message": "", "data": {"media_info": None, "meta_info": None}},
+            {"success": True, "message": "", "data": {
+                "media_info": {"title": " "}, "meta_info": {"begin_season": 1, "begin_episode": 8}}},
+            {"success": True, "message": "", "data": {
+                "media_info": {"title": "synthetic-title"}, "meta_info": {"begin_season": True, "begin_episode": 8}}},
+            {"success": True, "message": "", "data": {
+                "media_info": {"title": "synthetic-title"}, "meta_info": {"begin_season": 1, "begin_episode": 2}}},
+        ]
+        for self.payload in invalid:
+            with self.subTest(payload=self.payload):
+                probe = self.probe()
+                with self.assertRaisesRegex(RuntimeError, "预检失败") as error:
+                    probe.prepare()
+                self.assertNotIn("synthetic", str(error.exception))
+                self.assertFalse(probe.directory.exists())
+                self.assertIsNone(probe.password)
+                self.assertFalse(probe.report["preflightPassed"])
+                self.assertTrue(probe.report["cleanupVerified"])
+
+    def test_transport_and_login_failures_clean_sample_and_sanitize_exception(self):
+        """私有网络错误或登录异常不会把输入、路径和响应内容写入错误或证据。"""
+        for response in ({"access_token": ""}, {}, {"access_token": None}):
+            self.login = response
+            probe = self.probe()
+            with self.assertRaisesRegex(RuntimeError, "预检失败"):
+                probe.prepare()
+            self.assertFalse(probe.directory.exists())
+            self.assertTrue(probe.report["cleanupVerified"])
+        probe = self.probe()
+        with patch.object(MODULE, "urlopen", side_effect=OSError("synthetic-private-token-path")):
+            with self.assertRaises(RuntimeError) as error:
+                probe.prepare()
+        self.assertNotIn("synthetic", str(error.exception))
+        self.assertFalse(probe.directory.exists())
+        self.assertNotIn("synthetic", probe.report_path.read_text())
+
+    def test_cleanup_preserves_unexpected_file_and_can_finish_after_it_is_removed(self):
+        """样本目录出现非本次创建的文件时不递归删除，移走额外文件后可安全重试。"""
+        probe = self.probe()
+        probe.prepare()
+        other = probe.directory / "unexpected.txt"
+        other.write_text("synthetic-preserve")
+        self.assertFalse(probe.finish()["cleanupVerified"])
+        self.assertEqual(other.read_text(), "synthetic-preserve")
+        self.assertFalse(probe.file_path.exists())
+        other.unlink()
+        self.assertTrue(probe.finish()["cleanupVerified"])
+
+    def test_cleanup_preserves_replaced_and_modified_samples(self):
+        """同名文件被替换或原空文件新增内容后均保留，不能仅按路径判为可删除。"""
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement):
+                probe = self.probe()
+                probe.prepare()
+                if replacement:
+                    saved = probe.directory / "original-owned.mkv"
+                    probe.file_path.rename(saved)
+                    probe.file_path.touch()
+                else:
+                    probe.file_path.write_text("synthetic-preserve")
+                self.assertFalse(probe.finish()["cleanupVerified"])
+                self.assertTrue(probe.file_path.exists())
+
+    def test_evidence_rejects_skips_missing_counts_and_unconfirmed_cleanup(self):
+        """编译或跳过不代替单项 UI 通过，未清理样本不能报告验收完成。"""
+        report = {key: True for key in ("readOnlyBackend", "testFileCreated", "preflightPassed", "cleanupVerified")}
+        value = {"result": "Passed", "passedTests": 1, "failedTests": 0, "skippedTests": 0,
+                 "failureDetails": "synthetic-private", "backend": "synthetic-private-address",
+                 "failedSourceLines": [7, "synthetic-private"]}
+        result = MODULE.file_recognition_evidence(value, report, 0)
+        self.assertEqual(result["result"], "Passed")
+        self.assertEqual(result["failedSourceLines"], [7])
+        self.assertNotIn("synthetic", json.dumps(result))
+        for changed in ({"passedTests": 0, "skippedTests": 1}, {"passedTests": True},
+                        {"result": "Failed"}, {"failedTests": 1}):
+            self.assertEqual(MODULE.file_recognition_evidence({**value, **changed}, report, 0)["result"], "Failed")
+        self.assertEqual(MODULE.file_recognition_evidence(value, {**report, "cleanupVerified": False}, 0)["result"], "Failed")
+        self.assertEqual(MODULE.file_recognition_evidence(value, report, 1)["result"], "Failed")
+
+    def test_screenshot_name_accepts_only_exact_file_recognition_result(self):
+        """接收实际 XCTest 结果名称、序号及 UUID 后缀，拒绝登录、路径与近似前缀。"""
+        for name in ("native-file-recognition-live-result.png", "native-file-recognition-live-result_0.png",
+                     "native-file-recognition-live-result_12.png",
+                     "native-file-recognition-live-result_0_28112425-DDF6-404A-A76E-F7073777903F.png",
+                     "native-file-recognition-live-result_28112425-ddf6-404a-a76e-f7073777903f.png"):
+            self.assertEqual(MODULE.live_screenshot_name("file-recognition", name),
+                             "native-file-recognition-live-result.png")
+        for name in ("Sign in.png", "native-v2-live-login_0.png", "native-v2-live-file-recognition_0.png",
+                     "native-file-recognition-live-result-login_0.png", "native-file-recognition-live-result_private.png",
+                     "native-file-recognition-live-result_0.png.txt", "../native-file-recognition-live-result_0.png",
+                     "native-file-recognition-live-result_0_28112425-DDF6-404A-A76E-F7073777903Z.png",
+                     "native-file-recognition-live-result_0_28112425-DDF6-404A-A76E-F7073777903.png",
+                     "native-file-recognition-live-result_0_28112425-DDF6-404A-A76E-F7073777903F/login.png",
+                     "native-file-recognition-live-result_0.png\n", None):
+            self.assertIsNone(MODULE.live_screenshot_name("file-recognition", name))
+        self.assertIsNone(MODULE.live_screenshot_name("settings", "native-file-recognition-live-result_0.png"))
+        self.assertEqual(MODULE.live_screenshot_name("settings", "native-v2-live-settings_0.png"),
+                         "native-v2-live-settings.png")
+
+    def test_main_preflights_after_staging_and_cleans_after_passing_or_failing_ui(self):
+        """主流程真实创建样本并向一次性通道交付输入，模拟 UI 成败均清理样本和原始活动。"""
+        for returncode in (0, 1):
+            with self.subTest(returncode=returncode):
+                root = self.root / f"main-{returncode}"
+                products = root / "Derived/Build/Products"
+                products.mkdir(parents=True)
+                (products / "Synthetic.xctestrun").write_text("synthetic")
+                payloads, samples, raw_paths = [], [], []
+                original_server = MODULE.SessionInputServer
+
+                def input_server(payload):
+                    """保留同一输入对象引用，以验证预检后再补入业务字段且最终清空。"""
+                    payloads.append(payload)
+                    return original_server(payload)
+
+                def run(command, **kwargs):
+                    """模拟 XCTest 及附件工具；不运行真实模拟器，故意让原始结果含合成秘密。"""
+                    if command[0] == "xcodebuild":
+                        self.assertIn("-only-testing:MoviePilotUITests/NativeV2EntryTests/"
+                                      "testLiveBackendFileRecognitionDisplaysMedia", command)
+                        sample = Path(payloads[-1]["recognitionDirectory"]) / payloads[-1]["recognitionFileName"]
+                        self.assertTrue(sample.exists())
+                        samples.append(sample)
+                        raw = Path(command[command.index("-resultBundlePath") + 1])
+                        raw.mkdir()
+                        (raw / "private.txt").write_text("synthetic-only")
+                        raw_paths.append(raw)
+                        return MODULE.subprocess.CompletedProcess(command, returncode, stdout=b"synthetic-only")
+                    if "summary" in command:
+                        value = {"result": "Passed" if returncode == 0 else "Failed",
+                                 "passedTests": 1 if returncode == 0 else 0,
+                                 "failedTests": returncode, "skippedTests": 0,
+                                 "testFailures": [{"failureText": "synthetic-only"}]}
+                        return MODULE.subprocess.CompletedProcess(command, 0, stdout=json.dumps(value))
+                    if "tests" in command:
+                        return MODULE.subprocess.CompletedProcess(command, 0, stdout='{"testNodes":[]}')
+                    if "attachments" in command:
+                        exported = Path(command[command.index("--output-path") + 1])
+                        (exported / "business.png").write_bytes(b"synthetic-business-only")
+                        (exported / "private.png").write_bytes(b"synthetic-only")
+                        (exported / "manifest.json").write_text(json.dumps([{"attachments": [
+                            {"suggestedHumanReadableName": "native-file-recognition-live-result_0.png", "exportedFileName": "business.png"},
+                            {"suggestedHumanReadableName": "Sign in.png", "exportedFileName": "private.png"},
+                            {"suggestedHumanReadableName": "native-file-recognition-live-result-login_0.png", "exportedFileName": "private.png"},
+                            {"suggestedHumanReadableName": "native-v2-live-login_0.png", "exportedFileName": "private.png"},
+                        ]}]))
+                        return MODULE.subprocess.CompletedProcess(command, 0)
+                    self.assertIn("terminate", command)
+                    return MODULE.subprocess.CompletedProcess(command, 0)
+
+                output = root / "evidence"
+                argv = ["native-v2-live.py", "--device", "synthetic-device", "--derived-data", str(root / "Derived"),
+                        "--output", str(output), "--target", "file-recognition", "--backend-port", "47031",
+                        "--username", "synthetic-reader"]
+                with patch("sys.argv", argv), patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
+                        patch.object(MODULE, "SessionInputServer", side_effect=input_server), \
+                        patch.object(MODULE.subprocess, "run", side_effect=run), patch("builtins.print"), \
+                        self.assertRaises(SystemExit) as exited:
+                    MODULE.main()
+                self.assertEqual(exited.exception.code, returncode)
+                self.assertTrue(samples)
+                self.assertTrue(all(not path.parent.exists() for path in samples))
+                self.assertTrue(all(not path.exists() for path in raw_paths))
+                evidence = json.loads((output / "summary.json").read_text())
+                self.assertTrue(evidence["fileRecognitionVerification"]["cleanupVerified"])
+                self.assertEqual(evidence["result"], "Passed" if returncode == 0 else "Failed")
+                self.assertNotIn("synthetic", (output / "summary.json").read_text())
+                self.assertEqual((output / "native-file-recognition-live-result.png").read_bytes(), b"synthetic-business-only")
+                self.assertFalse((output / "Sign in.png").exists())
+                self.assertFalse((output / "native-file-recognition-live-result-login.png").exists())
+                self.assertFalse((output / "native-v2-live-login.png").exists())
+
+    def test_main_staging_failure_never_creates_a_recognition_sample(self):
+        """缺少可测试 Products 时不提前创建媒体样本，不启动真实工具或留下临时所有物。"""
+        products = self.root / "Derived/Build/Products"
+        products.mkdir(parents=True)
+        output = self.root / "evidence"
+        argv = ["native-v2-live.py", "--device", "synthetic-device", "--derived-data", str(self.root / "Derived"),
+                "--output", str(output), "--target", "file-recognition", "--backend-port", "47031",
+                "--username", "synthetic-reader"]
+        with patch("sys.argv", argv), patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
+                patch.object(MODULE.FileRecognitionLiveProbe, "prepare") as prepare, \
+                patch.object(MODULE.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, "唯一"):
+            MODULE.main()
+        prepare.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(list(self.root.glob("native-file-recognition-*")), [])
+
+    def test_main_preflight_failure_cleans_sample_without_starting_ui(self):
+        """无匹配结果时输出明确失败和清理证据，原始响应与瞬时凭据不进入报告。"""
+        self.payload = {"success": True, "message": "", "data": {"media_info": None, "meta_info": None}}
+        products = self.root / "Derived/Build/Products"
+        products.mkdir(parents=True)
+        (products / "Synthetic.xctestrun").write_text("synthetic")
+        output = self.root / "evidence"
+        argv = ["native-v2-live.py", "--device", "synthetic-device", "--derived-data", str(self.root / "Derived"),
+                "--output", str(output), "--target", "file-recognition", "--backend-port", "47031",
+                "--username", "synthetic-reader"]
+        with patch("sys.argv", argv), patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
+                patch.object(MODULE.subprocess, "run") as run, patch("builtins.print"), \
+                self.assertRaisesRegex(RuntimeError, "预检失败"):
+            MODULE.main()
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("terminate", run.call_args.args[0])
+        evidence = json.loads((output / "summary.json").read_text())
+        self.assertEqual(evidence["result"], "Failed")
+        self.assertFalse(evidence["fileRecognitionVerification"]["preflightPassed"])
+        self.assertTrue(evidence["fileRecognitionVerification"]["cleanupVerified"])
+        self.assertNotIn("synthetic", (output / "summary.json").read_text())
+        self.assertEqual(list(self.root.glob("native-file-recognition-*")), [])
+
+
 class SettingsOutcomeTests(unittest.TestCase):
     """执行结果附件仅允许固定业务结论，不能把原始活动或私有文本带进摘要。"""
 

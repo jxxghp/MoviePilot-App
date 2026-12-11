@@ -918,6 +918,76 @@ final class NativeV2EntryTests: XCTestCase {
     let workflowID: Int?
     let agentSessionID: String?
     let agentMessageID: String?
+    let recognitionDirectory: String?
+    let recognitionFileName: String?
+    let recognitionTitle: String?
+    let recognitionSeasonEpisode: String?
+  }
+
+  /// 真实文件识别只读取脚本创建的隔离文件，实际标题由同一后端预检结果提供。
+  func testLiveBackendFileRecognitionDisplaysMedia() async throws {
+    continueAfterFailure = false
+    var input: LiveBackendInput? = try await readLiveBackendInput()
+    let backend = try XCTUnwrap(URLComponents(string: try XCTUnwrap(input?.backendURL)))
+    XCTAssertEqual(backend.scheme, "http")
+    XCTAssertEqual(backend.host, "127.0.0.1")
+    XCTAssertEqual(backend.port, 3001)
+    let directory = try XCTUnwrap(input?.recognitionDirectory)
+    let fileName = try XCTUnwrap(input?.recognitionFileName)
+    let title = try XCTUnwrap(input?.recognitionTitle)
+    let seasonEpisode = input?.recognitionSeasonEpisode ?? "S01E08"
+    XCTAssertTrue(directory.hasPrefix("/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/"))
+    XCTAssertFalse(title.isEmpty)
+    let app = XCUIApplication()
+    defer {
+      input = nil
+      app.terminate()
+    }
+    app.launchArguments = arguments + ["-moviepilot.instance.selected.v1", ""]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(try XCTUnwrap(input?.backendURL) + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(try XCTUnwrap(input?.username) + "\n")
+    app.secureTextFields["native-v2-password"].typeText(try XCTUnwrap(input?.password) + "\n")
+    input = nil
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("发现", app: app).waitForExistence(timeout: 30))
+    dismissSystemPasswordSavePrompt(app)
+    openLiveFileRecognitionDirectory(app, directory: directory)
+    openFileRecognition(app, fileName: fileName)
+    XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 30))
+    XCTAssertTrue(app.staticTexts[seasonEpisode].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["未识别到媒体信息，请检查文件命名或稍后重试。"].exists)
+    XCTAssertEqual(app.webViews.count, 0)
+    capture("native-file-recognition-live-result")
+  }
+
+  /// 从真实文件管理入口逐级进入外置隔离目录，先揭示惰性列表项再等待，不经深链冷重连。
+  private func openLiveFileRecognitionDirectory(_ app: XCUIApplication, directory: String) {
+    openOverflowItem("native-workspace-files", app: app)
+    XCTAssertTrue(app.scrollViews["native-files-scroll"].waitForExistence(timeout: 15))
+    tap(app.buttons["native-files-sort-menu"], app: app)
+    tap(app.buttons["修改时间（最新优先）"], app: app)
+    for segment in directory.split(separator: "/") {
+      let clean = segment.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(
+        24)
+      let identifier = clean.isEmpty ? "item" : String(String.UnicodeScalarView(clean))
+      let row = app.buttons["native-file-open-\(identifier)"]
+      reveal(row, app: app)
+      XCTAssertTrue(row.waitForExistence(timeout: 15))
+      tap(row, app: app)
+    }
   }
 
   /// 只编辑本次脚本创建的暂停手动工作流，脚本负责复读版本与图并删除临时记录。
@@ -1859,6 +1929,74 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Storage instances directory"].waitForExistence(timeout: 10))
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["DIRECTORY account-SMB-A|account-SMB-a|copy"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
+  /// 正式统一信封必须经真实文件菜单展示媒体名与当前季集，不能静默变成未识别。
+  func testNativeFileRecognitionDisplaysEnvelopeMedia() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "file-recognition")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-files", viaTab: "发现", app: app)
+    openFileRecognition(app, fileName: "sample.mkv")
+    XCTAssertTrue(app.staticTexts["合成识别剧集"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["S01E08"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["2160p"].exists)
+    XCTAssertFalse(app.staticTexts["未识别到媒体信息，请检查文件命名或稍后重试。"].exists)
+    capture("native-file-recognition-envelope-success")
+    try await assertFileRecognitionRequest(app)
+  }
+
+  /// 合法空 Context 保持明确未识别反馈，不伪造文件名为识别成功的媒体标题。
+  func testNativeFileRecognitionEmptyContextShowsNoMatch() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "file-recognition-empty")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-files", viaTab: "发现", app: app)
+    openFileRecognition(app, fileName: "sample.mkv")
+    XCTAssertTrue(
+      app.staticTexts["未识别到媒体信息，请检查文件命名或稍后重试。"].waitForExistence(timeout: 15))
+    XCTAssertFalse(app.staticTexts["合成识别剧集"].exists)
+    capture("native-file-recognition-empty")
+    try await assertFileRecognitionRequest(app)
+  }
+
+  /// HTTP 200 的业务拒绝必须展示脱敏失败提示，与合法未匹配结果区分。
+  func testNativeFileRecognitionBusinessFailureShowsFailure() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "file-recognition-rejected")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-files", viaTab: "发现", app: app)
+    openFileRecognition(app, fileName: "sample.mkv")
+    let failure = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS %@", "识别失败：")
+    ).firstMatch
+    XCTAssertTrue(failure.waitForExistence(timeout: 15))
+    XCTAssertFalse(app.staticTexts["未识别到媒体信息，请检查文件命名或稍后重试。"].exists)
+    XCTAssertFalse(app.staticTexts["合成识别剧集"].exists)
+    capture("native-file-recognition-business-failure")
+    try await assertFileRecognitionRequest(app)
+  }
+
+  /// 通过该行原生更多操作菜单触发识别，保持单文件路径且不触发播放。
+  private func openFileRecognition(_ app: XCUIApplication, fileName: String) {
+    XCTAssertTrue(app.scrollViews["native-files-scroll"].waitForExistence(timeout: 15))
+    let scalars = fileName.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(
+      24)
+    let identifier = String(String.UnicodeScalarView(scalars))
+    let row = app.buttons["native-file-open-\(identifier)"]
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    reveal(row, app: app)
+    tap(app.buttons["native-file-actions-\(identifier)"], app: app)
+    tap(app.buttons["识别"], app: app)
+    XCTAssertTrue(app.navigationBars["识别媒体信息"].waitForExistence(timeout: 15))
+  }
+
+  /// 单次点击只读取一次后端识别，不发生前端兜底或其它意外请求。
+  private func assertFileRecognitionRequest(_ app: XCUIApplication) async throws {
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/media/recognize_file"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
     XCTAssertEqual(app.webViews.count, 0)
   }

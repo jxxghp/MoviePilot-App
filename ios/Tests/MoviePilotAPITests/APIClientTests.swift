@@ -722,6 +722,69 @@ struct APIClientTests {
     }
   }
 
+  /// 实际文件识别响应经过统一业务信封，标题与季集不能因全可选模型而静默丢失。
+  @Test func fileRecognitionDecodesEnvelopeThroughProductionEndpoint() async throws {
+    APIURLProtocol.state.prepare(
+      body: Data(
+        #"{"success":true,"message":"","data":{"meta_info":{"name":"Running Point","begin_season":1,"begin_episode":8,"resource_pix":"2160p","video_encode":"H.265","audio_encode":"DDP5.1"},"media_info":{"title":"合成剧集","original_title":"Running Point","type":"电视剧","year":"2025","overview":"合成简介","media_source":"themoviedb","media_id":"synthetic"},"torrent_info":null}}"#
+          .utf8))
+    let path = "/合成目录/Running.Point.S01E08.2160p.mkv"
+    let endpoint = try FileRecognitionContext.endpoint(path: path)
+    #expect(endpoint.responseContract == .envelope)
+    #expect(endpoint.timeout == 90)
+    let result = try await Self.client().request(endpoint, as: FileRecognitionContext.self)
+    #expect(result.value.mediaInfo?.title == "合成剧集")
+    #expect(result.value.mediaInfo?.originalTitle == "Running Point")
+    #expect(result.value.mediaInfo?.year == "2025")
+    #expect(result.value.metaInfo?.beginSeason == 1)
+    #expect(result.value.metaInfo?.beginEpisode == 8)
+    #expect(result.value.metaInfo?.resourcePix == "2160p")
+    let request = try #require(APIURLProtocol.state.requests().first?.request)
+    #expect(request.url?.path == "/moviepilot/api/v1/media/recognize_file")
+    let requestURL = try #require(request.url)
+    let components = try #require(
+      URLComponents(url: requestURL, resolvingAgainstBaseURL: false))
+    #expect(components.queryItems?.first(where: { $0.name == "path" })?.value == path)
+    #expect(APIURLProtocol.state.requests().count == 1)
+  }
+
+  /// 合法未匹配仍返回空上下文，由页面保留原来的未识别提示。
+  @Test func fileRecognitionPreservesGenuineEmptyContext() async throws {
+    APIURLProtocol.state.prepare(
+      body: Data(
+        #"{"success":true,"message":"","data":{"meta_info":null,"media_info":null}}"#.utf8))
+    let value = try await Self.client().request(
+      FileRecognitionContext.endpoint(path: "/unknown.mkv"), as: FileRecognitionContext.self
+    ).value
+    #expect(value.metaInfo == nil && value.mediaInfo == nil)
+  }
+
+  /// HTTP 200 的业务失败必须在解码上下文前拒绝，不能伪装成未匹配文件。
+  @Test func fileRecognitionRejectsBusinessFailure() async throws {
+    APIURLProtocol.state.prepare(
+      body: Data(
+        #"{"success":false,"message":"合成拒绝","data":null}"#.utf8))
+    await #expect(throws: APIError.businessFailure) {
+      try await Self.client().request(
+        FileRecognitionContext.endpoint(path: "/rejected.mkv"), as: FileRecognitionContext.self)
+    }
+  }
+
+  /// 裸对象、坏字段或空信封不是合法识别成功，不使用宽松空值掩盖协议错误。
+  @Test func fileRecognitionRejectsMalformedEnvelopes() async throws {
+    for json in [
+      #"{"meta_info":{"name":"不得静默接受裸对象"},"media_info":null}"#,
+      #"{"success":true,"message":"","data":{"media_info":{"title":42}}}"#,
+      #"{"success":true,"message":""}"#,
+    ] {
+      APIURLProtocol.state.prepare(body: Data(json.utf8))
+      await #expect(throws: APIError.invalidResponse) {
+        try await Self.client().request(
+          FileRecognitionContext.endpoint(path: "/malformed.mkv"), as: FileRecognitionContext.self)
+      }
+    }
+  }
+
   /// 注入污染配置来证明客户端清理边界；不会读本机真实账号或 Cookie。
   private static func client(
     address: String = "https://example.test/moviepilot/", token: String? = "synthetic.token",

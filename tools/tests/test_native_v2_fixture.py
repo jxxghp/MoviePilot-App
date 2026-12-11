@@ -85,6 +85,51 @@ class NativeFixtureTests(unittest.TestCase):
             self.assertNotIn("played", cards[3])
         self.assertEqual(self.request("/a/api/v1/mediaserver/latest?server=Emby", token="synthetic-native-b")[0], 401)
 
+    def test_file_recognition_returns_formal_context_envelope(self):
+        """成功识别通过真实 HTTP 返回统一信封，季集与媒体字段不能被展平。"""
+        config = b'{"profile":"a","mode":"file-recognition","reset":true}'
+        self.assertEqual(self.request("/__native/config", config)[0], 200)
+        path = "/a/api/v1/media/recognize_file?path=/sample.mkv"
+        status, response = self.request(path, token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(response), {"success", "message", "data"})
+        self.assertTrue(response["success"])
+        self.assertEqual(response["message"], "")
+        self.assertEqual(response["data"]["media_info"]["title"], "合成识别剧集")
+        self.assertEqual(response["data"]["media_info"]["media_id"], "111")
+        self.assertEqual(response["data"]["meta_info"]["begin_season"], 1)
+        self.assertEqual(response["data"]["meta_info"]["begin_episode"], 8)
+        self.assertEqual(response["data"]["meta_info"]["season_episode"], "S01E08")
+        self.assertIsNone(response["data"]["torrent_info"])
+        self.assertNotIn("meta_info", response)
+        self.assertEqual(self.request(path, token="synthetic-native-b")[0], 401)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["GET api/v1/media/recognize_file"], 2)
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_file_recognition_distinguishes_empty_and_business_failure(self):
+        """合法空详情与 HTTP 200 业务失败使用不同信封，不替客户端伪造识别结果。"""
+        path = "/a/api/v1/media/recognize_file?path=/sample.mkv"
+        config = {"profile": "a", "mode": "file-recognition-empty", "reset": True}
+        self.assertEqual(self.request("/__native/config", json.dumps(config).encode())[0], 200)
+        status, response = self.request(path, token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(response, {"success": True, "message": "", "data": {
+            "meta_info": None, "media_info": None, "torrent_info": None,
+        }})
+        config["mode"] = "file-recognition-rejected"
+        self.assertEqual(self.request("/__native/config", json.dumps(config).encode())[0], 200)
+        status, response = self.request(path, token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual(response, {"success": False, "message": "合成识别请求被拒绝", "data": None})
+
+    def test_file_recognition_requires_path_query(self):
+        """识别路径为必需参数，缺省请求不能被夹具伪装为识别成功。"""
+        status, response = self.request("/a/api/v1/media/recognize_file", token="synthetic-native-a")
+        self.assertEqual(status, 422)
+        self.assertFalse(response["success"])
+        self.assertIsNone(response["data"])
+
     def test_storage_instances_keep_identity_case_paths_and_legacy_first(self):
         """真实回环验证同路径删除不跨账号、类型别名取首项且未知 ID 不回退。"""
         self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"storage-instances","reset":true}')[0], 200)

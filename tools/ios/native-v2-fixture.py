@@ -353,6 +353,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
+                    "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "agent-message-replacement", "agent-bootstrap-delayed",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
@@ -514,6 +515,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.mediaserver_stream_info_endpoint(name)
                 return
         if name in self.server.profiles and self.command == "GET":
+            if endpoint == "api/v1/media/recognize_file":
+                self.file_recognition_endpoint(name)
+                return
             if (
                 endpoint in self.business_endpoints()
                 or path in {
@@ -1410,6 +1414,40 @@ class NativeHandler(BaseHTTPRequestHandler):
                 row for row in self.server.profiles[name]["history"] if row["id"] != record_id
             ]
         self.reply(200, {"success": True, "message": "", "data": None})
+
+    def file_recognition_endpoint(self, name):
+        """提供正式识别信封，区分匹配成功、合法空上下文与 HTTP 200 业务拒绝。"""
+        query = parse_qs(urlsplit(self.path).query)
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"]["GET api/v1/media/recognize_file"] += 1
+            mode = profile["mode"]
+        if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False, "message": "识别请求未认证", "data": None})
+            return
+        if not query.get("path"):
+            self.reply(422, {"success": False, "message": "文件路径不能为空", "data": None})
+            return
+        if mode == "file-recognition-rejected":
+            self.reply(200, {"success": False, "message": "合成识别请求被拒绝", "data": None})
+            return
+        context = {"meta_info": None, "media_info": None, "torrent_info": None}
+        if mode != "file-recognition-empty":
+            context.update({
+                "meta_info": {
+                    "name": "Synthetic Show", "title": "Synthetic.Show.S01E08.2160p.WEB-DL.H.265-TEST.mkv",
+                    "type": "电视剧", "year": "2025", "begin_season": 1, "begin_episode": 8,
+                    "season_episode": "S01E08", "resource_pix": "2160p", "resource_type": "WEB-DL",
+                    "resource_team": "TEST", "video_encode": "H.265", "audio_encode": "DDP5.1",
+                    "web_source": "NF", "media_source": "themoviedb", "media_id": "111",
+                },
+                "media_info": {
+                    "title": "合成识别剧集", "original_title": "Synthetic Show", "type": "电视剧",
+                    "year": "2025", "season": 1, "library_category": "合成剧集",
+                    "media_source": "themoviedb", "media_id": "111", "overview": "用于验证文件识别结果的合成简介。",
+                },
+            })
+        self.reply(200, {"success": True, "message": "", "data": context})
 
     def storage_endpoint(self, name, endpoint, body):
         """受控合成多存储目录列表、建目录与删除操作。"""

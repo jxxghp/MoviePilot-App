@@ -11,7 +11,7 @@
 ## 状态与执行约定
 
 - 当前分支：`codex/three-platform-remediation`，起点与获取的 `origin/v2` 一致。
-- 当前唯一活动叶子：**R07b4a Android 规范会话 / codec / 回调核心（E03 的消费子项）**；R07b3b2 已将 HarmonyOS 核心接入真实 Repository / 页面，并通过主机回归、ArkTS 编译与未签名 HAP 校验，真实 3001 流式 / callback / 恢复及 ArkUI 设备交互仍待验收。R07b2 已完成 iOS 本地代码、批量构建与夹具 UI 验证，真实 3001 流式 / callback / 保护通道尚待后续场景验收；R07b1 已有真实 3001 历史读取证据。Android 设备验收按用户选择暂缓，代码整改继续；R06 桌面实际交互以及 R01 / R02 / R03 / R04 / R05 明确列出的设备条件仍待验收。
+- 当前唯一活动叶子：**R07b4a Android 规范核心**；U01 iOS 文件管理识别结果已修复并通过模拟器夹具 / 真实 3001，实体 iPhone 未验收。Harmony R07b3b2 本地提交 `f6fb4192` 已通过最终 503 项和未签名 HAP，设备 / 真实 3001 流式尚未验收。Android 设备验收按用户选择暂缓，代码整改继续；其余各叶已有验收边界保持。
 - 一次只激活一个叶子的代码编辑；同叶子内可并行实现、回归或只读复核，其他叶子只做独立准备。
 - 状态使用：待开始、实施中、本地验证通过、待设备验收、完成、阻塞。每次推进记录证据，不把生成资源同步、编译、安装与真实交互混同。
 - 新发现若不是当前叶子成立所必需，登记为后续叶子；不把所有问题堆进一个不可审阅变更。
@@ -216,6 +216,15 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 **R07b4a 当前实施合同：** 先在 Android `core-rust-bridge` 建立规范模型 / 严格 codec、单一状态归约与回调事务三模块，保留 wire `id` 与稳定 `uiId`、小数 `createdAt`、六字段完整替换、显式空集合、有序 segments、真实 steering 头、终态差异及独立保护通道。所有已知帧先完整校验再原子应用；拒绝旧归属和助手身份复用。callback 消费完整 HTTP 业务回执，单次续发保留 `echo_user=false` 与来源类型。执行现有共享 **16** 条黄金序列及边界回归，网络动作经过真实宿主 Rust SSE parser；不新增夹具副本。R07b4a 的核心本地通过不能代表 Repository / Compose 已消费，R07b4b 必须继续接入真实 HTTP、认证代次与页面、去除旧可写投影与错误自动快照写入。Android 设备暂缓不影响代码整改。
 
 
+
+## U01 用户补充：iOS 文件管理识别结果误判（本地及模拟器验证通过）
+
+用户提供文件管理识别结果截图：`Running.Point.S01E08.2160p.NF.WEB-DL.DV.H.265.DDP5.1.Atmos-ADWeb.mkv` 后台已有识别信息，App 却提示未识别。实际本机 3001 HTTP 与后端 `ResponseAPIRouter` 均确认 `/media/recognize_file` 返回 `{success,message,data:Context}`；iOS 使用 `.payload` 直接解码全可选 Context，静默得到空字段。Android / Harmony 的同类入口已解包，不扩大为三端同一代码故障。
+
+本叶修正 iOS 正式信封契约，将已有 30 字段 DTO 无损放入 API 模块并由页面使用同一 endpoint；保留空识别、业务失败与传输失败各自行为。APIClient / URLSession 新增 4 项回归通过；Swift 全量 554 项及 XCTest 29 项通过，Python 全量 132 项通过。专用 iPhone 17 / iOS 26.1 对成功、空结果、业务失败分别已有通过节点，不是同一个三项全绿批次。真实 3001 从实际菜单 / 逐级目录进入，显示「男篮女主 / Running Point」、2025、S01E08 与 2160p，**1 通过、0 失败、0 跳过**；截图 UUID 导出规则补修后同一编译包再次 **1/1**，工具模块最终 34 项通过。夹具 / 真服务的测试 Runner 版本分别留证，生产二进制 SHA-256 一致。索引为 `/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/evidence.json`，最终摘要和结果图在 `live-ui-evidence/`。
+
+零字节同名样本只证明路径识别和结果展示，不证明原视频读取 / 播放或实体 iPhone。首轮深链导航失败、初次跳过、长按意外播放请求、夹具旧计数及动画等待中断均保留。Reduce Motion 已恢复原整数 0，专用模拟器已关闭，普通用户模拟器未操作；任务内置缓存及一次性临时目录已清理，真实凭据与原始真实 XCTest 包未留存。构建 39 条初始警告及后续 4 条增量警告均有旧来源 / 工具提示映射，R22 的运行时尺寸、长按交互与 Python 资源警告仍未修。没有推送、发布或部署。恢复 R07b4a；B16 与 Harmony 绿门禁不重复。
+
 ## 执行记录
 
 | 日期 | 叶子 / 事件 | 证据与剩余工作 |
@@ -237,3 +246,4 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 | 2026-12-11 | R07b3a 本地验证通过，激活 R07b3b1 | HarmonyOS 生产 SSE 分帧、控制头、独立取消及代次撤销接线；复核补齐有界头前正文缓存。最终 Node 264 项、未签名 HAP 与包校验、合同 278 例 / 22 序列及同步检查通过；219 条警告已解释但未修。证据见 `/Volumes/DISK/TmpBuild/moviepilot-r07b3a/evidence.json`。下一步先做 R07b3b1 规范状态 / codec / 回调核心，再由 R07b3b2 单独接入 Repository / 页面；保护与恢复仍待相应子项；没有设备或真实 3001 验收，E03 未完成，未推送、发布或部署。 |
 | 2026-12-11 | R07b3b1 本地验证通过，激活 R07b3b2 | 规范模型、归约与回调核心通过真实 Transport 帧和直接 callback 信封回归，尚未接 Repository / 页面；Node 全量 385 项及修正 ArkTS 静态规则后的未签名 HAP 通过，219 条警告与 b3a 路径 / 行列 / 消息一致。证据见 `/Volumes/DISK/TmpBuild/moviepilot-r07b3b1/evidence.json`；当前只激活 b3b2 接线，非空旧历史合并、真实 3001 流与设备交互待验收，R07 / E03 未完成。未推送、发布或部署。 |
 | 2026-12-11 | R07b3b2 本地验证通过，激活 R07b4a | Harmony 规范状态已接生产 Repository / 页面；停止 / 迟到历史 / 上传离页竞态及内层展示键补修后，最终 Node 503 项、未签名 HAP 与包校验通过，219 条警告均对应旧来源但未修。实际 Repository + Controller 的 HTTP callback 唯一续流有主机证据，ArkUI / 真实 3001 仍待验收。证据见 `/Volumes/DISK/TmpBuild/moviepilot-r07b3b2/evidence.json`。下一叶子为 Android 规范核心，后续仍须接真实 Repository / Compose；R07 / E03 未完成，未推送、发布或部署。 |
+| 2026-12-11 | U01 文件识别补修，恢复 R07b4a | iOS 正式信封解包、30 字段 DTO 与页面接线已修；API 4 项、Swift 554 + XCTest 29、Python 132，以及三种独立夹具场景通过。真实 3001 菜单路径 UI 1/1，截图导出补修后再次 1/1，样本清理及设置恢复通过；实体设备未验收。证据见 `/Volumes/DISK/TmpBuild/moviepilot-u01-file-recognition/evidence.json`。原 39 组及 R07 / E03 不因补充修复而标完成；未推送、发布或部署。 |
