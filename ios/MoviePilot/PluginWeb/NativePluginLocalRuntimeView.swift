@@ -335,6 +335,7 @@ struct NativePluginLocalRuntimeView: View {
         slot.schemeHandler.nativeSession = session
         slot.bridge.updateSessionContext(context)
         slot.bridge.nativeSession = session
+        PluginWebViewPool.shared.activateRestoredSlot(slot)
         slot.bindActivePlugin(id: pluginID, name: resumed.pluginName)
         PluginNativeCapabilitiesService.latestActiveService?.activePluginID = pluginID
         PluginNativeCapabilitiesService.latestActiveService?.activePluginName = resumed.pluginName

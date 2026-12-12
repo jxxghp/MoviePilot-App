@@ -140,9 +140,9 @@ final class PluginHTMLFileURLStore: @unchecked Sendable {
     /// 权限失败有明确原生诊断，不冒充用户主动取消。
     var errorDescription: String? {
       switch self {
-      case .invalidURL: return "系统没有提供有效本地文件"
-      case .missingRepresentation: return "系统没有提供可读取的文件表示"
-      case .permissionDenied: return "未获得相机或麦克风权限"
+      case .invalidURL: return L10n.text("系统没有提供有效本地文件")
+      case .missingRepresentation: return L10n.text("系统没有提供可读取的文件表示")
+      case .permissionDenied: return L10n.text("未获得相机或麦克风权限")
       }
     }
   }
@@ -151,6 +151,11 @@ final class PluginHTMLFileURLStore: @unchecked Sendable {
 /// 系统 picker/provider 的原生边界；在 coordinator 关闭 ACK 之前持有全部交互资源。
 @MainActor
 final class PluginHTMLFilePanelDriver: NSObject {
+  /// 来源菜单统一进入同一关闭接缝，不能在旧菜单转场尚未完成时启动第二个系统窗口。
+  enum Source {
+    case library, camera, documents
+  }
+
   /// 相机和麦克风的系统权限边界，测试仅替换授权回调而非关闭状态机。
   @MainActor
   struct CameraAccess {
@@ -206,6 +211,9 @@ final class PluginHTMLFilePanelDriver: NSObject {
   private var closing = false
   private var closeCallbacks: [() -> Void] = []
   private var dismissed = true
+  private var presentationPending = false
+  private var dismissalPending = false
+  private var operationAfterMenuDismissal: (() -> Void)?
   private var generation = UUID()
 
   /// store 应由 WebView 槽位强持有，才能覆盖 panel 完成后仍在使用的 FileList。
@@ -251,17 +259,17 @@ final class PluginHTMLFilePanelDriver: NSObject {
       let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
       menu.addAction(
         UIAlertAction(title: L10n.text("照片图库"), style: .default) { [weak self] _ in
-          self?.afterMenuDismiss { self?.presentLibrary(options) }
+          self?.selectSource(.library)
         })
       if cameraAccess.available() {
         menu.addAction(
           UIAlertAction(title: L10n.text("拍照或录像"), style: .default) { [weak self] _ in
-            self?.afterMenuDismiss { self?.requestCamera(options) }
+            self?.selectSource(.camera)
           })
       }
       menu.addAction(
         UIAlertAction(title: L10n.text("选取文件"), style: .default) { [weak self] _ in
-          self?.afterMenuDismiss { self?.presentDocuments(options) }
+          self?.selectSource(.documents)
         })
       menu.addAction(
         UIAlertAction(title: L10n.text("取消"), style: .cancel) { [weak self] _ in
@@ -280,19 +288,51 @@ final class PluginHTMLFilePanelDriver: NSObject {
     closeCallbacks.append(completion)
     closing = true
     callback = nil
+    operationAfterMenuDismissal = nil
     permissionTask?.cancel()
     permissionTask = nil
-    if let controller, controller.presentingViewController != nil {
-      controller.dismiss(animated: false) { [self] in
-        self.controller = nil
-        dismissed = true
-        acknowledgeClose()
-      }
-    } else {
-      controller = nil
+    dismissOwnedController()
+  }
+
+  /// UIKit 可在 present 返回后才建立关联，先等待真实呈现完成，避免提前 ACK 后又出现窗口。
+  private func dismissOwnedController() {
+    guard !presentationPending, !dismissalPending else { return }
+    guard let controller else {
       dismissed = true
       acknowledgeClose()
+      return
     }
+    dismissalPending = true
+    if controller.isBeingDismissed {
+      // UIAlertAction 可能已启动 UIKit 自动关闭；加入原转场，不用重复 dismiss 推断其结束。
+      guard let transition = controller.transitionCoordinator else { return }
+      transition.animate(alongsideTransition: nil) { [self] context in
+        if context.isCancelled {
+          dismissalPending = false
+          Task { @MainActor [self] in dismissOwnedController() }
+        } else {
+          completeOwnedDismissal(controller)
+        }
+      }
+    } else if controller.presentingViewController != nil {
+      controller.dismiss(animated: !closing) { [self] in
+        completeOwnedDismissal(controller)
+      }
+    } else {
+      completeOwnedDismissal(controller)
+    }
+  }
+
+  /// 原呈现/消失回调是唯一关闭证明，迟到或重复回调不能清理后来的控制器。
+  private func completeOwnedDismissal(_ prior: UIViewController) {
+    guard controller === prior else { return }
+    controller = nil
+    presentationPending = false
+    dismissalPending = false
+    dismissed = true
+    let operation = operationAfterMenuDismissal
+    operationAfterMenuDismissal = nil
+    if closing { acknowledgeClose() } else { operation?() }
   }
 
   /// 原始文档 URI 不读取为 Data；目录和多选由系统提供，交回原 WebKit panel。
@@ -380,16 +420,20 @@ final class PluginHTMLFilePanelDriver: NSObject {
     }
   }
 
-  /// 来源菜单消失才开始下一个系统控制器，不提前释放整个交互租约。
-  private func afterMenuDismiss(_ operation: @escaping () -> Void) {
-    guard !closing else { return }
-    let prior = controller
-    prior?.dismiss(animated: false) { [weak self] in
-      guard let self, !self.closing else { return }
-      self.controller = nil
-      self.dismissed = true
-      operation()
+  /// 系统 action 与其他来源触发共用分派；close 可撤销尚未完成的菜单后续动作。
+  func selectSource(_ source: Source) {
+    guard !closing, controller is UIAlertController, let options,
+      operationAfterMenuDismissal == nil
+    else { return }
+    operationAfterMenuDismissal = { [weak self] in
+      guard let self, !closing else { return }
+      switch source {
+      case .library: presentLibrary(options)
+      case .camera: requestCamera(options)
+      case .documents: presentDocuments(options)
+      }
     }
+    dismissOwnedController()
   }
 
   /// 所有系统 UI 只能从来源 WebView 所属的前台控制器呈现。
@@ -399,6 +443,16 @@ final class PluginHTMLFilePanelDriver: NSObject {
       presenter.presentedViewController == nil, !presenter.isBeingDismissed,
       !presenter.isBeingPresented
     else { return nil }
+    var ancestor = presenter.parent
+    while let current = ancestor {
+      guard !current.isBeingPresented, !current.isBeingDismissed else { return nil }
+      if let modal = current.presentedViewController {
+        var descendant: UIViewController? = presenter
+        while descendant != nil, descendant !== modal { descendant = descendant?.parent }
+        if descendant == nil { return nil }
+      }
+      ancestor = current.parent
+    }
     return presenter
   }
 
@@ -410,7 +464,12 @@ final class PluginHTMLFilePanelDriver: NSObject {
     }
     controller = next
     dismissed = false
-    presenter.present(next, animated: true)
+    presentationPending = true
+    presenter.present(next, animated: true) { [self] in
+      guard controller === next else { return }
+      presentationPending = false
+      if closing || operationAfterMenuDismissal != nil { dismissOwnedController() }
+    }
     next.presentationController?.delegate = self
   }
 
@@ -423,7 +482,9 @@ final class PluginHTMLFilePanelDriver: NSObject {
 
   /// 相机 UI dismissal 与权限 callback 均已确认，才归还共享资源。
   private func acknowledgeClose() {
-    guard closing, dismissed, !permissionPending else { return }
+    guard closing, dismissed, !permissionPending, !presentationPending, !dismissalPending else {
+      return
+    }
     let pending = closeCallbacks
     closeCallbacks.removeAll()
     for completion in pending { completion() }
@@ -527,6 +588,10 @@ extension PluginHTMLFilePanelDriver: UIAdaptivePresentationControllerDelegate {
   /// 系统手势关闭仍然需要 coordinator 执行正式 close 与权限确认。
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     guard controller === presentationController.presentedViewController else { return }
+    if dismissalPending {
+      completeOwnedDismissal(presentationController.presentedViewController)
+      return
+    }
     dismissed = true
     emit(.cancelled)
   }

@@ -32,7 +32,7 @@ struct PluginHTMLFileInputContext: Equatable, Sendable {
   enum Failure: Error { case invalidContext }
 }
 
-/// HTML chooser 的同步预留、exact-frame 校验与关闭归属；接线须经真实 WK 实验后启用。
+/// HTML chooser 的同步预留、精确 frame 校验与关闭归属；每个宿主绑定独立创建。
 @MainActor
 final class PluginHTMLFilePanelCoordinator {
   static let promptMarker = "__MP_HTML_FILE_PANEL_V1__"
@@ -74,6 +74,7 @@ final class PluginHTMLFilePanelCoordinator {
   private let environment: Environment
   private let allowsFrame: (WKFrameInfo) -> Bool
   private let onBusy: () -> Void
+  private let onFailure: (any Error) -> Void
   private let owner = UUID()
   private var request: Request?
   private var resolutionTask: Task<Void, Never>?
@@ -85,6 +86,7 @@ final class PluginHTMLFilePanelCoordinator {
     interactions: PluginDeviceInteractionCoordinator = .shared,
     environment: Environment,
     onBusy: @escaping () -> Void = {},
+    onFailure: @escaping (any Error) -> Void = { _ in },
     allowsFrame: @escaping (WKFrameInfo) -> Bool = {
       $0.securityOrigin.protocol.lowercased() == PluginShellSchemeHandler.scheme
         && $0.securityOrigin.host.lowercased() == PluginShellSchemeHandler.host
@@ -94,6 +96,7 @@ final class PluginHTMLFilePanelCoordinator {
     self.interactions = interactions
     self.environment = environment
     self.onBusy = onBusy
+    self.onFailure = onFailure
     self.allowsFrame = allowsFrame
   }
 
@@ -187,7 +190,10 @@ final class PluginHTMLFilePanelCoordinator {
     guard isActive(nonce) else { return }
     switch outcome {
     case .selected(let urls): close(nonce, urls: urls.isEmpty ? nil : urls)
-    case .cancelled, .failed: close(nonce, urls: nil)
+    case .cancelled: close(nonce, urls: nil)
+    case .failed(let error):
+      onFailure(error)
+      close(nonce, urls: nil)
     }
   }
 

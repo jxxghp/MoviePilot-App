@@ -63,6 +63,115 @@ final class PluginHTMLFileInputTests: XCTestCase {
     XCTAssertFalse(context.directory)
   }
 
+  /// 原节点的目录属性让 WebKit 递归导入真实根目录，保留相对路径与零字节文件。
+  func testDirectoryInputPreservesActualRelativePathsAndBytes() async throws {
+    for multiple in [false, true] {
+      let harness = try await HTMLFilePanelHarness(directoryID: UUID())
+      defer { harness.dispose() }
+      let root = try harness.folder("选择目录 😀")
+      let expectedFiles = [
+        "\(root.lastPathComponent)/根文件.txt": Data("根目录内容".utf8),
+        "\(root.lastPathComponent)/二层/子文件 😀.bin": Data([0x00, 0x7F, 0xFF]),
+        "\(root.lastPathComponent)/二层/空文件.txt": Data(),
+      ]
+      for (path, bytes) in expectedFiles {
+        _ = try harness.file(path, bytes: bytes)
+      }
+      harness.selectedURLs = [root]
+      try await harness.evaluateVoid(
+        "window.originalInput.setAttribute('webkitdirectory', ''); window.originalInput.multiple = \(multiple)"
+      )
+      let result = try await harness.activate("window.originalInput.click()")
+      let entries = try XCTUnwrap(result["entries"] as? [[String: Any]])
+      XCTAssertEqual(entries.count, expectedFiles.count)
+      // 递归遍历顺序由 WebKit 和文件系统决定，只要求真实相对路径集合完整。
+      XCTAssertEqual(
+        Set(entries.compactMap { $0["relativePath"] as? String }), Set(expectedFiles.keys))
+      for entry in entries {
+        let path = try XCTUnwrap(entry["relativePath"] as? String)
+        let expected = try XCTUnwrap(expectedFiles[path])
+        XCTAssertEqual(entry["size"] as? Int, expected.count, path)
+        XCTAssertEqual(entry["bytes"] as? [Int], expected.map { Int($0) }, path)
+        XCTAssertEqual(entry["isFile"] as? Bool, true, path)
+      }
+      XCTAssertEqual(result["sameInput"] as? Bool, true)
+      XCTAssertEqual(result["isFileList"] as? Bool, true)
+      XCTAssertEqual(result["trusted"] as? Bool, true)
+      XCTAssertEqual(result["originalPreserved"] as? Bool, true)
+      XCTAssertEqual(harness.contexts.last?.directory, true)
+      XCTAssertEqual(harness.contexts.last?.multiple, multiple)
+      XCTAssertEqual(harness.panelCount, 1)
+      XCTAssertEqual(harness.nativeCompletionCount, 1)
+      let next = try await harness.acquireAfterClose()
+      harness.gate.release(next)
+    }
+  }
+
+  /// 不清空 value 重选同一 URL 或取消时，观察浏览器真实终态并保留原 FileList 内容。
+  func testRepeatedSameFileAndCancellationPreserveOriginalFileList() async throws {
+    let harness = try await HTMLFilePanelHarness(directoryID: UUID())
+    defer { harness.dispose() }
+    let text = "同一个原始文件 😀"
+    let file = try harness.file("重复选择.txt", bytes: Data(text.utf8))
+    harness.selectedURLs = [file]
+    let first = try await harness.activate("window.originalInput.click()")
+    let initialValue = try XCTUnwrap(first["value"] as? String)
+    XCTAssertTrue(initialValue.hasSuffix(file.lastPathComponent))
+    XCTAssertEqual(first["event"] as? String, "change")
+    for cancelSelection in [false, true] {
+      harness.cancelSelection = cancelSelection
+      // 只清观察记录，保留同一个 input、value 和 WebKit FileList。
+      try await harness.evaluateVoid("window.events = []")
+      let result = try await harness.activate(
+        "window.originalInput.click()", acceptedEvents: ["change", "cancel"])
+      let event = try XCTUnwrap(result["event"] as? String)
+      XCTContext.runActivity(named: "\(cancelSelection ? "显式取消" : "重选同一 URL")：WebKit \(event)") {
+        activity in
+        let observation = XCTAttachment(string: "真实 WebKit 终态：\(event)")
+        observation.lifetime = .keepAlways
+        activity.add(observation)
+      }
+      XCTAssertTrue(["change", "cancel"].contains(event))
+      XCTAssertEqual(result["count"] as? Int, 1)
+      XCTAssertEqual(result["names"] as? [String], [file.lastPathComponent])
+      XCTAssertEqual(result["sizes"] as? [Int], [Data(text.utf8).count])
+      XCTAssertEqual(result["text"] as? String, text)
+      XCTAssertEqual(result["value"] as? String, initialValue)
+      XCTAssertEqual(result["sameInput"] as? Bool, true)
+      XCTAssertEqual(result["isFile"] as? Bool, true)
+      XCTAssertEqual(result["isFileList"] as? Bool, true)
+      XCTAssertEqual(result["trusted"] as? Bool, true)
+      XCTAssertEqual(result["originalPreserved"] as? Bool, true)
+      let next = try await harness.acquireAfterClose()
+      harness.gate.release(next)
+    }
+    XCTAssertEqual(harness.panelCount, 3)
+    XCTAssertEqual(harness.contexts.count, 3)
+    XCTAssertEqual(harness.nativeCompletionCount, 3)
+  }
+
+  /// 相似但不相等的 mp-plugin 主机不能取得原生选择 UI 或占用受控 shell 的资源门。
+  func testUntrustedPluginHostCannotPresentActualPanel() async throws {
+    let harness = try await HTMLFilePanelHarness(
+      directoryID: UUID(), host: "shell.untrusted.invalid")
+    defer { harness.dispose() }
+    harness.selectedURLs = [try harness.file("禁止导入.txt", bytes: Data("untrusted".utf8))]
+    let panel = expectation(description: "untrusted-actual-panel-rejected")
+    harness.onPanel = { panel.fulfill() }
+    try await harness.evaluateVoid("window.originalInput.click()")
+    await fulfillment(of: [panel], timeout: 5)
+    try await harness.drainDispatch()
+    XCTAssertEqual(harness.promptStatuses, ["unsupported"])
+    XCTAssertTrue(harness.contexts.isEmpty)
+    XCTAssertEqual(harness.panelCount, 1)
+    XCTAssertEqual(harness.nativeCompletionCount, 1)
+    let count = try await harness.webView.callAsyncJavaScript(
+      "return window.originalInput.files.length", arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(count as? Int, 0)
+    let next = try XCTUnwrap(harness.gate.acquire(owner: UUID(), kind: "scan"))
+    harness.gate.release(next)
+  }
+
   /// 大于设备桥 Base64 上限的文件和零字节由 WebKit URL 导入，不制造占位 File。
   func testLargeAndEmptyFilesUseActualWebKitBytes() async throws {
     let harness = try await HTMLFilePanelHarness(directoryID: UUID())
@@ -207,6 +316,46 @@ final class PluginHTMLFileInputTests: XCTestCase {
     }
   }
 
+  /// 激活时移除或最初已脱离文档的原 input，必须经真实释放或 WK completion 结束预占。
+  func testDetachedInputActivationReachesNativeTerminalAndReleasesLease() async throws {
+    for initiallyDetached in [false, true] {
+      let harness = try await HTMLFilePanelHarness(directoryID: UUID())
+      defer { harness.dispose() }
+      harness.selectedURLs = [try harness.file("脱离节点.txt", bytes: Data("detached".utf8))]
+      let terminal = expectation(description: "detached-input-native-terminal")
+      var observedTerminals: [String] = []
+      let observeTerminal: (String) -> Void = { outcome in
+        observedTerminals.append(outcome)
+        if observedTerminals.count == 1 { terminal.fulfill() }
+      }
+      harness.onReservationReleased = { observeTerminal("released") }
+      harness.onNativeCompletion = { observeTerminal("completion") }
+      let setup =
+        initiallyDetached
+        ? "const x = document.createElement('input'); x.type = 'file';"
+        : "const x = window.originalInput; x.addEventListener('click', () => x.remove(), {once:true});"
+      try await harness.evaluateVoid(setup + " window.detachedInput = x; x.click()")
+      await fulfillment(of: [terminal], timeout: 5)
+      XCTAssertTrue(harness.promptStatuses.contains("reserved"))
+      XCTAssertFalse(observedTerminals.isEmpty)
+      let connected = try await harness.webView.callAsyncJavaScript(
+        "return window.detachedInput.isConnected", arguments: [:], in: nil, contentWorld: .page)
+      XCTAssertEqual(connected as? Bool, false)
+      // DOM 结果可能不再冒泡；仅正式原生终态之后才验证资源门，不能靠排空队列解锁。
+      let next = try await harness.acquireAfterClose()
+      harness.gate.release(next)
+      XCTContext.runActivity(
+        named:
+          "\(initiallyDetached ? "最初 detached" : "click 中移除")：\(observedTerminals.joined(separator: ","))"
+      ) { activity in
+        let observation = XCTAttachment(
+          string: "真实原生终态：\(observedTerminals.joined(separator: ","))")
+        observation.lifetime = .keepAlways
+        activity.add(observation)
+      }
+    }
+  }
+
   /// 子 frame 保留自己的真实节点与 accept，不能从主 frame 的 input 推断参数。
   func testIframePanelUsesItsOwnInput() async throws {
     let harness = try await HTMLFilePanelHarness(directoryID: UUID())
@@ -236,13 +385,17 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
   private let directory: URL
   private var navigation: CheckedContinuation<Void, any Error>?
   var selectedURLs: [URL] = []
+  var cancelSelection = false
   var contexts: [PluginHTMLFileInputContext] = []
+  var promptStatuses: [String] = []
   var panelCount = 0
+  var nativeCompletionCount = 0
   var busyCount = 0
   var holdPresentation = false
   var holdClose = false
   var onPresent: (() -> Void)?
   var onPanel: (() -> Void)?
+  var onNativeCompletion: (() -> Void)?
   var onBusy: (() -> Void)?
   var onReservationReleased: (() -> Void)?
   var pendingSelection: ((PluginHTMLFilePanelCoordinator.Outcome) -> Void)?
@@ -250,7 +403,7 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
   private(set) var coordinator: PluginHTMLFilePanelCoordinator!
 
   /// 仅 UI 和 URL 由测试提供，页面激活、prompt、原生 panel 关联仍由 WebKit 完成。
-  init(directoryID: UUID) async throws {
+  init(directoryID: UUID, host: String = PluginShellSchemeHandler.host) async throws {
     let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("MoviePilotHTMLFileTests", isDirectory: true)
     directory = root.appendingPathComponent(directoryID.uuidString, isDirectory: true)
@@ -258,7 +411,7 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.setURLSchemeHandler(
-      HTMLFileFixtureSchemeHandler(directory: directory),
+      HTMLFileFixtureSchemeHandler(directory: directory, host: host),
       forURLScheme: PluginShellSchemeHandler.scheme)
     configuration.userContentController.addUserScript(
       WKUserScript(
@@ -280,7 +433,7 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
           if self.holdPresentation {
             self.pendingSelection = callback
           } else {
-            callback(.selected(self.selectedURLs))
+            callback(self.cancelSelection ? .cancelled : .selected(self.selectedURLs))
           }
         },
         close: { [weak self] callback in
@@ -302,14 +455,23 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
     try Self.page.write(to: page, atomically: true, encoding: .utf8)
     try await withCheckedThrowingContinuation { continuation in
       navigation = continuation
-      webView.load(URLRequest(url: URL(string: "mp-plugin://shell/index.html")!))
+      webView.load(URLRequest(url: URL(string: "mp-plugin://\(host)/index.html")!))
     }
   }
 
   /// 创建真正的 URL 文件以交给 WebKit，测试结束只删独占任务目录。
   func file(_ name: String, bytes: Data) throws -> URL {
     let url = directory.appendingPathComponent(name)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try bytes.write(to: url)
+    return url
+  }
+
+  /// 创建可交给系统目录选择结果的真实根目录，不预先展开或制造文件列表。
+  func folder(_ name: String) throws -> URL {
+    let url = directory.appendingPathComponent(name, isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
   }
 
@@ -325,21 +487,23 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
     let child = directory.appendingPathComponent("child.html")
     try """
     <!doctype html><input type="file" id="child" accept=".txt">
-    <script>document.getElementById('child').addEventListener('change', event => parent.onActualFileChange?.({target:event.target,isTrusted:event.isTrusted}));</script>
+    <script>for (const type of ['change','cancel']) document.getElementById('child').addEventListener(type, event => parent.onActualFileOutcome?.({type:event.type,target:event.target,isTrusted:event.isTrusted}));</script>
     """.write(to: child, atomically: true, encoding: .utf8)
     _ = try await webView.callAsyncJavaScript(
       "return await new Promise((resolve,reject) => { const frame = document.createElement('iframe'); frame.id = 'frame'; frame.onload = () => resolve(null); frame.onerror = reject; frame.src = 'child.html'; document.body.append(frame); });",
       arguments: [:], in: nil, contentWorld: .page)
   }
 
-  /// 真实文件 change promise 包含可信事件和 WebKit File 对象，不手动派发事件。
-  func activate(_ script: String, expectedInput: String = "window.originalInput") async throws
-    -> [String: Any]
-  {
+  /// 真实浏览器终态包含可信事件与 File 对象；重复选择可接受 change 或 cancel，不派发事件。
+  func activate(
+    _ script: String, expectedInput: String = "window.originalInput",
+    acceptedEvents: [String] = ["change"]
+  ) async throws -> [String: Any] {
     let body = """
       return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('actual file change missing')), 5000);
-        window.onActualFileChange = async (event) => {
+        const timer = setTimeout(() => reject(new Error('actual file terminal event missing')), 5000);
+        window.onActualFileOutcome = async (event) => {
+          if (!acceptedEvents.includes(event.type)) return;
           try {
             const input = event.target;
             const files = input.files;
@@ -348,8 +512,13 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
             const tail = first ? new Uint8Array(await first.slice(-1).arrayBuffer()) : [];
             const middle = first ? new Uint8Array(await first.slice(1024, 1025).arrayBuffer()) : [];
             const text = first && first.size < 1024 ? await first.text() : null;
+            const entries = await Promise.all(Array.from(files, async file => ({
+              name:file.name, relativePath:file.webkitRelativePath, size:file.size,
+              isFile:file instanceof input.ownerDocument.defaultView.File,
+              bytes:file.size < 1024 ? Array.from(new Uint8Array(await file.arrayBuffer())) : null
+            })));
             clearTimeout(timer);
-            resolve({name:first?.name, text, count:files.length, names:Array.from(files,x=>x.name),
+            resolve({event:event.type, value:input.value, name:first?.name, text, entries, count:files.length, names:Array.from(files,x=>x.name),
               sizes:Array.from(files,x=>x.size), isFile:first instanceof input.ownerDocument.defaultView.File, isFileList:files instanceof input.ownerDocument.defaultView.FileList,
               sameInput:input === (\(expectedInput)), connected:input.isConnected, originalPreserved:window.originalInput === document.getElementById('file'),
               trusted:event.isTrusted, firstByte:head[0]??null, lastByte:tail[0]??null, middleByte:middle[0]??null});
@@ -359,7 +528,7 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
       });
       """
     let value = try await webView.callAsyncJavaScript(
-      body, arguments: [:], in: nil, contentWorld: .page)
+      body, arguments: ["acceptedEvents": acceptedEvents], in: nil, contentWorld: .page)
     return try XCTUnwrap(value as? [String: Any])
   }
 
@@ -395,9 +564,10 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
     let response = coordinator.handlePrompt(prompt, defaultText: defaultText, frame: frame)
     if let response, let data = response.data(using: .utf8),
       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-      payload["status"] as? String == "released"
+      let status = payload["status"] as? String
     {
-      onReservationReleased?()
+      promptStatuses.append(status)
+      if status == "released" { onReservationReleased?() }
     }
     completionHandler(response)
   }
@@ -411,7 +581,11 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
   ) {
     panelCount += 1
     onPanel?()
-    coordinator.openPanel(parameters: parameters, frame: frame, completion: completionHandler)
+    coordinator.openPanel(parameters: parameters, frame: frame) { [weak self] urls in
+      completionHandler(urls)
+      self?.nativeCompletionCount += 1
+      self?.onNativeCompletion?()
+    }
   }
 
   /// 内存页面加载结束后才允许测试激活输入。
@@ -441,44 +615,49 @@ private final class HTMLFilePanelHarness: NSObject, WKUIDelegate, WKNavigationDe
     try? FileManager.default.removeItem(at: directory)
   }
 
-  /// 捕获 shadow DOM 时沿 composedPath 读取真实 input；仅观察真实 change。
+  /// 捕获 shadow DOM 时沿 composedPath 读取真实 input；仅观察浏览器 change/cancel。
   private static let page = """
     <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <input type="file" id="file"><label for="file" id="label">选择</label>
     <script>
     window.events = [];
     window.originalInput = document.getElementById('file');
+    // 沿真实事件路径保留原 input，取消与重复选择也交由 WebKit 决定。
     function observe(event) {
       const input = event.composedPath().find(x => x instanceof HTMLInputElement && x.type === 'file');
       if (!input) return;
       window.events.push(event.type);
-      if (window.onActualFileChange) window.onActualFileChange({target:input,isTrusted:event.isTrusted});
+      if (window.onActualFileOutcome) window.onActualFileOutcome({type:event.type,target:input,isTrusted:event.isTrusted});
     }
     document.addEventListener('change', observe, true);
+    document.addEventListener('cancel', observe, true);
     const originalAttach = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function(init) {
       const root = Reflect.apply(originalAttach,this,[init]);
       root.addEventListener('change',observe,true);
+      root.addEventListener('cancel',observe,true);
       return root;
     };
     </script>
     """
 }
 
-/// 无凭据的同源 HTML 夹具；与正式插件使用相同 scheme/host，不放宽 WebKit 文件源策略。
+/// 无凭据的独占 HTML 夹具；默认同源，也可提供不可信主机来验证正式来源策略。
 @MainActor
 private final class HTMLFileFixtureSchemeHandler: NSObject, WKURLSchemeHandler {
   private let directory: URL
+  private let host: String
 
-  /// 仅允许读取当前测试独占目录中的两个 HTML 页面，不提供任意磁盘资源。
-  init(directory: URL) {
+  /// 仅为指定测试主机读取独占目录中的两个页面；正式 coordinator 继续使用默认来源策略。
+  init(directory: URL, host: String) {
     self.directory = directory
+    self.host = host
     super.init()
   }
 
   /// 页面按真正虚拟源响应，iframe 的默认事件和安全源均由 WebKit 决定。
   func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-    guard let url = urlSchemeTask.request.url, url.host == "shell",
+    guard let url = urlSchemeTask.request.url, url.host == host,
       ["/index.html", "/child.html"].contains(url.path)
     else {
       urlSchemeTask.didFailWithError(URLError(.unsupportedURL))

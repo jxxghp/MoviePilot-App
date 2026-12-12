@@ -86,6 +86,7 @@
     <string name="mp_2484f5fd" formatted="false">Fit</string>
     <string name="mp_24e1b9a7" formatted="false">Five fields: minute, hour, day, month, weekday.</string>
     <string name="mp_24ebb954" formatted="false">Playback Preferences</string>
+    <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
     <string name="mp_27e4fe4c" formatted="false">OK</string>
@@ -154,6 +155,7 @@
     <string name="mp_44da0872" formatted="false">Native passkeys are not yet enabled on this server for this platform.</string>
     <string name="mp_4562024d" formatted="false">Apps</string>
     <string name="mp_45b9874b" formatted="false">Total imports</string>
+    <string name="mp_465d0b49" formatted="false">Camera or microphone access was not granted</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
     <string name="mp_47379809" formatted="false">Avatar loaded</string>
     <string name="mp_483f2e6e" formatted="false">Presets</string>
@@ -200,6 +202,7 @@
     <string name="mp_5b6bd8b2" formatted="false">Secure storage is unavailable. Unlock your device and try again.</string>
     <string name="mp_5c23b974" formatted="false">Add passkey</string>
     <string name="mp_5c8a9476" formatted="false">This installation</string>
+    <string name="mp_5e5103e0" formatted="false">Unable to open the file picker. Please try again</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\nSaved credentials, sign-in status and web data for this server will be removed.</string>
     <string name="mp_5ea60e8a" formatted="false">Live Session Sync</string>
     <string name="mp_5f83e7f6" formatted="false">Basic</string>
@@ -384,12 +387,15 @@
     <string name="mp_b7575d6f" formatted="false">System notifications</string>
     <string name="mp_b819becc" formatted="false">Customize recommendations</string>
     <string name="mp_b8d0b7f3" formatted="false">Members</string>
+    <string name="mp_b9352fb1" formatted="false">The system did not provide a readable file</string>
+    <string name="mp_b974f6bc" formatted="false">Photo Library</string>
     <string name="mp_b9efdd4c" formatted="false">No notification devices are paired with this account.</string>
     <string name="mp_ba3e98d2" formatted="false">Unable to load. Unlock your device, check the connection and retry.</string>
     <string name="mp_baf84751" formatted="false">Users</string>
     <string name="mp_bb370d56" formatted="false">Unable to load local lyrics.</string>
     <string name="mp_bbc7d362" formatted="false">Connect to server</string>
     <string name="mp_bc2b8f51" formatted="false">Starting local plugin runtime…</string>
+    <string name="mp_bc5b3c25" formatted="false">The system did not provide a valid local file</string>
     <string name="mp_bcc3a869" formatted="false">Video torrents</string>
     <string name="mp_bd03b5c1" formatted="false">Enabled. Only content allowed for the current account is displayed.</string>
     <string name="mp_bde0b46a" formatted="false">Passwords are stored securely on this device only. Verification codes are never saved.</string>
@@ -487,6 +493,7 @@
     <string name="mp_e5d49dd2" formatted="false">The authentication response is unsupported. Update the instance or check the server, then retry.</string>
     <string name="mp_e700d5fe" formatted="false">Server &amp; Account</string>
     <string name="mp_e77643fa" formatted="false">Retry Connection</string>
+    <string name="mp_e7964b23" formatted="false">Choose Files</string>
     <string name="mp_e91365cf" formatted="false">Free</string>
     <string name="mp_e923a968" formatted="false">Include Related Sources</string>
     <string name="mp_e9429323" formatted="false">Unable to remove saved credentials. Try again.</string>
@@ -539,6 +546,7 @@
     <string name="mp_fb1c7dc7" formatted="false">Main navigation</string>
     <string name="mp_fc2d686b" formatted="false">Installed Plugins &amp; Store</string>
     <string name="mp_fc58bba4" formatted="false">Customize discovery</string>
+    <string name="mp_fc77675a" formatted="false">Close the active camera or file picker first</string>
     <string name="mp_fcabadb2" formatted="false">Loading…</string>
     <string name="mp_fd099e4d" formatted="false">This plugin has no settings</string>
     <string name="mp_fd17e559" formatted="false">Music Scrobble</string>

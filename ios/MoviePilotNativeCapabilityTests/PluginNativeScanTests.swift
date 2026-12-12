@@ -7,6 +7,73 @@ import XCTest
 /// 实际 service 和 serial driver 的接线回归，不启动系统相机或权限弹窗。
 @MainActor
 final class PluginNativeScanTests: XCTestCase {
+  /// App 默认 service 与测试模块必须共享同一租约，cleanup 也须等待实际关闭确认。
+  func testDefaultServicesShareLeaseUntilCloseAcknowledgement() async throws {
+    let presented = expectation(description: "default-shared-service-presented")
+    var close: (() -> Void)?
+    var closeCalls = 0
+    var firstReplies: [String] = []
+    var secondReplies: [String] = []
+    let first = PluginNativeCapabilitiesService(
+      urlSession: URLSession(configuration: .ephemeral),
+      sendResponse: { _, _, _, error in firstReplies.append(error?.code ?? "success") },
+      sendDeviceEvent: { _, _ in }, sessionContextProvider: { nil }, nativeSessionProvider: { nil },
+      scanEnvironment: .init(
+        available: { true }, authorize: { true },
+        present: { _, _, _ in presented.fulfill() },
+        close: { _, completion in
+          closeCalls += 1
+          close = completion
+        }))
+    let second = PluginNativeCapabilitiesService(
+      urlSession: URLSession(configuration: .ephemeral),
+      sendResponse: { _, _, _, error in secondReplies.append(error?.code ?? "success") },
+      sendDeviceEvent: { _, _ in }, sessionContextProvider: { nil }, nativeSessionProvider: { nil },
+      scanEnvironment: .init(
+        available: { true },
+        authorize: {
+          XCTFail("默认共享租约被占用时不能再次申请权限")
+          return true
+        }, present: { _, _, _ in XCTFail("默认共享租约被占用时不能呈现第二个扫码界面") },
+        close: { _, completion in completion() }))
+    defer {
+      first.cleanup()
+      second.cleanup()
+      close?()
+    }
+
+    XCTAssertTrue(first.handle(type: "device.scanCode", requestId: "shared-A", payload: [:]))
+    await fulfillment(of: [presented], timeout: 2)
+    XCTAssertTrue(second.handle(type: "device.scanCode", requestId: "shared-B", payload: [:]))
+    XCTAssertEqual(secondReplies, ["SCAN_BUSY"])
+    let duringPresentation = PluginDeviceInteractionCoordinator.shared.acquire(
+      owner: UUID(), kind: "test-shared")
+    XCTAssertNil(duringPresentation)
+    if let duringPresentation {
+      PluginDeviceInteractionCoordinator.shared.release(duringPresentation)
+    }
+
+    first.cleanup()
+    XCTAssertEqual(firstReplies, ["HOST_DISPOSED"])
+    XCTAssertEqual(closeCalls, 1)
+    XCTAssertTrue(second.handle(type: "device.scanCode", requestId: "shared-C", payload: [:]))
+    XCTAssertEqual(secondReplies, ["SCAN_BUSY", "SCAN_BUSY"])
+    let duringClose = PluginDeviceInteractionCoordinator.shared.acquire(
+      owner: UUID(), kind: "test-shared")
+    XCTAssertNil(duringClose)
+    if let duringClose { PluginDeviceInteractionCoordinator.shared.release(duringClose) }
+
+    let acknowledgeClose = try XCTUnwrap(close)
+    acknowledgeClose()
+    let next = try XCTUnwrap(
+      PluginDeviceInteractionCoordinator.shared.acquire(owner: UUID(), kind: "test-shared"))
+    defer { PluginDeviceInteractionCoordinator.shared.release(next) }
+    acknowledgeClose()
+    XCTAssertTrue(PluginDeviceInteractionCoordinator.shared.owns(next))
+    XCTAssertEqual(firstReplies, ["HOST_DISPOSED"])
+    XCTAssertEqual(closeCalls, 1)
+  }
+
   /// camera picker 复用共享租约后也必须等待系统授权结束，不能在 cleanup 提前放锁。
   func testCameraPickerRetainsLeaseUntilLateGrantReturns() async throws {
     let gate = PluginDeviceInteractionCoordinator()

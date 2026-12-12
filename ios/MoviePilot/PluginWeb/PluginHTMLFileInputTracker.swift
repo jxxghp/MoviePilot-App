@@ -1,6 +1,6 @@
 import Foundation
 
-/// 实验性的文件输入激活追踪器；原生明确 busy 时阻止选择，文件内容仍由浏览器管理。
+/// 文件输入激活追踪器；原生明确 busy 时阻止选择，文件内容仍由浏览器管理。
 enum PluginHTMLFileInputTracker {
   /// 供 documentStart、page world、所有 frame 注入的脚本；物理关闭由原生 ACK 决定。
   static let source: String = #"""

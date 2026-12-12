@@ -341,6 +341,10 @@
       "value": "Playback Preferences"
     },
     {
+      "name": "mp_2734d825",
+      "value": "Take Photo or Video"
+    },
+    {
       "name": "mp_273926ce",
       "value": "Show media names"
     },
@@ -613,6 +617,10 @@
       "value": "Total imports"
     },
     {
+      "name": "mp_465d0b49",
+      "value": "Camera or microphone access was not granted"
+    },
+    {
       "name": "mp_46fb4a2a",
       "value": "Site Resources"
     },
@@ -795,6 +803,10 @@
     {
       "name": "mp_5c8a9476",
       "value": "This installation"
+    },
+    {
+      "name": "mp_5e5103e0",
+      "value": "Unable to open the file picker. Please try again"
     },
     {
       "name": "mp_5e8c6fba",
@@ -1533,6 +1545,14 @@
       "value": "Members"
     },
     {
+      "name": "mp_b9352fb1",
+      "value": "The system did not provide a readable file"
+    },
+    {
+      "name": "mp_b974f6bc",
+      "value": "Photo Library"
+    },
+    {
       "name": "mp_b9efdd4c",
       "value": "No notification devices are paired with this account."
     },
@@ -1555,6 +1575,10 @@
     {
       "name": "mp_bc2b8f51",
       "value": "Starting local plugin runtime…"
+    },
+    {
+      "name": "mp_bc5b3c25",
+      "value": "The system did not provide a valid local file"
     },
     {
       "name": "mp_bcc3a869",
@@ -1945,6 +1969,10 @@
       "value": "Retry Connection"
     },
     {
+      "name": "mp_e7964b23",
+      "value": "Choose Files"
+    },
+    {
       "name": "mp_e91365cf",
       "value": "Free"
     },
@@ -2151,6 +2179,10 @@
     {
       "name": "mp_fc58bba4",
       "value": "Customize discovery"
+    },
+    {
+      "name": "mp_fc77675a",
+      "value": "Close the active camera or file picker first"
     },
     {
       "name": "mp_fcabadb2",
