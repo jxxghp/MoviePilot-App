@@ -16,7 +16,7 @@ import uuid
 
 
 TARGET = "MoviePilotNativeCapabilityTests"
-TEST_CLASS = f"{TARGET}/PluginNativeScanTests"
+TEST_CLASS = TARGET
 DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
 
 
@@ -66,7 +66,7 @@ def isolate_test_run(products):
     target = native_targets(plan)[0]
     if not target.get("IsAppHostedTestBundle") or target.get("IsUITestBundle"):
         raise RuntimeError("原生能力测试必须使用真实 App-hosted 目标")
-    # 完整类由命令行指定，不能继承旧方法筛选或跳过列表。
+    # 执行整个原生目标，新增测试类也须进入默认门禁，不能继承旧方法筛选或跳过列表。
     target.pop("OnlyTestIdentifiers", None)
     target.pop("SkipTestIdentifiers", None)
     target["DependentProductPaths"] = [path for path in target.get("DependentProductPaths", [])

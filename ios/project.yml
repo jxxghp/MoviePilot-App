@@ -108,7 +108,6 @@ targets:
       - path: MoviePilotNativeCapabilityTests
     dependencies:
       - target: MoviePilot
-      - package: MoviePilotCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.moviepilot.app.nativecapabilitytests
