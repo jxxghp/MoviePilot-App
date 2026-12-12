@@ -96,6 +96,17 @@ class MoviePilotRepository(context: Context) {
 
     private val sessionLock = Any()
     private var sessionGeneration = 0L
+    private val _globalSearchSession = MutableStateFlow<Any>(Any())
+    /** 搜索内存上下文的匿名认证资格；同身份重新登录也会通知页面，无地址、账号或令牌。 */
+    val globalSearchSession: StateFlow<Any> = _globalSearchSession.asStateFlow()
+
+    /** 在认证锁下捕获搜索资格，用于主机回归和非 Compose 调用方。 */
+    fun captureGlobalSearchSession(): Any = synchronized(sessionLock) { _globalSearchSession.value }
+
+    /** 仅当前认证代次可回填搜索结果，用户资料水合不使现有搜索失效。 */
+    fun isGlobalSearchSessionCurrent(owner: Any): Boolean = synchronized(sessionLock) {
+        owner === _globalSearchSession.value
+    }
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
     private val notificationSyncSessionOwner = Any()
@@ -314,6 +325,7 @@ class MoviePilotRepository(context: Context) {
     private fun setSession(next: SessionState, advancesGeneration: Boolean = true) = synchronized(sessionLock) {
         if (advancesGeneration) {
             sessionGeneration++
+            _globalSearchSession.value = Any()
             _pluginInstalledListSync.value = null
             cachedInstalledPlugins = null
             cachedMarketPlugins = null

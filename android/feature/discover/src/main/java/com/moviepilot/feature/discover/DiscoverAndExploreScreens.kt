@@ -2841,8 +2841,7 @@ fun ExploreScreen(
 @Composable
 fun GlobalSearchScreen(
     repository: MoviePilotRepository,
-    initialQuery: String = "",
-    initialKind: String = "media",
+    searchState: GlobalSearchState,
     onBack: () -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenPerson: (com.moviepilot.rustbridge.MediaPersonDto) -> Unit = {},
@@ -2850,6 +2849,8 @@ fun GlobalSearchScreen(
     onPlayLibraryItem: (MediaPlaybackRequest) -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val searchSessionOwner by repository.globalSearchSession.collectAsState()
+    searchState.bindSession(searchSessionOwner) { repository.isGlobalSearchSessionCurrent(searchSessionOwner) }
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -2858,18 +2859,18 @@ fun GlobalSearchScreen(
     val musicCols = AdaptiveDeviceLayout.squareGridColumns()
     val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf(initialQuery) }
-    var kind by remember { mutableStateOf(initialKind) }
-    var results by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
+    var query by searchState.query
+    var kind by searchState.kind
+    val results by searchState.results
+    val isSearching by searchState.isSearching
     var playError by remember { mutableStateOf<String?>(null) }
     var seriesPickerTarget by remember { mutableStateOf<MediaCardItem?>(null) }
     var resolvingMusicId by remember { mutableStateOf<String?>(null) }
 
-    var mediaSources by remember { mutableStateOf<List<MediaSearchSourceDto>>(emptyList()) }
-    var isLoadingSources by remember { mutableStateOf(false) }
-    var selectedSourcesByKind by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    var libraryTypeFilter by remember { mutableStateOf("全部") }
+    val mediaSources by searchState.mediaSources
+    val isLoadingSources by searchState.isLoadingSources
+    var selectedSourcesByKind by searchState.selectedSourcesByKind
+    var libraryTypeFilter by searchState.libraryTypeFilter
     var showSourceMenu by remember { mutableStateOf(false) }
     var showLibraryTypeMenu by remember { mutableStateOf(false) }
 
@@ -2891,37 +2892,36 @@ fun GlobalSearchScreen(
         if (availableSourcesForKind.isEmpty()) raw else raw.intersect(availableSourcesForKind.map { it.id }.toSet())
     }
 
-    LaunchedEffect(Unit) {
-        isLoadingSources = true
-        val loaded = repository.fetchMediaSearchSources()
-        mediaSources = loaded
-        isLoadingSources = false
+    LaunchedEffect(searchState, searchSessionOwner) {
+        searchState.loadSources { repository.fetchMediaSearchSources() }
     }
 
-    LaunchedEffect(query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled) {
-        if (!musicFeatureEnabled && kind == "music") { kind = "media"; results = emptyList(); return@LaunchedEffect }
+    LaunchedEffect(searchState, searchSessionOwner, query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled) {
+        if (!musicFeatureEnabled && kind == "music") { kind = "media"; searchState.clearResults(); return@LaunchedEffect }
         if (!musicFeatureEnabled && libraryTypeFilter == "音乐") { libraryTypeFilter = "全部"; return@LaunchedEffect }
         playError = null
         if (query.isNotBlank()) {
-            isSearching = true
             val libTypes = if (kind == "library" && libraryTypeFilter != "全部") {
                 listOf(libraryTypeFilter)
             } else {
                 if (!musicFeatureEnabled && kind == "library") listOf("电影", "电视剧") else emptyList()
             }
-            results = repository.searchMedia(
-                keyword = query,
-                kind = kind,
-                page = 1,
-                sources = activeSelectedSources,
-                libraryTypes = libTypes,
-            ).filter { repository.allowsMediaType(it.type) }
-            isSearching = false
+            val request = GlobalSearchRequest(query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled)
+            searchState.search(request) {
+                repository.searchMedia(
+                    keyword = request.query,
+                    kind = request.kind,
+                    page = 1,
+                    sources = request.sources,
+                    libraryTypes = libTypes,
+                ).filter { repository.allowsMediaType(it.type) }
+            }
         } else {
-            results = emptyList()
+            searchState.clearResults()
         }
     }
 
+    /** 播放队列取自当前条目保留的结果，详情返回后仍对应同一搜索上下文。 */
     fun buildMusicSearchQueue(): List<MediaPlaybackRequest> =
         results.mapIndexed { idx, entry ->
             MediaPlaybackRequest(
@@ -2940,6 +2940,7 @@ fun GlobalSearchScreen(
             )
         }
 
+    /** 只为用户选中的当前音乐结果解析播放地址。 */
     fun playMusicResultAt(index: Int) {
         val item = results.getOrNull(index) ?: return
         if (resolvingMusicId != null) return
@@ -3249,6 +3250,7 @@ fun GlobalSearchScreen(
                 }
             } else if (kind == "person") {
                 LazyVerticalGrid(
+                    state = searchState.personGridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3289,6 +3291,7 @@ fun GlobalSearchScreen(
                 }
             } else if (kind == "music") {
                 LazyVerticalGrid(
+                    state = searchState.musicGridState,
                     columns = GridCells.Fixed(musicCols),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3369,6 +3372,7 @@ fun GlobalSearchScreen(
                     if (kind == "library") results.filter { it.type == "音乐" } else emptyList()
                 }
                 LazyVerticalGrid(
+                    state = searchState.posterGridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -81,6 +81,7 @@ def main():
                              "testNativeSubscriptionAirTimeAndLongPressMenu",
                              "testIPadLoginAndColdLaunchWithSidebarTabs", "testAdaptiveIPadAndDuoNavigationShowcase",
                              "testNativeDiscoverLoadsArtworkAndPaginatedDetail"]
+        supported.append("testNativeMediaSearchOnlySubmitsOnActionAndRetries")
         if set(args.only_test) - set(supported):
             raise ValueError("只能选择已声明的 smoke 用例")
         tests = list(dict.fromkeys(args.only_test))

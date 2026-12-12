@@ -111,6 +111,7 @@ import com.moviepilot.feature.dashboard.WorkspaceHubScreen
 import com.moviepilot.feature.discover.DiscoverScreen
 import com.moviepilot.feature.discover.ExploreScreen
 import com.moviepilot.feature.discover.GlobalSearchScreen
+import com.moviepilot.feature.discover.GlobalSearchState
 import com.moviepilot.feature.discover.MediaServerLibraryScreen
 import com.moviepilot.feature.discover.MusicAlbumDetailScreen
 import com.moviepilot.feature.discover.MusicArtistDetailScreen
@@ -271,9 +272,13 @@ sealed interface AppRoute {
     data object Appearance : AppRoute
 }
 
-private data class BackStackEntry(
+/** 单个子路由的身份及内存上下文；搜索状态与条目同寿命，不随详情画面退出 Composition 而重建。 */
+internal data class BackStackEntry(
     val stateKey: String,
     val route: AppRoute,
+    val searchState: GlobalSearchState? = (route as? AppRoute.GlobalSearch)?.let {
+        GlobalSearchState(it.query, it.kind)
+    },
 )
 
 /** 判断目标路由是否受后端 `APP_RESOURCE_SEARCH_ENABLE` 开关管控。 */
@@ -488,8 +493,10 @@ fun MoviePilotRootShell(
     val currentRoute: AppRoute = activeStack.lastOrNull()?.route ?: AppRoute.TabRoot
     val currentStateKey: String = activeStack.lastOrNull()?.stateKey ?: "tab_root_${selectedTab.id}"
 
+    /** 清空标签下的路由及其私有搜索上下文，最终离开后不能复用旧结果。 */
     fun clearTabStack(tab: MainTab) {
         tabStacks[tab].orEmpty().forEach { entry ->
+            entry.searchState?.close()
             saveableStateHolder.removeState(entry.stateKey)
             mediaZoomController.releaseRoute(entry.stateKey)
         }
@@ -517,6 +524,7 @@ fun MoviePilotRootShell(
         }
     }
 
+    /** 每次入栈创建独立条目，重复搜索入口也不会与仍在栈中的搜索共享结果。 */
     fun pushRoute(route: AppRoute, targetTab: MainTab = currentSelectedTab()) {
         if (route == AppRoute.TabRoot) {
             clearTabStack(targetTab)
@@ -545,11 +553,13 @@ fun MoviePilotRootShell(
         tabStacks[targetTab] = currentList + entry
     }
 
+    /** 只销毁实际弹出的条目，详情返回时保留其下方搜索条目的完整状态。 */
     fun popRoute() {
         val activeTab = currentSelectedTab()
         val currentList = tabStacks[activeTab].orEmpty()
         if (currentList.isNotEmpty()) {
             val popped = currentList.last()
+            popped.searchState?.close()
             saveableStateHolder.removeState(popped.stateKey)
             tabStacks[activeTab] = currentList.dropLast(1)
         }
@@ -1805,7 +1815,7 @@ fun MoviePilotRootShell(
                                         }
 
                                         AnimatedContent(
-                                            targetState = Pair(currentRoute, currentStateKey),
+                                            targetState = Triple(currentRoute, currentStateKey, activeStack.lastOrNull()?.searchState),
                                             transitionSpec = {
                                                 val targetZoomed = !isTelevision &&
                                                     (targetState.first is AppRoute.MediaDetail || targetState.first is AppRoute.MediaServerDetail) &&
@@ -1825,7 +1835,7 @@ fun MoviePilotRootShell(
                                                 }
                                             },
                                             label = "mpMainRouter",
-                                        ) { (route, stateKey) ->
+                                        ) { (route, stateKey, routeSearchState) ->
                                             if (route == AppRoute.TabRoot) {
                                                 Spacer(Modifier.fillMaxSize())
                                             } else {
@@ -1895,16 +1905,17 @@ fun MoviePilotRootShell(
                                                                     repository.logout()
                                                                         },
                                                                     )
-                                                                    is AppRoute.GlobalSearch -> GlobalSearchScreen(
-                                                                        repository = repository,
-                                                                        initialQuery = route.query,
-                                                                        initialKind = route.kind,
-                                                                        onBack = ::popRoute,
-                                                                        onOpenMedia = ::openMediaSmart,
-                                                                        onOpenPerson = { pushRoute(AppRoute.PersonDetail(it)) },
-                                                                        onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
-                                                                        onPlayLibraryItem = ::startPlayback,
-                                                                    )
+                                                                    is AppRoute.GlobalSearch -> {
+                                                                        GlobalSearchScreen(
+                                                                            repository = repository,
+                                                                            searchState = checkNotNull(routeSearchState),
+                                                                            onBack = ::popRoute,
+                                                                            onOpenMedia = ::openMediaSmart,
+                                                                            onOpenPerson = { pushRoute(AppRoute.PersonDetail(it)) },
+                                                                            onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
+                                                                            onPlayLibraryItem = ::startPlayback,
+                                                                        )
+                                                                    }
                                                                     is AppRoute.MediaDetail -> MediaDetailScreen(
                                                                         item = route.item,
                                                                         repository = repository,
