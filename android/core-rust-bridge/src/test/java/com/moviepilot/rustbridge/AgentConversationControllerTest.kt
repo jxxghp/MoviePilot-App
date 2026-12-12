@@ -383,6 +383,139 @@ class AgentConversationControllerTest {
         assertFalse(controller.messages.any { it.content.contains("private") })
     }
 
+    /** 外来 done 只提示恢复，不能取消当前 HTTP 收集或妨碍其后续正文与真实终态。 */
+    @Test fun foreignDoneKeepsCollectingOwnedFramesAfterRecoveryNotice() {
+        assertForeignTerminalKeepsCollecting("done")
+    }
+
+    /** 外来 error 同样不能把当前请求提前标失败，历史与并行主流都必须保留。 */
+    @Test fun foreignErrorKeepsCollectingOwnedFramesAfterRecoveryNotice() {
+        assertForeignTerminalKeepsCollecting("error")
+    }
+
+    /** 外来终态的伪 steering 头不能污染双层通道，否则后续正文或真实 done 无法解除 busy。 */
+    @Test fun foreignSteeringTerminalCannotKeepOwnedDoneBusy() = scenario {
+        controller.openSession("s")
+        history(0).reply.complete(historyValue("s", "既有历史").copy(isProcessing = true))
+        until { !controller.state.value.loading }
+        assertTrue(controller.state.value.busy)
+        val historyBefore = AgentConversationCodec.encodeMessage(controller.messages.single())
+        assertTrue(controller.send(payload("问题"))); val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s","assistant_message_id":"wire-main"}""")
+        main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"前半"}""")
+        until { controller.messages.any { it.id == "wire-main" && it.content == "前半" } }
+        val before = AgentConversationCodec.encodeMessages(controller.messages)
+        main.emit("""{"type":"done","assistant_message_id":"history-既有历史","message":"foreign-private-terminal"}""", control = "steering")
+        until { controller.state.value.noticeIsError }
+        assertEquals(before, AgentConversationCodec.encodeMessages(controller.messages))
+        assertFalse(main.cancelled)
+        assertTrue(controller.state.value.notice.contains("重新打开会话记录"))
+        assertFalse(controller.state.value.notice.contains("private"))
+        main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"后半"}""")
+        main.emit("""{"type":"done","assistant_message_id":"wire-main"}""")
+        main.close()
+        until { main.cancelled && !controller.state.value.busy }
+        assertEquals("前半后半", controller.messages.single { it.id == "wire-main" }.content)
+        assertEquals("done", controller.messages.single { it.id == "wire-main" }.status)
+        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+    }
+
+    /** 恢复提示后真的坏嵌套仍终止所属请求，不能因先前恢复被误标 failed 而吞掉格式错误。 */
+    @Test fun malformedStructureAfterRecoveryStillEndsOwningRequest() {
+        assertRecoveryThenTerminalFailure("malformed")
+    }
+
+    /** 恢复提示后自家 error 仍保留部分正文、关闭本请求并显示真实业务错误。 */
+    @Test fun ownedErrorAfterRecoveryStillEndsOwningRequest() {
+        assertRecoveryThenTerminalFailure("own-error")
+    }
+
+    /** 恢复提示后无终态 EOF 仍应中断收口，不能无限保持 busy 或伪造完成。 */
+    @Test fun unfinishedEofAfterRecoveryStillEndsOwningRequest() {
+        assertRecoveryThenTerminalFailure("eof")
+    }
+
+    /** 穿过真实异步收集验证恢复后同一请求仍可推进，另一流与历史完全不受外来终态影响。 */
+    private fun assertForeignTerminalKeepsCollecting(type: String) = scenario {
+        loadCard()
+        val historyBefore = AgentConversationCodec.encodeMessage(controller.messages.single())
+        assertTrue(controller.send(payload("主问"))); val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s","assistant_message_id":"wire-main"}""")
+        main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"主文"}""")
+        assertTrue(controller.send(payload("并行问"))); val parallel = stream(1)
+        parallel.emit("""{"type":"start","session_id":"s","assistant_message_id":"wire-parallel"}""")
+        parallel.emit("""{"type":"delta","assistant_message_id":"wire-parallel","content":"并行文"}""")
+        until { controller.messages.any { it.content == "主文" } && controller.messages.any { it.content == "并行文" } }
+        val before = AgentConversationCodec.encodeMessages(controller.messages)
+        val parallelBefore = AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "wire-parallel" })
+        main.emit("""{"type":"$type","assistant_message_id":"wire-parallel","message":"foreign-private-terminal"}""")
+        until { controller.state.value.noticeIsError }
+        assertTrue(controller.state.value.notice.contains("重新打开会话记录"))
+        assertFalse(controller.state.value.notice.contains("private"))
+        assertEquals(before, AgentConversationCodec.encodeMessages(controller.messages))
+        assertFalse(main.cancelled)
+        assertFalse(parallel.cancelled)
+        assertTrue(controller.state.value.busy)
+        main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"继续"}""")
+        until { controller.messages.any { it.id == "wire-main" && it.content == "主文继续" } }
+        assertEquals(parallelBefore, AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "wire-parallel" }))
+        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+        main.emit("""{"type":"done","assistant_message_id":"wire-main"}"""); main.close()
+        until { main.cancelled }
+        assertEquals("done", controller.messages.single { it.id == "wire-main" }.status)
+        assertTrue(controller.state.value.busy)
+        parallel.emit("""{"type":"delta","assistant_message_id":"wire-parallel","content":"继续"}""")
+        parallel.emit("""{"type":"done","assistant_message_id":"wire-parallel"}"""); parallel.close()
+        until { !controller.state.value.busy }
+        assertEquals("并行文继续", controller.messages.single { it.id == "wire-parallel" }.content)
+        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+    }
+
+    /** 非致命身份恢复后再投真实失败，确认当前失败路径仍可清理，另一条 HTTP 与历史可继续。 */
+    private fun assertRecoveryThenTerminalFailure(failure: String) = scenario {
+        loadCard()
+        val historyBefore = AgentConversationCodec.encodeMessage(controller.messages.single())
+        assertTrue(controller.send(payload("主问"))); val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s","assistant_message_id":"wire-main"}""")
+        main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"部分"}""")
+        main.emit("""{"type":"tool","assistant_message_id":"wire-main","tool_id":"owned-tool","tool_name":"search","status":"running"}""")
+        assertTrue(controller.send(payload("并行问"))); val parallel = stream(1)
+        parallel.emit("""{"type":"delta","content":"并行保持"}""")
+        until { controller.messages.any { it.content == "部分" && it.tools.size == 1 } && controller.messages.any { it.content == "并行保持" } }
+        val parallelBefore = AgentConversationCodec.encodeMessage(controller.messages.single { it.content == "并行保持" })
+        main.emit("""{"type":"done","assistant_message_id":"a"}""")
+        until { controller.state.value.noticeIsError }
+        assertFalse(main.cancelled)
+        when (failure) {
+            "malformed" -> main.emit("""{"type":"attachment","assistant_message_id":"wire-main","attachment":{"kind":"file","url":false}}""")
+            "own-error" -> {
+                main.emit("""{"type":"error","assistant_message_id":"wire-main","message":"合成业务错误"}""")
+                main.close()
+            }
+            else -> main.close()
+        }
+        until { main.cancelled }
+        val message = controller.messages.single { it.id == "wire-main" }
+        assertEquals("部分", message.content)
+        assertEquals("error", message.status)
+        assertEquals("error", message.tools.single().status)
+        assertTrue(message.attachments.isEmpty())
+        assertTrue(controller.state.value.noticeIsError)
+        assertTrue(controller.state.value.notice.contains(when (failure) {
+            "malformed" -> "响应格式无效"
+            "own-error" -> "合成业务错误"
+            else -> "连接中断"
+        }))
+        assertEquals(parallelBefore, AgentConversationCodec.encodeMessage(controller.messages.single { it.content == "并行保持" }))
+        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+        assertTrue(controller.state.value.busy)
+        assertFalse(parallel.cancelled)
+        parallel.emit("""{"type":"delta","content":"继续"}""")
+        parallel.emit("""{"type":"done"}"""); parallel.close()
+        until { !controller.state.value.busy }
+        assertEquals("并行保持继续", controller.messages.single { it.content.startsWith("并行保持") }.content)
+    }
+
     /** 业务 done 后发生真实传输错误仍必须给出准确网络错误。 */
     @Test fun transportFailureAfterBusinessDoneStillReportsFailure() = scenario {
         controller.send(payload("问题")); val main = stream(0)

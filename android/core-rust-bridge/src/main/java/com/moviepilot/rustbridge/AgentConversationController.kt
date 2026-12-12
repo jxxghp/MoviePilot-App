@@ -317,10 +317,9 @@ class AgentConversationController(
         job.start()
     }
 
-    /** 全帧预检后归约，坏帧只关闭所属网络请求，原始内容不会进入公开错误。 */
+    /** 全帧预检后归约；外来身份仅提示恢复，坏结构才关闭所属请求，错误不泄露原文。 */
     private fun receive(frame: NativeAgentSseFrame, request: AgentConversationLiveRequest) {
         if (!acceptsRequest(request)) return
-        if (frame.controlHeader?.equals("steering", ignoreCase = true) == true) request.channel = "steering"
         try {
             val previousSession = sessionId
             val result = adapter.apply(frame.event.event, frame.event.data, frame.controlHeader, request.context)
@@ -328,10 +327,11 @@ class AgentConversationController(
                 rememberAlias(previousSession, sessionId)
             }
             if (result.kind == "recoveryRequired") {
-                request.failed = true
-                showResult(adapter.failRequest("会话内容身份发生变化，请重新打开会话记录。", request.context))
-                throw IllegalArgumentException("AGENT_RECOVERY_REQUIRED")
+                setNotice("会话内容身份发生变化，请重新打开会话记录。", true)
+                changed()
+                return
             }
+            if (frame.controlHeader?.equals("steering", ignoreCase = true) == true) request.channel = "steering"
             showResult(result)
             if (result.isError) request.failed = true
             if (!adapter.isRequestOpen(request.context) && request.channel != "steering") adapter.isProcessing = false

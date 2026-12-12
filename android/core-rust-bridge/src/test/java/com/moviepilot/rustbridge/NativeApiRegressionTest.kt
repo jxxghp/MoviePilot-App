@@ -17,8 +17,15 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -4380,6 +4387,191 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 外来无正文 done 不能关闭真实 POST 流，历史和并行目标都只产生恢复提示。 */
+    @Test fun agentControllerForeignDoneWithoutBodyKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"$target"}""")
+        }
+    }
+
+    /** 外来 done 的正文既不能写入旧消息，也不能使当前请求丢掉自有后续工具和正文。 */
+    @Test fun agentControllerForeignDoneWithBodyKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"$target","message":"不得写入的外来正文"}""")
+        }
+    }
+
+    /** 外来 error 不冒充所属请求失败，当前与并行真实 Call 在自有终态前保持开放。 */
+    @Test fun agentControllerForeignErrorKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"error","assistant_message_id":"$target","message":"不得展示的外来失败"}""")
+        }
+    }
+
+    /** 恢复提示不能吞掉稍后真正属于当前请求的 error，其他真实流仍继续完成。 */
+    @Test fun agentControllerOwnedErrorAfterForeignTerminalStillFailsRealStream() = runBlocking {
+        assertAgentControllerSseBoundary(
+            """{"type":"error","assistant_message_id":"history-wire","message":"外来失败"}""", ending = "error",
+        )
+    }
+
+    /** 忽略外来 done 后的真实 EOF 仍是未完成回复，不能把工具或部分正文伪装为成功。 */
+    @Test fun agentControllerEofAfterForeignTerminalStillFailsRealStream() = runBlocking {
+        assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"history-wire"}""", ending = "EOF")
+    }
+
+    /** 外来身份不豁免整帧结构校验，坏身份、坏正文和缺失错误正文仍只取消所属真实 Call。 */
+    @Test fun agentControllerMalformedTerminalStillCancelsOnlyItsRealStream() = runBlocking {
+        for (frame in listOf(
+            """{"type":"done","assistant_message_id":false}""",
+            """{"type":"error","assistant_message_id":"history-wire","message":{"unsafe":"不得展示的坏帧"}}""",
+            """{"type":"error","assistant_message_id":"history-wire"}""",
+        )) assertAgentControllerSseBoundary(frame, malformed = true)
+    }
+
+    /**
+     * 通过真实登录、历史 HTTP、分阶段 SSE、Rust 分帧与缓存 Controller 验证终态边界。
+     * 每批字节先 flush，再等待生产呈现状态确认；自有尾帧只在断言开放状态后由测试放行。
+     */
+    private suspend fun assertAgentControllerSseBoundary(
+        foreignFrame: String,
+        ending: String = "done",
+        malformed: Boolean = false,
+    ) {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture().use { api ->
+                val repo = repository()
+                api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    val historyBefore = withContext(dispatcher) {
+                        assertEquals(listOf("history-wire"), controller.messages.map { it.id })
+                        AgentConversationCodec.encodeMessage(controller.messages.single())
+                    }
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "main") })) }
+                    val main = api.stream("main")
+                    main.write(
+                        """{"type":"start","session_id":"session","assistant_message_id":"current-wire"}""",
+                        """{"type":"delta","assistant_message_id":"current-wire","content":"当前前段"}""",
+                        """{"type":"thinking","assistant_message_id":"current-wire","status":"running","started_at":1001}""",
+                        """{"type":"tool","assistant_message_id":"current-wire","tool_id":"current-tool","tool_name":"search","message":"当前查询","status":"running"}""",
+                    )
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.id == "current-wire" && it.tools.singleOrNull()?.status == "running" }
+                    }
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "parallel") })) }
+                    val parallel = api.stream("parallel")
+                    parallel.write(
+                        """{"type":"start","session_id":"session","assistant_message_id":"parallel-wire"}""",
+                        """{"type":"delta","assistant_message_id":"parallel-wire","content":"并行前段"}""",
+                        """{"type":"tool","assistant_message_id":"parallel-wire","tool_id":"parallel-tool","tool_name":"search","message":"并行查询","status":"running"}""",
+                    )
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.id == "parallel-wire" && it.tools.singleOrNull()?.status == "running" }
+                    }
+                    val before = withContext(dispatcher) { AgentConversationCodec.encodeMessages(controller.messages) }
+                    val parallelBefore = withContext(dispatcher) {
+                        AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" })
+                    }
+                    main.write(foreignFrame)
+                    awaitAgentControllerState(controller, dispatcher) { controller.state.value.notice.isNotEmpty() }
+                    val currentCall = api.call("main")
+                    val parallelCall = api.call("parallel")
+                    withContext(dispatcher) {
+                        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+                        assertEquals(parallelBefore,
+                            AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" }))
+                        assertTrue(controller.state.value.busy)
+                        if (malformed) {
+                            assertEquals("智能助手响应格式无效，已停止接收本次回复。", controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertEquals("error", controller.messages.single { it.id == "current-wire" }.status)
+                            assertEquals("当前前段", controller.messages.single { it.id == "current-wire" }.content)
+                        } else {
+                            assertEquals("会话内容身份发生变化，请重新打开会话记录。", controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertEquals("外来终态不能修改任何消息、工具或思考状态", before,
+                                AgentConversationCodec.encodeMessages(controller.messages))
+                        }
+                    }
+                    if (malformed) {
+                        currentCall.awaitFinished()
+                        assertTrue(currentCall.call.isCanceled())
+                    } else {
+                        assertFalse("外来终态不能取消实际 Call", currentCall.call.isCanceled())
+                        assertEquals(0, currentCall.terminations.get())
+                        if (ending == "done") main.write(
+                            """{"type":"tool","assistant_message_id":"current-wire","tool_id":"current-tool","tool_name":"search","message":"完成","status":"done"}""",
+                            """{"type":"delta","assistant_message_id":"current-wire","content":"自有后段"}""",
+                            """{"type":"done","assistant_message_id":"current-wire"}""",
+                        ) else if (ending == "error") main.write(
+                            """{"type":"error","assistant_message_id":"current-wire","message":"所属请求执行失败"}""",
+                        )
+                        main.finish()
+                        awaitAgentControllerState(controller, dispatcher) {
+                            controller.messages.single { it.id == "current-wire" }.status == if (ending == "done") "done" else "error"
+                        }
+                        currentCall.awaitFinished()
+                        assertEquals(0, currentCall.failures.get())
+                        withContext(dispatcher) {
+                            val own = controller.messages.single { it.id == "current-wire" }
+                            assertEquals(if (ending == "done") "当前前段自有后段" else "当前前段", own.content)
+                            assertEquals(if (ending == "done") "done" else "error", own.tools.single().status)
+                            assertEquals(false, own.thinking)
+                            assertEquals(when (ending) {
+                                "error" -> "所属请求执行失败"
+                                "EOF" -> "智能助手连接中断，请重新打开会话记录。"
+                                else -> "会话内容身份发生变化，请重新打开会话记录。"
+                            }, controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertTrue("当前终态不能结束另一真实请求", controller.state.value.busy)
+                        }
+                    }
+                    assertFalse("并行 Call 不受当前拒绝或失败影响", parallelCall.call.isCanceled())
+                    assertEquals(0, parallelCall.terminations.get())
+                    withContext(dispatcher) {
+                        assertEquals(parallelBefore,
+                            AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" }))
+                    }
+                    parallel.write(
+                        """{"type":"tool","assistant_message_id":"parallel-wire","tool_id":"parallel-tool","tool_name":"search","message":"完成","status":"done"}""",
+                        """{"type":"delta","assistant_message_id":"parallel-wire","content":"并行后段"}""",
+                        """{"type":"done","assistant_message_id":"parallel-wire"}""",
+                    )
+                    parallel.finish()
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    parallelCall.awaitFinished()
+                    assertEquals(1, currentCall.terminations.get())
+                    assertEquals(1, parallelCall.terminations.get())
+                    assertEquals(0, parallelCall.failures.get())
+                    withContext(dispatcher) {
+                        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+                        val other = controller.messages.single { it.id == "parallel-wire" }
+                        assertEquals("并行前段并行后段", other.content)
+                        assertEquals("done", other.status)
+                        assertEquals("done", other.tools.single().status)
+                    }
+                    assertEquals(listOf(
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                    ), api.requests.filter { it.second.contains("/message/agent/") })
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 在 Controller 的串行 owner 上等待实际呈现更新，不使用固定 sleep 代替网络阶段握手。 */
+    private suspend fun awaitAgentControllerState(
+        controller: AgentConversationController,
+        dispatcher: CoroutineDispatcher,
+        ready: () -> Boolean,
+    ) = withTimeout(5_000) { withContext(dispatcher) { controller.state.first { ready() } } }
+
     /** 同源附件保留资源 Cookie；即使同主机不同端口，跨源公开附件也不得携带实例凭据。 */
     @Test fun agentDownloadKeepsCanonicalBytesAndSameOriginCredentials() = runBlocking {
         ApiFixture().use { api ->
@@ -4816,6 +5008,333 @@ private class ApiFixture : AutoCloseable {
     override fun close() {
         server.shutdown()
         if (handlerErrors.isNotEmpty()) throw AssertionError("回环合同处理失败", handlerErrors.first())
+    }
+}
+
+/** 真实登录、历史和可逐批放行的回环 SSE 服务，不替换 Repository、OkHttp 或 Rust 分帧。 */
+private class AgentControllerSseFixture : AutoCloseable {
+    private val executor = java.util.concurrent.Executors.newCachedThreadPool()
+    private val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<java.net.Socket>()
+    private val streams = java.util.concurrent.ConcurrentHashMap<String, AgentControllerLiveSse>()
+    private val ready = mapOf(
+        "main" to kotlinx.coroutines.CompletableDeferred<AgentControllerLiveSse>(),
+        "parallel" to kotlinx.coroutines.CompletableDeferred<AgentControllerLiveSse>(),
+    )
+    private val calls = java.util.concurrent.ConcurrentHashMap<String, AgentControllerObservedCall>()
+    private val callsByInstance = java.util.concurrent.ConcurrentHashMap<okhttp3.Call, AgentControllerObservedCall>()
+    private val handlerErrors = CopyOnWriteArrayList<Throwable>()
+    private var observedClient: okhttp3.OkHttpClient? = null
+    @Volatile private var closing = false
+    val requests = CopyOnWriteArrayList<Pair<String, String>>()
+    /** 使用系统分配的回环端口，凭据和流均限定同一合成实例。 */
+    val base: String get() = "http://127.0.0.1:${server.localPort}"
+    private val acceptor = Thread({ acceptConnections() }, "synthetic-agent-sse-acceptor")
+
+    init {
+        acceptor.isDaemon = true
+        acceptor.start()
+    }
+
+    /** 只接受本案例回环连接，每个 HTTP 请求独占线程，两个 SSE 的阶段等待互不阻塞。 */
+    private fun acceptConnections() {
+        while (!closing) {
+            val socket = try { server.accept() } catch (failure: java.net.SocketException) {
+                if (!closing) handlerErrors += failure
+                return
+            }
+            if (closing) { socket.close(); return }
+            sockets += socket
+            executor.execute {
+                try {
+                    socket.soTimeout = 5_000
+                    handle(AgentControllerHttpExchange.read(socket))
+                } catch (failure: Throwable) {
+                    if (!closing) handlerErrors += failure
+                } finally {
+                    sockets.remove(socket)
+                    socket.close()
+                }
+            }
+        }
+    }
+
+    /** 仅附加生产客户端的事件观察器，保留原认证、Cookie、请求和响应处理。 */
+    fun observeTransport(transport: NativeHttpTransport) {
+        val field = NativeHttpTransport::class.java.getDeclaredField("defaultClient").apply { isAccessible = true }
+        val original = field.get(transport) as okhttp3.OkHttpClient
+        val client = original.newBuilder().eventListener(object : okhttp3.EventListener() {
+            /** 通过实际 POST 正文区分同 URL 的两个 Call，而不是以最近一次请求推断归属。 */
+            override fun callStart(call: okhttp3.Call) {
+                if (!call.request().url.encodedPath.endsWith("/message/agent/stream")) return
+                val body = okio.Buffer()
+                requireNotNull(call.request().body).writeTo(body)
+                val name = Json.parseToJsonElement(body.readUtf8()).jsonObject.getValue("text").jsonPrimitive.content
+                val observed = AgentControllerObservedCall(call)
+                check(calls.putIfAbsent(name, observed) == null) { "合成流不得被自动重试或重复请求" }
+                callsByInstance[call] = observed
+            }
+
+            /** 记录真实响应体读完，不能用业务 done 或 Job 完成代替 HTTP 终态。 */
+            override fun callEnd(call: okhttp3.Call) {
+                callsByInstance[call]?.finish(false)
+            }
+
+            /** 记录取消或网络错误对应的实际 Call 结束。 */
+            override fun callFailed(call: okhttp3.Call, ioe: java.io.IOException) {
+                callsByInstance[call]?.finish(true)
+            }
+        }).build()
+        observedClient = client
+        field.set(transport, client)
+    }
+
+    /** 等待真实 HTTP 请求建立，再向该响应体安排下一批 SSE 字节。 */
+    suspend fun stream(name: String): AgentControllerLiveSse = withTimeout(5_000) {
+        ready.getValue(name).await()
+    }
+
+    /** 已到达服务端的流必然先经过客户端 callStart，返回原 Call 供中途隔离断言。 */
+    fun call(name: String): AgentControllerObservedCall = requireNotNull(calls[name])
+
+    /** 正式协议回执只包含合成身份，所有 Agent 请求由同一个真实服务端处理。 */
+    private fun handle(exchange: AgentControllerHttpExchange) {
+        try {
+            val path = exchange.path
+            requests += exchange.requestMethod to path
+            val body = exchange.body
+            if (path.contains("/message/agent/")) {
+                check(exchange.header("Authorization") == "Bearer synthetic-controller-session")
+            }
+            when {
+                path.endsWith("/login/access-token") -> reply(exchange,
+                    """{"access_token":"synthetic-controller-session","user_name":"synthetic-member","user_id":7,"super_user":true,"permissions":{}}""")
+                path.endsWith("/user/current") -> reply(exchange,
+                    """{"id":7,"name":"synthetic-member","is_superuser":true,"permissions":{}}""")
+                path.endsWith("/media/source") -> reply(exchange, "{}")
+                path.endsWith("/system/global") -> reply(exchange,
+                    """{"success":true,"data":{"GLOBAL_IMAGE_CACHE":false,"TMDB_IMAGE_DOMAIN":"image.tmdb.org","BANGUMI_PROXY_ENABLE":false,"BANGUMI_IMAGE_DOMAIN":""}}""")
+                path.endsWith("/message/agent/sessions/session") -> reply(exchange,
+                    """{"success":true,"message":"","data":{"session_id":"session","is_processing":false,"messages":[{"id":"history-wire","role":"assistant","createdAt":1000,"content":"历史保持","status":"done"}]}}""")
+                path.endsWith("/message/agent/stream") -> {
+                    check(exchange.requestMethod == "POST")
+                    check(exchange.header("X-MoviePilot-Agent-Interaction") == "1")
+                    val payload = Json.parseToJsonElement(body).jsonObject
+                    check(payload.getValue("session_id").jsonPrimitive.content == "session")
+                    val name = payload.getValue("text").jsonPrimitive.content
+                    val stream = AgentControllerLiveSse()
+                    check(streams.putIfAbsent(name, stream) == null)
+                    ready.getValue(name).complete(stream)
+                    stream.serve(exchange)
+                }
+                else -> reply(exchange, "{}", 404)
+            }
+        } catch (error: Throwable) {
+            if (!closing) handlerErrors += error
+            exchange.close()
+        }
+    }
+
+    /** 完整 REST 信封经真实 HTTP 返回，历史和登录不通过 Controller 的直接替身注入。 */
+    private fun reply(exchange: AgentControllerHttpExchange, body: String, status: Int = 200) =
+        exchange.replyJson(body, status)
+
+    /** 撤销本案例所有阶段等待和网络资源，既不触及用户服务，也不遗留挂起线程。 */
+    override fun close() {
+        closing = true
+        streams.values.forEach { it.finish() }
+        observedClient?.dispatcher?.cancelAll()
+        observedClient?.connectionPool?.evictAll()
+        server.close()
+        sockets.forEach { it.close() }
+        acceptor.join(5_000)
+        check(!acceptor.isAlive) { "合成 SSE 接收线程未退出" }
+        executor.shutdownNow()
+        check(executor.awaitTermination(5, TimeUnit.SECONDS)) { "合成 SSE 服务未退出" }
+        observedClient?.dispatcher?.executorService?.shutdownNow()
+        if (handlerErrors.isNotEmpty()) throw AssertionError("分阶段 SSE 服务合同失败", handlerErrors.first())
+    }
+}
+
+/** 有限 HTTP/1.1 夹具只支持本测试需要的定长请求、JSON 响应和 chunked SSE。 */
+private class AgentControllerHttpExchange private constructor(
+    private val socket: java.net.Socket,
+    val requestMethod: String,
+    val path: String,
+    private val headers: Map<String, String>,
+    val body: String,
+) {
+    private val output = socket.getOutputStream().buffered()
+
+    /** 请求头名称不区分大小写，重复头已在解析阶段拒绝。 */
+    fun header(name: String): String? = headers[name.lowercase(java.util.Locale.ROOT)]
+
+    /** 返回完整定长 JSON 并声明关闭连接，服务端不需要推断下一请求的边界。 */
+    fun replyJson(body: String, status: Int) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val reason = if (status == 200) "OK" else "Not Found"
+        output.write(("HTTP/1.1 $status $reason\r\nContent-Type: application/json; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.flush()
+    }
+
+    /** 立即发送真实 SSE 响应头，但只有测试显式放行后才发送正文批次。 */
+    fun beginSse() {
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n" +
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 每批使用真实 HTTP chunk 封装，字节长度按 UTF-8 计算而不是按 Kotlin 字符数。 */
+    fun writeSse(events: List<String>) {
+        val bytes = events.joinToString("") { "data: $it\n\n" }.toByteArray(Charsets.UTF_8)
+        check(bytes.isNotEmpty()) { "空批次不能冒充 HTTP EOF" }
+        output.write("${bytes.size.toString(16)}\r\n".toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.write("\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 正常 EOF 必须发送 chunked 结束标记，不能以截断 socket 冒充成功传输。 */
+    fun finishSse() {
+        output.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 只关闭本请求对应的回环连接，失败和清理路径可以重复调用。 */
+    fun close() { socket.close() }
+
+    companion object {
+        /** 严格消费完整请求头及 Content-Length 正文后才调度业务，坏长度或分块请求明确失败。 */
+        fun read(socket: java.net.Socket): AgentControllerHttpExchange {
+            val input = socket.getInputStream().buffered()
+            var headerBytes = 0
+            /** 按 CRLF 读取 ASCII 头行，限制累计大小并拒绝提前 EOF 或裸 LF。 */
+            fun line(): String {
+                val bytes = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val byte = input.read()
+                    check(byte >= 0) { "HTTP 请求头提前结束" }
+                    check(++headerBytes <= 65_536) { "HTTP 请求头超限" }
+                    if (byte == 13) {
+                        check(input.read() == 10) { "HTTP 头行必须以 CRLF 结束" }
+                        check(++headerBytes <= 65_536)
+                        return bytes.toString(Charsets.US_ASCII.name())
+                    }
+                    check(byte in 32..126 || byte == 9) { "HTTP 请求头包含非法字节" }
+                    bytes.write(byte)
+                }
+            }
+            val request = line().split(' ')
+            check(request.size == 3 && request[2] == "HTTP/1.1" && request[1].startsWith('/')) {
+                "只接受 origin-form HTTP/1.1 请求"
+            }
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val row = line()
+                if (row.isEmpty()) break
+                val colon = row.indexOf(':')
+                check(colon > 0 && !row.first().isWhitespace()) { "HTTP 头字段格式错误" }
+                val name = row.substring(0, colon).lowercase(java.util.Locale.ROOT)
+                check(name.matches(Regex("[a-z0-9!#$%&'*+.^_`|~-]+"))) { "HTTP 头名称无效" }
+                check(headers.put(name, row.substring(colon + 1).trim()) == null) { "夹具不接受重复 HTTP 头" }
+            }
+            check("transfer-encoding" !in headers) { "夹具请求必须使用明确 Content-Length" }
+            val rawLength = headers["content-length"]
+            check(request[0] != "POST" || rawLength != null) { "POST 请求必须声明完整正文长度" }
+            check(rawLength == null || rawLength.matches(Regex("[0-9]+"))) { "HTTP 请求长度格式错误" }
+            val length = rawLength?.toIntOrNull() ?: if (rawLength == null) 0 else error("HTTP 请求长度溢出")
+            check(length in 0..1_048_576) { "HTTP 请求正文超限" }
+            val bytes = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val count = input.read(bytes, offset, length - offset)
+                check(count > 0) { "HTTP 请求正文提前结束" }
+                offset += count
+            }
+            return AgentControllerHttpExchange(socket, request[0], URI(request[1]).path, headers,
+                bytes.toString(Charsets.UTF_8))
+        }
+    }
+}
+
+/** 服务端待发送的一批字节或 EOF，flush 回执与客户端归约确认是两个不同阶段。 */
+private class AgentControllerSseBatch(val events: List<String>, val eof: Boolean = false) {
+    val flushed = CountDownLatch(1)
+    val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+}
+
+/** 同一 HTTP 响应体由测试显式放行，未安排尾帧时绝不自动发送自有 done 或 EOF。 */
+private class AgentControllerLiveSse {
+    private val pending = java.util.concurrent.LinkedBlockingQueue<AgentControllerSseBatch>()
+    private val finishing = java.util.concurrent.atomic.AtomicBoolean()
+    private val ended = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** 同步确认字节已写入真实 socket，随后测试仍须等待 Controller 的实际呈现更新。 */
+    fun write(vararg events: String) {
+        check(!ended.get()) { "真实 SSE 响应体已结束" }
+        val batch = AgentControllerSseBatch(events.toList())
+        pending.put(batch)
+        check(batch.flushed.await(5, TimeUnit.SECONDS)) { "SSE 字节未按阶段发出" }
+        batch.failure.get()?.let { throw AssertionError("SSE 阶段写入失败", it) }
+    }
+
+    /** 明确允许真实 chunked EOF；重复清理不会再次创建业务事件或测试请求。 */
+    fun finish() {
+        if (finishing.compareAndSet(false, true)) pending.offer(AgentControllerSseBatch(emptyList(), true))
+    }
+
+    /** 仅服务端线程写 HTTP 正文，队列等待把外来帧和自有后续帧分成可断言的阶段。 */
+    fun serve(exchange: AgentControllerHttpExchange) {
+        exchange.beginSse()
+        try {
+            while (true) {
+                val batch = pending.take()
+                try {
+                    if (batch.eof) {
+                        exchange.finishSse()
+                        break
+                    }
+                    exchange.writeSse(batch.events)
+                } catch (failure: Throwable) {
+                    batch.failure.set(failure)
+                    throw failure
+                } finally { batch.flushed.countDown() }
+            }
+        } catch (_: java.io.IOException) {
+            // 坏帧或场景退出会由生产 awaitClose 关闭客户端 socket，服务端断连本身不是夹具合同失败。
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            ended.set(true)
+            exchange.close()
+            val remaining = mutableListOf<AgentControllerSseBatch>()
+            pending.drainTo(remaining)
+            remaining.forEach {
+                it.failure.set(IllegalStateException("SSE 响应体已关闭"))
+                it.flushed.countDown()
+            }
+        }
+    }
+}
+
+/** 不以消息状态猜测网络结束，独立观察同一个 OkHttp Call 的终止与失败次数。 */
+private class AgentControllerObservedCall(val call: okhttp3.Call) {
+    private val finished = CountDownLatch(1)
+    val terminations = java.util.concurrent.atomic.AtomicInteger()
+    val failures = java.util.concurrent.atomic.AtomicInteger()
+
+    /** 每次真实网络终态分别计数，重复终止会使回归明确失败。 */
+    fun finish(failed: Boolean) {
+        if (failed) failures.incrementAndGet()
+        terminations.incrementAndGet()
+        finished.countDown()
+    }
+
+    /** 有界等待实际 socket 生命周期结束，不用 Job 状态或固定延迟替代。 */
+    suspend fun awaitFinished() = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        check(finished.await(5, TimeUnit.SECONDS)) { "真实 Call 未结束" }
     }
 }
 

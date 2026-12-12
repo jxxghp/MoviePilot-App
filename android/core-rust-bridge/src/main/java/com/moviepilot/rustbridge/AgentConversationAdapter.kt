@@ -180,6 +180,18 @@ class AgentConversationAdapter(
         require("assistant_message_id" !in value || identity(value["assistant_message_id"]) != null) {
             "AGENT_INVALID_EVENT"
         }
+        // 尚未拥有普通助手的真实 ACK 可直接结束；已归属主流不能借控制头绕过终态身份检查。
+        val acknowledgement = channel == "steering" && state.channel != "main" &&
+            state.ownedAssistantIds.isEmpty() && messages.none {
+                it.role == "assistant" && it.uiId == state.currentAssistantId
+            }
+        if (!acknowledgement && (type == "done" || type == "error") && "assistant_message_id" in value) {
+            val target = messages.find { it.id == identity(value["assistant_message_id"]) }
+            if (target == null || target.role != "assistant" ||
+                target.uiId != state.currentAssistantId && target.uiId !in state.ownedAssistantIds) {
+                return result("recoveryRequired")
+            }
+        }
         state.channel = channel
         if (type == "interaction-protected") {
             val content = text(value["content"]) ?: text(value["message"])
@@ -213,21 +225,14 @@ class AgentConversationAdapter(
                 applySteering(value, user, state)
             }
             "done" -> {
-                if ("assistant_message_id" in value && currentIndex(value, state) < 0) {
-                    return result("recoveryRequired")
-                }
                 val content = identity(value["message"]) ?: identity(value["content"])
-                if (content != null) {
-                    val index = currentIndex(value, state)
-                    if (index >= 0 && messages[index].content.isEmpty()) appendText(content, messages[index])
-                }
+                // 合法显式终态仍需登记初始助手；正文缺省时也不能让 close 漏掉所属展示。
+                val index = if ("assistant_message_id" in value || content != null) currentIndex(value, state) else -1
+                if (content != null && index >= 0 && messages[index].content.isEmpty()) appendText(content, messages[index])
                 close(state, false)
                 result("applied")
             }
             "error" -> {
-                if ("assistant_message_id" in value && currentIndex(value, state) < 0) {
-                    return result("recoveryRequired")
-                }
                 val message = errorText(value)
                 val index = currentIndex(value, state)
                 if (index >= 0 && messages[index].content.isEmpty()) appendText(message, messages[index])

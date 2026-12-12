@@ -260,6 +260,64 @@ class AgentConversationAdapterTest {
         assertFalse(a.messages.any { it.uiId == "explicit-ack-ui" || it.id == "explicit-ack-wire" })
     }
 
+    /** 直接 ACK 显式终态不造助手；pending 已有助手时则必须拒绝外来终态并保留自有后续资格。 */
+    @Test fun directExplicitAckAndPendingOwnedAssistantKeepDifferentTerminalBoundaries() {
+        for (type in listOf("done", "error")) {
+            val a = adapter(message("history", extra = ",\"content\":\"历史\""))
+            val main = start(a)
+            apply(a, main, """{"type":"delta","assistant_message_id":"wire","content":"主流保留"}""")
+            val before = encoded(a)
+            val ack = a.registerRequest("direct-ack", "direct-ack-ui")
+            val result = apply(a, ack,
+                """{"type":"$type","assistant_message_id":"direct-ack-wire","message":"合成控制结果"}""", "steering")
+            assertEquals(if (type == "done") "applied" else "feedback", result.kind)
+            assertEquals(type == "error", result.isError)
+            assertFalse(a.isRequestOpen(ack))
+            assertTrue(a.isRequestOpen(main))
+            assertEquals(before, encoded(a))
+            assertFalse(a.messages.any { it.uiId == "direct-ack-ui" || it.id == "direct-ack-wire" })
+            apply(a, main, """{"type":"delta","assistant_message_id":"wire","content":"继续"}""")
+            assertEquals("主流保留继续", a.currentMessage(main)?.content)
+
+            val own = message("own-wire", extra = ",\"status\":\"streaming\",\"content\":\"初始正文\",\"tools\":[{\"id\":\"owned-tool\",\"tool_name\":\"search\",\"message\":\"工具\",\"status\":\"running\"}]")
+            val pending = adapter(own, message("history", extra = ",\"content\":\"独立历史\""))
+            val context = pending.registerRequest("pending", "own-wire")
+            val untouched = encoded(pending)
+            val rejected = apply(pending, context,
+                """{"type":"$type","assistant_message_id":"history","message":"foreign terminal"}""", "steering")
+            assertEquals("recoveryRequired", rejected.kind)
+            assertEquals(untouched, encoded(pending))
+            assertTrue(pending.isRequestOpen(context))
+            apply(pending, context, """{"type":"delta","assistant_message_id":"own-wire","content":"继续"}""")
+            assertEquals("初始正文继续", pending.currentMessage(context)?.content)
+            assertEquals("streaming", pending.currentMessage(context)?.status)
+            assertEquals("running", pending.currentMessage(context)?.tools?.single()?.status)
+            assertEquals(untouched[1], encoded(pending)[1])
+            apply(pending, context, """{"type":"done","assistant_message_id":"own-wire"}""")
+            assertFalse(pending.isRequestOpen(context))
+            assertEquals("done", pending.currentMessage(context)?.status)
+            assertEquals("error", pending.currentMessage(context)?.tools?.single()?.status)
+        }
+    }
+
+    /** 显式自有终态即使正文缺省或空白，也必须登记并收口尚未绑定的初始助手及工具。 */
+    @Test fun explicitDoneWithoutBodyClosesPreexistingOwnedAssistant() {
+        for (body in listOf("", ",\"message\":\"\"", ",\"message\":\" \\t \"", ",\"content\":\"\"", ",\"content\":\" \\n \"")) {
+            val own = message("own-wire", extra = ",\"status\":\"streaming\",\"thinking\":true,\"content\":\"保留正文\",\"tools\":[{\"id\":\"t\",\"tool_name\":\"search\",\"message\":\"工具\",\"status\":\"running\"}]")
+            val a = adapter(own, message("history"))
+            val context = a.registerRequest("main", "own-wire")
+            val history = AgentConversationCodec.encodeMessage(a.messages[1])
+            val result = apply(a, context, """{"type":"done","assistant_message_id":"own-wire"$body}""")
+            assertEquals("applied", result.kind)
+            assertFalse(a.isRequestOpen(context))
+            assertEquals("done", own.status)
+            assertEquals(false, own.thinking)
+            assertEquals("error", own.tools.single().status)
+            assertEquals("保留正文", own.content)
+            assertEquals(history, AgentConversationCodec.encodeMessage(a.messages[1]))
+        }
+    }
+
     /** applied 后迟到工具仍归旧段，重复 continuation 不重复插入用户或助手。 */
     @Test fun steeringContinuationRetainsOldToolOwnershipAndIsIdempotent() {
         val a = adapter()
@@ -572,9 +630,9 @@ class AgentConversationAdapterTest {
         }
     }
 
-    /** 对不同未授权身份应用终态，逐次确认两个主流及原消息快照均保持不变。 */
+    /** 两类通道均先核对终态身份；拒绝后保留原通道，后续自有正文仍可归约。 */
     private fun assertForeignTerminalDoesNotClose(type: String) {
-        for (foreign in listOf("history", "other-wire", "user-wire", "missing", "local")) {
+        for (header in listOf(null, "steering")) for (foreign in listOf("history", "other-wire", "user-wire", "missing", "local")) {
             val a = adapter(message("history"), message("user-wire", "user"))
             val main = start(a)
             val other = start(a, "other", "other-ui", "other-wire")
@@ -582,12 +640,14 @@ class AgentConversationAdapterTest {
             apply(a, main, """{"type":"tool","tool_id":"owned-tool","status":"running"}""")
             val before = encoded(a)
             val ownSnapshot = AgentConversationCodec.encodeMessage(a.currentMessage(main)!!)
-            val result = apply(a, main, """{"type":"$type","assistant_message_id":"$foreign","message":"foreign terminal"}""")
-            assertEquals("$type identity=$foreign", "recoveryRequired", result.kind)
+            val result = apply(a, main, """{"type":"$type","assistant_message_id":"$foreign","message":"foreign terminal"}""", header)
+            assertEquals("$type identity=$foreign channel=$header", "recoveryRequired", result.kind)
             assertTrue(a.isRequestOpen(main))
             assertTrue(a.isRequestOpen(other))
             assertEquals(before, encoded(a))
             assertEquals(ownSnapshot, AgentConversationCodec.encodeMessage(a.currentMessage(main)!!))
+            apply(a, main, """{"type":"delta","assistant_message_id":"wire","content":" continues"}""")
+            assertEquals("owned partial continues", a.currentMessage(main)?.content)
         }
         // 合法自家显式身份可绑定初始助手并收口，不能通过一律拒绝显式终态修复越权。
         val own = message("own-wire", extra = ",\"status\":\"streaming\",\"tools\":[{\"id\":\"t\",\"tool_name\":\"search\",\"message\":\"tool\",\"status\":\"running\"}]")
