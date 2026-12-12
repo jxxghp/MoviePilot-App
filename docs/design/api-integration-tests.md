@@ -59,6 +59,14 @@ python3 tools/ios/test-api-smoke.py \
 
 `tools/ios/native-v2-fixture.py` 必须保持真实接口命名空间、日期必填及完整用户更新语义；未知路径仍返回 404 并计数。工具单测负责验证夹具不会替客户端兜底，属于默认执行的检查。
 
+## 搜索详情返回
+
+[Issue #191](https://github.com/jxxghp/MoviePilot-App/issues/191) 的回归边界是实际完成“搜索 → 详情 → 返回”：仍在导航栈中的搜索页保留关键词、类型、来源筛选、已加载结果和滚动位置；返回不重复请求已完成的同条件搜索。搜索条目销毁或认证会话更换后，旧上下文及迟到回复不得进入新会话。状态只保存在当前进程内，不把搜索结果或身份凭据写入导航 Bundle。
+
+Android 由导航条目持有 `GlobalSearchState`，覆盖详情离开 Composition 后重挂载、请求取消与条件切换、会话撤销；`GlobalSearchNavigationComposeTest` 使用真实搜索组件和导航动画验证卸载后返回，编译该测试不能代替设备执行。Harmony 将搜索组件保留在详情覆盖层下方；`tools/harmony/test-search-result-navigation.mjs` 只验证生产路由判断与构建接线，仍须在 ArkUI 设备上验证实际结果和滚动恢复。
+
+iOS 的 `testNativeMediaSearchOnlySubmitsOnActionAndRetries` 在第二页结果进入详情后返回，断言关键词、两页结果、原滚动位置及搜索请求次数。可通过 smoke 脚本的 `--only-test testNativeMediaSearchOnlySubmitsOnActionAndRetries` 单独执行。真实服务验收还需实际打开详情再返回；搜索无结果或未进入详情时不得记录为返回验收通过。
+
 ## 插件仪表盘图片
 
 原生 JSON 数据页与仪表盘共用图片渲染入口。`VBtn`、链接或文字包装中的 `VImg` / `img` 必须保留图片，`title` tooltip 不替代图片；无动作的图片包装不变暗。图片保留显式尺寸、比例、圆角与 contain / cover；轮播支持 item 自带 `src` 和嵌套图片，表格图片行与文字行使用相同列宽。图片仍走各端现有解码和实例鉴权管线，不执行节点脚本。
