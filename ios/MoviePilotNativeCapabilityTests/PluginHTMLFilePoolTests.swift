@@ -157,18 +157,27 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       url: PluginShellSchemeHandler.entryURL, resolvingAgainstBaseURL: false)
     destination?.queryItems = [URLQueryItem(name: "pool-navigation", value: UUID().uuidString)]
     let destinationURL = try XCTUnwrap(destination?.url)
-    XCTAssertNotNil(slot.webView.load(URLRequest(url: destinationURL)))
-    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
-    try await waitForDocumentURL(destinationURL, in: slot.webView)
+    let navigation = HTMLFilePoolNavigationObserver(slot: slot, destination: destinationURL)
+    defer {
+      addNavigationDiagnostic(navigation, name: "actual-main-load-navigation")
+      navigation.restore()
+    }
+    navigation.start()
+    let token = try XCTUnwrap(slot.webView.load(URLRequest(url: destinationURL)))
+    navigation.bind(token)
+    try await waitForNavigationAndClose(navigation, picker: picker, harness: harness)
+    XCTAssertEqual(slot.webView.url, destinationURL)
     XCTAssertNil(slot.htmlFilePanel)
     XCTAssertTrue(slot.webView.htmlFileStore === store)
     let freshDocument = try await slot.webView.callAsyncJavaScript(
       """
-      return document.readyState === 'complete'
-        && typeof window.__poolNavigationDocument === 'undefined'
-        && document.getElementById('pool-file-input') === null;
+      return {
+        readyState: document.readyState,
+        markerMissing: typeof window.__poolNavigationDocument === 'undefined',
+        inputMissing: document.getElementById('pool-file-input') === null
+      };
       """, arguments: [:], in: nil, contentWorld: .page)
-    XCTAssertEqual(freshDocument as? Bool, true)
+    try assertFreshDocument(freshDocument, name: "actual-main-load-document")
   }
 
   /// 同源同 URL 的旁支 iframe 导航不影响当前选择器，只有 owner 换文档才撤销它。
@@ -436,7 +445,14 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       url: try XCTUnwrap(slot.webView.url), resolvingAgainstBaseURL: false)
     components?.fragment = "main-post-" + UUID().uuidString
     let destination = try XCTUnwrap(components?.url)
+    let navigation = HTMLFilePoolNavigationObserver(
+      slot: slot, destination: destination, bindsOnCommit: true)
+    defer {
+      addNavigationDiagnostic(navigation, name: "actual-main-post-navigation")
+      navigation.restore()
+    }
     // 用真正 HTML 表单触发 WebKit POST；原生 load(URLRequest) 不能预设为新文档。
+    navigation.start()
     let submitted = try await slot.webView.callAsyncJavaScript(
       """
       const form = document.createElement('form');
@@ -452,12 +468,18 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       """, arguments: ["destination": destination.absoluteString],
       in: nil, contentWorld: .page)
     XCTAssertEqual(submitted as? Bool, true)
-    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
-    try await waitForDocumentURL(destination, in: slot.webView)
+    try await waitForNavigationAndClose(navigation, picker: picker, harness: harness)
+    XCTAssertEqual(slot.webView.url, destination)
     let replaced = try await slot.webView.callAsyncJavaScript(
-      "return !window.__poolPostDocument && !document.getElementById('pool-file-input');",
+      """
+      return {
+        readyState: document.readyState,
+        markerMissing: typeof window.__poolPostDocument === 'undefined',
+        inputMissing: document.getElementById('pool-file-input') === null
+      };
+      """,
       arguments: [:], in: nil, contentWorld: .page)
-    XCTAssertEqual(replaced as? Bool, true)
+    try assertFreshDocument(replaced, name: "actual-main-post-document")
     XCTAssertNil(slot.htmlFilePanel)
   }
 
@@ -1073,17 +1095,41 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     throw HTMLFilePoolFailure.closeTimedOut
   }
 
-  /// 等待真实页面提交与加载结束，不能只把发起 load 当作换文档已经完成。
-  private func waitForDocumentURL(
-    _ url: URL, in webView: WKWebView, file: StaticString = #filePath, line: UInt = #line
+  /// 导航与物理关闭同时开始等待，匹配导航失败立即结束，保留原来的十秒与五秒预算。
+  private func waitForNavigationAndClose(
+    _ navigation: HTMLFilePoolNavigationObserver, picker: UIDocumentPickerViewController,
+    harness: HTMLFilePoolWindow
   ) async throws {
-    let deadline = Date().addingTimeInterval(10)
-    while Date() < deadline {
-      if webView.url == url, !webView.isLoading { return }
-      try await Task.sleep(nanoseconds: 10_000_000)
+    let close = Task { @MainActor in
+      try await self.waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
     }
-    XCTFail("真实 WebKit 未完成预期的换文档导航", file: file, line: line)
-    throw HTMLFilePoolFailure.navigationTimedOut
+    defer { close.cancel() }
+    try await navigation.waitForFinish()
+    try await close.value
+  }
+
+  /// 三个原始文档条件分别断言并始终附上实际值，失败时可以区分加载与文档身份。
+  private func assertFreshDocument(
+    _ value: Any?, name: String, file: StaticString = #filePath, line: UInt = #line
+  ) throws {
+    let document = try XCTUnwrap(value as? [String: Any], file: file, line: line)
+    let data = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    XCTAssertEqual(document["readyState"] as? String, "complete", file: file, line: line)
+    XCTAssertEqual(document["markerMissing"] as? Bool, true, file: file, line: line)
+    XCTAssertEqual(document["inputMissing"] as? Bool, true, file: file, line: line)
+  }
+
+  /// 无论成功或抛错都保留真实 delegate 事件，不能用事后的 URL 快照代替完成回调。
+  private func addNavigationDiagnostic(_ navigation: HTMLFilePoolNavigationObserver, name: String) {
+    let attachment = XCTAttachment(
+      data: navigation.diagnosticData(), uniformTypeIdentifier: "public.json")
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 }
 
@@ -1091,7 +1137,149 @@ final class PluginHTMLFilePoolTests: XCTestCase {
 private enum HTMLFilePoolFailure: Error {
   case closeTimedOut
   case navigationTimedOut
+  case navigationFailed(String)
   case shellPreparationFailed(String)
+}
+
+/// 被动记录正式 delegate 的导航实例；先记事件再绑定，避免 load 返回前回调丢失。
+@MainActor
+private final class HTMLFilePoolNavigationObserver {
+  /// 保留实际 token 与当时 URL，旧文档的迟到完成不能满足本次等待。
+  private struct Event {
+    let navigation: WKNavigation?
+    let phase: PooledPluginWebView.MainNavigationPhase
+    let url: URL?
+    let error: Error?
+    let elapsed: TimeInterval
+  }
+
+  private weak var slot: PooledPluginWebView?
+  private let destination: URL
+  private let bindsOnCommit: Bool
+  private let previous:
+    (@MainActor (WKNavigation?, PooledPluginWebView.MainNavigationPhase, URL?, Error?) -> Void)?
+  private var startedAt: Date?
+  private var navigation: WKNavigation?
+  private var provisionalNavigation: WKNavigation?
+  private var events: [Event] = []
+  private var result: Result<Void, Error>?
+  private var continuation: CheckedContinuation<Void, Error>?
+  private var timeout: Task<Void, Never>?
+
+  /// 在发起真实 load 或 HTML POST 前安装观察，已有观察者继续接收相同事件。
+  init(slot: PooledPluginWebView, destination: URL, bindsOnCommit: Bool = false) {
+    self.slot = slot
+    self.destination = destination
+    self.bindsOnCommit = bindsOnCommit
+    previous = slot.onMainNavigationObserved
+    slot.onMainNavigationObserved = { [weak self, previous] token, phase, url, error in
+      self?.record(token, phase: phase, url: url, error: error)
+      previous?(token, phase, url, error)
+    }
+  }
+
+  /// 仅此起点之后的事件属于候选，POST 的唯一目的地址在真实提交时才能绑定身份。
+  func start() { startedAt = Date() }
+
+  /// 普通 load 使用 WebKit 返回的真实 token，并重放返回前可能已到达的事件。
+  func bind(_ token: WKNavigation) {
+    navigation = token
+    for event in events { reconcile(event) }
+  }
+
+  /// 等待匹配 didFinish 或立即抛出匹配失败；十秒从实际发起时计算。
+  func waitForFinish() async throws {
+    if let result { return try result.get() }
+    let remaining = max(0, 10 - Date().timeIntervalSince(startedAt ?? Date()))
+    try await withCheckedThrowingContinuation { continuation in
+      self.continuation = continuation
+      timeout = Task { @MainActor [weak self] in
+        do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) } catch { return }
+        self?.complete(.failure(HTMLFilePoolFailure.navigationTimedOut))
+      }
+    }
+  }
+
+  /// 由测试 defer 恢复原观察者，取消本次超时任务，不触碰生产 delegate。
+  func restore() {
+    timeout?.cancel()
+    slot?.onMainNavigationObserved = previous
+  }
+
+  /// 只附本地夹具导航的阶段、身份匹配与错误类型，不读取会话或认证数据。
+  func diagnosticData() -> Data {
+    let outcome: String
+    switch result {
+    case .success?: outcome = "success"
+    case .failure?: outcome = "failure"
+    case nil: outcome = "pending"
+    }
+    let observation: [String: Any] = [
+      "destination": destination.absoluteString,
+      "currentURL": slot?.webView.url?.absoluteString ?? "",
+      "isLoading": slot?.webView.isLoading ?? false,
+      "budget": 10,
+      "boundNavigation": navigation != nil,
+      "outcome": outcome,
+      "events": events.map { event -> [String: Any] in
+        let error = event.error as NSError?
+        return [
+          "phase": event.phase.rawValue, "elapsed": event.elapsed,
+          "url": event.url?.absoluteString ?? "",
+          "matchesNavigation": navigation != nil && event.navigation === navigation,
+          "errorDomain": error?.domain ?? "", "errorCode": error?.code ?? 0,
+        ]
+      },
+    ]
+    return (try? JSONSerialization.data(withJSONObject: observation, options: [.sortedKeys]))
+      ?? Data()
+  }
+
+  /// 先落原始事件，再尝试匹配，不能丢弃绑定 token 前的同步回调。
+  private func record(
+    _ token: WKNavigation?, phase: PooledPluginWebView.MainNavigationPhase,
+    url: URL?, error: Error?
+  ) {
+    guard let startedAt else { return }
+    let event = Event(
+      navigation: token, phase: phase, url: url, error: error,
+      elapsed: Date().timeIntervalSince(startedAt))
+    events.append(event)
+    if bindsOnCommit, phase == .started, url == destination {
+      provisionalNavigation = token
+    }
+    if bindsOnCommit, navigation == nil, phase == .committed, url == destination {
+      navigation = token
+    }
+    reconcile(event)
+  }
+
+  /// POST 只接受本次唯一目的地址的提交；提交前错误还必须由系统错误 URL 证明归属。
+  private func reconcile(_ event: Event) {
+    let matchesToken = navigation != nil && event.navigation === navigation
+    let matchesProvisional =
+      provisionalNavigation != nil && event.navigation === provisionalNavigation
+    let error = event.error as NSError?
+    let failingURL =
+      (error?.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+      ?? (error?.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap(URL.init(string:))
+    if let error,
+      matchesToken || (bindsOnCommit && (matchesProvisional || failingURL == destination))
+    {
+      complete(.failure(HTMLFilePoolFailure.navigationFailed("\(error.domain):\(error.code)")))
+    } else if matchesToken, event.phase == .finished {
+      complete(.success(()))
+    }
+  }
+
+  /// 只结算一次并唤醒当前等待，匹配失败不必耗尽十秒加载预算。
+  private func complete(_ value: Result<Void, Error>) {
+    guard result == nil else { return }
+    result = value
+    timeout?.cancel()
+    continuation?.resume(with: value)
+    continuation = nil
+  }
 }
 
 /// 仅从真实 WebKit message 读取 frame 身份，不替换生产导航 delegate 或手造 navigation action。

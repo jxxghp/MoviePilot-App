@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""将共享黄金夹具确定性复制到 SwiftPM / Android 测试资源，不打入正式应用。"""
+"""将共享黄金确定性复制到测试资源；独立 v2 仍待实现，复制不代表平台已消费。"""
 
 from __future__ import annotations
 

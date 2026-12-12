@@ -47,6 +47,19 @@ final class PooledPluginWebView: NSObject {
   }
   private var pendingHTMLFrameNavigations: [UUID: PendingHTMLFrameNavigation] = [:]
   #if DEBUG
+    /// 正式主文档导航的只读阶段，用于关联同一个 WebKit 导航实例。
+    enum MainNavigationPhase: String {
+      case started
+      case committed
+      case finished
+      case failed
+      case provisionalFailure
+    }
+
+    /// 仅转发真实 delegate 事件，默认关闭，不参与导航策略或槽位状态变更。
+    var onMainNavigationObserved:
+      (@MainActor (WKNavigation?, MainNavigationPhase, URL?, Error?) -> Void)?
+
     /// 仅被动观察系统真实导航策略元数据；默认关闭，观察者不能替代或决定生产 policy。
     var onHTMLFrameNavigationPolicyObserved: (@MainActor (WKNavigationAction) -> Void)?
   #endif
@@ -486,6 +499,37 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   // MARK: - WKNavigationDelegate
+
+  #if DEBUG
+    /// 只读记录提交前的真实导航身份，便于把 POST 的早期失败归到本次请求。
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .started, webView.url, nil)
+    }
+
+    /// 提交回调只供测试绑定真实 POST 的导航身份，不改变正式页面生命周期。
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .committed, webView.url, nil)
+    }
+
+    /// 完成回调保留 WebKit 的原始导航身份，避免用 URL 与 isLoading 推断文档已经完成。
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .finished, webView.url, nil)
+    }
+
+    /// 已提交导航失败同样只读转发，观察者不能改变生产恢复与 chooser 行为。
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .failed, webView.url, error)
+    }
+
+    /// 提交前失败保留错误的原始身份，测试可立即结束本次导航而不是等待加载超时。
+    func webView(
+      _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+      withError error: Error
+    ) {
+      slot(for: webView)?.onMainNavigationObserved?(
+        navigation, .provisionalFailure, webView.url, error)
+    }
+  #endif
 
   /// 只有普通 GET 导航可按 URL 判断 hash 保留，reload、表单及带 body 的请求都可能换文档。
   private func allowsHTMLFragmentNavigation(_ action: WKNavigationAction) -> Bool {
