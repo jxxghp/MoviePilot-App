@@ -36,6 +36,16 @@ final class PooledPluginWebView: NSObject {
   var onProcessTerminated: (() -> Void)?
   private(set) var htmlFilePanel: PluginHTMLFilePanelCoordinator?
   private(set) weak var htmlFileScene: UIWindowScene?
+  private var htmlFileBindingID = UUID()
+
+  /// 延迟策略归原槽位和协调器所有，撤销必须立即结算，不能等 JS 返回才取消导航。
+  private struct PendingHTMLFrameNavigation {
+    let bindingID: UUID
+    let panel: PluginHTMLFilePanelCoordinator
+    let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
+    var task: Task<Void, Never>?
+  }
+  private var pendingHTMLFrameNavigations: [UUID: PendingHTMLFrameNavigation] = [:]
 
   /// 槽位只保存当前绑定；旧 driver 由自己的关闭 ACK 链持有到物理结束。
   init(
@@ -77,7 +87,47 @@ final class PooledPluginWebView: NSObject {
         bridge?.onToast?(PluginToastPayload(level: "error", message: message))
       })
     htmlFilePanel = panel
+    htmlFileBindingID = UUID()
     return panel
+  }
+
+  /// 登记原绑定的待决导航，精确 frame 复核完成后也只能由这一代槽位作最终决定。
+  func prepareHTMLFrameNavigation(
+    _ frame: WKFrameInfo, to destination: URL, allowsFragmentOnly: Bool,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+  ) {
+    guard state == .active, sessionContext != nil, let panel = htmlFilePanel else {
+      decisionHandler(.cancel)
+      return
+    }
+    let identifier = UUID()
+    pendingHTMLFrameNavigations[identifier] = PendingHTMLFrameNavigation(
+      bindingID: htmlFileBindingID, panel: panel, decisionHandler: decisionHandler)
+    let task = Task { @MainActor [weak self] in
+      await panel.prepareForFrameNavigation(
+        frame, to: destination, allowsFragmentOnly: allowsFragmentOnly)
+      self?.finishHTMLFrameNavigation(identifier)
+    }
+    pendingHTMLFrameNavigations[identifier]?.task = task
+  }
+
+  /// 先移除条目才回调，旧任务、重复 revoke 或重入导航均不能二次 allow/cancel。
+  private func finishHTMLFrameNavigation(_ identifier: UUID) {
+    guard let pending = pendingHTMLFrameNavigations.removeValue(forKey: identifier) else { return }
+    let current =
+      pending.bindingID == htmlFileBindingID && htmlFilePanel === pending.panel
+      && state == .active && sessionContext != nil && pending.task?.isCancelled == false
+    pending.decisionHandler(current ? .allow : .cancel)
+  }
+
+  /// 槽位失效同步取消每个待决策略；JS 即使仍未返回也不能阻止 WebKit 收到取消决定。
+  private func cancelHTMLFrameNavigations() {
+    let pending = Array(pendingHTMLFrameNavigations.values)
+    pendingHTMLFrameNavigations.removeAll()
+    for navigation in pending {
+      navigation.task?.cancel()
+      navigation.decisionHandler(.cancel)
+    }
   }
 
   /// 立即撤销旧回包，实际权限/窗口关闭后才释放旧租约，文件缓存继续跟随 WebView。
@@ -85,6 +135,8 @@ final class PooledPluginWebView: NSObject {
     let prior = htmlFilePanel
     htmlFilePanel = nil
     htmlFileScene = nil
+    htmlFileBindingID = UUID()
+    cancelHTMLFrameNavigations()
     prior?.cleanup()
   }
 
@@ -385,9 +437,15 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     defaultText: String?, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping @MainActor @Sendable (String?) -> Void
   ) {
-    completionHandler(
-      slot(for: webView)?.ensureHTMLFilePanel()?.handlePrompt(
-        prompt, defaultText: defaultText, frame: frame))
+    guard
+      let action = PluginHTMLFilePanelCoordinator.promptAction(prompt, defaultText: defaultText),
+      let slot = slot(for: webView)
+    else {
+      completionHandler(nil)
+      return
+    }
+    let panel = slot.htmlFilePanel ?? (action == "acquire" ? slot.ensureHTMLFilePanel() : nil)
+    completionHandler(panel?.handlePrompt(prompt, defaultText: defaultText, frame: frame))
   }
 
   /// WebKit 提供权威 frame 与系统参数，只有同一绑定的预留能启动真实系统选择器。
@@ -424,7 +482,17 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   // MARK: - WKNavigationDelegate
 
-  /// 导航换文档先撤销旧 HTML 请求；跨源外链继续交给系统浏览器。
+  /// 只有普通 GET 导航可按 URL 判断 hash 保留，reload、表单及带 body 的请求都可能换文档。
+  private func allowsHTMLFragmentNavigation(_ action: WKNavigationAction) -> Bool {
+    guard action.navigationType == .linkActivated || action.navigationType == .other else {
+      return false
+    }
+    let request = action.request
+    return (request.httpMethod ?? "GET").uppercased() == "GET"
+      && request.httpBody == nil && request.httpBodyStream == nil
+  }
+
+  /// 主文档换页撤销绑定，子 frame 仅在原 nonce 证明归属后撤销；跨源外链仍交系统浏览器。
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -436,6 +504,7 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     // 主框架仅允许加载本机虚拟源壳页，任何外链或跨源导航全部交由系统浏览器打开。
     if url.scheme?.lowercased() == PluginShellSchemeHandler.scheme {
+      let allowsFragmentOnly = allowsHTMLFragmentNavigation(navigationAction)
       if navigationAction.targetFrame?.isMainFrame == true {
         var candidate = URLComponents(url: url, resolvingAgainstBaseURL: false)
         var previous = webView.url.flatMap {
@@ -444,9 +513,16 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
         let fragmentChanged = candidate?.fragment != previous?.fragment
         candidate?.fragment = nil
         previous?.fragment = nil
-        if !(fragmentChanged && candidate?.url == previous?.url) {
+        if !(allowsFragmentOnly && fragmentChanged && candidate?.url == previous?.url) {
           slot(for: webView)?.revokeHTMLFilePanel()
         }
+      } else if let target = navigationAction.targetFrame,
+        let slot = slot(for: webView), slot.htmlFilePanel != nil
+      {
+        slot.prepareHTMLFrameNavigation(
+          target, to: url, allowsFragmentOnly: allowsFragmentOnly,
+          decisionHandler: decisionHandler)
+        return
       }
       decisionHandler(.allow)
       return

@@ -37,6 +37,15 @@ struct PluginHTMLFileInputContext: Equatable, Sendable {
 final class PluginHTMLFilePanelCoordinator {
   static let promptMarker = "__MP_HTML_FILE_PANEL_V1__"
 
+  /// Pool 只允许 acquire 创建绑定，生命周期 probe/release 必须使用已经存在的协调器。
+  static func promptAction(_ prompt: String, defaultText: String?) -> String? {
+    guard prompt == promptMarker, let data = defaultText?.data(using: .utf8),
+      data.count <= 16_384,
+      let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else { return nil }
+    return payload["action"] as? String
+  }
+
   /// WebKit 只接受真实 URL 或取消，错误保持独立终态供原生证据观察。
   enum Outcome {
     case selected([URL])
@@ -78,6 +87,7 @@ final class PluginHTMLFilePanelCoordinator {
   private let owner = UUID()
   private var request: Request?
   private var resolutionTask: Task<Void, Never>?
+  private var ownerProbeTask: Task<Void, Never>?
   private var disposed = false
 
   /// 默认只允许受控 mp-plugin://shell；实验可显式允许自己的无凭据测试 frame。
@@ -108,6 +118,11 @@ final class PluginHTMLFilePanelCoordinator {
       let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       let action = payload["action"] as? String
     else { return response("unsupported") }
+    if action == "probe" {
+      // DOM 生命周期只能要求复核；原生重新读取当前 owner 的 nonce 后才决定是否取消。
+      probeOwnerLiveness()
+      return response("probing")
+    }
     if action == "acquire" {
       guard (try? PluginHTMLFileInputContext(payload: payload, nonce: "")) != nil else {
         return response("invalid")
@@ -130,6 +145,78 @@ final class PluginHTMLFilePanelCoordinator {
     request = nil
     finishTracker(nonce, frame: current.frame) {}
     return response("released")
+  }
+
+  /// 在目标 frame 中实际读取 nonce；hash 豁免资格由真实导航类型与 HTTP 方法共同决定。
+  func prepareForFrameNavigation(
+    _ frame: WKFrameInfo, to destination: URL, allowsFragmentOnly: Bool
+  ) async {
+    guard !Task.isCancelled, !disposed, allowsFrame(frame), let current = request,
+      isActive(current.nonce),
+      let webView
+    else { return }
+    do {
+      let result = try await webView.callAsyncJavaScript(
+        """
+        return {
+          context: window.__mpHTMLFileInputTracker?.context(nonce) ?? null,
+          href: location.href
+        };
+        """, arguments: ["nonce": current.nonce], in: frame, contentWorld: .page)
+      guard !Task.isCancelled, isActive(current.nonce), request?.lease == current.lease,
+        let payload = result as? [String: Any],
+        let context = payload["context"] as? [String: Any],
+        context["nonce"] as? String == current.nonce,
+        let href = payload["href"] as? String, let source = URL(string: href)
+      else { return }
+      var previous = URLComponents(url: source, resolvingAgainstBaseURL: false)
+      var next = URLComponents(url: destination, resolvingAgainstBaseURL: false)
+      let fragmentChanged = previous?.fragment != next?.fragment
+      previous?.fragment = nil
+      next?.fragment = nil
+      if allowsFragmentOnly, fragmentChanged, let previousURL = previous?.url,
+        previousURL == next?.url
+      {
+        return
+      }
+      close(current.nonce, urls: nil)
+    } catch {
+      // 目标可能只是已经消失的旁支，不能据此关闭 owner；再核对保存的 owner frame。
+      guard !Task.isCancelled, isActive(current.nonce), request?.lease == current.lease else {
+        return
+      }
+      probeOwnerLiveness()
+    }
+  }
+
+  /// iframe load/移除只触发精确 owner 检查，旧 probe 不得操作新请求或提前释放物理租约。
+  private func probeOwnerLiveness() {
+    guard let current = request, isActive(current.nonce), let webView else { return }
+    ownerProbeTask?.cancel()
+    ownerProbeTask = Task { @MainActor [weak self, weak webView] in
+      guard let self, let webView else { return }
+      do {
+        let result = try await webView.callAsyncJavaScript(
+          "return window.__mpHTMLFileInputTracker?.context(nonce) ?? null;",
+          arguments: ["nonce": current.nonce], in: current.frame, contentWorld: .page)
+        guard !Task.isCancelled, self.isActive(current.nonce),
+          self.request?.lease == current.lease
+        else { return }
+        if let context = result as? [String: Any], context["nonce"] as? String == current.nonce {
+          return
+        }
+        self.close(current.nonce, urls: nil)
+      } catch {
+        guard !Task.isCancelled, self.isActive(current.nonce),
+          self.request?.lease == current.lease,
+          let failure = error as? WKError, failure.code == .javaScriptInvalidFrameTarget
+        else {
+          // 未知 JS/进程错误不等于窗口已关闭；保留占用，交给原生关闭或宿主失效链处理。
+          return
+        }
+        self.close(current.nonce, urls: nil)
+      }
+    }
   }
 
   /// 只有原生 callback 的权威 frame 能取回 nonce 对应的原 input，再让 WebKit 建 FileList。
@@ -178,6 +265,8 @@ final class PluginHTMLFilePanelCoordinator {
     disposed = true
     resolutionTask?.cancel()
     resolutionTask = nil
+    ownerProbeTask?.cancel()
+    ownerProbeTask = nil
     guard var current = request else { return }
     current.completion?(nil)
     current.completion = nil
@@ -203,6 +292,8 @@ final class PluginHTMLFilePanelCoordinator {
     request?.closing = true
     resolutionTask?.cancel()
     resolutionTask = nil
+    ownerProbeTask?.cancel()
+    ownerProbeTask = nil
     environment.close { [self] in
       guard let finished = request, finished.nonce == nonce else { return }
       finishTracker(nonce, frame: finished.frame) { [self] in

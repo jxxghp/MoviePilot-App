@@ -16,6 +16,7 @@ enum PluginHTMLFileInputTracker {
       const records = new Map();
       const inputs = new WeakMap();
       const observedRoots = new WeakSet();
+      const shadowRoots = new WeakMap();
       const observedTargets = new WeakSet();
       const observedEvents = new WeakSet();
       const activations = [];
@@ -171,14 +172,45 @@ enum PluginHTMLFileInputTracker {
         for (const node of root.querySelectorAll('*')) if (node.shadowRoot) observeRoot(node.shadowRoot);
       }
 
+      // 移除 iframe 所在的容器或 shadow host 也会结束其 browsing context，不能只看节点自身类型。
+      function containsFrame(node) {
+        const pending = [node];
+        while (pending.length) {
+          const current = pending.pop();
+          if (current instanceof HTMLIFrameElement) return true;
+          if (current instanceof Element) {
+            const shadow = current.shadowRoot || shadowRoots.get(current);
+            if (shadow) pending.push(shadow);
+          }
+          if (current && current.childNodes) for (const child of current.childNodes) pending.push(child);
+        }
+        return false;
+      }
+
+      // DOM 事件没有关闭 ACK 权限，只要求原生针对保存的 owner frame/nonce 复核存活。
+      function probeFrameOwner(event) {
+        try {
+          if (!event || event.target instanceof HTMLIFrameElement) nativeRequest({ action: 'probe' });
+        } catch (_) { /* 生命周期观察失败不能干扰网页事件。 */ }
+      }
+
       function observeRoot(root) {
         if (!root || observedRoots.has(root) || typeof root.addEventListener !== 'function') return;
         observedRoots.add(root);
+        if (root instanceof ShadowRoot) shadowRoots.set(root.host, root);
         root.addEventListener('click', observeClick, true);
+        root.addEventListener('load', probeFrameOwner, true);
         const observer = new MutationObserver(changes => {
-          for (const change of changes) for (const node of change.addedNodes) {
-            try { discover(node); } catch (_) { /* 观察失败不影响节点插入。 */ }
+          let frameRemoved = false;
+          for (const change of changes) {
+            for (const node of change.addedNodes) {
+              try { discover(node); } catch (_) { /* 观察失败不影响节点插入。 */ }
+            }
+            for (const node of change.removedNodes) {
+              try { if (containsFrame(node)) frameRemoved = true; } catch (_) { /* 不改写 DOM 结果。 */ }
+            }
           }
+          if (frameRemoved) probeFrameOwner();
         });
         observer.observe(root, { childList: true, subtree: true });
         discover(root);

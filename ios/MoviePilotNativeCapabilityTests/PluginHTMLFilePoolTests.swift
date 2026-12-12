@@ -179,6 +179,338 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertEqual(freshDocument as? Bool, true)
   }
 
+  /// 同源同 URL 的旁支 iframe 导航不影响当前选择器，只有 owner 换文档才撤销它。
+  func testOwnerIframeNavigationClosesOnlyItsActualHTMLFilePanel() async throws {
+    try await checkOwnerIframeInvalidation(removingOwner: false)
+  }
+
+  /// 从真实 DOM 移除 owner iframe 必须关闭系统选择器，旧回调不能关闭后续窗口。
+  func testOwnerIframeRemovalClosesOnlyItsActualHTMLFilePanel() async throws {
+    try await checkOwnerIframeInvalidation(removingOwner: true)
+  }
+
+  /// 生命周期探测与迟到 release 只观察已有绑定，不能在撤销后重新创建协调器。
+  func testIframeLifecycleProbesDoNotCreateHTMLFilePanel() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    XCTAssertNil(slot.htmlFilePanel)
+    try await installSiblingIframes(in: slot)
+    XCTAssertNil(slot.htmlFilePanel)
+    let picker = try await openDocumentPicker(in: slot, harness: harness)
+    slot.revokeHTMLFilePanel()
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+    try await navigateIframe("pool-other-frame", in: slot)
+    XCTAssertNil(slot.htmlFilePanel)
+    let reply = try await slot.webView.callAsyncJavaScript(
+      "return window.prompt(marker, JSON.stringify({action: 'release', nonce: 'obsolete'}));",
+      arguments: ["marker": PluginHTMLFilePanelCoordinator.promptMarker],
+      in: nil, contentWorld: .page)
+    XCTAssertTrue(reply is NSNull)
+    XCTAssertNil(slot.htmlFilePanel)
+  }
+
+  /// 实际 owner hashchange 保留系统窗口，同 base 新 fragment 的 POST 表单仍必须换文档关闭。
+  func testOwnerIframeHashPreservesPanelButPostClosesIt() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    try await installSiblingIframes(in: slot)
+    let picker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let binding = try XCTUnwrap(slot.htmlFilePanel)
+    let fragment = "iframe-hash-" + UUID().uuidString
+    let observed = try await slot.webView.callAsyncJavaScript(
+      """
+      const child = document.getElementById('pool-owner-frame').contentWindow;
+      child.__poolPostDocument = true;
+      return await new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), 5000);
+        child.addEventListener('hashchange', () => {
+          clearTimeout(timer);
+          resolve(child.location.hash === '#' + fragment
+            && !!child.document.getElementById('pool-file-input'));
+        }, {once: true});
+        child.location.hash = fragment;
+      });
+      """, arguments: ["fragment": fragment], in: nil, contentWorld: .page)
+    XCTAssertEqual(observed as? Bool, true)
+    XCTAssertTrue(slot.htmlFilePanel === binding)
+    assertPickerPresented(picker, harness: harness)
+    assertSharedLeaseBusy()
+
+    let loaded = try await slot.webView.callAsyncJavaScript(
+      """
+      const frame = document.getElementById('pool-owner-frame');
+      const child = frame.contentWindow;
+      const destination = new URL(child.location.href);
+      destination.hash = fragment;
+      return await new Promise(resolve => {
+        const finish = value => {
+          clearTimeout(timer);
+          frame.removeEventListener('load', onLoad);
+          resolve(value);
+        };
+        const onLoad = () => finish(frame.contentWindow.location.href === destination.href
+          && !frame.contentWindow.__poolPostDocument
+          && !frame.contentDocument.getElementById('pool-file-input'));
+        const timer = setTimeout(() => finish(false), 5000);
+        frame.addEventListener('load', onLoad);
+        const form = child.document.createElement('form');
+        form.method = 'POST';
+        form.action = destination.href;
+        child.document.body.append(form);
+        form.submit();
+      });
+      """, arguments: ["fragment": "iframe-post-" + UUID().uuidString],
+      in: nil, contentWorld: .page)
+    XCTAssertEqual(loaded as? Bool, true, "必须实际 load 并看到新文档，不能仅以 policy 决定代替导航证据")
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+  }
+
+  /// 主 frame 的真实 POST 即使只改变 fragment 也不能沿用旧文档的系统选择器。
+  func testMainFramePostWithChangedFragmentClosesActualPanel() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    let picker = try await openDocumentPicker(in: slot, harness: harness)
+    _ = try await slot.webView.callAsyncJavaScript(
+      "window.__poolPostDocument = true; return true;",
+      arguments: [:], in: nil, contentWorld: .page)
+    var components = URLComponents(
+      url: try XCTUnwrap(slot.webView.url), resolvingAgainstBaseURL: false)
+    components?.fragment = "main-post-" + UUID().uuidString
+    let destination = try XCTUnwrap(components?.url)
+    // 用真正 HTML 表单触发 WebKit POST；原生 load(URLRequest) 不能预设为新文档。
+    let submitted = try await slot.webView.callAsyncJavaScript(
+      """
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = destination;
+      const field = document.createElement('input');
+      field.name = 'pool-post';
+      field.value = '1';
+      form.append(field);
+      document.body.append(form);
+      form.submit();
+      return true;
+      """, arguments: ["destination": destination.absoluteString],
+      in: nil, contentWorld: .page)
+    XCTAssertEqual(submitted as? Bool, true)
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+    try await waitForDocumentURL(destination, in: slot.webView)
+    let replaced = try await slot.webView.callAsyncJavaScript(
+      "return !window.__poolPostDocument && !document.getElementById('pool-file-input');",
+      arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(replaced as? Bool, true)
+    XCTAssertNil(slot.htmlFilePanel)
+  }
+
+  /// 使用真实 child frame 登记正式策略事务，在 Task 开始前撤销并热复用，所有回调只取消一次。
+  func testPendingFramePoliciesCancelSynchronouslyBeforeSlotReuse() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    try await installSiblingIframes(in: slot)
+    let picker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let received = expectation(description: "real-child-frame-policy-boundary")
+    let observer = HTMLFilePoolFrameObserver()
+    var frame: WKFrameInfo?
+    observer.onFrame = { value in
+      frame = value
+      received.fulfill()
+    }
+    let content = slot.webView.configuration.userContentController
+    content.add(observer, name: "poolFramePolicyBoundary")
+    defer { content.removeScriptMessageHandler(forName: "poolFramePolicyBoundary") }
+    _ = try await slot.webView.callAsyncJavaScript(
+      "document.getElementById('pool-owner-frame').contentWindow.webkit.messageHandlers.poolFramePolicyBoundary.postMessage(null); return true;",
+      arguments: [:], in: nil, contentWorld: .page)
+    await fulfillment(of: [received], timeout: 5)
+    let actualFrame = try XCTUnwrap(frame)
+    XCTAssertFalse(actualFrame.isMainFrame)
+    var decisions: [WKNavigationActionPolicy] = []
+    for _ in 0..<3 {
+      slot.prepareHTMLFrameNavigation(
+        actualFrame, to: PluginShellSchemeHandler.entryURL, allowsFragmentOnly: false
+      ) { decisions.append($0) }
+    }
+    XCTAssertTrue(decisions.isEmpty)
+    // 同一 actor turn 内调用正式 release，不能等异步 frame 查询完成才结算策略。
+    PluginWebViewPool.shared.release(slot)
+    XCTAssertEqual(decisions, [.cancel, .cancel, .cancel])
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+    let reused = PluginWebViewPool.shared.acquire(context: try localContext())
+    XCTAssertTrue(reused === slot)
+    harness.host(reused)
+    let nextPicker = try await openDocumentPicker(in: reused, harness: harness)
+    let nextBinding = try XCTUnwrap(reused.htmlFilePanel)
+    _ = try await reused.webView.callAsyncJavaScript(
+      "return document.getElementById('pool-file-input')?.type === 'file';",
+      arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(decisions, [.cancel, .cancel, .cancel])
+    XCTAssertTrue(reused.htmlFilePanel === nextBinding)
+    assertPickerPresented(nextPicker, harness: harness)
+    assertSharedLeaseBusy()
+  }
+
+  /// 新建包内无凭据会话并等待正式 shell ready，清理由真实窗口终态控制。
+  private func readyHTMLSlot() async throws -> (PooledPluginWebView, HTMLFilePoolWindow) {
+    guard #available(iOS 18.4, *) else { throw XCTSkip("自定义 HTML open-panel 需要 iOS 18.4") }
+    let pool = PluginWebViewPool.shared
+    pool.resetForSessionChange()
+    let harness = try HTMLFilePoolWindow()
+    registerCleanup(for: harness)
+    let slot = pool.acquire(context: try localContext())
+    harness.host(slot)
+    let ready = expectation(description: "additional-html-pool-shell-ready")
+    slot.whenShellReady { ready.fulfill() }
+    await fulfillment(of: [ready], timeout: 15)
+    XCTAssertTrue(slot.isShellReady)
+    return (slot, harness)
+  }
+
+  /// 通过真实 iframe 事件与 UIKit 呈现验证归属，不手造导航动作或把 DOM 事件当关闭 ACK。
+  private func checkOwnerIframeInvalidation(
+    removingOwner: Bool, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    guard #available(iOS 18.4, *) else { throw XCTSkip("自定义 HTML open-panel 需要 iOS 18.4") }
+    let pool = PluginWebViewPool.shared
+    pool.resetForSessionChange()
+    let harness = try HTMLFilePoolWindow()
+    registerCleanup(for: harness, file: file, line: line)
+    let slot = pool.acquire(context: try localContext())
+    harness.host(slot)
+    let ready = expectation(description: "iframe-owner-production-shell-ready")
+    slot.whenShellReady { ready.fulfill() }
+    await fulfillment(of: [ready], timeout: 15)
+    XCTAssertTrue(slot.isShellReady, file: file, line: line)
+    try await installSiblingIframes(in: slot)
+    let ownerPicker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let ownerBinding = try XCTUnwrap(slot.htmlFilePanel, file: file, line: line)
+    let oldDelegate = try XCTUnwrap(ownerPicker.delegate, file: file, line: line)
+    assertSharedLeaseBusy(file: file, line: line)
+
+    try await navigateIframe("pool-other-frame", in: slot)
+    XCTAssertTrue(slot.htmlFilePanel === ownerBinding, file: file, line: line)
+    assertPickerPresented(ownerPicker, harness: harness, file: file, line: line)
+    assertSharedLeaseBusy(file: file, line: line)
+    let originalOwnerStillValid = try await slot.webView.callAsyncJavaScript(
+      """
+      const input = document.getElementById('pool-owner-frame')
+        ?.contentDocument?.getElementById('pool-file-input');
+      return input?.type === 'file' && input.files.length === 0;
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(originalOwnerStillValid as? Bool, true, file: file, line: line)
+
+    if removingOwner {
+      let removed = try await slot.webView.callAsyncJavaScript(
+        """
+        const frame = document.getElementById('pool-owner-frame');
+        if (!frame) return false;
+        frame.remove();
+        return !frame.isConnected && !document.getElementById('pool-owner-frame');
+        """, arguments: [:], in: nil, contentWorld: .page)
+      guard removed as? Bool == true else {
+        XCTFail("真实 DOM 未移除 owner iframe", file: file, line: line)
+        throw HTMLFilePoolFailure.navigationTimedOut
+      }
+    } else {
+      try await navigateIframe("pool-owner-frame", in: slot)
+    }
+    // load/remove 只证明 owner 变更；真实 UIKit 拆除与 gate 归还仍须独立等到。
+    try await waitForPhysicalCloseAndSharedRelease(
+      ownerPicker, harness: harness, file: file, line: line)
+    XCTAssertEqual(slot.state, .active, file: file, line: line)
+    XCTAssertTrue(pool.currentActiveSlot === slot, file: file, line: line)
+
+    let nextPicker = try await openDocumentPicker(in: slot, harness: harness)
+    let nextBinding = try XCTUnwrap(slot.htmlFilePanel, file: file, line: line)
+    XCTAssertFalse(nextPicker === ownerPicker, file: file, line: line)
+    // 仅注入旧 picker 的迟到取消回调，不声称用户选择或取消了任何文件。
+    oldDelegate.documentPickerWasCancelled?(ownerPicker)
+    await Task.yield()
+    // 旧旁支继续导航，不能关闭已经归主 frame 的新 chooser。
+    try await navigateIframe("pool-other-frame", in: slot)
+    XCTAssertTrue(slot.htmlFilePanel === nextBinding, file: file, line: line)
+    assertPickerPresented(nextPicker, harness: harness, file: file, line: line)
+    assertSharedLeaseBusy(file: file, line: line)
+    pool.release(slot)
+    try await waitForPhysicalCloseAndSharedRelease(
+      nextPicker, harness: harness, file: file, line: line)
+  }
+
+  /// 两个独立子 frame 使用完全相同的包内 URL，不能靠 URL 不同推断其 owner。
+  private func installSiblingIframes(in slot: PooledPluginWebView) async throws {
+    let loaded = try await slot.webView.callAsyncJavaScript(
+      """
+      const load = id => new Promise(resolve => {
+        const frame = document.createElement('iframe');
+        frame.id = id;
+        const finish = value => {
+          clearTimeout(timer);
+          frame.onload = null;
+          resolve(value);
+        };
+        const timer = setTimeout(() => finish(false), 5000);
+        frame.onload = () => {
+          if (frame.contentWindow?.location.href === frameURL) finish(true);
+        };
+        frame.src = frameURL;
+        document.body.append(frame);
+      });
+      const values = await Promise.all([load('pool-owner-frame'), load('pool-other-frame')]);
+      return values.every(Boolean)
+        && document.getElementById('pool-owner-frame').contentWindow.location.href
+          === document.getElementById('pool-other-frame').contentWindow.location.href;
+      """, arguments: ["frameURL": PluginShellSchemeHandler.entryURL.absoluteString],
+      in: nil, contentWorld: .page)
+    guard loaded as? Bool == true else {
+      XCTFail("两个同源同 URL 的真实 iframe 未完成加载")
+      throw HTMLFilePoolFailure.navigationTimedOut
+    }
+  }
+
+  /// 子 frame 的 query 变化必须收到实际 load 且看见新文档，超时不能冒充导航完成。
+  private func navigateIframe(_ frameID: String, in slot: PooledPluginWebView) async throws {
+    var destination = URLComponents(
+      url: PluginShellSchemeHandler.entryURL, resolvingAgainstBaseURL: false)
+    destination?.queryItems = [
+      URLQueryItem(name: "pool-iframe-navigation", value: UUID().uuidString)
+    ]
+    let url = try XCTUnwrap(destination?.url)
+    let loaded = try await slot.webView.callAsyncJavaScript(
+      """
+      const frame = document.getElementById(frameID);
+      if (!frame) return false;
+      return await new Promise(resolve => {
+        const finish = value => {
+          clearTimeout(timer);
+          frame.removeEventListener('load', onLoad);
+          resolve(value);
+        };
+        const onLoad = () => {
+          if (frame.contentWindow?.location.href !== destinationURL) return;
+          finish(frame.contentDocument?.getElementById('pool-file-input') === null);
+        };
+        const timer = setTimeout(() => finish(false), 5000);
+        frame.addEventListener('load', onLoad);
+        frame.src = destinationURL;
+      });
+      """, arguments: ["frameID": frameID, "destinationURL": url.absoluteString],
+      in: nil, contentWorld: .page)
+    guard loaded as? Bool == true else {
+      XCTFail("真实 iframe 未完成预期的换文档导航")
+      throw HTMLFilePoolFailure.navigationTimedOut
+    }
+  }
+
+  /// 旁支导航或旧回调之后检查原系统窗口仍真正关联，而非仅保留一个控制器引用。
+  private func assertPickerPresented(
+    _ picker: UIDocumentPickerViewController, harness: HTMLFilePoolWindow,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertTrue(harness.presenter.presentedViewController === picker, file: file, line: line)
+    XCTAssertTrue(picker.presentingViewController === harness.presenter, file: file, line: line)
+    XCTAssertTrue(picker.viewIfLoaded?.window === harness.window, file: file, line: line)
+    XCTAssertFalse(picker.isBeingPresented, file: file, line: line)
+    XCTAssertFalse(picker.isBeingDismissed, file: file, line: line)
+  }
+
   /// 停驻 A 终止或已失效时拒绝恢复，前台 B 的上下文、活动身份和共享租约均保持有效。
   func testParkedInvalidationPreservesNewActiveSlotAndLease() throws {
     for invalidation in ["process-termination", "disposed-consume"] {
@@ -431,9 +763,9 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       resourceCookie: nil, locale: "zh-CN")
   }
 
-  /// 真实 JS 默认激活经生产 Pool delegate 打开文档选择器，只观察 UIKit 的呈现完成。
+  /// 指定真实主/子 frame 的 input 经正式 Pool delegate 激活，只观察 UIKit 呈现完成。
   private func openDocumentPicker(
-    in slot: PooledPluginWebView, harness: HTMLFilePoolWindow
+    in slot: PooledPluginWebView, harness: HTMLFilePoolWindow, frameID: String = ""
   ) async throws -> UIDocumentPickerViewController {
     let presented = expectation(description: "production-pool-document-picker-presented")
     harness.presenter.onPresentationCompleted = { controller in
@@ -443,16 +775,19 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     defer { harness.presenter.onPresentationCompleted = nil }
     _ = try await slot.webView.callAsyncJavaScript(
       """
-      const old = document.getElementById('pool-file-input');
+      const targetDocument = frameID
+        ? document.getElementById(frameID)?.contentDocument : document;
+      if (!targetDocument) throw new Error('test iframe document missing');
+      const old = targetDocument.getElementById('pool-file-input');
       if (old) old.remove();
-      const input = document.createElement('input');
+      const input = targetDocument.createElement('input');
       input.id = 'pool-file-input';
       input.type = 'file';
       input.accept = '.txt';
-      document.body.append(input);
+      targetDocument.body.append(input);
       input.click();
       return null;
-      """, arguments: [:], in: nil, contentWorld: .page)
+      """, arguments: ["frameID": frameID], in: nil, contentWorld: .page)
     await fulfillment(of: [presented], timeout: 5)
     let picker = try XCTUnwrap(
       harness.presenter.presentedViewController as? UIDocumentPickerViewController)
@@ -511,6 +846,19 @@ final class PluginHTMLFilePoolTests: XCTestCase {
 private enum HTMLFilePoolFailure: Error {
   case closeTimedOut
   case navigationTimedOut
+}
+
+/// 仅从真实 WebKit message 读取 frame 身份，不替换生产导航 delegate 或手造 navigation action。
+@MainActor
+private final class HTMLFilePoolFrameObserver: NSObject, WKScriptMessageHandler {
+  var onFrame: ((WKFrameInfo) -> Void)?
+
+  /// 把 WebKit 提供的实际 child frame 交给策略状态机边界测试。
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    onFrame?(message.frameInfo)
+  }
 }
 
 /// 独立前台窗口持有本测试借出的槽位，保留正式 WebView 的 delegate 与包内资源配置。
