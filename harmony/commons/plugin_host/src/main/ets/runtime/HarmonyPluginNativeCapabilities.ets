@@ -9,7 +9,6 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import { image } from '@kit.ImageKit';
 import { media } from '@kit.MediaKit';
-import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { connection, http } from '@kit.NetworkKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { notificationManager } from '@kit.NotificationKit';
@@ -19,6 +18,7 @@ import { RustCoreBridge, MoviePilotRepository, CloudflareAccessOAuthManager } fr
 import { HarmonyAppearanceStore } from '@moviepilot/design_system';
 import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
 import { HarmonyPluginNotificationService } from './HarmonyPluginNotificationService';
+import { HarmonyPluginPickerService } from './HarmonyPluginPickerService';
 import {
   NativeWidgetSessionEnvelope,
   NativeWidgetReadGuard,
@@ -65,6 +65,7 @@ export class HarmonyPluginNativeCapabilities {
   private notificationIsEnabled: () => Promise<boolean>;
   private requestNotificationPermission: (ctx: common.UIAbilityContext) => Promise<void>;
   private publishNotification: (request: notificationManager.NotificationRequest) => Promise<void>;
+  private pickerService: HarmonyPluginPickerService | null = null;
 
   // Recording state
   private avRecorder: media.AVRecorder | null = null;
@@ -164,8 +165,12 @@ export class HarmonyPluginNativeCapabilities {
     return true;
   }
 
-  /** 绑定当前插件标识；卡片身份仍固定在桥创建时的认证会话。 */
+  /** 绑定当前插件标识并撤销旧选择器；卡片身份仍固定在桥创建时的认证会话。 */
   setActivePluginId(pluginId: string, pluginName: string = ''): void {
+    if (this.activePluginId !== pluginId.trim()) {
+      this.pickerService?.cleanup();
+      this.pickerService = null;
+    }
     this.activePluginId = pluginId.trim();
     if (pluginName.trim().length > 0) {
       this.activePluginName = pluginName.trim();
@@ -209,8 +214,9 @@ export class HarmonyPluginNativeCapabilities {
     this.widgetOwnerUser = repo.userName;
   }
 
-  /** 先撤销卡片写入资格，再释放媒体、录音和插件监听。 */
+  /** 先撤销选择器与卡片写入资格，再释放媒体、录音和插件监听。 */
   cleanup(): void {
+    this.pickerService?.cleanup();
     this.widgetOwnerClosed = true;
     this.cancelActiveRecording(false).catch(() => {});
     this.stopInlinePlayback(false).catch(() => {});
@@ -366,7 +372,7 @@ export class HarmonyPluginNativeCapabilities {
 
   // MARK: - Device Info & Permissions
 
-  /** 返回现有能力集合及通知驱动的系统托管机制和整数秒限制。 */
+  /** 同时提供旧能力列表和真实参数限制，查询能力不会打开系统界面。 */
   private handleCapabilities(requestId: string): void {
     const caps: string[] = [
       'audio.record',
@@ -405,7 +411,9 @@ export class HarmonyPluginNativeCapabilities {
         ? ['POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS', 'SYSTEM_REMINDER_QUOTA']
         : ['SYSTEM_REMINDER_UNAVAILABLE']
     };
-    const features: Record<string, Object> = { 'device.notify': notifyFeature };
+    const features = HarmonyPluginPickerService.features(this.getContext());
+    if (HarmonyPluginPickerService.hasCamera(this.getContext())) { caps.push('device.camera'); }
+    features['device.notify'] = notifyFeature;
     const obj: Record<string, Object> = {
       'platform': 'harmony',
       'osVersion': deviceInfo.osFullName || `API ${deviceInfo.sdkApiVersion}`,
@@ -499,6 +507,7 @@ export class HarmonyPluginNativeCapabilities {
     this.sendOk(requestId, `{"permission":${JSON.stringify(perm)},"status":${JSON.stringify(status)}}`);
   }
 
+  /** 复用系统访问令牌检查和前台权限申请，明确返回拒绝而不代替后续能力错误。 */
   async checkOrRequestOhosPermission(permission: Permissions, shouldRequest: boolean): Promise<boolean> {
     try {
       const atManager = abilityAccessCtrl.createAtManager();
@@ -663,87 +672,28 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 媒体选择与文件选择共享真实系统驱动、严格参数和一次结算协调器。 */
   private async handlePickMedia(requestId: string, payload: Record<string, Object>): Promise<void> {
-    const mediaType = typeof payload['mediaType'] === 'string' ? (payload['mediaType'] as string).toLowerCase() : 'image';
-    const multiple = typeof payload['multiple'] === 'boolean' ? (payload['multiple'] as boolean) : false;
-    const maxCount = typeof payload['maxCount'] === 'number'
-      ? Math.max(1, Math.min(20, Math.floor(payload['maxCount'] as number)))
-      : (multiple ? 9 : 1);
-    const includeBase64 = typeof payload['includeBase64'] === 'boolean' ? (payload['includeBase64'] as boolean) : true;
-
-    try {
-      const photoPicker = new photoAccessHelper.PhotoViewPicker();
-      let mimeFilter = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
-      if (mediaType === 'video') {
-        mimeFilter = photoAccessHelper.PhotoViewMIMETypes.VIDEO_TYPE;
-      } else if (mediaType === 'any') {
-        mimeFilter = photoAccessHelper.PhotoViewMIMETypes.IMAGE_VIDEO_TYPE;
-      }
-      const res = await photoPicker.select({
-        MIMEType: mimeFilter,
-        maxSelectNumber: multiple ? maxCount : 1
-      });
-      const files = this.readUrisAsPickedFiles(res.photoUris, mediaType === 'video' ? 'video/mp4' : 'image/jpeg', includeBase64);
-      const out: Record<string, Object> = {
-        'cancelled': files.length === 0,
-        'files': files
-      };
-      this.sendOk(requestId, JSON.stringify(out));
-    } catch {
-      this.sendOk(requestId, '{"cancelled":true,"files":[]}');
-    }
+    await this.pluginPicker().handle('device.pickMedia', requestId, payload);
   }
 
+  /** 文件过滤必须经过系统预筛及实际结果校验，不把读取错误当作取消。 */
   private async handlePickFile(requestId: string, payload: Record<string, Object>): Promise<void> {
-    const multiple = typeof payload['multiple'] === 'boolean' ? (payload['multiple'] as boolean) : false;
-    const includeBase64 = typeof payload['includeBase64'] === 'boolean' ? (payload['includeBase64'] as boolean) : true;
-    try {
-      const docPicker = new picker.DocumentViewPicker();
-      const uris = await docPicker.select({ maxSelectNumber: multiple ? 10 : 1 });
-      const files = this.readUrisAsPickedFiles(uris, 'application/octet-stream', includeBase64);
-      const out: Record<string, Object> = {
-        'cancelled': files.length === 0,
-        'files': files
-      };
-      this.sendOk(requestId, JSON.stringify(out));
-    } catch {
-      this.sendOk(requestId, '{"cancelled":true,"files":[]}');
-    }
+    await this.pluginPicker().handle('device.pickFile', requestId, payload);
   }
 
-  private readUrisAsPickedFiles(uris: string[], fallbackMime: string, includeBase64: boolean): Record<string, Object>[] {
-    const out: Record<string, Object>[] = [];
-    for (let i = 0; i < uris.length; i++) {
-      const uri = uris[i];
-      try {
-        const f = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-        const stat = fileIo.statSync(f.fd);
-        const sizeBytes = stat.size;
-        const readCap = Math.min(sizeBytes, HarmonyPluginNativeCapabilities.MAX_BASE64_BYTES);
-        const buf = new ArrayBuffer(readCap);
-        const readLen = readCap > 0 ? fileIo.readSync(f.fd, buf) : 0;
-        fileIo.closeSync(f);
-        let name = `file_${Date.now()}_${i}`;
-        try {
-          name = decodeURIComponent(uri.substring(uri.lastIndexOf('/') + 1)) || name;
-        } catch {
-          // keep default name
-        }
-        const item: Record<string, Object> = {
-          'name': name,
-          'mimeType': fallbackMime,
-          'sizeBytes': sizeBytes,
-          'truncated': includeBase64 && sizeBytes > HarmonyPluginNativeCapabilities.MAX_BASE64_BYTES
-        };
-        if (includeBase64 && sizeBytes <= HarmonyPluginNativeCapabilities.MAX_BASE64_BYTES) {
-          item['base64'] = this.base64Helper.encodeToStringSync(new Uint8Array(buf, 0, readLen));
-        }
-        out.push(item);
-      } catch {
-        // skip unreadable item
-      }
+  /** 将选择器固定在桥创建时的认证身份，账号切换或释放后禁止交付旧文件。 */
+  private pluginPicker(): HarmonyPluginPickerService {
+    if (!this.pickerService) {
+      this.pickerService = new HarmonyPluginPickerService(this.getContext, (): boolean => {
+        const repo = MoviePilotRepository.shared();
+        return !this.widgetOwnerClosed && repo.nativePasskeySession() === this.widgetOwnerGeneration &&
+          repo.token === this.widgetOwnerToken && this.getAuthToken() === this.widgetOwnerToken &&
+          repo.baseUrl === this.widgetOwnerServer && repo.userName === this.widgetOwnerUser &&
+          String(this.getServerUrl()).replace(/\/+$/, '') === this.widgetOwnerServer;
+      }, (permission: Permissions): Promise<boolean> => this.checkOrRequestOhosPermission(permission, true), this.sendResponse);
     }
-    return out;
+    return this.pickerService;
   }
 
   private async handleSaveMedia(requestId: string, payload: Record<string, Object>): Promise<void> {

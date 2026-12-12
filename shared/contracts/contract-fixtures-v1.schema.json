@@ -633,6 +633,18 @@
                   },
                   "persistent": {
                     "type": "boolean"
+                  },
+                  "files": {
+                    "type": "array",
+                    "description": "系统选择顺序及独立资源元数据；base64 是合成 reader 内容，sizeBytes 是 stat 结果，故意不等长用于读取完整性回归。不得直接作为 handler 成功输出。",
+                    "items": {
+                      "$ref": "plugin-device-v1.schema.json#/$defs/PickedFile"
+                    }
+                  },
+                  "readFailureIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "合成 reader 在此选择项失败，用于证明整批失败及超数量项不读取。"
                   }
                 },
                 "required": [

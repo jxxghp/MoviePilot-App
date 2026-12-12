@@ -40,6 +40,13 @@ REQUIRED_SEQUENCES = {
         "device-picker-failure-not-cancel", "device-permission-denied-runtime",
     },
 }
+# 同一语义给三端各自独立预期，平台测试不得改写 environment 或用一端结果代替另一端。
+REQUIRED_SEQUENCES["device"].update(
+    f"device-picker-{scenario}-{platform}"
+    for scenario in ("cancelled", "metadata-large", "count-prefix", "exact-mime", "extension",
+                     "zero-byte", "oversize", "short-read", "partial-read", "startup-failure")
+    for platform in ("ios", "android", "harmony")
+)
 
 
 def load_json(path: Path) -> dict:

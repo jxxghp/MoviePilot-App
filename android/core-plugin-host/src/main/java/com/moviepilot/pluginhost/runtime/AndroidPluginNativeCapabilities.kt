@@ -48,6 +48,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -102,11 +103,19 @@ internal fun buildResolvedMediaSessionStateParams(
  * `rememberLauncherForActivityResult` 实现并绑定到当前活跃 WebView 槽，释放时自动解绑。
  */
 interface AndroidPluginActivityHost {
+    /** 由当前 Activity 发起系统权限交互。 */
     fun requestPermission(permission: String, onResult: (Boolean) -> Unit)
-    fun pickMedia(mediaType: String, multiple: Boolean, fromCamera: Boolean, onResult: (List<Uri>) -> Unit)
-    fun pickFile(accept: List<String>, multiple: Boolean, onResult: (List<Uri>) -> Unit)
+    /** 媒体和文件共享 owner，释放时仅撤销该请求，不影响后来交互。 */
+    fun pickMedia(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit)
+    /** 文件入口保留完整过滤条件和明确结果，不以空 URI 混淆取消与失败。 */
+    fun pickFile(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit)
+    /** 释放指定插件请求占有的系统交互。 */
+    fun cancelPicker(owner: Any)
+    /** 保持当前前台窗口常亮。 */
     fun setKeepAwake(enabled: Boolean)
+    /** 在原生导航宿主打开受控深链。 */
     fun openDeepLink(deepLink: String)
+    /** 请求系统凭据验证并回传其方式。 */
     fun authenticate(reason: String, onResult: (Boolean, String) -> Unit)
 }
 
@@ -124,6 +133,8 @@ class AndroidPluginNativeCapabilities(
     private val sessionProvider: () -> VuePluginSessionPayload?,
     private val sendResponse: (requestId: String, ok: Boolean, data: JsonObject?, errorCode: String?, errorStatus: Int, errorMessage: String?) -> Unit,
     private val sendDeviceEvent: (event: String, data: JsonObject) -> Unit,
+    /** 与系统驱动共用的资源访问边界，测试可注入短读和内容提供者异常。 */
+    private val pickedFileAccess: AndroidPluginPickedFileAccess = AndroidPluginResolverFileAccess(appContext.contentResolver),
     /** 可注入 chooser 启动边界，测试可经过正式请求处理验证启动结果。 */
     private val startShareActivity: (Intent) -> Unit = { intent -> appContext.startActivity(intent) },
     /** 可注入系统通知提交边界，保留字符串标签以避免 ID 哈希碰撞。 */
@@ -198,6 +209,14 @@ class AndroidPluginNativeCapabilities(
     @Volatile
     var activePluginName: String = ""
 
+    /** 一次选择器请求不可变归属，跨权限申请、后台读取和回调全程验证。 */
+    private class PendingPicker(val requestId: String, val host: AndroidPluginActivityHost, val options: AndroidPluginPickerOptions) {
+        var acceptedOutcome: AndroidPluginPickerOutcome? = null
+    }
+    @Volatile private var pendingPicker: PendingPicker? = null
+    private var htmlPickerOwner: Any? = null
+    private var htmlPickerCompletion: ((List<Uri>?) -> Unit)? = null
+
     // Recording state
     private var recorder: MediaRecorder? = null
     private var recordingId: String? = null
@@ -269,7 +288,19 @@ class AndroidPluginNativeCapabilities(
 
     /** 结束当前插件的媒体与系统监听，释放 Activity 和前台能力引用。 */
     fun cleanup() {
-        mainHandler.post {
+        val release = Runnable {
+            htmlPickerOwner?.let { owner ->
+                val completion = htmlPickerCompletion
+                htmlPickerOwner = null
+                htmlPickerCompletion = null
+                activityHost?.cancelPicker(owner)
+                completion?.invoke(null)
+            }
+            pendingPicker?.let { current ->
+                pendingPicker = null
+                current.host.cancelPicker(current)
+                sendError(current.requestId, "HOST_DISPOSED", 409, "插件宿主已释放")
+            }
             cancelActiveRecording(emitEvent = false)
             stopInlinePlayback(emitEvent = false)
             clearNowPlayingNotification()
@@ -282,6 +313,7 @@ class AndroidPluginNativeCapabilities(
             activePluginId = ""
             activePluginName = ""
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) release.run() else mainHandler.post(release)
     }
 
     /** 在请求入队前捕获认证代次，后台排队与媒体回调不能借用后续账号。 */
@@ -384,6 +416,22 @@ class AndroidPluginNativeCapabilities(
                 put("isDark", isSystemDark())
                 put("capabilities", buildJsonArray { caps.forEach { add(JsonPrimitive(it)) } })
                 put("features", buildJsonObject {
+                    put("device.pickMedia", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            listOf("source.library", "mediaType.image", "mediaType.video", "mediaType.any", "multiple", "maxCount", "includeBase64").forEach { put(it, "supported") }
+                            put("source.camera", if (hasCamera) "supported" else "unavailable")
+                        })
+                        put("permission", if (!hasCamera) "unsupported" else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "denied")
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("SINGLE_CAPTURE"); add("SELECTION_COUNT_ENFORCED_ON_RESULT"); add("SYSTEM_CANCEL_REASON_UNAVAILABLE"); if (!hasCamera) add("CAMERA_UNAVAILABLE") })
+                    })
+                    put("device.pickFile", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject { listOf("accept", "multiple", "includeBase64").forEach { put(it, "supported") } })
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("UI_EXTENSION_PREFILTER_MAY_BE_UNAVAILABLE"); add("SYSTEM_CANCEL_REASON_UNAVAILABLE") })
+                    })
                     put("device.notify", buildJsonObject {
                         put("support", "partial")
                         put("parameters", buildJsonObject {
@@ -698,94 +746,119 @@ class AndroidPluginNativeCapabilities(
         }
     }
 
-    private fun handlePickMedia(requestId: String, payload: JsonObject) {
+    /** HTML 上传也登记在桥生命周期内，池释放后必须回 null 且不接受旧系统结果。 */
+    fun openHtmlFileChooser(accept: List<String>, multiple: Boolean, completion: (List<Uri>?) -> Unit) {
         val host = activityHost
-        if (host == null) {
-            sendError(requestId, "NO_ACTIVITY", 500, "当前界面无法打开媒体选择器")
-            return
-        }
-        val source = payload["source"]?.strOrNull()?.lowercase() ?: "library"
-        val mediaType = payload["mediaType"]?.strOrNull()?.lowercase() ?: "image"
-        val multiple = (payload["multiple"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val includeBase64 = (payload["includeBase64"] as? JsonPrimitive)?.booleanOrNull ?: true
-        val fromCamera = source == "camera"
-
-        val startPick = {
-            host.pickMedia(mediaType, multiple, fromCamera) { uris ->
-                readPickedUris(requestId, uris, includeBase64)
-            }
-        }
-        mainHandler.post {
-            if (fromCamera &&
-                ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-            ) {
-                host.requestPermission(Manifest.permission.CAMERA) { granted ->
-                    if (granted) startPick() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得相机权限")
+        if (host == null || pendingPicker != null || htmlPickerOwner != null) { completion(null); return }
+        val options = try { AndroidPluginPickerOptions.html(accept, multiple) } catch (error: Exception) { completion(null); return }
+        val owner = Any()
+        htmlPickerOwner = owner
+        htmlPickerCompletion = completion
+        try {
+            host.pickFile(owner, options) { outcome ->
+                mainHandler.post {
+                    val selected = outcome as? AndroidPluginPickerOutcome.Selected
+                    if (htmlPickerOwner === owner) {
+                        htmlPickerOwner = null
+                        htmlPickerCompletion = null
+                        completion(selected?.uris?.takeIf { it.isNotEmpty() })
+                    }
+                    selected?.release?.invoke()
                 }
-            } else {
-                startPick()
             }
+        } catch (error: Exception) {
+            if (htmlPickerOwner === owner) { htmlPickerOwner = null; htmlPickerCompletion = null; completion(null) }
         }
     }
 
-    private fun handlePickFile(requestId: String, payload: JsonObject) {
-        val host = activityHost
-        if (host == null) {
-            sendError(requestId, "NO_ACTIVITY", 500, "当前界面无法打开文件选择器")
-            return
+    /** 媒体入口先严格解析，再建立唯一请求归属。 */
+    private fun handlePickMedia(requestId: String, payload: JsonObject) = startPicker(requestId, payload, true)
+
+    /** 文件入口和媒体入口使用相同的生命周期与整批读取策略。 */
+    private fun handlePickFile(requestId: String, payload: JsonObject) = startPicker(requestId, payload, false)
+
+    /** 权限申请也占用选择器归属，迟到权限回调无法打开后来请求的 UI。 */
+    private fun startPicker(requestId: String, payload: JsonObject, media: Boolean) {
+        val options = try { AndroidPluginPickerOptions.parse(payload, requestId, media) } catch (error: AndroidPluginPickerException) {
+            sendError(requestId, error.code, error.status, error.message ?: "选择器参数无效"); return
         }
-        val accept = (payload["accept"] as? JsonArray)?.mapNotNull { it.strOrNull() }.orEmpty()
-        val multiple = (payload["multiple"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val includeBase64 = (payload["includeBase64"] as? JsonPrimitive)?.booleanOrNull ?: true
         mainHandler.post {
-            host.pickFile(accept, multiple) { uris ->
-                readPickedUris(requestId, uris, includeBase64)
+            val host = activityHost
+            if (host == null) { sendError(requestId, "PICKER_FAILED", 500, "当前界面无法打开选择器"); return@post }
+            if (pendingPicker != null || htmlPickerOwner != null) { sendError(requestId, "PICKER_BUSY", 409, "已有选择器正在使用"); return@post }
+            if (options.source == "camera" && !appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                sendError(requestId, "UNSUPPORTED", 400, "当前设备没有可用相机"); return@post
             }
-        }
-    }
-
-    private fun readPickedUris(requestId: String, uris: List<Uri>, includeBase64: Boolean) {
-        if (uris.isEmpty()) {
-            sendSuccess(
-                requestId,
-                buildJsonObject {
-                    put("cancelled", true)
-                    put("files", buildJsonArray {})
-                },
-            )
-            return
-        }
-        executor.execute {
-            val filesJson = buildJsonArray {
-                uris.forEach { uri ->
-                    val name = queryFileName(uri)
-                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
-                    val bytes = runCatching {
-                        appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    }.getOrNull() ?: return@forEach
-                    add(
-                        buildJsonObject {
-                            put("name", name)
-                            put("mimeType", mime)
-                            put("sizeBytes", bytes.size)
-                            if (includeBase64 && bytes.size <= MAX_BASE64_BYTES) {
-                                put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                                put("truncated", false)
-                            } else {
-                                put("truncated", includeBase64 && bytes.size > MAX_BASE64_BYTES)
+            val current = PendingPicker(requestId, host, options)
+            pendingPicker = current
+            val launch = {
+                if (pendingPicker === current && activityHost === host) {
+                    try {
+                        val callback: (AndroidPluginPickerOutcome) -> Unit = { outcome -> onPickerOutcome(current, outcome) }
+                        if (media) host.pickMedia(current, options, callback) else host.pickFile(current, options, callback)
+                    } catch (error: Exception) { finishPickerError(current, "PICKER_FAILED", 500, "无法启动系统选择器") }
+                }
+            }
+            if (options.source == "camera" && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    host.requestPermission(Manifest.permission.CAMERA) { granted ->
+                        mainHandler.post {
+                            if (pendingPicker === current) {
+                                if (granted) launch() else finishPickerError(current, "PERMISSION_DENIED", 403, "未获得相机权限")
                             }
-                        },
-                    )
+                        }
+                    }
+                } catch (error: Exception) { finishPickerError(current, "PICKER_FAILED", 500, "无法申请相机权限") }
+            } else launch()
+        }
+    }
+
+    /** 结果处理捕获本次归属；后台读取前后均验证，旧回调只能释放自身资源。 */
+    private fun onPickerOutcome(current: PendingPicker, outcome: AndroidPluginPickerOutcome) {
+        mainHandler.post {
+            if (pendingPicker !== current || activityHost !== current.host) {
+                if (outcome is AndroidPluginPickerOutcome.Selected) outcome.release()
+                return@post
+            }
+            if (current.acceptedOutcome != null) {
+                if (outcome !== current.acceptedOutcome && outcome is AndroidPluginPickerOutcome.Selected) outcome.release()
+                return@post
+            }
+            current.acceptedOutcome = outcome
+            when (outcome) {
+                AndroidPluginPickerOutcome.Cancelled -> {
+                    pendingPicker = null
+                    sendSuccess(current.requestId, buildJsonObject { put("cancelled", true); put("files", buildJsonArray {}) })
+                }
+                is AndroidPluginPickerOutcome.Failed -> finishPickerError(current, outcome.code, outcome.status, outcome.message)
+                is AndroidPluginPickerOutcome.Selected -> try { executor.execute {
+                    try {
+                        val files = AndroidPluginPickedFileReader(pickedFileAccess).read(outcome.uris, current.options) { pendingPicker === current && activityHost === current.host }
+                        mainHandler.post {
+                            if (pendingPicker === current && activityHost === current.host) {
+                                pendingPicker = null
+                                sendSuccess(current.requestId, buildJsonObject { put("cancelled", false); put("files", files) })
+                            }
+                        }
+                    } catch (error: Exception) {
+                        mainHandler.post {
+                            val failure = error as? AndroidPluginPickerException
+                            finishPickerError(current, failure?.code ?: "READ_FAILED", failure?.status ?: 500, failure?.message ?: "无法读取所选文件")
+                        }
+                    } finally { runCatching { outcome.release() } }
+                } } catch (error: Exception) {
+                    runCatching { outcome.release() }
+                    finishPickerError(current, "READ_FAILED", 500, "无法读取所选文件")
                 }
             }
-            sendSuccess(
-                requestId,
-                buildJsonObject {
-                    put("cancelled", filesJson.isEmpty())
-                    put("files", filesJson)
-                },
-            )
         }
+    }
+
+    /** 只结算所属请求一次，迟到失败不能清空后来的选择器。 */
+    private fun finishPickerError(current: PendingPicker, code: String, status: Int, message: String) {
+        if (pendingPicker !== current) return
+        pendingPicker = null
+        sendError(current.requestId, code, status, message)
     }
 
     private fun handleSaveMedia(requestId: String, payload: JsonObject) {

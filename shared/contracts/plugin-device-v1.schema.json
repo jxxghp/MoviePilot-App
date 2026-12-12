@@ -388,7 +388,10 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "^[!-~]+$"
+      "pattern": "^[!-~]+$",
+      "not": {
+        "pattern": "[^!-~]"
+      }
     },
     "Base64": {
       "type": "string",
@@ -759,6 +762,13 @@
             "properties": {
               "files": {
                 "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "files": {
+                "minItems": 1
               }
             }
           }
@@ -1757,7 +1767,9 @@
         },
         "maxCount": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 20,
+          "description": "结果最多 1…20 份；multiple=false 时最多 1，camera 单次最多 1；不静默钳制非法值。"
         },
         "includeBase64": {
           "type": "boolean"
@@ -1776,7 +1788,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^\\s*(?:[A-Za-z0-9!#$%&'+.^_`|~-]+/(?:[A-Za-z0-9!#$%&'+.^_`|~-]+|\\*)|\\*/\\*|\\.[A-Za-z0-9][A-Za-z0-9._+-]*)\\s*$",
+            "description": "去除首尾空白并忽略大小写；精确 MIME、type/*、*/* 或扩展名；数组项 OR 匹配，空数组不限。"
           }
         },
         "multiple": {

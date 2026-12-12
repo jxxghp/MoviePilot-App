@@ -11,7 +11,7 @@
 ## 状态与执行约定
 
 - 当前分支：`codex/three-platform-remediation`，起点与获取的 `origin/v2` 一致。
-- 当前唯一活动叶子：**R07c-2 / device.notify**，先修前端事件订阅与测试清理，再补 Harmony 系统延迟提醒。U04 / Issue #191 代码已冻结并推送最终 `de0810dc`，见草稿 PR [#192](https://github.com/jxxghp/MoviePilot-App/pull/192)，远端两条 CI 已全通过，Harmony 模拟器返回验收待真实服务恢复；设备操作不改生产源码。R07c-2 `device.notify` 的三端生产改动、共享合同和 SDK 工作原样保留，尚未收口；其中前端通知定向回归及静态检查通过，原全量的资源超时 / 失败与 229 项集中复核结果如实保留；Harmony 系统定时服务、失败替换保护与能力检测已接入，59 项主机回归、全量 744 项和 HAP 校验通过，三端最终本地门禁已通过，Web 全量串行回归收口中。R07c-1 `device.share` 三端结果适配、共享合同与前端 SDK 本地验证已完成，平台系统行为 / 真机验收仍未完成。R07b5f 三端代码、回归与集中平台门禁已通过；Android 设备按用户选择暂缓，实体 iOS 与 Harmony 设备 / HDC 及真实 3001 均未验收，因此保持“本地验证通过，待设备验收”，不把本叶标完成。R07b5g 代码、主机回归和集中平台构建通过，设备未验收。R07b5e 两端主机回归、集中构建与 iOS 模拟器 5/5 通过；真实 3001 / 实体设备和 Harmony 安装仍未验收。R07b5d Android 955 项、Lint / APK 校验本地通过，设备依用户选择暂缓。R07b5c Harmony 592 项回归、ArkTS 编译与无签名 HAP 校验通过，缺 HDC / 签名，设备和真实 3001 未验收。R07b5b Swift、工具与集中构建通过，10 项不同夹具 UI 均有通过证据（首批 9/10，超时项补跑 1/1），真实 3001 只读历史 UI 1/1；实体 iOS 与真实流式 / callback 待验收。R07b5a 九模块 941 项、Lint 和 APK 校验本地通过，Android 设备暂缓。U03 首批已推送，最终 `6bc63640` 四个 CI 作业通过，Issue #188 已关闭；未合并或发版，OnePlus 12 未验收。U02 真实 3001 / 实体设备仍待验收。其余各叶既有边界保持。
+- 当前唯一活动叶子：**R07c-3 / pickMedia、pickFile**，处理来源 / 类型 / 数量、读取完整性和请求归属。R07c-2 已保存 App `f4aee58e` 与 SDK `48b49070` 本地源码恢复点，三端 App 门禁及 Web 最终串行全量 / 静态门禁均已通过，尚待设备验收及本批远端交付。U04 / Issue #191 代码已冻结并推送最终 `de0810dc`，见草稿 PR [#192](https://github.com/jxxghp/MoviePilot-App/pull/192)，远端两条 CI 已全通过，真实 3001 已恢复且 ready=200，Harmony 模拟器返回验收待专用实例输入法基本模式授权；设备操作不改生产源码。R07c-2 `device.notify` 的三端生产改动、共享合同和 SDK 已保存本地恢复点，本地验证通过，设备行为未收口；其中前端通知定向回归及静态检查通过，原全量的资源超时 / 失败与 229 项集中复核结果如实保留；Harmony 系统定时服务、失败替换保护与能力检测已接入，59 项主机回归、全量 744 项和 HAP 校验通过，三端最终本地门禁已通过，Web 串行全量 445 文件 / 5364 项通过、1 项既有条件跳过。R07c-1 `device.share` 三端结果适配、共享合同与前端 SDK 本地验证已完成，平台系统行为 / 真机验收仍未完成。R07b5f 三端代码、回归与集中平台门禁已通过；Android 设备按用户选择暂缓，实体 iOS 与 Harmony 设备 / HDC 及真实 3001 均未验收，因此保持“本地验证通过，待设备验收”，不把本叶标完成。R07b5g 代码、主机回归和集中平台构建通过，设备未验收。R07b5e 两端主机回归、集中构建与 iOS 模拟器 5/5 通过；真实 3001 / 实体设备和 Harmony 安装仍未验收。R07b5d Android 955 项、Lint / APK 校验本地通过，设备依用户选择暂缓。R07b5c Harmony 592 项回归、ArkTS 编译与无签名 HAP 校验通过，缺 HDC / 签名，设备和真实 3001 未验收。R07b5b Swift、工具与集中构建通过，10 项不同夹具 UI 均有通过证据（首批 9/10，超时项补跑 1/1），真实 3001 只读历史 UI 1/1；实体 iOS 与真实流式 / callback 待验收。R07b5a 九模块 941 项、Lint 和 APK 校验本地通过，Android 设备暂缓。U03 首批已推送，最终 `6bc63640` 四个 CI 作业通过，Issue #188 已关闭；未合并或发版，OnePlus 12 未验收。U02 真实 3001 / 实体设备仍待验收。其余各叶既有边界保持。
 - 一次只激活一个叶子的代码编辑；同叶子内可并行实现、回归或只读复核，其他叶子只做独立准备。
 - 状态使用：待开始、实施中、本地验证通过、待设备验收、完成、阻塞。每次推进记录证据，不把生成资源同步、编译、安装与真实交互混同。
 - 新发现若不是当前叶子成立所必需，登记为后续叶子；不把所有问题堆进一个不可审阅变更。
@@ -29,7 +29,7 @@
 | 1 身份与数据 | R04 鸿蒙 RBAC 消费 | A05 | 实际用户权限在菜单、操作、路由和深链一致生效，后端仍负责最终鉴权 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R05 AI 附件字节完整性 | A06 | 统一限制与完整读写；超限明确拒绝；不截断；上传与取回可闭环 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R06 卡片身份与清理 | A07、D02 | 实例 / 账号绑定；注销和换账号立即清私有快照；失败与注销不同处理 | 本地验证通过，待设备验收 |
-| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过；R07b5f、R07b5g 代码 / 主机回归 / 平台构建通过，设备验收未齐；当前 R07c-2，其余待开始 |
+| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过；R07b5f、R07b5g 代码 / 主机回归 / 平台构建通过，设备验收未齐；当前 R07c-3，其余待开始 |
 | 2 AI 与共享合同 | R08 鸿蒙 AI 事件与交互恢复 | B01 | choice、attachment、替换、保护、回调和历史可完整往返；依赖 R07 对应合同 | 待开始 |
 | 2 AI 与共享合同 | R09 AI 历史任务与内容操作 | B02、B03 | 运行任务恢复、附件操作、消息顺序、链接与格式、删除反馈及朗读能力准确 | 待开始 |
 | 3 主要业务 | R10 完整分页与消息分类 | B04、B13、B14 | 历史 / 社区 / 会话可翻页，筛选搜索不受首批截断，空分类仍可查后续 | 待开始 |
@@ -141,7 +141,7 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **设备边界：** 先前 R06 APK 已安装到 Android API 35 `emulator-5580`，并建立端口映射；用户选择暂缓 Android 设备验收，尚无本轮卡片登录 / 注销 / 换账号的 UI 验收。真实 3001 当前认证可用，不能再把早期密码拒绝记为现存阻塞。iOS B16 已有模拟器夹具及真实 3001 UI 通过，R06 桌面卡片设备流程与实体 iPhone 仍未验收。主机已安装 HarmonyOS API 26.0.1 模拟器，本轮启动到锁屏，但 `uiLayout` / `fill` 返回 `HDC not connected`；已知 SDK 目录未找到 `hdc`，项目也没有签名配置，因此 HAP 未安装、交互未验收。任务启动的模拟器已停止并复核。R06 保持“本地验证通过，待设备验收”；设备上仍须覆盖放置卡片、普通失败、注销、换实例 / 账号、进程重启与过期。未推送、发布或部署。
 
-## R07 业务与设备桥契约基础（当前 R07c-2）
+## R07 业务与设备桥契约基础（当前 R07c-3）
 
 **初始缺口：** `shared/contracts/plugin-host-bridge-v2.json` 是协议目录，不能验证单条消息的参数和结果。Rust SSE 只分帧，事件消费仍散落于三端页面；Harmony 使用默认 `event = "message"` 优先于 `data.type`，会与后端主要使用 `data.type` 的帧不一致。现有源码字符串断言不能证明平台实际消费语义。
 
@@ -153,7 +153,7 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 | --- | --- | --- |
 | R07a 机器合同与夹具 | 使用标准 JSON Schema 校验器检查 Schema、正反例、方法覆盖与夹具身份；确定性同步测试资源并接入现有同步 / CI 门禁 | 合同基础可以先交付；不代表 E03 或平台消费已完成 |
 | R07b Agent 消费适配 | 从真实页面 / Repository 抽取并接入生产解析与状态归约器，三端执行同一黄金动作序列；覆盖 SSE 事件选择、完整消息替换、choice / callback / 历史 / 附件与 processing 状态 | iOS / Android / Harmony 都必须运行真实适配器；不能只证明 Rust 分帧成功。完整页面交互与恢复设备验收仍属 R08 / R09 |
-| R07c 设备桥适配 | 原生 handle 实际调用参数 / 结果适配器；保留兼容能力数组，新增按方法和参数的 supported / partial / unsupported / unavailable 报告；权限与平台支持分别表示 | 黄金用例运行真实适配器并注入系统边界。C01 分享结果适配本地验证通过；当前转入 C02 `device.notify` 时效与持久性。选择器错误、MIME 和目标仍待后续；具体驱动与设备验收保留在 R20 / R21。不能把单项完成扩展为 R07c 完成 |
+| R07c 设备桥适配 | 原生 handle 实际调用参数 / 结果适配器；保留兼容能力数组，新增按方法和参数的 supported / partial / unsupported / unavailable 报告；权限与平台支持分别表示 | 黄金用例运行真实适配器并注入系统边界。C01 分享结果适配本地验证通过；C02 `device.notify` 代码已保存，本地 App / Web 门禁通过，系统设备验收及本批远端交付待补；当前转入 C03 / C04 选择器参数、读取和请求归属。音频与保存目标仍待后续；具体驱动与设备验收保留在 R20 / R21。不能把单项完成扩展为 R07c 完成 |
 | R07d 设置结果与汇总门禁 | 同一夹具作用于 R02 已接入的真实设置消费逻辑，覆盖未知读取、合法 null、部分保存和成功基线推进；校验三端资源没有漂移 | 子项全部有代码与相应证据后才可把 E03 标为本地实现完成；未符合项不得 skip / xfail 后计作通过 |
 
 **事实依据：** 后端 `app/api/endpoints/agent.py` 的 `_build_web_agent_sse`、`app/schemas/agent.py` 与 `app/application/messaging/agent.py`。无名帧以 `data.type` 分派，命名保护事件、`[DONE]`、坏 JSON 和未知事件分别处理。`message_update.target_message` 是完整替换（包含空正文、身份、附件、工具与有序片段）；重复回调 `already_selected` 只能恢复反馈，不能再次续发。选择卡保留按钮行、描述和选择状态，后台处理状态要有真实恢复动作。上述合同必须以源代码生产者与实际消费测试核对，不能以本文声明代替实现。
@@ -336,11 +336,11 @@ iOS 全量 host 套件 **591 个 Swift Testing 方法 / 1018 展开用例 + XCTe
 
 **R07c-1 验收边界：** 当前证据均为 host / 模拟测试，未证明系统分享目标实际完成、Android chooser 取消回调或 Harmony 真系统剪贴板；未在可用设备上安装验收，也未接本机真实 3001 服务。外置证据位于 `/Volumes/DISK/TmpBuild/moviepilot-r07c-share/`。因此只收口 C01 的代码和本地合同证据，R20 / R21 设备验收、C02–C08 以及 R07 / E03 总体完成状态继续保留。
 
-**R07c-2 当前实施边界：** 已形成三端 `device.notify` 参数校验、机制 / 持久性回执和共享通知失败事件的未提交实现，尚未收口。前端 `pluginShell.spec.ts` 修正通用通知事件订阅与每例无条件卸载，聚焦 **8/8**、格式 / Lint / 类型检查通过。原四分组全量终态为 **441/445 文件、5358/5365 测试通过，6 失败 / 1 既有跳过，另有 2 次 worker RPC 超时**；失败 4 个文件与插件桥合并单 worker 复核 **5 文件 / 229 项通过**，不把原全量失败改写成全绿。证据 `/Volumes/DISK/TmpBuild/r07c2-frontend-notify-20261212/`。
+**R07c-2 当前实施边界：** 三端 `device.notify` 参数校验、机制 / 持久性回执和共享通知失败事件已保存本地 App `f4aee58e`、Frontend `48b49070`；本地验证已收口，设备验收与远端交付未完成。前端 `pluginShell.spec.ts` 修正通用通知事件订阅与每例无条件卸载，聚焦 **8/8**、格式 / Lint / 类型检查通过。原四分组全量终态为 **441/445 文件、5358/5365 测试通过，6 失败 / 1 既有跳过，另有 2 次 worker RPC 超时**；失败 4 个文件与插件桥合并单 worker 复核 **5 文件 / 229 项通过**，不把原全量失败改写成全绿。证据 `/Volumes/DISK/TmpBuild/r07c2-frontend-notify-20261212/`。
 
 Harmony 已接系统代理整数秒延迟、声明提醒权限、持久且无碰撞的插件 / 通知身份映射；成功回执等待系统接纳，小数秒明确拒绝，权限与提醒额度错误准确返回。共享合同 **5 Schema / 283 正反例 / 32 序列 / 37 方法 / 13 事件**及合同测试 **18/18**通过（App 无本地 venv、后端 venv 缺 jsonschema，复用本会话外置 `moviepilot-app-tools` 合同环境）。真实 ArkTS 服务与 handler 的主机回归首轮 **49/49**通过；独立复核随后发现旧版哈希通知 ID 兼容区间和替换提交失败丢失旧提醒，新增红测已重现并补修；另补运行时 ReminderAgent 能力检测，缺代理时明确拒绝正延迟，保留重复立即通知。最终主机回归 **59/59**通过，覆盖两代 ID 隔离、提交失败保留旧定时、无代理的参数 / 实际能力报告；定时转立即改为发布成功后才取消旧定时，发布失败保留原安排，后续取消失败如实报错且可能已有新通知，两步不冒充原子替换。共享 Schema 另补 `system/true` 与 `process/false` 对称约束及先红后绿反例，最终 **284 例 / 32 序列、19/19 合同测试**；SDK 已声明可选详细能力类型，三端均返回 notify 参数与观察范围报告。首次与第二次 ArkTS 因严格类型约束失败已修正；第三次编译成功，产物发现未跟随外置 build 软链导致收集失败，已修 `find -L`，未重编先独立校验既有 HAP；最终集中运行 **744/744**、完整脚本与 HAP 校验全部通过。系统实际到点触发、结束进程后的提醒仍未验收，不能只凭 host 断言写完成。证据 `/Volumes/DISK/TmpBuild/r07c2-harmony-notify-20261212/`。
 
-**R07c-2 最终 App 门禁（2026-12-12）：** 参数能力报告也已接入 iOS 与 Android，保留旧能力数组，权限与系统能力不混为一谈。iOS 全量 Swift Testing **609**、XCTest **29** 全通过，实际 App / Widget `build-for-testing` 通过；完整初次构建 73 条警告、最终增量 1 条均保留，不声称全局无警告。Android widget **79**、core-plugin-host **138**，合计 **217 项**，0 失败 / 错误 / 跳过；`:app:lintDebug`、`:app:assembleDebug` 与 arm64 APK 2.1.3 校验通过，Lint 仍为 **778 Warning / 1 Hint / 0 Error**。此前独立 library lint 的 5 项错误也保留：3 项为既有网络权限 / JS interface，新增通知调用的 2 项是 library 未单独声明通知权限，实际 App 已声明且 App 聚合 Lint 通过，未将独立 library lint 标绿。Harmony 最终全量 **744/744**、完整 HAP 脚本通过，219 条具体 ArkTS 警告和未签名提示保留，新通知服务无编译警告；HAP SHA-256 `51e5d6c53d504e7bf2252c9ffdb6dda917b37c6fd78781868d7a41fe934fe9a0`。Python 工具 **160/160**、SSOT 与严格 Swift 格式通过，既有 ResourceWarning 与故意缺失插件 fixture 的 stderr 保留。最终证据及 Android XML / APK 留在 `/Volumes/DISK/TmpBuild/moviepilot-r07c-notify/final-gates/`；前端全量串行 / 类型 / Lint 待终态后另记。以上均不替代通知实际到点、系统权限变化与进程结束持久性设备验收，R20 / R21、E03 和总目标未完成。
+**R07c-2 最终 App 门禁（2026-12-12）：** 参数能力报告也已接入 iOS 与 Android，保留旧能力数组，权限与系统能力不混为一谈。iOS 全量 Swift Testing **609**、XCTest **29** 全通过，实际 App / Widget `build-for-testing` 通过；完整初次构建 73 条警告、最终增量 1 条均保留，不声称全局无警告。Android widget **79**、core-plugin-host **138**，合计 **217 项**，0 失败 / 错误 / 跳过；`:app:lintDebug`、`:app:assembleDebug` 与 arm64 APK 2.1.3 校验通过，Lint 仍为 **778 Warning / 1 Hint / 0 Error**。此前独立 library lint 的 5 项错误也保留：3 项为既有网络权限 / JS interface，新增通知调用的 2 项是 library 未单独声明通知权限，实际 App 已声明且 App 聚合 Lint 通过，未将独立 library lint 标绿。Harmony 最终全量 **744/744**、完整 HAP 脚本通过，219 条具体 ArkTS 警告和未签名提示保留，新通知服务无编译警告；HAP SHA-256 `51e5d6c53d504e7bf2252c9ffdb6dda917b37c6fd78781868d7a41fe934fe9a0`。Python 工具 **160/160**、SSOT 与严格 Swift 格式通过，既有 ResourceWarning 与故意缺失插件 fixture 的 stderr 保留。最终证据及 Android XML / APK 留在 `/Volumes/DISK/TmpBuild/moviepilot-r07c-notify/final-gates/`；前端最终串行全量 **445/445 文件、5364 通过 / 1 既有条件跳过**，随后类型 / Lint / 格式 / SDK 同步全部 exit 0；逐文件 SHA-256 与冻结源码一致，见 `final-summary.json`。原四分组失败及其复核记录保留。以上均不替代通知实际到点、系统权限变化与进程结束持久性设备验收，R20 / R21、E03 和总目标未完成。
 
 ## U04 / Issue #191 搜索详情返回丢失结果（已推送，交付核查中）
 
@@ -353,3 +353,23 @@ Android 提交 `9fe8a454` 将搜索状态归属具体路由条目，保留关键
 **Harmony 设备与服务边界：** 原 4 GB 模拟器安装成功后发生宿主可用内存不足、系统重置；保留其数据并停止，使用任务专属外置 2 GB 新实例 `issue191_search`。后者已安装 2.1.3、正常无密码滑动解锁并打开 App 到连接服务页，随后终止；终态由官方 CLI 确认，未因单次观察超时直接重启。16:03–16:10 确认本会话安全模式后端 PID 44771 的 Mach suspend_count=1、PA_SUSP=true；用户回复恢复后 16:36 再查仍暂停、3001 健康超时。系统恢复窗口因 Mac 锁屏不可操作，未绕过系统暂停权限；最终核对专用进程归属、唯一监听和原安全参数后，仅结束本会话旧进程并原配置重启 PID 652，16:41 ready HTTP 200。Postgres / Redis / 3000 与用户配置未修改。2 GB 同实例重新正常启动，HDC 与真实 3001 可用，打开 App；首次输入触发“小艺输入法”隐私协议，未输入凭据、未代用户同意，等待基本模式授权。实例已正常停止、保留数据，官方 `isRunning=false`。证据 `issue191-harmony-20261212/service/restart/startup-evidence.json` 与 `device/resume-acceptance-pending.json`；真实搜索返回交互仍待补，不能以连接 / 安装 / 构建通过代替。
 
 **新增待调查记录：** iOS 合成接口运行在输入 `galaxy` 后、尚未提交搜索及进入详情之前出现一次 `Invalid frame dimension (negative or non-finite)` runtime warning（`ios/smoke.log:381`）。本叶 iOS 仅修改测试，警告发生在新增返回断言之前；当前无功能断言失败，仍需另叶定位具体布局来源，不能宣称本次运行零警告。
+
+## R07c-3 / C03、C04 选择器实施合同
+
+**当前源与依赖：** 通知 App / SDK 已分别保存 `f4aee58e` / `48b49070`；Web 最终全量和静态门禁已通过，不将待设备验收项标完成。App 已无冲突合入最新字幕兜底 `f21f0047` 为 `884f213b`，保留所有整改提交，对应 core-media 四套 / **33 项**单测通过且 XML 已归档；不改其四个文件。通知 APK 产物早于该合并，不声称其包含字幕更新。
+
+**实际缺口：** 除审计所列 camera / maxCount / accept 忽略，还确认三端读失败误报取消、MIME 失真、超限 `truncated=true` 违反已存在共享合同、Harmony 单次短读与异常未关闭，以及 iOS 复用池的旧 delegate / Android 共用 launcher 回调可串到新请求。SDK 可用接口证据在外置 `moviepilot-r07c-pickers/diagnosis.md`，不能用接口未调查替代实现。
+
+**冻结语义：** `maxCount` 整数 1…20，默认多选 9 / 单选 1；按选择顺序先裁剪再读；camera 单次拍摄、any 真正允许图或视频，能力和单次限制准确。accept 精确 MIME / 类别通配 / 扩展名 OR，非法拒绝、无法可靠校验明确 unsupported，UI 不能完整预过滤时明示限制并验证实际结果，不能丢弃条件后放开。只有真实用户取消返回 cancelled；选中后失败整批 READ_FAILED，启动 PICKER_FAILED，忙 PICKER_BUSY。includeBase64=true 完整有界读取，超过 15 MiB 明确 FILE_TOO_LARGE，短读失败；false 只取可靠元数据，不全读内容。真实 MIME / 尺寸与表示一致，不以请求类型猜编码；单一请求身份跨异步 / cleanup / 重挂载保持，一次结算且迟到结果不串单。三端执行生产处理器与系统 driver 接线，保留 HTML 上传兼容；共享黄金序列、SDK、聚焦回归稳定后集中构建一次。外置详细合同 `moviepilot-r07c-pickers/implementation-contract.md`。模拟器 / 相机 / 系统过滤实际行为另留设备验收，Android 依用户约定暂缓。
+
+**R07c-3 共享合同回归（2026-12-12）：** 已增加 maxCount 1…20、严格 MIME / 扩展名 accept 语法与非空成功约束；先记录旧 Schema 接受空成功的红色回归，再修复为绿色。独立黄金增加三端各 10 条（显式取消、仅元数据大文件、截数量后读取、精确 MIME、扩展名、零字节、超限、短读、部分失败、启动失败）；输入资源与预期独立，平台不能直接转发 fixture 伪造读取通过。共享 Schema 当前 **309 cases / 62 sequences / 37 methods / 13 events**，工具合同回归最终 **22/22**（包括 Identifier 尾换行反例），夹具已同步。iOS / Android / Harmony 已接入真实生产选择器与读取边界，最终本地门禁证据见下，设备验收未完成。红 / 绿证据在 `/Volumes/DISK/TmpBuild/moviepilot-r07c-pickers/`。
+
+**R07c-3 生产与本地门禁（2026-12-12）：** iOS UIKit 使用同一 Core 严格选项 / 真实 MIME 有界 reader / 唯一 token 协调器；PHPicker 文件表示、相机图或视频、文档 UTType 与真实 delegate 均已接线，cleanup 返回 HOST_DISPOSED 且旧控制器不能消费新请求。聚焦 12 个方法覆盖三端独立预期中的本端 10 序列及既有失败 / 权限序列；Swift 全量 **621** 与 XCTest **29** 通过，App / Widget `build-for-testing` 通过。此次编译 35 条 warning（含 AppIntents 提取提示），没有定位到本叶两个生产 Swift 文件的 warning；不将局部重编译计数当全工程零警告。元数据模式不由 App 完整读内容，但系统提供者可能仍先下载 / 生成临时表示。
+
+Android 真实 ActivityRegistry 每次使用独立 key，SDK / HTML 文件选择互斥，桥与相机临时输出按 owner 释放；相机 any 明确选择拍照或录像。外部 `RESULT_CANCELED` 无法确认用户原因，返回 **PICKER_INTERRUPTED**，自有拍摄方式对话框可确认取消。聚焦 **13** 个 JUnit（含 1 方法逐条运行 11 条共享黄金），十模块最终 **1032/1032**、0 错误 / 失败 / 跳过，App Lint **0 error / 778 Warning / 1 Hint**，新 picker 文件无 Lint 定位。APK 构建及版本 / arm64 / Rust / 73 勋章 / 36 Logo / v2 签名校验通过，SHA-256 `29e08fc3518f2fe34b30e519d8a19128e223149c8948b1e0febb0f289982531d`；包含已合入的字幕兜底源码。
+
+Harmony 真实 CameraPicker、PhotoViewPicker、DocumentViewPicker 接入独立生产 service；实际 ImageInfo / AVMetadata MIME、顺序裁剪、分段读至准确 EOF、fd / decoder / PhotoAsset 释放、busy / cleanup / 旧异步回调均覆盖。复核补上无扩展媒体 URI 的 PhotoAsset 元数据、严格 ASCII requestId、同屏 OR 后缀及 AVMetadataExtractor 精确 syscap 检测。缺少后者时 video / any 前置明确 **UNSUPPORTED** 并报告参数限制，普通文档保留扩展名回退，未调用缺失 API。最终聚焦 **37/37**、Node 全量 **781/781**、HAP 构建校验通过，SHA-256 `d0f88ea62d63c393fc0bd226273395fb9eb292ae815b5e4d15c00e96fc3691ff`，76,749,679 字节，未签名；231 条具体 ArkTS warning 与签名提示保留。新增 service 的 12 条 warning 包括可抛异常传播、临时 URI 权限及系统能力提示：API12 时期官方文档明确允许所选 PhotoViewPicker URI 的临时授权读取 `getAssets` / `displayName` / `photoType`，未添加全相册权限，文档固定 commit 与例外原文留在外置 `permission-research/`；媒体能力仍有显式运行时守卫。不得将这些编译记录表述为实际相机 / 相册 / 权限设备通过。
+
+Python 工具全量 **163/163**、共享合同和 SSOT 检查通过；既有 ResourceWarning、故意缺失插件 fixture 的 stderr 保留。原共享 185 个设备 case 和 14 个序列逐项深比较保持不变，新增 25 case / 30 平台独立序列，无原预期被改写。前端 SDK 已同步 `truncated?: false`、参数语义、能力限制和真实桥的取消 / 错误 / 零字节透传回归；聚焦 **8/8**，合入上游 `f4b599c4` 后最终全量 **453/453 文件、5793 通过 / 1 既有条件跳过**；类型、Lint、格式、SDK 同步及主站 / 插件壳两次外置目录生产构建全部 exit 0。测试的既有 TimeoutNaNWarning 和构建的大 chunk 等提示保留，未将其描述为零警告。
+
+早期单脚本冻结包含所有仓库；补 Harmony syscap 守卫只改变 helper 与该端测试，已单独全量复验。原脚本在前端测试 exit 0 后因跨仓 hash 改变退出 9，没有执行后续静态门禁；已按原命令仅续跑未执行项并全部通过。iOS、Android 和 Web 源码各自哈希保持，不能把旧 HAP 或全局 hash 不再相等误称最终源码全绿。完整证据索引为 `/Volumes/DISK/TmpBuild/moviepilot-r07c-pickers/final-gates/final-summary.json`。C03/C04 只达到代码与本地验证状态；R20 系统设备验收、Android 用户暂缓项及总目标继续保留。

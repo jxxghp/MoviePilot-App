@@ -2780,6 +2780,337 @@
       },
       "valid": false,
       "purpose": "通知错误事件拒绝未声明字段"
+    },
+    {
+      "id": "picker-empty-success",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickFile",
+        "result": {
+          "cancelled": false,
+          "files": []
+        }
+      },
+      "valid": false,
+      "purpose": "读取失败不能借空成功逃避错误"
+    },
+    {
+      "id": "picker-count-invalid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 0
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 21
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 1.5
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": true
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": "2"
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-accept-valid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "application/pdf"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            " Image/PNG "
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "image/*"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "*/*"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".PDF"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-5",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".tar.gz"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-invalid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ""
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            " "
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "pdf"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "*/pdf"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "image/*+xml"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-5",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "text/plain;charset=utf-8"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-6",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "."
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-7",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".p df"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-8",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            1
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-strict-pickFile-multiple",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "multiple": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickFile-includeBase64",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "includeBase64": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickMedia-multiple",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "multiple": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickMedia-includeBase64",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "includeBase64": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
     }
   ],
   "sequences": [
@@ -3437,6 +3768,1470 @@
         "effects": [
           "notificationScheduled",
           "notificationDeliveryFailed"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-ios",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-ios",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-ios",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-ios",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-ios",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-ios",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-ios",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-ios",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-ios",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-ios",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-android",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-android",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-android",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-android",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-android",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-android",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-android",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-android",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-android",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-android",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-harmony",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-harmony",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-harmony",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-harmony",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-harmony",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-harmony",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-harmony",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-harmony",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-harmony",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-harmony",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
         ]
       }
     }

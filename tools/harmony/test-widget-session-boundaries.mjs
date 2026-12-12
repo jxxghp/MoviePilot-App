@@ -17,6 +17,7 @@ const syncPath = 'harmony/entry/src/main/ets/widget/HarmonyWidgetSyncService.ets
 const formPath = 'harmony/entry/src/main/ets/widget/MoviePilotFormAbility.ets'
 const bridgePath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginNativeCapabilities.ets'
 const notificationPath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginNotificationService.ets'
+const pickerPath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginPickerService.ets'
 const entryPath = 'harmony/entry/src/main/ets/entryability/EntryAbility.ets'
 const rootPath = 'harmony/entry/src/main/ets/pages/Index.ets'
 const deviceContractFixture = JSON.parse(fs.readFileSync(path.join(root, 'shared/fixtures/contracts/device.json'), 'utf8'))
@@ -213,10 +214,12 @@ function environment({ now = null, token = 'A-token', notificationEnabled = true
   const service = load(syncPath, { '@moviepilot/core_rust_bridge': core }).HarmonyWidgetSyncService.shared()
   const notifications = load(notificationPath)
   const Bridge = load(bridgePath, { '@moviepilot/core_rust_bridge': core,
+    './HarmonyPluginPickerService': load(pickerPath),
     './HarmonyPluginNotificationService': notifications }).HarmonyPluginNativeCapabilities
   /** 创建真实桥；重载时使用全新服务类和静态队列，系统提醒及已落盘身份保持不变。 */
   function createNotificationBridge({ reloadService = false } = {}) {
     const NotificationBridge = reloadService ? load(bridgePath, { '@moviepilot/core_rust_bridge': core,
+      './HarmonyPluginPickerService': load(pickerPath),
       './HarmonyPluginNotificationService': load(notificationPath) }).HarmonyPluginNativeCapabilities : Bridge
     const result = new NotificationBridge(() => ctx, () => repo.baseUrl, () => repo.token, (...args) => responses.push(args), () => {}, () => {}, (text) => {
       if (failClipboardWrite) { throw new Error('clipboard unavailable') }

@@ -194,6 +194,54 @@ class ContractGateTests(unittest.TestCase):
                 self.assertFalse(validator.is_valid({"method": "device.notify",
                                                      "result": {**result, "persistent": not persistent}}))
 
+    def test_picker_empty_success_and_invalid_options_are_rejected(self):
+        """选择器成功必须有文件，数量边界与严格 accept 语法在共享合同先行冻结。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        result = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/PickResult", schemas, registry)
+        self.assertFalse(result.is_valid({"cancelled": False, "files": []}))
+        self.assertTrue(result.is_valid({"cancelled": True, "files": []}))
+        media = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_pickMediaRequest", schemas, registry)
+        for value in (0, 21, 1.5, True, "2"):
+            with self.subTest(maxCount=value):
+                self.assertFalse(media.is_valid({"maxCount": value}))
+        for value in (1, 20):
+            self.assertTrue(media.is_valid({"maxCount": value}))
+        files = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_pickFileRequest", schemas, registry)
+        for value in ("application/pdf", " Image/PNG ", "image/*", "*/*", ".PDF", ".tar.gz"):
+            with self.subTest(accept=value):
+                self.assertTrue(files.is_valid({"accept": [value]}))
+        for value in ("", " ", "pdf", "*/pdf", "image/*+xml", "text/plain;charset=utf-8", ".", ".p df", 1):
+            with self.subTest(accept=value):
+                self.assertFalse(files.is_valid({"accept": [value]}))
+        self.assertTrue(files.is_valid({"accept": []}))
+        self.assertFalse(files.is_valid({"maxCount": 2}))
+
+    def test_each_platform_picker_golden_cannot_disappear(self):
+        """删除任一端的读取失败黄金序列必须失败，不能靠其它端或快乐路径凑数量。"""
+        for platform in ("ios", "android", "harmony"):
+            with self.subTest(platform=platform):
+                fixture = self.root / "shared/fixtures/contracts/device.json"
+                original = fixture.read_bytes()
+                missing = f"device-picker-partial-read-{platform}"
+                self.mutate("shared/fixtures/contracts/device.json",
+                            lambda doc: doc.update(sequences=[item for item in doc["sequences"]
+                                                              if item["id"] != missing]))
+                try:
+                    with self.assertRaisesRegex(ValueError, "缺少关键动作序列：device"):
+                        CHECK.check_contracts(self.root)
+                finally:
+                    fixture.write_bytes(original)
+
+    def test_transport_identifier_cannot_hide_final_newline(self):
+        """正则的终行锚不能放过尾换行，三端 requestId 必须逐字符满足可打印 ASCII。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        identifier = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/Identifier", schemas, registry)
+        for value in ("request-1\n", "request\r", "request\u2028", "a b", "中文", "a" * 129):
+            with self.subTest(value=repr(value)):
+                self.assertFalse(identifier.is_valid(value))
+        self.assertTrue(identifier.is_valid("!~"))
+        self.assertTrue(identifier.is_valid("a" * 128))
+
     def test_deterministic_fixture_sync_detects_drift_read_only(self):
         """实际同步器按字节复制，检查模式仅报告差异并处理过时受管夹具。"""
         initial = SYNC.sync_contract_fixtures(self.root, check=True)
