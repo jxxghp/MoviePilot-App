@@ -124,7 +124,7 @@ fun MusicAlbumDetailScreen(
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
     val scope = rememberCoroutineScope()
 
-    val lookupKey = "${seed.source}|${seed.lookupAlbumId}"
+    val lookupKey = seed.listIdentity
     var detail by remember(lookupKey) { mutableStateOf<MusicAlbumDetailDto?>(null) }
     var isLoading by remember(lookupKey) { mutableStateOf(true) }
     var isSubscribed by remember(lookupKey) { mutableStateOf(false) }

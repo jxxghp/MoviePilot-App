@@ -49,6 +49,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var petStore: NativeAgentPetStore
+  @ObservedObject private var dashboardScheduleCoordinator:
+    NativeDashboardScheduleRefreshCoordinator
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
   @Environment(\.scenePhase) private var scenePhase
@@ -129,6 +131,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     self.pluginDestination = pluginDestination
     _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
+    _dashboardScheduleCoordinator = ObservedObject(
+      wrappedValue: NativeDashboardScheduleRefreshCoordinator.shared(for: session))
     _selectedTab = State(
       initialValue: snapshot.user.allows(.init(category: .discovery)) ? .discover : .mine)
   }
@@ -212,7 +216,12 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       }
     }
     .environmentObject(dynamicActionCenter)
-    .onAppear { consumeSystemRouteIfNeeded() }
+    .onAppear {
+      consumeSystemRouteIfNeeded()
+      dashboardScheduleCoordinator.setActive(
+        selectedTab == .mine && UIApplication.shared.applicationState == .active)
+    }
+    .onDisappear { dashboardScheduleCoordinator.setActive(false) }
     .onChange(of: routeHub.pendingTarget) { _ in consumeSystemRouteIfNeeded() }
     .onChange(of: pluginCapsuleManager.restoreRequestNonce) { _ in
       if let target = pluginCapsuleManager.currentSession {
@@ -228,8 +237,19 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         policyStore.refresh()
       }
     }
+    .onChange(of: selectedTab) { next in
+      dashboardScheduleCoordinator.setActive(
+        next == .mine && UIApplication.shared.applicationState == .active)
+    }
     .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
       policyStore.refresh()
+      dashboardScheduleCoordinator.setActive(selectedTab == .mine)
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+    ) {
+      _ in
+      dashboardScheduleCoordinator.setActive(false)
     }
     .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
       if !enabled {
@@ -271,7 +291,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
               && $0.serverType?.lowercased() != "navidrome"
           },
           categories: discovery.categories.filter { $0.id != "music" },
-          moduleOrder: discovery.moduleOrder.filter { !musicRailIDs.contains($0.rawValue) })
+          moduleOrder: discovery.moduleOrder.filter { !musicRailIDs.contains($0.rawValue) },
+          isLoading: discovery.isLoading, loadFailed: discovery.loadFailed)
         musicSeeds = [:]
       }
       discoveryAttempt += 1
@@ -1166,6 +1187,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
             session: session,
             snapshot: snapshot,
             currentLanguage: currentLanguage,
+            scheduleCoordinator: dashboardScheduleCoordinator,
             onOpenMessages: { showsMessagesSheet = true }
           )
         } else {
@@ -2336,12 +2358,16 @@ struct NativeV2MainShell<PluginDestination: View>: View {
 
   /// 从 MoviePilot 发现、推荐与媒体服务器端点读取真实海报与进度，已加载过则静默复用缓存，仅显式刷新时重拉。
   private func loadDiscovery(forceRefresh: Bool = false) async {
-    _ = await policyStore.ensureLoaded()
+    guard !Task.isCancelled else { return }
     if !forceRefresh && hasLoadedDiscoveryOnce && !discovery.rails.isEmpty {
+      _ = await policyStore.ensureLoaded()
       return
     }
     let generation = UUID()
     discoveryGeneration = generation
+    _ = await policyStore.ensureLoaded()
+    // 首次策略读取可能关闭音乐并触发新加载；旧等待者不得恢复后覆盖新一代资格。
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
     let showLoading = discovery.rails.isEmpty && discovery.featuredItems.isEmpty
     if showLoading {
       discovery = NativeDiscoverContent(

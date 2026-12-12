@@ -42,6 +42,7 @@ class MusicAlbumLazyKeysComposeTest {
         source = "musicbrainz",
     )
 
+    /** 真实网格同时测量重复条目不冲突，点击仍返回对应的原始专辑对象。 */
     @Test
     fun duplicateAlbumsAreMeasuredTogetherInGridAndClickKeepsOriginalAlbum() {
         val albums = listOf(reportedAlbum, reportedAlbum.copy(artist = "second"))
@@ -65,6 +66,7 @@ class MusicAlbumLazyKeysComposeTest {
         compose.runOnIdle { assertSame(albums[1], selected) }
     }
 
+    /** 真实横向列表可同时测量和展示两个相同专辑，不触发重复 key 异常。 */
     @Test
     fun duplicateAlbumsAreMeasuredTogetherInMusicRow() {
         val entries = buildMusicAlbumLazyItems(listOf(reportedAlbum, reportedAlbum.copy()))
@@ -79,6 +81,7 @@ class MusicAlbumLazyKeysComposeTest {
         entries.forEach { compose.onNodeWithTag(it.key).assertTextEquals("ARIRANG") }
     }
 
+    /** 筛选、数据刷新和恢复完整列表时，后续重复条目的可保存状态保持独立。 */
     @Test
     fun filterAndRefreshKeepLaterDuplicateSaveableState() {
         val first = reportedAlbum.copy(artist = "first")
@@ -109,6 +112,7 @@ class MusicAlbumLazyKeysComposeTest {
         compose.onNodeWithTag(secondKey).assertTextEquals("second:1")
     }
 
+    /** 模拟系统状态恢复后，字符串 key 为各个重复条目恢复各自的点击状态。 */
     @Test
     fun stringKeysRestoreEachDuplicateSaveableStateIndependently() {
         val entries = buildMusicAlbumLazyItems(listOf(reportedAlbum, reportedAlbum.copy()))

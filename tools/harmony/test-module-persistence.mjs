@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import test from 'node:test'
+import { createAuthJournalFileIo } from './fixtures/auth-journal-file-io.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url)
@@ -40,6 +41,7 @@ const ColorMode = {
 
 /** 创建可跨“冷重启”共享磁盘存储的鸿蒙运行时沙箱。 */
 function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
+  const { fileIo } = createAuthJournalFileIo()
   const storage = new Map()
   const AppStorage = {
     has: key => storage.has(key),
@@ -126,9 +128,8 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
       if (specifier === '@kit.ArkData') {
         return { preferences: { getPreferences: async () => fakePref } }
       }
-      if (specifier === '@kit.AbilityKit') {
-        return {}
-      }
+      if (specifier === '@kit.AbilityKit' || specifier === '@kit.BasicServicesKit') { return {} }
+      if (specifier === '@kit.CoreFileKit') { return { fileIo } }
       if (specifier === '@kit.ArkTS') {
         return {
           util: {
@@ -146,6 +147,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
   class FakeUIAbility {
     constructor() {
       this.context = {
+        filesDir: '/synthetic-private-files',
         config: { colorMode: ColorMode.COLOR_MODE_DARK },
         getApplicationContext: () => ({
           setColorMode() {},

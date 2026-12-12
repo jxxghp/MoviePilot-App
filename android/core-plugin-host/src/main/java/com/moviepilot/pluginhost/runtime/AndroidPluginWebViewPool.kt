@@ -228,11 +228,11 @@ object AndroidPluginWebViewPool {
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams,
             ): Boolean {
-                val host = bridge.nativeCapabilities.activityHost ?: return false
+                if (bridge.nativeCapabilities.activityHost == null) return false
                 val accept = fileChooserParams.acceptTypes?.filter { it.isNotBlank() }.orEmpty()
                 val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-                host.pickFile(accept, multiple) { uris ->
-                    filePathCallback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+                bridge.nativeCapabilities.openHtmlFileChooser(accept, multiple) { uris ->
+                    filePathCallback.onReceiveValue(uris?.toTypedArray())
                 }
                 return true
             }

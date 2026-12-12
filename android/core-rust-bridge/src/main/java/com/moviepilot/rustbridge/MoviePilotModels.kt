@@ -451,7 +451,42 @@ data class SubscribeSearchSettingsDto(
     val bestVersionRuleGroups: List<String> = emptyList(),
     val searchRuleGroups: List<String> = emptyList(),
     val ruleGroupsLoaded: Boolean = false,
-)
+    val loadedValues: Map<String, String> = emptyMap(),
+) {
+    /** 当前草稿的字段值；只与成功读取的原值比较，未知字段不可写回。 */
+    fun editableValues(): Map<String, String> = mapOf(
+        "RssSites" to kotlinx.serialization.json.JsonArray(rssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "IndexerSites" to kotlinx.serialization.json.JsonArray(indexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "SUBSCRIBE_MODE" to kotlinx.serialization.json.JsonPrimitive(subscribeMode).toString(),
+        "SubscribeFilterRuleGroups" to kotlinx.serialization.json.JsonArray(subscribeRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "BestVersionFilterRuleGroups" to kotlinx.serialization.json.JsonArray(bestVersionRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "SearchFilterRuleGroups" to kotlinx.serialization.json.JsonArray(searchRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+    )
+
+    /** 仅返回已经成功读取且被用户改变的字段。 */
+    fun changedValues(): Map<String, String> = editableValues().filter { (key, value) -> loadedValues[key]?.let { it != value } == true }
+
+    /** 重试只补齐未知字段，保留已加载字段的原值和用户草稿。 */
+    fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = copy(
+        rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
+        indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
+        subscribeMode = if ("SUBSCRIBE_MODE" in loadedValues) subscribeMode else reloaded.subscribeMode,
+        subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,
+        bestVersionRuleGroups = if ("BestVersionFilterRuleGroups" in loadedValues) bestVersionRuleGroups else reloaded.bestVersionRuleGroups,
+        searchRuleGroups = if ("SearchFilterRuleGroups" in loadedValues) searchRuleGroups else reloaded.searchRuleGroups,
+        filterRuleGroups = if (ruleGroupsLoaded) filterRuleGroups else reloaded.filterRuleGroups,
+        ruleGroupsLoaded = ruleGroupsLoaded || reloaded.ruleGroupsLoaded,
+        loadedValues = reloaded.loadedValues + loadedValues,
+    )
+}
+
+/** 逐字段保存回执，成功字段推进原值，失败字段继续保留待保存草稿。 */
+data class SubscribeSearchSettingsSaveResult(
+    val settings: SubscribeSearchSettingsDto,
+    val failedKeys: Set<String> = emptySet(),
+) {
+    val success: Boolean get() = failedKeys.isEmpty()
+}
 
 /** 插件仪表盘元信息。 */
 @Serializable
@@ -474,8 +509,10 @@ data class WorkflowActionDto(
     val dataJson: String = "{}",
     val timeout: Int? = null,
     val failPolicy: String? = null,
+    val rawJson: String = "{}",
 )
 
+/** 工作流完整定义中的有向连线。 */
 @Serializable
 data class WorkflowFlowEdgeDto(
     val id: String = "",
@@ -483,8 +520,10 @@ data class WorkflowFlowEdgeDto(
     val target: String = "",
     val animated: Boolean = true,
     val condition: String? = null,
+    val rawJson: String = "{}",
 )
 
+/** 可添加的工作流动作类型及默认参数。 */
 @Serializable
 data class WorkflowActionCatalogDto(
     val type: String = "",
@@ -493,9 +532,11 @@ data class WorkflowActionCatalogDto(
     val dataJson: String = "{}",
 )
 
+/** 工作流定义；只有详情成功读取后才允许整体写回。 */
 @Serializable
 data class WorkflowItemDto(
     val id: Int = 0,
+    @SerialName("definition_revision") val definitionRevision: Int? = null,
     val name: String = "",
     val description: String = "",
     val timer: String = "",
@@ -506,6 +547,15 @@ data class WorkflowItemDto(
     @SerialName("run_count") val runCount: Int = 0,
     val actions: List<WorkflowActionDto> = emptyList(),
     val flows: List<WorkflowFlowEdgeDto> = emptyList(),
+    val definitionLoaded: Boolean = false,
+    val rawJson: String = "{}",
+)
+
+/** 定义写入回执；成功时返回可供下一次保存使用的版本，无改动时保留原版本。 */
+data class WorkflowUpdateResult(
+    val success: Boolean,
+    val message: String,
+    val definitionRevision: Int? = null,
 )
 
 /** 插件列表条目。 */
@@ -599,6 +649,7 @@ data class AgentAttachmentDto(
     val name: String = "",
     val mimeType: String = "",
     val size: Long = 0L,
+    @SerialName("sha256") val sha256: String = "",
     val localPath: String = "",
 )
 
@@ -850,7 +901,7 @@ data class MediaEpisodeDto(
     val voteAverage: Double = 0.0,
 )
 
-/** 音乐专辑 / 榜单条目。 */
+/** 音乐专辑 / 榜单条目；区分服务端专辑身份与缺少 ID 时的展示后备信息。 */
 @Serializable
 data class MusicAlbumDto(
     val id: String = "",
@@ -866,11 +917,35 @@ data class MusicAlbumDto(
     val source: String = "douban",
     val voteAverage: Double = 0.0,
     val overview: String = "",
+    /** 是否具有服务端 ID；解析器以标题兼容旧响应时必须显式设为 false。 */
+    val hasServerIdentity: Boolean = id.isNotBlank() || albumId.isNotBlank(),
 ) {
     /** 用于查询 `/api/v1/music/album/{id}` 的首选专辑标识。 */
     val lookupAlbumId: String
         get() = albumId.ifBlank { id }
+
+    /**
+     * 音乐列表和去重共用的稳定身份；真实专辑不依赖可变标题，具体发行版保持独立。
+     * 缺少服务端 ID 时按来源、标题、艺人、年份和专辑类型区分，长度前缀避免分隔符碰撞。
+     */
+    val listIdentity: String
+        get() = buildString {
+            append(if (hasServerIdentity) "music:server:" else "music:metadata:")
+            val components = if (hasServerIdentity) {
+                listOf(source, lookupAlbumId, releaseId.orEmpty())
+            } else {
+                listOf(source, title, artist, year, albumType)
+            }
+            for (component in components) {
+                append(component.length)
+                append(':')
+                append(component)
+            }
+        }
 }
+
+/** 按列表稳定身份保留首次出现的专辑与原榜单顺序，不合并不同来源或具体发行版本。 */
+fun List<MusicAlbumDto>.distinctMusicAlbums(): List<MusicAlbumDto> = distinctBy { it.listIdentity }
 
 /** 音乐专辑单首曲目信息。 */
 @Serializable

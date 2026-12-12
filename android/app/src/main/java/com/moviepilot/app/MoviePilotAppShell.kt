@@ -1257,8 +1257,9 @@ fun MoviePilotRootShell(
         }
     }
 
-    LaunchedEffect(authKey) {
-        if (authKey != null) {
+    // 同实例重新认证也需要预热；令牌相同或后缀碰撞不能复用旧会话的异步任务。
+    LaunchedEffect(notificationSession) {
+        if (notificationSession != null) {
             repository.hydrateAuthenticatedSession()
             reportUsageIfAdmin(forceLookup = true)
         }
@@ -1666,13 +1667,11 @@ fun MoviePilotRootShell(
                                                     isSwitchingServer = false
                                                     Result.success(normalized)
                                                 } else {
-                                                    val connectRes = repository.connectServer(rawUrl)
-                                                    if (connectRes.isSuccess) {
+                                                    repository.connectServer(rawUrl) {
                                                         stopSessionBoundPlayback()
                                                         clearAllNavigationAndWebSession()
                                                         isSwitchingServer = false
                                                     }
-                                                    connectRes
                                                 }
                                             },
                                             onFailure = { Result.failure(it) },
@@ -1683,17 +1682,20 @@ fun MoviePilotRootShell(
                                             entry.url.trimEnd('/').equals(currentConnectedUrl.trimEnd('/'), ignoreCase = true)
                                         ) {
                                             isSwitchingServer = false
-                                        } else {
+                                        } else if (repository.selectSavedServer(entry) {
                                             stopSessionBoundPlayback()
                                             clearAllNavigationAndWebSession()
-                                            repository.selectSavedServer(entry)
+                                        }) {
                                             isSwitchingServer = false
+                                        } else {
+                                            scope.launch { snackbarHostState.showSnackbar("无法切换服务，本机登录状态正在恢复，请稍后重试") }
                                         }
                                     },
                                     onDeleteSaved = { url ->
-                                        repository.forgetServer(url)
-                                        if (repository.session.value is SessionState.Unconnected) {
-                                            isSwitchingServer = false
+                                        if (repository.forgetServer(url)) {
+                                            if (repository.session.value is SessionState.Unconnected) isSwitchingServer = false
+                                        } else {
+                                            scope.launch { snackbarHostState.showSnackbar("无法忘记服务，本机登录状态未能安全保存，请重试") }
                                         }
                                     },
                                     allowSelfSignedTls = allowSelfSignedTls,
@@ -1899,10 +1901,14 @@ fun MoviePilotRootShell(
                                                                         permissions = s.permissions,
                                                                         onSwitchServer = { isSwitchingServer = true },
                                                                         onLogout = {
-                                                                    stopSessionBoundPlayback()
-                                                                    clearAllNavigationAndWebSession()
-                                                                    LocalSmbRuntime.shutdown()
-                                                                    repository.logout()
+                                                                    if (repository.logout()) {
+                                                                        stopSessionBoundPlayback()
+                                                                        clearAllNavigationAndWebSession()
+                                                                        LocalSmbRuntime.shutdown()
+                                                                        true
+                                                                    } else {
+                                                                        false
+                                                                    }
                                                                         },
                                                                     )
                                                                     is AppRoute.GlobalSearch -> {

@@ -77,9 +77,10 @@ cd "$ROOT/harmony"
 ohpm install --all
 hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon
 
-HAP_SRC="$(find "$ROOT/harmony/entry/build" -path "*release*" -name "*.hap" | head -n 1)"
+# 本机 build 目录可软链接到外置盘；跟随链接收集产物，避免编译成功后取不到 HAP。
+HAP_SRC="$(find -L "$ROOT/harmony/entry/build" -path "*release*" -name "*.hap" | head -n 1)"
 if [[ -z "$HAP_SRC" ]]; then
-  HAP_SRC="$(find "$ROOT/harmony/entry/build" -name "*.hap" | head -n 1)"
+  HAP_SRC="$(find -L "$ROOT/harmony/entry/build" -name "*.hap" | head -n 1)"
 fi
 HAP_DST="$OUT_DIR/MoviePilot-${VERSION}-harmony-unsigned.hap"
 cp "$HAP_SRC" "$HAP_DST"

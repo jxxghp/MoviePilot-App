@@ -91,6 +91,7 @@ import com.moviepilot.designsystem.remoteInputFocusHighlight
 import com.moviepilot.designsystem.remoteInputFocusTracker
 import com.moviepilot.designsystem.rememberRemoteInputFocusState
 import com.moviepilot.designsystem.remoteInitialFocus
+import com.moviepilot.rustbridge.LoginAttemptSnapshot
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativePasskeyAuthenticator
@@ -124,7 +125,7 @@ fun ServerConnectionScreen(
     val scope = rememberCoroutineScope()
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
     var address by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf(repository?.secretStore?.authenticationRecoveryNotice) }
     var cfAuthBusy by remember { mutableStateOf(false) }
     var cfStatusNotice by remember { mutableStateOf<String?>(null) }
     var cfRevision by remember { mutableStateOf(0) }
@@ -450,40 +451,64 @@ fun LoginScreen(
     val context = LocalContext.current
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
     val scope = rememberCoroutineScope()
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
+    var username by remember(serverUrl) { mutableStateOf("") }
+    var password by remember(serverUrl) { mutableStateOf("") }
+    var otpCode by remember(serverUrl) { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    var showOtpField by remember { mutableStateOf(false) }
+    var showOtpField by remember(serverUrl) { mutableStateOf(false) }
     var keepLogin by remember { mutableStateOf(repository.secretStore.keepLogin) }
-    var rememberCreds by remember { mutableStateOf(repository.secretStore.rememberCredentials) }
-    var loading by remember { mutableStateOf(false) }
+    var rememberCreds by remember(serverUrl) { mutableStateOf(repository.secretStore.remembersCredentials(serverUrl)) }
+    var loading by remember(serverUrl) { mutableStateOf(false) }
     var passkeySupported by remember(serverUrl) { mutableStateOf(false) }
     var passkeyLoading by remember(serverUrl) { mutableStateOf(false) }
-    var passkeyJob by remember(serverUrl) { mutableStateOf<Job?>(null) }
-    var notice by remember { mutableStateOf(initialNotice) }
-    var cfAuthBusy by remember { mutableStateOf(false) }
+    var authJob by remember(serverUrl) { mutableStateOf<Job?>(null) }
+    var authAttempt by remember(serverUrl) { mutableStateOf<LoginAttemptSnapshot?>(null) }
+    var pageActive by remember(serverUrl) { mutableStateOf(true) }
+    var notice by remember(serverUrl) { mutableStateOf(initialNotice) }
+    var cfAuthBusy by remember(serverUrl) { mutableStateOf(false) }
     var cfRevision by remember { mutableStateOf(0) }
     var cfChallengeDetected by remember(serverUrl) { mutableStateOf(false) }
 
+    /** 同步撤销归属再取消网络/系统面板，避免旧协程的 finally 清掉新尝试的状态。 */
+    fun cancelAuthentication() {
+        authAttempt?.let(repository::cancelLoginAttempt)
+        authAttempt = null
+        authJob?.cancel()
+        authJob = null
+        PasskeyAuthManager.cancelPending()
+        loading = false
+        passkeyLoading = false
+        cfAuthBusy = false
+    }
+    val switchServer: () -> Unit = {
+        cancelAuthentication()
+        onSwitchServer()
+    }
     DisposableEffect(serverUrl) {
+        pageActive = true
         onDispose {
-            passkeyJob?.cancel()
-            PasskeyAuthManager.cancelPending()
+            pageActive = false
+            cancelAuthentication()
         }
     }
 
     LaunchedEffect(serverUrl) {
-        repository.secretStore.loadCredentials(serverUrl)?.let { (u, p) ->
+        val credentials = repository.secretStore.loadCredentials(serverUrl)
+        currentCoroutineContext().ensureActive()
+        credentials?.let { (u, p) ->
             username = u
             password = p
         }
+        repository.secretStore.authenticationRecoveryNotice?.let { notice = it }
     }
 
     LaunchedEffect(serverUrl, cfRevision) {
-        passkeySupported = repository.probeNativePasskeyEnabled(serverUrl)
+        val supported = repository.probeNativePasskeyEnabled(serverUrl)
+        currentCoroutineContext().ensureActive()
+        passkeySupported = supported
     }
 
+    /** 当前提交实例的可见入口，切换时先撤销页面认证。 */
     @Composable
     fun ServerStatusChip() {
         Row(
@@ -492,7 +517,7 @@ fun LoginScreen(
                 .background(colors.chipFill)
                 .border(0.7.dp, colors.chipBorder, CircleShape)
                 .remoteFocusHighlight(CircleShape)
-                .clickable(onClick = onSwitchServer)
+                .clickable(onClick = switchServer)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -523,7 +548,7 @@ fun LoginScreen(
                             if (username.isEmpty()) Text("用户名", color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
                                 value = username,
-                                onValueChange = { username = it; notice = null },
+                                onValueChange = { cancelAuthentication(); username = it; notice = null },
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
@@ -543,7 +568,7 @@ fun LoginScreen(
                             if (password.isEmpty()) Text("密码", color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
                                 value = password,
-                                onValueChange = { password = it; notice = null },
+                                onValueChange = { cancelAuthentication(); password = it; notice = null },
                                 singleLine = true,
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
@@ -573,7 +598,7 @@ fun LoginScreen(
                                 if (otpCode.isEmpty()) Text("6 位动态验证码 (OTP)", color = colors.textMuted, fontSize = 15.sp)
                                 BasicTextField(
                                     value = otpCode,
-                                    onValueChange = { otpCode = it },
+                                    onValueChange = { cancelAuthentication(); otpCode = it },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
@@ -598,7 +623,7 @@ fun LoginScreen(
                         Text("保持登录", color = colors.textPrimary, fontSize = 15.sp)
                         Switch(
                             checked = keepLogin,
-                            onCheckedChange = { keepLogin = it; repository.secretStore.keepLogin = it },
+                            onCheckedChange = { cancelAuthentication(); keepLogin = it; repository.secretStore.keepLogin = it },
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                             modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )
@@ -612,7 +637,14 @@ fun LoginScreen(
                         Text("记住账号密码", color = colors.textPrimary, fontSize = 15.sp)
                         Switch(
                             checked = rememberCreds,
-                            onCheckedChange = { rememberCreds = it; repository.secretStore.rememberCredentials = it },
+                            onCheckedChange = { enabled ->
+                                cancelAuthentication()
+                                if (repository.secretStore.setRememberCredentials(serverUrl, enabled)) {
+                                    rememberCreds = enabled
+                                } else {
+                                    notice = "保存密码记忆选项失败，请重试"
+                                }
+                            },
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
                             modifier = Modifier.remoteFocusHighlight(CircleShape),
                         )
@@ -634,66 +666,67 @@ fun LoginScreen(
 
             Spacer(Modifier.height(if (isShortWideLandscape) 14.dp else 18.dp))
 
-            val submitPasswordLogin: () -> Unit = {
-                scope.launch {
-                    loading = true
-                    notice = null
-                    when (val res = repository.login(serverUrl, username, password, otpCode)) {
-                        is LoginOutcome.Success -> onLoginSuccess()
-                        is LoginOutcome.OtpRequired -> {
-                            showOtpField = true
-                            notice = res.message
-                        }
-                        is LoginOutcome.Failure -> {
-                            if (!res.canceled) {
-                                if (res.message.contains("Cloudflare Access")) cfChallengeDetected = true
-                                notice = res.message
-                            }
-                        }
-                    }
-                    loading = false
-                }
-            }
-
-            val submitPasskeyLogin: () -> Unit = {
-                passkeyJob = scope.launch {
-                    passkeyLoading = true
-                    notice = null
-                    val currentJob = currentCoroutineContext()[Job]!!
+            /** 表单与实例先复制到单次提交，页面更新后不得重读可变输入关联结果。 */
+            fun submitAuthentication(nativePasskey: Boolean) {
+                cancelAuthentication()
+                val submittedUrl = serverUrl
+                val submittedUsername = username
+                val submittedPassword = password
+                val submittedOtp = otpCode
+                val attempt = repository.beginLoginAttempt(submittedUrl)
+                authAttempt = attempt
+                loading = !nativePasskey
+                passkeyLoading = nativePasskey
+                notice = null
+                authJob = scope.launch {
                     try {
-                        val res = repository.loginWithNativePasskey(serverUrl, username) { requestOptionsJson ->
-                            currentJob.ensureActive()
-                            NativePasskeyAuthenticator.authenticate(context, requestOptionsJson)
-                        }
-                        currentJob.ensureActive()
-                        when (res) {
+                        val result = if (nativePasskey) {
+                            repository.loginWithNativePasskey(submittedUrl, submittedUsername, attempt) { options ->
+                                currentCoroutineContext().ensureActive()
+                                NativePasskeyAuthenticator.authenticate(context, options)
+                            }
+                        } else repository.login(submittedUrl, submittedUsername, submittedPassword, submittedOtp, attempt)
+                        currentCoroutineContext().ensureActive()
+                        if (!pageActive || !repository.isLoginAttemptCurrent(attempt)) return@launch
+                        when (result) {
                             is LoginOutcome.Success -> onLoginSuccess()
                             is LoginOutcome.OtpRequired -> {
                                 showOtpField = true
-                                notice = res.message
+                                notice = result.message
                             }
-                            is LoginOutcome.Failure -> {
-                                if (!res.canceled) {
-                                    if (res.message.contains("Cloudflare Access")) cfChallengeDetected = true
-                                    notice = res.message
-                                }
+                            is LoginOutcome.Failure -> if (!result.canceled) {
+                                if (result.message.contains("Cloudflare Access")) cfChallengeDetected = true
+                                notice = result.message
                             }
                         }
                     } finally {
-                        passkeyLoading = false
+                        if (pageActive && authAttempt === attempt) {
+                            loading = false
+                            passkeyLoading = false
+                        }
                     }
                 }
             }
+            val submitPasswordLogin: () -> Unit = { submitAuthentication(false) }
+            val submitPasskeyLogin: () -> Unit = { submitAuthentication(true) }
 
             val startCfAuth: () -> Unit = {
-                scope.launch {
-                    cfAuthBusy = true
-                    notice = null
-                    val res = repository.cloudflareOAuth.authenticate(serverUrl) { authUrl ->
+                cancelAuthentication()
+                val submittedUrl = serverUrl
+                val attempt = repository.beginLoginAttempt(submittedUrl)
+                authAttempt = attempt
+                cfAuthBusy = true
+                notice = null
+                authJob = scope.launch {
+                    val currentJob = currentCoroutineContext()[Job]!!
+                    val res = repository.cloudflareOAuth.authenticate(submittedUrl) { authUrl ->
+                        currentJob.ensureActive()
                         val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(browserIntent)
                     }
+                    currentCoroutineContext().ensureActive()
+                    if (!pageActive || !repository.isLoginAttemptCurrent(attempt)) return@launch
                     cfAuthBusy = false
                     res.fold(
                         onSuccess = {
@@ -756,6 +789,7 @@ fun LoginScreen(
                     onAuthenticate = startCfAuth,
                     showAuthenticate = false,
                     onClear = {
+                        cancelAuthentication()
                         repository.cloudflareOAuth.clearSession(serverUrl)
                         cfRevision++
                         notice = "已清除当前服务的 Cloudflare Access 授权"
@@ -782,7 +816,7 @@ fun LoginScreen(
                 CinematicCircleButton(
                     icon = Icons.Outlined.Dns,
                     contentDescription = "切换服务",
-                    onClick = onSwitchServer,
+                    onClick = switchServer,
                     modifier = Modifier.remoteFocusHighlight(CircleShape),
                     size = 38.dp,
                 )
@@ -840,7 +874,7 @@ fun LoginScreen(
                 CinematicCircleButton(
                     icon = Icons.Outlined.Dns,
                     contentDescription = "切换服务",
-                    onClick = onSwitchServer,
+                    onClick = switchServer,
                     modifier = Modifier.remoteFocusHighlight(CircleShape),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {

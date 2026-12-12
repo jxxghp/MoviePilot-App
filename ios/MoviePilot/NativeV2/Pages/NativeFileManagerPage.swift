@@ -412,6 +412,7 @@ struct NativeFileManagerPage: View {
     }
   }
 
+  /// 使用正式业务信封读取结果，失败保留准确错误，不把包装对象误判为空识别。
   private func beginRecognize(_ item: NativeFileItem) {
     guard !item.isDirectory else { return }
     guard recognizingItem == nil, busyMessage == nil else { return }
@@ -423,12 +424,8 @@ struct NativeFileManagerPage: View {
         busyMessage = nil
       }
       do {
-        let endpoint = try APIEndpoint(
-          path: ["media", "recognize_file"],
-          query: [URLQueryItem(name: "path", value: item.path)],
-          responseContract: .payload,
-          timeout: 90)
-        let context = try await session.request(endpoint, as: NativeFileRecognizeContext.self).value
+        let endpoint = try FileRecognitionContext.endpoint(path: item.path)
+        let context = try await session.request(endpoint, as: FileRecognitionContext.self).value
         recognition = makeRecognition(item: item, context: context)
       } catch {
         recognition = NativeFileRecognition(
@@ -437,8 +434,9 @@ struct NativeFileManagerPage: View {
     }
   }
 
+  /// 将识别上下文投影为弹窗信息，真实空结果继续提示未识别。
   private func makeRecognition(
-    item: NativeFileItem, context: NativeFileRecognizeContext
+    item: NativeFileItem, context: FileRecognitionContext
   ) -> NativeFileRecognition {
     let media = context.mediaInfo
     let meta = context.metaInfo
@@ -3597,75 +3595,6 @@ private struct NativeFileRecognition: Identifiable {
   var overview: String? = nil
   var isMovie: Bool = false
   let error: String?
-}
-
-/// `GET /api/v1/media/recognize_file` 上下文载荷，仅保留列表展示字段。
-private struct NativeFileRecognizeContext: Decodable, Sendable {
-  struct Meta: Decodable, Sendable {
-    let name: String?
-    let title: String?
-    let type: String?
-    let year: String?
-    let category: String?
-    let seasonEpisode: String?
-    let beginSeason: Int?
-    let beginEpisode: Int?
-    let resourcePix: String?
-    let resourceType: String?
-    let resourceTeam: String?
-    let videoEncode: String?
-    let audioEncode: String?
-    let webSource: String?
-    let mediaSource: String?
-    let mediaID: String?
-
-    private enum CodingKeys: String, CodingKey {
-      case name, title, type, year, category
-      case seasonEpisode = "season_episode"
-      case beginSeason = "begin_season"
-      case beginEpisode = "begin_episode"
-      case resourcePix = "resource_pix"
-      case resourceType = "resource_type"
-      case resourceTeam = "resource_team"
-      case videoEncode = "video_encode"
-      case audioEncode = "audio_encode"
-      case webSource = "web_source"
-      case mediaSource = "media_source"
-      case mediaID = "media_id"
-    }
-  }
-
-  struct Media: Decodable, Sendable {
-    let title: String?
-    let name: String?
-    let type: String?
-    let year: String?
-    let season: Int?
-    let originalTitle: String?
-    let enTitle: String?
-    let libraryCategory: String?
-    let category: String?
-    let overview: String?
-    let mediaSource: String?
-    let mediaID: String?
-
-    private enum CodingKeys: String, CodingKey {
-      case title, name, type, year, season, category, overview
-      case originalTitle = "original_title"
-      case enTitle = "en_title"
-      case libraryCategory = "library_category"
-      case mediaSource = "media_source"
-      case mediaID = "media_id"
-    }
-  }
-
-  let metaInfo: Meta?
-  let mediaInfo: Media?
-
-  private enum CodingKeys: String, CodingKey {
-    case metaInfo = "meta_info"
-    case mediaInfo = "media_info"
-  }
 }
 
 /// 识别结果半屏弹窗：按信息列表展示名称、原名、类别、季集、编码与来源，简介可展开滚动查看。

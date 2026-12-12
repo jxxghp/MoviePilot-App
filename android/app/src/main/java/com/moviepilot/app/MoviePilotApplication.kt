@@ -9,6 +9,6 @@ import com.moviepilot.rustbridge.MoviePilotRepository
  */
 class MoviePilotApplication : Application() {
     val repository: MoviePilotRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        MoviePilotRepository(this)
+        MoviePilotRepository.shared(this)
     }
 }

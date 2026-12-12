@@ -2281,6 +2281,7 @@ export struct HarmonySettingsHubPage {
   @State private showSubscribeSearchSheet: boolean = false;
   @State private showDefaultSubscribeRuleSheet: boolean = false;
   @State private defaultSubscribeRuleDraft: MpSubscribeItem | null = null;
+  private defaultRuleLoadSeq: number = 0;
   @State private showDownloadersSheet: boolean = false;
   @State private showMediaServersSheet: boolean = false;
   @State private showDirectoriesSheet: boolean = false;
@@ -2310,6 +2311,8 @@ export struct HarmonySettingsHubPage {
   @State private showDanmakuAdminSheet: boolean = false;
   @State private danmakuConfigSummary: MpDanmakuConfig | null = null;
   @State private dmLoading: boolean = false;
+  @State private dmLoaded: boolean = false;
+  private dmLoadSeq: number = 0;
   @State private dmBusy: boolean = false;
   @State private dmFeedback: string = '';
   @State private dmFeedbackErr: boolean = false;
@@ -2350,6 +2353,9 @@ export struct HarmonySettingsHubPage {
   @State private scrapSource: string = 'themoviedb';
   @State private mediaServerSync: boolean = true;
   @State private savingMediaSources: boolean = false;
+  @State private loadingMediaSources: boolean = false;
+  @State private mediaSourcesLoaded: boolean = false;
+  private mediaSourcesLoadSeq: number = 0;
   @State private searchSource: string = 'themoviedb';
   @State private subscribeMode: string = 'spider';
   @State private subscribeSearchNow: boolean = false;
@@ -2371,7 +2377,10 @@ export struct HarmonySettingsHubPage {
   @State private mediaSourcesNotice: string = '';
   @State private scrapingSwitches: Record<string, boolean> = {};
   @State private scrapingSaving: boolean = false;
+  @State private scrapingLoading: boolean = false;
+  @State private scrapingLoaded: boolean = false;
   @State private scrapingNotice: string = '';
+  private scrapingLoadSeq: number = 0;
   private subRulesLoadSeq: number = 0;
 
   // 通知渠道编辑状态
@@ -2388,7 +2397,11 @@ export struct HarmonySettingsHubPage {
   @State private showSystemEnvSheet: boolean = false;
   @State private sysEnvLoading: boolean = false;
   @State private sysEnvSaving: boolean = false;
+  @State private sysEnvLoaded: boolean = false;
   @State private sysEnvNotice: string = '';
+  private sysEnvLoadSeq: number = 0;
+  private sysEnvSnapshot: Record<string, Object> = {};
+  private sysEnvDraftBaseline: Record<string, Object> = {};
   @State private envProxyHost: string = '';
   @State private envGithubProxy: string = '';
   @State private envPipProxy: string = '';
@@ -2500,6 +2513,7 @@ export struct HarmonySettingsHubPage {
     NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
   }
 
+  /** 概览仅更新展示数据，不在后台刷新中覆盖已打开的可写设置草稿。 */
   private async loadSettingsSummary(): Promise<void> {
     if (!this.hasLoadedSummaryOnce) {
       this.loadingSummary = true;
@@ -2518,13 +2532,6 @@ export struct HarmonySettingsHubPage {
           repo.fetchStorages(),
           repo.fetchSystemSettingList('Notifications'),
           repo.fetchAuthorizations().catch(() => this.authorizations),
-          repo.fetchSystemSettingString('RECOGNIZE_SOURCE', 'themoviedb'),
-          repo.fetchSystemSettingString('SCRAP_SOURCE', 'themoviedb'),
-          repo.fetchSystemSettingBool('MEDIASERVER_SYNC', true),
-          repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
-          repo.fetchSystemSettingString('SUBSCRIBE_MODE', 'spider'),
-          repo.fetchSystemSettingBool('SUBSCRIBE_SEARCH', false),
-          repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true),
           repo.fetchMediaServerAccountBindings().catch(() => this.mediaServerBindings)
         ]);
         this.stats = res[0];
@@ -2538,21 +2545,9 @@ export struct HarmonySettingsHubPage {
         this.storages = res[7];
         this.notifications = res[8];
         this.authorizations = res[9];
-        this.recognizeSource = res[10];
-        this.scrapSource = res[11];
-        this.mediaServerSync = res[12];
-        this.searchSource = res[13];
-        this.searchSourcesList = res[13].split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
-        if (this.searchSourcesList.length === 0) { this.searchSourcesList = ['themoviedb']; }
-        this.subscribeMode = res[14];
-        this.subscribeSearchNow = res[15];
-        this.searchMultipleName = res[16];
-        this.mediaServerBindings = res[17];
+        this.mediaServerBindings = res[10];
         repo.fetchMediaSearchSources().then((srcs: MpMediaSearchSource[]) => {
           this.mediaSourcesCatalog = srcs;
-        }).catch(() => {});
-        repo.fetchScrapingSwitches().then((sw: Record<string, boolean>) => {
-          this.scrapingSwitches = sw;
         }).catch(() => {});
       } else {
         const res = await Promise.all([
@@ -2860,19 +2855,20 @@ export struct HarmonySettingsHubPage {
     }
   }
 
+  /** 写前列表读取或提交失败时保留通知草稿，避免把失败隐藏为关闭编辑器。 */
   private async saveNotifChannel(): Promise<void> {
     if (this.notifSaving || this.notifName.trim().length === 0) { return; }
     this.notifSaving = true;
-    const ok = await MoviePilotRepository.shared().saveNotificationChannel(
+    let ok = false;
+    try { ok = await MoviePilotRepository.shared().saveNotificationChannel(
       this.notifName.trim(),
       this.notifType,
       this.notifEnabled,
       this.notifCreate ? null : this.notifOrigName,
       this.notifConfigMap,
       this.notifSwitchs
-    );
-    this.notifSaving = false;
-    this.showNotifEditorSheet = false;
+    ); } catch { ok = false; } finally { this.notifSaving = false; }
+    if (ok) { this.showNotifEditorSheet = false; }
     this.notice = ok ? `已保存通知渠道「${this.notifName.trim()}」` : '保存通知渠道失败';
     await this.loadSettingsSummary();
   }
@@ -2887,8 +2883,8 @@ export struct HarmonySettingsHubPage {
         value: '确认删除',
         fontColor: '#E84855',
         action: () => {
-          MoviePilotRepository.shared().deleteNotificationChannel(name).then(async (ok: boolean) => {
-            this.showNotifEditorSheet = false;
+          MoviePilotRepository.shared().deleteNotificationChannel(name).catch(() => false).then(async (ok: boolean) => {
+            if (ok) { this.showNotifEditorSheet = false; }
             this.notice = ok ? `已删除通知渠道「${name}」` : '删除失败';
             await this.loadSettingsSummary();
           });
@@ -2947,29 +2943,61 @@ export struct HarmonySettingsHubPage {
     this.searchSource = copy.join(',');
   }
 
+  /** 每次进入完整读取本弹层四个可写值，任何失败均不建立可保存的默认草稿。 */
+  private async openMediaSourcesSettings(): Promise<void> {
+    const sequence = ++this.mediaSourcesLoadSeq;
+    this.showMediaSourcesSheet = true;
+    this.loadingMediaSources = true;
+    this.mediaSourcesLoaded = false;
+    this.mediaSourcesNotice = '';
+    const repo = MoviePilotRepository.shared();
+    try {
+      const values = await Promise.all([
+        repo.fetchSystemSettingString('RECOGNIZE_SOURCE', 'themoviedb'),
+        repo.fetchSystemSettingString('SCRAP_SOURCE', 'themoviedb'),
+        repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
+        repo.fetchSystemSettingBool('MEDIASERVER_SYNC', true)
+      ]);
+      if (sequence !== this.mediaSourcesLoadSeq || !this.showMediaSourcesSheet) { return; }
+      this.recognizeSource = values[0];
+      this.scrapSource = values[1];
+      this.searchSource = values[2];
+      this.searchSourcesList = values[2].split(',').map((value: string) => value.trim()).filter((value: string) => value.length > 0);
+      this.mediaServerSync = values[3];
+      this.mediaSourcesLoaded = true;
+    } catch {
+      if (sequence === this.mediaSourcesLoadSeq) { this.mediaSourcesNotice = '加载媒体数据源失败，请重试'; }
+    } finally {
+      if (sequence === this.mediaSourcesLoadSeq) { this.loadingMediaSources = false; }
+    }
+  }
+
+  /** 四项均提交成功才反馈完成；异常和部分失败保留当前草稿并允许重试。 */
   private async saveMediaSourcesSettings(): Promise<void> {
-    if (this.savingMediaSources) { return; }
+    if (this.savingMediaSources || this.loadingMediaSources || !this.mediaSourcesLoaded) { return; }
     this.savingMediaSources = true;
     this.mediaSourcesNotice = '';
     const repo = MoviePilotRepository.shared();
-    const mergedSearch = this.searchSourcesList.length > 0 ? this.searchSourcesList.join(',') : 'themoviedb';
+    const mergedSearch = this.searchSourcesList.join(',');
     this.searchSource = mergedSearch;
-    const res = await Promise.all([
+    try {
+      const res = await Promise.all([
       repo.saveSystemSettingScalar('RECOGNIZE_SOURCE', JSON.stringify(this.recognizeSource)),
       repo.saveSystemSettingScalar('SCRAP_SOURCE', JSON.stringify(this.scrapSource)),
       repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(mergedSearch)),
       repo.saveSystemSettingScalar('MEDIASERVER_SYNC', this.mediaServerSync ? 'true' : 'false')
-    ]);
-    this.savingMediaSources = false;
-    if (res[0] || res[1] || res[2]) {
-      this.showMediaSourcesSheet = false;
-      this.notice = '已保存媒体数据源配置';
-    } else {
-      this.mediaSourcesNotice = '保存媒体数据源失败，请稍后重试';
-    }
+      ]);
+      if (res.every((ok: boolean) => ok)) {
+        this.showMediaSourcesSheet = false;
+        this.notice = '已保存媒体数据源配置';
+      } else { this.mediaSourcesNotice = '部分媒体数据源保存失败，请重试'; }
+    } catch { this.mediaSourcesNotice = '保存媒体数据源失败，请稍后重试'; }
+    finally { this.savingMediaSources = false; }
   }
 
+  /** 只有完整读取后的开关副本可编辑，保留服务端尚未展示的扩展字段。 */
   private toggleScrapingSwitch(key: string, val: boolean): void {
+    if (!this.scrapingLoaded || this.scrapingLoading || this.scrapingSaving) { return; }
     const next: Record<string, boolean> = {};
     const ks = Object.keys(this.scrapingSwitches);
     for (let i = 0; i < ks.length; i++) {
@@ -2979,21 +3007,46 @@ export struct HarmonySettingsHubPage {
     this.scrapingSwitches = next;
   }
 
+  /** 进入整理目录时独立读取刮削配置，失败显示重试且不允许整映射覆盖。 */
+  private async loadScrapingSettings(): Promise<void> {
+    const sequence = ++this.scrapingLoadSeq;
+    this.scrapingLoading = true;
+    this.scrapingLoaded = false;
+    this.scrapingNotice = '';
+    try {
+      const switches = await MoviePilotRepository.shared().fetchScrapingSwitches();
+      if (sequence !== this.scrapingLoadSeq || !this.showDirectoriesSheet) { return; }
+      this.scrapingSwitches = switches;
+      this.scrapingLoaded = true;
+    } catch {
+      if (sequence === this.scrapingLoadSeq) { this.scrapingNotice = '读取刮削开关失败，请重试'; }
+    } finally {
+      if (sequence === this.scrapingLoadSeq) { this.scrapingLoading = false; }
+    }
+  }
+
+  /** 未成功加载时禁止写回；提交失败保留完整草稿。 */
   private async saveScrapingSwitchesNow(): Promise<void> {
-    if (this.scrapingSaving) { return; }
+    if (this.scrapingSaving || this.scrapingLoading || !this.scrapingLoaded) { return; }
     this.scrapingSaving = true;
     this.scrapingNotice = '';
-    const ok = await MoviePilotRepository.shared().saveScrapingSwitches(this.scrapingSwitches);
-    this.scrapingSaving = false;
+    let ok = false;
+    try { ok = await MoviePilotRepository.shared().saveScrapingSwitches(this.scrapingSwitches); }
+    catch { ok = false; } finally { this.scrapingSaving = false; }
     this.scrapingNotice = ok ? '已保存刮削开关配置' : '保存刮削开关失败';
   }
 
+  /** 每次打开都重新读取环境快照；失败不沿用上次或默认值的保存资格。 */
   private async openSystemEnvSheet(): Promise<void> {
+    const sequence = ++this.sysEnvLoadSeq;
     this.showSystemEnvSheet = true;
     this.sysEnvLoading = true;
+    this.sysEnvLoaded = false;
     this.sysEnvNotice = '';
     try {
       const env = await MoviePilotRepository.shared().fetchSystemEnv();
+      if (sequence !== this.sysEnvLoadSeq || !this.showSystemEnvSheet) { return; }
+      this.sysEnvSnapshot = env;
       const s = (k: string, fb: string = ''): string => {
         const v = env[k];
         return (v !== undefined && v !== null) ? String(v) : fb;
@@ -3022,16 +3075,17 @@ export struct HarmonySettingsHubPage {
       this.envLogLevel = s('LOG_LEVEL', 'INFO');
       this.envBackendVersion = s('VERSION');
       this.envTimezone = s('TZ');
+      this.sysEnvDraftBaseline = this.systemEnvDraft();
+      this.sysEnvLoaded = true;
     } catch {
-      this.sysEnvNotice = '加载高级系统设置失败';
+      if (sequence === this.sysEnvLoadSeq) { this.sysEnvNotice = '加载高级系统设置失败，请重试'; }
+    } finally {
+      if (sequence === this.sysEnvLoadSeq) { this.sysEnvLoading = false; }
     }
-    this.sysEnvLoading = false;
   }
 
-  private async saveSystemEnvSettings(): Promise<void> {
-    if (this.sysEnvSaving) { return; }
-    this.sysEnvSaving = true;
-    this.sysEnvNotice = '';
+  /** 将环境表单转换为补丁候选，加载与保存共用以区分未修改的展示默认值。 */
+  private systemEnvDraft(): Record<string, Object> {
     const patch: Record<string, Object> = {};
     patch['PROXY_HOST'] = this.envProxyHost.trim();
     patch['GITHUB_PROXY'] = this.envGithubProxy.trim();
@@ -3052,8 +3106,24 @@ export struct HarmonySettingsHubPage {
     patch['GLOBAL_IMAGE_CACHE'] = this.envGlobalImgCache;
     patch['DEBUG'] = this.envDebug;
     patch['LOG_LEVEL'] = this.envLogLevel;
-    const ok = await MoviePilotRepository.shared().saveSystemEnv(patch);
-    this.sysEnvSaving = false;
+    return patch;
+  }
+
+  /** 仅提交本次成功快照中实际修改的字段，旧后端缺项与未修改默认值均不写入。 */
+  private async saveSystemEnvSettings(): Promise<void> {
+    if (this.sysEnvSaving || this.sysEnvLoading || !this.sysEnvLoaded) { return; }
+    this.sysEnvSaving = true;
+    this.sysEnvNotice = '';
+    const draft = this.systemEnvDraft();
+    const patch: Record<string, Object> = {};
+    for (const key of Object.keys(draft)) {
+      if (this.sysEnvSnapshot[key] !== undefined && JSON.stringify(this.sysEnvDraftBaseline[key]) !== JSON.stringify(draft[key])) {
+        patch[key] = draft[key];
+      }
+    }
+    let ok = false;
+    try { ok = Object.keys(patch).length === 0 || await MoviePilotRepository.shared().saveSystemEnv(patch); }
+    catch { ok = false; } finally { this.sysEnvSaving = false; }
     if (ok) {
       this.showSystemEnvSheet = false;
       this.notice = '已保存高级系统设置';
@@ -3073,21 +3143,23 @@ export struct HarmonySettingsHubPage {
     this.rulePickerTarget = '';
     try {
       const repo = MoviePilotRepository.shared();
-      const rssTask: Promise<number[]> = typeof repo.fetchSystemSettingNumberArray === 'function'
-        ? repo.fetchSystemSettingNumberArray('RssSites').catch(() => [])
-        : Promise.resolve<number[]>([]);
-      const indexerTask: Promise<number[]> = typeof repo.fetchSystemSettingNumberArray === 'function'
-        ? repo.fetchSystemSettingNumberArray('IndexerSites').catch(() => [])
-        : Promise.resolve<number[]>([]);
       const loaded = await Promise.all([
         repo.fetchSubscribeRuleSettings(),
-        rssTask,
-        indexerTask
+        repo.fetchSystemSettingNumberArray('RssSites'),
+        repo.fetchSystemSettingNumberArray('IndexerSites'),
+        repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
+        repo.fetchSystemSettingString('SUBSCRIBE_MODE', 'spider'),
+        repo.fetchSystemSettingBool('SUBSCRIBE_SEARCH', false),
+        repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true)
       ]);
       if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
       const rules = loaded[0];
       this.rssSiteIds = loaded[1];
       this.indexerSiteIds = loaded[2];
+      this.searchSource = loaded[3];
+      this.subscribeMode = loaded[4];
+      this.subscribeSearchNow = loaded[5];
+      this.searchMultipleName = loaded[6];
       if (rules) {
         this.allRuleGroups = rules.options;
         this.subscribeRuleGroups = rules.subscribeGroups;
@@ -3095,10 +3167,10 @@ export struct HarmonySettingsHubPage {
         this.searchRuleGroups = rules.searchGroups;
         this.subRulesLoaded = true;
       } else {
-        this.subRulesNotice = '规则组加载失败，请重试';
+        this.subRulesNotice = '订阅与搜索设置加载失败，请重试';
       }
     } catch {
-      if (sequence === this.subRulesLoadSeq) { this.subRulesNotice = '规则组加载失败，请重试'; }
+      if (sequence === this.subRulesLoadSeq) { this.subRulesNotice = '订阅与搜索设置加载失败，请重试'; }
     } finally {
       if (sequence === this.subRulesLoadSeq) { this.loadingSubRules = false; }
     }
@@ -3135,10 +3207,8 @@ export struct HarmonySettingsHubPage {
         repo.saveSystemSettingScalar('SEARCH_MULTIPLE_NAME', this.searchMultipleName ? 'true' : 'false'),
         repo.saveSubscribeRuleSettings(rules)
       ];
-      if (typeof repo.saveSystemSettingNumberArray === 'function') {
-        tasks.push(repo.saveSystemSettingNumberArray('RssSites', this.rssSiteIds));
-        tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
-      }
+      tasks.push(repo.saveSystemSettingNumberArray('RssSites', this.rssSiteIds));
+      tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
       const res = await Promise.all(tasks);
       const ok = res.every((saved: boolean) => saved);
       this.subRulesNotice = ok ? '' : '部分设置保存失败，请重试';
@@ -3218,14 +3288,12 @@ export struct HarmonySettingsHubPage {
   private async executeDeleteItem(kind: string, name: string): Promise<void> {
     const repo = MoviePilotRepository.shared();
     let ok = false;
-    if (kind === 'downloader') {
-      ok = await repo.deleteDownloader(name);
-    } else if (kind === 'mediaserver') {
-      ok = await repo.deleteMediaServer(name);
-    } else {
-      try { ok = await repo.deleteDirectory(name); } catch { ok = false; }
-    }
-    this.showCrudEditor = false;
+    try {
+      if (kind === 'downloader') { ok = await repo.deleteDownloader(name); }
+      else if (kind === 'mediaserver') { ok = await repo.deleteMediaServer(name); }
+      else { ok = await repo.deleteDirectory(name); }
+    } catch { ok = false; }
+    if (ok) { this.showCrudEditor = false; }
     this.notice = ok ? `已删除「${name}」` : '删除失败';
     await this.loadSettingsSummary();
   }
@@ -3425,15 +3493,21 @@ export struct HarmonySettingsHubPage {
         title: '媒体数据源',
         cancelText: '取消',
         actionText: this.savingMediaSources ? '保存中' : '保存',
-        actionEnabled: !this.savingMediaSources,
-        onCancel: () => { this.showMediaSourcesSheet = false; },
+        actionEnabled: !this.savingMediaSources && !this.loadingMediaSources && this.mediaSourcesLoaded,
+        onCancel: () => { this.mediaSourcesLoadSeq++; this.showMediaSourcesSheet = false; },
         onAction: () => { this.saveMediaSourcesSettings(); }
       })
 
       if (this.mediaSourcesNotice.length > 0) {
         Text(this.mediaSourcesNotice).fontSize(12).fontColor('#E84855').width('100%')
       }
+      if (this.loadingMediaSources) {
+        Text('正在读取媒体数据源…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+      } else if (!this.mediaSourcesLoaded) {
+        NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openMediaSourcesSettings(); } })
+      }
 
+      if (this.mediaSourcesLoaded) {
       Scroll() {
         Column({ space: 14 }) {
           HarmonyFormSectionHeader({ title: '媒体搜索数据源与优先级（可多选排序）' })
@@ -3538,6 +3612,7 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      }
     }.padding(20).width('100%').height('100%')
   }
 
@@ -3757,10 +3832,17 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 只有成功读取默认规则才创建编辑器，失败留在当前入口并显示可重试错误。 */
   private async openDefaultSubscribeRuleEditor(mediaType: string): Promise<void> {
-    const draft = await MoviePilotRepository.shared().fetchDefaultSubscribeConfig(mediaType);
-    this.defaultSubscribeRuleDraft = draft;
-    this.showDefaultSubscribeRuleSheet = true;
+    const sequence = ++this.defaultRuleLoadSeq;
+    try {
+      const draft = await MoviePilotRepository.shared().fetchDefaultSubscribeConfig(mediaType);
+      if (sequence !== this.defaultRuleLoadSeq || !this.showSubscribeSearchSheet) { return; }
+      this.defaultSubscribeRuleDraft = draft;
+      this.showDefaultSubscribeRuleSheet = true;
+    } catch {
+      if (sequence === this.defaultRuleLoadSeq) { this.subRulesNotice = '读取默认订阅规则失败，请重试'; }
+    }
   }
 
   @Builder
@@ -4170,6 +4252,7 @@ export struct HarmonySettingsHubPage {
           }.width('100%').margin({ top: 4 })
           CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
             Column() {
+              if (this.scrapingLoaded) {
               ForEach(SCRAPING_SWITCH_DEFS, (sw: string[], sIdx: number) => {
                 HarmonyFormToggleRow({
                   label: sw[1],
@@ -4180,17 +4263,21 @@ export struct HarmonySettingsHubPage {
                   HarmonyFormDivider()
                 }
               }, (sw: string[]) => `scr_sw_${sw[0]}`)
+              }
               HarmonyFormDivider()
               Row({ space: 10 }) {
                 if (this.scrapingNotice.length > 0) {
-                  Text(this.scrapingNotice).fontSize(12).fontColor('#34C759').layoutWeight(1)
+                  Text(this.scrapingNotice).fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
                 } else {
                   Blank()
                 }
-                Button(this.scrapingSaving ? '保存中…' : '保存刮削开关')
+                if (!this.scrapingLoaded && !this.scrapingLoading) {
+                  Button('重新加载').onClick(() => { this.loadScrapingSettings(); })
+                }
+                Button(this.scrapingLoading ? '加载中…' : (this.scrapingSaving ? '保存中…' : '保存刮削开关'))
                   .height(34).padding({ left: 14, right: 14 }).borderRadius(17)
                   .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(12.5).fontWeight(FontWeight.Medium)
-                  .enabled(!this.scrapingSaving)
+                  .enabled(!this.scrapingSaving && !this.scrapingLoading && this.scrapingLoaded)
                   .onClick(() => { this.saveScrapingSwitchesNow(); })
               }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 })
             }.width('100%')
@@ -5978,6 +6065,7 @@ export struct HarmonySettingsHubPage {
     return '未启用 · 点击配置自定义弹幕服务与鉴权凭据';
   }
 
+  /** 完整读取或保存成功后应用配置，单独刷新缓存统计不调用此方法以保留草稿。 */
   private applyDanmakuConfigToForm(cfg: MpDanmakuConfig): void {
     this.danmakuConfigSummary = cfg;
     this.dmEnabled = cfg.enabled;
@@ -6037,19 +6125,59 @@ export struct HarmonySettingsHubPage {
     return JSON.stringify(payload);
   }
 
+  /** 本次完整读取后才开放弹幕表单，错误或旧响应不能沿用以前的保存资格。 */
   private openDanmakuAdminSheet(): void {
+    const sequence = ++this.dmLoadSeq;
     this.dmFeedback = '';
     this.dmFeedbackErr = false;
     this.dmLoading = true;
+    this.dmLoaded = false;
+    this.dmBusy = false;
     this.showDanmakuAdminSheet = true;
     MoviePilotRepository.shared().fetchDanmakuConfig().then((cfg: MpDanmakuConfig) => {
+      if (sequence !== this.dmLoadSeq || !this.showDanmakuAdminSheet) { return; }
       this.applyDanmakuConfigToForm(cfg);
+      this.dmLoaded = true;
       this.dmLoading = false;
     }).catch((err: Error) => {
+      if (sequence !== this.dmLoadSeq || !this.showDanmakuAdminSheet) { return; }
       this.dmLoading = false;
       this.dmFeedbackErr = true;
       this.dmFeedback = err.message || '读取弹幕服务配置失败';
     });
+  }
+
+  /** 清空缓存后只更新缓存统计，保留未保存表单与密钥输入并忽略旧弹层的回读。 */
+  private async clearDanmakuCacheNow(): Promise<void> {
+    if (this.dmBusy || !this.dmLoaded || !this.showDanmakuAdminSheet) { return; }
+    const sequence = this.dmLoadSeq;
+    this.dmBusy = true;
+    this.dmFeedback = '';
+    try {
+      const repo = MoviePilotRepository.shared();
+      const result = await repo.clearDanmakuCache();
+      if (sequence !== this.dmLoadSeq || !this.showDanmakuAdminSheet) { return; }
+      this.dmCacheFiles = 0;
+      this.dmCacheBytes = 0;
+      this.dmFeedbackErr = false;
+      this.dmFeedback = `已清理 ${result.removedFiles} 集缓存文件`;
+      try {
+        const current = await repo.fetchDanmakuConfig();
+        if (sequence !== this.dmLoadSeq || !this.showDanmakuAdminSheet) { return; }
+        this.danmakuConfigSummary = current;
+        this.dmCacheFiles = current.cacheStats.fileCount;
+        this.dmCacheBytes = current.cacheStats.totalBytes;
+        this.dmCacheMaxStat = current.cacheStats.maxMb;
+      } catch {
+        // 缓存清理已确认成功，统计回读失败不覆盖用户草稿。
+      }
+    } catch (error) {
+      if (sequence !== this.dmLoadSeq || !this.showDanmakuAdminSheet) { return; }
+      this.dmFeedbackErr = true;
+      this.dmFeedback = (error as Error).message || '清空缓存失败';
+    } finally {
+      if (sequence === this.dmLoadSeq) { this.dmBusy = false; }
+    }
   }
 
   @Builder
@@ -6058,7 +6186,7 @@ export struct HarmonySettingsHubPage {
       HarmonySheetHeader({
         title: '弹幕服务配置',
         cancelText: '关闭',
-        onCancel: () => { this.showDanmakuAdminSheet = false; }
+        onCancel: () => { this.dmLoadSeq++; this.showDanmakuAdminSheet = false; }
       })
       Scroll() {
         Column({ space: 12 }) {
@@ -6072,6 +6200,9 @@ export struct HarmonySettingsHubPage {
               LoadingProgress().width(18).height(18).color(this.accentHex)
               Text('正在加载服务端弹幕配置…').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').padding({ top: 12, bottom: 12 })
+          } else if (!this.dmLoaded) {
+            Text(this.dmFeedback).fontSize(13).fontColor('#E84855')
+            NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openDanmakuAdminSheet(); } })
           } else {
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
@@ -6237,23 +6368,7 @@ export struct HarmonySettingsHubPage {
                     .borderRadius(12)
                     .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                     .onClick(() => {
-                      if (this.dmBusy) { return; }
-                      this.dmBusy = true;
-                      this.dmFeedback = '';
-                      MoviePilotRepository.shared().clearDanmakuCache().then((res: MpDanmakuCacheClearResult) => {
-                        this.dmCacheFiles = 0;
-                        this.dmCacheBytes = 0;
-                        this.dmFeedbackErr = false;
-                        this.dmFeedback = `已清理 ${res.removedFiles} 集缓存文件`;
-                        this.dmBusy = false;
-                        MoviePilotRepository.shared().fetchDanmakuConfig().then((cfg: MpDanmakuConfig) => {
-                          this.applyDanmakuConfigToForm(cfg);
-                        }).catch(() => {});
-                      }).catch((err: Error) => {
-                        this.dmBusy = false;
-                        this.dmFeedbackErr = true;
-                        this.dmFeedback = err.message || '清空缓存失败';
-                      });
+                      this.clearDanmakuCacheNow();
                     })
                 }.width('100%')
               }.width('100%')
@@ -6292,9 +6407,9 @@ export struct HarmonySettingsHubPage {
                 .layoutWeight(1)
                 .backgroundColor(this.accentHex)
                 .fontColor(Color.White)
-                .enabled(!this.dmBusy)
+                .enabled(!this.dmBusy && this.dmLoaded)
                 .onClick(() => {
-                  if (this.dmBusy) { return; }
+                  if (this.dmBusy || !this.dmLoaded) { return; }
                   this.dmBusy = true;
                   this.dmFeedback = '';
                   MoviePilotRepository.shared().updateDanmakuConfig(this.buildDanmakuConfigPayload())
@@ -6884,13 +6999,16 @@ export struct HarmonySettingsHubPage {
         title: '高级系统设置',
         cancelText: '关闭',
         actionText: this.sysEnvSaving ? '保存中' : '保存',
-        actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading,
-        onCancel: () => { this.showSystemEnvSheet = false; },
+        actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading && this.sysEnvLoaded,
+        onCancel: () => { this.sysEnvLoadSeq++; this.showSystemEnvSheet = false; },
         onAction: () => { this.saveSystemEnvSettings(); }
       })
 
       if (this.sysEnvNotice.length > 0) {
         Text(this.sysEnvNotice).fontSize(12).fontColor('#E84855').width('100%')
+      }
+      if (!this.sysEnvLoading && !this.sysEnvLoaded) {
+        NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openSystemEnvSheet(); } })
       }
 
       Scroll() {
@@ -6900,7 +7018,7 @@ export struct HarmonySettingsHubPage {
               LoadingProgress().width(18).height(18).color(this.accentHex)
               Text('正在读取系统环境配置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').padding({ top: 12, bottom: 12 })
-          } else {
+          } else if (this.sysEnvLoaded) {
             HarmonyFormSectionHeader({ title: '网络与代理' })
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
@@ -7099,7 +7217,7 @@ export struct HarmonySettingsHubPage {
                     loadingSub: this.loadingSummary,
                     logoKind: 'media_source',
                     logoValue: this.recognizeSource,
-                    onTap: () => { this.showMediaSourcesSheet = true; }
+                    onTap: () => { this.openMediaSourcesSettings(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   if (this.resourceSearchEnable) {
@@ -7139,7 +7257,7 @@ export struct HarmonySettingsHubPage {
                     loadingSub: this.loadingSummary,
                     logoKind: 'storage',
                     logoValue: this.primaryStorageType(),
-                    onTap: () => { this.showDirectoriesSheet = true; }
+                    onTap: () => { this.showDirectoriesSheet = true; this.loadScrapingSettings(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({

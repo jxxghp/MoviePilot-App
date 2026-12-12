@@ -2,6 +2,7 @@
 import CoreMedia
 import CryptoKit
 import Foundation
+import ImageIO
 import LocalAuthentication
 import MediaPlayer
 @preconcurrency import MediaToolbox
@@ -131,13 +132,15 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - System & UI Picker State
   private var keepAwakeEnabled: Bool = false
-  private var pendingPickerRequestId: String?
-  private var pendingPickerIncludeBase64: Bool = true
+  private let pickerCoordinator = PluginDevicePickerCoordinator()
+  private var pickerToken: PluginDevicePickerCoordinator.Token?
+  private weak var pickerController: UIViewController?
   private var activeAsyncTasks: Set<UUID> = []
   private var runningTasks: [UUID: Task<Void, Never>] = [:]
   private let pathMonitor = NWPathMonitor()
   private var currentNetworkType: String = "unknown"
 
+  /// 绑定当前桥接响应、认证提供者与网络会话，继承挂载插件身份并登记系统监听。
   init(
     urlSession: URLSession,
     sendResponse:
@@ -210,9 +213,12 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
     runningTasks.removeAll()
     activeAsyncTasks.removeAll()
-    if let pendingId = pendingPickerRequestId {
-      pendingPickerRequestId = nil
-      sendResponse(pendingId, true, ["cancelled": true, "files": []], nil)
+    if let pending = pickerCoordinator.dispose() {
+      pickerController?.dismiss(animated: false)
+      pickerController = nil
+      pickerToken = nil
+      sendError(
+        requestId: pending.requestID, code: "HOST_DISPOSED", status: 410, message: "插件宿主已释放选择器请求")
     }
   }
 
@@ -357,6 +363,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Device Info & Capabilities
 
+  /// 保留旧版能力数组，并明确系统托管通知的参数支持和回执观察范围。
   private func handleCapabilities(requestId: String) {
     var caps: [String] = [
       "audio.record",
@@ -399,6 +406,15 @@ final class PluginNativeCapabilitiesService: NSObject {
         "networkType": currentNetworkType,
         "isDark": isDark,
         "capabilities": caps,
+        "features": [
+          "device.notify": PluginDeviceNotificationHandler.capabilityReport,
+          "device.pickMedia": PluginDevicePickerReader.capabilityReport(
+            isMedia: true, cameraAvailable: UIImagePickerController.isSourceTypeAvailable(.camera),
+            cameraPermission: Self.mapAVAuthStatus(AVCaptureDevice.authorizationStatus(for: .video))
+          ),
+          "device.pickFile": PluginDevicePickerReader.capabilityReport(
+            isMedia: false, cameraAvailable: false),
+        ],
       ]
     )
   }
@@ -2935,46 +2951,50 @@ final class PluginNativeCapabilitiesService: NSObject {
         try? FileManager.default.removeItem(at: tempFileURL)
       }
       Task { @MainActor [weak self] in
-        self?.sendSuccess(
-          requestId: requestId,
-          data: ["completed": completed, "cancelled": !completed]
-        )
+        let result = PluginDeviceShareResult(activityCompleted: completed)
+        self?.sendSuccess(requestId: requestId, data: result.bridgePayload)
       }
     }
     presenter.present(vc, animated: true)
   }
 
+  /// 通过同一生产处理器校验通知并提交系统；零延迟不创建计时触发器。
   private func handleNotify(requestId: String, payload: [String: Any]) {
-    let title = (payload["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let body = (payload["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let notifId =
-      (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "plugin_\(UUID().uuidString)"
-    let delaySec = max((payload["delaySec"] as? Double) ?? 0.2, 0.2)
-    guard !title.isEmpty || !body.isEmpty else {
-      sendError(
-        requestId: requestId, code: "INVALID_NOTIFICATION", status: 400, message: "通知标题和内容不能同时为空")
-      return
-    }
+    let pluginID = resolvedActivePluginID()
     runManagedTask { [weak self] in
       guard let self else { return }
       let center = UNUserNotificationCenter.current()
-      let granted =
-        (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-      guard granted else {
-        self.sendError(
-          requestId: requestId, code: "PERMISSION_DENIED", status: 403, message: "未获得系统通知权限")
-        return
-      }
-      let content = UNMutableNotificationContent()
-      content.title = title.isEmpty ? "MoviePilot" : title
-      content.body = body
-      content.sound = .default
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delaySec, repeats: false)
-      let req = UNNotificationRequest(identifier: notifId, content: content, trigger: trigger)
       do {
-        try await center.add(req)
-        self.sendSuccess(requestId: requestId, data: ["scheduled": true, "id": notifId])
+        let receipt = try await PluginDeviceNotificationHandler.handle(
+          payload: payload,
+          pluginID: pluginID,
+          requestAuthorization: {
+            try await center.requestAuthorization(options: [.alert, .sound, .badge])
+          },
+          submit: { request in
+            let content = UNMutableNotificationContent()
+            content.title = request.title
+            content.body = request.body
+            content.sound = .default
+            let trigger: UNNotificationTrigger? =
+              request.delaySec > 0
+              ? UNTimeIntervalNotificationTrigger(timeInterval: request.delaySec, repeats: false)
+              : nil
+            try await center.add(
+              UNNotificationRequest(
+                identifier: request.systemIdentifier, content: content, trigger: trigger))
+          })
+        guard !Task.isCancelled else { return }
+        self.sendSuccess(requestId: requestId, data: receipt.bridgePayload)
+      } catch is CancellationError {
+        // 插件卸载已撤销响应资格；不把被取消的请求重新回传到后续挂载。
+      } catch let failure as PluginDeviceNotificationFailure {
+        guard !Task.isCancelled else { return }
+        self.sendError(
+          requestId: requestId, code: failure.code, status: failure.status, message: failure.message
+        )
       } catch {
+        guard !Task.isCancelled else { return }
         self.sendError(
           requestId: requestId, code: "NOTIFY_FAILED", status: 500,
           message: error.localizedDescription)
@@ -2982,93 +3002,161 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
+  /// 严格解析请求后保留唯一槽位；相机授权和系统控制器始终绑定同一代次。
   private func handlePickMedia(requestId: String, payload: [String: Any]) {
-    guard pendingPickerRequestId == nil else {
-      sendError(requestId: requestId, code: "PICKER_BUSY", status: 409, message: "已有打开的媒体或文件选择器")
-      return
-    }
-    guard let presenter = Self.topViewController() else {
-      sendError(requestId: requestId, code: "NO_PRESENTER", status: 500, message: "当前界面无法打开媒体选择器")
-      return
-    }
-    let source = (payload["source"] as? String ?? "library").lowercased()
-    let mediaType = (payload["mediaType"] as? String ?? "image").lowercased()
-    let multiple = (payload["multiple"] as? Bool) ?? false
-    let maxCount = max(1, min((payload["maxCount"] as? Int) ?? (multiple ? 9 : 1), 20))
-    let includeBase64 = (payload["includeBase64"] as? Bool) ?? true
-
-    pendingPickerRequestId = requestId
-    pendingPickerIncludeBase64 = includeBase64
-
-    if source == "camera" {
-      guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        pendingPickerRequestId = nil
-        sendError(requestId: requestId, code: "UNSUPPORTED", status: 400, message: "当前设备不支持相机拍摄")
-        return
+    do {
+      let options = try PluginDevicePickerOptions(
+        payload: payload, requestID: requestId, isMedia: true)
+      let token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      pickerToken = token
+      if options.source == "camera" {
+        runManagedTask { [weak self] in
+          guard let self else { return }
+          do {
+            try await PluginDevicePickerReader.requireCamera(
+              available: UIImagePickerController.isSourceTypeAvailable(.camera),
+              requestPermission: {
+                let status = AVCaptureDevice.authorizationStatus(for: .video)
+                if status == .authorized { return true }
+                if status == .notDetermined {
+                  return await AVCaptureDevice.requestAccess(for: .video)
+                }
+                return false
+              })
+          } catch {
+            guard self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+            self.finishPicker(
+              token,
+              failure: error as? PluginDevicePickerFailure
+                ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription))
+            return
+          }
+          guard self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+          self.presentMediaPicker(token)
+        }
+      } else {
+        presentMediaPicker(token)
       }
-      let picker = UIImagePickerController()
-      picker.sourceType = .camera
-      picker.mediaTypes =
-        mediaType == "video" ? [UTType.movie.identifier] : [UTType.image.identifier]
-      picker.delegate = self
-      presenter.present(picker, animated: true)
-      return
-    }
-
-    var config = PHPickerConfiguration(photoLibrary: .shared())
-    config.selectionLimit = multiple ? maxCount : 1
-    switch mediaType {
-    case "video": config.filter = .videos
-    case "any": config.filter = .any(of: [.images, .videos])
-    default: config.filter = .images
-    }
-    let picker = PHPickerViewController(configuration: config)
-    picker.delegate = self
-    presenter.present(picker, animated: true)
+    } catch { sendPickerFailure(requestID: requestId, error: error) }
   }
 
-  private func handlePickFile(requestId: String, payload: [String: Any]) {
-    guard pendingPickerRequestId == nil else {
-      sendError(requestId: requestId, code: "PICKER_BUSY", status: 409, message: "已有打开的文件选择器")
+  /// 相册提供原始表示，相机 any 同时允许实际照片和视频，不静默改为单一图片。
+  private func presentMediaPicker(_ token: PluginDevicePickerCoordinator.Token) {
+    guard pickerCoordinator.isCurrent(token) else { return }
+    guard let presenter = Self.topViewController(), !presenter.isBeingDismissed,
+      presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
+    else {
+      finishPicker(token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前界面无法打开媒体选择器"))
       return
     }
-    guard let presenter = Self.topViewController() else {
-      sendError(requestId: requestId, code: "NO_PRESENTER", status: 500, message: "当前界面无法打开文件选择器")
-      return
-    }
-    let accept = (payload["accept"] as? [String]) ?? []
-    let multiple = (payload["multiple"] as? Bool) ?? false
-    let includeBase64 = (payload["includeBase64"] as? Bool) ?? true
-
-    var types: [UTType] = []
-    for item in accept {
-      let lower = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      if lower.hasPrefix("image/") {
-        types.append(.image)
-      } else if lower.hasPrefix("audio/") {
-        types.append(.audio)
-      } else if lower.hasPrefix("video/") {
-        types.append(.movie)
-      } else if lower == "application/pdf" || lower == ".pdf" {
-        types.append(.pdf)
-      } else if lower.hasPrefix(".") {
-        let ext = String(lower.dropFirst())
-        if let ut = UTType(filenameExtension: ext) { types.append(ut) }
-      } else if let ut = UTType(mimeType: lower) {
-        types.append(ut)
+    let options = token.options
+    if options.source == "camera" {
+      let picker = UIImagePickerController()
+      picker.sourceType = .camera
+      do {
+        picker.mediaTypes = try options.cameraTypes(
+          available: UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
+      } catch {
+        finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription))
+        return
       }
+      picker.delegate = self
+      pickerController = picker
+      presenter.present(picker, animated: true)
+      picker.presentationController?.delegate = self
+    } else {
+      var config = PHPickerConfiguration(photoLibrary: .shared())
+      config.selectionLimit = options.maxCount ?? 1
+      config.selection = .ordered
+      config.preferredAssetRepresentationMode = .current
+      switch options.mediaType {
+      case "video": config.filter = .videos
+      case "any": config.filter = .any(of: [.images, .videos])
+      default: config.filter = .images
+      }
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      pickerController = picker
+      presenter.present(picker, animated: true)
+      picker.presentationController?.delegate = self
     }
-    if types.isEmpty {
-      types = [.item]
+  }
+
+  /// 文件过滤保持具体 MIME 或扩展名，不能把 image/png 放宽为全部图片。
+  private func handlePickFile(requestId: String, payload: [String: Any]) {
+    do {
+      let options = try PluginDevicePickerOptions(
+        payload: payload, requestID: requestId, isMedia: false)
+      let types = try options.documentTypes()
+      let token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      pickerToken = token
+      guard let presenter = Self.topViewController(), !presenter.isBeingDismissed,
+        presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
+      else {
+        finishPicker(
+          token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前界面无法打开文件选择器"))
+        return
+      }
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+      picker.allowsMultipleSelection = options.multiple
+      picker.delegate = self
+      pickerController = picker
+      presenter.present(picker, animated: true)
+      picker.presentationController?.delegate = self
+    } catch { sendPickerFailure(requestID: requestId, error: error) }
+  }
+
+  /// CGImage 本身不含 UIImage 的朝向；写 JPEG 时显式保留拍照方向与镜像。
+  private static func cameraExifOrientation(_ orientation: UIImage.Orientation) -> Int {
+    switch orientation {
+    case .up: return 1
+    case .upMirrored: return 2
+    case .down: return 3
+    case .downMirrored: return 4
+    case .leftMirrored: return 5
+    case .right: return 6
+    case .rightMirrored: return 7
+    case .left: return 8
+    @unknown default: return 1
     }
+  }
 
-    pendingPickerRequestId = requestId
-    pendingPickerIncludeBase64 = includeBase64
+  /// 系统控制器回调只能领取自己的请求一次，池复用后的旧回调无法领取新代次。
+  private func beginPickerCallback(_ controller: UIViewController) -> PluginDevicePickerCoordinator
+    .Token?
+  {
+    guard pickerController === controller, let token = pickerToken,
+      pickerCoordinator.beginLoading(token)
+    else { return nil }
+    controller.dismiss(animated: true)
+    return token
+  }
 
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-    picker.allowsMultipleSelection = multiple
-    picker.delegate = self
-    presenter.present(picker, animated: true)
+  /// 结算成功、明确取消或失败；任何异步迟到结果都不会释放后续请求。
+  private func finishPicker(
+    _ token: PluginDevicePickerCoordinator.Token, files: [PluginDevicePickedFile] = [],
+    cancelled: Bool = false, failure: PluginDevicePickerFailure? = nil
+  ) {
+    guard pickerCoordinator.finish(token) else { return }
+    pickerController = nil
+    pickerToken = nil
+    do {
+      let result = try PluginDevicePickerReader.completion(
+        files: files, cancelled: cancelled, failure: failure)
+      sendSuccess(requestId: token.requestID, data: result)
+    } catch { sendPickerFailure(requestID: token.requestID, error: error) }
+  }
+
+  /// 未知系统错误统一为选择器失败，读取器的明确错误码则原样保留。
+  private func sendPickerFailure(requestID: String, error: any Error) {
+    let failure =
+      error as? PluginDevicePickerFailure
+      ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription)
+    sendError(
+      requestId: requestID, code: failure.code, status: failure.status, message: failure.message)
   }
 
   private func handleSaveMedia(requestId: String, payload: [String: Any]) {
@@ -3251,27 +3339,6 @@ final class PluginNativeCapabilitiesService: NSObject {
     return current
   }
 
-  private func encodePickedFile(
-    data: Data,
-    name: String,
-    mimeType: String,
-    includeBase64: Bool
-  ) -> [String: Any] {
-    var obj: [String: Any] = [
-      "name": name,
-      "mimeType": mimeType,
-      "sizeBytes": data.count,
-      "truncated": false,
-    ]
-    if includeBase64 {
-      if data.count <= Self.maxBase64Bytes {
-        obj["base64"] = data.base64EncodedString()
-      } else {
-        obj["truncated"] = true
-      }
-    }
-    return obj
-  }
 }
 
 // MARK: - AVAudioPlayerDelegate
@@ -3600,163 +3667,203 @@ private final class DarwinWidgetCommandRouter {
   }
 }
 
-// MARK: - PHPickerViewControllerDelegate
+// MARK: - System Picker Delegates
 
-private struct PickedMediaPayload: Sendable {
-  let index: Int
-  let name: String
-  let mimeType: String
-  let data: Data
-}
-
-private final class PickedMediaAccumulator: @unchecked Sendable {
+/// 保存系统提供者异步读取结果；每个槽位保留失败，禁止静默跳过坏文件。
+private final class PluginPickerAccumulator: @unchecked Sendable {
   private let lock = NSLock()
-  private var items: [PickedMediaPayload] = []
+  private var entries: [Int: Result<PluginDevicePickedFile, PluginDevicePickerFailure>] = [:]
 
-  func append(_ item: PickedMediaPayload) {
-    lock.lock()
-    items.append(item)
-    lock.unlock()
-  }
-
-  func sortedItems() -> [PickedMediaPayload] {
+  /// 回调按原始选择序号写入，加载完成顺序不会改变交付顺序。
+  func store(_ result: Result<PluginDevicePickedFile, PluginDevicePickerFailure>, at index: Int) {
     lock.lock()
     defer { lock.unlock() }
-    return items.sorted { $0.index < $1.index }
+    entries[index] = result
+  }
+
+  /// 任意一个选择读取失败都会使整批失败，不生成部分成功或伪取消。
+  func files(count: Int) throws -> [PluginDevicePickedFile] {
+    lock.lock()
+    defer { lock.unlock() }
+    return try (0..<count).map { index in
+      guard let result = entries[index] else {
+        throw PluginDevicePickerFailure("READ_FAILED", 500, "缺少所选文件的读取结果")
+      }
+      return try result.get()
+    }
   }
 }
 
 extension PluginNativeCapabilitiesService: PHPickerViewControllerDelegate {
-  nonisolated func picker(
+  /// 在系统临时 URL 的有效回调内进行有界读取，绝不先加载整份 Data。
+  func picker(
     _ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]
   ) {
-    let group = DispatchGroup()
-    let accumulator = PickedMediaAccumulator()
-    for (index, item) in results.enumerated() {
-      let provider = item.itemProvider
-      let typeId = provider.registeredTypeIdentifiers.first ?? UTType.image.identifier
-      let ut = UTType(typeId)
-      let mime = ut?.preferredMIMEType ?? "application/octet-stream"
-      let ext = ut?.preferredFilenameExtension ?? "bin"
-      let suggested = provider.suggestedName.map { "\($0).\(ext)" } ?? "media_\(index + 1).\(ext)"
-      group.enter()
-      provider.loadDataRepresentation(forTypeIdentifier: typeId) { data, _ in
-        if let data {
-          accumulator.append(
-            PickedMediaPayload(index: index, name: suggested, mimeType: mime, data: data))
-        }
-        group.leave()
+    Task { @MainActor [weak self] in
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      if results.isEmpty {
+        self.finishPicker(token, cancelled: true)
+        return
       }
-    }
-    let isEmpty = results.isEmpty
-    DispatchQueue.main.async {
-      picker.dismiss(animated: true)
-    }
-    group.notify(queue: .main) { [weak self] in
-      let loaded = accumulator.sortedItems()
-      Task { @MainActor [weak self] in
-        guard let self, let reqId = self.pendingPickerRequestId else { return }
-        let includeBase64 = self.pendingPickerIncludeBase64
-        self.pendingPickerRequestId = nil
-        if isEmpty || loaded.isEmpty {
-          self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
-          return
+      let selected = Array(token.options.selectedPrefix(results))
+      let group = DispatchGroup()
+      let accumulator = PluginPickerAccumulator()
+      let coordinator = self.pickerCoordinator
+      for (index, item) in selected.enumerated() {
+        let provider = item.itemProvider
+        let candidates = provider.registeredTypeIdentifiers.filter { identifier in
+          guard let type = UTType(identifier) else { return false }
+          return type.conforms(to: .image) || type.conforms(to: .movie)
         }
-        let files = loaded.map { entry in
-          self.encodePickedFile(
-            data: entry.data, name: entry.name, mimeType: entry.mimeType,
-            includeBase64: includeBase64)
+        guard let identifier = candidates.first else {
+          accumulator.store(
+            .failure(PluginDevicePickerFailure("TYPE_MISMATCH", 400, "系统没有提供可识别的媒体表示")), at: index)
+          continue
         }
-        self.sendSuccess(requestId: reqId, data: ["cancelled": false, "files": files])
+        group.enter()
+        provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, error in
+          defer { group.leave() }
+          guard coordinator.isCurrent(token) else { return }
+          do {
+            guard let url else {
+              throw PluginDevicePickerFailure(
+                "READ_FAILED", 500, error?.localizedDescription ?? "无法读取所选媒体")
+            }
+            let file = try PluginDevicePickerReader.read(
+              url: url, options: token.options, providerType: identifier)
+            guard coordinator.isCurrent(token) else { return }
+            accumulator.store(.success(file), at: index)
+          } catch {
+            accumulator.store(
+              .failure(
+                error as? PluginDevicePickerFailure
+                  ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription)),
+              at: index)
+          }
+        }
+      }
+      group.notify(queue: .main) { [weak self] in
+        Task { @MainActor [weak self] in
+          guard let self, coordinator.isCurrent(token) else { return }
+          do { self.finishPicker(token, files: try accumulator.files(count: selected.count)) } catch
+          {
+            self.finishPicker(
+              token,
+              failure: error as? PluginDevicePickerFailure
+                ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
+          }
+        }
       }
     }
   }
 }
 
-// MARK: - UIImagePickerControllerDelegate
-
 extension PluginNativeCapabilitiesService: UIImagePickerControllerDelegate,
   UINavigationControllerDelegate
 {
-  nonisolated func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+  /// 相机明确的用户取消才返回 cancelled=true。
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
     Task { @MainActor [weak self] in
-      picker.dismiss(animated: true)
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      self.pendingPickerRequestId = nil
-      self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      self.finishPicker(token, cancelled: true)
     }
   }
 
-  nonisolated func imagePickerController(
+  /// JPEG 转换落到临时文件后按同一读取合同交付；视频保留真实 MOV/MP4 表示。
+  func imagePickerController(
     _ picker: UIImagePickerController,
     didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
   ) {
     let image = info[.originalImage] as? UIImage
     let mediaURL = info[.mediaURL] as? URL
+    let mediaType = info[.mediaType] as? String
     Task { @MainActor [weak self] in
-      picker.dismiss(animated: true)
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      let includeBase64 = self.pendingPickerIncludeBase64
-      self.pendingPickerRequestId = nil
-      var files: [[String: Any]] = []
-      if let image, let data = image.jpegData(compressionQuality: 0.88) {
-        files.append(
-          self.encodePickedFile(
-            data: data,
-            name: "camera_\(Int(Date().timeIntervalSince1970)).jpg",
-            mimeType: "image/jpeg",
-            includeBase64: includeBase64
-          ))
-      } else if let mediaURL, let data = try? Data(contentsOf: mediaURL) {
-        files.append(
-          self.encodePickedFile(
-            data: data,
-            name: mediaURL.lastPathComponent,
-            mimeType: "video/mp4",
-            includeBase64: includeBase64
-          ))
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      do {
+        let file: PluginDevicePickedFile
+        if let mediaURL {
+          file = try PluginDevicePickerReader.read(
+            url: mediaURL, options: token.options, providerType: mediaType)
+        } else if let image, let cgImage = image.cgImage {
+          let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "mp-camera-\(UUID().uuidString).jpg")
+          defer { try? FileManager.default.removeItem(at: url) }
+          guard
+            let destination = CGImageDestinationCreateWithURL(
+              url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+          else {
+            throw PluginDevicePickerFailure("READ_FAILED", 500, "无法创建拍摄文件")
+          }
+          CGImageDestinationAddImage(
+            destination, cgImage,
+            [
+              kCGImageDestinationLossyCompressionQuality: 0.88,
+              kCGImagePropertyOrientation: Self.cameraExifOrientation(image.imageOrientation),
+            ] as CFDictionary
+          )
+          guard CGImageDestinationFinalize(destination) else {
+            throw PluginDevicePickerFailure("READ_FAILED", 500, "无法编码拍摄照片")
+          }
+          file = try PluginDevicePickerReader.read(
+            url: url, options: token.options, providerType: UTType.jpeg.identifier)
+        } else {
+          throw PluginDevicePickerFailure("READ_FAILED", 500, "相机没有返回可读取的媒体")
+        }
+        self.finishPicker(token, files: [file])
+      } catch {
+        self.finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
       }
-      self.sendSuccess(requestId: reqId, data: ["cancelled": files.isEmpty, "files": files])
     }
   }
 }
 
-// MARK: - UIDocumentPickerDelegate
-
 extension PluginNativeCapabilitiesService: UIDocumentPickerDelegate {
-  nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+  /// 文档选择器明确的取消事件不与读取错误共用分支。
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     Task { @MainActor [weak self] in
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      self.pendingPickerRequestId = nil
-      self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
+      guard let self, let token = self.beginPickerCallback(controller) else { return }
+      self.finishPicker(token, cancelled: true)
     }
   }
 
-  nonisolated func documentPicker(
-    _ controller: UIDocumentPickerViewController,
-    didPickDocumentsAt urls: [URL]
+  /// 在安全作用域内读取全部稳定前缀；一项失败即终止整批交付。
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
   ) {
     Task { @MainActor [weak self] in
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      let includeBase64 = self.pendingPickerIncludeBase64
-      self.pendingPickerRequestId = nil
-      var files: [[String: Any]] = []
-      for url in urls {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        if let data = try? Data(contentsOf: url) {
-          let ut = UTType(filenameExtension: url.pathExtension)
-          let mime = ut?.preferredMIMEType ?? "application/octet-stream"
-          files.append(
-            self.encodePickedFile(
-              data: data,
-              name: url.lastPathComponent,
-              mimeType: mime,
-              includeBase64: includeBase64
-            ))
+      guard let self, let token = self.beginPickerCallback(controller) else { return }
+      do {
+        var files: [PluginDevicePickedFile] = []
+        for url in token.options.selectedPrefix(urls) {
+          guard self.pickerCoordinator.isCurrent(token) else { return }
+          let accessed = url.startAccessingSecurityScopedResource()
+          defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+          files.append(try PluginDevicePickerReader.read(url: url, options: token.options))
         }
+        self.finishPicker(token, files: files)
+      } catch {
+        self.finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
       }
-      self.sendSuccess(requestId: reqId, data: ["cancelled": files.isEmpty, "files": files])
+    }
+  }
+}
+
+extension PluginNativeCapabilitiesService: UIAdaptivePresentationControllerDelegate {
+  /// 用户手势关闭系统 Sheet 同样是明确取消，但不能重复结算已进入加载阶段的请求。
+  func presentationControllerDidDismiss(
+    _ presentationController: UIPresentationController
+  ) {
+    Task { @MainActor [weak self] in
+      guard let self,
+        let token = self.beginPickerCallback(presentationController.presentedViewController)
+      else { return }
+      self.finishPicker(token, cancelled: true)
     }
   }
 }

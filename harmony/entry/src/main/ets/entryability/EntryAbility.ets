@@ -11,6 +11,7 @@ import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { HarmonyAdaptiveLayout, HarmonyAppearanceStore, PlaybackPreferencesStore } from '@moviepilot/design_system';
 import {
   RustCoreBridge,
+  MoviePilotRepository,
   NativeHuksStore,
   CloudflareAccessOAuthManager,
   PasskeyAuthManager
@@ -140,6 +141,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 初始化存储与外观，认证和首批卡片同步等待根页面完成恢复后再执行。 */
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     HarmonyAppearanceStore.initDefaults();
     HarmonyAppearanceStore.ensureAppStorageDefaults();
@@ -166,12 +168,11 @@ export default class EntryAbility extends UIAbility {
         EntryAbility.markAppearanceHydratedAndSync();
       }),
       PlaybackPreferencesStore.init(this.context)
-    ]).then(() => {
-      HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
-    });
+    ]).then(() => {});
     this.handleIncomingWant(want);
   }
 
+  /** 释放应用级环境监听，避免退出后继续接收外观变化。 */
   onDestroy(): void {
     if (this.envCallbackId >= 0) {
       try {
@@ -183,6 +184,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 前台恢复仅刷新已经激活的内存会话，不抢先恢复持久认证或清除待恢复缓存。 */
   onForeground(): void {
     PasskeyAuthManager.shared().notifyAppForegrounded();
     if (EntryAbility.appearanceHydrated) {
@@ -191,13 +193,18 @@ export default class EntryAbility extends UIAbility {
         this.syncSystemColorMode(this.context.config.colorMode);
       }
     }
-    HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
+    // 冷启动认证由根页面恢复；恢复前不把内存中的暂时空会话当作注销清理。
+    if (MoviePilotRepository.shared().token.length > 0) {
+      HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
+    }
   }
 
+  /** 接收新的系统入口并分发深链、卡片动作和媒体文件。 */
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     this.handleIncomingWant(want);
   }
 
+  /** 系统配置变化时同步明确的深浅色状态。 */
   onConfigurationUpdate(newConfig: Configuration): void {
     this.syncSystemColorMode(newConfig.colorMode);
   }
@@ -234,6 +241,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 将有效像素尺寸换算为 vp，窗口上下文不可用时按屏幕密度回退。 */
   private pxToVp(px: number, win?: window.Window | null): number {
     if (!Number.isFinite(px) || px <= 0) {
       return 0;
@@ -257,6 +265,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 更新窗口尺寸与响应式断点，忽略尚未初始化的零尺寸。 */
   private updateWindowMetricsFromPx(widthPx: number, heightPx: number = 0, win?: window.Window | null): void {
     try {
       const widthVp = this.pxToVp(widthPx, win);
@@ -276,6 +285,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 汇总系统栏、刘海与导航指示区，更新四边安全区。 */
   private updateAvoidAreas(win: window.Window): void {
     try {
       const types: window.AvoidAreaType[] = [
@@ -311,6 +321,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 初始化主窗口、全屏与键盘避让，并监听尺寸及安全区变化。 */
   onWindowStageCreate(windowStage: window.WindowStage): void {
     try {
       const syncWin = windowStage.getMainWindowSync();
@@ -374,11 +385,13 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
+  /** 窗口销毁后撤销已加载标记和外观覆盖基线。 */
   onWindowStageDestroy(): void {
     EntryAbility.windowLoaded = false;
     EntryAbility.lastAppliedColorMode = null;
   }
 
+  /** 解析系统入口参数，将卡片播控、插件动作与媒体路由交给主页面消费。 */
   private handleIncomingWant(want: Want): void {
     const params = want.parameters;
     if (params) {

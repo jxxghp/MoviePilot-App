@@ -16,15 +16,86 @@ import zlib
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
+def agent_history_fixture(rich=False, choice=False, traditional=False, nullable_choice=False):
+    """创建独立、完整的后端历史，特殊模式额外保留待替换的附件和选择元数据。"""
+    content = "推荐观看《合成电影 101》，评分 8.4。"
+    assistant = {
+        "id": "m2", "role": "assistant", "createdAt": 1000.5, "status": "done",
+        "content": content,
+        "tools": [{"id": "tool-history", "tool_name": "search", "message": "已检索 TMDB 评分", "status": "done"}],
+        "segments": [{"type": "tool", "toolIndex": 0}, {"type": "text", "content": content}],
+        "attachments": [], "choices": [],
+    }
+    if rich:
+        assistant.update({
+            "attachments": [{"kind": "file", "url": "message/agent/file/old-fixture",
+                             "name": "旧附件.txt", "mime_type": "text/plain", "size": 3,
+                             "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}],
+            "choice_selection": {"choice_id": "previous-choice", "selected_label": "原选择"},
+            "steering_message_id": "steering-history",
+        })
+    if choice:
+        assistant["choices"] = [{
+            "id": "agent-choice-fixture", "title": "合成选择卡", "prompt": "请选择合成后续操作",
+            "buttons": [{"label": "合成选项", "callback_data": "synthetic:traditional" if traditional else "agent:choice:agent-choice-fixture:1",
+                         "description": "仅执行合成流程"}], "button_rows": [], "status": "pending",
+        }]
+        if nullable_choice:
+            assistant["choices"][0].update({
+                "title": "待清除旧标题", "prompt": "待清除旧提示", "selected_value": "待清除旧值",
+                "selected_description": "待清除旧说明",
+            })
+    return [{
+        "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2, "is_processing": False,
+        "messages": [
+            {"id": "m1", "role": "user", "createdAt": 1000, "status": "done",
+             "content": "推荐一部科幻片", "tools": [],
+             "segments": [{"type": "text", "content": "推荐一部科幻片"}], "attachments": [], "choices": []},
+            assistant,
+        ],
+    }]
+
+
+def agent_processing_history(session_id, processing, content=None):
+    """构造独立后台详情快照，不借客户端状态填充正文或 processing。"""
+    return {"session_id": session_id, "title": "合成科幻推荐", "message_count": int(content is not None),
+            "is_processing": processing, "messages": [
+        {"id": "processing-result", "role": "assistant", "createdAt": 2000, "status": "done",
+         "content": content, "tools": [], "segments": [{"type": "text", "content": content}],
+         "attachments": [], "choices": []}
+    ] if content is not None else []}
+
+
+def agent_processing_parallel_history(session_id):
+    """完整最终历史保留断流和并行助手各自身份、正文及已完成工具。"""
+    value = agent_processing_history(session_id, False, "断流前保留正文")
+    value["messages"][0]["id"] = "assistant-server-1"
+    parallel = agent_processing_history(session_id, False, "并行流前段并行流后段")["messages"][0]
+    parallel.update({"id": "assistant-server-2", "createdAt": 2001,
+                     "tools": [{"id": "tool-parallel", "tool_name": "search", "message": "并行检索完成", "status": "done"}],
+                     "segments": [{"type": "tool", "toolIndex": 0}, {"type": "text", "content": parallel["content"]}]})
+    value["messages"].append(parallel)
+    value["message_count"] = 2
+    return value
+
+
 class NativeFixture(ThreadingHTTPServer):
     """四个部署子路径模拟隔离实例，控制端点只保存合成状态与请求计数。"""
 
     # 主壳会并发读取多组业务与图片；默认 5 个待接入连接会被突发请求挤满，导致夹具自身重置连接。
     request_queue_size = 128
+    # 控制端遗漏释放时明确失败，不让测试服务器或退出流程永久等待。
+    agent_bootstrap_timeout = 12
+    agent_phase_timeout = 45
 
     def __init__(self, port):
         """绑定 IPv4 回环；允许测试使用系统分配端口，不暴露局域网服务。"""
         self.lock = threading.Lock()
+        self.agent_bootstrap_release = {name: threading.Event() for name in ("a", "b", "new", "slow")}
+        self.agent_phase_release = {
+            name: {phase: threading.Event() for phase in ("callback", "main", "protected", "ack", "parallel", "processing-check", "processing-done", "processing-stop", "processing-retry", "processing-final")}
+            for name in ("a", "b", "new", "slow")
+        }
         self.profiles = {
             name: {
                 "mode": "new" if name == "new" else "ready",
@@ -76,13 +147,17 @@ class NativeFixture(ThreadingHTTPServer):
                 ],
                 "workflows": [
                     {
-                        "id": 31, "name": "合成自动整理", "description": "定时检查下载目录",
+                        "id": 31, "definition_revision": 0, "name": "合成自动整理", "description": "定时检查下载目录",
+                        "execution_config": {"max_concurrency": 2},
+                        "future_policy": {"keep": True},
                         "timer": "*/15 * * * *", "trigger_type": "timer", "state": "P", "run_count": 2, "result": None,
                         "actions": [
                             {
                                 "id": "act-scan", "type": "ScanFileAction", "name": "扫描下载目录",
                                 "description": "扫描新增媒体文件", "position": {"x": 24, "y": 24},
                                 "data": {"source": "/downloads", "loop": False}, "timeout": 60,
+                                "inputs": ["context"], "retry": {"max_attempts": 3},
+                                "future_node": {"keep": True},
                             },
                             {
                                 "id": "act-transfer", "type": "TransferFileAction", "name": "自动整理入库",
@@ -91,7 +166,8 @@ class NativeFixture(ThreadingHTTPServer):
                             },
                         ],
                         "flows": [
-                            {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True}
+                            {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True,
+                             "future_edge": {"keep": True}}
                         ],
                     }
                 ],
@@ -148,15 +224,7 @@ class NativeFixture(ThreadingHTTPServer):
                         "repo_url": "https://github.com/jxxghp/MoviePilot-Plugins", "install_count": 88,
                     },
                 ],
-                "agent_sessions": [
-                    {
-                        "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2,
-                        "messages": [
-                            {"id": "m1", "role": "user", "content": "推荐一部科幻片", "tools": []},
-                            {"id": "m2", "role": "assistant", "content": "推荐观看《合成电影 101》，评分 8.4。", "tools": [{"message": "已检索 TMDB 评分"}]},
-                        ],
-                    }
-                ],
+                "agent_sessions": agent_history_fixture(),
             }
             for name in ("a", "b", "new", "slow")
         }
@@ -204,6 +272,23 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def reply_agent_processing_auth_snapshot(self, name, value):
+        """记录旧认证快照是否确实写入本机 HTTP 流，连接失败只暴露整数计数。"""
+        data = json.dumps({"success": True, "message": "", "data": value}, ensure_ascii=False).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-auth-response-disconnected"] += 1
+        else:
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-auth-response-written"] += 1
 
     @staticmethod
     def png_chunk(kind, data):
@@ -269,6 +354,39 @@ class NativeHandler(BaseHTTPRequestHandler):
                 value["unexpected"] = dict(self.server.unexpected)
             self.reply(200, value)
             return
+        if path == "/__native/agent/release" and self.command == "POST":
+            try:
+                config = json.loads(body)
+                name, phase = config["profile"], config["phase"]
+                if name not in self.server.agent_phase_release or phase not in self.server.agent_phase_release[name]:
+                    raise ValueError()
+            except (KeyError, ValueError, TypeError):
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                self.server.agent_phase_release[name][phase].set()
+            self.reply(200, {"success": True})
+            return
+        if path == "/__native/settings" and self.command == "GET":
+            name = parse_qs(urlsplit(self.path).query).get("profile", [""])[0]
+            if name not in self.server.profiles:
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                profile = self.server.profiles[name]
+                value = {"values": dict(profile.get("setting_values", {})),
+                         "writes": list(profile.get("setting_writes", []))}
+            self.reply(200, value)
+            return
+        if path == "/__native/workflows" and self.command == "GET":
+            name = parse_qs(urlsplit(self.path).query).get("profile", [""])[0]
+            if name not in self.server.profiles:
+                self.reply(400, {"success": False})
+                return
+            with self.server.lock:
+                value = list(self.server.profiles[name].get("workflow_writes", []))
+            self.reply(200, {"writes": value})
+            return
         if path == "/__native/config" and self.command == "POST":
             try:
                 config = json.loads(body)
@@ -276,10 +394,38 @@ class NativeHandler(BaseHTTPRequestHandler):
                 if name not in self.server.profiles or mode not in {
                     "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
+                    "schedule-updated", "schedule-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
+                    "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "music-disabled-refreshed",
+                    "agent-message-replacement", "agent-bootstrap-delayed",
+                    "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
+                    "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
+                    "agent-steering-ack-explicit-done", "agent-steering-ack-explicit-error",
+                    "agent-steering-ack-direct-done", "agent-steering-ack-direct-error",
+                    "agent-steering-fallback", "agent-protected", "agent-malformed-event",
+                    "agent-foreign-done", "agent-foreign-error",
+                    "agent-processing-false-eof", "agent-processing-true-eof",
+                    "agent-processing-false-malformed", "agent-processing-true-malformed",
+                    "agent-processing-false-network", "agent-processing-true-network",
+                    "agent-processing-false-eof-bad-http", "agent-processing-false-eof-bad-business",
+                    "agent-processing-false-eof-bad-json", "agent-processing-false-eof-bad-dto",
+                    "agent-processing-true-stop-failed", "agent-processing-true-stop-malformed",
+                    "agent-processing-true-stop-false", "agent-processing-true-stop-true",
+                    "agent-processing-true-stop-late-true", "agent-processing-true-stop-late-false",
+                    "agent-processing-true-stop-late-failed",
+                    "agent-processing-false-eof-stale",
+                    "agent-processing-false-eof-callback", "agent-processing-false-eof-manual",
+                    "agent-processing-false-eof-nonempty", "agent-processing-false-eof-auth",
+                    "agent-processing-false-eof-parallel",
+                    "agent-processing-false-eof-ack-explicit-done", "agent-processing-false-eof-ack-explicit-error",
+                    "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
+                    "agent-processing-true-stop-alias",
+                    "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
+                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -287,11 +433,30 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             with self.server.lock:
                 profile = self.server.profiles[name]
+                previous_mode = profile["mode"]
+                if mode == "agent-bootstrap-delayed" and (previous_mode != mode or config.get("reset")):
+                    # 重置先释放先前请求；新一轮使用独立事件，不能继承之前的放行状态。
+                    self.server.agent_bootstrap_release[name].set()
+                    self.server.agent_bootstrap_release[name] = threading.Event()
+                elif mode != "agent-bootstrap-delayed":
+                    self.server.agent_bootstrap_release[name].set()
                 if config.get("reset"):
+                    for event in self.server.agent_phase_release[name].values():
+                        event.set()
+                    self.server.agent_phase_release[name] = {
+                        phase: threading.Event() for phase in ("callback", "main", "protected", "ack", "parallel", "processing-check", "processing-done", "processing-stop", "processing-retry", "processing-final")
+                    }
                     profile.pop("storage_files", None)
+                    profile.pop("setting_values", None)
+                    profile.pop("setting_writes", None)
+                    profile.pop("workflow_writes", None)
+                    profile.pop("agent_recovery_stage", None)
                 profile["mode"] = mode
                 if config.get("reset"):
                     profile["counts"].clear()
+                    if mode == "agent-processing-false-eof-auth":
+                        profile["counts"]["agent-processing-auth-response-written"] = 0
+                        profile["counts"]["agent-processing-auth-response-disconnected"] = 0
                     profile["pet_fixture_version"] = f"1.2.0-dismissal-{time.time_ns()}"
                     profile["subscriptions"].clear()
                     profile["sub_items"] = [
@@ -340,13 +505,17 @@ class NativeHandler(BaseHTTPRequestHandler):
                     ]
                     profile["workflows"] = [
                         {
-                            "id": 31, "name": "合成自动整理", "description": "定时检查下载目录",
+                            "id": 31, "definition_revision": 0, "name": "合成自动整理", "description": "定时检查下载目录",
+                            "execution_config": {"max_concurrency": 2},
+                            "future_policy": {"keep": True},
                             "timer": "*/15 * * * *", "trigger_type": "timer", "state": "P", "run_count": 2, "result": None,
                             "actions": [
                                 {
                                     "id": "act-scan", "type": "ScanFileAction", "name": "扫描下载目录",
                                     "description": "扫描新增媒体文件", "position": {"x": 24, "y": 24},
                                     "data": {"source": "/downloads", "loop": False}, "timeout": 60,
+                                    "inputs": ["context"], "retry": {"max_attempts": 3},
+                                    "future_node": {"keep": True},
                                 },
                                 {
                                     "id": "act-transfer", "type": "TransferFileAction", "name": "自动整理入库",
@@ -355,7 +524,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                                 },
                             ],
                             "flows": [
-                                {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True}
+                                {"id": "flow-1", "source": "act-scan", "target": "act-transfer", "animated": True,
+                                 "future_edge": {"keep": True}}
                             ],
                         }
                     ]
@@ -398,15 +568,22 @@ class NativeHandler(BaseHTTPRequestHandler):
                             "repo_url": "https://github.com/jxxghp/MoviePilot-Plugins", "install_count": 88,
                         },
                     ]
-                    profile["agent_sessions"] = [
-                        {
-                            "session_id": "sess-1", "title": "合成科幻推荐", "message_count": 2,
-                            "messages": [
-                                {"id": "m1", "role": "user", "content": "推荐一部科幻片", "tools": []},
-                                {"id": "m2", "role": "assistant", "content": "推荐观看《合成电影 101》，评分 8.4。", "tools": [{"message": "已检索 TMDB 评分"}]},
-                            ],
-                        }
-                    ]
+                    profile["agent_sessions"] = agent_history_fixture(
+                        rich=mode == "agent-message-replacement",
+                        choice=mode.startswith("agent-callback-") or mode == "agent-processing-false-eof-callback",
+                        traditional=mode in {"agent-callback-traditional", "agent-callback-traditional-null"},
+                        nullable_choice=mode == "agent-callback-traditional-null")
+                    if mode.startswith("agent-processing-"):
+                        profile["agent_sessions"][0]["is_processing"] = "-true-" in mode
+                        if "-stop-late-" in mode or mode.endswith("-stop-alias"):
+                            second = agent_history_fixture()[0]
+                            second.update({"session_id": "sess-2", "title": "另一段合成会话"})
+                            profile["agent_sessions"].append(second)
+                        if mode.endswith("-stop-alias"):
+                            canonical = agent_history_fixture()[0]
+                            canonical.update({"session_id": "sess-canonical", "client_session_id": "sess-1",
+                                              "title": "已证明别名的合成会话", "is_processing": True})
+                            profile["agent_sessions"].append(canonical)
             self.reply(200, {"success": True})
             return
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
@@ -420,6 +597,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.mediaserver_stream_info_endpoint(name)
                 return
         if name in self.server.profiles and self.command == "GET":
+            if endpoint == "api/v1/media/recognize_file":
+                self.file_recognition_endpoint(name)
+                return
             if (
                 endpoint in self.business_endpoints()
                 or path in {
@@ -537,6 +717,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             if endpoint == "api/v1/subscribe/fork":
                 self.subscribe_fork_endpoint(name, body)
+                return
+            if endpoint == "api/v1/message/agent/callback":
+                self.agent_callback_endpoint(name, body)
                 return
             if endpoint == "api/v1/message/agent/stream":
                 self.agent_stream_endpoint(name, body)
@@ -716,7 +899,7 @@ class NativeHandler(BaseHTTPRequestHandler):
         }
 
     def business_endpoint(self, name, endpoint):
-        """验证当前服务令牌后回传固定合成媒体数据和标准 API envelope。"""
+        """验证当前服务令牌后回传合成业务数据，并为后台服务刷新回归提供可切换响应。"""
         query = parse_qs(urlsplit(self.path).query)
         page = query.get("page", ["1"])[0]
         with self.server.lock:
@@ -731,6 +914,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             mode = profile["mode"]
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
+            return
+        if endpoint == "api/v1/dashboard/schedule" and mode == "schedule-failed":
+            self.reply(503, {"success": False})
             return
         requires_discovery = (
             endpoint.startswith("api/v1/discover/")
@@ -762,6 +948,8 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint in {"api/v1/discover/tmdb_movies", "api/v1/discover/tmdb_tvs"}:
             is_movie = endpoint.endswith("tmdb_movies")
             first_id = 101 if is_movie else 111
+            if mode == "music-disabled-refreshed":
+                first_id = 121 if is_movie else 141
             ids = range(first_id, first_id + 12) if page == "1" else [first_id + 12] if page == "2" else []
             value = [self.media(item_id, "电影" if is_movie else "电视剧") for item_id in ids]
         elif endpoint in {
@@ -826,6 +1014,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                     {k: v for k, v in row.items() if k != "messages"}
                     for row in self.server.profiles[name]["agent_sessions"]
                 ]
+                release = self.server.agent_bootstrap_release[name]
+            if mode == "agent-bootstrap-delayed" and not self.wait_for_agent_bootstrap(name, release):
+                return
         elif re.fullmatch(r"api/v1/message/agent/sessions/[A-Za-z0-9_-]+", endpoint):
             sid = endpoint.rsplit("/", 1)[-1]
             with self.server.lock:
@@ -834,6 +1025,45 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"success": False})
                 return
             value = dict(matched)
+            if self.agent_processing_boundary_detail(name, mode, sid):
+                return
+            if (mode.startswith("agent-processing-") or mode == "agent-malformed-event") and (
+                    sid == "sess-1" or mode.endswith("-stop-alias") and sid == "sess-canonical"):
+                with self.server.lock:
+                    recovering = self.server.profiles[name].get("agent_recovery_stage") == "recovering"
+                    releases = self.server.agent_phase_release[name]
+                    if recovering:
+                        self.server.profiles[name]["counts"]["agent-processing-recovery-read"] += 1
+                        read_number = self.server.profiles[name]["counts"]["agent-processing-recovery-read"]
+                if recovering:
+                    if mode.endswith("-stale") and read_number == 1:
+                        # 请求开始时就冻结旧快照；发送新流以后放行也不能把它变成最新权威。
+                        value = {"session_id": sid, "is_processing": False, "messages": [
+                            {"id": "stale-processing", "role": "assistant", "status": "done", "createdAt": 1999,
+                             "content": "过期状态快照不能覆盖新回复", "tools": [], "segments": [], "attachments": [], "choices": []}]}
+                    if not self.wait_for_agent_phase(name, "processing-check", releases["processing-check"]):
+                        self.reply(504, {"success": False, "message": "合成状态确认未放行", "data": None})
+                        return
+                    finished = releases["processing-done"].is_set()
+                    if "-bad-" in mode and read_number == 1:
+                        self.reply_agent_processing_failure(mode)
+                        return
+                    if ("-bad-" in mode or mode.endswith("-stale")) and read_number == 2:
+                        if not self.wait_for_agent_phase(name, "processing-retry", releases["processing-retry"]):
+                            self.reply(504, {"success": False, "data": None})
+                            return
+                    if mode.endswith("-stale") and read_number == 1:
+                        self.reply(200, {"success": True, "message": "", "data": value})
+                        return
+                    result = "新的请求已完成" if mode.endswith("-stale") else "后台任务已完成并保存结果"
+                    finished = finished or mode.endswith("-stale")
+                    value = {"session_id": sid, "title": "合成科幻推荐", "is_processing": not finished,
+                             "messages": [{"id": "processing-result", "role": "assistant", "status": "done", "createdAt": 2000,
+                                           "content": result, "tools": [],
+                                           "segments": [{"type": "text", "content": result}],
+                                           "attachments": [], "choices": []}] if finished else []}
+                    if mode.endswith("-stop-alias") and sid == "sess-canonical":
+                        value["client_session_id"] = "sess-1"
         elif endpoint in {
             "api/v1/discover/source",
             "api/v1/recommend/tmdb_trending",
@@ -859,7 +1089,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             else:
                 value = []
         elif endpoint == "api/v1/media/source":
-            value = [{"name": "TMDB", "media_source": "themoviedb", "media_types": ["电影", "电视剧"]}]
+            value = [
+                {"name": "TMDB", "media_source": "themoviedb", "media_types": ["电影", "电视剧"]},
+                {"name": "豆瓣", "media_source": "douban", "media_types": ["电影", "电视剧"]},
+                {"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]},
+            ]
             if mode == "music-ready":
                 value.append({"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]})
         elif endpoint == "api/v1/media/category":
@@ -1036,8 +1270,11 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/dashboard/storage":
             value = {"total_storage": 1_073_741_824, "used_storage": 536_870_912}
         elif endpoint == "api/v1/dashboard/schedule":
+            schedule_name = (
+                "合成媒体库扫描（已更新）" if mode == "schedule-updated" else "合成媒体库扫描"
+            )
             value = [{
-                "id": "fixture-library-scan", "name": "合成媒体库扫描", "provider": "MoviePilot",
+                "id": "fixture-library-scan", "name": schedule_name, "provider": "MoviePilot",
                 "progress_enable": True, "progress": 37.5, "progress_text_i18n": "正在检查",
                 "next_run_i18n": "明天 03:00",
             }]
@@ -1301,6 +1538,40 @@ class NativeHandler(BaseHTTPRequestHandler):
             ]
         self.reply(200, {"success": True, "message": "", "data": None})
 
+    def file_recognition_endpoint(self, name):
+        """提供正式识别信封，区分匹配成功、合法空上下文与 HTTP 200 业务拒绝。"""
+        query = parse_qs(urlsplit(self.path).query)
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"]["GET api/v1/media/recognize_file"] += 1
+            mode = profile["mode"]
+        if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False, "message": "识别请求未认证", "data": None})
+            return
+        if not query.get("path"):
+            self.reply(422, {"success": False, "message": "文件路径不能为空", "data": None})
+            return
+        if mode == "file-recognition-rejected":
+            self.reply(200, {"success": False, "message": "合成识别请求被拒绝", "data": None})
+            return
+        context = {"meta_info": None, "media_info": None, "torrent_info": None}
+        if mode != "file-recognition-empty":
+            context.update({
+                "meta_info": {
+                    "name": "Synthetic Show", "title": "Synthetic.Show.S01E08.2160p.WEB-DL.H.265-TEST.mkv",
+                    "type": "电视剧", "year": "2025", "begin_season": 1, "begin_episode": 8,
+                    "season_episode": "S01E08", "resource_pix": "2160p", "resource_type": "WEB-DL",
+                    "resource_team": "TEST", "video_encode": "H.265", "audio_encode": "DDP5.1",
+                    "web_source": "NF", "media_source": "themoviedb", "media_id": "111",
+                },
+                "media_info": {
+                    "title": "合成识别剧集", "original_title": "Synthetic Show", "type": "电视剧",
+                    "year": "2025", "season": 1, "library_category": "合成剧集",
+                    "media_source": "themoviedb", "media_id": "111", "overview": "用于验证文件识别结果的合成简介。",
+                },
+            })
+        self.reply(200, {"success": True, "message": "", "data": context})
+
     def storage_endpoint(self, name, endpoint, body):
         """受控合成多存储目录列表、建目录与删除操作。"""
         with self.server.lock:
@@ -1473,6 +1744,13 @@ class NativeHandler(BaseHTTPRequestHandler):
         if not match:
             self.reply(404, {"success": False})
             return
+        match = json.loads(json.dumps(match))
+        if mode == "workflow-incomplete":
+            match.pop("flows", None)
+        elif mode == "workflow-malformed":
+            match["actions"][0]["data"] = "invalid-node-data"
+        elif mode == "workflow-duplicate":
+            match["actions"][1]["id"] = match["actions"][0]["id"]
         self.reply(200, {"success": True, "message": "", "data": match})
 
     def workflow_update_endpoint(self, name, endpoint, body):
@@ -1494,10 +1772,35 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         wf_id = int(endpoint.rsplit("/", 1)[-1])
         with self.server.lock:
+            profile.setdefault("workflow_writes", []).append({
+                "payload_keys": sorted(payload),
+                "expected_definition_revision": payload.get("expected_definition_revision"),
+                "state_present": "state" in payload,
+                "future_policy": payload.get("future_policy"),
+                "node_inputs": payload.get("actions", [{}])[0].get("inputs") if payload.get("actions") else None,
+                "node_retry": payload.get("actions", [{}])[0].get("retry") if payload.get("actions") else None,
+                "node_future": payload.get("actions", [{}])[0].get("future_node") if payload.get("actions") else None,
+                "flow_future": payload.get("flows", [{}])[0].get("future_edge") if payload.get("flows") else None,
+            })
             for wf in self.server.profiles[name]["workflows"]:
                 if wf["id"] == wf_id:
-                    wf["actions"] = payload.get("actions", wf.get("actions", []))
-                    wf["flows"] = payload.get("flows", wf.get("flows", []))
+                    revision = wf.get("definition_revision")
+                    expected = payload.get("expected_definition_revision")
+                    if not isinstance(expected, int) or isinstance(expected, bool):
+                        self.reply(428, {"success": False, "message": "expected_definition_revision is required"})
+                        return
+                    if mode == "workflow-conflict" or expected != revision:
+                        self.reply(409, {"success": False, "message": "workflow definition changed"})
+                        return
+                    for key in ("name", "description", "timer", "trigger_type", "event_type",
+                                "event_conditions", "execution_config", "actions", "flows"):
+                        if key in payload:
+                            wf[key] = payload[key]
+                    wf["definition_revision"] = revision + 1
+                    break
+            else:
+                self.reply(404, {"success": False})
+                return
         self.reply(200, {"success": True, "message": "", "data": None})
 
     def workflow_fork_endpoint(self, name, body):
@@ -1543,6 +1846,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         if name != "a":
             self.reply(403, {"success": False})
+            return
+        if mode == "settings-save-failed":
+            self.reply(200, {"success": False, "message": "合成配置保存失败"})
             return
         try:
             updates = json.loads(body)
@@ -1635,12 +1941,19 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
                         "AI_AGENT_PET": "",
                         "APP_RESOURCE_SEARCH_ENABLE": mode != "resource-search-disabled",
-                        **({"MUSIC_ENABLE": False} if mode == "music-disabled" else {}),
+                        **({"MUSIC_ENABLE": False} if mode in {"music-disabled", "music-disabled-refreshed"} else {}),
                     },
                 },
             )
             return
         key = endpoint.rsplit("/", 1)[-1]
+        if mode == "settings-read-failed" and key in {"RssSites", "SEARCH_SOURCE", "Downloaders", "MediaServers"}:
+            self.reply(403 if key == "SEARCH_SOURCE" else 500, {"success": False, "message": "合成配置读取失败"})
+            return
+        if mode == "settings-malformed" and key in {"RssSites", "SEARCH_SOURCE"}:
+            data = {"value": "invalid-array"} if key == "RssSites" else {}
+            self.reply(200, {"success": True, "data": data})
+            return
         defaults = {
             "Directories": [
                 {
@@ -1658,8 +1971,14 @@ class NativeHandler(BaseHTTPRequestHandler):
             "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
             "IndexerSites": [3],
             "RssSites": [3],
+            "SubscribeFilterRuleGroups": ["4K 优先"],
+            "BestVersionFilterRuleGroups": ["4K 优先"],
+            "SearchFilterRuleGroups": ["4K 优先"],
+            "SEARCH_SOURCE": "themoviedb,musicbrainz,douban",
         }
-        self.reply(200, {"success": True, "message": "", "data": {"value": defaults.get(key)}})
+        with self.server.lock:
+            value = self.server.profiles[name].get("setting_values", {}).get(key, defaults.get(key))
+        self.reply(200, {"success": True, "message": "", "data": {"value": value}})
 
     def system_setting_update_endpoint(self, name, endpoint, body):
         """单次保存管理员专项系统配置项。"""
@@ -1678,6 +1997,14 @@ class NativeHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             self.reply(422, {"success": False})
             return
+        key = endpoint.rsplit("/", 1)[-1]
+        if mode == "settings-save-failed" or (mode == "settings-partial-save-failed" and key == "IndexerSites"):
+            self.reply(200, {"success": False, "message": "合成配置保存失败"})
+            return
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile.setdefault("setting_values", {})[key] = value
+            profile.setdefault("setting_writes", []).append({"key": key, "value": value})
         if mode == "storage-instances" and endpoint.endswith("/Directories") and isinstance(value, list):
             with self.server.lock:
                 for row in value:
@@ -2534,11 +2861,354 @@ export async function get(moduleName) {
             },
         )
 
+    def wait_for_agent_bootstrap(self, name, release):
+        """目录请求已计数后等待控制端放行；等待不持有状态锁，超时返回明确的 504。"""
+        with self.server.lock:
+            self.server.profiles[name]["counts"]["agent-bootstrap-delayed-waiting"] += 1
+        released = release.wait(timeout=self.server.agent_bootstrap_timeout)
+        with self.server.lock:
+            outcome = "released" if released else "timeout"
+            self.server.profiles[name]["counts"][f"agent-bootstrap-delayed-{outcome}"] += 1
+        if not released:
+            self.reply(504, {"success": False, "message": "合成 Agent 目录未收到释放指令", "data": None})
+        return released
+
+    def wait_for_agent_phase(self, name, phase, release):
+        """挂起指定响应阶段，控制端显式放行；超时必须留下失败计数。"""
+        with self.server.lock:
+            self.server.profiles[name]["counts"][f"agent-{phase}-waiting"] += 1
+        released = release.wait(timeout=self.server.agent_phase_timeout)
+        with self.server.lock:
+            self.server.profiles[name]["counts"][f"agent-{phase}-{'released' if released else 'timeout'}"] += 1
+        return released
+
+    def agent_processing_boundary_detail(self, name, mode, session_id):
+        """新边界各自冻结原 GET 和事件，不重置认证前在途请求或代替 Store 决定提交。"""
+        if mode not in {
+            "agent-processing-false-eof-callback", "agent-processing-false-eof-manual",
+            "agent-processing-false-eof-nonempty", "agent-processing-false-eof-auth",
+            "agent-processing-false-eof-parallel",
+            "agent-processing-false-eof-ack-explicit-done", "agent-processing-false-eof-ack-explicit-error",
+            "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
+        } or session_id != "sess-1":
+            return False
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            if profile.get("agent_recovery_stage") != "recovering":
+                return False
+            profile["counts"]["agent-processing-recovery-read"] += 1
+            ordinal = profile["counts"]["agent-processing-recovery-read"]
+            releases = self.server.agent_phase_release[name]
+            if mode.endswith("-manual"):
+                phase = "processing-check" if ordinal == 1 else "processing-retry" if ordinal == 2 else "processing-final"
+            elif mode.endswith("-callback") or "-eof-ack-" in mode:
+                phase = "processing-check" if ordinal == 1 else "processing-retry"
+            else:
+                phase = "processing-check"
+            release = releases[phase]
+        if mode.endswith("-auth"):
+            value = agent_processing_history(session_id, False, "旧认证状态快照不能覆盖新会话")
+        elif mode.endswith("-manual"):
+            value = agent_processing_history(session_id, ordinal == 2,
+                "旧quiet状态快照不能覆盖手动读取" if ordinal == 1 else
+                "手动读取仍在运行" if ordinal == 2 else "后台任务已完成并保存结果")
+        elif mode.endswith("-callback"):
+            value = agent_processing_history(session_id, ordinal == 1,
+                None if ordinal == 1 else "已收到「合成后续命令」，推荐观看《合成电影 101》。")
+        elif "-eof-ack-" in mode:
+            value = agent_processing_history(session_id, ordinal == 1,
+                None if ordinal == 1 else "后台任务已完成并保存结果")
+        else:
+            value = None
+        if not self.wait_for_agent_phase(name, phase, release):
+            self.reply(504, {"success": False, "message": "合成状态确认未放行", "data": None})
+            return True
+        if value is None:
+            finished = releases["processing-done"].is_set()
+            if mode.endswith("-parallel"):
+                value = (agent_processing_parallel_history(session_id) if finished else
+                         agent_processing_history(session_id, True))
+            else:
+                value = agent_processing_history(session_id, not finished,
+                    "后台任务已完成并保存结果" if finished else "后台已保存的中间结果")
+        if mode.endswith("-auth") and ordinal == 1:
+            self.reply_agent_processing_auth_snapshot(name, value)
+            return True
+        self.reply(200, {"success": True, "message": "", "data": value})
+        return True
+
+    def agent_callback_endpoint(self, name, body):
+        """返回业务拒绝、畸形或完整选择回执；重复成功仍为 false，检验客户端单次续发。"""
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"]["POST api/v1/message/agent/callback"] += 1
+            mode = profile["mode"]
+            release = self.server.agent_phase_release[name]["callback"]
+        if self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False, "message": "", "data": None})
+            return
+        try:
+            payload = json.loads(body)
+            expected_callback = "synthetic:traditional" if mode in {"agent-callback-traditional", "agent-callback-traditional-null"} else "agent:choice:agent-choice-fixture:1"
+            if (payload.get("session_id") != "sess-1" or payload.get("original_message_id") != "m2"
+                    or payload.get("callback_data") != expected_callback):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            self.reply(422, {"success": False, "message": "合成选择归属不匹配", "data": None})
+            return
+        if mode in {"agent-callback-delayed", "agent-processing-false-eof-callback"} and not self.wait_for_agent_phase(name, "callback", release):
+            self.reply(504, {"success": False, "message": "合成回调未放行", "data": None})
+            return
+        if mode == "agent-callback-rejected":
+            self.reply(200, {"success": False, "message": "合成选择被拒绝", "data": None})
+            return
+        if mode == "agent-callback-malformed":
+            self.reply(200, {"success": True, "message": "", "data": {
+                "message": "合成后续命令", "already_selected": "false", "display_message": "合成选项", "traditional": False,
+            }})
+            return
+        traditional = mode in {"agent-callback-traditional", "agent-callback-traditional-null"}
+        selection = {
+            "choice_id": "agent-choice-fixture", "title": "合成选择卡", "prompt": "请选择合成后续操作",
+            "selected_label": "合成选项", "selected_value": "合成后续命令",
+            "selected_description": "仅执行合成流程", "buttons": [], "button_rows": [],
+        }
+        feedback = {key: value for key, value in selection.items() if key != "choice_id"}
+        feedback["request_id"] = "agent-choice-fixture"
+        data = {
+            "message": "CALLBACK:synthetic-traditional" if traditional else "合成后续命令",
+            "already_selected": False, "display_message": "仅执行合成流程", "session_id": None if traditional else "sess-1",
+            "traditional": traditional, "original_message_id": "m2",
+            "original_chat_id": "traditional-chat-fixture" if traditional else None,
+            "choice_selection": None if traditional else selection, "feedback": None if traditional else feedback,
+        }
+        if mode == "agent-callback-traditional-null":
+            # 传统来源可显式清空，不能被客户端缺省来源和旧卡片展示值补回。
+            data.update({
+                "original_message_id": None, "original_chat_id": None,
+                "choice_selection": {
+                    "choice_id": "agent-choice-fixture", "title": None, "prompt": "",
+                    "selected_label": None, "selected_value": None, "selected_description": None,
+                    "buttons": [], "button_rows": [],
+                },
+            })
+        self.reply(200, {"success": True, "message": "", "data": data})
+
+    def agent_controlled_stream(self, name, mode, payload, ordinal):
+        """真实响应头与逐帧刷新覆盖 ACK、完整流回退及离页后的保护交付，不替代客户端归约。"""
+        sid = payload["session_id"]
+        assistant_id = f"assistant-server-{ordinal}"
+        is_ack = mode.startswith("agent-steering-ack") and ordinal > 1
+        phase = "protected" if mode == "agent-protected" else "main"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name][phase]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if is_ack:
+            self.send_header("X-MoviePilot-Agent-Control", "steering")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            if is_ack:
+                explicit = mode != "agent-steering-ack"
+                if "-direct-" not in mode:
+                    start = {"type": "start", "session_id": sid}
+                    if explicit:
+                        start["assistant_message_id"] = assistant_id
+                    self.write_agent_frame(start)
+                    self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
+                                            "content": payload["text"]})
+                terminal = {"type": "error" if mode.endswith("-error") else "done"}
+                if explicit:
+                    terminal["assistant_message_id"] = assistant_id
+                if terminal["type"] == "error":
+                    terminal["message"] = "合成补充指令未被接受，主任务继续。"
+                self.write_agent_frame(terminal)
+                with self.server.lock:
+                    self.server.profiles[name]["counts"]["agent-ack-terminal-sent"] += 1
+                    ack_release = self.server.agent_phase_release[name]["ack"]
+                if explicit:
+                    # 终态后保持 HTTP 打开；页面必须先消费显式终态，不能靠 EOF 或 [DONE] 收口。
+                    self.wait_for_agent_phase(name, "ack", ack_release)
+                return
+            self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+            if ordinal > 1:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "回退完整回复"})
+                self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+                return
+            self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文前段" if mode == "agent-protected" else "主流前段"})
+            if mode == "agent-steering-fallback":
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-finished", "tool_name": "search",
+                                        "message": "已完成合成检索", "status": "running"})
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-finished", "tool_name": "search",
+                                        "message": "已完成合成检索", "status": "done"})
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-pending", "tool_name": "search",
+                                        "message": "等待合成检索", "status": "running"})
+                self.write_agent_frame({"type": "thinking", "assistant_message_id": assistant_id,
+                                        "status": "running", "started_at": 3100})
+            if mode in {"agent-foreign-done", "agent-foreign-error"}:
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-foreign-pending", "tool_name": "search",
+                                        "message": "当前请求仍在执行", "status": "running"})
+                foreign = {"type": "done" if mode == "agent-foreign-done" else "error", "assistant_message_id": "m2"}
+                if mode == "agent-foreign-error":
+                    foreign["message"] = "不应显示的外来错误"
+                self.write_agent_frame(foreign)
+                with self.server.lock:
+                    self.server.profiles[name]["counts"]["agent-foreign-terminal-sent"] += 1
+            if mode == "agent-protected":
+                self.write_agent_frame({"content": "合成敏感凭据"}, event="interaction-protected")
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文后段"})
+            if not self.wait_for_agent_phase(name, phase, release):
+                self.write_agent_frame({"type": "error", "message": "合成阶段未放行"})
+                return
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-controlled-tail-attempted"] += 1
+            if mode == "agent-protected":
+                self.write_agent_frame({"content": "迟到合成敏感凭据"}, event="interaction-protected")
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "普通正文尾段"})
+            elif mode in {"agent-foreign-done", "agent-foreign-error"}:
+                self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                        "tool_id": "tool-foreign-pending", "status": "done"})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "自有终态前的后段"})
+            elif mode in {"agent-steering-ack", "agent-steering-ack-explicit-done"}:
+                display = {"id": "user-steering", "role": "user", "createdAt": 3000, "status": "done",
+                           "content": "实时补充", "tools": [], "segments": [{"type": "text", "content": "实时补充"}],
+                           "attachments": [], "choices": [], "steering_message_id": "steering-fixture"}
+                self.write_agent_frame({"type": "steering", "status": "applied", "message_id": "steering-fixture",
+                                        "content": "实时补充", "display_message": display,
+                                        "assistant_message_id": assistant_id, "continuation_message_id": "assistant-continuation"})
+                assistant_id = "assistant-continuation"
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "主流后段"})
+            elif mode == "agent-malformed-event":
+                # 已知事件的嵌套数据故意畸形，客户端必须先完整校验，再推进 timeline。
+                with self.server.lock:
+                    self.server.profiles[name]["agent_recovery_stage"] = "recovering"
+                display = {"id": "malformed-user", "role": "user", "createdAt": "invalid-time", "status": "done",
+                           "content": "不应插入的用户", "tools": [], "segments": [{"type": "text", "content": "不应插入的用户"}],
+                           "attachments": [], "choices": [], "steering_message_id": "malformed-steering"}
+                self.write_agent_frame({"type": "steering", "status": "applied", "message_id": "malformed-steering",
+                                        "content": "不应插入的用户", "display_message": display,
+                                        "assistant_message_id": assistant_id, "continuation_message_id": "malformed-continuation"})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "不应接收的尾帧"})
+            else:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "主流后段"})
+            self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-controlled-client-disconnected"] += 1
+        finally:
+            try:
+                self.write_agent_frame("[DONE]")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def agent_processing_concurrent_stream(self, name, mode, payload, ordinal):
+        """恢复需求与第二条真实连接并存；普通并行和 steering ACK 分别受独立业务屏障控制。"""
+        parallel = mode == "agent-processing-false-eof-parallel"
+        acknowledgment = mode.startswith("agent-processing-false-eof-ack-")
+        if ordinal < 2 or not (parallel or acknowledgment):
+            return False
+        sid = payload.get("session_id") or "sess-live"
+        assistant_id = f"assistant-server-{ordinal}"
+        phase = "parallel" if parallel else "ack"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name][phase]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if acknowledgment:
+            self.send_header("X-MoviePilot-Agent-Control", "steering")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            if parallel:
+                self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "并行流前段"})
+            elif "-explicit-" in mode:
+                self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+                self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
+                                        "content": payload.get("text") or ""})
+            if not self.wait_for_agent_phase(name, phase, release):
+                self.write_agent_frame({"type": "error", "assistant_message_id": assistant_id, "message": "合成并发阶段未放行"})
+                return True
+            if parallel:
+                for status in ("running", "done"):
+                    self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                            "tool_id": "tool-parallel", "tool_name": "search",
+                                            "message": "并行检索完成", "status": status})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "并行流后段"})
+            terminal = {"type": "error" if acknowledgment and mode.endswith("-error") else "done",
+                        "assistant_message_id": assistant_id}
+            if terminal["type"] == "error":
+                terminal["message"] = "合成补充指令未被接受，后台状态仍需确认。"
+            self.write_agent_frame(terminal)
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-parallel-terminal-sent" if parallel else "agent-ack-terminal-sent"] += 1
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-concurrent-client-disconnected"] += 1
+        finally:
+            try:
+                self.write_agent_frame("[DONE]")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-parallel-http-finished" if parallel else "agent-processing-ack-http-finished"] += 1
+        return True
+
+    def agent_processing_stream(self, name, mode, sid, ordinal):
+        """主动断开未完成 SSE；后台状态独立通过详情 GET 确认，不伪造 done 或运输哨兵。"""
+        assistant_id = f"assistant-server-{ordinal}"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name]["main"]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if mode.endswith("-network"):
+            # 声明未发完的响应体，制造真实 URLSession 运输失败而非正常 EOF。
+            self.send_header("Content-Length", "1048576")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+            if mode.endswith("-stale") and ordinal == 2:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "新的请求已完成"})
+                self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+                return
+            self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "断流前保留正文"})
+            if not self.wait_for_agent_phase(name, "main", release):
+                return
+            with self.server.lock:
+                self.server.profiles[name]["agent_recovery_stage"] = "recovering"
+                self.server.profiles[name]["counts"]["agent-processing-stream-interrupted"] += 1
+            if "-malformed" in mode:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": {"invalid": True}})
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-client-disconnected"] += 1
+
+    def write_agent_frame(self, value, event=None):
+        """每帧立即刷新到真实网络，named 保护事件故意不附 type 或 assistant 身份。"""
+        if event:
+            self.wfile.write(f"event: {event}\n".encode())
+        self.wfile.write((f"data: {json.dumps(value, ensure_ascii=False)}\n\n" if value != "[DONE]"
+                          else "data: [DONE]\n\n").encode())
+        self.wfile.flush()
+
     def agent_stream_endpoint(self, name, body):
-        """返回标准 text/event-stream SSE 合成回复帧，包含工具调用与文本增量。"""
+        """以服务端身份发送真实事件形状，结束后由夹具自行持久化，禁止依赖客户端整段回写。"""
         with self.server.lock:
             profile = self.server.profiles[name]
             profile["counts"]["POST api/v1/message/agent/stream"] += 1
+            ordinal = profile["counts"]["POST api/v1/message/agent/stream"]
             mode = profile["mode"]
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
@@ -2547,15 +3217,88 @@ export async function get(moduleName) {
             payload = json.loads(body)
             sid = payload.get("session_id") or "sess-live"
             text = payload.get("text") or ""
-        except (ValueError, TypeError):
+            if not isinstance(sid, str) or not isinstance(text, str):
+                raise ValueError("invalid stream input")
+        except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False})
             return
-        frames = [
-            f'data: {json.dumps({"type": "tool", "message": "已检索本地媒体库与订阅", "session_id": sid}, ensure_ascii=False)}\n\n',
-            f'data: {json.dumps({"type": "delta", "delta": f"已收到「{text}」，", "session_id": sid}, ensure_ascii=False)}\n\n',
-            f'data: {json.dumps({"type": "delta", "delta": "推荐观看《合成电影 101》。", "session_id": sid}, ensure_ascii=False)}\n\n',
-            "data: [DONE]\n\n",
-        ]
+        if self.agent_processing_concurrent_stream(name, mode, payload, ordinal):
+            return
+        if mode.startswith("agent-processing-") and not (mode == "agent-processing-false-eof-callback" and ordinal > 1):
+            self.agent_processing_stream(name, mode, sid, ordinal)
+            return
+        if mode.startswith("agent-callback-") or mode == "agent-processing-false-eof-callback":
+            with self.server.lock:
+                counts = profile["counts"]
+                counts["agent-followup-echo-false"] += payload.get("echo_user") is False
+                counts["agent-followup-original-m2"] += payload.get("original_message_id") == "m2"
+                counts["agent-followup-session-sess-1"] += sid == "sess-1"
+                selection = payload.get("choice_selection")
+                counts["agent-followup-selection-complete"] += isinstance(selection, dict) and all(
+                    selection.get(key) == value for key, value in {
+                        "choice_id": "agent-choice-fixture", "selected_label": "合成选项",
+                        "selected_value": "合成后续命令", "selected_description": "仅执行合成流程",
+                    }.items()
+                )
+                counts["agent-followup-original-chat"] += payload.get("original_chat_id") == "traditional-chat-fixture"
+                if mode == "agent-callback-traditional-null":
+                    counts["agent-followup-original-message-null"] += "original_message_id" in payload and payload["original_message_id"] is None
+                    counts["agent-followup-original-chat-null"] += "original_chat_id" in payload and payload["original_chat_id"] is None
+                    counts["agent-followup-selection-null-exact"] += selection == {
+                        "choice_id": "agent-choice-fixture", "title": None, "prompt": "",
+                        "selected_label": None, "selected_value": None, "selected_description": None,
+                        "buttons": [], "button_rows": [],
+                    }
+            # 继续使用普通真实 SSE，断言由 UI 请求计数负责，夹具不会替客户端构造正确载荷。
+        if mode.startswith("agent-steering-ack") or mode in {"agent-steering-fallback", "agent-protected", "agent-malformed-event",
+                    "agent-foreign-done", "agent-foreign-error"}:
+            self.agent_controlled_stream(name, mode, payload, ordinal)
+            return
+        assistant_id = f"assistant-server-{ordinal}"
+        target = None
+        tools = []
+        if mode == "agent-message-replacement":
+            # 测试须先打开 sess-1，才能证明旧卡片被实时替换而不是新历史读取掩盖错误。
+            sid = "sess-1"
+            assistant_id = "assistant-server-fixture" if ordinal == 1 else f"assistant-server-fixture-{ordinal}"
+            content = "当前回复保留"
+            target = {
+                "id": "m2", "content": "", "status": "done", "tools": [], "segments": [], "attachments": [],
+                "choices": [{
+                    "id": "replacement-choice", "title": "已更新的合成选择", "prompt": "请选择后续动作",
+                    "buttons": [{"label": "继续合成流程", "callback_data": "synthetic:continue", "description": "仅供夹具使用"}],
+                    "button_rows": [], "status": "pending",
+                }],
+            }
+            events = [
+                {"type": "start", "session_id": sid, "assistant_message_id": assistant_id},
+                {"type": "message_update", "assistant_message_id": assistant_id, "target_message": target},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": content},
+                {"type": "done", "assistant_message_id": assistant_id},
+            ]
+        else:
+            first_delta = f"已收到「{text}」，"
+            second_delta = "推荐观看《合成电影 101》。"
+            content = first_delta + second_delta
+            tools = [{"id": f"tool-stream-{ordinal}", "tool_name": "search", "message": "已检索本地媒体库与订阅", "status": "done"}]
+            events = [
+                {"type": "start", "session_id": sid, "assistant_message_id": assistant_id},
+                {"type": "tool", "assistant_message_id": assistant_id, "tool_id": tools[0]["id"],
+                 "tool_name": tools[0]["tool_name"], "message": tools[0]["message"], "status": "running"},
+                {"type": "tool", "assistant_message_id": assistant_id, "tool_id": tools[0]["id"],
+                 "tool_name": tools[0]["tool_name"], "message": tools[0]["message"], "status": "done"},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": first_delta},
+                {"type": "delta", "assistant_message_id": assistant_id, "content": second_delta},
+                {"type": "done", "assistant_message_id": assistant_id},
+            ]
+        with self.server.lock:
+            row = next((row for row in profile["agent_sessions"] if row["session_id"] == sid), None)
+            if row is None:
+                row = {"session_id": sid, "title": "合成流式会话", "messages": [], "message_count": 0}
+                profile["agent_sessions"].append(row)
+            row["is_processing"] = True
+        frames = [f'data: {json.dumps(event, ensure_ascii=False)}\n\n' for event in events]
+        frames.append("data: [DONE]\n\n")
         raw = "".join(frames).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -2564,8 +3307,30 @@ export async function get(moduleName) {
         self.end_headers()
         try:
             self.wfile.write(raw)
+            self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+        finally:
+            # 与真实后台相同，发出终态后仍由服务端落历史；客户端断开不会取消这次保存。
+            with self.server.lock:
+                if target is not None:
+                    historical = next((message for message in row["messages"] if message["id"] == target["id"]), None)
+                    if historical is not None:
+                        historical.update(target)
+                user_content = payload.get("display_text") or text
+                if payload.get("echo_user", True):
+                    row["messages"].append(
+                        {"id": f"user-server-{ordinal}", "role": "user", "createdAt": 2000 + ordinal,
+                         "status": "done", "content": user_content, "tools": [],
+                         "segments": [{"type": "text", "content": user_content}], "attachments": [], "choices": []})
+                row["messages"].extend([
+                    {"id": assistant_id, "role": "assistant", "createdAt": 2000.5 + ordinal,
+                     "status": "done", "content": content, "tools": tools,
+                     "segments": ([{"type": "tool", "toolIndex": 0}] if tools else []) + [{"type": "text", "content": content}],
+                     "attachments": [], "choices": []},
+                ])
+                row["message_count"] = len(row["messages"])
+                row["is_processing"] = False
 
     def agent_display_endpoint(self, name, endpoint, body):
         """保存真实 Agent 展示消息合同，后续详情必须返回客户端提交的完整快照。"""
@@ -2600,11 +3365,44 @@ export async function get(moduleName) {
         self.reply(200, {"success": True, "message": "", "data": summary})
 
     def agent_stop_endpoint(self, name, endpoint):
-        """单次响应停止 Agent 任务请求。"""
+        """停止回执与本地断流独立；合成延迟、失败和严格 Bool 回执供实际页面验收。"""
         with self.server.lock:
             profile = self.server.profiles[name]
             profile["counts"][f"POST {endpoint}"] += 1
+            mode = profile["mode"]
+            release = self.server.agent_phase_release[name]["processing-stop"]
+            if "-stop-" in mode:
+                profile["agent_recovery_stage"] = "recovering"
+        if mode.startswith("agent-processing-") and "-stop-" in mode:
+            if not self.wait_for_agent_phase(name, "processing-stop", release):
+                self.reply(504, {"success": False, "message": "合成停止未放行", "data": None})
+                return
+            if mode.endswith("-failed"):
+                self.reply(503, {"success": False, "message": "合成停止失败", "data": None})
+            else:
+                stopped = "true" if mode.endswith("-malformed") else mode.endswith("-true")
+                self.reply(200, {"success": True, "message": "", "data": {"stopped": stopped, "metadata": "保留扩展字段"}})
+            return
         self.reply(200, {"success": True, "message": "已停止", "data": {"stopped": True}})
+
+    def reply_agent_processing_failure(self, mode):
+        """只让首次状态确认失败，后续真实 GET 仍由独立完成屏障给出 true 或 false。"""
+        if mode.endswith("-bad-http"):
+            self.reply(503, {"success": False, "message": "合成确认暂不可用", "data": None})
+        elif mode.endswith("-bad-business"):
+            self.reply(200, {"success": False, "message": "合成确认被拒绝", "data": None})
+        elif mode.endswith("-bad-dto"):
+            self.reply(200, {"success": True, "message": "", "data": {"session_id": "sess-1", "messages": [], "is_processing": "false"}})
+        else:
+            data = b'{"success":true,"data":'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def agent_session_delete_endpoint(self, name, endpoint):
         """单次删除指定 Agent 历史会话。"""
@@ -3301,6 +4099,15 @@ export async function get(moduleName) {
         elif mode == "otp" and fields.get("otp_password") != ["012345"]:
             self.reply(401, {"success": False, "data": {"mfa_methods": ["otp"]}}, {"X-MFA-Required": "true"})
         else:
+            if mode == "agent-processing-false-eof-auth":
+                with self.server.lock:
+                    profile = self.server.profiles[name]
+                    profile["counts"]["agent-processing-auth-login"] += 1
+                    if profile["counts"]["agent-processing-auth-login"] >= 2:
+                        # 同值令牌的新认证仅替换新读取快照，旧事件与旧响应保持在途等待。
+                        profile.pop("agent_recovery_stage", None)
+                        profile["agent_sessions"] = [agent_processing_history(
+                            "sess-1", False, "新认证会话独立历史")]
             self.reply(200, {
                 "access_token": f"synthetic-native-{name}", "token_type": "bearer",
                 "user_id": 10 if name == "a" else 20, "user_name": f"native-{name}",
@@ -3335,12 +4142,30 @@ export async function get(moduleName) {
         return permissions
 
 
-def main():
-    """显式命令启动回环服务，退出不保存任何认证输入。"""
+def agent_phase_timeout_argument(value):
+    """阶段超时只接受大于零且不超过 180 秒的有限值，防止夹具无限等待。"""
+    try:
+        timeout = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("阶段超时必须是 (0, 180] 内的秒数") from error
+    if not 0 < timeout <= 180:
+        raise argparse.ArgumentTypeError("阶段超时必须是 (0, 180] 内的秒数")
+    return timeout
+
+
+def parse_arguments(argv=None):
+    """解析回环端口与有上限的阶段超时，默认保持已有 45 秒等待合同。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5330)
-    args = parser.parse_args()
+    parser.add_argument("--agent-phase-timeout", type=agent_phase_timeout_argument, default=45)
+    return parser.parse_args(argv)
+
+
+def main():
+    """显式命令启动回环服务，退出不保存任何认证输入。"""
+    args = parse_arguments()
     server = NativeFixture(args.port)
+    server.agent_phase_timeout = args.agent_phase_timeout
     print(f"Native API-only fixture: 127.0.0.1:{server.server_port}", flush=True)
     try:
         server.serve_forever()

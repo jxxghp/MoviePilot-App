@@ -15,6 +15,7 @@ import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
+/** 绑定完整规范化源的 Cloudflare OAuth 会话，不能跨源恢复或发送令牌。 */
 @Serializable
 data class CloudflareAccessSessionDto(
     val serverOrigin: String,
@@ -25,6 +26,7 @@ data class CloudflareAccessSessionDto(
     val tokenEndpoint: String,
     val issuer: String = "",
 ) {
+    /** 在到期前保留刷新余量；未提供有效期的会话沿用服务端实际校验结果。 */
     fun needsRefresh(nowMs: Long = System.currentTimeMillis(), leewayMs: Long = 120_000L): Boolean {
         val exp = expiresAtEpochMs ?: return false
         return exp > 0L && nowMs + leewayMs >= exp
@@ -80,7 +82,7 @@ class CloudflareAccessOAuthManager(
         memoryCache[origin]?.let { return it }
         val raw = secretStore.loadCloudflareSessionJson(origin) ?: return null
         val decoded = runCatching { json.decodeFromString<CloudflareAccessSessionDto>(raw) }.getOrNull()
-        if (decoded != null && decoded.accessToken.isNotBlank()) {
+        if (decoded != null && decoded.serverOrigin == origin && decoded.accessToken.isNotBlank()) {
             memoryCache[origin] = decoded
             return decoded
         }

@@ -7,6 +7,10 @@ import android.util.Log
 import com.moviepilot.rustcore.PermissionsFfi
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +37,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 /** 已启用插件可绑定的桌面小组件目录描述项（兼容 `/api/v1/plugin/widgets/meta` 与仪表盘兜底）。 */
@@ -76,15 +82,30 @@ sealed interface SessionState {
     ) : SessionState
 }
 
+/** 单次认证的不可变归属和记忆策略；只由创建它的仓库消费。 */
+class LoginAttemptSnapshot internal constructor(
+    internal val owner: Any,
+    internal val generation: Long,
+    val serverUrl: String,
+    internal val keepLogin: Boolean,
+    internal val rememberCredentials: Boolean,
+    internal val cookies: NativeCookieRequest,
+)
+
+/** 旧尝试的正常终止，不将离页或重试误报为网络错误。 */
+private class LoginAttemptExpiredException : CancellationException("认证尝试已撤销")
+
 /**
  * MoviePilot V3 全业务仓库：
  * - 所有 URL 构造、JWT 过期校验、401/403 判别、RBAC 权限计算与 9 维站点资源筛选均通过 RustCoreBridge；
  * - 底层传输通过 Android 原生 OkHttp（ADR-01 + 资源 CookieJar），凭据通过 Android Keystore（ADR-02）；
  * - 所有 JSON 字段访问均采用 JsonNull 免疫扩展（asObj / asArr / asPrim），杜绝后端空字段引发崩溃。
  */
-class MoviePilotRepository(context: Context) {
+class MoviePilotRepository internal constructor(context: Context, val secretStore: NativeSecretStore) {
+    /** 正式业务统一使用私有文件中断日志与系统 Keystore，不允许退化为内存日志。 */
+    constructor(context: Context) : this(context, NativeSecretStore(context.applicationContext))
+
     private val appContext = context.applicationContext
-    val secretStore = NativeSecretStore(appContext)
     val transport = NativeHttpTransport(allowSelfSignedTls = { secretStore.allowSelfSignedTls })
     val cloudflareOAuth = CloudflareAccessOAuthManager(secretStore, transport)
     val playbackProgressReporter = PlaybackProgressReporter(appContext)
@@ -96,6 +117,9 @@ class MoviePilotRepository(context: Context) {
 
     private val sessionLock = Any()
     private var sessionGeneration = 0L
+    private val loginAttemptOwner = Any()
+    private var loginAttemptGeneration = 0L
+    private var pendingLoginCookies: NativeCookieRequest? = null
     private val _globalSearchSession = MutableStateFlow<Any>(Any())
     /** 搜索内存上下文的匿名认证资格；同身份重新登录也会通知页面，无地址、账号或令牌。 */
     val globalSearchSession: StateFlow<Any> = _globalSearchSession.asStateFlow()
@@ -109,6 +133,23 @@ class MoviePilotRepository(context: Context) {
     }
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val agentConversationSessionOwner = Any()
+    private val _agentConversationSession = MutableStateFlow<AgentConversationSessionSnapshot?>(null)
+    /** Agent 认证代次独立于资料水合，页面不得用地址或账号字符串替代此资格。 */
+    val agentConversationSession: StateFlow<AgentConversationSessionSnapshot?> = _agentConversationSession.asStateFlow()
+    private var cachedAgentConversation: Pair<AgentConversationSessionSnapshot, AgentConversationController>? = null
+
+    /** 同一仓库当前认证代次才能接收 Agent 网络结果与界面操作。 */
+    fun isAgentConversationSessionCurrent(snapshot: AgentConversationSessionSnapshot): Boolean = synchronized(sessionLock) {
+        agentConversationAuth(snapshot) != null
+    }
+
+    /** 调用方持有认证锁；不把同 URL / token 的新登录误认为原代次。 */
+    private fun agentConversationAuth(snapshot: AgentConversationSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== agentConversationSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
     private val notificationSyncSessionOwner = Any()
     private val _notificationSyncSession = MutableStateFlow<NotificationSyncSessionSnapshot?>(null)
     /** 通知同步的认证代次，前台、服务和 Worker 共同观察，不受头像/权限水合影响。 */
@@ -309,6 +350,8 @@ class MoviePilotRepository(context: Context) {
             cloudflareOAuth.accessTokenForUrl(requestUrl)
         }
         transport.authFailureHandlerProvider = ::captureAuthFailureHandler
+        // 仓库未激活实例时禁用 Cookie；独立传输测试的无实例模式不能成为业务默认资格。
+        transport.replaceCookieSession(null, null)
         restoreSessionIfPossible()
     }
 
@@ -322,15 +365,42 @@ class MoviePilotRepository(context: Context) {
     }.getOrNull()
 
     /** 序列化会话替换并递增代次，包含同实例重新登录，旧请求不得注销新代次。 */
-    private fun setSession(next: SessionState, advancesGeneration: Boolean = true) = synchronized(sessionLock) {
+    private fun setSession(
+        next: SessionState,
+        advancesGeneration: Boolean = true,
+        invalidatesLoginAttempt: Boolean = true,
+    ) = synchronized(sessionLock) {
         if (advancesGeneration) {
+            if (invalidatesLoginAttempt) {
+                loginAttemptGeneration++
+                pendingLoginCookies?.revoke()
+                pendingLoginCookies = null
+            }
             sessionGeneration++
+            // 这里只排队撤销，不在认证锁内跨调度器等待；固定 service 资格立即失效。
+            cachedAgentConversation?.second?.revokeScope()
+            cachedAgentConversation = null
             _globalSearchSession.value = Any()
             _pluginInstalledListSync.value = null
             cachedInstalledPlugins = null
             cachedMarketPlugins = null
+            val serverUrl = when (next) {
+                is SessionState.Authenticated -> next.serverUrl
+                is SessionState.NeedsLogin -> next.serverUrl
+                SessionState.Unconnected -> null
+            }
+            transport.replaceCookieSession(serverUrl, (next as? SessionState.Authenticated)?.token)
         }
         _session.value = next
+        if (next is SessionState.Authenticated) {
+            NativeWidgetSessionStore.activateSession(appContext, next)
+        } else {
+            NativeWidgetSessionStore.deactivateSession(appContext)
+        }
+        _agentConversationSession.value = if (next is SessionState.Authenticated) {
+            _agentConversationSession.value?.takeIf { !advancesGeneration }
+                ?: AgentConversationSessionSnapshot(agentConversationSessionOwner, sessionGeneration, UUID.randomUUID().toString())
+        } else null
         _notificationSyncSession.value = if (next is SessionState.Authenticated) {
             _notificationSyncSession.value?.takeIf { !advancesGeneration }
                 ?: NotificationSyncSessionSnapshot(notificationSyncSessionOwner, sessionGeneration)
@@ -342,6 +412,67 @@ class MoviePilotRepository(context: Context) {
         _pluginFormSession.value = if (next is SessionState.Authenticated) {
             PluginFormSessionSnapshot(pluginFormSessionOwner, sessionGeneration)
         } else null
+    }
+
+    /** 提交按钮同步捕获尝试；新认证同时撤销密码、OTP 和两种通行密钥的旧尝试。 */
+    fun beginLoginAttempt(serverUrl: String): LoginAttemptSnapshot = synchronized(sessionLock) {
+        loginAttemptGeneration++
+        pendingLoginCookies?.revoke()
+        val normalized = RustCoreBridge.normalizeAddress(serverUrl).getOrNull()
+        val cookies = transport.beginLoginCookieRequest(normalized ?: serverUrl)
+        pendingLoginCookies = cookies
+        LoginAttemptSnapshot(loginAttemptOwner, loginAttemptGeneration, normalized ?: serverUrl,
+            secretStore.keepLogin, normalized != null && secretStore.remembersCredentials(normalized), cookies)
+    }
+
+    /** 仅撤销本页面持有的尝试，不影响后来页面或另一实例开始的新尝试。 */
+    fun cancelLoginAttempt(attempt: LoginAttemptSnapshot) = synchronized(sessionLock) {
+        if (isLoginAttemptCurrent(attempt)) {
+            loginAttemptGeneration++
+            attempt.cookies.revoke()
+            if (pendingLoginCookies === attempt.cookies) pendingLoginCookies = null
+        }
+    }
+
+    /** 页面显示结果和跳转前再次核验；成功激活会话本身不会作废此凭证。 */
+    fun isLoginAttemptCurrent(attempt: LoginAttemptSnapshot): Boolean = synchronized(sessionLock) {
+        attempt.owner === loginAttemptOwner && attempt.generation == loginAttemptGeneration
+    }
+
+    /** 每个异步边界同时核验协程取消与逻辑归属，旧请求的失败也不可回到新页面。 */
+    private suspend fun ensureLoginAttempt(attempt: LoginAttemptSnapshot) {
+        currentCoroutineContext().ensureActive()
+        if (!isLoginAttemptCurrent(attempt)) throw LoginAttemptExpiredException()
+    }
+
+    /** 保留真正的协程取消，只有仓库主动撤销的旧尝试转为无提示结果。 */
+    private suspend inline fun runLoginAttempt(attempt: LoginAttemptSnapshot, serverUrl: String, block: () -> LoginOutcome): LoginOutcome = try {
+        ensureLoginAttempt(attempt)
+        if (RustCoreBridge.normalizeAddress(serverUrl).getOrDefault(serverUrl) != attempt.serverUrl) throw LoginAttemptExpiredException()
+        block()
+    } catch (error: LoginAttemptExpiredException) {
+        currentCoroutineContext().ensureActive()
+        LoginOutcome.Failure("", canceled = true)
+    } finally {
+        synchronized(sessionLock) {
+            // 拒绝错仓库或错实例调用不应撤销原提交者仍可使用的认证事务。
+            if (attempt.owner === loginAttemptOwner &&
+                RustCoreBridge.normalizeAddress(serverUrl).getOrDefault(serverUrl) == attempt.serverUrl
+            ) {
+                attempt.cookies.revoke()
+                if (pendingLoginCookies === attempt.cookies) pendingLoginCookies = null
+            }
+        }
+    }
+
+    /** 捕获普通网络异常并在成功、失败两条返回路径核对归属，绝不吞掉取消异常。 */
+    private suspend inline fun <T> loginStep(attempt: LoginAttemptSnapshot, block: () -> T): Result<T> {
+        ensureLoginAttempt(attempt)
+        val result = try { Result.success(block()) } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) { Result.failure(error) }
+        ensureLoginAttempt(attempt)
+        return result
     }
 
     /** 在请求发出前捕获实例、令牌和会话代次，响应只可使原始会话失效。 */
@@ -356,6 +487,19 @@ class MoviePilotRepository(context: Context) {
         }
         handler
     }
+
+    /** 与原认证对象在同一锁内固定 Cookie 资格，拒绝同 URL / Token 的新登录冒充旧请求。 */
+    private fun captureRequestCookies(auth: SessionState.Authenticated): NativeCookieRequest = synchronized(sessionLock) {
+        if (_session.value !== auth) NativeCookieRequest.NONE
+        else transport.captureCookieRequest(auth.serverUrl, auth.token)
+    }
+
+    /** 登录 Cookie 只归当前认证事务；成功才移交，取消后不重绑活动会话。 */
+    private fun captureLoginCookies(attempt: LoginAttemptSnapshot, url: String): NativeCookieRequest =
+        synchronized(sessionLock) {
+            if (!isLoginAttemptCurrent(attempt)) NativeCookieRequest.NONE
+            else transport.refreshLoginCookieRequest(attempt.cookies, url)
+        }
 
     /** 从 JWT Payload 提取签发时的 `level`（用于重启恢复与 `/user/current` 未返回该字段时回退）。 */
     private fun parseJwtLevel(token: String): Int? {
@@ -392,18 +536,25 @@ class MoviePilotRepository(context: Context) {
                 return
             } else {
                 secretStore.clearToken(activeUrl)
+                NativeWidgetSessionStore.clearPrivateData(appContext)
             }
         }
-        setSession(SessionState.NeedsLogin(activeUrl))
+        val notice = secretStore.authenticationRecoveryNotice ?: if (secretStore.discardedLegacySecrets) {
+            "安全存储已升级，请重新登录；如需记住账号密码，请确认该实例的记忆选项。"
+        } else null
+        setSession(SessionState.NeedsLogin(activeUrl, notice))
     }
 
     /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
     suspend fun hydrateAuthenticatedSession() {
-        val auth = _session.value as? SessionState.Authenticated ?: return
-        refreshGlobalImageSettings(auth.serverUrl)
-        primeResourceCookie()
-        fetchGlobalAgentPolicy()
-        val meResp = authedRequest(listOf("user", "current")).getOrNull() ?: return
+        val auth = synchronized(sessionLock) { _session.value as? SessionState.Authenticated } ?: return
+        refreshGlobalImageSettings(auth.serverUrl, expectedSession = auth)
+        if (_session.value !== auth) return
+        primeResourceCookie(auth)
+        if (_session.value !== auth) return
+        fetchGlobalAgentPolicy(auth)
+        if (_session.value !== auth) return
+        val meResp = authedRequest(listOf("user", "current"), expectedSession = auth, cancellable = true).getOrNull() ?: return
         if (meResp.status in 200..299) {
             val dataObj = extractObject(meResp.body) ?: return
             val isSu = dataObj.bool("is_superuser") ?: auth.identity.isSuperuser
@@ -429,75 +580,109 @@ class MoviePilotRepository(context: Context) {
     }
 
     /** 触发 `/api/v1/media/source` 换取 MoviePilot 短效同源图片代理 Cookie（与 iOS `APIClient.requestImage` 一致）。 */
-    suspend fun primeResourceCookie() {
-        if (resourceCookiePrimed) return
-        val resp = authedRequest(listOf("media", "source")).getOrNull()
-        if (resp != null && resp.status in 200..299) {
-            resourceCookiePrimed = true
+    suspend fun primeResourceCookie(expectedSession: SessionState.Authenticated? = null) {
+        val (generation, auth) = synchronized(sessionLock) {
+            val current = _session.value as? SessionState.Authenticated ?: return
+            if (resourceCookiePrimed || (expectedSession != null && expectedSession !== current)) return
+            sessionGeneration to current
+        }
+        val resp = authedRequest(listOf("media", "source"), expectedSession = auth, cancellable = true).getOrNull()
+        currentCoroutineContext().ensureActive()
+        synchronized(sessionLock) {
+            if (generation == sessionGeneration && resp != null && resp.status in 200..299) resourceCookiePrimed = true
         }
     }
 
-    /** 校验并连接 MoviePilot 服务地址，持久化至已保存服务列表。 */
-    fun connectServer(rawUrl: String): Result<String> {
-        val normalized = RustCoreBridge.normalizeAddress(rawUrl)
-            .getOrElse { return Result.failure(it) }
-        val hostTitle = normalized.substringAfter("://").substringBefore("/").substringBefore(":")
-        secretStore.upsertServer(
-            SavedServerEntry(
-                id = normalized.hashCode().toString(),
-                name = hostTitle.ifBlank { normalized },
-                url = normalized,
-                lastUsedEpochMs = System.currentTimeMillis(),
-            ),
-        )
-        secretStore.setActiveServerUrl(normalized)
-        _savedServers.value = secretStore.loadServers()
-        clearSessionCaches()
-        setSession(SessionState.NeedsLogin(normalized))
-        return Result.success(normalized)
+    /** 校验并耐久保存服务地址；持久化成功后、替换会话前执行调用方的旧实例收尾。 */
+    fun connectServer(rawUrl: String, beforeActivate: () -> Unit = {}): Result<String> {
+        synchronized(sessionLock) {
+            val normalized = RustCoreBridge.normalizeAddress(rawUrl)
+                .getOrElse { return Result.failure(it) }
+            val hostTitle = normalized.substringAfter("://").substringBefore("/").substringBefore(":")
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) {
+                return Result.failure(IOException("桌面私有数据未能安全撤销，请重试"))
+            }
+            val saved = secretStore.saveAndActivateServer(
+                SavedServerEntry(
+                    id = NativeSecretStore.instanceId(normalized),
+                    name = hostTitle.ifBlank { normalized },
+                    url = normalized,
+                    lastUsedEpochMs = System.currentTimeMillis(),
+                ),
+            )
+            if (!saved) {
+                return Result.failure(IOException(secretStore.authenticationRecoveryNotice ?: "本机服务配置未能保存，请重试"))
+            }
+            beforeActivate()
+            NativeWidgetSessionStore.clearPrivateData(appContext)
+            _savedServers.value = secretStore.loadServers()
+            clearSessionCaches()
+            setSession(SessionState.NeedsLogin(normalized))
+            return Result.success(normalized)
+        }
     }
 
-    /** 切换到指定历史实例。 */
-    fun selectSavedServer(entry: SavedServerEntry) {
-        secretStore.setActiveServerUrl(entry.url)
-        globalImageConfig = secretStore.loadGlobalImageConfig(entry.url) ?: GlobalImageConfigSnapshot()
-        resourceCookiePrimed = false
-        clearSessionCaches()
-        val existingToken = secretStore.loadToken(entry.url)
-        if (!existingToken.isNullOrBlank() && !RustCoreBridge.decodeJwt(existingToken).isExpired) {
-            val claims = RustCoreBridge.decodeJwt(existingToken)
-            setSession(SessionState.Authenticated(
-                serverUrl = entry.url,
-                token = existingToken,
-                identity = UserIdentity(
-                    name = entry.username.ifBlank { claims.userName ?: "admin" },
-                    isSuperuser = claims.superUser,
-                    level = parseJwtLevel(existingToken) ?: 1,
-                ),
-                permissions = RustCoreBridge.evaluatePermissions("{}", claims.superUser),
-            ))
-        } else {
-            setSession(SessionState.NeedsLogin(entry.url))
+    /** 先耐久保存目标地址，再完成旧实例收尾并激活所选服务。 */
+    fun selectSavedServer(entry: SavedServerEntry, beforeActivate: () -> Unit = {}): Boolean {
+        synchronized(sessionLock) {
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) return false
+            if (!secretStore.setActiveServerUrl(entry.url)) return false
+            beforeActivate()
+            NativeWidgetSessionStore.clearPrivateData(appContext)
+            globalImageConfig = secretStore.loadGlobalImageConfig(entry.url) ?: GlobalImageConfigSnapshot()
+            resourceCookiePrimed = false
+            clearSessionCaches()
+            val existingToken = secretStore.loadToken(entry.url)
+            if (!existingToken.isNullOrBlank() && !RustCoreBridge.decodeJwt(existingToken).isExpired) {
+                val claims = RustCoreBridge.decodeJwt(existingToken)
+                setSession(SessionState.Authenticated(
+                    serverUrl = entry.url,
+                    token = existingToken,
+                    identity = UserIdentity(
+                        name = entry.username.ifBlank { claims.userName ?: "admin" },
+                        isSuperuser = claims.superUser,
+                        level = parseJwtLevel(existingToken) ?: 1,
+                    ),
+                    permissions = RustCoreBridge.evaluatePermissions("{}", claims.superUser),
+                ))
+            } else {
+                setSession(SessionState.NeedsLogin(entry.url))
+            }
+            return true
         }
     }
 
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
-        _resourceSearchEnabled.value = true
-        _musicEnabled.value = true
-        setSession(SessionState.Unconnected)
+        synchronized(sessionLock) {
+            NativeWidgetSessionStore.clearPrivateData(appContext)
+            _resourceSearchEnabled.value = true
+            _musicEnabled.value = true
+            setSession(SessionState.Unconnected)
+        }
     }
 
-    /** 忘记实例；若正处于该实例，则同时清理当前会话与缓存。 */
-    fun forgetServer(url: String) {
-        cloudflareOAuth.clearSession(url)
-        secretStore.forgetServer(url)
-        _savedServers.value = secretStore.loadServers()
-        if ((_session.value as? SessionState.NeedsLogin)?.serverUrl == url ||
-            (_session.value as? SessionState.Authenticated)?.serverUrl == url
-        ) {
-            clearSessionCaches()
-            setSession(SessionState.Unconnected)
+    /** 先持久清除实例，再撤销内存会话；失败时保留目录、会话和 Cloudflare 缓存供重试。 */
+    fun forgetServer(url: String): Boolean {
+        synchronized(sessionLock) {
+            val identity = RustCoreBridge.normalizeAddress(url).getOrNull() ?: return false
+            val current = when (val state = _session.value) {
+                is SessionState.Authenticated -> state.serverUrl
+                is SessionState.NeedsLogin -> state.serverUrl
+                SessionState.Unconnected -> null
+            }
+            val forgetsCurrent = current?.let { RustCoreBridge.normalizeAddress(it).getOrNull() == identity } ?: false
+            if (forgetsCurrent && !NativeWidgetSessionStore.deactivateSession(appContext)) return false
+            if (!runCatching { secretStore.forgetServer(identity) }.getOrDefault(false)) return false
+            cloudflareOAuth.clearSession(identity)
+            _savedServers.value = secretStore.loadServers()
+            if (forgetsCurrent) {
+                transport.clearCookies()
+                clearSessionCaches()
+                NativeWidgetSessionStore.clearPrivateData(appContext)
+                setSession(SessionState.Unconnected)
+            }
+            return true
         }
     }
 
@@ -507,126 +692,130 @@ class MoviePilotRepository(context: Context) {
         username: String,
         password: String,
         otpPassword: String = "",
+        attempt: LoginAttemptSnapshot = beginLoginAttempt(serverUrl),
     ): LoginOutcome {
-        val url = runCatching {
-            RustCoreBridge.buildEndpointUrl(serverUrl, listOf("login", "access-token"))
-        }.getOrElse { return LoginOutcome.Failure("服务地址无效：${it.message}") }
+        return runLoginAttempt(attempt, serverUrl) {
+            val url = runCatching {
+                RustCoreBridge.buildEndpointUrl(serverUrl, listOf("login", "access-token"))
+            }.getOrElse { return LoginOutcome.Failure("服务地址无效：${it.message}") }
 
-        // 验证器可能复制为「012 345」或使用不换行空格；保留前导零，不截断或丢弃非空白字符。
-        val otp = otpPassword.filterNot { it.isWhitespace() }
-        if (otp.isNotEmpty() && (otp.length != 6 || otp.any { it !in '0'..'9' })) {
-            return LoginOutcome.Failure("请输入 6 位数字动态验证码")
-        }
-        val form = buildString {
-            append("username=").append(URLEncoder.encode(username.trim(), "UTF-8"))
-            append("&password=").append(URLEncoder.encode(password, "UTF-8"))
-            append("&otp_password=").append(URLEncoder.encode(otp, "UTF-8"))
-        }
-        cloudflareOAuth.refreshIfNeeded(serverUrl)
-        val resp = runCatching {
-            transport.execute(
-                url = url,
-                method = "POST",
-                body = form,
-                contentType = "application/x-www-form-urlencoded",
-            )
-        }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
-
-        val cfChallenge = RustCoreBridge.detectCloudflareChallenge(resp.status, resp.headers, resp.body, url)
-        if (cfChallenge.isChallenge) {
-            return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先点击下方「通过 Cloudflare Access 认证」")
-        }
-
-        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        if (resp.status == 401) {
-            val mfa = root?.get("data").asObj()?.get("mfa_methods").asArr()
-            if (mfa != null && mfa.isNotEmpty()) {
-                return LoginOutcome.OtpRequired("该账号已启用动态口令（OTP），请输入 6 位验证码")
+            // 验证器可能复制为「012 345」或使用不换行空格；保留前导零，不截断或丢弃非空白字符。
+            val otp = otpPassword.filterNot { it.isWhitespace() }
+            if (otp.isNotEmpty() && (otp.length != 6 || otp.any { it !in '0'..'9' })) {
+                return LoginOutcome.Failure("请输入 6 位数字动态验证码")
             }
-            val msg = root?.str("detail") ?: root?.str("message") ?: "用户名、密码或验证码错误"
-            // 后端也用密码错误表示 OTP 校验失败，不能让已提交口令的用户误以为只需修改密码。
-            if (otp.isNotEmpty() && msg == "用户名或密码错误") {
-                return LoginOutcome.Failure("用户名、密码或动态验证码错误，请使用最新验证码重试")
+            val form = buildString {
+                append("username=").append(URLEncoder.encode(username.trim(), "UTF-8"))
+                append("&password=").append(URLEncoder.encode(password, "UTF-8"))
+                append("&otp_password=").append(URLEncoder.encode(otp, "UTF-8"))
             }
-            return LoginOutcome.Failure(msg)
-        }
-        if (resp.status !in 200..299 || root == null) {
-            return LoginOutcome.Failure("登录失败（HTTP ${resp.status}）")
-        }
-
-        val token = root.str("access_token") ?: root["data"].asObj()?.str("access_token")
-        if (token.isNullOrBlank()) {
-            return LoginOutcome.Failure("服务端未返回有效访问令牌")
-        }
-
-        val superUser = root.bool("super_user") ?: false
-        val userName = root.str("user_name") ?: username.trim()
-        val userLevel = root.int("level") ?: root["data"].asObj()?.int("level") ?: 1
-        val avatar = root.str("avatar")
-        val permsJson = root["permissions"]?.toString() ?: "{}"
-
-        val identityResp = runCatching {
-            val meUrl = RustCoreBridge.buildEndpointUrl(serverUrl, listOf("user", "current"))
-            transport.execute(url = meUrl, method = "GET", token = token)
-        }.getOrNull()
-
-        var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
-        var permissions = RustCoreBridge.evaluatePermissions(permsJson, superUser)
-
-        if (identityResp != null && identityResp.status == 200) {
-            val dataObj = extractObject(identityResp.body)
-            if (dataObj != null) {
-                val isSu = dataObj.bool("is_superuser") ?: superUser
-                identity = UserIdentity(
-                    id = dataObj.int("id") ?: 0,
-                    name = dataObj.str("name") ?: userName,
-                    email = dataObj.str("email") ?: "",
-                    isSuperuser = isSu,
-                    isActive = dataObj.bool("is_active") ?: true,
-                    isOtp = dataObj.bool("is_otp") ?: false,
-                    level = dataObj.int("level") ?: userLevel,
-                    avatar = dataObj.str("avatar") ?: avatar,
+            loginStep(attempt) { cloudflareOAuth.refreshIfNeeded(serverUrl) }.getOrThrow()
+            val resp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = url,
+                    method = "POST",
+                    body = form,
+                    contentType = "application/x-www-form-urlencoded",
+                    cookieRequest = captureLoginCookies(attempt, url),
                 )
-                permissions = RustCoreBridge.evaluatePermissions(
-                    dataObj["permissions"]?.toString() ?: permsJson,
-                    isSu,
-                )
-            }
-        }
+            }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
 
-        if (secretStore.keepLogin) {
-            secretStore.saveToken(serverUrl, token)
+            val cfChallenge = RustCoreBridge.detectCloudflareChallenge(resp.status, resp.headers, resp.body, url)
+            if (cfChallenge.isChallenge) {
+                return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先点击下方「通过 Cloudflare Access 认证」")
+            }
+
+            val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            if (resp.status == 401) {
+                val mfa = root?.get("data").asObj()?.get("mfa_methods").asArr()
+                if (mfa != null && mfa.isNotEmpty()) {
+                    return LoginOutcome.OtpRequired("该账号已启用动态口令（OTP），请输入 6 位验证码")
+                }
+                val msg = root?.str("detail") ?: root?.str("message") ?: "用户名、密码或验证码错误"
+                // 后端也用密码错误表示 OTP 校验失败，不能让已提交口令的用户误以为只需修改密码。
+                if (otp.isNotEmpty() && msg == "用户名或密码错误") {
+                    return LoginOutcome.Failure("用户名、密码或动态验证码错误，请使用最新验证码重试")
+                }
+                return LoginOutcome.Failure(msg)
+            }
+            if (resp.status !in 200..299 || root == null) {
+                return LoginOutcome.Failure("登录失败（HTTP ${resp.status}）")
+            }
+
+            val token = root.str("access_token") ?: root["data"].asObj()?.str("access_token")
+            if (token.isNullOrBlank()) {
+                return LoginOutcome.Failure("服务端未返回有效访问令牌")
+            }
+
+            val superUser = root.bool("super_user") ?: false
+            val userName = root.str("user_name") ?: username.trim()
+            val userLevel = root.int("level") ?: root["data"].asObj()?.int("level") ?: 1
+            val avatar = root.str("avatar")
+            val permsJson = root["permissions"]?.toString() ?: "{}"
+
+            val identityResp = loginStep(attempt) {
+                val meUrl = RustCoreBridge.buildEndpointUrl(serverUrl, listOf("user", "current"))
+                transport.execute(cancellable = true, url = meUrl, method = "GET", token = token,
+                    authFailureHandlerOverride = {}, cookieRequest = captureLoginCookies(attempt, meUrl))
+            }.getOrNull()
+
+            if (identityResp != null && RustCoreBridge.classifyAuthStatus(identityResp.status, identityResp.body) == "logout") {
+                return LoginOutcome.Failure("无法确认当前实例账号身份，请重新登录。")
+            }
+
+            var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
+            var permissions = RustCoreBridge.evaluatePermissions(permsJson, superUser)
+
+            if (identityResp != null && identityResp.status == 200) {
+                val dataObj = extractObject(identityResp.body)
+                if (dataObj != null) {
+                    val isSu = dataObj.bool("is_superuser") ?: superUser
+                    identity = UserIdentity(
+                        id = dataObj.int("id") ?: 0,
+                        name = dataObj.str("name") ?: userName,
+                        email = dataObj.str("email") ?: "",
+                        isSuperuser = isSu,
+                        isActive = dataObj.bool("is_active") ?: true,
+                        isOtp = dataObj.bool("is_otp") ?: false,
+                        level = dataObj.int("level") ?: userLevel,
+                        avatar = dataObj.str("avatar") ?: avatar,
+                    )
+                    permissions = RustCoreBridge.evaluatePermissions(
+                        dataObj["permissions"]?.toString() ?: permsJson,
+                        isSu,
+                    )
+                }
+            }
+
+            ensureLoginAttempt(attempt)
+            val commitContext = currentCoroutineContext()
+            synchronized(sessionLock) {
+                commitContext.ensureActive()
+                if (!isLoginAttemptCurrent(attempt)) return LoginOutcome.Failure("", canceled = true)
+                if (!persistLoginSecretsLocked(attempt, token, identity, username.trim() to password) { commitContext.ensureActive() }) {
+                    return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
+                }
+                commitLoginSessionLocked(serverUrl, token, identity, permissions, attempt.cookies)
+            }
+            return LoginOutcome.Success(identity)
         }
-        if (secretStore.rememberCredentials) {
-            secretStore.saveCredentials(serverUrl, username.trim(), password)
-        }
-        secretStore.upsertServer(
-            SavedServerEntry(
-                id = serverUrl.hashCode().toString(),
-                name = serverUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
-                url = serverUrl,
-                username = identity.name,
-                lastUsedEpochMs = System.currentTimeMillis(),
-            ),
-        )
-        _savedServers.value = secretStore.loadServers()
-        resourceCookiePrimed = false
-        globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
-        refreshGlobalImageSettings(serverUrl)
-        setSession(SessionState.Authenticated(serverUrl, token, identity, permissions))
-        primeResourceCookie()
-        return LoginOutcome.Success(identity)
     }
 
     /** 探测目标实例是否已启用系统通行密钥认证（`GET /api/v1/auth/providers`）。 */
     suspend fun probePasskeyEnabled(serverUrl: String): Boolean {
         val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrNull() ?: return false
+        val generation = synchronized(sessionLock) { sessionGeneration }
         cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val cookieRequest = synchronized(sessionLock) {
+            if (sessionGeneration != generation) return false
+            transport.captureCookieRequest(cleanUrl, null)
+        }
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("auth", "providers"))
         }.getOrNull() ?: return false
         val resp = runCatching {
-            transport.execute(url = url, method = "GET", token = null)
+            transport.execute(cancellable = true, url = url, method = "GET", token = null, cookieRequest = cookieRequest)
         }.getOrNull() ?: return false
         if (resp.status != 200 || resp.body.isBlank()) return false
         return RustCoreBridge.parsePasskeyProviderEnabled(resp.body)
@@ -635,7 +824,12 @@ class MoviePilotRepository(context: Context) {
     /** 探测当前实例是否已配置 Android 固定 RP 原生凭据；旧实例或网关拦截只隐藏入口。 */
     suspend fun probeNativePasskeyEnabled(serverUrl: String): Boolean {
         val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrNull() ?: return false
+        val generation = synchronized(sessionLock) { sessionGeneration }
         cloudflareOAuth.refreshIfNeeded(cleanUrl)
+        val cookieRequest = synchronized(sessionLock) {
+            if (sessionGeneration != generation) return false
+            transport.captureCookieRequest(cleanUrl, null)
+        }
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(
                 cleanUrl,
@@ -643,7 +837,8 @@ class MoviePilotRepository(context: Context) {
                 listOf("platform" to "android", "instance_url" to cleanUrl),
             )
         }.getOrNull() ?: return false
-        val resp = runCatching { transport.execute(url = url, method = "GET", token = null) }.getOrNull()
+        val resp = runCatching { transport.execute(cancellable = true, url = url, method = "GET", token = null,
+            cookieRequest = cookieRequest) }.getOrNull()
             ?: return false
         val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
             ?: return false
@@ -656,194 +851,206 @@ class MoviePilotRepository(context: Context) {
     suspend fun loginWithPasskey(
         serverUrl: String,
         username: String = "",
+        attempt: LoginAttemptSnapshot = beginLoginAttempt(serverUrl),
         launchBrowser: (authorizeUrl: String) -> Unit,
     ): LoginOutcome {
-        val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
-            return LoginOutcome.Failure("服务地址无效：${it.message}")
-        }
-        if (!RustCoreBridge.isPasskeySecureOrigin(cleanUrl)) {
-            return LoginOutcome.Failure("当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。")
-        }
-        cloudflareOAuth.refreshIfNeeded(cleanUrl)
-
-        val markerUrl = "${cleanUrl.trimEnd('/')}/native-passkey.json"
-        val markerResp = runCatching {
-            transport.execute(url = markerUrl, method = "GET", token = null)
-        }.getOrElse {
-            return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
-        }
-        if (RustCoreBridge.detectCloudflareChallenge(markerResp.status, markerResp.headers, markerResp.body, markerUrl).isChallenge) {
-            return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
-        }
-        if (markerResp.status != 200 || !RustCoreBridge.supportsPasskeyFrontendMarker(markerResp.body)) {
-            return LoginOutcome.Failure("请更新实例的前端资源后，再使用 App 通行密钥登录。")
-        }
-
-        val startUrl = runCatching {
-            RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("mfa", "passkey", "authenticate", "start"))
-        }.getOrElse {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
-        val trimmedUser = username.trim()
-        val startBodyJson = if (trimmedUser.isNotEmpty()) {
-            buildJsonObject { put("username", trimmedUser) }.toString()
-        } else {
-            "{}"
-        }
-        val startResp = runCatching {
-            transport.execute(
-                url = startUrl,
-                method = "POST",
-                body = startBodyJson,
-                contentType = "application/json",
-            )
-        }.getOrElse {
-            return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
-        }
-        if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
-            return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
-        }
-        if (startResp.status !in 200..299) {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
-
-        val stateHex = PasskeyAuthManager.generateStateHex32()
-        val prepared = RustCoreBridge.preparePasskeyRequest(startResp.body, cleanUrl, stateHex).getOrElse { err ->
-            val msg = when (err.message) {
-                "unsupported" -> "当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。"
-                "invalid" -> "通行密钥验证结果无效，请重新尝试。"
-                else -> "未能完成通行密钥验证，请重新尝试。"
+        return runLoginAttempt(attempt, serverUrl) {
+            val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
+                return LoginOutcome.Failure("服务地址无效：${it.message}")
             }
-            return LoginOutcome.Failure(msg)
-        }
-
-        val callbackUri = PasskeyAuthManager.awaitBrowserCallback(
-            authorizeUrl = prepared.authorizationUrl,
-            timeoutSecs = prepared.timeoutSecs,
-            launchBrowser = launchBrowser,
-        ).getOrElse { err ->
-            if (err is PasskeyCanceledException || err.message == "canceled") {
-                return LoginOutcome.Failure("", canceled = true)
+            if (!RustCoreBridge.isPasskeySecureOrigin(cleanUrl)) {
+                return LoginOutcome.Failure("当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。")
             }
-            val msg = when (err) {
-                is PasskeyBrowserUnavailableException -> "当前设备没有可用的应用内认证浏览器，请安装或启用支持的浏览器后重试。"
-                else -> if (err.message == "expired") {
-                    "通行密钥验证已过期，请重新尝试。"
-                } else {
-                    "未能完成通行密钥验证，请重新尝试。"
+            loginStep(attempt) { cloudflareOAuth.refreshIfNeeded(cleanUrl) }.getOrThrow()
+
+            val markerUrl = "${cleanUrl.trimEnd('/')}/native-passkey.json"
+            val markerResp = loginStep(attempt) {
+                transport.execute(cancellable = true, url = markerUrl, method = "GET", token = null,
+                    cookieRequest = captureLoginCookies(attempt, markerUrl))
+            }.getOrElse {
+                return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
+            }
+            if (RustCoreBridge.detectCloudflareChallenge(markerResp.status, markerResp.headers, markerResp.body, markerUrl).isChallenge) {
+                return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
+            }
+            if (markerResp.status != 200 || !RustCoreBridge.supportsPasskeyFrontendMarker(markerResp.body)) {
+                return LoginOutcome.Failure("请更新实例的前端资源后，再使用 App 通行密钥登录。")
+            }
+
+            val startUrl = runCatching {
+                RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("mfa", "passkey", "authenticate", "start"))
+            }.getOrElse {
+                return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            }
+            val trimmedUser = username.trim()
+            val startBodyJson = if (trimmedUser.isNotEmpty()) {
+                buildJsonObject { put("username", trimmedUser) }.toString()
+            } else {
+                "{}"
+            }
+            val startResp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = startUrl,
+                    method = "POST",
+                    body = startBodyJson,
+                    contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, startUrl),
+                )
+            }.getOrElse {
+                return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
+            }
+            if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
+                return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
+            }
+            if (startResp.status !in 200..299) {
+                return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            }
+
+            val stateHex = PasskeyAuthManager.generateStateHex32()
+            val prepared = RustCoreBridge.preparePasskeyRequest(startResp.body, cleanUrl, stateHex).getOrElse { err ->
+                val msg = when (err.message) {
+                    "unsupported" -> "当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。"
+                    "invalid" -> "通行密钥验证结果无效，请重新尝试。"
+                    else -> "未能完成通行密钥验证，请重新尝试。"
                 }
+                return LoginOutcome.Failure(msg)
             }
-            return LoginOutcome.Failure(msg)
-        }
 
-        val verified = RustCoreBridge.verifyPasskeyCallback(
-            callbackUrl = callbackUri,
-            serverUrl = cleanUrl,
-            expectedState = prepared.state,
-            expectedChallenge = prepared.challenge,
-            transactionToken = prepared.transactionToken,
-        )
-        if (!verified.ok || verified.finishBodyJson.isNullOrBlank()) {
-            if (verified.errorCode == "canceled") {
-                return LoginOutcome.Failure("", canceled = true)
+            val callbackUri = PasskeyAuthManager.awaitBrowserCallback(
+                authorizeUrl = prepared.authorizationUrl,
+                timeoutSecs = prepared.timeoutSecs,
+                launchBrowser = launchBrowser,
+            ).also { ensureLoginAttempt(attempt) }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                if (err is PasskeyCanceledException || err.message == "canceled") {
+                    return LoginOutcome.Failure("", canceled = true)
+                }
+                val msg = when (err) {
+                    is PasskeyBrowserUnavailableException -> "当前设备没有可用的应用内认证浏览器，请安装或启用支持的浏览器后重试。"
+                    else -> if (err.message == "expired") {
+                        "通行密钥验证已过期，请重新尝试。"
+                    } else {
+                        "未能完成通行密钥验证，请重新尝试。"
+                    }
+                }
+                return LoginOutcome.Failure(msg)
             }
-            return LoginOutcome.Failure(verified.errorMessageZh ?: "未能完成通行密钥验证，请重新尝试。")
-        }
 
-        val finishUrl = runCatching {
-            RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("mfa", "passkey", "authenticate", "finish"))
-        }.getOrElse {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
-        val finishResp = runCatching {
-            transport.execute(
-                url = finishUrl,
-                method = "POST",
-                body = verified.finishBodyJson,
-                contentType = "application/json",
+            val verified = RustCoreBridge.verifyPasskeyCallback(
+                callbackUrl = callbackUri,
+                serverUrl = cleanUrl,
+                expectedState = prepared.state,
+                expectedChallenge = prepared.challenge,
+                transactionToken = prepared.transactionToken,
             )
-        }.getOrElse {
-            return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
-        }
-        if (finishResp.status !in 200..299) {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
+            if (!verified.ok || verified.finishBodyJson.isNullOrBlank()) {
+                if (verified.errorCode == "canceled") {
+                    return LoginOutcome.Failure("", canceled = true)
+                }
+                return LoginOutcome.Failure(verified.errorMessageZh ?: "未能完成通行密钥验证，请重新尝试。")
+            }
 
-        return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser)
+            val finishUrl = runCatching {
+                RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("mfa", "passkey", "authenticate", "finish"))
+            }.getOrElse {
+                return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            }
+            val finishResp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = finishUrl,
+                    method = "POST",
+                    body = verified.finishBodyJson,
+                    contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, finishUrl),
+                )
+            }.getOrElse {
+                return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}")
+            }
+            if (finishResp.status !in 200..299) {
+                return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            }
+
+            return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser, attempt)
+        }
     }
 
     /** 使用 Android Credential Manager 生成的标准断言完成无浏览器原生登录。 */
     suspend fun loginWithNativePasskey(
         serverUrl: String,
         username: String = "",
+        attempt: LoginAttemptSnapshot = beginLoginAttempt(serverUrl),
         authenticate: suspend (requestOptionsJson: String) -> String,
     ): LoginOutcome {
-        val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
-            return LoginOutcome.Failure("服务地址无效：${it.message}")
-        }
-        val attemptGeneration = synchronized(sessionLock) { sessionGeneration }
-        cloudflareOAuth.refreshIfNeeded(cleanUrl)
-        val startUrl = runCatching {
-            RustCoreBridge.buildEndpointUrl(
-                cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "start"),
-            )
-        }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
-        val trimmedUser = username.trim()
-        val startBody = buildJsonObject {
-            put("platform", "android")
-            put("instance_url", cleanUrl)
-            if (trimmedUser.isNotEmpty()) put("username", trimmedUser)
-        }.toString()
-        val startResp = runCatching {
-            transport.execute(
-                url = startUrl, method = "POST", body = startBody, contentType = "application/json",
-            )
-        }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
-        if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
-            return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
-        }
-        currentCoroutineContext().ensureActive()
-        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
-        if (startResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+        return runLoginAttempt(attempt, serverUrl) {
+            val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
+                return LoginOutcome.Failure("服务地址无效：${it.message}")
+            }
+            loginStep(attempt) { cloudflareOAuth.refreshIfNeeded(cleanUrl) }.getOrThrow()
+            val startUrl = runCatching {
+                RustCoreBridge.buildEndpointUrl(
+                    cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "start"),
+                )
+            }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
+            val trimmedUser = username.trim()
+            val startBody = buildJsonObject {
+                put("platform", "android")
+                put("instance_url", cleanUrl)
+                if (trimmedUser.isNotEmpty()) put("username", trimmedUser)
+            }.toString()
+            val startResp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = startUrl, method = "POST", body = startBody, contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, startUrl),
+                )
+            }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
+            if (RustCoreBridge.detectCloudflareChallenge(startResp.status, startResp.headers, startResp.body, startUrl).isChallenge) {
+                return LoginOutcome.Failure("检测到 Cloudflare Access 网关拦截，请先完成 Cloudflare Access 认证")
+            }
+            ensureLoginAttempt(attempt)
+            if (startResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
 
-        currentCoroutineContext().ensureActive()
-        val nativeRequest = runCatching { NativePasskeyProtocol.parse(startResp.body, cleanUrl) }.getOrElse {
-            return LoginOutcome.Failure("实例认证选项无效，请检查实例入口配置。")
+            currentCoroutineContext().ensureActive()
+            val nativeRequest = runCatching { NativePasskeyProtocol.parse(startResp.body, cleanUrl) }.getOrElse {
+                return LoginOutcome.Failure("实例认证选项无效，请检查实例入口配置。")
+            }
+            val credentialJson = try {
+                loginStep(attempt) { authenticate(nativeRequest.optionsJson) }.getOrThrow()
+            } catch (error: PasskeyCanceledException) {
+                return LoginOutcome.Failure("", canceled = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: NativePasskeyException) {
+                return LoginOutcome.Failure(error.message.orEmpty())
+            } catch (error: Exception) {
+                return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            }
+            ensureLoginAttempt(attempt)
+            if (credentialJson.length > 65536) return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
+            val credential = runCatching { json.parseToJsonElement(credentialJson).asObj() }.getOrNull()
+                ?: return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
+            val finishUrl = runCatching {
+                RustCoreBridge.buildEndpointUrl(
+                    cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "finish"),
+                )
+            }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
+            val finishBody = buildJsonObject {
+                put("credential", credential)
+                put("transaction_token", nativeRequest.transactionToken)
+            }.toString()
+            val finishResp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = finishUrl, method = "POST", body = finishBody, contentType = "application/json",
+                    cookieRequest = captureLoginCookies(attempt, finishUrl),
+                )
+            }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
+            ensureLoginAttempt(attempt)
+            if (finishResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
+            return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser, attempt, requireNativeIdentity = true)
         }
-        val credentialJson = try {
-            authenticate(nativeRequest.optionsJson)
-        } catch (error: PasskeyCanceledException) {
-            return LoginOutcome.Failure("", canceled = true)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: NativePasskeyException) {
-            return LoginOutcome.Failure(error.message.orEmpty())
-        } catch (error: Exception) {
-            return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        }
-        currentCoroutineContext().ensureActive()
-        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
-        if (credentialJson.length > 65536) return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
-        val credential = runCatching { json.parseToJsonElement(credentialJson).asObj() }.getOrNull()
-            ?: return LoginOutcome.Failure("通行密钥验证结果无效，请重新尝试。")
-        val finishUrl = runCatching {
-            RustCoreBridge.buildEndpointUrl(
-                cleanUrl, listOf("mfa", "passkey", "native", "authenticate", "finish"),
-            )
-        }.getOrElse { return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。") }
-        val finishBody = buildJsonObject {
-            put("credential", credential)
-            put("transaction_token", nativeRequest.transactionToken)
-        }.toString()
-        val finishResp = runCatching {
-            transport.execute(
-                url = finishUrl, method = "POST", body = finishBody, contentType = "application/json",
-            )
-        }.getOrElse { return LoginOutcome.Failure("无法连接到服务：${it.message ?: "网络异常"}") }
-        currentCoroutineContext().ensureActive()
-        if (synchronized(sessionLock) { sessionGeneration != attemptGeneration }) return LoginOutcome.Failure("", canceled = true)
-        if (finishResp.status !in 200..299) return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
-        return activatePasskeyLogin(cleanUrl, finishResp, trimmedUser, attemptGeneration)
     }
 
     /** 使用认证端点返回的令牌完成实例身份确认、持久化与会话激活。 */
@@ -851,7 +1058,8 @@ class MoviePilotRepository(context: Context) {
         cleanUrl: String,
         finishResp: NativeHttpResponse,
         fallbackUsername: String,
-        expectedGeneration: Long? = null,
+        attempt: LoginAttemptSnapshot,
+        requireNativeIdentity: Boolean = false,
     ): LoginOutcome {
         val root = runCatching { json.parseToJsonElement(finishResp.body).asObj() }.getOrNull()
             ?: return LoginOutcome.Failure("未能完成通行密钥验证，请重新尝试。")
@@ -865,10 +1073,15 @@ class MoviePilotRepository(context: Context) {
         val avatar = payloadObj.str("avatar") ?: root.str("avatar")
         val permsJson = payloadObj["permissions"]?.toString() ?: root["permissions"]?.toString() ?: "{}"
         currentCoroutineContext().ensureActive()
-        val identityResp = runCatching {
+        val identityResp = loginStep(attempt) {
             val meUrl = RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("user", "current"))
-            transport.execute(url = meUrl, method = "GET", token = token)
+            transport.execute(cancellable = true, url = meUrl, method = "GET", token = token,
+                authFailureHandlerOverride = {}, cookieRequest = captureLoginCookies(attempt, meUrl))
         }.getOrNull()
+
+        if (identityResp != null && RustCoreBridge.classifyAuthStatus(identityResp.status, identityResp.body) == "logout") {
+            return LoginOutcome.Failure("无法确认当前实例账号身份，请重新登录。")
+        }
 
         var nativeIdentityConfirmed = false
         var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
@@ -893,57 +1106,91 @@ class MoviePilotRepository(context: Context) {
             }
         }
 
-        if (expectedGeneration != null && !nativeIdentityConfirmed) {
+        if (requireNativeIdentity && !nativeIdentityConfirmed) {
             return LoginOutcome.Failure("无法确认当前实例账号身份，请重新登录。")
         }
-        // 离开或切换实例后，迟到的完成响应不能再写入凭据或激活旧会话。
-        currentCoroutineContext().ensureActive()
+        ensureLoginAttempt(attempt)
+        val commitContext = currentCoroutineContext()
         synchronized(sessionLock) {
-            if (expectedGeneration != null && sessionGeneration != expectedGeneration) {
-                return LoginOutcome.Failure("", canceled = true)
+            commitContext.ensureActive()
+            if (!isLoginAttemptCurrent(attempt)) return LoginOutcome.Failure("", canceled = true)
+            if (!persistLoginSecretsLocked(attempt, token, identity) { commitContext.ensureActive() }) {
+                return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
             }
-            if (secretStore.keepLogin) secretStore.saveToken(cleanUrl, token)
-            secretStore.upsertServer(
-                SavedServerEntry(
-                    id = cleanUrl.hashCode().toString(),
-                    name = cleanUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
-                    url = cleanUrl,
-                    username = identity.name,
-                    lastUsedEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            _savedServers.value = secretStore.loadServers()
-            resourceCookiePrimed = false
-            _resourceSearchEnabled.value = true
-            _musicEnabled.value = true
-            globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
-            setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
+            commitLoginSessionLocked(cleanUrl, token, identity, permissions, attempt.cookies)
         }
-        if (expectedGeneration == null) refreshGlobalImageSettings(cleanUrl)
-        currentCoroutineContext().ensureActive()
-        primeResourceCookie()
         return LoginOutcome.Success(identity)
     }
 
-    /** 显式退出当前会话并使其在途响应的失效处理器全部过期。 */
-    fun logout(notice: String? = null) {
-        transport.clearCookies()
-        resourceCookiePrimed = false
+    /** 持仓库会话锁调用存储原子提交，耗时加密和严格落盘前后均核验尝试与取消。 */
+    private fun persistLoginSecretsLocked(
+        attempt: LoginAttemptSnapshot,
+        token: String,
+        identity: UserIdentity,
+        credentials: Pair<String, String>? = null,
+        ensureActive: () -> Unit,
+    ): Boolean = secretStore.commitAuthentication(
+        entry = SavedServerEntry(
+            id = NativeSecretStore.instanceId(attempt.serverUrl),
+            name = attempt.serverUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
+            url = attempt.serverUrl, username = identity.name, lastUsedEpochMs = System.currentTimeMillis(),
+        ),
+        token = token,
+        keepToken = attempt.keepLogin,
+        credentials = credentials,
+        rememberCredentials = attempt.rememberCredentials,
+        ensureCurrent = {
+            ensureActive()
+            if (!isLoginAttemptCurrent(attempt)) throw LoginAttemptExpiredException()
+        },
+    ).isSuccess
+
+    /** 存储成功后同步激活即为登录成功线性化点；图片/策略补读由根页面的 hydration 处理。 */
+    private fun commitLoginSessionLocked(
+        serverUrl: String,
+        token: String,
+        identity: UserIdentity,
+        permissions: PermissionsFfi,
+        loginCookies: NativeCookieRequest,
+    ) {
+        _savedServers.value = secretStore.loadServers()
         clearSessionCaches()
-        runCatching {
-            appContext.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE).edit().clear().apply()
-        }
-        val current = _session.value
-        val url = when (current) {
-            is SessionState.Authenticated -> current.serverUrl
-            is SessionState.NeedsLogin -> current.serverUrl
-            SessionState.Unconnected -> null
-        }
-        if (url != null) {
-            secretStore.clearToken(url)
-            setSession(SessionState.NeedsLogin(url, notice))
-        } else {
-            setSession(SessionState.Unconnected)
+        resourceCookiePrimed = false
+        _resourceSearchEnabled.value = true
+        _musicEnabled.value = true
+        globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
+        setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
+        transport.promoteLoginCookies(loginCookies, serverUrl, token)
+        if (pendingLoginCookies === loginCookies) pendingLoginCookies = null
+    }
+
+    /** 先耐久撤销卡片读取再删除令牌；任一介质失败均不报告注销成功并保留登录页状态供重试。 */
+    fun logout(notice: String? = null): Boolean {
+        synchronized(sessionLock) {
+            val current = _session.value
+            val url = when (current) {
+                is SessionState.Authenticated -> current.serverUrl
+                is SessionState.NeedsLogin -> current.serverUrl
+                SessionState.Unconnected -> null
+            }
+            // 在删除认证之前完成耐久撤销；失败不报告注销成功，当前进程的读端仍闭锁。
+            if (!NativeWidgetSessionStore.deactivateSession(appContext)) return false
+            if (url != null) {
+                if (!runCatching { secretStore.clearToken(url) }.getOrDefault(false)) return false
+            }
+            NativeWidgetSessionStore.clearPrivateData(appContext)
+            transport.clearCookies()
+            resourceCookiePrimed = false
+            clearSessionCaches()
+            runCatching {
+                appContext.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE).edit().clear().apply()
+            }
+            if (url != null) {
+                setSession(SessionState.NeedsLogin(url, notice))
+            } else {
+                setSession(SessionState.Unconnected)
+            }
+            return true
         }
     }
 
@@ -1012,8 +1259,9 @@ class MoviePilotRepository(context: Context) {
                 RustCoreBridge.buildEndpointUrl(auth.serverUrl, segments, query, trailingSlash)
             }.getOrElse { return Result.failure(it) }
         }
-        val onAuthFailure = if (expectedResourceSession != null) {
-            synchronized(sessionLock) {
+        val (onAuthFailure, cookieRequest) = synchronized(sessionLock) {
+            if (_session.value !== current) return Result.failure(IllegalStateException("请求所属会话已切换"))
+            val onAuthFailure = if (expectedResourceSession != null) {
                 val expectedAuth = dashboardResourceAuth(expectedResourceSession)
                 if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
                     return Result.failure(IllegalStateException("请求所属会话已切换"))
@@ -1024,9 +1272,7 @@ class MoviePilotRepository(context: Context) {
                     }
                 }
                 handler
-            }
-        } else if (expectedNotificationSession != null) {
-            synchronized(sessionLock) {
+            } else if (expectedNotificationSession != null) {
                 val expectedAuth = notificationSyncAuth(expectedNotificationSession)
                 if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
                     return Result.failure(IllegalStateException("请求所属会话已切换"))
@@ -1037,8 +1283,9 @@ class MoviePilotRepository(context: Context) {
                     }
                 }
                 handler
-            }
-        } else captureAuthFailureHandler(url, auth.token)
+            } else captureAuthFailureHandler(url, auth.token)
+            onAuthFailure to transport.captureCookieRequest(url, auth.token)
+        }
         val resp = runCatching {
             transport.execute(
                 url = url,
@@ -1049,7 +1296,8 @@ class MoviePilotRepository(context: Context) {
                 readTimeoutSeconds = readTimeoutSeconds,
                 callTimeoutSeconds = callTimeoutSeconds,
                 cancellable = cancellable,
-                authFailureHandlerOverride = if (expectedResourceSession != null || expectedNotificationSession != null) onAuthFailure else null,
+                authFailureHandlerOverride = onAuthFailure ?: {},
+                cookieRequest = cookieRequest,
             )
         }.getOrElse {
             if (cancellable) currentCoroutineContext().ensureActive()
@@ -1068,11 +1316,19 @@ class MoviePilotRepository(context: Context) {
      * 从 `/api/v1/system/global?token=moviepilot` 同步当前实例的全局图片缓存开关与自定义图源域名。
      * 该接口使用固定查询令牌，不携带主登录态，避免旧版后端或网关异常误触发会话注销。
      */
-    suspend fun refreshGlobalImageSettings(targetServerUrl: String? = null): GlobalImageConfigSnapshot {
-        val urlBase = targetServerUrl
-            ?: (_session.value as? SessionState.Authenticated)?.serverUrl
-            ?: (_session.value as? SessionState.NeedsLogin)?.serverUrl
-            ?: return globalImageConfig
+    suspend fun refreshGlobalImageSettings(
+        targetServerUrl: String? = null,
+        expectedSession: SessionState.Authenticated? = null,
+    ): GlobalImageConfigSnapshot {
+        val (readSnapshot, cookieRequest) = synchronized(sessionLock) {
+            if (expectedSession != null && _session.value !== expectedSession) return globalImageConfig
+            val currentUrl = (_session.value as? SessionState.Authenticated)?.serverUrl
+                ?: (_session.value as? SessionState.NeedsLogin)?.serverUrl
+            val target = targetServerUrl ?: currentUrl ?: return globalImageConfig
+            if (currentUrl != null && target != currentUrl) return globalImageConfig
+            Triple(sessionGeneration, target, globalImageConfig) to transport.captureCookieRequest(target, null)
+        }
+        val (generation, urlBase, baseline) = readSnapshot
         val endpoint = runCatching {
             RustCoreBridge.buildEndpointUrl(
                 urlBase,
@@ -1080,27 +1336,31 @@ class MoviePilotRepository(context: Context) {
                 listOf("token" to "moviepilot"),
             )
         }.getOrNull() ?: return globalImageConfig
-        val resp = runCatching {
-            transport.execute(url = endpoint, method = "GET", token = null)
-        }.getOrNull() ?: return globalImageConfig
+        val resp = try {
+            transport.execute(url = endpoint, method = "GET", token = null, cancellable = true, cookieRequest = cookieRequest)
+        } catch (error: CancellationException) { throw error } catch (error: Exception) { return globalImageConfig }
+        currentCoroutineContext().ensureActive()
         if (resp.status !in 200..299) return globalImageConfig
         val data = extractObject(resp.body) ?: return globalImageConfig
-        val prev = globalImageConfig
+        val prev = baseline
         val updated = GlobalImageConfigSnapshot(
             globalImageCache = data.bool("GLOBAL_IMAGE_CACHE") ?: prev.globalImageCache,
             tmdbImageDomain = normalizeTmdbDomain(data.str("TMDB_IMAGE_DOMAIN") ?: prev.tmdbImageDomain),
             bangumiProxyEnable = data.bool("BANGUMI_PROXY_ENABLE") ?: prev.bangumiProxyEnable,
             bangumiImageDomain = (data.str("BANGUMI_IMAGE_DOMAIN") ?: prev.bangumiImageDomain).trim(),
         )
-        globalImageConfig = updated
-        secretStore.saveGlobalImageConfig(urlBase, updated)
-        if (updated != prev) {
-            cachedDiscover = null
-            cachedExplore.clear()
-            siteIconCache.clear()
-            mediaLogoCache.clear()
+        synchronized(sessionLock) {
+            if (sessionGeneration != generation) return globalImageConfig
+            globalImageConfig = updated
+            secretStore.saveGlobalImageConfig(urlBase, updated)
+            if (updated != prev) {
+                cachedDiscover = null
+                cachedExplore.clear()
+                siteIconCache.clear()
+                mediaLogoCache.clear()
+            }
+            return updated
         }
-        return updated
     }
 
     /**
@@ -1982,9 +2242,10 @@ class MoviePilotRepository(context: Context) {
         val fallbackSource = if (feed == "popular" || feed == "latest") "musicbrainz" else "douban"
         return extractArray(resp.body).mapNotNull { el ->
             parseMusicAlbumObj(el.asObj(), fallbackSource = fallbackSource)
-        }
+        }.distinctMusicAlbums()
     }
 
+    /** 兼容旧音乐响应的标题后备值，并显式保留真实 ID 的有无供列表身份使用。 */
     private fun parseMusicAlbumObj(obj: JsonObject?, fallbackSource: String = "musicbrainz"): MusicAlbumDto? {
         if (obj == null) return null
         val title = obj.str("title") ?: obj.str("name") ?: return null
@@ -1994,7 +2255,9 @@ class MoviePilotRepository(context: Context) {
         val artistIdsList = obj["artist_ids"].asArr()?.mapNotNull {
             it.asPrim()?.content?.takeIf { s -> s.isNotBlank() && s != "null" }
         }.orEmpty()
-        val primaryId = obj.str("media_id") ?: obj.str("douban_id") ?: obj.str("id") ?: obj.str("album_id") ?: title
+        val serverId = sequenceOf("media_id", "douban_id", "id", "album_id")
+            .mapNotNull { obj.str(it)?.takeIf(String::isNotBlank) }.firstOrNull()
+        val primaryId = serverId ?: title
         val albumLookup = obj.str("album_id")?.takeIf { it.isNotBlank() } ?: primaryId
         val rawYear = obj.str("year") ?: obj.int("year")?.toString() ?: obj.str("release_date")?.take(4) ?: ""
         return MusicAlbumDto(
@@ -2011,6 +2274,7 @@ class MoviePilotRepository(context: Context) {
             source = obj.str("media_source")?.takeIf { it.isNotBlank() } ?: fallbackSource,
             voteAverage = obj.dbl("rating")?.takeIf { it > 0.0 } ?: obj.dbl("vote_average") ?: 0.0,
             overview = obj.str("overview") ?: "",
+            hasServerIdentity = serverId != null,
         )
     }
 
@@ -2090,10 +2354,9 @@ class MoviePilotRepository(context: Context) {
         val albumsResp = albumsDeferred.await()
         val infoObj = if (infoResp != null && infoResp.status in 200..299) extractObject(infoResp.body) else null
         val parsedAlbums = if (albumsResp != null && albumsResp.status in 200..299) {
-            val seen = HashSet<String>()
             extractArray(albumsResp.body).mapNotNull { el ->
                 parseMusicAlbumObj(el.asObj(), fallbackSource = resolvedSource)
-            }.filter { seen.add("${it.source}|${it.id}|${it.title}") }
+            }.distinctMusicAlbums()
         } else {
             emptyList()
         }
@@ -2412,7 +2675,16 @@ class MoviePilotRepository(context: Context) {
         )
     }
 
-    suspend fun fetchSubscriptions(forceRefresh: Boolean = true): List<SubscribeItemDto> {
+    /** 拉取订阅列表；小组件严格模式下 HTTP 或响应格式失败会抛出异常，避免把空列表误作新快照。 */
+    suspend fun fetchSubscriptions(forceRefresh: Boolean = true, strictWidget: Boolean = false): List<SubscribeItemDto> {
+        if (strictWidget) {
+            val resp = widgetResponseOrThrow(listOf("subscribe"), trailingSlash = true)
+            require(hasArrayPayload(resp.body)) { "订阅响应格式无效" }
+            val parsed = extractArray(resp.body).mapNotNull { el -> el.asObj()?.let(::parseSubscribeItem) }
+            cachedSubscriptions = parsed
+            cachedSubscriptionsAtMs = System.currentTimeMillis()
+            return parsed
+        }
         if (!forceRefresh) {
             cachedSubscriptions?.let { return it }
         }
@@ -2447,23 +2719,32 @@ class MoviePilotRepository(context: Context) {
         return isEnabledFlag(valueObj["show_edit_dialog"])
     }
 
-    /** 读取指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则配置。 */
-    suspend fun fetchDefaultSubscribeConfig(mediaType: String): SubscribeItemDto {
+    /** 读取完整默认订阅规则；失败保持未知，不生成可保存的默认草稿。 */
+    suspend fun fetchDefaultSubscribeConfig(mediaType: String): Result<SubscribeItemDto> {
         val canonical = canonicalMediaType(mediaType)
-        val key = defaultSubscribeConfigKey(canonical) ?: "DefaultMovieSubscribeConfig"
-        val resp = authedRequest(listOf("system", "setting", "public", key)).getOrNull()
-        val setting = if (resp != null && resp.status in 200..299) extractObject(resp.body) else null
-        val defaults = (setting?.get("value").asObj() ?: setting).orEmpty().toMutableMap()
+        val key = defaultSubscribeConfigKey(canonical) ?: return Result.failure(IllegalArgumentException("不支持的媒体类型"))
+        val value = fetchEditableSettingValue(key, public = true).getOrElse { return Result.failure(it) }
+        if (value != JsonNull && value !is JsonObject) return Result.failure(IllegalStateException("默认订阅规则格式错误"))
+        val defaults = value.asObj().orEmpty().toMutableMap()
+        val listsValid = listOf("sites", "filter_groups").all { field ->
+            val entry = defaults[field]
+            entry == null || entry == JsonNull || entry is JsonArray && entry.all {
+                if (field == "sites") it.asPrim()?.takeUnless { it.isString }?.intOrNull != null else it.asPrim()?.isString == true
+            }
+        }
+        val primitiveFields = listOf("quality", "resolution", "effect", "audio_quality", "audio_format", "downloader", "save_path", "include", "exclude",
+            "search_interval", "min_bitrate", "min_bit_depth", "min_sample_rate", "best_version", "best_version_full", "search_imdbid", "show_edit_dialog")
+        if (!listsValid || primitiveFields.any { defaults[it] != null && defaults[it] !is JsonPrimitive }) {
+            return Result.failure(IllegalStateException("默认订阅规则字段格式错误，请重试"))
+        }
         defaults["name"] = JsonPrimitive(canonical)
-        val parsed = parseSubscribeItem(JsonObject(defaults)) ?: SubscribeItemDto()
-        return parsed.copy(id = 0, name = canonical, type = canonical, rawJson = "")
+        val parsed = parseSubscribeItem(JsonObject(defaults)) ?: return Result.failure(IllegalStateException("默认订阅规则格式错误"))
+        return Result.success(parsed.copy(id = 0, name = canonical, type = canonical, rawJson = value.asObj()?.toString() ?: "{}"))
     }
 
-    /** 保存指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则（`POST /api/v1/system/setting/Default*SubscribeConfig`）。 */
-    suspend fun saveDefaultSubscribeConfig(mediaType: String, item: SubscribeItemDto): Pair<Boolean, String> {
-        val canonical = canonicalMediaType(mediaType)
-        val key = defaultSubscribeConfigKey(canonical) ?: return false to "不支持的媒体类型"
-        val bodyMap = mutableMapOf<String, JsonElement>(
+    /** 将界面支持的默认规则字段转换为可比较值，避免改写未编辑或未知字段。 */
+    private fun defaultSubscribeEditableValues(canonical: String, item: SubscribeItemDto): Map<String, JsonElement> {
+        val values = mutableMapOf<String, JsonElement>(
             "type" to JsonPrimitive(canonical),
             "sites" to JsonArray(item.sites.sorted().map { JsonPrimitive(it) }),
             "filter_groups" to JsonArray(item.filterGroups.map { JsonPrimitive(it) }),
@@ -2478,25 +2759,38 @@ class MoviePilotRepository(context: Context) {
             "exclude" to JsonPrimitive(item.exclude.trim()),
         )
         if (canonical == "音乐") {
-            bodyMap["audio_quality"] = if (item.audioQuality.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioQuality)
-            bodyMap["audio_format"] = if (item.audioFormat.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioFormat)
-            bodyMap["min_bitrate"] = if (item.minBitrate > 0) JsonPrimitive(item.minBitrate) else kotlinx.serialization.json.JsonNull
-            bodyMap["min_bit_depth"] = if (item.minBitDepth > 0) JsonPrimitive(item.minBitDepth) else kotlinx.serialization.json.JsonNull
-            bodyMap["min_sample_rate"] = if (item.minSampleRate > 0) JsonPrimitive(item.minSampleRate) else kotlinx.serialization.json.JsonNull
+            values["audio_quality"] = if (item.audioQuality.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioQuality)
+            values["audio_format"] = if (item.audioFormat.isBlank()) kotlinx.serialization.json.JsonNull else JsonPrimitive(item.audioFormat)
+            values["min_bitrate"] = if (item.minBitrate > 0) JsonPrimitive(item.minBitrate) else kotlinx.serialization.json.JsonNull
+            values["min_bit_depth"] = if (item.minBitDepth > 0) JsonPrimitive(item.minBitDepth) else kotlinx.serialization.json.JsonNull
+            values["min_sample_rate"] = if (item.minSampleRate > 0) JsonPrimitive(item.minSampleRate) else kotlinx.serialization.json.JsonNull
         } else {
-            bodyMap["quality"] = JsonPrimitive(normalizeSubscribeFilterOption("quality", item.quality))
-            bodyMap["resolution"] = JsonPrimitive(normalizeSubscribeFilterOption("resolution", item.resolution))
-            bodyMap["effect"] = JsonPrimitive(normalizeSubscribeFilterOption("effect", item.effect))
+            values["quality"] = JsonPrimitive(normalizeSubscribeFilterOption("quality", item.quality))
+            values["resolution"] = JsonPrimitive(normalizeSubscribeFilterOption("resolution", item.resolution))
+            values["effect"] = JsonPrimitive(normalizeSubscribeFilterOption("effect", item.effect))
         }
-        val resp = authedRequest(
-            segments = listOf("system", "setting", key),
-            method = "POST",
-            body = JsonObject(bodyMap).toString(),
-        ).getOrNull() ?: return false to "网络请求失败"
+        return values
+    }
+
+    /** 只合入实际编辑的默认订阅字段，保留服务端原始配置；明确成功回执后才关闭草稿。 */
+    suspend fun saveDefaultSubscribeConfig(mediaType: String, item: SubscribeItemDto): Pair<Boolean, String> {
+        val canonical = canonicalMediaType(mediaType)
+        val key = defaultSubscribeConfigKey(canonical) ?: return false to "不支持的媒体类型"
+        if (item.rawJson.isBlank()) return false to "请先成功读取默认订阅规则"
+        val original = runCatching { json.parseToJsonElement(item.rawJson).asObj() }.getOrNull()
+            ?: return false to "默认订阅规则原值无效，请重新读取"
+        val baseline = parseSubscribeItem(JsonObject(original + ("name" to JsonPrimitive(canonical))))
+            ?: return false to "默认订阅规则原值无效，请重新读取"
+        val previousValues = defaultSubscribeEditableValues(canonical, baseline)
+        val changed = defaultSubscribeEditableValues(canonical, item).filter { (field, value) -> previousValues[field] != value }
+        if (changed.isEmpty()) return true to "没有需要保存的修改"
+        val body = JsonObject(original + changed).toString()
+        val resp = authedRequest(listOf("system", "setting", key), method = "POST", body = body)
+            .getOrNull() ?: return false to "网络请求失败，草稿已保留"
         val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = resp.status in 200..299 && (rootObj?.bool("success") != false)
+        val ok = resp.status in 200..299 && rootObj?.get("success") == JsonPrimitive(true)
         val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
-            ?: if (ok) "${canonical}默认订阅规则已保存" else "保存默认订阅规则失败（HTTP ${resp.status}）"
+            ?: if (ok) "${canonical}默认订阅规则已保存" else "保存默认订阅规则失败（HTTP ${resp.status}），草稿已保留"
         return ok to msg
     }
 
@@ -3296,9 +3590,12 @@ class MoviePilotRepository(context: Context) {
         return ok to msg
     }
 
-    suspend fun fetchDownloads(downloaderName: String? = null): List<DownloadTaskDto> {
+    /** 拉取下载任务；小组件严格模式要求成功 HTTP 与可解析数组，避免网络失败被当成空任务列表。 */
+    suspend fun fetchDownloads(downloaderName: String? = null, strictWidget: Boolean = false): List<DownloadTaskDto> {
         val query = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
-        val resp = authedRequest(listOf("download"), query = query, trailingSlash = true).getOrNull() ?: return emptyList()
+        val resp = if (strictWidget) widgetResponseOrThrow(listOf("download"), query = query, trailingSlash = true)
+        else authedRequest(listOf("download"), query = query, trailingSlash = true).getOrNull() ?: return emptyList()
+        if (strictWidget) require(hasArrayPayload(resp.body)) { "下载任务响应格式无效" }
         return extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val media = obj["media"].asObj()
@@ -3555,13 +3852,16 @@ class MoviePilotRepository(context: Context) {
         val url = runCatching {
             RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("system", "progress", processType))
         }.getOrNull() ?: return null
-        return transport.streamSse(url = url, token = auth.token)
+        return transport.streamSse(url = url, token = auth.token, cookieRequest = captureRequestCookies(auth))
     }
 
-    suspend fun fetchTransferHistory(search: String = ""): Pair<Int, List<TransferHistoryDto>> {
+    /** 拉取整理历史；小组件严格模式区分服务失败与真实空历史。 */
+    suspend fun fetchTransferHistory(search: String = "", strictWidget: Boolean = false): Pair<Int, List<TransferHistoryDto>> {
         val query = if (search.isBlank()) listOf("page" to "1", "count" to "50") else listOf("title" to search, "page" to "1", "count" to "50")
-        val resp = authedRequest(listOf("history", "transfer"), query = query).getOrNull() ?: return 0 to emptyList()
+        val resp = if (strictWidget) widgetResponseOrThrow(listOf("history", "transfer"), query = query)
+        else authedRequest(listOf("history", "transfer"), query = query).getOrNull() ?: return 0 to emptyList()
         val dataObj = extractObject(resp.body)
+        if (strictWidget) require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
         val total = dataObj?.int("total") ?: 0
         val list = extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
@@ -3703,18 +4003,45 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    /** 拉取仪表盘核心统计数据；`includeDownloader = false`（或关闭 `APP_RESOURCE_SEARCH_ENABLE`）时跳过下载器实时速率请求。 */
-    suspend fun fetchDashboardStats(includeDownloader: Boolean = _resourceSearchEnabled.value): DashboardStatsDto {
-        val statObj = extractObject(authedRequest(listOf("dashboard", "statistic")).getOrNull()?.body)
-        val storageObj = extractObject(authedRequest(listOf("dashboard", "storage")).getOrNull()?.body)
-        val dlObj = if (includeDownloader) {
-            extractObject(authedRequest(listOf("dashboard", "downloader")).getOrNull()?.body)
-        } else {
-            null
+    /** 拉取仪表盘核心统计；普通页面允许局部降级，但只有关键响应全成功才发布桌面快照，失败保留原期限缓存。 */
+    suspend fun fetchDashboardStats(
+        includeDownloader: Boolean = _resourceSearchEnabled.value,
+        strictWidget: Boolean = false,
+    ): DashboardStatsDto {
+        val (snapshotAuth, snapshotGeneration) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
         }
-        val transferArr = extractArray(authedRequest(listOf("dashboard", "transfer")).getOrNull()?.body)
-        val cpuResp = authedRequest(listOf("dashboard", "cpu")).getOrNull()?.body
-        val memObj = extractObject(authedRequest(listOf("dashboard", "memory")).getOrNull()?.body)
+        val expectedWidgetGeneration = snapshotAuth?.let {
+            NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.token)
+        }
+        val statisticResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "statistic"))
+            else authedRequest(listOf("dashboard", "statistic")).getOrNull()
+        val storageResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "storage"))
+            else authedRequest(listOf("dashboard", "storage")).getOrNull()
+        val statObj = extractObject(statisticResponse?.body)
+        val storageObj = extractObject(storageResponse?.body)
+        if (strictWidget) require(statObj != null && storageObj != null) { "仪表盘统计响应格式无效" }
+        val downloaderResponse = if (includeDownloader) {
+            if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "downloader"))
+                else authedRequest(listOf("dashboard", "downloader")).getOrNull()
+        } else null
+        val dlObj = extractObject(downloaderResponse?.body)
+        if (strictWidget && includeDownloader) require(dlObj != null) { "下载器统计响应格式无效" }
+        val transferResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "transfer"))
+            else authedRequest(listOf("dashboard", "transfer")).getOrNull()
+        val transferArr = extractArray(transferResponse?.body)
+        if (strictWidget) require(hasArrayPayload(transferResponse?.body)) { "流量统计响应格式无效" }
+        val cpuResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "cpu"))
+            else authedRequest(listOf("dashboard", "cpu")).getOrNull()
+        val cpuResp = cpuResponse?.body
+        if (strictWidget) {
+            val cpuRoot = runCatching { json.parseToJsonElement(cpuResp.orEmpty()) }.getOrNull()
+            require(cpuRoot is JsonPrimitive || (cpuRoot as? JsonObject)?.get("data") is JsonPrimitive) { "CPU 统计响应格式无效" }
+        }
+        val memoryResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "memory"))
+            else authedRequest(listOf("dashboard", "memory")).getOrNull()
+        val memObj = extractObject(memoryResponse?.body)
+        if (strictWidget) require(memObj != null) { "内存统计响应格式无效" }
 
         val cpuVal = runCatching {
             val root = json.parseToJsonElement(cpuResp ?: "{}")
@@ -3752,8 +4079,48 @@ class MoviePilotRepository(context: Context) {
             memoryPercent = memUsage,
             transfer7Days = days,
         )
-        persistWidgetSnapshot(stats)
+        if (!strictWidget) {
+            val keyResponses = listOfNotNull(statisticResponse, storageResponse, transferResponse, cpuResponse, memoryResponse) +
+                listOfNotNull(downloaderResponse)
+            val expectedCount = if (includeDownloader) 6 else 5
+            val complete = keyResponses.size == expectedCount && keyResponses.all { it.status in 200..299 } &&
+                statObj != null && storageObj != null && (!includeDownloader || dlObj != null) &&
+                hasArrayPayload(transferResponse?.body) && memObj != null &&
+                DashboardResourceUsageParser.cpuPercent(cpuResp.orEmpty()) != null
+            if (complete) {
+                persistWidgetSnapshot(stats, snapshotAuth, snapshotGeneration)
+            } else if (expectedWidgetGeneration != null) {
+                synchronized(sessionLock) {
+                    if (snapshotGeneration == sessionGeneration && _session.value === snapshotAuth) {
+                        val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                        val prefix = if (prefs.contains("overview_${NativeWidgetSessionStore.GENERATION_KEY}")) "overview_" else ""
+                        NativeWidgetSessionStore.markRefreshFailedIfCurrent(appContext, expectedWidgetGeneration, prefs, prefix)
+                    }
+                }
+            }
+        }
         return stats
+    }
+
+    /** 请求并严格校验小组件使用的 API 响应，避免传输或 HTTP 失败被转换成空业务数据。 */
+    private suspend fun widgetResponseOrThrow(
+        segments: List<String>,
+        query: List<Pair<String, String>> = emptyList(),
+        trailingSlash: Boolean = false,
+    ): NativeHttpResponse {
+        val response = authedRequest(segments, query = query, trailingSlash = trailingSlash).getOrThrow()
+        check(response.status in 200..299) { "小组件数据请求失败（HTTP ${response.status}）" }
+        return response
+    }
+
+    /** 确认响应体实际含数组字段，区分合法空数组与错误对象被通用解析器降级的结果。 */
+    private fun hasArrayPayload(body: String?): Boolean {
+        val root = runCatching { json.parseToJsonElement(body.orEmpty()) }.getOrNull() ?: return false
+        if (root is JsonArray) return true
+        val obj = root as? JsonObject ?: return false
+        val data = obj["data"]
+        return data is JsonArray || (data as? JsonObject)?.let { it["list"] is JsonArray || it["items"] is JsonArray } == true ||
+            obj["list"] is JsonArray || obj["items"] is JsonArray
     }
 
     private fun formatRateLabel(bytesPerSec: Double): String = when {
@@ -3827,9 +4194,20 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    private fun persistWidgetSnapshot(stats: DashboardStatsDto) {
-        runCatching {
-            val serverHost = (_session.value as? SessionState.Authenticated)?.serverUrl
+    /** 仅更新主体概览分区的作用域与期限，避免续期其它未刷新的卡片分区。 */
+    private fun persistWidgetSnapshot(
+        stats: DashboardStatsDto,
+        expectedAuth: SessionState.Authenticated?,
+        expectedGeneration: Long,
+    ) {
+        if (expectedAuth == null) return
+        synchronized(sessionLock) {
+            if (sessionGeneration != expectedGeneration || _session.value !== expectedAuth) return
+            val widgetGeneration = NativeWidgetSessionStore.generationForAuthentication(appContext, expectedAuth.serverUrl, expectedAuth.token)
+                ?: return
+            NativeWidgetSessionStore.commitIfCurrent(appContext, widgetGeneration) {
+            runCatching {
+            val serverHost = expectedAuth.serverUrl
                 ?.substringAfter("://")
                 ?.substringBefore("/")
                 ?.ifBlank { "MoviePilot" } ?: "MoviePilot"
@@ -3837,7 +4215,11 @@ class MoviePilotRepository(context: Context) {
             val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
             val overviewJson = buildOverviewSectionJson(stats, nowTime).toString()
             val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
-            val editor = prefs.edit()
+            var editor = NativeWidgetSessionStore.stampCurrentScope(
+                prefs.edit(),
+                appContext,
+                prefix = "overview_",
+            )
                 .putInt("movies", stats.movieCount)
                 .putInt("tvs", stats.tvCount)
                 .putString("speed", speedStr)
@@ -3863,6 +4245,11 @@ class MoviePilotRepository(context: Context) {
                     )
                     put("items", JsonArray(emptyList()))
                 }
+                editor = NativeWidgetSessionStore.stampCurrentScope(
+                    editor,
+                    appContext,
+                    prefix = "imports_",
+                )
                 editor.putString("imports", fallbackImports.toString())
             }
             editor.apply()
@@ -3870,25 +4257,48 @@ class MoviePilotRepository(context: Context) {
                 setPackage(appContext.packageName)
             }
             appContext.sendBroadcast(updateIntent)
+            }
+            }
         }
     }
 
     /** 完整同步 APP 主体桌面小组件的 4 类核心快照（`overview` / `downloads` / `imports` / `subscriptions`）至 `"mp_widget_snapshot_v1"`。 */
     suspend fun syncAppWidgetSnapshot(): Boolean = coroutineScope {
-        if (_session.value !is SessionState.Authenticated) return@coroutineScope false
+        val (expectedAuth, expectedGeneration) = synchronized(sessionLock) {
+            val auth = _session.value as? SessionState.Authenticated ?: return@coroutineScope false
+            auth to sessionGeneration
+        }
+        val expectedWidgetGeneration = NativeWidgetSessionStore.currentGeneration(appContext)
+            ?: return@coroutineScope false
         runCatching {
-            val statsDef = async { runCatching { fetchDashboardStats() }.getOrNull() }
-            val dlDef = async { runCatching { fetchDownloads() }.getOrDefault(emptyList()) }
-            val histDef = async { runCatching { fetchTransferHistory() }.getOrDefault(0 to emptyList()) }
-            val subDef = async { runCatching { fetchSubscriptions(forceRefresh = false) }.getOrDefault(emptyList()) }
+            val statsDef = async { runCatching { fetchDashboardStats(strictWidget = true) } }
+            val dlDef = async { runCatching { fetchDownloads(strictWidget = true) } }
+            val histDef = async { runCatching { fetchTransferHistory(strictWidget = true) } }
+            val subDef = async { runCatching { fetchSubscriptions(forceRefresh = true, strictWidget = true) } }
 
-            val stats = statsDef.await() ?: DashboardStatsDto()
-            val downloads = dlDef.await()
-            val (historyTotal, historyItems) = histDef.await()
-            val subs = subDef.await()
+            val statsResult = statsDef.await()
+            val downloadsResult = dlDef.await()
+            val historyResult = histDef.await()
+            val subscriptionsResult = subDef.await()
+            if (listOf(statsResult, downloadsResult, historyResult, subscriptionsResult).any { it.isFailure }) {
+                val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                listOf("", "overview_", "downloads_", "imports_", "subscriptions_").forEach { prefix ->
+                    NativeWidgetSessionStore.markRefreshFailedIfCurrent(
+                        appContext,
+                        expectedWidgetGeneration,
+                        prefs,
+                        prefix = prefix,
+                    )
+                }
+                return@runCatching false
+            }
+            val stats = statsResult.getOrThrow()
+            val downloads = downloadsResult.getOrThrow()
+            val (historyTotal, historyItems) = historyResult.getOrThrow()
+            val subs = subscriptionsResult.getOrThrow()
             val nowTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-            val serverHost = (_session.value as? SessionState.Authenticated)?.serverUrl
-                ?.substringAfter("://")
+            val serverHost = expectedAuth.serverUrl
+                .substringAfter("://")
                 ?.substringBefore("/")
                 ?.ifBlank { "MoviePilot" } ?: "MoviePilot"
 
@@ -4018,8 +4428,19 @@ class MoviePilotRepository(context: Context) {
                 )
             }
 
-            appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
-                .edit()
+            val committed = synchronized(sessionLock) {
+                if (sessionGeneration != expectedGeneration || _session.value !== expectedAuth) return@synchronized false
+                NativeWidgetSessionStore.commitIfCurrent(appContext, expectedWidgetGeneration) {
+                val prefs = appContext.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                var editor = NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext)
+                listOf("overview", "downloads", "imports", "subscriptions").forEach { section ->
+                    editor = NativeWidgetSessionStore.stampCurrentScope(
+                        editor,
+                        appContext,
+                        prefix = "${section}_",
+                    )
+                }
+                editor
                 .putInt("movies", stats.movieCount)
                 .putInt("tvs", stats.tvCount)
                 .putString("speed", formatRateLabel(stats.downloadSpeed))
@@ -4030,6 +4451,9 @@ class MoviePilotRepository(context: Context) {
                 .putString("imports", importsObj.toString())
                 .putString("subscriptions", subscriptionsObj.toString())
                 .apply()
+                }
+            }
+            if (!committed) return@runCatching false
 
             val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
                 setPackage(appContext.packageName)
@@ -4610,6 +5034,31 @@ class MoviePilotRepository(context: Context) {
         return obj["value"] ?: obj
     }
 
+    /** 严格读取编辑资源，区分合法空值、失败回执和响应格式错误。 */
+    private suspend fun readEditableResource(
+        segments: List<String>,
+        trailingSlash: Boolean = false,
+        query: List<Pair<String, String>> = emptyList(),
+    ): Result<JsonElement> {
+        val response = authedRequest(segments, trailingSlash = trailingSlash, query = query)
+            .getOrElse { return Result.failure(it) }
+        if (response.status !in 200..299) return Result.failure(IllegalStateException("读取失败（HTTP ${response.status}），请重试"))
+        val root = runCatching { json.parseToJsonElement(response.body) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("响应格式错误，请重试"))
+        val receipt = root.asObj()?.get("success")
+        if (receipt != null && receipt != JsonPrimitive(true)) return Result.failure(IllegalStateException("读取失败，请重试"))
+        return Result.success(root.asObj()?.get("data") ?: root)
+    }
+
+    /** 编辑系统设置必须取得明确的 value 字段，不能将错误对象当作设置值。 */
+    private suspend fun fetchEditableSettingValue(key: String, public: Boolean = false): Result<JsonElement> {
+        val path = if (public) listOf("system", "setting", "public", key) else listOf("system", "setting", key)
+        val obj = readEditableResource(path).getOrElse { return Result.failure(it) }.asObj()
+            ?: return Result.failure(IllegalStateException("设置格式错误，请重试"))
+        return obj["value"]?.let { Result.success(it) }
+            ?: Result.failure(IllegalStateException("设置缺少 value，请重试"))
+    }
+
     /** 按系统设置原始 JSON 合同写入，并刷新受影响的图片配置。 */
     suspend fun saveSettingValue(key: String, rawValueJson: String): Boolean {
         val resp = authedRequest(
@@ -4617,7 +5066,8 @@ class MoviePilotRepository(context: Context) {
             method = "POST",
             body = rawValueJson,
         ).getOrNull()
-        val ok = resp != null && resp.status in 200..299 && extractObject(resp.body)?.bool("success") != false
+        val ok = resp != null && resp.status in 200..299 &&
+            runCatching { json.parseToJsonElement(resp.body).asObj()?.get("success") }.getOrNull() == JsonPrimitive(true)
         if (ok && key in setOf("GLOBAL_IMAGE_CACHE", "TMDB_IMAGE_DOMAIN", "BANGUMI_PROXY_ENABLE", "BANGUMI_IMAGE_DOMAIN")) {
             refreshGlobalImageSettings()
         }
@@ -4894,63 +5344,82 @@ class MoviePilotRepository(context: Context) {
     suspend fun deleteChannelAuthorization(id: String): Pair<Boolean, String> =
         updateChannelAuthorizationStatus(id, "disabled")
 
-    suspend fun fetchSearchSources(): Set<String> {
-        val el = fetchSettingValue("SEARCH_SOURCE") ?: return setOf("themoviedb")
-        return when (el) {
-            is JsonPrimitive -> el.content.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() && it != "null" }.toSet()
-            is JsonArray -> el.mapNotNull { it.asPrim()?.content?.trim()?.lowercase()?.takeIf { s -> s.isNotBlank() && s != "null" } }.toSet()
-            else -> setOf("themoviedb")
+    /** 成功读取媒体来源才返回选择；错误不能冒充默认 TheMovieDb。 */
+    suspend fun fetchSearchSources(): Result<Set<String>> {
+        val value = fetchEditableSettingValue("SEARCH_SOURCE").getOrElse { return Result.failure(it) }
+        val sources = when {
+            value == JsonNull -> setOf("themoviedb")
+            value is JsonPrimitive && value.isString -> value.content.split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            value is JsonArray && value.all { it.asPrim()?.isString == true } -> value.map { it.asPrim()!!.content.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            else -> return Result.failure(IllegalStateException("媒体来源格式错误，请重试"))
         }
+        return Result.success(sources)
     }
 
-    /** 同时读取可选规则组及三个独立选择，失败状态不得冒充默认空选择。 */
+    /** 设置选站独立读取完整目录；网络错误或坏条目不能冒充空目录并丢失已有选择。 */
+    suspend fun fetchSettingSiteOptions(): Result<List<SiteItemDto>> {
+        val root = readEditableResource(listOf("site"), trailingSlash = true).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: return Result.failure(IllegalStateException("站点目录格式错误，请重试"))
+        val sites = rows.map { row ->
+            val item = row.asObj() ?: return Result.failure(IllegalStateException("站点目录不完整，请重试"))
+            val id = item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+                ?: return Result.failure(IllegalStateException("站点目录缺少有效 ID，请重试"))
+            val name = item["name"].asPrim()?.takeIf { it.isString }?.content
+                ?: return Result.failure(IllegalStateException("站点目录缺少名称，请重试"))
+            SiteItemDto(id = id, name = name, pri = item.int("pri") ?: 0, iconUrl = siteIconCache[id])
+        }
+        if (sites.map { it.id }.toSet().size != sites.size) return Result.failure(IllegalStateException("站点目录包含重复 ID，请重试"))
+        return Result.success(sites.sortedBy { it.pri })
+    }
+
+    /** 逐字段读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
     suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
-        val rss = fetchSettingValue("RssSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
-        val idx = fetchSettingValue("IndexerSites").asArr()?.mapNotNull { it.asPrim()?.intOrNull } ?: emptyList()
-        val mode = fetchSettingValue("SUBSCRIBE_MODE").asPrim()?.content?.takeIf { it != "null" } ?: "spider"
-        val response = authedRequest(listOf("rule", "groups"), query = listOf("include_usage" to "false")).getOrNull()
-        val rows = if (response?.status in 200..299) extractObject(response?.body)?.get("rule_groups").asArr() else null
-        val groups = rows?.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            FilterRuleGroupDto(obj.str("name") ?: return@mapNotNull null, obj.str("rule_string") ?: "")
-        }.orEmpty().distinctBy { it.name }
-        val subscribe = fetchRuleGroupSelection("SubscribeFilterRuleGroups")
-        val bestVersion = fetchRuleGroupSelection("BestVersionFilterRuleGroups")
-        val search = fetchRuleGroupSelection("SearchFilterRuleGroups")
+        val values = mutableMapOf<String, String>()
+        /** 站点 ID 列表只有整列有效才具备保存基线。 */
+        suspend fun siteIds(key: String): List<Int> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.takeUnless { value -> value.isString }?.intOrNull == null }) return emptyList()
+            val ids = rows.map { it.asPrim()!!.intOrNull!! }
+            values[key] = JsonArray(ids.map { JsonPrimitive(it) }).toString()
+            return ids
+        }
+        val rss = siteIds("RssSites")
+        val indexer = siteIds("IndexerSites")
+        val modeValue = fetchEditableSettingValue("SUBSCRIBE_MODE").getOrNull()
+        val mode = if (modeValue == JsonNull) "spider" else modeValue.asPrim()?.takeIf { it.isString }?.content
+        if (mode != null) values["SUBSCRIBE_MODE"] = JsonPrimitive(mode).toString()
+        val rows = readEditableResource(listOf("rule", "groups"), query = listOf("include_usage" to "false"))
+            .getOrNull().asObj()?.get("rule_groups").asArr()
+        val catalogValid = rows != null && rows.all { it.asObj()?.str("name") != null }
+        val groups = if (catalogValid) rows!!.map { FilterRuleGroupDto(it.asObj()!!.str("name")!!, it.asObj()!!.str("rule_string") ?: "") }.distinctBy { it.name } else emptyList()
+        /** 规则组选择保留合法空值，同时拒绝部分无效列表。 */
+        suspend fun selection(key: String): List<String> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.isString != true }) return emptyList()
+            val names = rows.map { it.asPrim()!!.content }.distinct()
+            values[key] = JsonArray(names.map { JsonPrimitive(it) }).toString()
+            return names
+        }
+        val subscribe = selection("SubscribeFilterRuleGroups")
+        val best = selection("BestVersionFilterRuleGroups")
+        val search = selection("SearchFilterRuleGroups")
         return SubscribeSearchSettingsDto(
-            rssSiteIds = rss, indexerSiteIds = idx, subscribeMode = mode, filterRuleGroups = groups,
-            subscribeRuleGroups = subscribe.orEmpty(), bestVersionRuleGroups = bestVersion.orEmpty(),
-            searchRuleGroups = search.orEmpty(),
-            ruleGroupsLoaded = rows != null && subscribe != null && bestVersion != null && search != null,
+            rssSiteIds = rss, indexerSiteIds = indexer, subscribeMode = mode ?: "spider", filterRuleGroups = groups,
+            subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
+            ruleGroupsLoaded = catalogValid && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
         )
     }
 
-    /** 未配置的 null 表示默认；网络、权限或格式错误保持未知，避免保存时清空规则。 */
-    private suspend fun fetchRuleGroupSelection(key: String): List<String>? {
-        val response = authedRequest(listOf("system", "setting", key)).getOrNull() ?: return null
-        if (response.status !in 200..299) return null
-        val obj = extractObject(response.body) ?: return null
-        if (obj.bool("success") == false || !obj.containsKey("value")) return null
-        val value = obj["value"]
-        if (value == JsonNull) return emptyList()
-        val rows = value.asArr() ?: return null
-        if (rows.any { it.asPrim()?.isString != true }) return null
-        return rows.map { it.asPrim()!!.content }.distinct()
-    }
-
-    /** 完整保存页面草稿；三个规则组分别写入，不改写用户规则定义。 */
-    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): Boolean {
-        if (!settings.ruleGroupsLoaded) return false
-        val values = listOf(
-            "RssSites" to JsonArray(settings.rssSiteIds.map { JsonPrimitive(it) }),
-            "IndexerSites" to JsonArray(settings.indexerSiteIds.map { JsonPrimitive(it) }),
-            "SubscribeFilterRuleGroups" to JsonArray(settings.subscribeRuleGroups.distinct().map { JsonPrimitive(it) }),
-            "BestVersionFilterRuleGroups" to JsonArray(settings.bestVersionRuleGroups.distinct().map { JsonPrimitive(it) }),
-            "SearchFilterRuleGroups" to JsonArray(settings.searchRuleGroups.distinct().map { JsonPrimitive(it) }),
-        )
-        val saved = values.map { (key, value) -> saveSettingValue(key, value.toString()) }.all { it }
-        val modeSaved = saveSettingValue("SUBSCRIBE_MODE", JsonPrimitive(settings.subscribeMode).toString())
-        return saved && modeSaved
+    /** 只写回成功读取且真实修改的字段；逐字段推进成功原值以安全重试剩余草稿。 */
+    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): SubscribeSearchSettingsSaveResult {
+        val saved = settings.loadedValues.toMutableMap()
+        val failed = mutableSetOf<String>()
+        settings.changedValues().forEach { (key, value) ->
+            if (saveSettingValue(key, value)) saved[key] = value else failed += key
+        }
+        return SubscribeSearchSettingsSaveResult(settings.copy(loadedValues = saved), failed)
     }
 
     suspend fun fetchCustomWordList(settingKey: String): List<String> {
@@ -4960,6 +5429,7 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== 工作流 / 插件 / 消息 / Agent ====================
 
+    /** 解析列表或完整详情，保留页面未编辑的原始定义字段。 */
     private fun parseWorkflowObject(obj: JsonObject): WorkflowItemDto? {
         val name = obj.str("name") ?: return null
         val actions = obj["actions"].asArr()?.mapIndexedNotNull { idx, a ->
@@ -4977,6 +5447,7 @@ class MoviePilotRepository(context: Context) {
                 dataJson = dataObj?.toString() ?: "{}",
                 timeout = ao.int("timeout"),
                 failPolicy = ao.str("fail_policy"),
+                rawJson = ao.toString(),
             )
         } ?: emptyList()
         val flows = obj["flows"].asArr()?.mapIndexedNotNull { idx, f ->
@@ -4989,10 +5460,12 @@ class MoviePilotRepository(context: Context) {
                 target = dst,
                 animated = fo.bool("animated") ?: true,
                 condition = fo.str("condition"),
+                rawJson = fo.toString(),
             )
         } ?: emptyList()
         return WorkflowItemDto(
             id = obj.int("id") ?: 0,
+            definitionRevision = obj.int("definition_revision")?.takeIf { it >= 0 },
             name = name,
             description = obj.str("description") ?: "",
             timer = obj.str("timer") ?: "",
@@ -5003,90 +5476,166 @@ class MoviePilotRepository(context: Context) {
             runCount = obj.int("run_count") ?: 0,
             actions = actions,
             flows = flows,
+            rawJson = obj.toString(),
         )
     }
 
+    /** 只覆盖界面可编辑字段，完整保留详情中的其他定义和节点策略。 */
     private fun serializeWorkflowBody(workflow: WorkflowItemDto): String {
+        val originalObject = runCatching { json.parseToJsonElement(workflow.rawJson).asObj() }.getOrNull()
+        val original = originalObject?.let(::parseWorkflowObject)
+        val runtimeKeys = setOf(
+            "state",
+            "result",
+            "run_count",
+            "current_action",
+            "context",
+            "execution_state",
+            "add_time",
+            "last_time",
+            // definition_revision 是响应字段；PUT 只携带 expected_definition_revision。
+            "definition_revision",
+            "expected_definition_revision",
+        )
         val actionsArr = JsonArray(
             workflow.actions.map { act ->
+                val source = runCatching { json.parseToJsonElement(act.rawJson).asObj() }.getOrNull()
+                val previous = original?.actions?.firstOrNull { it.id == source?.str("id") }
+                val previousObject = previous?.let { runCatching { json.parseToJsonElement(it.rawJson).asObj() }.getOrNull() } ?: source
                 val dataObj = runCatching {
                     json.parseToJsonElement(act.dataJson.ifBlank { "{}" }).asObj()
                 }.getOrNull() ?: JsonObject(emptyMap())
                 buildMap<String, JsonElement> {
-                    put("id", JsonPrimitive(act.id))
-                    put("type", JsonPrimitive(act.type))
-                    put("name", JsonPrimitive(act.name))
-                    put("description", JsonPrimitive(act.description))
-                    put(
-                        "position",
-                        JsonObject(
-                            mapOf(
-                                "x" to JsonPrimitive(act.x.toDouble()),
-                                "y" to JsonPrimitive(act.y.toDouble()),
-                            ),
-                        ),
-                    )
-                    put("data", dataObj)
-                    act.timeout?.let { put("timeout", JsonPrimitive(it)) }
-                    act.failPolicy?.takeIf { it.isNotBlank() }?.let { put("fail_policy", JsonPrimitive(it)) }
+                    putAll(previousObject.orEmpty())
+                    if (previous == null || act.id != previous.id) put("id", JsonPrimitive(act.id))
+                    if (previous == null || act.type != previous.type) put("type", JsonPrimitive(act.type))
+                    if (previous == null || act.name != previous.name) put("name", JsonPrimitive(act.name))
+                    if (previous == null || act.description != previous.description) put("description", JsonPrimitive(act.description))
+                    if (previous == null || act.x != previous.x || act.y != previous.y) {
+                        put("position", JsonObject(buildMap {
+                            putAll(previousObject?.get("position").asObj().orEmpty())
+                            if (previous == null || previousObject?.get("position").asObj() == null || act.x != previous.x) put("x", JsonPrimitive(act.x.toDouble()))
+                            if (previous == null || previousObject?.get("position").asObj() == null || act.y != previous.y) put("y", JsonPrimitive(act.y.toDouble()))
+                        }))
+                    }
+                    if (previous == null || act.dataJson != previous.dataJson) put("data", dataObj)
+                    if (previous == null || act.timeout != previous.timeout) put("timeout", act.timeout?.let(::JsonPrimitive) ?: JsonNull)
+                    if (previous == null || act.failPolicy != previous.failPolicy) put("fail_policy", act.failPolicy?.let(::JsonPrimitive) ?: JsonNull)
                 }.let(::JsonObject)
             },
         )
         val flowsArr = JsonArray(
             workflow.flows.map { edge ->
+                val source = runCatching { json.parseToJsonElement(edge.rawJson).asObj() }.getOrNull()
+                val previous = original?.flows?.firstOrNull { it.rawJson == edge.rawJson || it.id == source?.str("id") }
+                val previousObject = previous?.let { runCatching { json.parseToJsonElement(it.rawJson).asObj() }.getOrNull() } ?: source
                 buildMap<String, JsonElement> {
-                    put("id", JsonPrimitive(edge.id.ifBlank { "edge_${edge.source}_${edge.target}" }))
-                    put("source", JsonPrimitive(edge.source))
-                    put("target", JsonPrimitive(edge.target))
-                    put("animated", JsonPrimitive(edge.animated))
-                    edge.condition?.takeIf { it.isNotBlank() }?.let { put("condition", JsonPrimitive(it)) }
+                    putAll(previousObject.orEmpty())
+                    if (previous == null || edge.id != previous.id) put("id", JsonPrimitive(edge.id.ifBlank { "edge_${edge.source}_${edge.target}" }))
+                    if (previous == null || edge.source != previous.source) put("source", JsonPrimitive(edge.source))
+                    if (previous == null || edge.target != previous.target) put("target", JsonPrimitive(edge.target))
+                    if (previous == null || edge.animated != previous.animated) put("animated", JsonPrimitive(edge.animated))
+                    if (previous == null || edge.condition != previous.condition) put("condition", edge.condition?.let(::JsonPrimitive) ?: JsonNull)
                 }.let(::JsonObject)
             },
         )
         return buildMap<String, JsonElement> {
+            putAll(originalObject?.filterKeys { it !in runtimeKeys }.orEmpty())
             if (workflow.id > 0) put("id", JsonPrimitive(workflow.id))
-            put("name", JsonPrimitive(workflow.name.trim()))
-            put("description", JsonPrimitive(workflow.description.trim()))
-            put("timer", JsonPrimitive(workflow.timer.trim()))
-            put("trigger_type", JsonPrimitive(workflow.triggerType.ifBlank { "timer" }))
-            put("event_type", JsonPrimitive(workflow.eventType.trim()))
-            put("state", JsonPrimitive(workflow.state.ifBlank { "W" }))
-            put("actions", actionsArr)
-            put("flows", flowsArr)
+            if (original == null || workflow.name != original.name) put("name", JsonPrimitive(workflow.name.trim()))
+            if (original == null || workflow.description != original.description) put("description", JsonPrimitive(workflow.description.trim()))
+            if (original == null || workflow.timer != original.timer) put("timer", JsonPrimitive(workflow.timer.trim()))
+            if (original == null || workflow.triggerType != original.triggerType) put("trigger_type", JsonPrimitive(workflow.triggerType.ifBlank { "timer" }))
+            if (original == null || workflow.eventType != original.eventType) put("event_type", JsonPrimitive(workflow.eventType.trim()))
+            workflow.definitionRevision?.let { put("expected_definition_revision", JsonPrimitive(it)) }
+            if (original == null || workflow.actions != original.actions) put("actions", actionsArr)
+            if (original == null || workflow.flows != original.flows) put("flows", flowsArr)
         }.let(::JsonObject).toString()
     }
 
-    suspend fun fetchWorkflows(): List<WorkflowItemDto> {
-        val resp = authedRequest(listOf("workflow"), trailingSlash = true).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            parseWorkflowObject(obj)
+    /** 列表读取失败明确返回错误，不以空列表伪装成功。 */
+    suspend fun fetchWorkflows(): Result<List<WorkflowItemDto>> {
+        val root = readEditableResource(listOf("workflow"), trailingSlash = true).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("items").asArr() ?: root.asObj()?.get("list").asArr()
+            ?: return Result.failure(IllegalStateException("工作流列表格式错误，请重试"))
+        val workflows = rows.map { it.asObj()?.let(::parseWorkflowObject) }
+        if (workflows.any { it == null }) return Result.failure(IllegalStateException("工作流列表不完整，请重试"))
+        return Result.success(workflows.filterNotNull())
+    }
+
+    /** 已知可空文本字段必须保持 JSON 字符串类型，不能把数值或布尔值转成文本再写回。 */
+    private fun JsonObject.validOptionalText(vararg fields: String): Boolean = fields.all { field ->
+        val value = this[field]
+        value == null || value == JsonNull || value.asPrim()?.isString == true
+    }
+
+    /** 校验可空对象字段，同时保留合法 null 与未来扩展内容。 */
+    private fun JsonObject.validOptionalObject(vararg fields: String): Boolean = fields.all { field ->
+        val value = this[field]
+        value == null || value == JsonNull || value is JsonObject
+    }
+
+    /** 工作流数值只能来自有限 JSON 数字；坐标还须能安全用于 Float 画布。 */
+    private fun JsonObject.validOptionalNumber(field: String, integer: Boolean = false, canvas: Boolean = false): Boolean {
+        val value = this[field]
+        if (value == null || value == JsonNull) return true
+        val number = value.asPrim()?.takeUnless { it.isString } ?: return false
+        return if (integer) number.intOrNull != null else {
+            val double = number.doubleOrNull ?: return false
+            double.isFinite() && (!canvas || double.toFloat().isFinite())
         }
     }
 
-    /** 拉取单个工作流详情（`GET /api/v1/workflow/{id}`），含完整节点参数与连线。 */
-    suspend fun fetchWorkflowDetail(workflowId: Int): WorkflowItemDto? {
-        val resp = authedRequest(listOf("workflow", workflowId.toString())).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return null
-        val obj = root.asObj()?.get("data").asObj() ?: root.asObj() ?: return null
-        return parseWorkflowObject(obj)
+    /** 取得完整且可编辑的工作流详情；坏类型、重复身份及悬空连线均不可归一化后整体覆盖。 */
+    suspend fun fetchWorkflowDetail(workflowId: Int): Result<WorkflowItemDto> {
+        val root = readEditableResource(listOf("workflow", workflowId.toString())).getOrElse { return Result.failure(it) }
+        val obj = root.asObj() ?: return Result.failure(IllegalStateException("工作流详情格式错误，请重试"))
+        val actions = if (obj["actions"] == JsonNull) JsonArray(emptyList()) else obj["actions"].asArr()
+        val flows = if (obj["flows"] == JsonNull) JsonArray(emptyList()) else obj["flows"].asArr()
+        val actionsValid = actions != null && actions.all { node ->
+            val item = node.asObj()
+            item != null && item["id"].asPrim()?.takeIf { it.isString }?.content?.isNotBlank() == true &&
+                item["type"].asPrim()?.takeIf { it.isString }?.content?.isNotBlank() == true &&
+                item.validOptionalText("name", "description", "join_policy", "fail_policy", "branch_policy", "concurrency_key") &&
+                item.validOptionalObject("data", "position", "outputs", "retry") && item.validOptionalNumber("timeout", integer = true) &&
+                (item["inputs"] == null || item["inputs"] == JsonNull || item["inputs"].asArr()?.all { it.asPrim()?.isString == true } == true) &&
+                (item["position"].asObj()?.let { it.validOptionalNumber("x", canvas = true) && it.validOptionalNumber("y", canvas = true) } != false) &&
+                (item["retry"].asObj()?.let { it.validOptionalNumber("max_attempts", integer = true) && it.validOptionalNumber("interval") && it.validOptionalNumber("backoff") } != false)
+        }
+        val nodeIds = actions?.mapNotNull { it.asObj()?.get("id").asPrim()?.content }.orEmpty()
+        val flowsValid = flows != null && flows.all { edge ->
+            val item = edge.asObj()
+            item != null && item.validOptionalText("id", "source", "target", "condition", "join_policy", "branch_policy") &&
+                item.str("source") in nodeIds && item.str("target") in nodeIds && item.validOptionalObject("data") &&
+                (item["id"] == null || item["id"] == JsonNull || item.str("id")?.isNotBlank() == true) &&
+                (item["animated"] == null || item["animated"] == JsonNull || item["animated"] == JsonPrimitive(true) || item["animated"] == JsonPrimitive(false))
+        }
+        val edgeIds = flows?.mapNotNull { it.asObj()?.str("id") }.orEmpty()
+        val knownFieldsValid = obj["id"].asPrim()?.takeUnless { it.isString }?.intOrNull == workflowId &&
+            obj["name"].asPrim()?.isString == true && obj.validOptionalText("description", "timer", "trigger_type", "event_type") &&
+            obj.validOptionalObject("event_conditions", "execution_config") &&
+            obj.validOptionalNumber("definition_revision", integer = true) && (obj.int("definition_revision") ?: 0) >= 0 &&
+            (obj["execution_config"].asObj()?.validOptionalNumber("max_workers", integer = true) != false)
+        val parsed = parseWorkflowObject(obj)
+        if (!actionsValid || !flowsValid || !knownFieldsValid || nodeIds.toSet().size != nodeIds.size ||
+            edgeIds.toSet().size != edgeIds.size || parsed == null || parsed.name.isBlank()) {
+            return Result.failure(IllegalStateException("工作流详情不完整，请重试"))
+        }
+        return Result.success(parsed.copy(definitionLoaded = true))
     }
 
-    /** 拉取可用工作流动作节点目录（`GET /api/v1/workflow/actions`）。 */
-    suspend fun fetchWorkflowActionCatalog(): List<WorkflowActionCatalogDto> {
-        val resp = authedRequest(listOf("workflow", "actions")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val type = obj.str("type") ?: return@mapNotNull null
-            val dataObj = obj["data"].asObj()
-            WorkflowActionCatalogDto(
-                type = type,
-                name = obj.str("name") ?: type,
-                description = obj.str("description") ?: "",
-                dataJson = dataObj?.toString() ?: "{}",
-            )
+    /** 动作目录读取失败保留错误，禁止将缺失目录解释成没有可用动作。 */
+    suspend fun fetchWorkflowActionCatalog(): Result<List<WorkflowActionCatalogDto>> {
+        val root = readEditableResource(listOf("workflow", "actions")).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("actions").asArr()
+            ?: return Result.failure(IllegalStateException("动作目录格式错误，请重试"))
+        val catalog = rows.map { element ->
+            val obj = element.asObj() ?: return Result.failure(IllegalStateException("动作目录不完整，请重试"))
+            val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return Result.failure(IllegalStateException("动作目录不完整，请重试"))
+            if (obj["data"] != null && obj["data"] != JsonNull && obj["data"] !is JsonObject) return Result.failure(IllegalStateException("动作参数格式错误，请重试"))
+            WorkflowActionCatalogDto(type, obj.str("name") ?: type, obj.str("description") ?: "", obj["data"].asObj()?.toString() ?: "{}")
         }
+        return Result.success(catalog)
     }
 
     /** 新增工作流（`POST /api/v1/workflow/`，与 iOS `NativeWorkflowsPage` 一致）。 */
@@ -5116,26 +5665,58 @@ class MoviePilotRepository(context: Context) {
             trailingSlash = true,
         ).getOrNull() ?: return false to "请求失败"
         val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        val ok = resp.status in 200..299 && obj?.get("success") == JsonPrimitive(true)
         return ok to (obj?.str("message") ?: if (ok) "已创建工作流「${name.trim()}」" else "创建失败（HTTP ${resp.status}）")
     }
 
-    /** 保存/更新工作流定义、节点与连线（`PUT /api/v1/workflow/{id}`）。 */
-    suspend fun updateWorkflow(workflow: WorkflowItemDto): Pair<Boolean, String> {
-        val body = serializeWorkflowBody(workflow)
-        val resp = authedRequest(
-            segments = listOf("workflow", workflow.id.toString()),
-            method = "PUT",
-            body = body,
-        ).getOrNull() ?: return false to "请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        return ok to (obj?.str("message") ?: if (ok) "已保存工作流「${workflow.name.trim()}」" else "保存失败（HTTP ${resp.status}）")
+    /** 比较可编辑定义，排除运行状态、次数和执行时间，避免运行态变化造成假冲突。 */
+    private fun workflowDefinition(workflow: WorkflowItemDto): JsonObject {
+        val runtimeKeys = setOf(
+            "state",
+            "result",
+            "run_count",
+            "current_action",
+            "context",
+            "execution_state",
+            "add_time",
+            "last_time",
+            "definition_revision",
+            "expected_definition_revision",
+        )
+        return JsonObject(json.parseToJsonElement(serializeWorkflowBody(workflow)).asObj()!!.filterKeys { it !in runtimeKeys })
     }
 
-    suspend fun fetchWorkflowShares(page: Int = 1): List<WorkflowShareDto> {
-        val resp = authedRequest(listOf("workflow", "shares"), query = listOf("page" to page.toString(), "count" to "20")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
+    /** 保存前复读完整详情并携带定义版本，服务端 CAS 负责阻止 GET 到 PUT 间的丢更新。 */
+    suspend fun updateWorkflow(workflow: WorkflowItemDto, baseline: WorkflowItemDto): WorkflowUpdateResult {
+        if (!baseline.definitionLoaded || workflow.id != baseline.id || workflow.id <= 0) return WorkflowUpdateResult(false, "请先成功加载完整工作流详情")
+        val expectedRevision = baseline.definitionRevision
+            ?: return WorkflowUpdateResult(false, "工作流详情缺少版本信息，草稿已保留；请升级后端后重试")
+        val latest = fetchWorkflowDetail(workflow.id).getOrElse { return WorkflowUpdateResult(false, "无法确认最新工作流，草稿已保留，请重试") }
+        if (latest.definitionRevision == null) return WorkflowUpdateResult(false, "后端暂不支持工作流版本保护，请升级后端后重试；草稿已保留")
+        if (latest.definitionRevision != expectedRevision || workflowDefinition(latest) != workflowDefinition(baseline)) {
+            return WorkflowUpdateResult(false, "工作流已被其他操作修改，草稿已保留，请重新打开后核对")
+        }
+        if (workflowDefinition(workflow) == workflowDefinition(baseline)) return WorkflowUpdateResult(true, "没有需要保存的修改", expectedRevision)
+        val body = serializeWorkflowBody(workflow.copy(definitionRevision = expectedRevision, rawJson = latest.rawJson))
+        val resp = authedRequest(listOf("workflow", workflow.id.toString()), method = "PUT", body = body)
+            .getOrNull() ?: return WorkflowUpdateResult(false, "请求失败，草稿已保留")
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        if (resp.status == 409) return WorkflowUpdateResult(false, "工作流已被其他操作修改，草稿已保留，请重新打开后核对")
+        val ok = resp.status in 200..299 && obj?.get("success") == JsonPrimitive(true)
+        return WorkflowUpdateResult(
+            ok,
+            obj?.str("message") ?: if (ok) "已保存工作流「${workflow.name.trim()}」" else "保存失败（HTTP ${resp.status}），草稿已保留",
+            if (ok) expectedRevision + 1 else null,
+        )
+    }
+
+    /** 社区工作流读取失败显式返回错误，保留原有列表供重试。 */
+    suspend fun fetchWorkflowShares(page: Int = 1): Result<List<WorkflowShareDto>> {
+        val root = readEditableResource(listOf("workflow", "shares"), query = listOf("page" to page.toString(), "count" to "20"))
+            .getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: root.asObj()?.get("items").asArr() ?: root.asObj()?.get("list").asArr()
+            ?: return Result.failure(IllegalStateException("社区工作流列表格式错误，请重试"))
+        return Result.success(rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             WorkflowShareDto(
                 id = obj.int("id") ?: 0,
@@ -5148,7 +5729,7 @@ class MoviePilotRepository(context: Context) {
                 date = obj.str("date") ?: "",
                 rawJson = obj.toString(),
             )
-        }
+        })
     }
 
     /** 立即执行指定工作流（`POST /api/v1/workflow/{id}/run?from_begin=...`）。 */
@@ -6631,7 +7212,7 @@ class MoviePilotRepository(context: Context) {
         val auth = _session.value as? SessionState.Authenticated ?: return null
         if (!RustCoreBridge.containsUrl(auth.serverUrl, url)) return null
         val resp = runCatching {
-            transport.execute(url = url, method = "GET", token = auth.token)
+            transport.execute(url = url, method = "GET", token = auth.token, cookieRequest = captureRequestCookies(auth))
         }.getOrNull() ?: return null
         return if (resp.status in 200..299 && resp.body.isNotBlank()) resp.body else null
     }
@@ -6677,7 +7258,8 @@ class MoviePilotRepository(context: Context) {
         val ext = fileName.substringAfterLast('.', "")
         val payload = """{"storage":"${esc(storage)}","type":"file","path":"${esc(path)}","name":"${esc(fileName)}","extension":"${esc(ext)}"}"""
         val ok = runCatching {
-            transport.downloadToFile(url = url, method = "POST", token = auth.token, body = payload, destFile = destFile)
+            transport.downloadToFile(url = url, method = "POST", token = auth.token, body = payload, destFile = destFile,
+                cookieRequest = captureRequestCookies(auth))
         }.getOrDefault(false)
         return if (ok) destFile else null
     }
@@ -6937,6 +7519,7 @@ class MoviePilotRepository(context: Context) {
                 method = method.uppercase(),
                 token = auth.token,
                 body = if (method.uppercase() in listOf("POST", "PUT", "PATCH")) paramsJson ?: "{}" else null,
+                cookieRequest = captureRequestCookies(auth),
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -6954,27 +7537,24 @@ class MoviePilotRepository(context: Context) {
     }
 
     /** 返回当前同源鉴权头（Authorization + Cookie + Cloudflare Access 网关令牌），专供 Media3 / MPV 播放与字幕预取复用。 */
-    fun buildPlaybackHeaders(targetUrl: String): Map<String, String> {
-        val auth = _session.value as? SessionState.Authenticated ?: return emptyMap()
-        if (!RustCoreBridge.containsUrl(auth.serverUrl, targetUrl)) return emptyMap()
+    fun buildPlaybackHeaders(targetUrl: String): Map<String, String> = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized emptyMap()
+        if (!RustCoreBridge.containsUrl(auth.serverUrl, targetUrl)) return@synchronized emptyMap()
         val map = mutableMapOf<String, String>()
         if (auth.token.isNotBlank()) map["Authorization"] = "Bearer ${auth.token}"
-        val rawCookie = transport.exportCookieHeader(targetUrl)
-        val cfToken = cloudflareOAuth.accessTokenForUrl(targetUrl)
-        val mergedCookie = if (!cfToken.isNullOrBlank()) {
-            RustCoreBridge.mergeCloudflareAccessCookie(rawCookie, cfToken)
-        } else {
-            rawCookie
-        }
-        if (mergedCookie.isNotBlank()) map["Cookie"] = mergedCookie
+        val cookies = transport.captureCookieRequest(targetUrl, auth.token)
+        val rawCookie = transport.exportCookieHeader(targetUrl, cookies)
+        val cfToken = cookies.cloudflareToken
+        if (rawCookie.isNotBlank()) map["Cookie"] = rawCookie
         if (!cfToken.isNullOrBlank()) map["cf-access-token"] = cfToken
-        return map
+        map
     }
 
     /** 导出同源 Cookie 条目，专供 Vue 模块联邦插件隔离 WebView 写入 `CookieManager`。 */
-    fun exportOriginCookieEntries(): List<String> {
-        val auth = _session.value as? SessionState.Authenticated ?: return emptyList()
-        return transport.exportSetCookieEntries(auth.serverUrl)
+    fun exportOriginCookieEntries(): List<String> = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized emptyList()
+        val baseUrl = "${auth.serverUrl.trimEnd('/')}/"
+        transport.exportSetCookieEntries(baseUrl, transport.captureCookieRequest(baseUrl, auth.token))
     }
 
     /** 查询当前管理员实例环境变量中的匿名版本统计开关与服务地址（失败返回 `null`）。 */
@@ -7065,23 +7645,126 @@ class MoviePilotRepository(context: Context) {
 
     // ==================== AI 智能助手（全量对齐 iOS `/api/v1/message/agent/*`） ====================
 
-    suspend fun fetchAgentCommands(): List<AgentCommandDto> {
-        val resp = authedRequest(listOf("message", "agent", "commands")).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            val cmd = o.str("command") ?: o.str("name") ?: return@mapNotNull null
+    /** 同一认证代次共用唯一会话控制器，普通离页不会丢失仍在执行的流。 */
+    fun agentConversationController(
+        snapshot: AgentConversationSessionSnapshot,
+        initialSessionId: String,
+        dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    ): AgentConversationController? = synchronized(sessionLock) {
+        if (agentConversationAuth(snapshot) == null) return@synchronized null
+        cachedAgentConversation?.takeIf { it.first === snapshot }?.second
+            ?: AgentConversationController(agentConversationService(snapshot), snapshot.scopeId, initialSessionId, dispatcher)
+                .also { cachedAgentConversation = snapshot to it }
+    }
+
+    /** 创建固定认证归属的实际网络服务；每个异步返回再次校验，旧响应不能提交到新登录。 */
+    fun agentConversationService(snapshot: AgentConversationSessionSnapshot): AgentConversationService =
+        object : AgentConversationService {
+            /** 原认证资格在同身份重登时也会失效。 */
+            override fun isCurrentScope(): Boolean = isAgentConversationSessionCurrent(snapshot)
+
+            /** 使用同一严格 codec 保留历史原始字段与服务端会话身份。 */
+            override suspend fun history(sessionId: String): AgentConversationHistory {
+                val response = agentConversationRequest(snapshot, listOf("sessions", sessionId))
+                return AgentConversationCodec.history(agentConversationData(response))
+            }
+
+            /** callback 的业务失败仍交付完整信封，由唯一事务决定是否改变选择和续发。 */
+            override suspend fun callback(payload: JsonObject): JsonElement = Json.parseToJsonElement(
+                agentConversationRequest(snapshot, listOf("callback"), "POST", payload.toString()).body,
+            )
+
+            /** stopped=false 是合法的“无进行中任务”，HTTP 成功不等于业务停止成功。 */
+            override suspend fun stop(sessionId: String): Boolean {
+                val data = agentConversationData(
+                    agentConversationRequest(snapshot, listOf("sessions", sessionId, "stop"), "POST"),
+                ) as? JsonObject ?: error("停止结果格式无效")
+                val stopped = data["stopped"] as? JsonPrimitive ?: error("停止结果格式无效")
+                if (stopped.isString) error("停止结果格式无效")
+                return stopped.booleanOrNull ?: error("停止结果格式无效")
+            }
+
+            /** 首次发送前固定凭据和认证回调，帧交付前拒绝跨认证代次结果。 */
+            override fun stream(payload: JsonObject): Flow<NativeAgentSseFrame> = flow {
+                val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(snapshot)
+                val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "stream"))
+                transport.streamAgentSse(url, auth.token, payload.toString(), onAuthFailure, cookieRequest = cookieRequest).collect { frame ->
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentScope()) throw CancellationException("Agent 认证资格已撤销")
+                    emit(frame)
+                }
+            }
+        }
+
+    /** 在认证锁内固定真正发起请求的身份和撤销回调，不能在 IO 线程重新捕获新会话。 */
+    private fun captureAgentConversationAuth(
+        snapshot: AgentConversationSessionSnapshot,
+    ): Triple<SessionState.Authenticated, () -> Unit, NativeCookieRequest> = synchronized(sessionLock) {
+        val auth = agentConversationAuth(snapshot) ?: throw CancellationException("Agent 认证资格已撤销")
+        val onAuthFailure: () -> Unit = {
+            synchronized(sessionLock) {
+                if (agentConversationAuth(snapshot) != null) logout("登录状态已过期，请重新登录")
+            }
+        }
+        Triple(auth, onAuthFailure, transport.captureCookieRequest(auth.serverUrl, auth.token))
+    }
+
+    /** Agent REST 共用可取消真实传输与固定代次；拒绝把网络或业务失败折叠为空历史。 */
+    private suspend fun agentConversationRequest(
+        snapshot: AgentConversationSessionSnapshot,
+        path: List<String>,
+        method: String = "GET",
+        body: String? = null,
+        query: List<Pair<String, String>> = emptyList(),
+    ): NativeHttpResponse {
+        currentCoroutineContext().ensureActive()
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(snapshot)
+        val response = transport.execute(
+            url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent") + path, query),
+            method = method, token = auth.token, body = body, cancellable = true,
+            authFailureHandlerOverride = onAuthFailure, cookieRequest = cookieRequest,
+        )
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(snapshot)) throw CancellationException("Agent 认证资格已撤销")
+        if (response.status !in 200..299) error("智能助手请求失败 (HTTP ${response.status})")
+        return response
+    }
+
+    /** 标准信封必须明确业务成功；错误体不直接展示，避免泄漏服务地址或内部信息。 */
+    private fun agentConversationData(response: NativeHttpResponse): JsonElement {
+        val envelope = Json.parseToJsonElement(response.body) as? JsonObject ?: error("智能助手结果格式无效")
+        val success = envelope["success"] as? JsonPrimitive ?: error("智能助手结果格式无效")
+        if (success.isString || success.booleanOrNull != true) error("智能助手请求未成功，请重试")
+        return envelope["data"]?.takeUnless { it == JsonNull } ?: error("智能助手结果缺少数据")
+    }
+
+    /** 读取当前认证可用指令；请求失败明确抛出，页面保留原目录并提示重试。 */
+    suspend fun fetchAgentCommands(
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): List<AgentCommandDto> {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val data = agentConversationData(agentConversationRequest(pinned, listOf("commands"))) as? JsonArray
+            ?: error("智能助手指令格式无效")
+        return data.map { el ->
+            val o = el.asObj() ?: error("智能助手指令格式无效")
+            val cmd = o.str("command") ?: o.str("name") ?: error("智能助手指令格式无效")
             AgentCommandDto(command = cmd, description = o.str("description") ?: "")
         }
     }
 
-    suspend fun fetchAgentSessions(page: Int = 1, count: Int = 30): List<AgentSessionSummaryDto> {
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "sessions"),
-            query = listOf("page" to page.toString(), "count" to count.toString()),
-        ).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val o = el.asObj() ?: return@mapNotNull null
-            val sid = o.str("session_id") ?: o.str("id") ?: return@mapNotNull null
+    /** 历史目录绑定原认证快照；空目录和读取失败保持不同结果。 */
+    suspend fun fetchAgentSessions(
+        page: Int = 1,
+        count: Int = 30,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): List<AgentSessionSummaryDto> {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val data = agentConversationData(agentConversationRequest(
+            pinned, listOf("sessions"), query = listOf("page" to page.toString(), "count" to count.toString()),
+        )) as? JsonArray ?: error("会话目录格式无效")
+        return data.map { el ->
+            val o = el.asObj() ?: error("会话目录格式无效")
+            val sid = o.str("session_id") ?: o.str("id") ?: error("会话目录格式无效")
             AgentSessionSummaryDto(
                 sessionId = sid,
                 title = o.str("title")?.takeIf { it.isNotBlank() } ?: "新对话",
@@ -7092,177 +7775,105 @@ class MoviePilotRepository(context: Context) {
         }
     }
 
-    suspend fun fetchAgentSessionDetail(sessionId: String): Pair<List<AgentChatMessageDto>, Boolean>? {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId)).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val isProcessing = obj.bool("is_processing") ?: false
-        val rawMsgs = obj["messages"].asArr() ?: JsonArray(emptyList())
-        val parsed = rawMsgs.mapIndexedNotNull { idx, el ->
-            val m = el.asObj() ?: return@mapIndexedNotNull null
-            val role = m.str("role") ?: "assistant"
-            val content = m.str("content") ?: m.str("message") ?: ""
-            val tools = m["tools"].asArr()?.mapNotNull { tEl ->
-                val to = tEl.asObj() ?: return@mapNotNull null
-                AgentToolEntryDto(
-                    id = to.str("id") ?: "t-$idx",
-                    toolName = to.str("tool_name") ?: "",
-                    message = to.str("message") ?: to.str("tool_name") ?: "调用工具",
-                    structured = to.bool("structured") ?: true,
-                    status = to.str("status") ?: "done",
-                )
-            } ?: emptyList()
-            val attachments = m["attachments"].asArr()?.mapNotNull { aEl ->
-                val ao = aEl.asObj() ?: return@mapNotNull null
-                AgentAttachmentDto(
-                    kind = ao.str("kind") ?: "file",
-                    ref = ao.str("ref") ?: "",
-                    url = resolveImageUrl(ao.str("url")) ?: ao.str("url") ?: "",
-                    downloadUrl = resolveImageUrl(ao.str("download_url")) ?: ao.str("download_url") ?: "",
-                    name = ao.str("name") ?: "",
-                    mimeType = ao.str("mime_type") ?: "",
-                    size = ao.lng("size") ?: 0L,
-                    localPath = ao.str("local_path") ?: "",
-                )
-            } ?: emptyList()
-            val choices = m["choices"].asArr()?.mapNotNull { cEl ->
-                parseChoiceCard(cEl.asObj())
-            } ?: emptyList()
-            if (role != "user" && content.isBlank() && tools.isEmpty() && attachments.isEmpty() && choices.isEmpty()) {
-                return@mapIndexedNotNull null
-            }
-            AgentChatMessageDto(
-                id = m.str("id") ?: "msg-$idx-${System.currentTimeMillis()}",
-                role = role,
-                content = content,
-                tools = tools,
-                attachments = attachments,
-                choices = choices,
-                isProtected = m.bool("is_protected") ?: false,
-            )
-        }
-        return parsed to isProcessing
+    /** 只有原认证代次的服务端业务成功才报告删除成功。 */
+    suspend fun deleteAgentSession(
+        sessionId: String,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): Boolean {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val response = agentConversationRequest(pinned, listOf("sessions", sessionId), "DELETE")
+        val envelope = Json.parseToJsonElement(response.body) as? JsonObject ?: return false
+        val success = envelope["success"] as? JsonPrimitive ?: return false
+        return !success.isString && success.booleanOrNull == true
     }
 
-    private fun parseChoiceCard(obj: JsonObject?): AgentChoiceCardDto? {
-        if (obj == null) return null
-        val buttons = obj["buttons"].asArr()?.flatMap { rowEl ->
-            when (rowEl) {
-                is JsonArray -> rowEl.mapNotNull { b ->
-                    val bo = b.asObj() ?: return@mapNotNull null
-                    AgentChoiceButtonDto(
-                        label = bo.str("label") ?: bo.str("text") ?: return@mapNotNull null,
-                        callbackData = bo.str("callback_data") ?: bo.str("data") ?: "",
-                    )
-                }
-                is JsonObject -> listOfNotNull(
-                    rowEl.str("label")?.let { AgentChoiceButtonDto(it, rowEl.str("callback_data") ?: "") },
-                )
-                else -> emptyList()
-            }
-        } ?: emptyList()
-        if (buttons.isEmpty()) return null
-        return AgentChoiceCardDto(
-            id = obj.str("id") ?: UUID.randomUUID().toString(),
-            title = obj.str("title") ?: obj.str("prompt") ?: "",
-            buttons = buttons,
-            selectedLabel = obj.str("selected_label"),
-        )
-    }
-
-    suspend fun deleteAgentSession(sessionId: String): Boolean {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId), method = "DELETE").getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
-    suspend fun stopAgentSession(sessionId: String): Boolean {
-        val resp = authedRequest(listOf("message", "agent", "sessions", sessionId, "stop"), method = "POST").getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
-    suspend fun saveAgentSessionDisplay(sessionId: String, title: String, messagesJson: String): Boolean {
-        val body = """{"title":"${esc(title.take(40))}","messages":$messagesJson}"""
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "sessions", sessionId, "display"),
-            method = "PUT",
-            body = body,
-        ).getOrNull()
-        return resp != null && resp.status in 200..299
-    }
-
+    /** 上传回执必须符合真实附件合同并匹配完整字节；取消和认证撤销保持取消语义。 */
     suspend fun uploadAgentAttachment(
         sessionId: String,
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
     ): AgentAttachmentDto? {
-        val auth = _session.value as? SessionState.Authenticated ?: return null
+        if (!isAgentAttachmentSizeAllowed(bytes.size.toLong())) return null
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(pinned)
         val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "upload"))
-        val resp = runCatching {
+        val resp = try {
             transport.uploadMultipart(
-                url = url,
-                token = auth.token,
-                fieldName = "file",
-                fileName = fileName,
-                mimeType = mimeType,
-                bytes = bytes,
-                formFields = mapOf("session_id" to sessionId),
+                url = url, token = auth.token, fieldName = "file", fileName = fileName,
+                mimeType = mimeType, bytes = bytes, formFields = mapOf("session_id" to sessionId),
+                authFailureHandlerOverride = onAuthFailure, cookieRequest = cookieRequest,
             )
-        }.getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val ref = obj.str("ref") ?: obj.str("url") ?: return null
-        val rawUrl = obj.str("url") ?: ""
-        val rawDl = obj.str("download_url") ?: rawUrl
-        val inferredKind = obj.str("kind")?.takeIf { it.isNotBlank() } ?: when {
-            mimeType.startsWith("image/") -> "image"
-            mimeType.startsWith("audio/") -> "audio"
-            else -> "file"
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
+            return null
         }
-        return AgentAttachmentDto(
-            kind = inferredKind,
-            ref = ref,
-            url = if (rawUrl.isNotBlank()) (resolveImageUrl(rawUrl) ?: rawUrl) else "",
-            downloadUrl = if (rawDl.isNotBlank()) (resolveImageUrl(rawDl) ?: rawDl) else "",
-            name = obj.str("name") ?: fileName,
-            mimeType = obj.str("mime_type") ?: mimeType,
-            size = obj.lng("size") ?: bytes.size.toLong(),
-            localPath = obj.str("local_path") ?: "",
-        )
-    }
-
-    suspend fun triggerAgentCallback(
-        sessionId: String,
-        callbackData: String,
-        originalMessageId: String,
-    ): Pair<String, String>? {
-        val body = """{"session_id":"${esc(sessionId)}","callback_data":"${esc(callbackData)}","original_message_id":"${esc(originalMessageId)}"}"""
-        val resp = authedRequest(
-            segments = listOf("message", "agent", "callback"),
-            method = "POST",
-            body = body,
-        ).getOrNull() ?: return null
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
-        val msg = obj.str("message").orEmpty()
-        val display = obj.str("display_message") ?: msg
-        return msg to display
+        return runCatching {
+            val raw = agentConversationData(resp)
+            val item = AgentConversationCodec.validateEvent("attachment", buildJsonObject { put("attachment", raw) })
+                .attachment ?: return null
+            if (item.ref.isNullOrBlank() || item.size != bytes.size.toLong() || item.status != "ready" ||
+                item.sha256 == null || !item.sha256!!.equals(sha256Hex(bytes), ignoreCase = true)) return null
+            AgentAttachmentDto(
+                kind = item.kind, ref = item.ref!!,
+                url = resolveAgentAttachmentUrl(item.url, auth),
+                downloadUrl = resolveAgentAttachmentUrl(item.downloadUrl ?: item.url, auth),
+                name = item.name ?: fileName, mimeType = item.mimeType ?: mimeType,
+                size = item.size!!, sha256 = item.sha256!!, localPath = item.localPath.orEmpty(),
+            )
+        }.getOrNull()
     }
 
-    fun streamAgentChatPayload(payloadJson: String): Flow<SseEventFfi>? {
-        val auth = _session.value as? SessionState.Authenticated ?: return null
-        val url = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("message", "agent", "stream"))
-        return transport.streamSse(
-            url = url,
-            token = auth.token,
-            bodyJson = payloadJson,
-            extraHeaders = mapOf("X-MoviePilot-Agent-Interaction" to "1"),
+    /** 附件下载固定认证代次与原回调，跨源地址不携带实例凭据，旧回执不交付页面。 */
+    suspend fun fetchAgentAttachmentBytes(
+        attachment: AgentAttachmentDto,
+        snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+    ): ByteArray? {
+        val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
+        val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(pinned)
+        val rawUrl = attachment.downloadUrl.ifBlank { attachment.url.ifBlank { attachment.ref } }
+        val url = resolveAgentAttachmentUrl(rawUrl, auth)
+        if (url.isBlank() || !isAgentAttachmentSizeAllowed(attachment.size)) return null
+        val sameOrigin = RustCoreBridge.containsUrl(auth.serverUrl, url)
+        val downloadAuthFailure: () -> Unit = if (sameOrigin) onAuthFailure else ({})
+        val bytes = transport.downloadBytesBounded(
+            url, if (sameOrigin) auth.token else null, AGENT_ATTACHMENT_MAX_BYTES,
+            authFailureHandlerOverride = downloadAuthFailure,
+            includeInstanceCredentials = sameOrigin, cookieRequest = cookieRequest,
         )
+        currentCoroutineContext().ensureActive()
+        if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
+        if (bytes == null || bytes.size.toLong() != attachment.size) return null
+        val expectedSha256 = attachment.sha256.trim()
+        if (expectedSha256.isNotEmpty() && !expectedSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
+        return bytes
     }
 
-    fun streamAgentChat(prompt: String, sessionId: String = "android-default"): Flow<SseEventFfi>? {
-        val body = """{"text":"${esc(prompt)}","display_text":"${esc(prompt)}","session_id":"${esc(sessionId)}","echo_user":true}"""
-        return streamAgentChatPayload(body)
+    /** 计算 AI 附件完整字节的小写 SHA-256，用于上传回执和受保护取回的端到端校验。 */
+    private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    /** 将后端 AI 附件相对引用补全到当前实例的受保护 API 资源路径。 */
+    private fun resolveAgentAttachmentUrl(
+        raw: String?,
+        auth: SessionState.Authenticated? = _session.value as? SessionState.Authenticated,
+    ): String {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return ""
+        val base = auth?.serverUrl?.trimEnd('/') ?: return clean
+        return when {
+            clean.startsWith("http://") || clean.startsWith("https://") -> clean
+            clean.startsWith("/api/") -> "$base$clean"
+            clean.startsWith("/message/agent/file/") -> "$base/api/v1$clean"
+            clean.startsWith("message/agent/file/") -> "$base/api/v1/$clean"
+            else -> "$base/${clean.trimStart('/')}"
+        }
     }
 
     // ==================== Agent 助手形象（`plugin/agent_pets` + `user/config/AgentPet`） ====================
@@ -7365,11 +7976,12 @@ class MoviePilotRepository(context: Context) {
     }
 
     /** 读取智能助手、资源搜索和音乐策略，仅在原会话仍活跃时同步状态流。 */
-    suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
+    suspend fun fetchGlobalAgentPolicy(expectedSession: SessionState.Authenticated? = null): AgentGlobalPolicyDto? {
         val (startingAuth, startingGen) = synchronized(sessionLock) {
+            if (expectedSession != null && _session.value !== expectedSession) return null
             (_session.value as? SessionState.Authenticated) to sessionGeneration
         }
-        val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return null
+        val resp = authedRequest(listOf("system", "global", "user"), expectedSession = startingAuth, cancellable = true).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
         val obj = extractObject(resp.body)
         val policy = if (obj == null) {
@@ -7675,6 +8287,21 @@ class MoviePilotRepository(context: Context) {
     }
 
     companion object {
+        private val sharedRepositories = java.util.WeakHashMap<Context, MoviePilotRepository>()
+
+        /** Activity、桌面配置和后台 Worker 共用进程会话，禁止旁路恢复旧令牌重置全局卡片归属。 */
+        fun shared(context: Context): MoviePilotRepository = synchronized(sharedRepositories) {
+            val application = context.applicationContext
+            sharedRepositories.getOrPut(application) { MoviePilotRepository(application) }
+        }
+
+        /** AI 附件单文件上限，与后端 Web Agent 上传合同保持一致（32 MiB）。 */
+        const val AGENT_ATTACHMENT_MAX_BYTES: Long = 32L * 1024L * 1024L
+
+        /** 判断附件字节数是否符合非空且不超过统一上限的上传合同。 */
+        fun isAgentAttachmentSizeAllowed(size: Long): Boolean =
+            size in 1L..AGENT_ATTACHMENT_MAX_BYTES
+
         /** 将媒体类型映射到公开系统默认订阅配置键（对齐 Web `useMediaSubscribe.ts`）。 */
         fun defaultSubscribeConfigKey(mediaType: String): String? =
             when (mediaType.trim().lowercase()) {

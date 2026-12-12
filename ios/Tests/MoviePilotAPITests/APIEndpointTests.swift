@@ -64,7 +64,19 @@ struct APIEndpointTests {
       try APIEndpoint(path: ["user"], maximumResponseBytes: 0)
     }
     #expect(throws: APIError.invalidEndpoint) {
-      try APIEndpoint(path: ["user"], maximumResponseBytes: 16 * 1024 * 1024 + 1)
+      try APIEndpoint(
+        path: ["user"], maximumResponseBytes: AgentAttachmentContract.maximumBytes + 1)
+    }
+    #expect(
+      (try? APIEndpoint(
+        path: ["message", "agent", "file", "id"],
+        responseContract: .payload,
+        maximumResponseBytes: AgentAttachmentContract.maximumBytes)) != nil)
+    #expect(throws: APIError.invalidEndpoint) {
+      try APIEndpoint(
+        path: ["message", "agent", "file", "id"],
+        responseContract: .payload,
+        maximumResponseBytes: AgentAttachmentContract.maximumBytes + 1)
     }
     #expect(throws: APIError.invalidEndpoint) {
       try APIEndpoint(path: ["user"], timeout: .infinity)

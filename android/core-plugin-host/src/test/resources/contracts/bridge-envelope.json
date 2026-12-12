@@ -1,0 +1,1209 @@
+{
+  "contractVersion": 1,
+  "cases": [
+    {
+      "id": "bridge-device-request",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.share",
+        "payload": {
+          "requestId": "req-fixture",
+          "title": "合成分享",
+          "text": "仅测试",
+          "url": "https://example.invalid/item"
+        }
+      },
+      "valid": true,
+      "purpose": "RPC requestId 位于 payload"
+    },
+    {
+      "id": "bridge-request-id-required",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.share",
+        "payload": {
+          "title": "合成分享",
+          "text": "仅测试",
+          "url": "https://example.invalid/item"
+        }
+      },
+      "valid": false,
+      "purpose": "有结果请求不能无关联标识"
+    },
+    {
+      "id": "bridge-major-rejected",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 3,
+        "type": "device.info",
+        "payload": {
+          "requestId": "req-fixture"
+        }
+      },
+      "valid": false,
+      "purpose": "未知大版本明确拒绝"
+    },
+    {
+      "id": "bridge-unknown-method",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.unknown",
+        "payload": {
+          "requestId": "req-fixture"
+        }
+      },
+      "valid": false,
+      "purpose": "未知消息不能被自由对象接受"
+    },
+    {
+      "id": "bridge-response-success",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "bridge.response",
+        "payload": {
+          "requestId": "req-fixture",
+          "ok": true,
+          "data": {
+            "outcome": "opened",
+            "completed": false,
+            "cancelled": false
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "成功封套之后仍须按关联请求验证结果"
+    },
+    {
+      "id": "bridge-response-failure",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "bridge.response",
+        "payload": {
+          "requestId": "req-fixture",
+          "ok": false,
+          "error": {
+            "code": "PERMISSION_DENIED",
+            "status": 403,
+            "message": "合成拒绝"
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "取消与错误不混同"
+    },
+    {
+      "id": "bridge-response-both",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "bridge.response",
+        "payload": {
+          "requestId": "req-fixture",
+          "ok": true,
+          "data": {},
+          "error": {
+            "code": "FAIL",
+            "message": "合成失败"
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "成功错误互斥"
+    },
+    {
+      "id": "bridge-response-missing-data",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "bridge.response",
+        "payload": {
+          "requestId": "req-fixture",
+          "ok": true
+        }
+      },
+      "valid": false,
+      "purpose": "不能把缺失结果默认为成功空对象"
+    },
+    {
+      "id": "bridge-event",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.event",
+        "payload": {
+          "event": "audio.remoteCommand",
+          "data": {
+            "command": "seek",
+            "positionMs": 1500
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "事件数据按具体事件校验"
+    },
+    {
+      "id": "bridge-event-missing-position",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.event",
+        "payload": {
+          "event": "audio.remoteCommand",
+          "data": {
+            "command": "seek"
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "seek 不能忽略目标位置"
+    },
+    {
+      "id": "bridge-fire-and-forget-haptic",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "device.haptic",
+        "payload": {
+          "style": "selection"
+        }
+      },
+      "valid": true,
+      "purpose": "既有单向触觉调用允许无 requestId"
+    },
+    {
+      "id": "bridge-plugin-close-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.close",
+        "payload": {
+          "mountId": "mount-fixture"
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend hostSdk close 携带当前挂载身份"
+    },
+    {
+      "id": "bridge-plugin-close-invalid-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.close",
+        "payload": {
+          "mountId": 7
+        }
+      },
+      "valid": false,
+      "purpose": "关闭容器的挂载身份不能是数字"
+    },
+    {
+      "id": "bridge-plugin-action-save",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.action",
+        "payload": {
+          "mountId": "mount-fixture",
+          "payload": {
+            "type": "save",
+            "pluginId": "fixture"
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend PluginShellHost 配置保存使用嵌套业务动作"
+    },
+    {
+      "id": "bridge-plugin-action-switch",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.action",
+        "payload": {
+          "mountId": "mount-fixture",
+          "payload": {
+            "type": "switch",
+            "surface": "dataPage"
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend PluginShellHost 切换表面使用同一动作封套"
+    },
+    {
+      "id": "bridge-plugin-action-component",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.action",
+        "payload": {
+          "mountId": "",
+          "payload": {
+            "type": "custom",
+            "value": [
+              1,
+              true,
+              null
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "组件动作 payload 保留显式业务 JSON 扩展点"
+    },
+    {
+      "id": "bridge-plugin-action-missing-payload",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.action",
+        "payload": {
+          "mountId": "mount-fixture"
+        }
+      },
+      "valid": false,
+      "purpose": "组件动作必须包含业务 payload"
+    },
+    {
+      "id": "bridge-plugin-action-invalid-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.action",
+        "payload": {
+          "mountId": false,
+          "payload": {}
+        }
+      },
+      "valid": false,
+      "purpose": "组件动作挂载身份必须是字符串"
+    },
+    {
+      "id": "bridge-plugin-minimize-metadata",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.minimize",
+        "payload": {
+          "requestId": "native-fixture",
+          "mountId": "mount-fixture",
+          "pluginId": "fixture",
+          "pluginName": "合成插件",
+          "title": "合成任务",
+          "mode": "mini",
+          "isPlaying": true,
+          "actions": [
+            {
+              "id": "pause",
+              "label": "暂停",
+              "icon": "mdi-pause",
+              "active": true
+            }
+          ],
+          "keepOutsideApp": false,
+          "requestOverlayPermission": false
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend hostSdk minimize 包含三个宿主元字段和明确关联标识"
+    },
+    {
+      "id": "bridge-plugin-minimize-missing-request",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.minimize",
+        "payload": {
+          "mountId": "mount-fixture",
+          "pluginId": "fixture",
+          "pluginName": "合成插件"
+        }
+      },
+      "valid": false,
+      "purpose": "最小化异步调用不得缺失 requestId"
+    },
+    {
+      "id": "bridge-plugin-minimize-invalid-mode",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.minimize",
+        "payload": {
+          "requestId": "native-fixture",
+          "mountId": "mount-fixture",
+          "pluginId": "fixture",
+          "pluginName": "合成插件",
+          "mode": "fullscreen"
+        }
+      },
+      "valid": false,
+      "purpose": "保留元字段不能放宽胶囊模式枚举"
+    },
+    {
+      "id": "bridge-plugin-capsule-metadata",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.capsule.update",
+        "payload": {
+          "mountId": "mount-fixture",
+          "pluginId": "fixture",
+          "title": "合成播放",
+          "subtitle": "合成副标题",
+          "statusText": "播放中",
+          "iconUrl": "https://example.invalid/icon.png",
+          "mode": "jump",
+          "isPlaying": true,
+          "actions": [
+            {
+              "id": "pause",
+              "label": "暂停",
+              "destructive": false
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend hostSdk updateCapsule 携带挂载及插件身份"
+    },
+    {
+      "id": "bridge-plugin-capsule-invalid-state",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.capsule.update",
+        "payload": {
+          "mountId": "mount-fixture",
+          "pluginId": "fixture",
+          "isPlaying": "true"
+        }
+      },
+      "valid": false,
+      "purpose": "胶囊播放状态必须是布尔值"
+    },
+    {
+      "id": "bridge-plugin-restore-metadata",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.restore",
+        "payload": {
+          "requestId": "native-fixture",
+          "mountId": "mount-fixture",
+          "pluginId": "fixture"
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend hostSdk restore 携带挂载及插件身份"
+    },
+    {
+      "id": "bridge-plugin-restore-missing-request",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.restore",
+        "payload": {
+          "mountId": "mount-fixture",
+          "pluginId": "fixture"
+        }
+      },
+      "valid": false,
+      "purpose": "恢复窗口异步调用不得缺失 requestId"
+    },
+    {
+      "id": "bridge-agent-pet-interacting-active",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.interacting",
+        "payload": {
+          "active": true
+        }
+      },
+      "valid": true,
+      "purpose": "三端消费者实际读取 active 交互状态"
+    },
+    {
+      "id": "bridge-agent-pet-interacting-inactive",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.interacting",
+        "payload": {
+          "active": false
+        }
+      },
+      "valid": true,
+      "purpose": "结束交互的 false 是合法状态"
+    },
+    {
+      "id": "bridge-agent-pet-interacting-wrong-field",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.interacting",
+        "payload": {
+          "interacting": true
+        }
+      },
+      "valid": false,
+      "purpose": "错误字段 interacting 不能代替 active"
+    },
+    {
+      "id": "bridge-agent-pet-interacting-invalid-active",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.interacting",
+        "payload": {
+          "active": "true"
+        }
+      },
+      "valid": false,
+      "purpose": "宠物交互状态必须是布尔值"
+    },
+    {
+      "id": "bridge-plugin-mounted-duration",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mounted",
+        "payload": {
+          "mountId": "mount-fixture",
+          "title": "合成插件",
+          "durationMs": 12
+        }
+      },
+      "valid": true,
+      "purpose": "Frontend PluginShellHost 每次成功挂载返回非负整数耗时"
+    },
+    {
+      "id": "bridge-plugin-mounted-invalid-duration",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mounted",
+        "payload": {
+          "mountId": "mount-fixture",
+          "durationMs": -1
+        }
+      },
+      "valid": false,
+      "purpose": "挂载耗时不能为负数"
+    },
+    {
+      "id": "bridge-agent-emit-source",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.emit",
+        "payload": {
+          "name": "fixture.completed",
+          "source": "fixture",
+          "data": {
+            "count": 1
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "已分发 shell 的 Agent SDK 发送 name/source/data"
+    },
+    {
+      "id": "bridge-agent-emit-invalid-source",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.emit",
+        "payload": {
+          "name": "fixture.completed",
+          "source": false,
+          "data": {}
+        }
+      },
+      "valid": false,
+      "purpose": "Agent 插件事件来源必须为非空字符串"
+    },
+    {
+      "id": "bridge-agent-anchor-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.anchor",
+        "payload": {
+          "mountId": "mount-fixture",
+          "rect": {
+            "x": 10,
+            "y": 20,
+            "width": 80,
+            "height": 90
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "已分发 shell 的宠物锚点消息携带 mountId"
+    },
+    {
+      "id": "bridge-agent-anchor-clear",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.anchor",
+        "payload": {
+          "mountId": "mount-fixture",
+          "rect": null
+        }
+      },
+      "valid": true,
+      "purpose": "宠物卸载通过带挂载身份的 null rect 清除锚点"
+    },
+    {
+      "id": "bridge-agent-anchor-invalid-rect",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.anchor",
+        "payload": {
+          "mountId": "mount-fixture",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": "80",
+            "height": 90
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "宠物锚点尺寸必须为数值"
+    },
+    {
+      "id": "bridge-agent-interacting-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.interacting",
+        "payload": {
+          "mountId": "mount-fixture",
+          "active": true
+        }
+      },
+      "valid": true,
+      "purpose": "已分发 shell 的交互状态同时携带 mountId 和 active"
+    },
+    {
+      "id": "bridge-agent-say-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.say",
+        "payload": {
+          "mountId": "mount-fixture",
+          "text": "合成提示",
+          "duration": 3500
+        }
+      },
+      "valid": true,
+      "purpose": "已分发 shell 的宠物气泡消息携带 mountId"
+    },
+    {
+      "id": "bridge-agent-say-invalid-text",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.pet.say",
+        "payload": {
+          "mountId": "mount-fixture",
+          "text": null,
+          "duration": 3500
+        }
+      },
+      "valid": false,
+      "purpose": "宠物气泡正文必须为字符串"
+    },
+    {
+      "id": "bridge-agent-pet-mount",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mount",
+        "payload": {
+          "mountId": "pet-fixture",
+          "pluginId": "fixture",
+          "sourcePluginId": "fixture",
+          "pluginName": "合成插件",
+          "pluginVersion": "1.0.0",
+          "surface": "agentPet",
+          "exposeComponent": "AgentPet",
+          "agentPet": {
+            "key": "fixture",
+            "mode": "renderer",
+            "bubbles": "host",
+            "name": "合成助手"
+          },
+          "agentHostState": {
+            "available": true,
+            "panelOpen": false,
+            "thinking": false,
+            "phase": "idle",
+            "pageVisible": true,
+            "motionAllowed": true,
+            "reducedMotion": false,
+            "theme": "dark",
+            "isMobile": true,
+            "viewport": {
+              "width": 390,
+              "height": 844,
+              "keyboardInset": 0,
+              "safeArea": {
+                "top": 47,
+                "right": 0,
+                "bottom": 34,
+                "left": 0
+              }
+            },
+            "panelRect": null,
+            "dock": null,
+            "action": null,
+            "intent": "idle",
+            "motionActive": true
+          },
+          "remoteEntryUrl": "https://example.invalid/remoteEntry.js",
+          "visualTokens": {
+            "mode": "dark",
+            "platform": "ios",
+            "accentHex": "#66CCFF",
+            "textPrimaryHex": "#FFFFFF",
+            "textSecondaryHex": "#CCCCCC",
+            "surfaceGlassRgba": "rgba(20,20,20,0.8)",
+            "surfaceElevatedRgba": "rgba(30,30,30,0.9)",
+            "surfaceBorderRgba": "rgba(255,255,255,0.1)",
+            "surfaceBlurPx": 20,
+            "solidSurfaceHex": "#141414",
+            "fieldFillRgba": "rgba(255,255,255,0.1)",
+            "fieldBorderRgba": "rgba(255,255,255,0.2)",
+            "chipFillRgba": "rgba(255,255,255,0.1)",
+            "chipBorderRgba": "rgba(255,255,255,0.2)",
+            "dividerRgba": "rgba(255,255,255,0.1)",
+            "panelRadiusPx": 16,
+            "sheetRadiusPx": 24,
+            "borderWidthPx": 1,
+            "semantic": {
+              "success": "#00CC66",
+              "warning": "#FFCC00",
+              "danger": "#FF3366",
+              "info": "#66CCFF",
+              "brand": "#66CCFF"
+            }
+          },
+          "locale": "zh-CN",
+          "safeArea": {
+            "top": 47,
+            "right": 0,
+            "bottom": 34,
+            "left": 0
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "三端原生宠物挂载包含 exposeComponent/agentHostState/agentPet.name"
+    },
+    {
+      "id": "bridge-agent-pet-mount-invalid-component",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mount",
+        "payload": {
+          "mountId": "pet-fixture",
+          "pluginId": "fixture",
+          "sourcePluginId": "fixture",
+          "pluginName": "合成插件",
+          "pluginVersion": "1.0.0",
+          "surface": "agentPet",
+          "exposeComponent": false,
+          "agentPet": {
+            "key": "fixture",
+            "mode": "renderer",
+            "bubbles": "host",
+            "name": "合成助手"
+          },
+          "agentHostState": {
+            "available": true,
+            "panelOpen": false,
+            "thinking": false,
+            "phase": "idle",
+            "pageVisible": true,
+            "motionAllowed": true,
+            "reducedMotion": false,
+            "theme": "dark",
+            "isMobile": true,
+            "viewport": {
+              "width": 390,
+              "height": 844,
+              "keyboardInset": 0,
+              "safeArea": {
+                "top": 47,
+                "right": 0,
+                "bottom": 34,
+                "left": 0
+              }
+            },
+            "panelRect": null,
+            "dock": null,
+            "action": null,
+            "intent": "idle",
+            "motionActive": true
+          },
+          "remoteEntryUrl": "https://example.invalid/remoteEntry.js",
+          "visualTokens": {
+            "mode": "dark",
+            "platform": "ios",
+            "accentHex": "#66CCFF",
+            "textPrimaryHex": "#FFFFFF",
+            "textSecondaryHex": "#CCCCCC",
+            "surfaceGlassRgba": "rgba(20,20,20,0.8)",
+            "surfaceElevatedRgba": "rgba(30,30,30,0.9)",
+            "surfaceBorderRgba": "rgba(255,255,255,0.1)",
+            "surfaceBlurPx": 20,
+            "solidSurfaceHex": "#141414",
+            "fieldFillRgba": "rgba(255,255,255,0.1)",
+            "fieldBorderRgba": "rgba(255,255,255,0.2)",
+            "chipFillRgba": "rgba(255,255,255,0.1)",
+            "chipBorderRgba": "rgba(255,255,255,0.2)",
+            "dividerRgba": "rgba(255,255,255,0.1)",
+            "panelRadiusPx": 16,
+            "sheetRadiusPx": 24,
+            "borderWidthPx": 1,
+            "semantic": {
+              "success": "#00CC66",
+              "warning": "#FFCC00",
+              "danger": "#FF3366",
+              "info": "#66CCFF",
+              "brand": "#66CCFF"
+            }
+          },
+          "locale": "zh-CN",
+          "safeArea": {
+            "top": 47,
+            "right": 0,
+            "bottom": 34,
+            "left": 0
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "宠物挂载暴露组件名称必须为字符串"
+    },
+    {
+      "id": "bridge-agent-pet-mount-invalid-name",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mount",
+        "payload": {
+          "mountId": "pet-fixture",
+          "pluginId": "fixture",
+          "sourcePluginId": "fixture",
+          "pluginName": "合成插件",
+          "pluginVersion": "1.0.0",
+          "surface": "agentPet",
+          "exposeComponent": "AgentPet",
+          "agentPet": {
+            "key": "fixture",
+            "mode": "renderer",
+            "bubbles": "host",
+            "name": 7
+          },
+          "agentHostState": {
+            "available": true,
+            "panelOpen": false,
+            "thinking": false,
+            "phase": "idle",
+            "pageVisible": true,
+            "motionAllowed": true,
+            "reducedMotion": false,
+            "theme": "dark",
+            "isMobile": true,
+            "viewport": {
+              "width": 390,
+              "height": 844,
+              "keyboardInset": 0,
+              "safeArea": {
+                "top": 47,
+                "right": 0,
+                "bottom": 34,
+                "left": 0
+              }
+            },
+            "panelRect": null,
+            "dock": null,
+            "action": null,
+            "intent": "idle",
+            "motionActive": true
+          },
+          "remoteEntryUrl": "https://example.invalid/remoteEntry.js",
+          "visualTokens": {
+            "mode": "dark",
+            "platform": "ios",
+            "accentHex": "#66CCFF",
+            "textPrimaryHex": "#FFFFFF",
+            "textSecondaryHex": "#CCCCCC",
+            "surfaceGlassRgba": "rgba(20,20,20,0.8)",
+            "surfaceElevatedRgba": "rgba(30,30,30,0.9)",
+            "surfaceBorderRgba": "rgba(255,255,255,0.1)",
+            "surfaceBlurPx": 20,
+            "solidSurfaceHex": "#141414",
+            "fieldFillRgba": "rgba(255,255,255,0.1)",
+            "fieldBorderRgba": "rgba(255,255,255,0.2)",
+            "chipFillRgba": "rgba(255,255,255,0.1)",
+            "chipBorderRgba": "rgba(255,255,255,0.2)",
+            "dividerRgba": "rgba(255,255,255,0.1)",
+            "panelRadiusPx": 16,
+            "sheetRadiusPx": 24,
+            "borderWidthPx": 1,
+            "semantic": {
+              "success": "#00CC66",
+              "warning": "#FFCC00",
+              "danger": "#FF3366",
+              "info": "#66CCFF",
+              "brand": "#66CCFF"
+            }
+          },
+          "locale": "zh-CN",
+          "safeArea": {
+            "top": 47,
+            "right": 0,
+            "bottom": 34,
+            "left": 0
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "宠物显示名必须为字符串"
+    },
+    {
+      "id": "bridge-agent-pet-mount-invalid-state",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "plugin.mount",
+        "payload": {
+          "mountId": "pet-fixture",
+          "pluginId": "fixture",
+          "sourcePluginId": "fixture",
+          "pluginName": "合成插件",
+          "pluginVersion": "1.0.0",
+          "surface": "agentPet",
+          "exposeComponent": "AgentPet",
+          "agentPet": {
+            "key": "fixture",
+            "mode": "renderer",
+            "bubbles": "host",
+            "name": "合成助手"
+          },
+          "agentHostState": {
+            "available": true,
+            "panelOpen": false,
+            "thinking": false,
+            "phase": "idle",
+            "pageVisible": true,
+            "motionAllowed": true,
+            "reducedMotion": false,
+            "theme": "dark",
+            "isMobile": true,
+            "viewport": {
+              "width": 390,
+              "height": 844,
+              "keyboardInset": 0,
+              "safeArea": {
+                "top": 47,
+                "right": 0,
+                "bottom": 34,
+                "left": 0
+              }
+            },
+            "panelRect": null,
+            "dock": null,
+            "action": null,
+            "intent": "idle",
+            "motionActive": "true"
+          },
+          "remoteEntryUrl": "https://example.invalid/remoteEntry.js",
+          "visualTokens": {
+            "mode": "dark",
+            "platform": "ios",
+            "accentHex": "#66CCFF",
+            "textPrimaryHex": "#FFFFFF",
+            "textSecondaryHex": "#CCCCCC",
+            "surfaceGlassRgba": "rgba(20,20,20,0.8)",
+            "surfaceElevatedRgba": "rgba(30,30,30,0.9)",
+            "surfaceBorderRgba": "rgba(255,255,255,0.1)",
+            "surfaceBlurPx": 20,
+            "solidSurfaceHex": "#141414",
+            "fieldFillRgba": "rgba(255,255,255,0.1)",
+            "fieldBorderRgba": "rgba(255,255,255,0.2)",
+            "chipFillRgba": "rgba(255,255,255,0.1)",
+            "chipBorderRgba": "rgba(255,255,255,0.2)",
+            "dividerRgba": "rgba(255,255,255,0.1)",
+            "panelRadiusPx": 16,
+            "sheetRadiusPx": 24,
+            "borderWidthPx": 1,
+            "semantic": {
+              "success": "#00CC66",
+              "warning": "#FFCC00",
+              "danger": "#FF3366",
+              "info": "#66CCFF",
+              "brand": "#66CCFF"
+            }
+          },
+          "locale": "zh-CN",
+          "safeArea": {
+            "top": 47,
+            "right": 0,
+            "bottom": 34,
+            "left": 0
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "挂载内嵌助手状态复用严格 AgentState 合同"
+    },
+    {
+      "id": "bridge-agent-renderer-state",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.state",
+        "payload": {
+          "available": true,
+          "panelOpen": false,
+          "thinking": false,
+          "phase": "idle",
+          "pageVisible": true,
+          "motionAllowed": true,
+          "reducedMotion": false,
+          "theme": "dark",
+          "isMobile": true,
+          "viewport": {
+            "width": 390,
+            "height": 844,
+            "keyboardInset": 0,
+            "safeArea": {
+              "top": 47,
+              "right": 0,
+              "bottom": 34,
+              "left": 0
+            }
+          },
+          "panelRect": null,
+          "dock": null,
+          "action": null,
+          "intent": "idle",
+          "motionActive": true
+        }
+      },
+      "valid": true,
+      "purpose": "原生 renderer 快照携带 null action/idle intent/motionActive"
+    },
+    {
+      "id": "bridge-agent-renderer-active-state",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.state",
+        "payload": {
+          "available": true,
+          "panelOpen": false,
+          "thinking": true,
+          "phase": "thinking",
+          "pageVisible": true,
+          "motionAllowed": true,
+          "reducedMotion": false,
+          "theme": "dark",
+          "isMobile": true,
+          "viewport": {
+            "width": 390,
+            "height": 844,
+            "keyboardInset": 0,
+            "safeArea": {
+              "top": 47,
+              "right": 0,
+              "bottom": 34,
+              "left": 0
+            }
+          },
+          "panelRect": null,
+          "dock": null,
+          "action": "nod",
+          "intent": "thinking",
+          "motionActive": true
+        }
+      },
+      "valid": true,
+      "purpose": "iOS renderer 动作状态接受字符串 action 和 thinking intent"
+    },
+    {
+      "id": "bridge-agent-renderer-invalid-action",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.state",
+        "payload": {
+          "available": true,
+          "panelOpen": false,
+          "thinking": false,
+          "phase": "idle",
+          "pageVisible": true,
+          "motionAllowed": true,
+          "reducedMotion": false,
+          "theme": "dark",
+          "isMobile": true,
+          "viewport": {
+            "width": 390,
+            "height": 844,
+            "keyboardInset": 0,
+            "safeArea": {
+              "top": 47,
+              "right": 0,
+              "bottom": 34,
+              "left": 0
+            }
+          },
+          "panelRect": null,
+          "dock": null,
+          "action": 7,
+          "intent": "idle",
+          "motionActive": true
+        }
+      },
+      "valid": false,
+      "purpose": "renderer 字段 action 保留已知类型或枚举约束"
+    },
+    {
+      "id": "bridge-agent-renderer-invalid-intent",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.state",
+        "payload": {
+          "available": true,
+          "panelOpen": false,
+          "thinking": false,
+          "phase": "idle",
+          "pageVisible": true,
+          "motionAllowed": true,
+          "reducedMotion": false,
+          "theme": "dark",
+          "isMobile": true,
+          "viewport": {
+            "width": 390,
+            "height": 844,
+            "keyboardInset": 0,
+            "safeArea": {
+              "top": 47,
+              "right": 0,
+              "bottom": 34,
+              "left": 0
+            }
+          },
+          "panelRect": null,
+          "dock": null,
+          "action": null,
+          "intent": "unknown",
+          "motionActive": true
+        }
+      },
+      "valid": false,
+      "purpose": "renderer 字段 intent 保留已知类型或枚举约束"
+    },
+    {
+      "id": "bridge-agent-renderer-invalid-motionactive",
+      "schema": "plugin-bridge-envelope-v2.schema.json",
+      "instance": {
+        "protocol": "moviepilot.pluginHost",
+        "major": 2,
+        "type": "agent.state",
+        "payload": {
+          "available": true,
+          "panelOpen": false,
+          "thinking": false,
+          "phase": "idle",
+          "pageVisible": true,
+          "motionAllowed": true,
+          "reducedMotion": false,
+          "theme": "dark",
+          "isMobile": true,
+          "viewport": {
+            "width": 390,
+            "height": 844,
+            "keyboardInset": 0,
+            "safeArea": {
+              "top": 47,
+              "right": 0,
+              "bottom": 34,
+              "left": 0
+            }
+          },
+          "panelRect": null,
+          "dock": null,
+          "action": null,
+          "intent": "idle",
+          "motionActive": "true"
+        }
+      },
+      "valid": false,
+      "purpose": "renderer 字段 motionActive 保留已知类型或枚举约束"
+    }
+  ]
+}

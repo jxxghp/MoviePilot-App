@@ -9,12 +9,10 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
-import java.io.File
-import java.util.UUID
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -140,9 +138,6 @@ fun LocalPluginShellWebView(
 
     // Activity 作用域原生能力回调（权限申请、相册/相机/文件选取、设备认证、屏幕常亮、DeepLink 路由与播放）
     val pendingPermissionCb = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-    val pendingSinglePickCb = remember { mutableStateOf<((List<Uri>) -> Unit)?>(null) }
-    val pendingMultiPickCb = remember { mutableStateOf<((List<Uri>) -> Unit)?>(null) }
-    val pendingCameraCb = remember { mutableStateOf<Pair<Uri, (List<Uri>) -> Unit>?>(null) }
     val pendingAuthCb = remember { mutableStateOf<((Boolean, String) -> Unit)?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -150,73 +145,33 @@ fun LocalPluginShellWebView(
         pendingPermissionCb.value = null
         cb?.invoke(granted)
     }
-    val openSingleDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val cb = pendingSinglePickCb.value
-        pendingSinglePickCb.value = null
-        cb?.invoke(if (uri != null) listOf(uri) else emptyList())
-    }
-    val openMultiDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val cb = pendingMultiPickCb.value
-        pendingMultiPickCb.value = null
-        cb?.invoke(uris)
-    }
-    val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val pending = pendingCameraCb.value
-        pendingCameraCb.value = null
-        if (pending != null) {
-            pending.second(if (saved) listOf(pending.first) else emptyList())
-        }
-    }
     val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = pendingAuthCb.value
         pendingAuthCb.value = null
         cb?.invoke(result.resultCode == Activity.RESULT_OK, "deviceCredential")
     }
 
+    val pickerLauncher = remember(context) { AndroidPluginPickerLauncher(context, { context.findHostActivity() as? ComponentActivity }) }
     val activityHost = remember(context) {
         object : AndroidPluginActivityHost {
+            /** 不覆盖尚未返回的系统权限回调；失败由调用方按未获授权处理。 */
             override fun requestPermission(permission: String, onResult: (Boolean) -> Unit) {
+                if (pendingPermissionCb.value != null) throw IllegalStateException("已有系统权限请求正在使用")
                 pendingPermissionCb.value = onResult
-                permissionLauncher.launch(permission)
-            }
-
-            override fun pickMedia(mediaType: String, multiple: Boolean, fromCamera: Boolean, onResult: (List<Uri>) -> Unit) {
-                if (fromCamera) {
-                    runCatching {
-                        val dir = File(context.cacheDir, "plugin_camera").apply { mkdirs() }
-                        val photo = File(dir, "cam_${UUID.randomUUID()}.jpg")
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photo)
-                        pendingCameraCb.value = uri to onResult
-                        takePictureLauncher.launch(uri)
-                    }.onFailure {
-                        onResult(emptyList())
-                    }
-                    return
-                }
-                val mimeTypes = when (mediaType) {
-                    "video" -> arrayOf("video/*")
-                    "any" -> arrayOf("image/*", "video/*")
-                    else -> arrayOf("image/*")
-                }
-                if (multiple) {
-                    pendingMultiPickCb.value = onResult
-                    openMultiDocLauncher.launch(mimeTypes)
-                } else {
-                    pendingSinglePickCb.value = onResult
-                    openSingleDocLauncher.launch(mimeTypes)
+                try { permissionLauncher.launch(permission) } catch (error: Exception) {
+                    pendingPermissionCb.value = null
+                    onResult(false)
                 }
             }
 
-            override fun pickFile(accept: List<String>, multiple: Boolean, onResult: (List<Uri>) -> Unit) {
-                val mimes = accept.filter { it.contains("/") }.ifEmpty { listOf("*/*") }.toTypedArray()
-                if (multiple) {
-                    pendingMultiPickCb.value = onResult
-                    openMultiDocLauncher.launch(mimes)
-                } else {
-                    pendingSinglePickCb.value = onResult
-                    openSingleDocLauncher.launch(mimes)
-                }
-            }
+            /** 媒体与文件都交由请求级 registry 驱动，避免共享回调槽被复用覆盖。 */
+            override fun pickMedia(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit) = pickerLauncher.pick(owner, options, onResult)
+
+            /** 过滤语义已规范化，HTML 与 SDK 使用同一套忙碌与回调隔离。 */
+            override fun pickFile(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit) = pickerLauncher.pick(owner, options, onResult)
+
+            /** 系统交互归属撤销后，旧 registry 回调不再可投递。 */
+            override fun cancelPicker(owner: Any) = pickerLauncher.cancel(owner)
 
             override fun setKeepAwake(enabled: Boolean) {
                 val act = context.findHostActivity() ?: return
@@ -483,6 +438,7 @@ fun LocalPluginShellWebView(
 
     DisposableEffect(Unit) {
         onDispose {
+            pickerLauncher.dispose()
             pendingBackFallback.value?.let { backHandler.removeCallbacks(it) }
             pendingBackFallback.value = null
             chromeController?.invokeActionHandler = null

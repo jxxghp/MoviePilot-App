@@ -40,6 +40,13 @@ jobs:
           cache-on-failure: true
       - name: Verify SSOT sync gate
         run: python3 tools/sync-all.py --check
+      - name: Install shared tooling dependencies in isolated environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/moviepilot-tooling"
+          "$RUNNER_TEMP/moviepilot-tooling/bin/python" -m pip install -r tools/requirements.txt
+          echo "$RUNNER_TEMP/moviepilot-tooling/bin" >> "$GITHUB_PATH"
+      - name: Validate shared machine contracts and golden fixtures
+        run: python3 tools/check-contracts.py
       - name: Run Python tooling and fixture tests
         run: python3 -m unittest discover -s tools/tests
       - name: Rust format, clippy, and golden fixture tests

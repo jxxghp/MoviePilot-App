@@ -29,12 +29,15 @@ import {
   RustCoreBridge,
   NativeHuksStore,
   SavedServerEntry,
-  PersistedAuthSession,
+  MpLoginResult,
   MpImageLoader,
   MpMediaItem,
   MpCastMember,
   MpSeasonInfo,
   MoviePilotRepository,
+  HarmonyPermissionState,
+  harmonyPermissionsUnknown,
+  harmonyRouteDeniedReason,
   resolveStorage,
   findStorage,
   HarmonyUsageReporter
@@ -69,8 +72,10 @@ import {
 } from '@moviepilot/plugin_host';
 
 import EntryAbility from '../entryability/EntryAbility';
+import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'more'];
+const DIAGNOSTIC_SECTIONS: string[] = ['check', 'schedulers', 'logs', 'words', 'recognize', 'network'];
 
 /**
  * MoviePilot HarmonyOS NEXT / HarmonyOS 7 主入口页面：
@@ -109,7 +114,8 @@ struct Index {
   @State private serverUrl: string = '';
   @State private userName: string = 'admin';
   @State private userAvatar: string = '';
-  @State private isSuperuser: boolean = true;
+  @State private isSuperuser: boolean = false;
+  @State private permissionState: HarmonyPermissionState = harmonyPermissionsUnknown();
   @State private userLevel: number = 1;
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
@@ -151,6 +157,26 @@ struct Index {
 
   private onAppearanceModeChanged(): void {
     EntryAbility.syncAppearanceMode(this.appearanceMode);
+  }
+
+  /** 清除前一会话的小组件私有快照并即时刷新为登录提示，保留用户的卡片布局偏好。 */
+  private clearWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) {
+      HarmonyWidgetSyncService.shared().clearWidgetPrivateSnapshots(hostCtx as common.Context).catch(() => {
+        this.getUIContext().showAlertDialog({
+          title: '卡片隐私状态清理失败',
+          message: '卡片隐私状态清理未全部确认。请重试退出；持续失败时请移除桌面卡片并清除应用数据。',
+          primaryButton: { value: '知道了', action: () => {} }
+        });
+      });
+    }
+  }
+
+  /** 认证恢复或新登录完成后立即采集当前账号卡片，不等待下一次前台生命周期。 */
+  private refreshWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true).catch(() => {}); }
   }
 
   aboutToAppear(): void {
@@ -230,7 +256,10 @@ struct Index {
     }
   }
 
+  /** 冷启动恢复绑定开始时的认证代次，不能覆盖已由交互切换的会话。 */
   private async bootstrapSessionAndAppearance(): Promise<void> {
+    const repoAtStart = MoviePilotRepository.shared();
+    const generation = repoAtStart.authLifecycleGeneration();
     const store = NativeHuksStore.shared();
     try {
       if (EntryAbility.storeInitPromise) {
@@ -247,12 +276,16 @@ struct Index {
         EntryAbility.markAppearanceHydratedAndSync();
       }
 
-      this.savedServers = await store.loadServersList();
+      const savedServers = await store.loadServersList();
       const activeSess = await store.loadActiveSession();
+      if (generation !== repoAtStart.authLifecycleGeneration()) { this.hydratingSession = false; return; }
+      this.savedServers = savedServers;
       if (activeSess && activeSess.serverUrl.length > 0 && activeSess.token.length > 0 && activeSess.keepLogin) {
         this.serverUrl = activeSess.serverUrl;
         this.userName = activeSess.userName || 'admin';
-        this.isSuperuser = activeSess.isSuperuser;
+        // 持久化快照只用于恢复连接，不作为当前权限授权来源；等待 /user/current。
+        this.isSuperuser = false;
+        this.permissionState = harmonyPermissionsUnknown();
         this.userAvatar = activeSess.userAvatar || '';
         this.userLevel = activeSess.userLevel ?? MoviePilotRepository.parseJwtLevel(activeSess.token) ?? 1;
         this.allowSelfSigned = activeSess.allowSelfSigned;
@@ -260,17 +293,30 @@ struct Index {
         repo.configureServer(activeSess.serverUrl, activeSess.allowSelfSigned);
         repo.setAuthToken(activeSess.token);
         repo.userLevel = this.userLevel;
-        repo.hydrateSession().catch(() => {});
+        await repo.hydrateSession();
+        this.permissionState = repo.permissionState;
+        this.userName = repo.userName || this.userName;
+        this.userAvatar = repo.userAvatar;
+        this.isSuperuser = repo.isSuperuser;
+        this.userLevel = repo.userLevel;
+        this.normalizeNavigationForPermissions();
         this.authStage = 'main';
+        this.refreshWidgetSnapshotsForCurrentSession();
         HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
         this.consumePendingIntents();
-      } else if (this.savedServers.length > 0) {
-        this.serverUrl = this.savedServers[0].url;
-        this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+      } else {
+        this.clearWidgetSnapshotsForCurrentSession();
+        if (this.savedServers.length > 0) {
+          this.serverUrl = this.savedServers[0].url;
+          this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+        }
       }
-    } catch {
-      // fallback to connect stage
+    } catch (error) {
+      if (generation === repoAtStart.authLifecycleGeneration()) {
+        this.clearWidgetSnapshotsForCurrentSession();
+      }
+      if (((error as Error).message || '').includes('存储')) { this.showAuthCleanupFailure(); }
     }
     this.hydratingSession = false;
     this.consumePendingIntents();
@@ -375,6 +421,11 @@ struct Index {
     try {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
       const kind = String(obj['kind'] ?? 'discover');
+      const denied = this.deepLinkDeniedReason(kind, String(obj['source'] ?? ''));
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
       if (kind === 'discover') {
         this.switchTab('discover');
       } else if (kind === 'explore') {
@@ -382,13 +433,13 @@ struct Index {
         if (src.length > 0) {
           this.exploreSource = src;
         }
-        this.routeStack = ['explore'];
+        this.pushRoute('explore');
       } else if (kind === 'subscriptions') {
         this.switchTab('subscribe');
       } else if (kind === 'subscribeCommunity') {
-        this.routeStack = ['subscribe_square'];
+        this.pushRoute('subscribe_square');
       } else if (kind === 'calendar') {
-        this.routeStack = ['calendar'];
+        this.pushRoute('calendar');
       } else if (kind === 'dashboard') {
         this.routeStack = [];
         this.switchTab('dashboard');
@@ -398,38 +449,38 @@ struct Index {
         const nextRev = (AppStorage.get<number>('mp_open_messages_revision') ?? 0) + 1;
         AppStorage.setOrCreate('mp_open_messages_revision', nextRev);
       } else if (kind === 'search') {
-        this.routeStack = ['search'];
+        this.pushRoute('search');
       } else if (kind === 'resources') {
         if (this.resourceSearchEnable) {
           this.resourceSearchKeyword = String(obj['keyword'] ?? obj['query'] ?? '');
-          this.routeStack = ['resources'];
+          this.pushRoute('resources');
         }
       } else if (kind === 'downloads') {
         if (this.resourceSearchEnable) {
-          this.routeStack = ['downloads'];
+          this.pushRoute('downloads');
         }
       } else if (kind === 'files') {
+        this.pushRoute('files');
         this.fileOpenRequest = JSON.stringify({
           storage: typeof obj['storage'] === 'string' ? String(obj['storage']) : 'local',
           path: typeof obj['path'] === 'string' ? String(obj['path']) : '/',
           revision: ++this.fileOpenSequence
         });
-        this.routeStack = ['files'];
       } else if (kind === 'history') {
-        this.routeStack = ['history'];
+        this.pushRoute('history');
       } else if (kind === 'workflows') {
-        this.routeStack = ['workflows'];
+        this.pushRoute('workflows');
       } else if (kind === 'sites') {
         if (this.resourceSearchEnable) {
-          this.routeStack = ['sites'];
+          this.pushRoute('sites');
         }
       } else if (kind === 'plugins') {
-        this.routeStack = ['plugins'];
+        this.pushRoute('plugins');
       } else if (kind === 'pluginDetail') {
         const pid = String(obj['plugin_id'] ?? '').trim();
         const surf = String(obj['surface'] ?? '').toLowerCase() === 'config' ? 'config' : 'dataPage';
         if (pid.length > 0) {
-          this.routeStack = ['plugins'];
+          this.pushRoute('plugins');
           MoviePilotRepository.shared().fetchPlugins('installed').then((list) => {
             const found = list.find((p) => p.id.toLowerCase() === pid.toLowerCase());
             if (found && found.renderMode.toLowerCase() === 'vue') {
@@ -443,11 +494,11 @@ struct Index {
         }
       } else if (kind === 'agent') {
         if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
-          this.routeStack = ['agent'];
+          this.pushRoute('agent');
         }
       } else if (kind === 'music' && this.musicEnabled) {
         this.exploreSource = 'music';
-        this.routeStack = ['explore'];
+        this.pushRoute('music');
       } else if (kind === 'playbackSettings') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'playback');
         this.routeStack = ['settings'];
@@ -456,9 +507,15 @@ struct Index {
         this.routeStack = ['settings'];
       } else if (kind === 'users') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
-        this.routeStack = ['settings'];
+        this.routeStack = [];
+        this.routeZoomKeys = [];
+        HarmonyMediaZoomStore.clear();
+        this.pushRoute('users');
       } else if (kind === 'settings' || kind === 'systemSettings') {
-        this.routeStack = ['settings'];
+        this.routeStack = [];
+        this.routeZoomKeys = [];
+        HarmonyMediaZoomStore.clear();
+        this.pushRoute(kind === 'systemSettings' ? 'systemSettings' : 'settings');
       } else if (kind === 'playDirect') {
         const directUrl = String(obj['direct_url'] ?? '').trim();
         if (directUrl.length > 0) {
@@ -485,8 +542,12 @@ struct Index {
           this.playStorageFileByPath(storage, filePath, '');
         }
       } else if (kind === 'diagnostics') {
-        const sec = String(obj['section'] ?? 'check');
-        this.routeStack = [`diag_${sec}`];
+        const sec = this.normalizedDiagnosticSection(String(obj['section'] ?? 'check'));
+        if (sec.length === 0) {
+          this.showPermissionToast('系统诊断入口无效');
+          return;
+        }
+        this.pushRoute(`diag_${sec}`);
       } else if (kind === 'mediaDetail') {
         const mediaId = String(obj['media_id'] ?? obj['id'] ?? '');
         if (mediaId.length > 0) {
@@ -511,7 +572,7 @@ struct Index {
             serverName: '',
             playUrl: ''
           };
-          this.routeStack = ['detail'];
+          this.pushRoute('detail');
         }
       }
     } catch {
@@ -523,9 +584,126 @@ struct Index {
     return this.routeStack.length > 0 ? this.routeStack[this.routeStack.length - 1] : 'tab';
   }
 
+  /** 将深链动作映射到同一套路由权限门禁，拒绝时不修改导航栈。 */
+  private deepLinkDeniedReason(kind: string, source: string = ''): string {
+    if (kind === 'explore' && source.trim().toLowerCase() === 'music' && !this.musicEnabled) {
+      return '当前服务器已关闭音乐功能';
+    }
+    const routeByKind: Map<string, string> = new Map<string, string>();
+    routeByKind.set('explore', 'explore');
+    routeByKind.set('subscriptions', 'subscriptions');
+    routeByKind.set('subscribeCommunity', 'subscribe_square');
+    routeByKind.set('calendar', 'calendar');
+    routeByKind.set('search', 'search');
+    routeByKind.set('resources', 'resources');
+    routeByKind.set('downloads', 'downloads');
+    routeByKind.set('files', 'files');
+    routeByKind.set('history', 'history');
+    routeByKind.set('workflows', 'workflows');
+    routeByKind.set('sites', 'sites');
+    routeByKind.set('plugins', 'plugins');
+    routeByKind.set('pluginDetail', 'pluginDetail');
+    routeByKind.set('users', 'users');
+    routeByKind.set('systemSettings', 'systemSettings');
+    routeByKind.set('diagnostics', 'diag_check');
+    routeByKind.set('mediaDetail', 'detail');
+    routeByKind.set('playMediaServerItem', 'mediaserver_detail');
+    routeByKind.set('playStorageFile', 'files');
+    routeByKind.set('music', 'music');
+    const route = routeByKind.get(kind) ?? '';
+    return route ? harmonyRouteDeniedReason(route, this.permissionState, this.resourceSearchEnable, this.musicEnabled) : '';
+  }
+
+  /** 只接受诊断页面已注册的分区，未知值按无效深链拒绝。 */
+  private normalizedDiagnosticSection(raw: string): string {
+    const section = raw.trim().toLowerCase();
+    return DIAGNOSTIC_SECTIONS.indexOf(section) >= 0 ? section : '';
+  }
+
+  /** 使用鸿蒙原生提示明确告知被权限或实例策略拦截的动作。 */
+  private showPermissionToast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
+    } catch {
+      // 页面退出时无法显示提示，不改变拒绝结果。
+    }
+  }
+
   private activeMainTabIndex(): number {
     const idx = MAIN_TAB_ORDER.indexOf(this.selectedTab);
     return idx >= 0 ? idx : 0;
+  }
+
+  /** 只有权限已解析且分类明确为 true 时，才允许挂载会主动请求数据的主页面。 */
+  private canUsePermissionCategory(category: string): boolean {
+    if (this.permissionState.status !== 'resolved' || !this.permissionState.permissions) {
+      return false;
+    }
+    if (category === 'discovery') { return this.permissionState.permissions.discovery === true; }
+    if (category === 'search') { return this.permissionState.permissions.search === true; }
+    if (category === 'subscribe') { return this.permissionState.permissions.subscribe === true; }
+    if (category === 'manage') { return this.permissionState.permissions.manage === true; }
+    if (category === 'admin') { return this.permissionState.permissions.admin === true; }
+    return false;
+  }
+
+  /** 将依赖全局内容源的探索页归一到实际音乐权限分类。 */
+  private permissionRouteName(route: string): string {
+    return route === 'explore' && this.exploreSource.trim().toLowerCase() === 'music' ? 'music' : route;
+  }
+
+  /** 权限解析完成后将默认发现页回退到仍可用的安全主 Tab。 */
+  private normalizeNavigationForPermissions(): void {
+    const discoveryAllowed = this.canUsePermissionCategory('discovery');
+    const subscribeAllowed = this.canUsePermissionCategory('subscribe');
+    if ((this.selectedTab === 'discover' && !discoveryAllowed) ||
+      (this.selectedTab === 'subscribe' && !subscribeAllowed)) {
+      this.selectedTab = 'dashboard';
+      this.tabsController.changeIndex(MAIN_TAB_ORDER.indexOf('dashboard'));
+      this.routeStack = [];
+      this.routeZoomKeys = [];
+      HarmonyMediaZoomStore.clear();
+    }
+    for (const route of this.routeStack) {
+      const denied = harmonyRouteDeniedReason(this.permissionRouteName(route), this.permissionState,
+        this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) {
+        this.routeStack = [];
+        this.routeZoomKeys = [];
+        HarmonyMediaZoomStore.clear();
+        this.showPermissionToast(denied);
+        break;
+      }
+    }
+  }
+
+  /** 将仓库最新的已验证权限与身份回写根页面，供登录后的导航和入口立即使用。 */
+  private syncRootSessionFromRepository(result: MpLoginResult): void {
+    const repo = MoviePilotRepository.shared();
+    if (this.authStage !== 'main' || !repo.isCommittedLogin(result)) { return; }
+    this.permissionState = repo.permissionState;
+    this.userName = repo.userName || this.userName;
+    this.userAvatar = repo.userAvatar;
+    this.isSuperuser = repo.isSuperuser;
+    this.userLevel = repo.userLevel;
+    this.normalizeNavigationForPermissions();
+  }
+
+  /** 无权主页面显示明确反馈，并避免挂载会发起受保护请求的页面。 */
+  @Builder
+  permissionBlockedTabBuilder(message: string) {
+    Column({ space: 12 }) {
+      Text(message)
+        .fontSize(16)
+        .fontColor(HarmonyThemeColors.primaryText(this.isDark))
+      Text('请联系实例管理员调整账号权限。')
+        .fontSize(13)
+        .fontColor(HarmonyThemeColors.secondaryText(this.isDark))
+    }
+    .justifyContent(FlexAlign.Center)
+    .width('100%')
+    .height('100%')
+    .padding(24)
   }
 
   private currentZoomKey(): string {
@@ -537,7 +715,10 @@ struct Index {
 
   /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
   private pushRoute(route: string): void {
-    if (this.resourceSearchEnable === false && (route === 'resources' || route === 'sites' || route === 'downloads')) {
+    const policyRoute = this.permissionRouteName(route);
+    const denied = harmonyRouteDeniedReason(policyRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+    if (denied.length > 0) {
+      this.showPermissionToast(denied);
       return;
     }
     if (route === 'files') {
@@ -570,6 +751,14 @@ struct Index {
   }
 
   private switchTab(tab: HarmonyMainTab): void {
+    const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
+    if (tabRoute.length > 0) {
+      const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
+    }
     this.selectedTab = tab;
     this.routeStack = [];
     this.routeZoomKeys = [];
@@ -713,6 +902,44 @@ struct Index {
     }
   }
 
+  /** 只接受同一实例已落盘的会话证明，根页不再重新关联可变地址或异步保存令牌。 */
+  private acceptCommittedLogin(result: MpLoginResult): void {
+    const repo = MoviePilotRepository.shared();
+    if (this.authStage !== 'login' || result.serverUrl !== this.serverUrl || !repo.isCommittedLogin(result)) { return; }
+    const serverUrl = result.serverUrl ?? '';
+    this.userName = result.userName; this.isSuperuser = result.isSuperuser; this.userAvatar = result.avatar;
+    this.permissionState = result.permissionState ?? harmonyPermissionsUnknown();
+    this.userLevel = result.userLevel ?? MoviePilotRepository.parseJwtLevel(result.token) ?? 1;
+    const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
+      if (s.url === serverUrl) {
+        return {
+          id: s.id,
+          name: s.name,
+          url: s.url,
+          username: result.userName,
+          lastUsedMs: Date.now(),
+          allowSelfSigned: this.allowSelfSigned
+        };
+      }
+      return s;
+    });
+    this.savedServers = updatedServers;
+    NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
+    this.serverSwitchReturnStage = '';
+    this.authStage = 'main';
+    this.refreshWidgetSnapshotsForCurrentSession();
+    this.normalizeNavigationForPermissions();
+    HarmonyAgentPetManager.shared().ensureLoaded(`${serverUrl}|${this.userName}`).catch(() => {});
+    this.triggerUsageReportIfAdmin();
+    this.consumePendingIntents();
+    repo.hydrateSession().then(() => {
+      this.syncRootSessionFromRepository(result);
+    }).catch(() => {
+      this.syncRootSessionFromRepository(result);
+    });
+  }
+
+  /** 从地址选择返回时保留既有页面阶段。 */
   private restoreFromServerSwitch(): void {
     const prev = this.serverSwitchReturnStage;
     this.serverSwitchReturnStage = '';
@@ -723,6 +950,7 @@ struct Index {
     }
   }
 
+  /** 地址连接先撤销旧认证，确保迟到结果不能重新切回旧地址。 */
   private commitConnectedServer(url: string, selfSigned: boolean): void {
     const returningFromMain = this.serverSwitchReturnStage === 'main';
     const sameAuthenticatedServer = returningFromMain &&
@@ -747,7 +975,8 @@ struct Index {
         this.activePlayer = null;
       }
       MoviePilotRepository.shared().clearSession();
-      NativeHuksStore.shared().clearActiveSession().catch(() => {});
+      this.clearWidgetSnapshotsForCurrentSession();
+      this.clearPersistedLogin();
       MpImageLoader.clearCache();
       clearEntityLogoCache();
       try {
@@ -772,6 +1001,33 @@ struct Index {
     this.authStage = 'login';
   }
 
+  /** 内存立即注销；磁盘清理失败明确提示并提供重试，不承诺重启即可解决。 */
+  private clearPersistedLogin(retry: boolean = false): void {
+    const repo = MoviePilotRepository.shared();
+    if (retry) {
+      // 旧提示的按钮不得清除用户后来已经建立的新会话。
+      if (repo.token.length > 0 || this.authStage === 'main') { return; }
+      repo.cancelLoginAttempt();
+    }
+    const store = NativeHuksStore.shared();
+    const task = retry ? store.retryAuthCleanup() : store.clearActiveSession();
+    task.catch(() => { this.showAuthCleanupFailure(); });
+  }
+
+  /** 清理或冷启动恢复失败时给出准确后果及用户可执行的恢复动作。 */
+  private showAuthCleanupFailure(): void {
+    const repo = MoviePilotRepository.shared();
+    if (repo.token.length > 0 || this.authStage === 'main') { return; }
+    this.getUIContext().showAlertDialog({
+      title: '登录信息清理失败',
+      message: '当前界面已退出登录，但设备上的登录信息尚未确认清除。请重试清理；如果持续失败，请先清除应用数据，避免重新打开时恢复旧登录。',
+      autoCancel: false,
+      primaryButton: { value: '稍后处理', action: () => {} },
+      secondaryButton: { value: '重试清理', action: () => { this.clearPersistedLogin(true); } }
+    });
+  }
+
+  /** 同步撤销内存身份和旧提交，再排队清理持久化会话。 */
   private handleLogout(_fromSessionExpired: boolean = false): void {
     if (this.authStage !== 'main' && _fromSessionExpired) {
       return;
@@ -787,7 +1043,8 @@ struct Index {
     }
     AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
     MoviePilotRepository.shared().clearSession();
-    NativeHuksStore.shared().clearActiveSession().catch(() => {});
+    this.clearWidgetSnapshotsForCurrentSession();
+    this.clearPersistedLogin();
     MpImageLoader.clearCache();
     clearEntityLogoCache();
     try {
@@ -877,43 +1134,55 @@ struct Index {
   preservedTabsBuilder() {
     Tabs({ index: this.activeMainTabIndex(), controller: this.tabsController }) {
       TabContent() {
-        HarmonyDiscoverPage({
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onOpenExplore: (src: string) => {
-            this.exploreSource = src;
-            this.pushRoute('explore');
-          },
-          onOpenLibrary: (libId: string, srv: string) => {
-            this.activeLibraryId = libId;
-            this.activeLibraryServer = srv;
-            this.pushRoute('media_library');
-          },
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
-        })
+        if (this.canUsePermissionCategory('discovery')) {
+          HarmonyDiscoverPage({
+            onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+            onOpenExplore: (src: string) => {
+              this.exploreSource = src;
+              this.pushRoute('explore');
+            },
+            onOpenLibrary: (libId: string, srv: string) => {
+              this.activeLibraryId = libId;
+              this.activeLibraryServer = srv;
+              this.pushRoute('media_library');
+            },
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+          })
+        } else {
+          this.permissionBlockedTabBuilder(this.permissionState.status === 'error'
+            ? (this.permissionState.message ?? '当前用户权限读取失败，请稍后重试。')
+            : '当前账号无探索与发现权限')
+        }
       }
 
       TabContent() {
-        HarmonySubscriptionsPage({
-          showBack: false,
-          initialMode: 'mine',
-          onOpenCalendar: () => {
-            this.pushRoute('calendar');
-          },
-          onOpenSquare: () => {
-            this.pushRoute('subscribe_square');
-          },
-          onOpenHistory: (mtype: string) => {
-            this.subscribeHistoryType = mtype;
-            this.pushRoute('subscribe_history');
-          },
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onPlayServerItem: (itemId: string, server: string, title: string) => {
-            this.playServerItemById(itemId, server, title);
-          },
-          onPlayStorageFile: (storage: string, filePath: string, title: string) => {
-            this.playStorageFileByPath(storage, filePath, title);
-          }
-        })
+        if (this.canUsePermissionCategory('subscribe')) {
+          HarmonySubscriptionsPage({
+            showBack: false,
+            initialMode: 'mine',
+            onOpenCalendar: () => {
+              this.pushRoute('calendar');
+            },
+            onOpenSquare: () => {
+              this.pushRoute('subscribe_square');
+            },
+            onOpenHistory: (mtype: string) => {
+              this.subscribeHistoryType = mtype;
+              this.pushRoute('subscribe_history');
+            },
+            onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+            onPlayServerItem: (itemId: string, server: string, title: string) => {
+              this.playServerItemById(itemId, server, title);
+            },
+            onPlayStorageFile: (storage: string, filePath: string, title: string) => {
+              this.playStorageFileByPath(storage, filePath, title);
+            }
+          })
+        } else {
+          this.permissionBlockedTabBuilder(this.permissionState.status === 'error'
+            ? (this.permissionState.message ?? '当前用户权限读取失败，请稍后重试。')
+            : '当前账号无订阅管理权限')
+        }
       }
 
       TabContent() {
@@ -930,6 +1199,9 @@ struct Index {
 
       TabContent() {
         HarmonyMoreHubPage({
+          canSearch: this.permissionState.status === 'resolved' && this.permissionState.permissions?.search === true,
+          canManage: this.permissionState.status === 'resolved' && this.permissionState.permissions?.manage === true,
+          canAdmin: this.permissionState.status === 'resolved' && this.permissionState.permissions?.admin === true,
           onSelectRoute: (routeId: string) => {
             if (routeId === 'media_library') {
               this.activeLibraryId = '';
@@ -1267,43 +1539,8 @@ struct Index {
             this.serverSwitchReturnStage = 'login';
             this.authStage = 'connect';
           },
-          onLoginSuccess: (token: string, name: string, isSu: boolean, avatar: string, keepLogin: boolean, userLv?: number) => {
-            const resolvedLevel = userLv ?? MoviePilotRepository.parseJwtLevel(token) ?? 1;
-            this.userName = name;
-            this.isSuperuser = isSu;
-            this.userAvatar = avatar;
-            this.userLevel = resolvedLevel;
-            const sess: PersistedAuthSession = {
-              serverUrl: this.serverUrl,
-              token: token,
-              userName: name,
-              isSuperuser: isSu,
-              userAvatar: avatar,
-              keepLogin: keepLogin,
-              allowSelfSigned: this.allowSelfSigned,
-              userLevel: resolvedLevel
-            };
-            NativeHuksStore.shared().saveActiveSession(sess).catch(() => {});
-            const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
-              if (s.url === this.serverUrl) {
-                return {
-                  id: s.id,
-                  name: s.name,
-                  url: s.url,
-                  username: name,
-                  lastUsedMs: Date.now(),
-                  allowSelfSigned: this.allowSelfSigned
-                };
-              }
-              return s;
-            });
-            this.savedServers = updatedServers;
-            NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
-            this.serverSwitchReturnStage = '';
-            this.authStage = 'main';
-            HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
-            this.triggerUsageReportIfAdmin();
-            this.consumePendingIntents();
+          onLoginSuccess: (result: MpLoginResult) => {
+            this.acceptCommittedLogin(result);
           }
         })
       } else if (this.isWideLayout()) {
@@ -1312,6 +1549,9 @@ struct Index {
             selectedTab: this.selectedTab,
             userInitial: this.userName.substring(0, 1).toUpperCase(),
             userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
+            canDiscover: this.canUsePermissionCategory('discovery'),
+            canSubscribe: this.canUsePermissionCategory('subscribe'),
+            canSearch: this.canUsePermissionCategory('search'),
             onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
             onSearchClick: () => this.pushRoute('search')
           })
@@ -1377,6 +1617,9 @@ struct Index {
                 selectedTab: this.selectedTab,
                 userInitial: this.userName.substring(0, 1).toUpperCase(),
                 userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
+                canDiscover: this.canUsePermissionCategory('discovery'),
+                canSubscribe: this.canUsePermissionCategory('subscribe'),
+                canSearch: this.canUsePermissionCategory('search'),
                 onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
                 onSearchClick: () => this.pushRoute('search')
               })
@@ -1458,7 +1701,7 @@ struct Index {
           userAvatar: this.userAvatar,
           isSuperuser: this.isSuperuser,
           onFallbackToLegacy: (_pid: string, _surf: string) => {
-            this.routeStack = ['plugins'];
+            this.pushRoute('plugins');
           }
         })
       }

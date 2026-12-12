@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一键同步 VERSION/Design Tokens/L10n/Assets 到三端，并支持 --check 作为 CI 门禁。"""
+"""同步 VERSION/Design Tokens/L10n/Assets 与合同测试夹具，支持 --check 门禁。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,10 @@ def sync_all(root: Path = ROOT, check: bool = False) -> list[str]:
         _load("sync_plugin_shell", "sync-plugin-shell.py").sync_plugin_shell(root, check=check)
     )
     drifted.extend(_load("sync_version", "sync-version.py").sync_version(root, check=check))
+    drifted.extend(
+        _load("sync_contract_fixtures", "sync-contract-fixtures.py")
+        .sync_contract_fixtures(root, check=check)
+    )
     return drifted
 
 

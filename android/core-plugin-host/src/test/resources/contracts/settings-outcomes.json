@@ -1,0 +1,236 @@
+{
+  "contractVersion": 1,
+  "cases": [
+    {
+      "id": "settings-explicit-null",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadOutcome",
+      "instance": {
+        "state": "known",
+        "value": null
+      },
+      "valid": true,
+      "purpose": "显式 null 是已知未配置"
+    },
+    {
+      "id": "settings-explicit-false",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadOutcome",
+      "instance": {
+        "state": "known",
+        "value": false
+      },
+      "valid": true,
+      "purpose": "false 不是读取失败"
+    },
+    {
+      "id": "settings-explicit-empty-list",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadEnvelope",
+      "instance": {
+        "success": true,
+        "data": {
+          "value": []
+        }
+      },
+      "valid": true,
+      "purpose": "合法空列表可建立基线"
+    },
+    {
+      "id": "settings-no-value",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadEnvelope",
+      "instance": {
+        "success": true,
+        "data": {}
+      },
+      "valid": false,
+      "purpose": "缺失 value 不能转为默认"
+    },
+    {
+      "id": "settings-business-failure",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadEnvelope",
+      "instance": {
+        "success": false,
+        "data": {
+          "value": []
+        }
+      },
+      "valid": false,
+      "purpose": "业务失败不能当作已读取"
+    },
+    {
+      "id": "settings-unknown",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadOutcome",
+      "instance": {
+        "state": "unknown",
+        "error": {
+          "code": "NETWORK_ERROR",
+          "message": "合成断网"
+        }
+      },
+      "valid": true,
+      "purpose": "读取失败保留未知"
+    },
+    {
+      "id": "settings-unknown-with-default",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/ReadOutcome",
+      "instance": {
+        "state": "unknown",
+        "value": [],
+        "error": {
+          "code": "NETWORK_ERROR",
+          "message": "合成断网"
+        }
+      },
+      "valid": false,
+      "purpose": "未知不得附可写默认值"
+    },
+    {
+      "id": "settings-partial-save",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/SaveOutcome",
+      "instance": {
+        "fields": [
+          {
+            "key": "SEARCH_SOURCE",
+            "state": "saved",
+            "value": "douban"
+          },
+          {
+            "key": "SUBSCRIBE_MODE",
+            "state": "failed",
+            "error": {
+              "code": "HTTP_500",
+              "message": "合成失败"
+            }
+          }
+        ]
+      },
+      "valid": true,
+      "purpose": "逐字段成功推进基线，失败保留草稿"
+    },
+    {
+      "id": "settings-failed-with-value",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/SaveFieldOutcome",
+      "instance": {
+        "key": "SUBSCRIBE_MODE",
+        "state": "failed",
+        "value": "rss",
+        "error": {
+          "code": "HTTP_500",
+          "message": "合成失败"
+        }
+      },
+      "valid": false,
+      "purpose": "失败项不得冒充确认后的值"
+    },
+    {
+      "id": "settings-write-http-200-false",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/WriteFailure",
+      "instance": {
+        "success": false,
+        "message": "合成写失败"
+      },
+      "valid": true,
+      "purpose": "业务结果独立于 HTTP"
+    },
+    {
+      "id": "settings-write-success",
+      "schema": "settings-outcomes-v1.schema.json#/$defs/WriteSuccess",
+      "instance": {
+        "success": true,
+        "data": null
+      },
+      "valid": true,
+      "purpose": "明确成功才推进基线"
+    }
+  ],
+  "sequences": [
+    {
+      "id": "settings-unknown-does-not-write",
+      "purpose": "实际适配器未知读取期间阻止默认草稿写回",
+      "initial": {
+        "loaded": false,
+        "baseline": null
+      },
+      "actions": [
+        {
+          "kind": "readFailure",
+          "value": {
+            "code": "NETWORK_ERROR",
+            "message": "合成断网"
+          }
+        },
+        {
+          "kind": "edit",
+          "key": "SEARCH_SOURCE",
+          "value": "douban"
+        },
+        {
+          "kind": "save"
+        }
+      ],
+      "expected": {
+        "writes": [],
+        "loaded": false
+      },
+      "domain": "settings",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true
+      }
+    },
+    {
+      "id": "settings-partial-save-retry",
+      "purpose": "首次成功字段推进基线，重试只写失败字段",
+      "initial": {
+        "loaded": true,
+        "baseline": {
+          "SEARCH_SOURCE": "tmdb",
+          "SUBSCRIBE_MODE": "rss"
+        }
+      },
+      "actions": [
+        {
+          "kind": "edit",
+          "key": "SEARCH_SOURCE",
+          "value": "douban"
+        },
+        {
+          "kind": "edit",
+          "key": "SUBSCRIBE_MODE",
+          "value": "spider"
+        },
+        {
+          "kind": "save",
+          "outcomes": {
+            "SEARCH_SOURCE": true,
+            "SUBSCRIBE_MODE": false
+          }
+        },
+        {
+          "kind": "save",
+          "outcomes": {
+            "SUBSCRIBE_MODE": true
+          }
+        }
+      ],
+      "expected": {
+        "writes": [
+          {
+            "SEARCH_SOURCE": "douban",
+            "SUBSCRIBE_MODE": "spider"
+          },
+          {
+            "SUBSCRIBE_MODE": "spider"
+          }
+        ],
+        "baseline": {
+          "SEARCH_SOURCE": "douban",
+          "SUBSCRIBE_MODE": "spider"
+        }
+      },
+      "domain": "settings",
+      "environment": {
+        "clockMs": 1000,
+        "authenticated": true
+      }
+    }
+  ]
+}

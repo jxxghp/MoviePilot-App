@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 final class NativeAgentChatStore: ObservableObject {
   private static var current: NativeAgentChatStore?
 
+  /// 复用当前认证作用域的存储，切换作用域时撤销旧请求。
   static func shared(for session: NativeSession) -> NativeAgentChatStore {
     if let existing = current, existing.session.scope == session.scope {
       return existing
@@ -23,6 +24,7 @@ final class NativeAgentChatStore: ObservableObject {
     return created
   }
 
+  /// 登出时撤销所有常驻请求并释放共享状态。
   static func resetAll() {
     current?.cancelTasks()
     current = nil
@@ -30,7 +32,7 @@ final class NativeAgentChatStore: ObservableObject {
 
   let session: NativeSession
 
-  @Published fileprivate var activeSessionID = "ios-\(UUID().uuidString.prefix(12).lowercased())"
+  @Published fileprivate var activeSessionID: String
   @Published fileprivate var messages: [NativeAgentMessage] = []
   @Published fileprivate var sessions: [NativeAgentSessionSummary] = []
   @Published fileprivate var commands: [NativeAgentCommandItem] = []
@@ -38,33 +40,129 @@ final class NativeAgentChatStore: ObservableObject {
   @Published fileprivate var isLoadingInitialSession = true
   @Published fileprivate var isLoadingSessions = false
   @Published fileprivate var feedback: NativeAgentFeedback?
+  @Published fileprivate var processingStatus: String?
 
-  private var sendTask: Task<Void, Never>?
+  private var sendTasks: [String: Task<Void, Never>] = [:]
+  private var isRestoringProcessing = false
+  private var processingRecoveryNeeded = false
+  private var processingCheckFailed = false
+  private var presentationActive = false
+  @Published fileprivate var protectedDeliveries: [AgentConversationProtectedDelivery] = []
   private var processingPollTask: Task<Void, Never>?
+  private var processingPollOwner: UUID?
+  private var processingPollInFlight = false
+  private var processingPollEpoch = UUID()
+  private var contentRevision: UInt64 = 0
+  private var manualHistoryOwner: UUID?
+  private var pendingCallbacks: Set<String> = []
+  private var pendingStops: [UUID: String] = [:]
+  private var pendingStopKnownProcessing: [UUID: Bool] = [:]
+  private var sessionAliases = AgentConversationSessionAliases()
   private var hasBootstrapped = false
+  private var conversation: AgentConversationAdapter
+  private var historyRequestID = UUID()
+  private var conversationGeneration = UUID()
+  private var recoveryRequired = false
 
+  /// 创建指定认证作用域的会话状态。
   private init(session: NativeSession) {
     self.session = session
+    let sessionID = "ios-\(UUID().uuidString.prefix(12).lowercased())"
+    activeSessionID = sessionID
+    conversation = AgentConversationAdapter(
+      scopeID: "\(session.scope.instanceID.uuidString)|\(session.scope.userID)",
+      sessionID: sessionID)
   }
 
   private var lastSessionStorageKey: String {
     "nativeV2.agent.lastSession|\(session.scope.instanceID.uuidString)|\(session.scope.userID)"
   }
 
+  /// 取消认证作用域内的请求，并使迟到流和历史响应失效。
   func cancelTasks() {
-    sendTask?.cancel()
-    sendTask = nil
-    processingPollTask?.cancel()
-    processingPollTask = nil
-    isSending = false
+    revokeProcessingPoll()
+    conversation.cancelRequests(messages: &messages)
+    conversation.invalidate()
+    conversationGeneration = UUID()
+    historyRequestID = UUID()
+    contentRevision &+= 1
+    manualHistoryOwner = nil
+    pendingCallbacks.removeAll()
+    for task in sendTasks.values { task.cancel() }
+    sendTasks.removeAll()
+    isRestoringProcessing = false
+    processingRecoveryNeeded = false
+    processingCheckFailed = false
+    protectedDeliveries = []
+    refreshActivity()
   }
 
+  /// 撤销旧查询的提交资格；已发 HTTP 仍占有唯一 flight，直到实际返回才由原任务释放。
+  private func revokeProcessingPoll() {
+    processingPollEpoch = UUID()
+    if !processingPollInFlight { processingPollTask?.cancel() }
+  }
+
+  /// 后台已知运行与状态待确认分别呈现；控制流结束不能清除任一事实。
+  private func refreshActivity() {
+    isSending =
+      conversation.hasOpenRequests || isRestoringProcessing || processingRecoveryNeeded
+      || isStoppingCurrentSession
+    if processingCheckFailed && (isRestoringProcessing || processingRecoveryNeeded) {
+      processingStatus = "后台任务状态确认失败，正在重试。"
+    } else if processingRecoveryNeeded {
+      processingStatus = "正在确认后台任务状态。"
+    } else if isRestoringProcessing {
+      processingStatus = "后台任务仍在运行。"
+    } else {
+      processingStatus = nil
+    }
+  }
+
+  /// 已证明的别名只用于同一后台任务的停止门禁，不跨会话猜测身份。
+  private func canonicalSession(_ id: String) -> String { sessionAliases.canonicalSession(id) }
+
+  /// 只记住已验证响应证明的别名，停止在途期间也能防止经别名发起同一任务的新输入。
+  private func rememberSessionAlias(_ detail: AgentConversationHistory, requestedSessionID: String)
+  {
+    guard sessionAliases.remember(detail, requestedSessionID: requestedSessionID) else { return }
+    migratePendingStopAliases()
+  }
+
+  /// 多个停止效果保留各自 owner，只将已证明等价的目标迁移到同一规范任务。
+  private func migratePendingStopAliases() {
+    for owner in Array(pendingStops.keys) {
+      if let target = pendingStops[owner] { pendingStops[owner] = canonicalSession(target) }
+    }
+  }
+
+  /// 停止回执在途期间禁止相同后台任务的新输入，并阻止历史提交覆盖停止结果。
+  fileprivate var isStoppingCurrentSession: Bool {
+    pendingStops.values.contains { canonicalSession($0) == canonicalSession(activeSessionID) }
+  }
+
+  /// 仅在当前页面无任何消息写入者时读取权威历史，避免静默替换在途流或选择事务。
+  private var canConfirmProcessing: Bool {
+    presentationActive && sendTasks.isEmpty && !conversation.hasOpenRequests
+      && pendingCallbacks.isEmpty && manualHistoryOwner == nil && !isStoppingCurrentSession
+      && (processingRecoveryNeeded || isRestoringProcessing)
+  }
+
+  /// 断流只说明本地连接结束，后台状态必须由详情确认；原中断提示继续保留。
+  private func requireProcessingConfirmation() {
+    processingRecoveryNeeded = true
+    refreshActivity()
+  }
+
+  /// 恢复最近会话并并行加载目录；用户在等待期间新建或切换会话后，旧恢复请求不得继续选中历史。
   func loadBootstrap() async {
+    let bootstrapRequestID = historyRequestID
     if hasBootstrapped && (!messages.isEmpty || isSending) {
       isLoadingInitialSession = false
       async let cmds: () = loadCommands()
       async let sess: () = loadSessions()
       _ = await (cmds, sess)
+      guard historyRequestID == bootstrapRequestID, !Task.isCancelled else { return }
       return
     }
     hasBootstrapped = true
@@ -72,7 +170,9 @@ final class NativeAgentChatStore: ObservableObject {
     async let cmds: () = loadCommands()
     async let sess: () = loadSessions()
     _ = await (cmds, sess)
-    guard messages.isEmpty && !isSending else { return }
+    guard historyRequestID == bootstrapRequestID, !Task.isCancelled,
+      messages.isEmpty && !isSending
+    else { return }
     let savedID = UserDefaults.standard.string(forKey: lastSessionStorageKey)
     let targetID: String? =
       if let savedID, !savedID.isEmpty, sessions.contains(where: { $0.sessionID == savedID }) {
@@ -81,10 +181,12 @@ final class NativeAgentChatStore: ObservableObject {
         sessions.first?.sessionID
       }
     if let targetID {
+      guard historyRequestID == bootstrapRequestID, !Task.isCancelled else { return }
       await openSession(targetID, silentOnFailure: true)
     }
   }
 
+  /// 仅为管理员读取服务端声明的助手命令。
   func loadCommands() async {
     guard session.user.isSuperuser else {
       commands = []
@@ -98,6 +200,7 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
+  /// 刷新会话目录，失败时保留现有列表。
   func loadSessions() async {
     isLoadingSessions = true
     defer { isLoadingSessions = false }
@@ -111,84 +214,145 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
+  /// 读取规范历史模型；并发切换时只接受最后一次请求的响应。
   func openSession(_ sessionID: String, silentOnFailure: Bool = false) async {
     let isSameActiveSession = sessionID == activeSessionID
-    if isSameActiveSession && isSending && sendTask != nil && !messages.isEmpty {
+    if isSameActiveSession && isSending && !sendTasks.isEmpty && !messages.isEmpty
+      && !recoveryRequired
+    {
       feedback = nil
       return
     }
+    if !isSameActiveSession {
+      cancelTasks()
+      activeSessionID = sessionID
+      conversation.invalidate(sessionID: sessionID)
+      messages = []
+      recoveryRequired = false
+      isRestoringProcessing = pendingStops.contains { owner, target in
+        canonicalSession(target) == canonicalSession(sessionID)
+          && pendingStopKnownProcessing[owner] == true
+      }
+      refreshActivity()
+    }
+    revokeProcessingPoll()
+    let requestID = UUID()
+    historyRequestID = requestID
+    manualHistoryOwner = requestID
+    let generation = conversationGeneration
+    let revision = contentRevision
+    defer {
+      if manualHistoryOwner == requestID {
+        manualHistoryOwner = nil
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
     do {
       let endpoint = try APIEndpoint(path: ["message", "agent", "sessions", sessionID])
-      let detail = try await session.request(endpoint, as: NativeAgentSessionDetailRaw.self).value
-      let resolvedID = detail.sessionID ?? sessionID
-      let sameSession = resolvedID == activeSessionID || sessionID == activeSessionID
-      let fetched = detail.messages.map { $0.toDisplayMessage() }.filter {
-        $0.isUser || $0.hasVisibleContent
-      }
-
-      if !sameSession {
-        sendTask?.cancel()
-        sendTask = nil
-        processingPollTask?.cancel()
-        processingPollTask = nil
-        isSending = false
-      }
-
-      activeSessionID = resolvedID
-      UserDefaults.standard.set(activeSessionID, forKey: lastSessionStorageKey)
-
-      if !fetched.isEmpty || !sameSession || (!isSending && !detail.isProcessing) {
-        messages = fetched
-      }
+      let detail = try await session.request(endpoint, as: AgentConversationHistory.self).value
+      guard historyRequestID == requestID, conversationGeneration == generation,
+        contentRevision == revision, activeSessionID == sessionID, !Task.isCancelled
+      else { return }
+      guard detail.resolves(requestedSessionID: sessionID) else { throw APIError.invalidResponse }
+      rememberSessionAlias(detail, requestedSessionID: sessionID)
+      guard sendTasks.isEmpty, !conversation.hasOpenRequests, pendingCallbacks.isEmpty,
+        !isStoppingCurrentSession
+      else { return }
+      acceptHistory(detail, requestedSessionID: sessionID)
       feedback = nil
-
-      if detail.isProcessing {
-        isSending = true
-        if sendTask == nil {
-          startProcessingPoll(for: resolvedID)
-        }
-      } else if sendTask == nil {
-        processingPollTask?.cancel()
-        processingPollTask = nil
-        isSending = false
-      }
     } catch {
-      if !silentOnFailure {
-        feedback = NativeAgentFeedback(isError: true, message: "读取会话记录失败。")
-      }
+      guard historyRequestID == requestID, conversationGeneration == generation,
+        activeSessionID == sessionID, !Task.isCancelled
+      else { return }
+      if !silentOnFailure { feedback = NativeAgentFeedback(isError: true, message: "读取会话记录失败。") }
     }
   }
 
-  private func startProcessingPoll(for sessionID: String) {
-    processingPollTask?.cancel()
+  /// 安全提交权威详情，只有合法 false 能解除恢复需求；空的处理中历史保留本地正文。
+  private func acceptHistory(_ detail: AgentConversationHistory, requestedSessionID: String) {
+    let resolvedID = detail.sessionID
+    rememberSessionAlias(detail, requestedSessionID: requestedSessionID)
+    activeSessionID = resolvedID
+    _ = conversation.adoptHistorySession(detail, requestedSessionID: requestedSessionID)
+    UserDefaults.standard.set(resolvedID, forKey: lastSessionStorageKey)
+    messages = AgentConversationAdapter.restoredMessages(from: detail, preserving: messages)
+    contentRevision &+= 1
+    recoveryRequired = false
+    isRestoringProcessing = detail.isProcessing
+    processingRecoveryNeeded = false
+    processingCheckFailed = false
+    refreshActivity()
+  }
+
+  /// 一个 quiet flight 首轮立即确认，true 或失败后两秒再查；旧 owner 仅在真实请求返回后释放。
+  private func scheduleProcessingConfirmation() {
+    guard processingPollOwner == nil, canConfirmProcessing else { return }
+    do { try session.checkActive() } catch { return }
+    let owner = UUID()
+    let epoch = processingPollEpoch
+    let generation = conversationGeneration
+    let scope = session.scope
+    processingPollOwner = owner
     processingPollTask = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2))
-        guard !Task.isCancelled, let self, self.activeSessionID == sessionID else { break }
-        guard self.sendTask == nil else { break }
-        guard
-          let endpoint = try? APIEndpoint(path: ["message", "agent", "sessions", sessionID]),
-          let detail = try? await self.session.request(
-            endpoint, as: NativeAgentSessionDetailRaw.self
-          ).value
-        else { continue }
-        guard !Task.isCancelled, self.activeSessionID == sessionID else { break }
-        let fetched = detail.messages.map { $0.toDisplayMessage() }.filter {
-          $0.isUser || $0.hasVisibleContent
-        }
-        if !fetched.isEmpty {
-          self.messages = fetched
-        }
-        if !detail.isProcessing {
-          self.isSending = false
+      guard let self else { return }
+      defer {
+        if self.processingPollOwner == owner {
+          self.processingPollOwner = nil
           self.processingPollTask = nil
-          await self.loadSessions()
-          break
+          // 取消等待的旧 Task 不能携带取消状态调用 checkActive，独立任务重新领取当前资格。
+          Task { @MainActor [weak self] in
+            self?.scheduleProcessingConfirmation()
+          }
         }
+      }
+      while !Task.isCancelled {
+        guard self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+          self.session.scope == scope, self.canConfirmProcessing
+        else { return }
+        do { try self.session.checkActive() } catch { return }
+        let requestedSessionID = self.activeSessionID
+        let revision = self.contentRevision
+        let requestID = UUID()
+        self.historyRequestID = requestID
+        do {
+          let endpoint = try APIEndpoint(
+            path: ["message", "agent", "sessions", requestedSessionID])
+          self.processingPollInFlight = true
+          let detail = try await self.session.request(endpoint, as: AgentConversationHistory.self)
+            .value
+          self.processingPollInFlight = false
+          guard !Task.isCancelled, self.processingPollOwner == owner,
+            self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+            self.session.scope == scope, self.activeSessionID == requestedSessionID,
+            self.historyRequestID == requestID, self.contentRevision == revision,
+            self.canConfirmProcessing
+          else { return }
+          guard detail.resolves(requestedSessionID: requestedSessionID) else {
+            throw APIError.invalidResponse
+          }
+          self.acceptHistory(detail, requestedSessionID: requestedSessionID)
+          if !detail.isProcessing {
+            await self.loadSessions()
+            return
+          }
+        } catch {
+          self.processingPollInFlight = false
+          guard !Task.isCancelled, self.processingPollOwner == owner,
+            self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+            self.activeSessionID == requestedSessionID, self.historyRequestID == requestID,
+            self.contentRevision == revision, self.canConfirmProcessing
+          else { return }
+          do { try self.session.checkActive() } catch { return }
+          self.processingCheckFailed = true
+          self.refreshActivity()
+        }
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
       }
     }
   }
 
+  /// 删除指定历史会话，当前会话被删除时创建新会话。
   fileprivate func deleteSession(_ item: NativeAgentSessionSummary) async {
     do {
       let endpoint = try APIEndpoint(
@@ -202,34 +366,86 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
+  /// 新建会话时取消旧运行并清空历史请求归属。
   func startNewSession() {
-    sendTask?.cancel()
-    sendTask = nil
-    processingPollTask?.cancel()
-    processingPollTask = nil
-    isSending = false
+    cancelTasks()
     activeSessionID = "ios-\(UUID().uuidString.prefix(12).lowercased())"
+    conversation.invalidate(sessionID: activeSessionID)
+    recoveryRequired = false
     UserDefaults.standard.removeObject(forKey: lastSessionStorageKey)
     messages = []
     feedback = nil
   }
 
+  /// 停止当前任务，并拒绝已取消运行的后续回执。
   func stopCurrentTask() async {
-    sendTask?.cancel()
-    sendTask = nil
-    processingPollTask?.cancel()
-    processingPollTask = nil
-    isSending = false
+    guard !isStoppingCurrentSession else { return }
+    let stoppedSessionID = activeSessionID
+    let stoppedScope = session.scope
+    let owner = UUID()
+    let lastKnownProcessing = isRestoringProcessing
+    let pendingConfirmation = processingRecoveryNeeded
+    pendingStops[owner] = stoppedSessionID
+    pendingStopKnownProcessing[owner] = lastKnownProcessing
+    cancelTasks()
+    isRestoringProcessing = lastKnownProcessing
+    processingRecoveryNeeded = pendingConfirmation
+    refreshActivity()
+    let generation = conversationGeneration
+    let requestID = historyRequestID
+    var didConfirmCurrentStop = false
+    defer {
+      pendingStopKnownProcessing.removeValue(forKey: owner)
+      if let target = pendingStops.removeValue(forKey: owner) {
+        if session.scope == stoppedScope,
+          canonicalSession(activeSessionID) == canonicalSession(target),
+          !didConfirmCurrentStop
+        {
+          // 代次或手动读取已撤销结果时不采纳旧回执，撤销期间历史并重新确认真实后台。
+          contentRevision &+= 1
+          historyRequestID = UUID()
+          revokeProcessingPoll()
+          requireProcessingConfirmation()
+        }
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
     do {
       let endpoint = try APIEndpoint(
-        path: ["message", "agent", "sessions", activeSessionID, "stop"], method: .post)
-      try await session.perform(endpoint)
-      feedback = NativeAgentFeedback(isError: false, message: "已停止当前助手任务。")
+        path: ["message", "agent", "sessions", stoppedSessionID, "stop"], method: .post)
+      let result = try await session.request(endpoint, as: AgentConversationStopResult.self).value
+      guard session.scope == stoppedScope, conversationGeneration == generation,
+        historyRequestID == requestID, activeSessionID == stoppedSessionID,
+        pendingStops[owner] != nil, !Task.isCancelled
+      else { return }
+      revokeProcessingPoll()
+      contentRevision &+= 1
+      historyRequestID = UUID()
+      processingCheckFailed = false
+      if result.stopped {
+        isRestoringProcessing = false
+        processingRecoveryNeeded = false
+        recoveryRequired = false
+        didConfirmCurrentStop = true
+        feedback = NativeAgentFeedback(isError: false, message: "已停止后台任务。")
+      } else {
+        // false 仅说明服务端此刻没有 worker；需重新读取详情，才能同步可能已完成的最终消息。
+        requireProcessingConfirmation()
+        feedback = NativeAgentFeedback(
+          isError: false, message: "当前没有可停止的后台任务，正在确认最新会话记录。")
+      }
     } catch {
-      return
+      guard session.scope == stoppedScope, conversationGeneration == generation,
+        activeSessionID == stoppedSessionID, pendingStops[owner] != nil,
+        !Task.isCancelled
+      else { return }
+      requireProcessingConfirmation()
+      feedback = NativeAgentFeedback(isError: true, message: "停止后台任务失败，正在确认任务状态。")
     }
   }
 
+  /// 将用户消息加入唯一规范状态，再发起主流或追问短流。
   fileprivate func sendMessage(
     _ rawText: String,
     uploads: [NativeAgentUploadedAttachment],
@@ -237,21 +453,30 @@ final class NativeAgentChatStore: ObservableObject {
     choiceSelection: JSONValue? = nil,
     originalMessageID: String? = nil
   ) {
+    guard !isStoppingCurrentSession else {
+      feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后发送。")
+      return
+    }
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty || !uploads.isEmpty else { return }
 
-    let isSteeringFollowUp = isSending
+    revokeProcessingPoll()
+    manualHistoryOwner = nil
+    historyRequestID = UUID()
+    contentRevision &+= 1
     feedback = nil
 
     let userAttachments = uploads.map {
       NativeAgentAttachmentItem(
         kind: $0.kind, url: $0.url, downloadURL: $0.downloadURL, name: $0.name,
-        mimeType: $0.mimeType, size: $0.size)
+        mimeType: $0.mimeType, size: $0.size, sha256: $0.sha256, ref: $0.ref,
+        localPath: $0.localPath)
     }
     let userDisplay = displayText ?? (text.isEmpty ? "（已发送附件）" : text)
+    let userID = UUID().uuidString
     messages.append(
       NativeAgentMessage(
-        id: UUID().uuidString,
+        id: userID,
         isUser: true,
         content: userDisplay,
         tools: [],
@@ -259,7 +484,8 @@ final class NativeAgentChatStore: ObservableObject {
           ? [] : [.text(userDisplay)],
         attachments: userAttachments,
         choices: [],
-        isProtected: false
+        isProtected: false,
+        choiceSelection: choiceSelection
       ))
 
     var payload: [String: JSONValue] = [
@@ -290,355 +516,176 @@ final class NativeAgentChatStore: ObservableObject {
     if let choiceSelection { payload["choice_selection"] = choiceSelection }
     if let originalMessageID { payload["original_message_id"] = .string(originalMessageID) }
 
-    if isSteeringFollowUp {
-      Task { [weak self] in
-        await self?.sendSteeringRequest(payload: payload)
-      }
-      return
-    }
+    launchAgentRequest(payload: payload, userUIID: userID)
+  }
 
-    let assistantID = UUID().uuidString
-    messages.append(
-      NativeAgentMessage(
-        id: assistantID,
-        isUser: false,
-        content: "",
-        tools: [],
-        segments: [],
-        attachments: [],
-        choices: [],
-        isProtected: false
-      ))
-    isSending = true
-    processingPollTask?.cancel()
-    processingPollTask = nil
-
-    sendTask?.cancel()
-    sendTask = Task { [weak self] in
-      await self?.consumeAgentStream(payload: payload, assistantID: assistantID)
+  /// 所有请求都先登记归属；响应头决定 ACK 或完整主流，不依赖发送时的忙碌状态。
+  private func launchAgentRequest(payload: [String: JSONValue], userUIID: String? = nil) {
+    revokeProcessingPoll()
+    historyRequestID = UUID()
+    manualHistoryOwner = nil
+    contentRevision &+= 1
+    let context = conversation.registerRequest(
+      assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
+    refreshActivity()
+    sendTasks[context.runID] = Task { [weak self] in
+      await self?.consumeAgentStream(payload: payload, context: context)
     }
   }
 
-  private func sendSteeringRequest(payload: [String: JSONValue]) async {
-    do {
-      let body = try JSONEncoder().encode(payload)
-      let ep = try APIEndpoint(
-        path: ["message", "agent", "stream"], method: .post, body: body,
-        responseContract: .eventStream, timeout: 60)
-      let stream = try session.streamEvents(
-        ep, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
-      for try await evt in stream {
-        if evt.event == "steering" || evt.controlHeader == "steering" {
-          feedback = NativeAgentFeedback(isError: false, message: "已将追问补充传达给正在执行的智能助手。")
-          break
-        }
-      }
-    } catch {
-      feedback = NativeAgentFeedback(isError: true, message: "发送追问补充失败。")
-    }
-  }
-
-  private func consumeAgentStream(payload: [String: JSONValue], assistantID: String) async {
+  /// 消费独立请求至明确终态；ACK 不收口其他主流，提前 EOF 交由归约器报告恢复。
+  private func consumeAgentStream(
+    payload: [String: JSONValue], context: AgentConversationRunContext
+  ) async {
     defer {
-      isSending = false
-      sendTask = nil
+      sendTasks.removeValue(forKey: context.runID)
+      if conversation.isCurrent(context) {
+        contentRevision &+= 1
+        refreshActivity()
+        protectedDeliveries = conversation.protectedDeliveries
+        scheduleProcessingConfirmation()
+      }
     }
     do {
-      let body = try JSONEncoder().encode(payload)
       let endpoint = try APIEndpoint(
-        path: ["message", "agent", "stream"],
-        method: .post,
-        body: body,
-        responseContract: .eventStream,
-        maximumResponseBytes: 8 * 1024 * 1024,
-        timeout: 120)
+        path: ["message", "agent", "stream"], method: .post,
+        body: JSONEncoder().encode(payload), responseContract: .eventStream,
+        maximumResponseBytes: 8 * 1024 * 1024, timeout: 120)
       let stream = try session.streamEvents(
-        endpoint,
-        extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
-
-      for try await sse in stream {
-        guard !Task.isCancelled else { break }
-        applySSEEvent(sse, assistantID: assistantID)
-      }
-
-      if let idx = messages.firstIndex(where: { $0.id == assistantID }) {
-        for ti in messages[idx].tools.indices where messages[idx].tools[ti].status == "running" {
-          messages[idx].tools[ti].status = messages[idx].tools[ti].structured ? "error" : "done"
+        endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+      for try await event in stream {
+        guard !Task.isCancelled, conversation.isCurrent(context) else { return }
+        do {
+          let previousSessionID = conversation.sessionID
+          let result = try conversation.apply(
+            eventName: event.event, data: Data(event.data.utf8), controlHeader: event.controlHeader,
+            context: context, messages: &messages)
+          if result == .applied, previousSessionID != conversation.sessionID {
+            sessionAliases.rememberAcceptedStart(
+              previousSessionID: previousSessionID, sessionID: conversation.sessionID)
+            migratePendingStopAliases()
+          }
+          contentRevision &+= 1
+          publishConversationResult(result)
+        } catch {
+          if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
+          publishConversationResult(
+            conversation.failRequest(
+              message: "会话消息读取失败，请重新打开会话记录。", context: context, messages: &messages))
+          recoveryRequired = true
+          contentRevision &+= 1
         }
-        let msg = messages[idx]
-        if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-          && msg.attachments.isEmpty && msg.choices.isEmpty
-        {
-          NativeAgentChatPage.appendTextSegment(to: &messages[idx], delta: "已完成处理。")
-        }
+        activeSessionID = conversation.sessionID
+        UserDefaults.standard.set(activeSessionID, forKey: lastSessionStorageKey)
+        protectedDeliveries = conversation.protectedDeliveries
+        refreshActivity()
+        if !conversation.isRequestOpen(context) { break }
       }
-      await saveDisplaySnapshotToServer()
+      guard !Task.isCancelled, conversation.isCurrent(context) else { return }
+      if conversation.isRequestOpen(context) {
+        recoveryRequired = true
+        if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
+      }
+      publishConversationResult(conversation.finishRequest(context: context, messages: &messages))
+      contentRevision &+= 1
       await loadSessions()
     } catch is CancellationError {
       return
-    } catch let apiError as APIError {
-      handleStreamError(apiError.userVisibleDescription, assistantID: assistantID)
     } catch {
-      handleStreamError("智能助手连接中断，请检查服务状态或大模型配置。", assistantID: assistantID)
+      guard conversation.isCurrent(context), !Task.isCancelled else { return }
+      if conversation.isRequestOpen(context) {
+        recoveryRequired = true
+        if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
+      }
+      let text =
+        (error as? APIError)?.userVisibleDescription
+        ?? "智能助手连接中断，请检查服务状态或大模型配置。"
+      publishConversationResult(
+        conversation.failRequest(message: text, context: context, messages: &messages))
+      contentRevision &+= 1
     }
   }
 
-  /// 对齐 Web `AgentAssistantPanel.vue`：将当前会话的展示消息同步到服务端，确保冷重启或切回历史会话时消息列表完整。
-  private func saveDisplaySnapshotToServer() async {
-    let visibleMessages = messages.filter { ($0.isUser || $0.hasVisibleContent) && !$0.isProtected }
-    guard !activeSessionID.isEmpty, !visibleMessages.isEmpty else { return }
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-    let serialized: [JSONValue] = visibleMessages.enumerated().map { index, msg in
-      let toolsJSON: [JSONValue] = msg.tools.map { tool in
-        var obj: [String: JSONValue] = [
-          "id": .string(tool.id),
-          "message": .string(tool.message),
-          "status": .string(tool.status),
-          "structured": .bool(tool.structured),
-        ]
-        if let name = tool.toolName, !name.isEmpty {
-          obj["tool_name"] = .string(name)
-        }
-        return .object(obj)
-      }
-      let segmentsJSON: [JSONValue] = msg.segments.map { seg in
-        switch seg {
-        case .text(let text):
-          return .object(["type": .string("text"), "content": .string(text)])
-        case .tool(let idx):
-          return .object([
-            "type": .string("tool"), "content": .string(""), "toolIndex": .number(Double(idx)),
-          ])
-        }
-      }
-      let attachmentsJSON: [JSONValue] = msg.attachments.map { att in
-        var obj: [String: JSONValue] = [
-          "kind": .string(att.kind),
-          "url": .string(att.url),
-        ]
-        if let d = att.downloadURL { obj["download_url"] = .string(d) }
-        if let n = att.name { obj["name"] = .string(n) }
-        if let m = att.mimeType { obj["mime_type"] = .string(m) }
-        if let s = att.size { obj["size"] = .number(Double(s)) }
-        return .object(obj)
-      }
-      return .object([
-        "id": .string(msg.id),
-        "role": .string(msg.isUser ? "user" : "assistant"),
-        "content": .string(msg.content),
-        "createdAt": .number(Double(nowMs - Int64((visibleMessages.count - index) * 1000))),
-        "status": .string("done"),
-        "tools": .array(toolsJSON),
-        "segments": .array(segmentsJSON),
-        "attachments": .array(attachmentsJSON),
-      ])
-    }
-    let firstUserText =
-      visibleMessages.first(where: {
-        $0.isUser && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      })?
-      .content.trimmingCharacters(in: .whitespacesAndNewlines) ?? "新会话"
-    let title = String(firstUserText.prefix(40))
-    let bodyObj: [String: JSONValue] = [
-      "title": .string(title),
-      "messages": .array(serialized),
-    ]
-    guard let body = try? JSONEncoder().encode(bodyObj),
-      let endpoint = try? APIEndpoint(
-        path: ["message", "agent", "sessions", activeSessionID, "display"],
-        method: .put,
-        body: body)
-    else { return }
-    try? await session.perform(endpoint)
-  }
-
-  private func handleStreamError(_ text: String, assistantID: String) {
-    if let idx = messages.firstIndex(where: { $0.id == assistantID }),
-      messages[idx].content.isEmpty && messages[idx].tools.isEmpty
-    {
-      messages.remove(at: idx)
-    }
-    feedback = NativeAgentFeedback(isError: true, message: text)
-  }
-
-  private func applySSEEvent(_ sse: APISSEEvent, assistantID: String) {
-    guard let idx = messages.firstIndex(where: { $0.id == assistantID }) else { return }
-    let obj = (try? JSONSerialization.jsonObject(with: Data(sse.data.utf8))) as? [String: Any]
-    let eventName = (obj?["type"] as? String ?? sse.event).lowercased()
-
-    switch eventName {
-    case "start":
-      if let sid = obj?["session_id"] as? String, !sid.isEmpty {
-        activeSessionID = sid
-        UserDefaults.standard.set(sid, forKey: lastSessionStorageKey)
-        Task { [weak self] in
-          await self?.saveDisplaySnapshotToServer()
-        }
-      }
-    case "thinking":
-      break
-    case "tool":
-      let rawToolID =
-        NativeAgentChatPage.nonEmptyString(obj?["tool_id"])
-        ?? NativeAgentChatPage.nonEmptyString(obj?["tool_call_id"])
-        ?? NativeAgentChatPage.nonEmptyString(obj?["id"])
-      let toolName = NativeAgentChatPage.nonEmptyString(obj?["tool_name"])
-      let rawStatus = (obj?["status"] as? String ?? "").lowercased()
-      let normalizedMessage = NativeAgentChatPage.normalizeToolMessage(
-        NativeAgentChatPage.nonEmptyString(obj?["message"]) ?? toolName ?? "")
-
-      if let toolID = rawToolID {
-        let targetIdx =
-          messages.firstIndex(where: { $0.tools.contains(where: { $0.id == toolID }) }) ?? idx
-        let status = rawStatus == "error" ? "error" : (rawStatus == "done" ? "done" : "running")
-        if let ti = messages[targetIdx].tools.firstIndex(where: { $0.id == toolID }) {
-          if status == "running" {
-            if messages[targetIdx].tools[ti].message.isEmpty && !normalizedMessage.isEmpty {
-              messages[targetIdx].tools[ti].message = normalizedMessage
-            }
-          } else {
-            messages[targetIdx].tools[ti].status = status
-          }
-        } else if status == "running" {
-          let entry = NativeAgentToolEntry(
-            id: toolID,
-            toolName: toolName,
-            message: normalizedMessage.isEmpty ? "调用工具" : normalizedMessage,
-            structured: true,
-            status: "running"
-          )
-          messages[targetIdx].tools.append(entry)
-          messages[targetIdx].segments.append(.tool(messages[targetIdx].tools.count - 1))
-        }
-      } else {
-        if rawStatus == "done" || rawStatus == "error" { break }
-        for ti in messages[idx].tools.indices where messages[idx].tools[ti].status == "running" {
-          messages[idx].tools[ti].status = "done"
-        }
-        guard !normalizedMessage.isEmpty else { break }
-        let entry = NativeAgentToolEntry(
-          id: "tool-\(UUID().uuidString)",
-          toolName: toolName,
-          message: normalizedMessage,
-          structured: false,
-          status: "running"
-        )
-        messages[idx].tools.append(entry)
-        messages[idx].segments.append(.tool(messages[idx].tools.count - 1))
-      }
-    case "delta":
-      for ti in messages[idx].tools.indices
-      where messages[idx].tools[ti].status == "running" && !messages[idx].tools[ti].structured {
-        messages[idx].tools[ti].status = "done"
-      }
-      if let delta = (obj?["content"] as? String) ?? (obj?["delta"] as? String)
-        ?? (obj?["text"] as? String),
-        !delta.isEmpty
-      {
-        NativeAgentChatPage.appendTextSegment(to: &messages[idx], delta: delta)
-      }
-    case "message_update":
-      let targetObj = (obj?["target_message"] as? [String: Any]) ?? obj
-      if let full = (targetObj?["content"] as? String) ?? (targetObj?["message"] as? String) {
-        messages[idx].content = full
-        messages[idx].segments = messages[idx].segments.filter {
-          if case .tool = $0 { return true }
-          return false
-        }
-        if !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          messages[idx].segments.append(.text(full))
-        }
-      }
-    case "attachment":
-      let rawAtt = (obj?["attachment"] as? [String: Any]) ?? obj
-      if let rawAtt, let url = rawAtt["url"] as? String, !url.isEmpty {
-        let item = NativeAgentAttachmentItem(
-          kind: (rawAtt["kind"] as? String) ?? "file",
-          url: url,
-          downloadURL: rawAtt["download_url"] as? String,
-          name: rawAtt["name"] as? String,
-          mimeType: rawAtt["mime_type"] as? String,
-          size: rawAtt["size"] as? Int)
-        if !messages[idx].attachments.contains(where: { $0.url == item.url }) {
-          messages[idx].attachments.append(item)
-        }
-      }
-    case "choice":
-      let rawChoice = (obj?["choice"] as? [String: Any]) ?? obj
-      if let rawChoice,
-        let rawData = try? JSONSerialization.data(withJSONObject: rawChoice),
-        let decoded = try? JSONDecoder().decode(NativeAgentChoiceCard.self, from: rawData)
-      {
-        if let ci = messages[idx].choices.firstIndex(where: { $0.id == decoded.id }) {
-          messages[idx].choices[ci] = decoded
-        } else {
-          messages[idx].choices.append(decoded)
-        }
-      }
-    case "interaction-protected":
-      messages[idx].isProtected = true
-      if let secret = (obj?["content"] as? String) ?? (obj?["message"] as? String), !secret.isEmpty
-      {
-        let prefix = messages[idx].content.isEmpty ? "" : "\n\n"
-        NativeAgentChatPage.appendTextSegment(to: &messages[idx], delta: prefix + secret)
-      }
-    case "steering":
-      feedback = NativeAgentFeedback(isError: false, message: "智能助手已接收你的实时补充指令。")
-    case "error":
-      let msg = (obj?["message"] as? String) ?? (obj?["error"] as? String) ?? "智能助手执行出错"
-      feedback = NativeAgentFeedback(isError: true, message: msg)
-      for ti in messages[idx].tools.indices where messages[idx].tools[ti].status == "running" {
-        messages[idx].tools[ti].status = "error"
-      }
-    case "done":
-      for ti in messages[idx].tools.indices where messages[idx].tools[ti].status == "running" {
-        messages[idx].tools[ti].status = messages[idx].tools[ti].structured ? "error" : "done"
-      }
-      if let finalMsg = (obj?["message"] as? String) ?? (obj?["content"] as? String),
-        !finalMsg.isEmpty, messages[idx].content.isEmpty
-      {
-        NativeAgentChatPage.appendTextSegment(to: &messages[idx], delta: finalMsg)
-      }
-    default:
-      if let content = obj?["content"] as? String, !content.isEmpty {
-        NativeAgentChatPage.appendTextSegment(to: &messages[idx], delta: content)
-      }
+  /// 发布归约器明确返回的用户反馈，恢复提示不替换其他消息内容。
+  private func publishConversationResult(_ result: AgentConversationApplyResult) {
+    switch result {
+    case .recoveryRequired:
+      recoveryRequired = true
+      requireProcessingConfirmation()
+      feedback = NativeAgentFeedback(isError: true, message: "会话消息已变化，请重新打开会话记录。")
+    case .feedback(let message, let isError):
+      feedback = NativeAgentFeedback(isError: isError, message: message)
+    case .applied, .ignored, .unhandled: break
     }
   }
 
+  /// 离页暂停权威确认与秘密接收，普通后台流保留；再次展示后继续未完成的确认。
+  func setProtectedPresentationActive(_ active: Bool) {
+    presentationActive = active
+    if !active { revokeProcessingPoll() }
+    conversation.setProtectedPresentationActive(active)
+    protectedDeliveries = conversation.protectedDeliveries
+    if active { scheduleProcessingConfirmation() }
+  }
+
+  /// 选择回执由严格合同及本地事务领取单次效果，迟到响应不能写入新会话。
   fileprivate func triggerChoiceCallback(
     card: NativeAgentChoiceCard, button: NativeAgentChoiceButton, messageID: String
   ) async {
+    guard !isStoppingCurrentSession else {
+      feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后提交选择。")
+      return
+    }
+    guard
+      let transaction = conversation.beginCallback(
+        choiceID: card.id, messageUIID: messageID, callbackData: button.callbackData)
+    else { return }
+    revokeProcessingPoll()
+    historyRequestID = UUID()
+    contentRevision &+= 1
+    pendingCallbacks.insert(transaction.id)
+    let callbackSessionID = activeSessionID
+    let callbackGeneration = conversationGeneration
+    defer {
+      pendingCallbacks.remove(transaction.id)
+      if conversationGeneration == callbackGeneration {
+        contentRevision &+= 1
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
+    let wireMessageID = messages.first(where: { $0.id == messageID })?.wireID ?? messageID
     do {
       let body = try JSONEncoder().encode([
-        "session_id": activeSessionID,
-        "callback_data": button.callbackData,
-        "original_message_id": messageID,
+        "session_id": callbackSessionID, "callback_data": button.callbackData,
+        "original_message_id": wireMessageID,
       ])
-      let ep = try APIEndpoint(
+      let endpoint = try APIEndpoint(
         path: ["message", "agent", "callback"], method: .post, body: body)
-      let res = try await session.request(ep, as: NativeAgentCallbackResponse.self).value
-      if let mi = messages.firstIndex(where: { $0.id == messageID }),
-        let ci = messages[mi].choices.firstIndex(where: { $0.id == card.id })
-      {
-        messages[mi].choices[ci].selectedLabel = res.feedback?.selectedLabel ?? button.label
-      }
-      if !res.alreadySelected && !res.message.isEmpty {
-        let display = res.displayMessage.isEmpty ? "选择：\(button.label)" : res.displayMessage
-        sendMessage(
-          res.message,
-          uploads: [],
-          displayText: display,
-          choiceSelection: res.choiceSelection,
-          originalMessageID: messageID)
+      let result = try await session.request(endpoint, as: AgentConversationCallbackData.self).value
+      guard conversationGeneration == callbackGeneration, activeSessionID == callbackSessionID,
+        !Task.isCancelled
+      else { return }
+      switch try conversation.applyCallback(result, transaction: transaction, messages: &messages) {
+      case .followUp(let command): launchAgentRequest(payload: command.payload)
+      case .feedbackOnly: break
+      case .rejected:
+        if activeSessionID == callbackSessionID {
+          requireProcessingConfirmation()
+          feedback = NativeAgentFeedback(isError: true, message: "选择回执与当前会话不一致，请重新读取会话记录。")
+        }
       }
     } catch {
+      conversation.cancelCallback(transaction: transaction)
+      guard conversationGeneration == callbackGeneration, activeSessionID == callbackSessionID,
+        !Task.isCancelled
+      else { return }
       feedback = NativeAgentFeedback(isError: true, message: "提交选择项失败，请稍后重试。")
     }
   }
 }
 
-/// 原生 AI Agent 对话页（八.1 全量对标 Web）：修复 `/api/v1/message/agent/*` 路由，支持真流式 SSE、工具调用进度、思考计时、Markdown/代码块渲染、交互选择卡、敏感保护交付、图片/文件上传与下载及原生语音录制与播放。
+/// 原生智能助手页面，呈现常驻存储中的消息、历史、工具和附件，并提供语音输入与播放。
 @MainActor
 struct NativeAgentChatPage: View {
   let session: NativeSession
@@ -689,6 +736,15 @@ struct NativeAgentChatPage: View {
             .padding(.horizontal, CinematicStyle.margin)
             .padding(.top, 8)
         }
+        if let status = store.processingStatus {
+          Text(status)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, CinematicStyle.margin)
+            .padding(.top, 8)
+            .accessibilityIdentifier("native-agent-processing-status")
+        }
         ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -702,13 +758,31 @@ struct NativeAgentChatPage: View {
                   if message.isUser || message.hasVisibleContent {
                     messageRow(message)
                       .id(message.id)
+                      .accessibilityElement(children: .contain)
+                      .accessibilityIdentifier("native-agent-message-\(message.wireID)")
                   }
                 }
+              }
+              ForEach(store.protectedDeliveries) { delivery in
+                VStack(alignment: .leading, spacing: 8) {
+                  Label("受保护结果", systemImage: "lock.shield.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NativeTheme.warning)
+                  Text(verbatim: delivery.content)
+                    .font(.subheadline)
+                    .textSelection(.disabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(13)
+                .background(
+                  NativeTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)
+                )
+                .accessibilityIdentifier("native-agent-protected-\(delivery.id)")
               }
               if isSending {
                 HStack(spacing: 6) {
                   ProgressView().controlSize(.small).tint(appearance.accentColor)
-                  Text("思考中")
+                  Text(store.processingStatus ?? "思考中")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 }
@@ -834,7 +908,11 @@ struct NativeAgentChatPage: View {
     .task {
       await store.loadBootstrap()
     }
+    .onAppear {
+      store.setProtectedPresentationActive(true)
+    }
     .onDisappear {
+      store.setProtectedPresentationActive(false)
       audioBridge.stopAll()
     }
   }
@@ -961,6 +1039,7 @@ struct NativeAgentChatPage: View {
   // MARK: - 消息气泡（Markdown / 工具调用 / 附件图片音频文件 / 选择卡 / 敏感保护）
 
   @ViewBuilder
+  /// 按消息角色呈现正文、工具、附件和选择卡。
   private func messageRow(_ message: NativeAgentMessage) -> some View {
     if message.isUser {
       HStack {
@@ -995,31 +1074,6 @@ struct NativeAgentChatPage: View {
 
         CinematicPanel(padding: 13) {
           VStack(alignment: .leading, spacing: 10) {
-            if message.isProtected {
-              HStack(spacing: 6) {
-                Image(systemName: "lock.shield.fill")
-                  .font(.caption)
-                  .foregroundStyle(NativeTheme.warning)
-                Text("受保护敏感结果（仅本次会话内存显示）")
-                  .font(.caption2.weight(.semibold))
-                  .foregroundStyle(NativeTheme.warning)
-                Spacer()
-                Button {
-                  UIPasteboard.general.string = message.content
-                  store.feedback = NativeAgentFeedback(isError: false, message: "已复制受保护内容。")
-                } label: {
-                  Label("复制", systemImage: "doc.on.doc")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(appearance.accentColor)
-                }
-                .buttonStyle(.plain)
-              }
-              .padding(.horizontal, 9).padding(.vertical, 6)
-              .background(
-                NativeTheme.warning.opacity(0.12),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-
             let segments = Self.renderableSegments(for: message)
             if !segments.isEmpty {
               VStack(alignment: .leading, spacing: 8) {
@@ -1033,18 +1087,23 @@ struct NativeAgentChatPage: View {
                         ProgressView().controlSize(.mini).tint(appearance.accentColor)
                       } else {
                         Image(
-                          systemName: tool.status == "error"
-                            ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                          systemName: tool.status == "cancelled"
+                            ? "stop.circle"
+                            : (tool.status == "error"
+                              ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         )
                         .font(.caption2)
                         .foregroundStyle(
-                          tool.status == "error" ? NativeTheme.danger : NativeTheme.success)
+                          tool.status == "cancelled"
+                            ? .secondary
+                            : (tool.status == "error" ? NativeTheme.danger : NativeTheme.success))
                       }
                       Text(tool.displayText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     }
+                    .accessibilityIdentifier("native-agent-tool-\(tool.id)-\(tool.status)")
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(
                       NativeTheme.chipFill,
@@ -1205,7 +1264,7 @@ struct NativeAgentChatPage: View {
                   }
                 }
                 .buttonStyle(.plain)
-                .disabled(isSending)
+                .accessibilityIdentifier("native-agent-choice-\(card.id)-\(btn.callbackData)")
               }
             }
           }
@@ -1450,6 +1509,7 @@ struct NativeAgentChatPage: View {
     .nativeAdaptiveSheetSizing()
   }
 
+  /// 显示当前操作的成功提示或恢复错误。
   private func feedbackBanner(_ feedback: NativeAgentFeedback) -> some View {
     CinematicPanel(padding: 10) {
       HStack(spacing: 8) {
@@ -1458,6 +1518,7 @@ struct NativeAgentChatPage: View {
         )
         .foregroundStyle(feedback.isError ? NativeTheme.warning : NativeTheme.success)
         Text(feedback.message).font(.caption).foregroundStyle(.primary)
+          .accessibilityIdentifier("native-agent-feedback")
         Spacer(minLength: 0)
         Button {
           store.feedback = nil
@@ -1473,28 +1534,34 @@ struct NativeAgentChatPage: View {
 
   // MARK: - 代理至会话常驻 Store（关闭弹窗不中断正在运行的 SSE 流与历史消息状态）
 
+  /// 从常驻存储刷新会话目录。
   private func loadSessions() async {
     await store.loadSessions()
   }
 
+  /// 将历史选择交给常驻存储读取，页面不复制消息状态。
   private func openSession(_ sessionID: String, silentOnFailure: Bool = false) async {
     await store.openSession(sessionID, silentOnFailure: silentOnFailure)
   }
 
+  /// 通过存储删除所选会话。
   private func deleteSession(_ item: NativeAgentSessionSummary) async {
     await store.deleteSession(item)
   }
 
+  /// 关闭输入附件并让存储切换到新会话。
   private func startNewSession() {
     store.startNewSession()
     pendingUploads = []
     draftText = ""
   }
 
+  /// 通过存储停止本次后台任务。
   private func stopCurrentTask() async {
     await store.stopCurrentTask()
   }
 
+  /// 将输入和附件移交常驻存储发送。
   private func sendMessage(
     _ rawText: String,
     displayText: String? = nil,
@@ -1504,6 +1571,10 @@ struct NativeAgentChatPage: View {
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     let uploads = pendingUploads
     guard !text.isEmpty || !uploads.isEmpty else { return }
+    guard !store.isStoppingCurrentSession else {
+      store.feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后发送。")
+      return
+    }
     draftText = ""
     pendingUploads = []
     store.sendMessage(
@@ -1513,30 +1584,6 @@ struct NativeAgentChatPage: View {
       choiceSelection: choiceSelection,
       originalMessageID: originalMessageID
     )
-  }
-
-  /// 对标 Web `AgentAssistantPanel.vue`：提取非空字符串。
-  fileprivate static func nonEmptyString(_ raw: Any?) -> String? {
-    guard let s = raw as? String else { return nil }
-    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
-  }
-
-  /// 清理后端工具提示前缀 `=> `。
-  nonisolated fileprivate static func normalizeToolMessage(_ raw: String) -> String {
-    raw.replacingOccurrences(of: #"^=>\s*"#, with: "", options: .regularExpression)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  /// 追加文本增量到消息正文及有序片段，保留与工具调用之间的时间线边界。
-  fileprivate static func appendTextSegment(to message: inout NativeAgentMessage, delta: String) {
-    guard !delta.isEmpty else { return }
-    message.content += delta
-    if case .text(let existing) = message.segments.last {
-      message.segments[message.segments.count - 1] = .text(existing + delta)
-    } else if !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      message.segments.append(.text(delta))
-    }
   }
 
   /// 解析非啰嗦模式的工具汇总，例如 `（查询媒体 1 次，搜索站点 2 次）`。
@@ -1607,7 +1654,7 @@ struct NativeAgentChatPage: View {
   ) -> [NativeAgentRenderableSegment] {
     var result: [NativeAgentRenderableSegment] = []
     for (index, segment) in message.segments.enumerated() {
-      switch segment {
+      switch segment.kind {
       case .text(let content):
         if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           result.append(.text(key: "text-\(index)", content: content))
@@ -1641,6 +1688,7 @@ struct NativeAgentChatPage: View {
 
   // MARK: - 图片 / 文件 / 语音上传与下载
 
+  /// 读取选择的相片并压缩后上传。
   private func handleSelectedPhoto(_ item: PhotosPickerItem) async {
     isUploadingAttachment = true
     defer { isUploadingAttachment = false }
@@ -1657,12 +1705,23 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 预检本地文件大小后上传，确保超限附件不会被部分读取后误报成功。
   private func handleImportedFile(_ url: URL) async {
     isUploadingAttachment = true
     defer { isUploadingAttachment = false }
     let accessed = url.startAccessingSecurityScopedResource()
     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
     do {
+      // 先读取文件元信息，超限时不把完整文件加载进内存，也不把前缀当成成功附件。
+      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+      guard values.isRegularFile == true, let fileSize = values.fileSize else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "无法读取所选附件。")
+        return
+      }
+      guard AgentAttachmentContract.accepts(size: fileSize) else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "附件超过 32 MB，无法发送给智能助手。")
+        return
+      }
       let data = try Data(contentsOf: url)
       let mime =
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
@@ -1673,6 +1732,7 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 完成录音后按同一附件大小合同上传，失败时删除临时录音并提示用户。
   private func toggleVoiceRecording() async {
     if audioBridge.isRecording {
       guard let fileURL = audioBridge.finishRecording() else { return }
@@ -1680,6 +1740,16 @@ struct NativeAgentChatPage: View {
       defer {
         isUploadingAttachment = false
         try? FileManager.default.removeItem(at: fileURL)
+      }
+      guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+        values.isRegularFile == true, let fileSize = values.fileSize
+      else {
+        store.feedback = NativeAgentFeedback(isError: true, message: "无法读取录音附件。")
+        return
+      }
+      if !AgentAttachmentContract.accepts(size: fileSize) {
+        store.feedback = NativeAgentFeedback(isError: true, message: "附件超过 32 MB，无法发送给智能助手。")
+        return
       }
       if let data = try? Data(contentsOf: fileURL), !data.isEmpty {
         await uploadAttachmentData(
@@ -1696,7 +1766,14 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 校验附件完整大小并检查服务端回执，避免部分数据被加入待发送列表。
   private func uploadAttachmentData(_ data: Data, fileName: String, mimeType: String) async {
+    guard AgentAttachmentContract.accepts(size: data.count) else {
+      store.feedback = NativeAgentFeedback(
+        isError: true,
+        message: data.isEmpty ? "无法读取所选附件。" : "附件超过 32 MB，无法发送给智能助手。")
+      return
+    }
     do {
       let ep = try APIEndpoint(path: ["message", "agent", "upload"], method: .post, timeout: 60)
       let uploaded = try await session.uploadMultipart(
@@ -1708,12 +1785,18 @@ struct NativeAgentChatPage: View {
         formFields: ["session_id": activeSessionID],
         as: NativeAgentUploadedAttachment.self
       ).value
+      guard uploaded.size == nil || uploaded.size == data.count,
+        uploaded.sha256 == nil || uploaded.sha256 == AgentAttachmentContract.sha256Hex(data)
+      else {
+        throw APIError.invalidResponse
+      }
       pendingUploads.append(uploaded)
     } catch {
       store.feedback = NativeAgentFeedback(isError: true, message: "上传附件「\(fileName)」失败。")
     }
   }
 
+  /// 通过受保护同源资源端点取回附件，使用与上传相同的 32 MB 上限拒绝超限响应。
   private func fetchAttachmentBytes(_ att: NativeAgentAttachmentItem) async throws -> Data {
     let rawURL = att.downloadURL ?? att.url
     guard let fileID = Self.extractAgentFileID(from: rawURL) else {
@@ -1722,10 +1805,17 @@ struct NativeAgentChatPage: View {
     let ep = try APIEndpoint(
       path: ["message", "agent", "file", fileID],
       responseContract: .payload,
-      maximumResponseBytes: 16 * 1024 * 1024)
-    return try await session.requestResourcePayload(ep).value
+      maximumResponseBytes: AgentAttachmentContract.maximumBytes)
+    let data = try await session.requestResourcePayload(ep).value
+    if let expected = att.sha256, !expected.isEmpty,
+      AgentAttachmentContract.sha256Hex(data) != expected
+    {
+      throw APIError.invalidResponse
+    }
+    return data
   }
 
+  /// 下载同源语音附件并切换原生播放。
   private func togglePlayAudioAttachment(_ att: NativeAgentAttachmentItem) async {
     if audioBridge.playingURL == att.url {
       audioBridge.stopPlayback()
@@ -1741,6 +1831,7 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 下载附件后交给系统分享面板。
   private func downloadAndShareAttachment(_ att: NativeAgentAttachmentItem) async {
     downloadingAttachmentURL = att.url
     defer { downloadingAttachmentURL = nil }
@@ -1758,6 +1849,7 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  /// 仅从助手附件路由提取文件标识。
   fileprivate static func extractAgentFileID(from urlString: String) -> String? {
     let clean = urlString.split(separator: "?").first.map(String.init) ?? urlString
     let parts = clean.split(separator: "/")
@@ -1780,10 +1872,12 @@ struct NativeAgentChatPage: View {
 
 // MARK: - 原生 Markdown 与代码块渲染视图
 
+/// 使用原生文本、表格和代码块渲染助手 Markdown。
 private struct NativeAgentMarkdownView: View {
   let markdown: String
   @Environment(\.colorScheme) private var colorScheme
 
+  /// 为解析后的 Markdown 块提供稳定位置身份。
   private struct IndexedBlock: Identifiable {
     let id: Int
     let block: AgentMarkdownBlock
@@ -1942,6 +2036,7 @@ private struct NativeAgentMarkdownView: View {
     .accessibilityIdentifier("native-agent-markdown-table")
   }
 
+  /// 将 Markdown 列对齐转换为容器对齐方式。
   private func frameAlignment(for alignment: AgentMarkdownColumnAlignment) -> Alignment {
     switch alignment {
     case .leading: .leading
@@ -1950,6 +2045,7 @@ private struct NativeAgentMarkdownView: View {
     }
   }
 
+  /// 将 Markdown 列对齐转换为文本对齐方式。
   private func textAlignment(for alignment: AgentMarkdownColumnAlignment) -> TextAlignment {
     switch alignment {
     case .leading: .leading
@@ -1959,6 +2055,7 @@ private struct NativeAgentMarkdownView: View {
   }
 
   @ViewBuilder
+  /// 将单行 Markdown 转换为原生文本视图。
   private func markdownLineView(_ raw: String) -> some View {
     let trimmed = raw.trimmingCharacters(in: .whitespaces)
     if trimmed.isEmpty {
@@ -2005,6 +2102,7 @@ private struct NativeAgentMarkdownView: View {
     }
   }
 
+  /// 解析行内富文本并保留原始空白。
   private func inlineMarkdownText(_ raw: String) -> Text {
     if let attr = try? AttributedString(
       markdown: raw,
@@ -2140,23 +2238,28 @@ private struct NativeAgentImagePreviewSheet: View {
   }
 }
 
+/// 保存一次系统分享使用的临时文件。
 private struct NativeAgentShareFileItem: Identifiable {
   let id = UUID()
   let url: URL
 }
 
+/// 桥接系统文件分享面板。
 private struct NativeAgentActivityShareView: UIViewControllerRepresentable {
   let activityItems: [Any]
 
+  /// 创建系统分享控制器并提供本地文件。
   func makeUIViewController(context: Context) -> UIActivityViewController {
     UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
   }
 
+  /// 分享内容在创建时确定，无需增量更新控制器。
   func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - 原生录音与 TTS 语音播放控制器
 
+/// 管理录音和语音播放的系统资源生命周期。
 @MainActor
 private final class NativeAgentAudioController: NSObject, ObservableObject, AVAudioPlayerDelegate {
   @Published var isRecording = false
@@ -2174,6 +2277,7 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
     return String(format: "%02d:%02d", m, s)
   }
 
+  /// 申请麦克风权限并启动临时音频录制。
   func startRecording() async -> Bool {
     stopPlayback()
     let audioSession = AVAudioSession.sharedInstance()
@@ -2208,6 +2312,7 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
     }
   }
 
+  /// 结束录制并返回本次音频文件。
   func finishRecording() -> URL? {
     recordingTimer?.invalidate()
     recordingTimer = nil
@@ -2219,12 +2324,14 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
     return url
   }
 
+  /// 放弃本次录音并清理临时文件。
   func cancelRecording() {
     if let url = finishRecording() {
       try? FileManager.default.removeItem(at: url)
     }
   }
 
+  /// 使用已下载音频开始播放并记录附件身份。
   func playAudioData(_ data: Data, urlKey: String) {
     stopPlayback()
     do {
@@ -2240,17 +2347,20 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
     }
   }
 
+  /// 停止播放并清空正在播放的附件身份。
   func stopPlayback() {
     player?.stop()
     player = nil
     playingURL = nil
   }
 
+  /// 结束录音与播放，释放页面持有的音频资源。
   func stopAll() {
     cancelRecording()
     stopPlayback()
   }
 
+  /// 音频播放结束后在主线程更新界面状态。
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
     Task { @MainActor in
       self.playingURL = nil
@@ -2261,30 +2371,21 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
 
 // MARK: - 模型定义
 
+/// 存储页面当前需要展示的操作反馈。
 private struct NativeAgentFeedback {
   let isError: Bool
   let message: String
 }
 
-private struct NativeAgentToolEntry: Identifiable, Sendable {
-  let id: String
-  let toolName: String?
-  var message: String
-  var structured: Bool
-  var status: String
+/// 页面别名直接引用 Core 规范模型，不维护第二份可写展示投影。
+private typealias NativeAgentToolEntry = AgentConversationTool
+private typealias NativeAgentMessageSegment = AgentConversationSegment
+private typealias NativeAgentAttachmentItem = AgentConversationAttachment
+private typealias NativeAgentChoiceButton = AgentConversationChoiceButton
+private typealias NativeAgentChoiceCard = AgentConversationChoice
+private typealias NativeAgentMessage = AgentConversationMessage
 
-  var displayText: String {
-    let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { return trimmed }
-    return toolName ?? "调用工具"
-  }
-}
-
-private enum NativeAgentMessageSegment: Sendable {
-  case text(String)
-  case tool(Int)
-}
-
+/// 页面渲染时临时合并的片段，不参与历史读写。
 private enum NativeAgentRenderableSegment: Identifiable {
   case text(key: String, content: String)
   case tool(key: String, entry: NativeAgentToolEntry)
@@ -2297,99 +2398,7 @@ private enum NativeAgentRenderableSegment: Identifiable {
   }
 }
 
-private struct NativeAgentAttachmentItem: Identifiable, Sendable {
-  var id: String { url }
-  let kind: String
-  let url: String
-  let downloadURL: String?
-  let name: String?
-  let mimeType: String?
-  let size: Int?
-
-  var isImage: Bool {
-    kind.lowercased() == "image" || (mimeType?.lowercased().hasPrefix("image/") == true)
-  }
-
-  var isAudio: Bool {
-    kind.lowercased() == "audio" || (mimeType?.lowercased().hasPrefix("audio/") == true)
-  }
-
-  var displayName: String {
-    if let name, !name.isEmpty { return name }
-    return isImage ? "图片" : (isAudio ? "语音消息" : "文件附件")
-  }
-
-  var formattedSize: String? {
-    guard let size, size > 0 else { return nil }
-    return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-  }
-}
-
-private struct NativeAgentChoiceButton: Decodable, Sendable {
-  let label: String
-  let callbackData: String
-  let description: String?
-
-  private enum CodingKeys: String, CodingKey {
-    case label, text, description
-    case callbackData = "callback_data"
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    label =
-      (try? c.decode(String.self, forKey: .label))
-      ?? (try? c.decode(String.self, forKey: .text))
-      ?? ""
-    callbackData = (try? c.decode(String.self, forKey: .callbackData)) ?? ""
-    description = try? c.decode(String.self, forKey: .description)
-  }
-}
-
-private struct NativeAgentChoiceCard: Decodable, Sendable, Identifiable {
-  let id: String
-  let title: String?
-  let prompt: String
-  let buttons: [NativeAgentChoiceButton]
-  let buttonRows: [[NativeAgentChoiceButton]]
-  var selectedLabel: String?
-
-  private enum CodingKeys: String, CodingKey {
-    case id, title, prompt, buttons
-    case buttonRows = "button_rows"
-    case selectedLabel = "selected_label"
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
-    title = try? c.decode(String.self, forKey: .title)
-    prompt = (try? c.decode(String.self, forKey: .prompt)) ?? ""
-    buttons = (try? c.decode([NativeAgentChoiceButton].self, forKey: .buttons)) ?? []
-    buttonRows = (try? c.decode([[NativeAgentChoiceButton]].self, forKey: .buttonRows)) ?? []
-    selectedLabel = try? c.decode(String.self, forKey: .selectedLabel)
-  }
-}
-
-private struct NativeAgentMessage: Identifiable {
-  let id: String
-  let isUser: Bool
-  var content: String
-  var tools: [NativeAgentToolEntry]
-  var segments: [NativeAgentMessageSegment]
-  var attachments: [NativeAgentAttachmentItem]
-  var choices: [NativeAgentChoiceCard]
-  var isProtected: Bool
-
-  var hasVisibleContent: Bool {
-    !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !tools.isEmpty
-      || !attachments.isEmpty
-      || !choices.isEmpty
-      || isProtected
-  }
-}
-
+/// 保留上传响应的引用、下载地址和完整元数据。
 private struct NativeAgentUploadedAttachment: Decodable, Sendable, Identifiable {
   var id: String { ref }
   let ref: String
@@ -2400,58 +2409,36 @@ private struct NativeAgentUploadedAttachment: Decodable, Sendable, Identifiable 
   let mimeType: String?
   let size: Int?
   let localPath: String?
+  let sha256: String?
 
+  /// 映射响应字段与原生属性名。
   private enum CodingKeys: String, CodingKey {
-    case ref, kind, url, name, size
+    case ref, kind, url, name, size, sha256
     case downloadURL = "download_url"
     case mimeType = "mime_type"
     case localPath = "local_path"
   }
 }
 
-private struct NativeAgentCallbackResponse: Decodable, Sendable {
-  struct Feedback: Decodable, Sendable {
-    let selectedLabel: String?
-    private enum CodingKeys: String, CodingKey { case selectedLabel = "selected_label" }
-  }
-  let message: String
-  let alreadySelected: Bool
-  let displayMessage: String
-  let choiceSelection: JSONValue?
-  let feedback: Feedback?
-
-  private enum CodingKeys: String, CodingKey {
-    case message, feedback
-    case alreadySelected = "already_selected"
-    case displayMessage = "display_message"
-    case choiceSelection = "choice_selection"
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    message = (try? c.decode(String.self, forKey: .message)) ?? ""
-    alreadySelected = (try? c.decode(Bool.self, forKey: .alreadySelected)) ?? false
-    displayMessage = (try? c.decode(String.self, forKey: .displayMessage)) ?? ""
-    choiceSelection = try? c.decode(JSONValue.self, forKey: .choiceSelection)
-    feedback = try? c.decode(Feedback.self, forKey: .feedback)
-  }
-}
-
+/// 表示服务端提供的一条助手命令。
 private struct NativeAgentCommandItem: Decodable, Sendable, Identifiable {
   let command: String
   let description: String
 
   var id: String { command }
 
+  /// 读取服务端响应并兼容缺省展示字段。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     command = (try? c.decode(String.self, forKey: .command)) ?? ""
     description = (try? c.decode(String.self, forKey: .description)) ?? ""
   }
 
+  /// 映射响应字段与原生属性名。
   private enum CodingKeys: String, CodingKey { case command, description }
 }
 
+/// 表示历史目录中的会话摘要。
 private struct NativeAgentSessionSummary: Decodable, Sendable, Identifiable {
   let sessionID: String
   let title: String?
@@ -2465,190 +2452,20 @@ private struct NativeAgentSessionSummary: Decodable, Sendable, Identifiable {
     return "对话 \(sessionID.prefix(8))"
   }
 
+  /// 映射响应字段与原生属性名。
   private enum CodingKeys: String, CodingKey {
     case title, preview
     case sessionID = "session_id"
     case messageCount = "message_count"
   }
 
+  /// 读取服务端响应并兼容缺省展示字段。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     sessionID = (try? c.decode(String.self, forKey: .sessionID)) ?? UUID().uuidString
     title = try? c.decode(String.self, forKey: .title)
     preview = try? c.decode(String.self, forKey: .preview)
     messageCount = (try? c.decode(Int.self, forKey: .messageCount)) ?? 0
-  }
-}
-
-private struct NativeAgentSessionDetailRaw: Decodable, Sendable {
-  struct RawTool: Decodable, Sendable {
-    let id: String?
-    let toolName: String?
-    let message: String?
-    let structured: Bool?
-    let status: String?
-    private enum CodingKeys: String, CodingKey {
-      case id, message, text, status, structured
-      case toolID = "tool_id"
-      case toolCallID = "tool_call_id"
-      case toolName = "tool_name"
-      case toolNameCamel = "toolName"
-    }
-    init(from decoder: Decoder) throws {
-      let c = try decoder.container(keyedBy: CodingKeys.self)
-      id =
-        (try? c.decodeIfPresent(String.self, forKey: .id))
-        ?? (try? c.decodeIfPresent(String.self, forKey: .toolID))
-        ?? (try? c.decodeIfPresent(String.self, forKey: .toolCallID))
-      toolName =
-        (try? c.decodeIfPresent(String.self, forKey: .toolName))
-        ?? (try? c.decodeIfPresent(String.self, forKey: .toolNameCamel))
-      message =
-        (try? c.decodeIfPresent(String.self, forKey: .message))
-        ?? (try? c.decodeIfPresent(String.self, forKey: .text))
-      structured = try? c.decodeIfPresent(Bool.self, forKey: .structured)
-      status = try? c.decodeIfPresent(String.self, forKey: .status)
-    }
-  }
-  struct RawAttachment: Decodable, Sendable {
-    let kind: String?
-    let url: String?
-    let downloadURL: String?
-    let name: String?
-    let mimeType: String?
-    let size: Int?
-    private enum CodingKeys: String, CodingKey {
-      case kind, url, name, size
-      case downloadURL = "download_url"
-      case mimeType = "mime_type"
-    }
-    init(from decoder: Decoder) throws {
-      let c = try decoder.container(keyedBy: CodingKeys.self)
-      kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-      url = try? c.decodeIfPresent(String.self, forKey: .url)
-      downloadURL = try? c.decodeIfPresent(String.self, forKey: .downloadURL)
-      name = try? c.decodeIfPresent(String.self, forKey: .name)
-      mimeType = try? c.decodeIfPresent(String.self, forKey: .mimeType)
-      size = try? c.decodeIfPresent(Int.self, forKey: .size)
-    }
-  }
-  struct RawSegment: Decodable, Sendable {
-    let type: String?
-    let content: String?
-    let toolIndex: Int?
-    private enum CodingKeys: String, CodingKey {
-      case type, content, toolIndex
-      case toolIndexSnake = "tool_index"
-    }
-    init(from decoder: Decoder) throws {
-      let c = try decoder.container(keyedBy: CodingKeys.self)
-      type = try? c.decodeIfPresent(String.self, forKey: .type)
-      content = try? c.decodeIfPresent(String.self, forKey: .content)
-      toolIndex =
-        (try? c.decodeIfPresent(Int.self, forKey: .toolIndex))
-        ?? (try? c.decodeIfPresent(Int.self, forKey: .toolIndexSnake))
-    }
-  }
-  struct RawMessage: Decodable, Sendable {
-    let id: String?
-    let role: String?
-    let content: String?
-    let tools: [RawTool]
-    let segments: [RawSegment]
-    let attachments: [RawAttachment]
-    let choices: [NativeAgentChoiceCard]
-
-    private enum CodingKeys: String, CodingKey {
-      case id, role, content, tools, segments, attachments, choices
-    }
-
-    init(from decoder: Decoder) throws {
-      let c = try decoder.container(keyedBy: CodingKeys.self)
-      id = try? c.decodeIfPresent(String.self, forKey: .id)
-      role = try? c.decodeIfPresent(String.self, forKey: .role)
-      content = try? c.decodeIfPresent(String.self, forKey: .content)
-      tools = (try? c.decodeIfPresent([RawTool].self, forKey: .tools)) ?? []
-      segments = (try? c.decodeIfPresent([RawSegment].self, forKey: .segments)) ?? []
-      attachments = (try? c.decodeIfPresent([RawAttachment].self, forKey: .attachments)) ?? []
-      choices = (try? c.decodeIfPresent([NativeAgentChoiceCard].self, forKey: .choices)) ?? []
-    }
-
-    func toDisplayMessage() -> NativeAgentMessage {
-      let normalizedTools: [NativeAgentToolEntry] = tools.enumerated().compactMap { index, t in
-        let rawMsg = NativeAgentChatPage.normalizeToolMessage(t.message ?? t.toolName ?? "")
-        guard !rawMsg.isEmpty else { return nil }
-        let rawStatus = (t.status ?? "").lowercased()
-        let status = rawStatus == "error" ? "error" : (rawStatus == "running" ? "running" : "done")
-        return NativeAgentToolEntry(
-          id: t.id ?? "tool-\(index)",
-          toolName: t.toolName,
-          message: rawMsg,
-          structured: t.structured == true || (t.toolName?.isEmpty == false),
-          status: status)
-      }
-      let primaryContent = content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let resolvedContent: String
-      if !primaryContent.isEmpty {
-        resolvedContent = content ?? ""
-      } else {
-        resolvedContent =
-          segments
-          .filter { ($0.type ?? "").lowercased() == "text" }
-          .compactMap(\.content)
-          .joined()
-      }
-      var resolvedSegments: [NativeAgentMessageSegment] = []
-      for seg in segments {
-        let kind = (seg.type ?? "").lowercased()
-        if kind == "text", let text = seg.content,
-          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
-          resolvedSegments.append(.text(text))
-        } else if kind == "tool", let idx = seg.toolIndex, idx >= 0, idx < normalizedTools.count {
-          resolvedSegments.append(.tool(idx))
-        }
-      }
-      if resolvedSegments.isEmpty {
-        for idx in normalizedTools.indices {
-          resolvedSegments.append(.tool(idx))
-        }
-        if !resolvedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          resolvedSegments.append(.text(resolvedContent))
-        }
-      }
-      return NativeAgentMessage(
-        id: id ?? UUID().uuidString,
-        isUser: (role ?? "").lowercased() == "user",
-        content: resolvedContent,
-        tools: normalizedTools,
-        segments: resolvedSegments,
-        attachments: attachments.compactMap { a in
-          guard let url = a.url, !url.isEmpty else { return nil }
-          return NativeAgentAttachmentItem(
-            kind: a.kind ?? "file", url: url, downloadURL: a.downloadURL, name: a.name,
-            mimeType: a.mimeType, size: a.size)
-        },
-        choices: choices,
-        isProtected: false
-      )
-    }
-  }
-
-  let sessionID: String?
-  let messages: [RawMessage]
-  let isProcessing: Bool
-
-  private enum CodingKeys: String, CodingKey {
-    case sessionID = "session_id"
-    case messages
-    case isProcessing = "is_processing"
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    sessionID = try? c.decodeIfPresent(String.self, forKey: .sessionID)
-    messages = (try? c.decodeIfPresent([RawMessage].self, forKey: .messages)) ?? []
-    isProcessing = (try? c.decodeIfPresent(Bool.self, forKey: .isProcessing)) ?? false
   }
 }
 

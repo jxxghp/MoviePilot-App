@@ -9,6 +9,7 @@ import org.junit.Test
 
 /** 重复榜单、发行版身份及筛选稳定性的离线回归。 */
 class MusicAlbumLazyKeysTest {
+    /** 构造可逐字段变化的合成专辑，固定默认身份用于复现反馈中的重复条目。 */
     private fun album(
         source: String = "musicbrainz",
         id: String = "21159e3f-172e-43f6-aa7d-8e06a81fea49",
@@ -23,11 +24,13 @@ class MusicAlbumLazyKeysTest {
         title = title,
     )
 
+    /** 空输入不产生占位项或多余的列表 key。 */
     @Test
     fun emptyListProducesNoItems() {
         assertTrue(buildMusicAlbumLazyItems(emptyList()).isEmpty())
     }
 
+    /** 相同专辑重复出现时保留原对象与顺序，仅为各次出现分配不同 key。 */
     @Test
     fun reportedDuplicateKeepsBothOriginalEntriesWithDifferentKeys() {
         val first = album()
@@ -46,6 +49,7 @@ class MusicAlbumLazyKeysTest {
         assertTrue(items[1].key.endsWith(":1"))
     }
 
+    /** 非相邻重复也按各自身份累计序号，不借整表下标区分条目。 */
     @Test
     fun nonAdjacentDuplicatesGetPerIdentityOccurrenceNumbers() {
         val albums = listOf(album(), album(id = "other"), album(), album())
@@ -56,6 +60,7 @@ class MusicAlbumLazyKeysTest {
         assertEquals(listOf("0", "0", "1", "2"), items.map { it.key.substringAfterLast(':') })
     }
 
+    /** 相同快照及其对象副本生成相同 key，避免重载数据后重置界面状态。 */
     @Test
     fun sameSnapshotAndCopiesOfItProduceTheSameKeys() {
         val albums = listOf(album(), album(id = "other"), album())
@@ -65,6 +70,7 @@ class MusicAlbumLazyKeysTest {
         )
     }
 
+    /** 来源、查询身份、发行版或标题不同的记录都保留且拥有独立 key。 */
     @Test
     fun eachIdentityFieldDistinguishesAlbumsWithoutDeletingThem() {
         val albums = listOf(
@@ -83,6 +89,7 @@ class MusicAlbumLazyKeysTest {
         assertTrue(items.all { it.key.endsWith(":0") })
     }
 
+    /** 旧版 ID 与标题直接拼接碰撞时，字段边界编码仍能区分两个条目。 */
     @Test
     fun oldIdAndTitleConcatenationCollisionIsSeparated() {
         val albums = listOf(
@@ -96,6 +103,7 @@ class MusicAlbumLazyKeysTest {
         assertTrue(items.all { it.key.endsWith(":0") })
     }
 
+    /** 来源或 ID 自带下划线时，不得因旧分隔符拼接产生相同身份。 */
     @Test
     fun underscoreDelimitedIdentityCollisionIsSeparated() {
         val albums = listOf(
@@ -109,6 +117,7 @@ class MusicAlbumLazyKeysTest {
         assertTrue(items.all { it.key.endsWith(":0") })
     }
 
+    /** 后备身份全空且发行版缺省或为空时，各次出现仍获得唯一 key。 */
     @Test
     fun blankFallbackIdentitiesAndMissingReleasesStillGetUniqueKeys() {
         val blank = album(source = "", id = "", albumId = "", title = "")
@@ -120,6 +129,7 @@ class MusicAlbumLazyKeysTest {
         assertEquals(listOf("0", "1", "2"), items.map { it.key.substringAfterLast(':') })
     }
 
+    /** 仅更新艺人、年份、评分和封面时 key 稳定，并保留输入专辑对象。 */
     @Test
     fun metadataUpdatesDoNotChangeIdentityOrMutateAlbum() {
         val original = album()
@@ -131,6 +141,7 @@ class MusicAlbumLazyKeysTest {
         assertSame(updated, buildMusicAlbumLazyItems(listOf(updated)).single().album)
     }
 
+    /** 插入或调整无关身份的顺序，不改变已有专辑各次出现的 key。 */
     @Test
     fun unrelatedInsertionAndReorderDoNotRekeyExistingIdentities() {
         val first = album()
@@ -143,6 +154,7 @@ class MusicAlbumLazyKeysTest {
         assertEquals(before[2].key, after[3].key)
     }
 
+    /** 先生成 key 再筛选，隐藏较早重复项时后续条目不重新编号。 */
     @Test
     fun filteringAnEarlierDuplicateKeepsTheLaterOccurrenceKey() {
         val first = album().copy(artist = "first")
@@ -155,6 +167,7 @@ class MusicAlbumLazyKeysTest {
         assertSame(second, filtered.single().album)
     }
 
+    /** 空值、分隔符和 Unicode 的字段组合均使用无歧义的身份编码。 */
     @Test
     fun delimiterAndUnicodeFieldCombinationsHaveUnambiguousIdentities() {
         val values = listOf("", "1:", "_0", "中文🎵")

@@ -1,0 +1,5239 @@
+{
+  "contractVersion": 1,
+  "cases": [
+    {
+      "id": "request-device.capabilities",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.capabilities",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.capabilities",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.capabilities",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.capabilities",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.capabilities",
+        "result": {
+          "platform": "android",
+          "osVersion": "35",
+          "appVersion": "fixture",
+          "deviceModel": "fixture",
+          "networkType": "wifi",
+          "isDark": false,
+          "capabilities": [
+            "device.share"
+          ],
+          "contractVersion": 1,
+          "features": {
+            "device.capabilities": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.info": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.permission": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.haptic": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.clipboard": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.clipboard.read": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.share": {
+              "support": "partial",
+              "parameters": {},
+              "resultObservation": "opened",
+              "limitations": [
+                "SHARE_COMPLETION_UNOBSERVABLE"
+              ]
+            },
+            "device.keepAwake": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.notify": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.pickMedia": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.pickFile": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.saveMedia": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.scanCode": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "device.authenticate": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.start": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.pause": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.resume": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.stop": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.cancel": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.record.status": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.play": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.pause": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.resume": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.stop": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.seek": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.setRate": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.setVolume": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.getSystemVolume": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.setSystemVolume": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.setSpectrum": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.status": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.setNowPlaying": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "audio.clearNowPlaying": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "media.playNative": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "widget.update": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "widget.remove": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            },
+            "widget.list": {
+              "support": "unsupported",
+              "parameters": {},
+              "resultObservation": "none",
+              "limitations": [
+                "SYNTHETIC_ENVIRONMENT"
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.capabilities",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.capabilities",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.info",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.info",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.info",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.info",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.info",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.info",
+        "result": {
+          "platform": "ios",
+          "osVersion": "26",
+          "appVersion": "fixture",
+          "deviceModel": "fixture",
+          "networkType": "wifi",
+          "locale": "zh-Hans",
+          "isDark": false,
+          "screenWidth": 390,
+          "screenHeight": 844,
+          "pixelRatio": 3
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.info",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.info",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.permission",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.permission",
+        "params": {
+          "permission": "camera",
+          "request": true
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.permission",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.permission",
+        "params": {
+          "permission": "camera",
+          "request": true,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.permission",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.permission",
+        "result": {
+          "permission": "camera",
+          "status": "denied"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.permission",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.permission",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.haptic",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.haptic",
+        "params": {
+          "style": "selection"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.haptic",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.haptic",
+        "params": {
+          "style": "selection",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.haptic",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.haptic",
+        "result": {
+          "performed": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.haptic",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.haptic",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.clipboard",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.clipboard",
+        "params": {
+          "text": "合成文字"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.clipboard",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.clipboard",
+        "params": {
+          "text": "合成文字",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.clipboard",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.clipboard",
+        "result": {
+          "copied": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.clipboard",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.clipboard",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.clipboard.read",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.clipboard.read",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.clipboard.read",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.clipboard.read",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.clipboard.read",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.clipboard.read",
+        "result": {
+          "text": "合成文字"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.clipboard.read",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.clipboard.read",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.share",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.share",
+        "params": {
+          "title": "合成分享",
+          "text": "仅测试",
+          "url": "https://example.invalid/item"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.share",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.share",
+        "params": {
+          "title": "合成分享",
+          "text": "仅测试",
+          "url": "https://example.invalid/item",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.share",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "opened",
+          "completed": false,
+          "cancelled": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-share-completed",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "completed",
+          "completed": true,
+          "cancelled": false
+        }
+      },
+      "valid": true,
+      "purpose": "真实确认完成后才设置 completed"
+    },
+    {
+      "id": "result-share-cancelled",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "cancelled",
+          "completed": false,
+          "cancelled": true
+        }
+      },
+      "valid": true,
+      "purpose": "用户取消与完成结果区分"
+    },
+    {
+      "id": "result-share-copied",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "copied",
+          "completed": false,
+          "cancelled": false
+        }
+      },
+      "valid": true,
+      "purpose": "Harmony 剪贴板副作用不冒充系统分享完成"
+    },
+    {
+      "id": "result-missing-device.share",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.keepAwake",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.keepAwake",
+        "params": {
+          "enabled": true
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.keepAwake",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.keepAwake",
+        "params": {
+          "enabled": true,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.keepAwake",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.keepAwake",
+        "result": {
+          "enabled": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.keepAwake",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.keepAwake",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.notify",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.notify",
+        "params": {
+          "title": "合成通知",
+          "body": "测试",
+          "id": "fixture-notice",
+          "delaySec": 12
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.notify",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.notify",
+        "params": {
+          "title": "合成通知",
+          "body": "测试",
+          "id": "fixture-notice",
+          "delaySec": 12,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.notify",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.notify",
+        "result": {
+          "scheduled": true,
+          "id": "fixture-notice",
+          "mechanism": "process",
+          "persistent": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.notify",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.notify",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.pickMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "source": "camera",
+          "mediaType": "image",
+          "multiple": false,
+          "maxCount": 1,
+          "includeBase64": true
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.pickMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "source": "camera",
+          "mediaType": "image",
+          "multiple": false,
+          "maxCount": 1,
+          "includeBase64": true,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.pickMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickMedia",
+        "result": {
+          "cancelled": false,
+          "files": [
+            {
+              "name": "fixture.jpg",
+              "mimeType": "image/jpeg",
+              "sizeBytes": 3,
+              "base64": "YWJj",
+              "truncated": false
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.pickMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickMedia",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.pickFile",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "text/plain"
+          ],
+          "multiple": true,
+          "includeBase64": false
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.pickFile",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "text/plain"
+          ],
+          "multiple": true,
+          "includeBase64": false,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.pickFile",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickFile",
+        "result": {
+          "cancelled": true,
+          "files": []
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.pickFile",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickFile",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.saveMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.saveMedia",
+        "params": {
+          "base64": "YWJj",
+          "mimeType": "text/plain",
+          "fileName": "fixture.txt"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.saveMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.saveMedia",
+        "params": {
+          "base64": "YWJj",
+          "mimeType": "text/plain",
+          "fileName": "fixture.txt",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.saveMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.saveMedia",
+        "result": {
+          "saved": true,
+          "mimeType": "text/plain",
+          "destination": "documents"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.saveMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.saveMedia",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.scanCode",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.scanCode",
+        "params": {
+          "prompt": "合成扫码"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.scanCode",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.scanCode",
+        "params": {
+          "prompt": "合成扫码",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.scanCode",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.scanCode",
+        "result": {
+          "cancelled": false,
+          "value": "https://example.invalid",
+          "format": "QR_CODE"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.scanCode",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.scanCode",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-device.authenticate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.authenticate",
+        "params": {
+          "reason": "合成认证"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-device.authenticate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.authenticate",
+        "params": {
+          "reason": "合成认证",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-device.authenticate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.authenticate",
+        "result": {
+          "authenticated": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-device.authenticate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.authenticate",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.start",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.start",
+        "params": {
+          "format": "m4a",
+          "sampleRate": 48000,
+          "channels": 2,
+          "bitRate": 128000,
+          "maxDurationSec": 60,
+          "metering": true
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.start",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.start",
+        "params": {
+          "format": "m4a",
+          "sampleRate": 48000,
+          "channels": 2,
+          "bitRate": 128000,
+          "maxDurationSec": 60,
+          "metering": true,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.start",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.start",
+        "result": {
+          "recordingId": "rec-fixture",
+          "mimeType": "audio/mp4",
+          "format": "m4a",
+          "startedAt": 1000
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.start",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.start",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.pause",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.pause",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.pause",
+        "result": {
+          "recordingId": "rec-fixture",
+          "state": "paused",
+          "durationMs": 1200
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.pause",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.resume",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.resume",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.resume",
+        "result": {
+          "recordingId": "rec-fixture",
+          "state": "recording",
+          "durationMs": 1200
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.resume",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.stop",
+        "params": {
+          "includeBase64": true
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.stop",
+        "params": {
+          "includeBase64": true,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.stop",
+        "result": {
+          "recordingId": "rec-fixture",
+          "durationMs": 1200,
+          "sizeBytes": 3,
+          "mimeType": "audio/mp4",
+          "fileName": "fixture.m4a",
+          "base64": "YWJj",
+          "truncated": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.stop",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.cancel",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.cancel",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.cancel",
+        "result": {
+          "cancelled": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.cancel",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.record.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.status",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.record.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.record.status",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.record.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.status",
+        "result": {
+          "state": "recording",
+          "recordingId": "rec-fixture",
+          "durationMs": 1200,
+          "meteringDb": -15,
+          "normalizedLevel": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.record.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.status",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.play",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.play",
+        "params": {
+          "url": "https://example.invalid/audio.m4a",
+          "rate": 1.25,
+          "volume": 0.7,
+          "spectrum": {
+            "enabled": true,
+            "bands": 64,
+            "intervalMs": 50
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.play",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.play",
+        "params": {
+          "url": "https://example.invalid/audio.m4a",
+          "rate": 1.25,
+          "volume": 0.7,
+          "spectrum": {
+            "enabled": true,
+            "bands": 64,
+            "intervalMs": 50
+          },
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.play",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.play",
+        "result": {
+          "playbackId": "play-fixture",
+          "state": "loading",
+          "spectrumActive": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.play",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.play",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.pause",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.pause",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.pause",
+        "result": {
+          "state": "paused",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.pause",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.pause",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.resume",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.resume",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.resume",
+        "result": {
+          "state": "playing",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.resume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.resume",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.stop",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.stop",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.stop",
+        "result": {
+          "stopped": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.stop",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.stop",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.seek",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.seek",
+        "params": {
+          "positionMs": 1200
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.seek",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.seek",
+        "params": {
+          "positionMs": 1200,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.seek",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.seek",
+        "result": {
+          "state": "playing",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.seek",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.seek",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.setRate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setRate",
+        "params": {
+          "rate": 1.25
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.setRate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setRate",
+        "params": {
+          "rate": 1.25,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.setRate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setRate",
+        "result": {
+          "playbackId": "play-fixture",
+          "rate": 1.25
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.setRate",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setRate",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.setVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setVolume",
+        "params": {
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.setVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setVolume",
+        "params": {
+          "volume": 0.5,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.setVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setVolume",
+        "result": {
+          "playbackId": "play-fixture",
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.setVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setVolume",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.getSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.getSystemVolume",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.getSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.getSystemVolume",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.getSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.getSystemVolume",
+        "result": {
+          "volume": 0.5,
+          "muted": false,
+          "currentSteps": 5,
+          "maxSteps": 10
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.getSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.getSystemVolume",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.setSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setSystemVolume",
+        "params": {
+          "volume": 0.5,
+          "showUI": false
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.setSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setSystemVolume",
+        "params": {
+          "volume": 0.5,
+          "showUI": false,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.setSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setSystemVolume",
+        "result": {
+          "volume": 0.5,
+          "muted": false
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.setSystemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setSystemVolume",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.setSpectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setSpectrum",
+        "params": {
+          "enabled": true,
+          "bands": 64,
+          "intervalMs": 50
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.setSpectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setSpectrum",
+        "params": {
+          "enabled": true,
+          "bands": 64,
+          "intervalMs": 50,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.setSpectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setSpectrum",
+        "result": {
+          "spectrumActive": false,
+          "bands": 64,
+          "intervalMs": 50,
+          "source": "none"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.setSpectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setSpectrum",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.status",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.status",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.status",
+        "result": {
+          "state": "playing",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.status",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.status",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.setNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setNowPlaying",
+        "params": {
+          "title": "合成媒体",
+          "artist": "合成歌手",
+          "durationMs": 5000,
+          "positionMs": 1500,
+          "isPlaying": true,
+          "lyricLines": [
+            {
+              "timeMs": 0,
+              "text": "合成歌词"
+            }
+          ],
+          "liked": false,
+          "customActions": [
+            {
+              "id": "queue",
+              "title": "队列"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.setNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.setNowPlaying",
+        "params": {
+          "title": "合成媒体",
+          "artist": "合成歌手",
+          "durationMs": 5000,
+          "positionMs": 1500,
+          "isPlaying": true,
+          "lyricLines": [
+            {
+              "timeMs": 0,
+              "text": "合成歌词"
+            }
+          ],
+          "liked": false,
+          "customActions": [
+            {
+              "id": "queue",
+              "title": "队列"
+            }
+          ],
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.setNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setNowPlaying",
+        "result": {
+          "registered": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.setNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setNowPlaying",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-audio.clearNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.clearNowPlaying",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-audio.clearNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.clearNowPlaying",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-audio.clearNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.clearNowPlaying",
+        "result": {
+          "cleared": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-audio.clearNowPlaying",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.clearNowPlaying",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-media.playNative",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "media.playNative",
+        "params": {
+          "storage": "local",
+          "path": "/fixture.mp4",
+          "mediaType": "video"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-media.playNative",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "media.playNative",
+        "params": {
+          "storage": "local",
+          "path": "/fixture.mp4",
+          "mediaType": "video",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-media.playNative",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "media.playNative",
+        "result": {
+          "launched": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-media.playNative",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "media.playNative",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-widget.update",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.update",
+        "params": {
+          "widgetKey": "fixture",
+          "title": "合成卡片",
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "one",
+              "label": "合成数",
+              "value": "1"
+            }
+          ],
+          "layout": {
+            "type": "text",
+            "text": "1"
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-widget.update",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.update",
+        "params": {
+          "widgetKey": "fixture",
+          "title": "合成卡片",
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "one",
+              "label": "合成数",
+              "value": "1"
+            }
+          ],
+          "layout": {
+            "type": "text",
+            "text": "1"
+          },
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-widget.update",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.update",
+        "result": {
+          "updated": true,
+          "widgetKey": "fixture"
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-widget.update",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.update",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-widget.remove",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.remove",
+        "params": {
+          "widgetKey": "fixture"
+        }
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-widget.remove",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.remove",
+        "params": {
+          "widgetKey": "fixture",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-widget.remove",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.remove",
+        "result": {
+          "removed": true
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-widget.remove",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.remove",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "request-widget.list",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.list",
+        "params": {}
+      },
+      "valid": true,
+      "purpose": "逐方法合法参数，不能忽略业务字段"
+    },
+    {
+      "id": "request-unknown-widget.list",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "widget.list",
+        "params": {
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "未知参数必须拒绝，不能静默吞掉"
+    },
+    {
+      "id": "result-widget.list",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.list",
+        "result": {
+          "widgets": [
+            {
+              "pluginId": "Fixture",
+              "widgetKey": "fixture",
+              "title": "合成卡片",
+              "kind": "metrics",
+              "updatedAt": 1000
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-missing-widget.list",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "widget.list",
+        "result": {}
+      },
+      "valid": false,
+      "purpose": "不能用空对象伪装方法成功"
+    },
+    {
+      "id": "event-audio.record.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.record.state",
+        "data": {
+          "recordingId": "rec-fixture",
+          "state": "paused",
+          "durationMs": 1200
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.record.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.record.state",
+        "data": {
+          "recordingId": "rec-fixture",
+          "state": "paused",
+          "durationMs": 1200,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.record.level",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.record.level",
+        "data": {
+          "recordingId": "rec-fixture",
+          "durationMs": 1200,
+          "meteringDb": -15,
+          "normalizedLevel": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.record.level",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.record.level",
+        "data": {
+          "recordingId": "rec-fixture",
+          "durationMs": 1200,
+          "meteringDb": -15,
+          "normalizedLevel": 0.5,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.play.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.state",
+        "data": {
+          "state": "playing",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.play.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.state",
+        "data": {
+          "state": "playing",
+          "playbackId": "play-fixture",
+          "positionMs": 1000,
+          "durationMs": 5000,
+          "rate": 1,
+          "volume": 0.5,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.play.progress",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.progress",
+        "data": {
+          "playbackId": "play-fixture",
+          "positionMs": 1200,
+          "durationMs": 5000
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.play.progress",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.progress",
+        "data": {
+          "playbackId": "play-fixture",
+          "positionMs": 1200,
+          "durationMs": 5000,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.play.spectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.spectrum",
+        "data": {
+          "playbackId": "play-fixture",
+          "positionMs": 1200,
+          "fft": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            255
+          ],
+          "left": 32,
+          "right": 64,
+          "source": "fft"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.play.spectrum",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.spectrum",
+        "data": {
+          "playbackId": "play-fixture",
+          "positionMs": 1200,
+          "fft": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            255
+          ],
+          "left": 32,
+          "right": 64,
+          "source": "fft",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.play.ended",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.ended",
+        "data": {
+          "playbackId": "play-fixture",
+          "durationMs": 5000
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.play.ended",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.ended",
+        "data": {
+          "playbackId": "play-fixture",
+          "durationMs": 5000,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.play.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.error",
+        "data": {
+          "playbackId": "play-fixture",
+          "code": "FIXTURE_ERROR",
+          "message": "合成失败"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.play.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.play.error",
+        "data": {
+          "playbackId": "play-fixture",
+          "code": "FIXTURE_ERROR",
+          "message": "合成失败",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.remoteCommand",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.remoteCommand",
+        "data": {
+          "command": "custom",
+          "actionId": "queue"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.remoteCommand",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.remoteCommand",
+        "data": {
+          "command": "custom",
+          "actionId": "queue",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-audio.systemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.systemVolume",
+        "data": {
+          "volume": 0.5,
+          "muted": false
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-audio.systemVolume",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "audio.systemVolume",
+        "data": {
+          "volume": 0.5,
+          "muted": false,
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-capsule.action",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "capsule.action",
+        "data": {
+          "actionId": "queue"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-capsule.action",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "capsule.action",
+        "data": {
+          "actionId": "queue",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-capsule.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "capsule.state",
+        "data": {
+          "minimized": true,
+          "superMinimized": false,
+          "dockedEdge": "right"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-capsule.state",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "capsule.state",
+        "data": {
+          "minimized": true,
+          "superMinimized": false,
+          "dockedEdge": "right",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "event-widget.action",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "widget.action",
+        "data": {
+          "pluginId": "Fixture",
+          "widgetKey": "fixture",
+          "actionId": "refresh"
+        }
+      },
+      "valid": true,
+      "purpose": "逐事件字段完整"
+    },
+    {
+      "id": "event-unknown-widget.action",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "widget.action",
+        "data": {
+          "pluginId": "Fixture",
+          "widgetKey": "fixture",
+          "actionId": "refresh",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "事件未知字段拒绝"
+    },
+    {
+      "id": "share-false-completion",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "opened",
+          "completed": true,
+          "cancelled": false
+        }
+      },
+      "valid": false,
+      "purpose": "拒绝会误导调用方的成功结果"
+    },
+    {
+      "id": "notify-false-persistence",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.notify",
+        "result": {
+          "scheduled": true,
+          "id": "fixture-notice",
+          "mechanism": "process",
+          "persistent": true
+        }
+      },
+      "valid": false,
+      "purpose": "拒绝会误导调用方的成功结果"
+    },
+    {
+      "id": "notify-system-nonpersistent",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.notify",
+        "result": {
+          "scheduled": true,
+          "id": "fixture-notice",
+          "mechanism": "system",
+          "persistent": false
+        }
+      },
+      "valid": false,
+      "purpose": "系统托管回执必须与 SDK 的 system/true 联合类型一致"
+    },
+    {
+      "id": "picker-error-not-cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickFile",
+        "result": {
+          "cancelled": true,
+          "files": [
+            {
+              "name": "fixture.txt",
+              "mimeType": "text/plain",
+              "sizeBytes": 3
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "拒绝会误导调用方的成功结果"
+    },
+    {
+      "id": "partial-base64",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.record.stop",
+        "result": {
+          "recordingId": "rec-fixture",
+          "durationMs": 1200,
+          "sizeBytes": 3,
+          "mimeType": "audio/mp4",
+          "fileName": "fixture.m4a",
+          "base64": "YWJj",
+          "truncated": true
+        }
+      },
+      "valid": false,
+      "purpose": "拒绝会误导调用方的成功结果"
+    },
+    {
+      "id": "spectrum-without-source",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "audio.setSpectrum",
+        "result": {
+          "spectrumActive": true,
+          "bands": 64,
+          "intervalMs": 50
+        }
+      },
+      "valid": false,
+      "purpose": "拒绝会误导调用方的成功结果"
+    },
+    {
+      "id": "multiple-play-sources",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "audio.play",
+        "params": {
+          "url": "https://example.invalid",
+          "base64": "YWJj"
+        }
+      },
+      "valid": false,
+      "purpose": "多来源不能任意择一"
+    },
+    {
+      "id": "orphan-storage-path",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "media.playNative",
+        "params": {
+          "url": "https://example.invalid",
+          "path": "/ignored"
+        }
+      },
+      "valid": false,
+      "purpose": "未消费的来源参数不能遗留"
+    },
+    {
+      "id": "event-device.notify.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "device.notify.error",
+        "data": {
+          "requestId": "fixture-request",
+          "id": "fixture-notice",
+          "code": "NOTIFY_FAILED",
+          "message": "系统未能提交通知"
+        }
+      },
+      "valid": true,
+      "purpose": "进程内延时通知已排队但系统提交失败时显式回报"
+    },
+    {
+      "id": "event-unknown-device.notify.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "device.notify.error",
+        "data": {
+          "requestId": "fixture-request",
+          "id": "fixture-notice",
+          "code": "NOTIFY_FAILED",
+          "message": "系统未能提交通知",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "通知错误事件拒绝未声明字段"
+    },
+    {
+      "id": "picker-empty-success",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.pickFile",
+        "result": {
+          "cancelled": false,
+          "files": []
+        }
+      },
+      "valid": false,
+      "purpose": "读取失败不能借空成功逃避错误"
+    },
+    {
+      "id": "picker-count-invalid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 0
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 21
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": 1.5
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": true
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-count-invalid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "maxCount": "2"
+        }
+      },
+      "valid": false,
+      "purpose": "数量必须为 1…20 整数，拒绝静默 clamp/coerce"
+    },
+    {
+      "id": "picker-accept-valid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "application/pdf"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            " Image/PNG "
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "image/*"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "*/*"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".PDF"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-valid-5",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".tar.gz"
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "MIME/扩展/通配过滤的统一合法语法"
+    },
+    {
+      "id": "picker-accept-invalid-0",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ""
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-1",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            " "
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-2",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "pdf"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-3",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "*/pdf"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-4",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "image/*+xml"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-5",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "text/plain;charset=utf-8"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-6",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            "."
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-7",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            ".p df"
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-accept-invalid-8",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "accept": [
+            1
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "非法过滤项必须在启动系统选择器前拒绝"
+    },
+    {
+      "id": "picker-strict-pickFile-multiple",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "multiple": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickFile-includeBase64",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickFile",
+        "params": {
+          "includeBase64": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickMedia-multiple",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "multiple": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "picker-strict-pickMedia-includeBase64",
+      "schema": "plugin-device-v1.schema.json#/$defs/Request",
+      "instance": {
+        "method": "device.pickMedia",
+        "params": {
+          "includeBase64": "false"
+        }
+      },
+      "valid": false,
+      "purpose": "布尔值不能用字符串或缺省值冒充"
+    }
+  ],
+  "sequences": [
+    {
+      "id": "device-share-open-observation",
+      "domain": "device",
+      "purpose": "系统仅观察 chooser 打开时不得宣称用户已完成分享",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "合成分享"
+            }
+          },
+          "driverOutcome": {
+            "state": "opened"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "opened",
+              "completed": false,
+              "cancelled": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-ios-completed",
+      "domain": "device",
+      "purpose": "iOS 系统回调确认完成后结果才报告 completed",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "完成分享"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "completed",
+              "completed": true,
+              "cancelled": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-ios-cancelled",
+      "domain": "device",
+      "purpose": "iOS 系统分享的取消回调不能报告完成",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "取消分享"
+            }
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "cancelled",
+              "completed": false,
+              "cancelled": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-copied",
+      "domain": "device",
+      "purpose": "Harmony 文本剪贴板副作用准确报告 copied",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "仅复制"
+            }
+          },
+          "driverOutcome": {
+            "state": "copied"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "copied",
+              "completed": false,
+              "cancelled": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "clipboardCopied"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-binary-rejected",
+      "domain": "device",
+      "purpose": "Harmony 不支持二进制分享时返回参数错误且没有剪贴板副作用",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "base64": "AQ==",
+              "mimeType": "application/octet-stream",
+              "fileName": "fixture.bin"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "UNSUPPORTED_PARAMETER"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED_PARAMETER",
+            "message": "鸿蒙暂不支持二进制分享"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-title-rejected",
+      "domain": "device",
+      "purpose": "剪贴板适配不能静默忽略没有对应输出槽位的标题参数",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "文本内容",
+              "title": "分享标题"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "UNSUPPORTED_PARAMETER"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED_PARAMETER",
+            "message": "鸿蒙剪贴板分享不支持参数 title"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-harmony-fractional-delay-rejected",
+      "domain": "device",
+      "purpose": "Harmony 系统代理只支持正整数秒，非整数延迟必须明确拒绝且不发布立即通知",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "partial",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": [
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "delaySec": 0.5
+            }
+          },
+          "driverOutcome": {
+            "state": "unavailable",
+            "errorCode": "UNSUPPORTED_PARAMETER"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED_PARAMETER"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-failure-not-cancel",
+      "domain": "device",
+      "purpose": "读取失败是错误，不能返回 cancelled=true 冒充用户取消",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": true
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "READ_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-permission-denied-runtime",
+      "domain": "device",
+      "purpose": "平台已实现但权限拒绝必须报告运行时错误，不能永久标为不支持",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "denied"
+        },
+        "features": {
+          "device.pickMedia": {
+            "support": "unavailable",
+            "permission": "denied",
+            "parameters": {
+              "source": "supported"
+            },
+            "limitations": [
+              "PERMISSION_DENIED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "source": "camera",
+              "mediaType": "image"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PERMISSION_DENIED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PERMISSION_DENIED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-ios-system-scheduled",
+      "domain": "device",
+      "purpose": "iOS 系统通知按请求延迟持久调度",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-android-process-scheduled",
+      "domain": "device",
+      "purpose": "Android Handler 接纳进程内延时任务且准确报告非持久",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "process",
+            "persistent": false
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "process",
+              "persistent": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-harmony-system-scheduled",
+      "domain": "device",
+      "purpose": "Harmony 系统通知立即提交并准确报告机制",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "partial",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": [
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 0
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationPublished"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-harmony-timer-scheduled",
+      "domain": "device",
+      "purpose": "Harmony 正整数秒延迟交由系统提醒代理托管，进程退出不影响已接纳的提醒",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "partial",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": [
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-android-delayed-failure",
+      "domain": "device",
+      "purpose": "Android 延迟通知已接纳但稍后系统提交失败时通过设备事件回报，不二次响应原请求",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "稍后失败",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "process",
+            "persistent": false
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "process",
+              "persistent": false
+            }
+          }
+        ],
+        "events": [
+          {
+            "event": "device.notify.error",
+            "data": {
+              "requestId": "fixture-request",
+              "id": "fixture-notice",
+              "code": "NOTIFY_FAILED",
+              "message": "系统未能提交通知"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled",
+          "notificationDeliveryFailed"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-ios",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-ios",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-ios",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-ios",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-ios",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-ios",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-ios",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-ios",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-ios",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-ios",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-android",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-android",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-android",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-android",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-android",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-android",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-android",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-android",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-android",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-android",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "android",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-cancelled-harmony",
+      "domain": "device",
+      "purpose": "只有系统明确用户取消才返回 cancelled=true",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": true,
+              "files": []
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-metadata-large-harmony",
+      "domain": "device",
+      "purpose": "元数据模式不读超限文件内容、不伪造或截断",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "includeBase64": false
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 33554432,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 0
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "large.bin",
+                  "mimeType": "application/octet-stream",
+                  "sizeBytes": 33554432,
+                  "truncated": false
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-count-prefix-harmony",
+      "domain": "device",
+      "purpose": "先按稳定顺序截取结果数量，后面的坏文件完全不读取",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickMedia",
+            "params": {
+              "mediaType": "image",
+              "multiple": true,
+              "maxCount": 2
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "first.png",
+                "mimeType": "image/png",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "second.png",
+                "mimeType": "image/png",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              },
+              {
+                "name": "unread.png",
+                "mimeType": "image/png",
+                "sizeBytes": 10,
+                "truncated": false
+              }
+            ],
+            "readFailureIndex": 2
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickMedia",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "first.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                },
+                {
+                  "name": "second.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-exact-mime-harmony",
+      "domain": "device",
+      "purpose": "精确 PNG 过滤不可扩大成所有图片",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                "image/png"
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "actual.jpg",
+                "mimeType": "image/jpeg",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "TYPE_MISMATCH"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-extension-harmony",
+      "domain": "device",
+      "purpose": "扩展名过滤去空白且大小写无关",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "accept": [
+                " .PdF "
+              ]
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "document.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 3,
+                  "truncated": false,
+                  "base64": "YWJj"
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-zero-byte-harmony",
+      "domain": "device",
+      "purpose": "零字节合法文件保留空 Base64，不能当取消或缺失内容",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.pickFile",
+            "result": {
+              "cancelled": false,
+              "files": [
+                {
+                  "name": "empty.pdf",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 0,
+                  "truncated": false,
+                  "base64": ""
+                }
+              ]
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-oversize-harmony",
+      "domain": "device",
+      "purpose": "返回字节超过 15 MiB 明确失败，禁止 truncated 成功",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "large.bin",
+                "mimeType": "application/octet-stream",
+                "sizeBytes": 15728641,
+                "truncated": false
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "FILE_TOO_LARGE"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-short-read-harmony",
+      "domain": "device",
+      "purpose": "stat 大小与实际读取内容不等必须整批失败",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "short.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 4,
+                "truncated": false,
+                "base64": "YWJj"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-partial-read-harmony",
+      "domain": "device",
+      "purpose": "部分资源不可读不能跳过后返回部分成功",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {
+              "multiple": true
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "files": [
+              {
+                "name": "document.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 3,
+                "truncated": false,
+                "base64": "YWJj"
+              },
+              {
+                "name": "empty.pdf",
+                "mimeType": "application/pdf",
+                "sizeBytes": 0,
+                "truncated": false,
+                "base64": ""
+              }
+            ],
+            "readFailureIndex": 1
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "READ_FAILED"
+          }
+        ],
+        "effects": [
+          "pickerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-picker-startup-failure-harmony",
+      "domain": "device",
+      "purpose": "启动失败不能冒充用户取消",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.pickFile",
+            "params": {}
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "PICKER_FAILED"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PICKER_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    }
+  ]
+}

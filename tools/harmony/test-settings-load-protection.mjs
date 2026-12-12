@@ -1,0 +1,359 @@
+/** 执行实际鸿蒙仓库及设置草稿方法，验证未知读取不能转成可保存的默认配置。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+    path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+  ]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compiler)
+const repoSource = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api/MoviePilotRepository.ets'), 'utf8')
+const pageSource = fs.readFileSync(path.join(root, 'harmony/features/settings/src/main/ets/SettingsPages.ets'), 'utf8')
+
+/** 仅转译实际逻辑；ArkUI 声明及 ArkTS 严格类型仍由最终 HAP 门禁验收。 */
+function compile(source) {
+  const result = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(result.diagnostics?.length ?? 0, 0)
+  return result.outputText
+}
+const compiledRepo = compile(repoSource)
+
+/** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
+function repository() {
+  const exports = {}
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON } : {} })
+  const repo = Object.create(exports.MoviePilotRepository.prototype)
+  repo.resolveImageUrl = value => value ?? ''
+  const values = {
+    RECOGNIZE_SOURCE: 'douban', SCRAP_SOURCE: 'bangumi', SEARCH_SOURCE: 'douban,bangumi',
+    MEDIASERVER_SYNC: false, SUBSCRIBE_MODE: 'rss', SUBSCRIBE_SEARCH: true, SEARCH_MULTIPLE_NAME: false,
+    RssSites: [7], IndexerSites: [9], SubscribeFilterRuleGroups: ['4K'], BestVersionFilterRuleGroups: [], SearchFilterRuleGroups: ['HDR'],
+    ScrapingSwitchs: { movie_nfo: true, unknown_extension: true },
+    DefaultMovieSubscribeConfig: { quality: 'WEB-DL', sites: [7], filter_groups: ['4K'], custom_extension: 'preserved' },
+  }
+  const writes = []
+  repo.get = async segments => segments[0] === 'rule'
+    ? response({ rule_groups: [{ name: '4K' }, { name: 'HDR' }] })
+    : segments[1] === 'env' ? response({ VERSION: '3.2.6', PROXY_HOST: null, DEBUG: false })
+      : response({ value: values[segments.at(-1)] ?? null })
+  repo.postJson = async (segments, body) => { writes.push({ key: segments.at(-1), value: JSON.parse(body) }); return response(null) }
+  return { repo, writes, values }
+}
+
+/** 构造与后端相同的明确成功封套。 */
+function response(data) { return { status: 200, body: JSON.stringify({ success: true, data }) } }
+
+/** 提取完整实际方法，避免在测试中复制页面保存实现。 */
+function method(name) {
+  const start = pageSource.search(new RegExp(`^  (?:(?:private|public)\\s+)?(?:async\\s+)?${name}\\(`, 'm'))
+  assert.ok(start >= 0, `未找到实际方法 ${name}`)
+  const end = pageSource.indexOf('\n  }', start)
+  return pageSource.slice(start, end + 4)
+}
+const pageMethods = ['openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'saveSubscribeSearchSettings',
+  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'toggleScrapingSwitch', 'saveScrapingSwitchesNow',
+  'openSystemEnvSheet', 'systemEnvDraft', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
+  'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
+const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
+
+/** 初始化各分区状态；网络、表单和错误处理均执行生产方法。 */
+function page(repo) {
+  const exports = {}
+  vm.runInNewContext(compiledPage, { exports, MoviePilotRepository: { shared: () => repo } })
+  return Object.assign(new exports.Page(), {
+    resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
+    mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
+    scrapingLoadSeq: 0, scrapingLoading: false, scrapingLoaded: false, scrapingSaving: false, showDirectoriesSheet: true,
+    sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
+    dmLoadSeq: 0, dmLoaded: false, dmLoading: false, dmBusy: false, defaultRuleLoadSeq: 0,
+    notice: '', searchSource: 'old-draft', subscribeMode: 'old-mode', searchSourcesList: ['old-draft'],
+    loadSettingsSummary: async () => {},
+  })
+}
+
+/** 500、403、非法 JSON、缺值与业务失败均保持未知。 */
+const failures = [{ status: 500, body: '{}' }, { status: 403, body: '{}' }, { status: 200, body: 'broken' },
+  response({}), { status: 200, body: '{"success":false,"data":{"value":[]}}' }]
+
+test('严格标量/站点/映射读取区分未知与明确未设置值，错误类型不能降格为空值', async () => {
+  const { repo } = repository()
+  const readers = [() => repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
+    () => repo.fetchSystemSettingBool('MEDIASERVER_SYNC', true), () => repo.fetchSystemSettingNumberArray('RssSites'),
+    () => repo.fetchScrapingSwitches()]
+  for (const failed of failures) {
+    repo.get = async () => failed
+    for (const read of readers) await assert.rejects(read)
+  }
+  for (const wrong of [{ value: 42 }, { value: [1, 'bad'] }]) {
+    repo.get = async () => response(wrong)
+    for (const read of readers) await assert.rejects(read)
+  }
+  for (const success of [undefined, null, false, 'true', 'false', 1, 0]) {
+    repo.get = async () => ({ status: 200, body: JSON.stringify({ success, data: { value: null } }) })
+    for (const read of readers) await assert.rejects(read)
+  }
+  repo.get = async () => response({ value: null })
+  assert.equal(await readers[0](), 'themoviedb')
+  assert.equal(await readers[1](), true)
+  assert.equal((await readers[2]()).length, 0)
+  assert.equal(Object.keys(await readers[3]()).length, 0)
+})
+
+test('订阅规则只接受明确成功封套，成功读取才允许保持已有选择保存', async () => {
+  const { repo } = repository()
+  const rules = await repo.fetchSubscribeRuleSettings()
+  assert.deepEqual(Array.from(rules.subscribeGroups), ['4K'])
+  for (const success of [undefined, null, false, 'true', 1]) {
+    repo.get = async segments => ({ status: 200, body: JSON.stringify({ success, data:
+      segments[0] === 'rule' ? { rule_groups: [{ name: '4K' }] } : { value: [] } }) })
+    assert.equal(await repo.fetchSubscribeRuleSettings(), null)
+  }
+})
+
+test('订阅搜索任一可写字段读取失败均零写入，规则成功不能掩盖站点/标量错误', async () => {
+  for (const key of ['RssSites', 'IndexerSites', 'SEARCH_SOURCE', 'SUBSCRIBE_MODE', 'SUBSCRIBE_SEARCH', 'SEARCH_MULTIPLE_NAME', 'SubscribeFilterRuleGroups']) {
+    for (const failure of [...failures, 'timeout']) {
+      const { repo, writes } = repository()
+      const original = repo.get
+      repo.get = async segments => {
+        if (segments.at(-1) !== key) return original(segments)
+        if (failure === 'timeout') throw new Error('synthetic timeout')
+        return failure
+      }
+      const view = page(repo)
+      await view.openSubscribeSearchSettings()
+      assert.equal(view.subRulesLoaded, false, `${key}: ${JSON.stringify(failure)}`)
+      await view.saveSubscribeSearchSettings()
+      assert.equal(writes.length, 0)
+      assert.match(view.subRulesNotice, /失败/)
+    }
+  }
+})
+
+test('媒体源全部成功才完成，读取失败与保存异常均保留草稿并恢复按钮', async () => {
+  for (const key of ['RECOGNIZE_SOURCE', 'SCRAP_SOURCE', 'SEARCH_SOURCE', 'MEDIASERVER_SYNC']) {
+    const { repo, writes } = repository()
+    const get = repo.get
+    repo.get = async segments => segments.at(-1) === key ? { status: 500, body: '{}' } : get(segments)
+    const view = page(repo)
+    await view.openMediaSourcesSettings()
+    await view.saveMediaSourcesSettings()
+    assert.equal(view.mediaSourcesLoaded, false)
+    assert.equal(writes.length, 0)
+  }
+  const { repo } = repository()
+  const view = page(repo)
+  await view.openMediaSourcesSettings()
+  repo.postJson = async segments => segments.at(-1) === 'MEDIASERVER_SYNC'
+    ? { status: 200, body: '{"success":false}' } : response(null)
+  await view.saveMediaSourcesSettings()
+  assert.equal(view.showMediaSourcesSheet, true)
+  assert.match(view.mediaSourcesNotice, /失败/)
+  assert.deepEqual(Array.from(view.searchSourcesList), ['douban', 'bangumi'])
+  repo.postJson = async () => { throw new Error('synthetic timeout') }
+  await view.saveMediaSourcesSettings()
+  assert.equal(view.savingMediaSources, false)
+  assert.equal(view.showMediaSourcesSheet, true)
+  repo.postJson = async () => response(null)
+  await view.saveMediaSourcesSettings()
+  assert.equal(view.showMediaSourcesSheet, false)
+})
+
+test('刮削失败不能清空旧映射，成功加载修改保留未知开关，业务拒绝保留草稿', async () => {
+  const { repo, writes } = repository()
+  const view = page(repo)
+  const get = repo.get
+  repo.get = async () => ({ status: 503, body: '{}' })
+  await view.loadScrapingSettings()
+  await view.saveScrapingSwitchesNow()
+  assert.equal(writes.length, 0)
+  repo.get = get
+  await view.loadScrapingSettings()
+  view.toggleScrapingSwitch('movie_nfo', false)
+  await view.saveScrapingSwitchesNow()
+  assert.deepEqual(writes[0].value, { movie_nfo: false, unknown_extension: true })
+  repo.postJson = async () => ({ status: 200, body: '{"success":false}' })
+  await view.saveScrapingSwitchesNow()
+  assert.match(view.scrapingNotice, /失败/)
+  assert.equal(view.scrapingSwitches.unknown_extension, true)
+})
+
+test('高级设置未知不可写，成功快照仅保存修改字段，不把缺项或null展示默认写回', async () => {
+  const { repo, writes } = repository()
+  const view = page(repo)
+  const get = repo.get
+  repo.get = async () => ({ status: 500, body: '{}' })
+  await view.openSystemEnvSheet()
+  await view.saveSystemEnvSettings()
+  assert.equal(view.sysEnvLoaded, false)
+  assert.equal(writes.length, 0)
+  repo.get = get
+  await view.openSystemEnvSheet()
+  await view.saveSystemEnvSettings()
+  assert.equal(writes.length, 0)
+  await view.openSystemEnvSheet()
+  view.envDebug = true
+  view.envGithubProxy = 'not-provided-by-server'
+  await view.saveSystemEnvSettings()
+  assert.deepEqual(writes[0], { key: 'env', value: { DEBUG: true } })
+  for (const data of [{}, { VERSION: '3', DEBUG: {} }, { VERSION: '3', TRANSFER_THREADS: [] }]) {
+    repo.get = async () => response(data)
+    await assert.rejects(() => repo.fetchSystemEnv())
+  }
+})
+
+test('默认规则读取失败不创建编辑器；成功规则的未知字段保存时保留', async () => {
+  const { repo, writes } = repository()
+  const view = page(repo)
+  view.showSubscribeSearchSheet = true
+  const get = repo.get
+  for (const failure of failures) {
+    repo.get = async () => failure
+    await view.openDefaultSubscribeRuleEditor('电影')
+    assert.equal(view.showDefaultSubscribeRuleSheet, undefined)
+    assert.match(view.subRulesNotice, /失败/)
+  }
+  repo.get = get
+  await view.openDefaultSubscribeRuleEditor('电影')
+  assert.equal(view.showDefaultSubscribeRuleSheet, true)
+  await repo.saveDefaultSubscribeConfig('电影', view.defaultSubscribeRuleDraft)
+  assert.equal(writes[0].value.custom_extension, 'preserved')
+})
+
+test('数组配置写前读取失败或结构损坏时，新增、编辑、删除都不能发送覆盖请求', async () => {
+  const { repo, writes } = repository()
+  const item = { name: 'synthetic', type: 'emby', host: '', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}' }
+  const actions = [() => repo.saveDownloader(item, null), () => repo.saveDownloader(item, 'old'), () => repo.deleteDownloader('old'),
+    () => repo.saveMediaServer(item, null), () => repo.saveMediaServer(item, 'old'), () => repo.deleteMediaServer('old'),
+    () => repo.saveNotificationChannel('new', 'telegram', true, null), () => repo.deleteNotificationChannel('old')]
+  for (const failure of [...failures, response({ value: [null] }), response({ value: {} })]) {
+    repo.get = async () => failure
+    for (const action of actions) await assert.rejects(action)
+    assert.equal(writes.length, 0)
+  }
+  repo.get = async () => response({ value: [{ name: 'existing', extra: { preserved: true } }] })
+  await repo.saveDownloader(item, null)
+  assert.equal(writes[0].value.length, 2)
+  assert.deepEqual(writes[0].value[0].extra, { preserved: true })
+})
+
+test('服务数组嵌套配置或已知字段类型损坏时，编辑与删除都不降格为空配置', async () => {
+  const { repo, writes } = repository()
+  const item = { name: 'synthetic', type: 'emby', host: '', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}' }
+  for (const entry of [{ name: 'old', config: [] }, { name: 'old', config: 42 }, { name: 'old', enabled: 'false' },
+    { name: 'old', default: 0 }, { name: 'old', config: { host: ['bad'] } }]) {
+    repo.get = async () => response({ value: [entry] })
+    await assert.rejects(() => repo.saveDownloader(item, 'old'))
+    await assert.rejects(() => repo.deleteDownloader('old'))
+    await assert.rejects(() => repo.saveMediaServer(item, 'old'))
+    assert.equal(writes.length, 0)
+  }
+  repo.get = async () => response({ value: [{ name: 'old', type: 'telegram', enabled: true,
+    config: { extension: { keep: true }, retry: 3, enabled: false, token: 'synthetic' }, switchs: [] }] })
+  const notification = (await repo.fetchSystemSettingList('Notifications'))[0]
+  assert.equal(notification.config.extension, undefined)
+  await repo.saveNotificationChannel('old', 'telegram', true, 'old', notification.config, [])
+  assert.deepEqual(writes[0].value[0].config, { extension: { keep: true }, retry: 3, enabled: false, token: 'synthetic' })
+})
+
+test('写入业务失败及非法成功页不报告成功，通知保存失败保持编辑器与草稿', async () => {
+  const { repo } = repository()
+  for (const failure of [{ status: 200, body: '{"success":false}' }, { status: 200, body: 'broken' }, { status: 500, body: '{}' }]) {
+    repo.postJson = async () => failure
+    assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
+    assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
+    assert.equal(await repo.saveScrapingSwitches({}), false)
+    assert.equal(await repo.saveSystemEnv({}), false)
+  }
+  for (const malformed of [{}, { success: false }, { success: 'true' }, { success: 1 }, { success: null }]) {
+    const { repo, writes } = repository()
+    repo.postJson = async () => ({ status: 200, body: JSON.stringify(malformed) })
+    assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
+    assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
+    assert.equal(await repo.saveScrapingSwitches({}), false)
+    assert.equal(await repo.saveSystemEnv({}), false)
+    assert.equal(writes.length, 0)
+  }
+  const view = page(repo)
+  Object.assign(view, { notifSaving: false, notifName: 'synthetic', notifType: 'telegram', notifCreate: true, notifConfigMap: { token: 'synthetic' }, showNotifEditorSheet: true })
+  repo.get = async () => { throw new Error('synthetic timeout') }
+  await view.saveNotifChannel()
+  assert.equal(view.notifSaving, false)
+  assert.equal(view.showNotifEditorSheet, true)
+  assert.equal(view.notifConfigMap.token, 'synthetic')
+})
+
+test('通知列表读取不把损坏嵌套配置当成可编辑空参数', async () => {
+  const { repo } = repository()
+  repo.get = async segments => segments.at(-1) === 'Notifications'
+    ? response({ value: [{ name: 'invalid', config: [] }] })
+    : response({ value: [] })
+  await assert.rejects(() => repo.fetchSystemSettingList('Notifications'))
+})
+
+test('弹幕清缓存必须有严格回执，统计回读保留全部草稿且离页迟到响应无效', async () => {
+  const { repo } = repository()
+  repo.danmakuCommentsCache = new Map([['preserved', {}]])
+  for (const reply of [{ status: 200, body: '{}' }, { status: 200, body: '{"success":"true","data":{"removed_files":1,"freed_bytes":2}}' },
+    response({}), response({ removed_files: '1', freed_bytes: 2 }), response({ removed_files: -1, freed_bytes: 2 })]) {
+    repo.deleteReq = async () => reply
+    await assert.rejects(() => repo.clearDanmakuCache())
+    assert.equal(repo.danmakuCommentsCache.size, 1)
+  }
+  repo.deleteReq = async () => response({ removed_files: 2, freed_bytes: 15 })
+  assert.equal((await repo.clearDanmakuCache()).removedFiles, 2)
+  const view = page(repo)
+  Object.assign(view, { dmLoaded: true, showDanmakuAdminSheet: true, dmBaseUrl: 'unsaved-url', dmTokenValue: 'synthetic-draft',
+    dmAppSecret: 'synthetic-secret', dmCacheTtl: '36', dmCacheFiles: 4, dmCacheBytes: 99, dmCacheMaxStat: 512 })
+  repo.fetchDanmakuConfig = async () => ({ enabled: false, apiBaseUrl: 'server-url', cacheStats: { fileCount: 1, totalBytes: 7, maxMb: 128 } })
+  await view.clearDanmakuCacheNow()
+  assert.equal(view.dmBaseUrl, 'unsaved-url')
+  assert.equal(view.dmTokenValue, 'synthetic-draft')
+  assert.equal(view.dmAppSecret, 'synthetic-secret')
+  assert.equal(view.dmCacheTtl, '36')
+  assert.equal(view.dmCacheFiles, 1)
+  assert.equal(view.dmBusy, false)
+  let release
+  repo.fetchDanmakuConfig = async () => new Promise(resolve => { release = resolve })
+  const pending = view.clearDanmakuCacheNow()
+  await new Promise(resolve => setImmediate(resolve))
+  view.dmLoadSeq++
+  view.showDanmakuAdminSheet = false
+  view.dmCacheFiles = 88
+  release({ cacheStats: { fileCount: 1, totalBytes: 7, maxMb: 128 } })
+  await pending
+  assert.equal(view.dmCacheFiles, 88)
+})
+
+test('弹幕配置读取失败/不完整时不开放保存资格，重试读取成功后才应用表单', async () => {
+  const { repo } = repository()
+  const view = page(repo)
+  repo.get = async () => response({})
+  await assert.rejects(() => repo.fetchDanmakuConfig())
+  view.openDanmakuAdminSheet()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(view.dmLoading, false)
+  assert.equal(view.dmLoaded, false)
+  const data = { enabled: false, api_base_url: '', auth_mode: 'none', app_id: '', has_app_secret: false, token_header: 'Authorization',
+    token_prefix: 'Bearer ', has_token: false, with_related: true, ch_convert: 1, cache_ttl_hours: 24, cache_max_mb: 512,
+    timeout_seconds: 10, use_proxy: false, verify_tls: true }
+  repo.get = async () => response(data)
+  view.openDanmakuAdminSheet()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(view.dmLoaded, true)
+  assert.equal(view.dmBaseUrl, '')
+  assert.match(pageSource, /\.enabled\(!this\.dmBusy && this\.dmLoaded\)/)
+  assert.match(pageSource, /if \(this\.dmBusy \|\| !this\.dmLoaded\) \{ return; \}/)
+})

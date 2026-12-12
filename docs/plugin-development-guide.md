@@ -406,17 +406,23 @@ if (recording.truncated || !recording.base64) {
 | `checkPermission(name, options?)` | 查询 / 请求授权 |
 | `haptic(style?)` | 触感反馈，默认 `light`，具体反馈受硬件和系统限制 |
 | `copyText(text)`、`readClipboard()` | 写入文本；读取返回 `{ text }`，系统可能显示隐私提示 |
-| `share({ title?, text?, url?, base64?, mimeType?, fileName? })` | iOS / Android 打开系统分享，文件分享使用 Base64；HarmonyOS 当前退化为复制文本 / URL |
+| `share({ title?, text?, url?, base64?, mimeType?, fileName? })` | 返回 `outcome` 及兼容布尔字段：iOS 确认完成 / 取消、Android chooser 已打开、HarmonyOS 文本 / URL 已复制；不支持的分享参数明确报错 |
 | `keepAwake(enabled)` | 控制插件持有的屏幕常亮状态；结束使用后传 `false` |
-| `notify({ title, body, id?, delaySec? })` | 本地通知；返回 `{ scheduled, id }`，不代表一定展示，也不是后端推送接口 |
+| `notify({ title, body?, id?, delaySec? })` | 本地通知；返回 `{ scheduled, id, mechanism, persistent }`，只表示系统提交或进程队列接纳，不代表一定展示 |
 | `pickMedia({ source?, mediaType?, multiple?, maxCount?, includeBase64? })` | 媒体选择；`source: 'library' \| 'camera'`，`mediaType: 'image' \| 'video' \| 'any'`，具体支持见下表 |
-| `pickFile({ accept?, multiple?, includeBase64? })` | 文件选择；`accept` 建议用 MIME 字符串数组，如 `['application/pdf']` |
+| `pickFile({ accept?, multiple?, includeBase64? })` | 文件选择；`accept` 支持精确 MIME、类别通配、扩展名，多项 OR、忽略大小写和首尾空白 |
 | `saveMedia({ base64? , apiPath?, url?, mimeType?, fileName? })` | 保存媒体字节，来源任选一种；返回 `{ saved }` |
 | `scanCode({ prompt? })` | 扫码，返回 `{ cancelled, value?, format? }`；Android 当前不支持 |
 | `authenticate({ reason? })` | 系统身份验证，返回 `{ authenticated, biometryType }`；`false` 不能继续受保护操作 |
 | `openExternal(url)` | 打开 HTTP / HTTPS 外链 |
 
-媒体和文件选择共用 `{ cancelled, files }` 响应。每个文件包含 `name`、`mimeType`、`sizeBytes`、`base64?`、`truncated`；`includeBase64` 默认 `true`，每个文件最多返回 15 MiB 原始字节的 Base64。收到取消、空文件列表、`truncated: true` 或缺少字节时应停止后续上传，不要把它们当成空文件提交。
+本节描述本次整改源码的新选择器合同；本地回归、构建和系统设备验收分别记录在整改路线图，旧版 App 不会自动取得该行为。媒体和文件共用 `{ cancelled, files }`：只有明确用户取消才返回 `cancelled: true`，成功 `files` 非空；读取失败返回 `READ_FAILED`，类型不符 `TYPE_MISMATCH`，启动失败 `PICKER_FAILED`，并发请求 `PICKER_BUSY`，不跳过坏文件返回部分成功。Android 系统 `RESULT_CANCELED` 无法区分用户取消与外部 Activity 异常，因此明确返回 `PICKER_INTERRUPTED`，只有 App 自有拍摄方式弹窗的明确取消返回取消结果。
+
+每个文件的 `name`、`mimeType`、`sizeBytes` 描述实际表示；`includeBase64` 默认 `true`，单文件原始字节限 **15 MiB**，超限 `FILE_TOO_LARGE`，不返回 `truncated: true`。合法零字节文件的 `base64` 可以为空字符串。`includeBase64: false` 仅取可靠元数据，不完整读取内容、不返回 Base64，也不提供可长期访问的文件句柄；此模式允许报告大于 15 MiB 的长度。iOS 系统提供者仍可能先下载或生成临时文件表示；这里不承诺云端零下载。
+
+`maxCount` 为 1…20 的整数上限，多选缺省 9、单选最多 1，先按系统选择顺序截取再读取；相机单次最多一份，`any` 允许图片或视频，不可回退为相册或仅图片。文件接口没有 `maxCount`，Harmony 系统文档选择最多 500 项，能力报告明示。`accept` 支持 `application/pdf`、`image/*`、`*/*`、`.pdf` 等，空数组不限；非法格式和类型在系统界面打开前拒绝，不能表达或可靠校验的合法类型明确 `UNSUPPORTED_PARAMETER`。系统界面预过滤受平台约束时，能力报告列出限制，选中结果仍严格验证；PNG 不能扩大为所有图片。
+
+本地通知的 `title` 必填，`delaySec` 必须是非负有限秒数；同一插件重复提交同一 `id` 表示替换通知，跨插件相同 `id` 相互独立。iOS 使用 `system/true`；Android 使用 `process/false`，正延迟向上量化到毫秒，未到期的任务会随 App 进程结束而消失，已排队任务若稍后提交通知失败，通过 `device.notify.error`（`requestId/id/code/message`）回报，不对原请求二次响应；事件只交给仍在监听的桥，不保证卸载或离页后补收。Harmony 立即通知和延时提醒均使用 `system/true`；正延迟交给系统提醒代理，只接纳安全整数秒，小数不会被静默取整，而是返回 `UNSUPPORTED_PARAMETER`。系统提醒数量达到上限返回 `NOTIFY_LIMIT_REACHED`，通知权限关闭返回 `PERMISSION_DENIED`；能力报告的 `features.device.notify` 会列出整数秒与系统额度限制。缺少提醒代理的设备报告 `delaySec: unsupported` 及 `SYSTEM_REMINDER_UNAVAILABLE`，正延迟明确拒绝，立即通知仍可用。Harmony 只持久保存插件 / 公开通知 ID 到系统数值 ID 的映射，不保存通知标题或正文；新数值 ID 避开旧版哈希区间，同 ID 定时替换由系统成功接纳后覆盖，提交失败保留原定时提醒。立即通知替换旧定时采用先发布再撤销，发布失败保留旧安排；后续撤销失败仍返回失败，但可能新通知已发出且旧提醒仍保留，两步不具备原子性。系统接纳后才返回成功。`persistent` 表示不依赖 App 进程继续执行，不保证用户授权、系统展示、阅读或跨设备送达；本地通知也不是后端推送接口。旧宿主可能只返回 `scheduled/id`，缺少机制字段时应视为未知。
 
 ```js
 const picked = await native.device.pickFile({
@@ -424,7 +430,7 @@ const picked = await native.device.pickFile({
 })
 if (!picked.cancelled) {
   const file = picked.files?.[0]
-  if (!file || file.truncated || !file.base64) {
+  if (!file || file.truncated || typeof file.base64 !== 'string') {
     sdk.ui.toast.warning('未取得完整文件，请选择较小的文件')
   } else {
     sdk.ui.toast.success(`已选取 ${file.name}`)
@@ -517,12 +523,12 @@ if (sdk?.supports('native.widget')) {
 | `audio.getSystemVolume()` / `setSystemVolume()` | 支持读取、监听物理音量键与离屏滑块调节 | 支持 `STREAM_MUSIC` 读写与系统广播监听 | 支持读取与音量变化监听；写入受系统权限约束时自动降级 |
 | `audio.play({ spectrum })` / `setSpectrum()` | 基于 `MTAudioProcessingTap` / 电平实时推送 `fft` + `left` / `right` | 基于系统 `Visualizer` 实时推送（需已获 `RECORD_AUDIO` 权限，未授权平缓返回 `spectrumActive: false`） | 当前返回 `spectrumActive: false` |
 | `scanCode()` | 相机可用时上报能力 | 当前返回 `UNSUPPORTED`，能力列表不含扫码 | 调用系统扫码；可取消 |
-| `pickMedia({ source: 'camera' })` | 相机拍摄 | 相机拍摄 | 当前使用系统相册选择器，忽略 `source`，不能据此拍摄 |
+| `pickMedia({ source: 'camera' })` | 原生拍照 / 录像 / 二者可选，单次最多一份 | 同左；any 先显示拍摄方式 | 系统 CameraPicker 按 PHOTO / VIDEO / 双模式；不写入用户相册，完成后回收临时文件 |
 | 录音格式 | M4A，另支持 WAV | AAC / M4A | AAC / M4A |
-| 选择器 `maxCount` / 文件 `accept` | 按系统支持处理 | `maxCount` 当前未消费，`accept` 交给系统文件选择器 | 媒体 `maxCount` 可用，文件选择当前未消费 `accept` |
-| `share()` | 支持 Base64 文件与文本 / URL 的系统分享 | 支持 Base64 文件与文本 / URL 的系统分享 | 当前复制文本 / URL 到剪贴板，不拉起分享面板、不消费 Base64 文件 |
+| 选择器 `maxCount` / 文件 `accept` | 媒体数量与精确类型校验；UTType 预过滤 | 数量在读取前裁剪；系统 MIME 预过滤及实际结果校验 | 媒体数量、后缀预过滤及实际类型校验；部分 MIME 无 UI 预过滤、文件最多 500 项，报告限制 |
+| `share()` | 系统确认后返回 `completed` 或 `cancelled` | chooser 启动成功只返回 `opened` | 文本 / URL 复制成功返回 `copied`；二进制、标题、MIME 和文件名明确报错 |
 | `saveMedia()` | 保存到相册，需相册写权限 | 写入图片媒体库 | 打开系统保存选择器，可能返回 `saved: false` |
-| `notify({ delaySec })` | 系统安排延时通知 | App 进程内延时后发送，不保证杀进程后执行 | 当前立即发送，不消费 `delaySec` |
+| `notify({ delaySec })` | 系统安排延时通知；零延迟立即提交 | App 进程内延时后发送，返回非持久机制；异步提交失败显式回报 | 系统代理安排正整数秒延时；零延迟立即提交，小数秒及系统额度限制明确报错 |
 | `keepOutsideApp` / `overlay` | 无 Android 系统悬浮窗能力 | 授权后提供系统单行悬浮胶囊 | 无此系统悬浮窗能力 |
 | 歌词 / 自定义媒体动作 | 逐行歌词；自定义动作只映射首项到系统书签命令 | 逐行歌词；单色爱心状态栏图标与循环 / 随机 / 红心矢量动作图标 | 歌词按 `setNowPlaying` 时进度选取，当前不消费 `customActions` 描述数组 |
 | 桌面小组件（主体 / 正在播放 / 插件预设与自定义 DSL） | WidgetKit（iOS 17+，需在 App 内启用只读凭据并保持 App Groups 一致） | Jetpack Glance（支持重配置、实时广播刷新与后台 WorkManager 同步） | FormExtensionAbility 服务卡片（支持多尺寸与主应用联动刷新） |

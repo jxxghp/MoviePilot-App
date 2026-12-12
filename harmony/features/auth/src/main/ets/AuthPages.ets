@@ -2,6 +2,7 @@ import { common, Want } from '@kit.AbilityKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  MpLoginResult,
   NativeHuksStore,
   SavedServerEntry,
   CloudflareAccessOAuthManager
@@ -20,6 +21,7 @@ import {
   mpSecondaryText
 } from '@moviepilot/design_system';
 
+/** 登录及连接页使用的语言选项。 */
 interface LocaleOptionItem {
   code: string;
   label: string;
@@ -32,6 +34,7 @@ const LOCALE_OPTIONS: LocaleOptionItem[] = [
   { code: 'en-US', label: 'English', shortLabel: 'EN' }
 ];
 
+/** 为语言按钮返回紧凑标签。 */
 function shortLocaleBadge(code: string): string {
   for (let i = 0; i < LOCALE_OPTIONS.length; i++) {
     if (LOCALE_OPTIONS[i].code === code) {
@@ -70,6 +73,7 @@ export struct HarmonyServerConnectionPage {
   onSelectSaved: (entry: SavedServerEntry) => void = () => {};
   onDeleteSaved: (entry: SavedServerEntry) => void = () => {};
 
+  /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
@@ -540,7 +544,7 @@ export struct HarmonyLoginPage {
   @State private cfAuthorized: boolean = false;
   @State private cfChallengeDetected: boolean = false;
   onSwitchServer: () => void = () => {};
-  onLoginSuccess: (token: string, userName: string, isSuperuser: boolean, avatar: string, keepLogin: boolean, userLevel?: number) => void = () => {};
+  onLoginSuccess: (result: MpLoginResult) => void = () => {};
 
   /** 页面进入时恢复当前实例凭据与可用的登录方式。 */
   aboutToAppear(): void {
@@ -556,113 +560,121 @@ export struct HarmonyLoginPage {
   onServerUrlChanged(): void {
     this.cancelPasskeyAuthentication();
     this.passkeySupported = false;
+    this.username = ''; this.password = ''; this.otpCode = ''; this.showOtp = false;
+    this.rememberCreds = false; this.notice = '';
     this.cfChallengeDetected = false;
     this.hydrateSavedCredentials();
   }
 
-  /** 读取当前实例的安全存储，并按实例匹配异步更新认证能力。 */
+  /** 凭据补读绑定页面代次；输入、离页或换实例后旧结果不得预填。 */
   private async hydrateSavedCredentials(): Promise<void> {
     if (!this.serverUrl) { return; }
     const targetUrl = this.serverUrl;
+    const attempt = this.passkeyAttempt;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === targetUrl;
     MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
     MoviePilotRepository.shared().probeNativePasskeyEnabled(targetUrl).then((enabled: boolean) => {
-      if (this.serverUrl === targetUrl) {
-        this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled;
-      }
+      if (valid()) { this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled; }
     }).catch(() => {});
     try {
-      await CloudflareAccessOAuthManager.shared().hydrateOrigin(this.serverUrl);
-      this.cfAuthorized = CloudflareAccessOAuthManager.shared().hasSession(this.serverUrl);
-    } catch {
-      // ignore cf hydrate error
-    }
-    try {
-      const cred = await NativeHuksStore.shared().loadCredentials(this.serverUrl);
+      await CloudflareAccessOAuthManager.shared().hydrateOrigin(targetUrl);
+      if (!valid()) { return; }
+      this.cfAuthorized = CloudflareAccessOAuthManager.shared().hasSession(targetUrl);
+      const cred = await NativeHuksStore.shared().loadCredentials(targetUrl);
+      if (!valid()) { return; }
       if (cred) {
-        this.username = cred.username;
-        this.password = cred.password;
-        this.rememberCreds = true;
+        this.username = cred.username; this.password = cred.password; this.rememberCreds = true;
       }
-    } catch {
-      // ignore credential load error
-    }
+    } catch { /* 恢复失败保留用户当前输入，不显示旧实例凭据。 */ }
   }
 
+  /** 密码与 OTP 使用同一可撤销尝试及不可变表单，成功落盘后才交给根页面。 */
   private async submitLogin(): Promise<void> {
-    if (this.loading || this.passkeyLoading) {
-      return;
-    }
+    if (this.loading || this.passkeyLoading) { return; }
     if (!this.username.trim() || !this.password) {
-      this.notice = '请输入用户名和密码';
-      this.isError = true;
-      return;
+      this.notice = '请输入用户名和密码'; this.isError = true; return;
     }
-    this.loading = true;
-    this.isError = false;
+    this.cancelPasskeyAuthentication();
+    const attempt = this.passkeyAttempt;
+    const serverUrl = this.serverUrl;
+    const username = this.username.trim(); const password = this.password; const otp = this.otpCode;
+    const remember = this.rememberCreds; const keepLogin = this.keepLogin; const selfSigned = this.allowSelfSigned;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === serverUrl;
+    this.loading = true; this.isError = false;
     try {
-      MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
-      const res = await MoviePilotRepository.shared().login(this.serverUrl, this.username, this.password, this.otpCode);
-      if (res.success) {
-        if (this.rememberCreds) {
-          await NativeHuksStore.shared().saveCredentials(this.serverUrl, this.username.trim(), this.password);
-        } else {
-          await NativeHuksStore.shared().clearCredentials(this.serverUrl);
-        }
-        this.onLoginSuccess(res.token, res.userName, res.isSuperuser, res.avatar, this.keepLogin, res.userLevel ?? 1);
+      const repo = MoviePilotRepository.shared();
+      repo.transport.setAllowSelfSigned(selfSigned);
+      const result = await repo.login(serverUrl, username, password, otp, valid);
+      if (!valid() || result.canceled) { return; }
+      if (result.success) {
+        await repo.commitLogin(result, keepLogin, selfSigned,
+          { username: username, password: password }, remember, valid, (): void => {
+            if (valid() && repo.isCommittedLogin(result)) { this.onLoginSuccess(result); }
+          });
       } else {
-        this.showOtp = res.requiresOtp || this.showOtp;
-        if (res.message && res.message.includes('Cloudflare Access')) {
-          this.cfChallengeDetected = true;
-        }
-        this.notice = res.message || '登录失败';
-        this.isError = true;
+        this.showOtp = result.requiresOtp || this.showOtp;
+        this.cfChallengeDetected = result.message.includes('Cloudflare Access');
+        this.notice = result.message || '登录失败'; this.isError = true;
       }
-    } catch {
-      this.notice = '网络请求失败，请检查服务地址或局域网连通性';
+    } catch (error) {
+      if (!valid()) { return; }
+      const message = (error as Error).message || '';
+      this.notice = message.includes('保存') || message.includes('存储') ? message : '网络请求失败，请检查服务地址或局域网连通性';
       this.isError = true;
-    }
-    this.loading = false;
+    } finally { if (valid()) { this.loading = false; } }
   }
 
-  /** 明确点击后直接调用系统 FIDO2 认证器，不创建 ArkWeb 或浏览器会话。 */
+  /** 系统通行密钥与密码共用页面和持久化归属，系统结果本身不会提前激活会话。 */
   private async submitPasskeyLogin(): Promise<void> {
     if (!this.serverUrl || this.loading || this.passkeyLoading || this.cfBusy) { return; }
-    this.passkeyLoading = true;
-    this.isError = false;
-    const attempt = ++this.passkeyAttempt;
-    const serverUrl = this.serverUrl;
+    this.cancelPasskeyAuthentication();
+    const attempt = this.passkeyAttempt; const serverUrl = this.serverUrl; const username = this.username;
+    const keepLogin = this.keepLogin; const selfSigned = this.allowSelfSigned;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === serverUrl;
+    this.passkeyLoading = true; this.isError = false;
     try {
-      MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
+      const repo = MoviePilotRepository.shared();
+      repo.transport.setAllowSelfSigned(selfSigned);
       const context = getContext(this) as common.UIAbilityContext;
-      const result = await MoviePilotRepository.shared().loginWithNativePasskey(
-        serverUrl,
-        this.username,
-        (optionsJson: string) => NativePasskeyAuthenticator.authenticate(context, optionsJson),
-        () => this.passkeyAttempt === attempt && this.serverUrl === serverUrl
-      );
-      if (this.passkeyAttempt !== attempt) { return; }
+      const result = await repo.loginWithNativePasskey(serverUrl, username,
+        (optionsJson: string) => NativePasskeyAuthenticator.authenticate(context, optionsJson), valid);
+      if (!valid() || result.canceled) { return; }
       if (result.success) {
-        this.onLoginSuccess(result.token, result.userName, result.isSuperuser, result.avatar, this.keepLogin, result.userLevel ?? 1);
-      } else if (!result.canceled) {
-        if (result.message.includes('Cloudflare Access')) { this.cfChallengeDetected = true; }
-        this.notice = result.message || '未能完成通行密钥验证，请重新尝试。';
-        this.isError = true;
+        await repo.commitLogin(result, keepLogin, selfSigned, null, null, valid, (): void => {
+          if (valid() && repo.isCommittedLogin(result)) { this.onLoginSuccess(result); }
+        });
+      } else {
+        this.cfChallengeDetected = result.message.includes('Cloudflare Access');
+        this.notice = result.message || '未能完成通行密钥验证，请重新尝试。'; this.isError = true;
       }
-    } catch {
-      if (this.passkeyAttempt !== attempt) { return; }
-      this.notice = '未能完成通行密钥验证，请重新尝试。';
+    } catch (error) {
+      if (!valid()) { return; }
+      const message = (error as Error).message || '';
+      this.notice = message.includes('保存') || message.includes('存储') ? message : '未能完成通行密钥验证，请重新尝试。';
       this.isError = true;
-    } finally {
-      if (this.passkeyAttempt === attempt) { this.passkeyLoading = false; }
-    }
+    } finally { if (valid()) { this.passkeyLoading = false; } }
   }
 
-  /** 页面离开或实例切换后作废当前挑战，迟到的系统结果不能提交或激活会话。 */
+  /** 关闭记忆立即清除当前实例密码，迟到失败只反馈给原页面与原选择。 */
+  private updateRememberCredentials(value: boolean): void {
+    this.cancelPasskeyAuthentication();
+    this.rememberCreds = value;
+    if (value) { return; }
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    NativeHuksStore.shared().clearCredentials(serverUrl).catch(() => {
+      if (serverUrl !== this.serverUrl || attempt !== this.passkeyAttempt) { return; }
+      this.notice = '无法清除已记住的密码，请重试'; this.isError = true;
+    });
+  }
+
+  /** 任何身份输入变化、离页或切换都同步撤销网络结果及挂起的安全存储提交。 */
   private cancelPasskeyAuthentication(): void {
     this.passkeyAttempt++;
-    this.passkeyLoading = false;
+    MoviePilotRepository.shared().cancelLoginAttempt();
+    this.passkeyLoading = false; this.loading = false; this.cfBusy = false;
   }
 
+  /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
@@ -725,7 +737,7 @@ export struct HarmonyLoginPage {
       .border({ width: 0.6, color: this.isDark ? '#33FFFFFF' : '#3318794E', radius: 16 })
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .onClick(() => this.onSwitchServer())
+      .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
   }
 
   @Builder
@@ -737,7 +749,7 @@ export struct HarmonyLoginPage {
             .fontColor(mpPrimaryText(this.isDark))
             .placeholderColor(mpSecondaryText(this.isDark))
             .backgroundColor(Color.Transparent)
-            .onChange((v: string) => { this.username = v; })
+            .onChange((v: string) => { this.cancelPasskeyAuthentication(); this.username = v; })
 
           Divider().color(HarmonyThemeColors.divider(this.isDark))
 
@@ -749,7 +761,7 @@ export struct HarmonyLoginPage {
               .placeholderColor(mpSecondaryText(this.isDark))
               .backgroundColor(Color.Transparent)
               .layoutWeight(1)
-              .onChange((v: string) => { this.password = v; })
+              .onChange((v: string) => { this.cancelPasskeyAuthentication(); this.password = v; })
               .onSubmit(() => this.submitLogin())
 
             Button({ type: ButtonType.Circle }) {
@@ -772,7 +784,7 @@ export struct HarmonyLoginPage {
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
               .backgroundColor(Color.Transparent)
-              .onChange((v: string) => { this.otpCode = v; })
+              .onChange((v: string) => { this.cancelPasskeyAuthentication(); this.otpCode = v; })
               .onSubmit(() => this.submitLogin())
           }
         }
@@ -784,7 +796,7 @@ export struct HarmonyLoginPage {
             Text('保持登录').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.keepLogin })
               .selectedColor(this.accentHex)
-              .onChange((v: boolean) => { this.keepLogin = v; })
+              .onChange((v: boolean) => { this.cancelPasskeyAuthentication(); this.keepLogin = v; })
           }.width('100%')
 
           Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -793,7 +805,7 @@ export struct HarmonyLoginPage {
             Text('记住账号密码').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.rememberCreds })
               .selectedColor(this.accentHex)
-              .onChange((v: boolean) => { this.rememberCreds = v; })
+              .onChange((v: boolean) => { this.updateRememberCredentials(v); })
           }.width('100%')
         }
       }
@@ -957,14 +969,17 @@ export struct HarmonyLoginPage {
     .onClick(() => this.authenticateCloudflareAccess())
   }
 
+  /** 网关认证回调同样绑定原实例，离页后不再改写表单。 */
   private async authenticateCloudflareAccess(): Promise<void> {
     if (!this.serverUrl) { return; }
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    const valid = (): boolean => attempt === this.passkeyAttempt && serverUrl === this.serverUrl;
     this.cfBusy = true;
     this.isError = false;
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       await CloudflareAccessOAuthManager.shared().authenticate(
-        this.serverUrl,
+        serverUrl,
         this.allowSelfSigned,
         (authorizeUrl: string) => {
           const want: Want = {
@@ -972,26 +987,31 @@ export struct HarmonyLoginPage {
             entities: ['entity.system.browsable'],
             uri: authorizeUrl
           };
-          ctx.startAbility(want).catch(() => {});
+          if (valid()) { ctx.startAbility(want).catch(() => {}); }
         }
       );
+      if (!valid()) { return; }
       this.cfAuthorized = true;
       this.cfChallengeDetected = false;
       this.notice = 'Cloudflare Access 认证成功，请继续登录';
       this.isError = false;
       MoviePilotRepository.shared().probeNativePasskeyEnabled(this.serverUrl).then((enabled: boolean) => {
-        this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled;
+        if (valid()) { this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled; }
       }).catch(() => {});
     } catch (e) {
+      if (!valid()) { return; }
       this.notice = (e as Error).message || 'Cloudflare Access 认证失败';
       this.isError = true;
     }
-    this.cfBusy = false;
+    if (valid()) { this.cfBusy = false; }
   }
 
+  /** 清理网关时只更新发起页面，避免串到后来的实例。 */
   private async clearCloudflareAccess(): Promise<void> {
     if (!this.serverUrl) { return; }
-    await CloudflareAccessOAuthManager.shared().clearSession(this.serverUrl);
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    await CloudflareAccessOAuthManager.shared().clearSession(serverUrl);
+    if (attempt !== this.passkeyAttempt || serverUrl !== this.serverUrl) { return; }
     this.cfAuthorized = false;
     this.notice = '已清除当前服务的 Cloudflare Access 授权';
     this.isError = false;
@@ -1016,7 +1036,7 @@ export struct HarmonyLoginPage {
         .borderRadius(18)
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
         .accessibilityText('切换服务地址')
-        .onClick(() => this.onSwitchServer())
+        .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
 
         Text(this.locale === 'en-US' ? 'Sign In' : (this.locale === 'zh-TW' ? '登錄' : '登录'))
           .fontSize(17)

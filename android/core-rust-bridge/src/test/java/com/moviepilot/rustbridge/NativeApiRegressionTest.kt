@@ -15,14 +15,106 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 四个真实榜单接口保留首次排名，同一专辑重复或更换标题不得重复进入 Compose 列表。 */
+    @Test fun musicFeedsDeduplicateAlbumsWithoutChangingFirstRankedMetadata() = runBlocking {
+        ApiFixture().use { api ->
+            val first = """{"media_id":"21159e3f-172e-43f6-aa7d-8e06a81fea49","title":"ARIRANG","artist":"synthetic artist","media_source":"musicbrainz"}"""
+            val renamed = first.replace("ARIRANG", "ARIRANG updated")
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[$first,$first,$renamed,{"media_id":"second","title":"Second","media_source":"musicbrainz"}]}""") }
+            val repo = repository(); api.login(repo, "a")
+            for (feed in listOf("douban", "weekly", "popular", "latest")) {
+                val albums = repo.fetchMusicFeed(feed)
+                assertEquals(feed, listOf("ARIRANG", "Second"), albums.map { it.title })
+            }
+        }
+    }
+
+    /** 去重按真实详情身份区分来源和发行，别名 ID 指向同一专辑时仍归为同一条。 */
+    @Test fun musicFeedIdentityPreservesSourcesAndReleaseVariants() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[
+                {"media_id":"alias-one","album_id":"album","title":"first","media_source":"musicbrainz"},
+                {"media_id":"alias-two","album_id":"album","title":"same album","media_source":"musicbrainz"},
+                {"media_id":"alias-one","album_id":"album","title":"other source","media_source":"douban"},
+                {"media_id":"alias-one","album_id":"album","musicbrainz_release_id":"release-one","title":"edition one","media_source":"musicbrainz"},
+                {"media_id":"alias-two","album_id":"album","musicbrainz_release_id":"release-one","title":"edition one renamed","media_source":"musicbrainz"},
+                {"media_id":"alias-one","album_id":"album","musicbrainz_release_id":"release-two","title":"edition two","media_source":"musicbrainz"}
+            ]}""") }
+            val repo = repository(); api.login(repo, "a")
+            val albums = repo.fetchMusicFeed("popular")
+            assertEquals(listOf("first", "other source", "edition one", "edition two"), albums.map { it.title })
+            assertEquals(listOf(null, null, "release-one", "release-two"), albums.map { it.releaseId })
+        }
+    }
+
+    /** 缺 ID 的旧响应按完整后备信息去重，不能误合并同名不同艺人或年份。 */
+    @Test fun musicFeedWithoutServerIdentityPreservesDistinctNamesakes() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange -> exchange.reply(200, """{"success":true,"data":[
+                {"title":"same title","artist":"artist A","year":"2024"},
+                {"title":"same title","artist":"artist A","year":"2024"},
+                {"title":"same title","artist":"artist B","year":"2024"},
+                {"title":"same title","artist":"artist A","year":"2025"}
+            ]}""") }
+            val repo = repository(); api.login(repo, "a")
+            val albums = repo.fetchMusicFeed("douban")
+            assertEquals(listOf("artist A|2024", "artist B|2024", "artist A|2025"), albums.map { "${it.artist}|${it.year}" })
+        }
+    }
+
+    /** 艺人作品接口与榜单遵循相同保序规则，不随重复条目的展示标题变更产生第二张卡片。 */
+    @Test fun musicArtistAlbumsUseTheSameStableDeduplication() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/albums")) exchange.reply(200, """{"success":true,"data":[
+                    {"media_id":"album","title":"first"},{"media_id":"album","title":"renamed"},
+                    {"media_id":"album","title":"release","musicbrainz_release_id":"edition"}
+                ]}""") else exchange.reply(200, """{"success":true,"data":{"name":"artist"}}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val artist = repo.fetchMusicArtistDetail("artist", "musicbrainz")!!
+            assertEquals(listOf("first", "release"), artist.albums.map { it.title })
+        }
+    }
+
+    /** 注销撤销介质失败不得删除认证或报告成功，且当前进程立即拒绝读取旧卡片。 */
+    @Test fun logoutFailsClosedWhenWidgetRevocationCannotPersist() = runBlocking {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            api.login(repo, "a")
+            val auth = repo.session.value as SessionState.Authenticated
+            val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), context).putString("private", "synthetic").commit()
+            context.rejectWidgetJournalWrites = true
+
+            assertFalse(repo.logout())
+            assertSame(auth, repo.session.value)
+            assertEquals(auth.token, repo.secretStore.loadToken(auth.serverUrl))
+            assertNull(NativeWidgetSessionStore.currentGeneration(context))
+            assertEquals(NativeWidgetSessionStore.Freshness.LOGGED_OUT, NativeWidgetSessionStore.freshness(context, prefs))
+            context.rejectWidgetJournalWrites = false
+            assertTrue(repo.logout())
+            assertNull(repo.secretStore.loadToken(auth.serverUrl))
+        }
+    }
+
     /** 搜索匿名资格仅随认证换代，资料水合保留；同身份 true→true 重登也不能复用旧资格。 */
     @Test fun globalSearchSessionChangesForEveryAuthenticationGeneration() = runBlocking {
         ApiFixture().use { api ->
@@ -125,6 +217,365 @@ class NativeApiRegressionTest {
             val disabled = repo.login(url, "member-7", "synthetic", "012345") as LoginOutcome.Failure
             assertEquals(detail, disabled.message)
             assertEquals(3, attempts)
+        }
+    }
+
+    /** 同实例换账号或换实例后，旧成功、失败与 OTP 均成为静默撤销，不触碰新账号。 */
+    @Test fun latePasswordResponsesCannotReplaceNewLoginOrDisplayOtp() = runBlocking {
+        for ((status, response) in listOf(
+            200 to """{"access_token":"synthetic-old","user_name":"old"}""",
+            401 to """{"detail":"synthetic-old-error"}""",
+            401 to """{"data":{"mfa_methods":["otp"]}}""",
+        )) for (sameInstance in listOf(false, true)) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val requests = java.util.concurrent.atomic.AtomicInteger()
+            api.passwordLogin = { exchange ->
+                if (requests.incrementAndGet() == 1) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(status, response)
+                } else exchange.reply(200, """{"access_token":"synthetic-new","user_name":"new"}""")
+            }
+            api.currentUser = { exchange ->
+                assertFalse(exchange.requestHeaders["Authorization"].orEmpty().contains("Bearer synthetic-old"))
+                exchange.reply(200, """{"id":9,"name":"new","is_active":true,"permissions":{}}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic-old-password") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                val target = if (sameInstance) url else repo.connectServer("${api.base}/b").getOrThrow()
+                assertTrue(repo.login(target, "new", "synthetic-new-password") is LoginOutcome.Success)
+                val auth = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(auth, repo.session.value)
+                assertEquals("synthetic-new", (auth as SessionState.Authenticated).token)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 页面离开、注销和遗忘同步作废旧 ticket，迟到成功不能持久化或激活会话。 */
+    @Test fun leavingOrRevokingPasswordAttemptDiscardsLateSuccess() = runBlocking {
+        for (action in listOf("page", "connection", "logout", "forget")) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.passwordLogin = { exchange ->
+                started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"access_token":"synthetic-old"}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val ticket = repo.beginLoginAttempt(url)
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic", attempt = ticket) }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                when (action) {
+                    "page" -> repo.cancelLoginAttempt(ticket)
+                    "connection" -> repo.openServerConnection()
+                    "logout" -> repo.logout()
+                    else -> repo.forgetServer(url)
+                }
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertNull(repo.secretStore.loadToken(url))
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 本地令牌删除失败时显式登出与遗忘必须保留活跃会话，修复存储后才能完成操作。 */
+    @Test fun logoutAndForgetStorageFailurePreservesAuthenticatedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            assertTrue(repo.login(url, "member", "synthetic") is LoginOutcome.Success)
+            val authenticated = repo.session.value
+
+            context.rejectCommits = true
+            assertFalse(repo.logout())
+            assertSame(authenticated, repo.session.value)
+            assertEquals("synthetic-a-7", repo.secretStore.loadToken(url))
+            assertTrue(repo.secretStore.loadServers().any { it.url == url })
+            assertFalse(repo.forgetServer(url))
+            assertSame(authenticated, repo.session.value)
+            assertEquals("synthetic-a-7", repo.secretStore.loadToken(url))
+            assertTrue(repo.secretStore.loadServers().any { it.url == url })
+
+            context.rejectCommits = false
+            assertTrue(repo.logout())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.secretStore.loadToken(url))
+        }
+    }
+
+    /** 连接新实例的目录和活动地址共用一次提交；提交失败不遗留半完成地址或替换当前会话。 */
+    @Test fun failedServerActivationPreservesDirectoryActiveAddressAndSession() {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val repo = testRepository(context, JvmSecretCipher())
+            val originalUrl = repo.connectServer("${api.base}/a").getOrThrow()
+            val originalSession = repo.session.value
+            assertEquals(originalUrl, repo.secretStore.activeServerUrl())
+            assertEquals(listOf(originalUrl), repo.secretStore.loadServers().map { it.url })
+
+            context.rejectCommits = true
+            val result = repo.connectServer("${api.base}/b")
+
+            assertTrue(result.isFailure)
+            assertSame(originalSession, repo.session.value)
+            assertEquals(originalUrl, repo.secretStore.activeServerUrl())
+            assertEquals(listOf(originalUrl), repo.secretStore.loadServers().map { it.url })
+        }
+    }
+
+    /** 身份补读挂起时新登录已生效，旧资料不得提交，也不能再请求旧实例的图片配置。 */
+    @Test fun latePasswordIdentityCannotPersistOrHydrateNewSession() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val identities = java.util.concurrent.atomic.AtomicInteger()
+            val settings = CopyOnWriteArrayList<String>()
+            api.currentUser = { exchange ->
+                if (identities.incrementAndGet() == 1) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"id":7,"name":"old"}""")
+                } else exchange.reply(200, """{"id":9,"name":"new"}""")
+            }
+            api.systemGlobal = { exchange -> settings += exchange.requestURI.path; exchange.reply(200, "{}") }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                api.login(repo, "b", 9)
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertTrue(settings.none { it.startsWith("/a/") })
+                assertEquals("new", (expected as SessionState.Authenticated).identity.name)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 网络协程取消须保持取消语义，不能被转换成网络失败或登录成功。 */
+    @Test fun canceledPasswordNetworkJobNeverCommits() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.passwordLogin = { exchange ->
+                started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                exchange.reply(200, """{"access_token":"synthetic-canceled"}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val ticket = repo.beginLoginAttempt(url)
+            val old = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic", attempt = ticket) }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                old.cancel(); release.countDown(); old.join()
+                assertTrue(old.isCancelled)
+                assertFalse("取消后候选回执必须立即失去写入资格", ticket.cookies.permits(url))
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+                assertNull(repo.secretStore.loadToken(url))
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 图片策略补读只能写原代次；旧 hydration 不得为新会话预热 Cookie 或补读用户。 */
+    @Test fun oldHydrationStopsAfterLateImageSettings() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val hold = java.util.concurrent.atomic.AtomicBoolean(false)
+            val identities = java.util.concurrent.atomic.AtomicInteger()
+            api.currentUser = { exchange ->
+                identities.incrementAndGet()
+                exchange.reply(200, """{"id":9,"name":"new"}""")
+            }
+            api.systemGlobal = { exchange ->
+                if (exchange.requestURI.path.startsWith("/a/") && hold.get()) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"TMDB_IMAGE_DOMAIN":"stale.invalid"}""")
+                } else exchange.reply(200, """{"TMDB_IMAGE_DOMAIN":"current.invalid"}""")
+            }
+            val repo = repository(); api.login(repo, "a"); hold.set(true)
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.hydrateAuthenticatedSession() }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                api.login(repo, "b", 9)
+                val expected = repo.session.value; val count = identities.get()
+                release.countDown(); pending.await()
+                assertSame(expected, repo.session.value)
+                assertEquals(count, identities.get())
+                assertEquals("current.invalid", repo.globalImageConfig.tmdbImageDomain)
+                assertNull(repo.secretStore.loadGlobalImageConfig("${api.base}/a")?.takeIf { it.tmdbImageDomain == "stale.invalid" })
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** ticket 绑定仓库与规范化实例，不能由另一个仓库或另一地址复用。 */
+    @Test fun loginAttemptTicketCannotBeReboundAndOldCancelCannotRevokeNewAttempt() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = repo.beginLoginAttempt(url); val current = repo.beginLoginAttempt(url)
+            repo.cancelLoginAttempt(old)
+            assertTrue(repo.isLoginAttemptCurrent(current))
+            assertFalse(repo.isLoginAttemptCurrent(old))
+            assertTrue((repo.login("${api.base}/b", "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue("错误实例不得撤销原认证 Cookie", current.cookies.permits(url))
+            assertTrue((repository().login(url, "member", "synthetic", attempt = current) as LoginOutcome.Failure).canceled)
+            assertTrue("其他仓库不得撤销原认证 Cookie", current.cookies.permits(url))
+            assertTrue(repo.login(url, "member", "synthetic", attempt = current) is LoginOutcome.Success)
+            assertTrue(repo.isLoginAttemptCurrent(current))
+        }
+    }
+
+    /** Keystore 加密进行中取消必须回滚已写秘密，不能激活会话或复活记住的密码。 */
+    @Test fun cancelDuringSecretEncryptionRollsBackTokenAndCredentials() = runBlocking {
+        for (blockCredential in listOf(false, true)) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val context = MemoryContext.create()
+            val repo = testRepository(context)
+            val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val cipher = object : NativeSecretCipher {
+                /** 测试仅替换系统密钥服务，生产存储与会话提交逻辑保持不变。 */
+                override fun encrypt(plain: String): String {
+                    if (plain.contains(if (blockCredential) "synthetic-password-cancel" else "synthetic-a-7")) {
+                        started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    return java.util.Base64.getEncoder().encodeToString(plain.toByteArray())
+                }
+                /** 读取测试进程内的合成密文以验证存储回滚，不涉及真实用户秘密。 */
+                override fun decrypt(encoded: String): String? = String(java.util.Base64.getDecoder().decode(encoded))
+            }
+            NativeSecretStore::class.java.getDeclaredField("cipher").apply { isAccessible = true }.set(repo.secretStore, cipher)
+            repo.secretStore.keepLogin = true
+            repo.secretStore.setRememberCredentials(url, true)
+            val pending = async(kotlinx.coroutines.Dispatchers.Default) { repo.login(url, "old", "synthetic-password-cancel") }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                pending.cancel(); release.countDown(); pending.join()
+                assertTrue(pending.isCancelled)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+                assertNull(repo.secretStore.loadToken(url))
+                assertNull(repo.secretStore.loadCredentials(url))
+                assertEquals("", repo.savedServers.value.single().username)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 兼容通行密钥的入口探测挂起时密码重试开始，旧响应不得继续 start 或影响新尝试。 */
+    @Test fun compatiblePasskeyLateMarkerCannotContinueAfterPasswordRetry() = runBlocking {
+        ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            val starts = java.util.concurrent.atomic.AtomicInteger()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native-passkey.json")) {
+                    started.countDown(); check(release.await(10, TimeUnit.SECONDS))
+                    exchange.reply(200, """{"protocol":"moviepilot.passkey","version":1}""")
+                } else { starts.incrementAndGet(); exchange.reply(404, "{}") }
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) {
+                repo.loginWithPasskey(url) { error("旧尝试不可拉起浏览器") }
+            }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                val retry = repo.beginLoginAttempt(url)
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertTrue(repo.isLoginAttemptCurrent(retry))
+                assertEquals(0, starts.get())
+                assertTrue(repo.login(url, "member", "synthetic", attempt = retry) is LoginOutcome.Success)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 原生通行密钥系统面板成功或失败都受统一 ticket 约束，密码重试无需等会话激活即可撤销它。 */
+    @Test fun nativePasskeyPanelResultCannotOutlivePasswordAttempt() = runBlocking {
+        for (fail in listOf(false, true)) ApiFixture().use { api ->
+            val finishes = java.util.concurrent.atomic.AtomicInteger()
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else { finishes.incrementAndGet(); exchange.reply(404, "{}") }
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            var retry: LoginAttemptSnapshot? = null
+            val result = repo.loginWithNativePasskey(url) {
+                retry = repo.beginLoginAttempt(url)
+                if (fail) throw NativePasskeyException("synthetic-late-failure")
+                """{"type":"public-key","id":"local"}"""
+            }
+            assertTrue((result as LoginOutcome.Failure).canceled)
+            assertEquals(0, finishes.get())
+            assertTrue(repo.isLoginAttemptCurrent(checkNotNull(retry)))
+            assertTrue(repo.login(url, "member", "synthetic", attempt = checkNotNull(retry)) is LoginOutcome.Success)
+        }
+    }
+
+    /** 原生 finish 或身份确认返回过晚，不得覆盖已完成的新密码会话。 */
+    @Test fun nativePasskeyLateFinishAndIdentityCannotReplaceNewPasswordSession() = runBlocking {
+        for (phase in listOf("finish", "identity")) ApiFixture().use { api ->
+            val started = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/native/authenticate/start")) {
+                    exchange.reply(200, nativePasskeyOptions("${api.base}/a"))
+                } else if (exchange.requestURI.path.endsWith("/native/authenticate/finish")) {
+                    if (phase == "finish") { started.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    exchange.reply(200, """{"access_token":"synthetic-native-old","user_name":"old"}""")
+                } else exchange.reply(404, "{}")
+            }
+            api.currentUser = { exchange ->
+                if (exchange.requestHeaders["Authorization"].orEmpty().contains("Bearer synthetic-native-old")) {
+                    if (phase == "identity") { started.countDown(); check(release.await(10, TimeUnit.SECONDS)) }
+                    exchange.reply(200, """{"id":7,"name":"old","is_active":true}""")
+                } else exchange.reply(200, """{"id":9,"name":"new","is_active":true}""")
+            }
+            val repo = repository(); val url = repo.connectServer("${api.base}/a").getOrThrow()
+            val old = async(kotlinx.coroutines.Dispatchers.Default) {
+                repo.loginWithNativePasskey(url) { """{"type":"public-key","id":"local"}""" }
+            }
+            try {
+                check(started.await(5, TimeUnit.SECONDS))
+                assertTrue(repo.login(url, "new", "synthetic") is LoginOutcome.Success)
+                val expected = repo.session.value
+                release.countDown()
+                assertTrue((old.await() as LoginOutcome.Failure).canceled)
+                assertSame(expected, repo.session.value)
+                assertEquals("new", (expected as SessionState.Authenticated).identity.name)
+            } finally { release.countDown(); old.cancel() }
+        }
+    }
+
+    /** 候选登录身份确认不能在传输层按相同令牌重新绑定当前会话的失效回调。 */
+    @Test fun candidateIdentityUnauthorizedCannotExpireExistingSession() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.session.value
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("candidate identity is not an active session") }
+            api.currentUser = { it.reply(401, "{}") }
+            val result = repo.login("${api.base}/a", "member", "synthetic")
+            assertTrue(result is LoginOutcome.Failure)
+            assertSame(original, repo.session.value)
+            assertEquals(0, recaptures.get())
+        }
+    }
+
+    /** 普通鉴权请求也固定仓库已捕获回调；当前 401 登出，普通无权限 403 保留会话。 */
+    @Test fun regularRequestsPinAuthHandlerAndKeepOrdinaryForbiddenSession() = runBlocking {
+        for (status in listOf(401, 403)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val original = repo.session.value
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("must not recapture in IO") }
+            api.route = { it.reply(status, """{"detail":"没有权限访问此资源"}""") }
+            val response = repo.authedRequest(listOf("ownership"))
+            assertEquals(0, recaptures.get())
+            if (status == 401) {
+                assertTrue(response.isFailure)
+                assertTrue(repo.session.value is SessionState.NeedsLogin)
+            } else {
+                assertEquals(403, response.getOrThrow().status)
+                assertSame(original, repo.session.value)
+            }
         }
     }
 
@@ -1629,18 +2080,341 @@ class NativeApiRegressionTest {
             assertEquals(listOf("搜索规则"), loaded.searchRuleGroups)
             assertEquals(0, writes)
             val draft = loaded.copy(subscribeRuleGroups = listOf("已有规则", "搜索规则"), bestVersionRuleGroups = listOf("洗版规则"), searchRuleGroups = emptyList())
-            assertTrue(repo.saveSubscribeSearchSettings(draft))
+            val receipt = repo.saveSubscribeSearchSettings(draft)
+            assertTrue(receipt.success)
             val reloaded = repo.fetchSubscribeSearchSettings()
-            assertEquals(draft, reloaded)
+            assertEquals(receipt.settings, reloaded)
             assertEquals("[]", values["SearchFilterRuleGroups"])
             reject = true
-            assertFalse(repo.saveSubscribeSearchSettings(draft))
+            assertFalse(repo.saveSubscribeSearchSettings(draft).success)
             readFails = true
             val failed = repo.fetchSubscribeSearchSettings()
             assertFalse(failed.ruleGroupsLoaded)
             val before = writes
-            assertFalse(repo.saveSubscribeSearchSettings(failed))
+            assertTrue(repo.saveSubscribeSearchSettings(failed).success)
             assertEquals(before, writes)
+        }
+    }
+
+    /** 每个失败字段保持未知，重试保留其他草稿，只写成功加载且真实修改的字段。 */
+    @Test fun subscribeSearchSettingsKeepUnknownFieldsAndPartialSaveDrafts() = runBlocking {
+        ApiFixture().use { api ->
+            val values = mutableMapOf(
+                "RssSites" to "[3]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "SubscribeFilterRuleGroups" to "[]", "BestVersionFilterRuleGroups" to "[]", "SearchFilterRuleGroups" to "[]",
+            )
+            val writes = mutableListOf<String>()
+            var failedKey: String? = null
+            var malformed = false
+            var rejectKey: String? = null
+            api.route = { exchange ->
+                val path = exchange.requestURI.path.removePrefix("/a/api/v1/")
+                val key = path.removePrefix("system/setting/")
+                when {
+                    path == "rule/groups" -> exchange.reply(200, """{"success":true,"data":{"rule_groups":[]}}""")
+                    exchange.requestMethod == "POST" -> {
+                        writes += key
+                        val body = exchange.requestBody.bufferedReader().readText()
+                        if (key != rejectKey) values[key] = body
+                        exchange.reply(200, if (key == rejectKey) """{"success":false}""" else """{"success":true}""")
+                    }
+                    key == failedKey -> exchange.reply(if (malformed) 200 else 503, if (malformed) """{"success":true,"data":{}}""" else "{}")
+                    else -> exchange.reply(200, """{"success":true,"data":{"value":${values[key]}}}""")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            for (key in values.keys) {
+                for (invalidBody in listOf(false, true)) {
+                    failedKey = key; malformed = invalidBody
+                    val unknown = repo.fetchSubscribeSearchSettings()
+                    assertFalse(unknown.loadedValues.containsKey(key))
+                    val forgedDraft = unknown.copy(rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
+                        subscribeRuleGroups = listOf("new"), bestVersionRuleGroups = listOf("new"), searchRuleGroups = listOf("new"))
+                    assertFalse(forgedDraft.changedValues().containsKey(key))
+                }
+            }
+            failedKey = "RssSites"; malformed = false
+            val partial = repo.fetchSubscribeSearchSettings().copy(indexerSiteIds = listOf(19))
+            failedKey = null
+            val merged = partial.mergeUnread(repo.fetchSubscribeSearchSettings())
+            assertEquals(listOf(19), merged.indexerSiteIds)
+            assertEquals(listOf(3), merged.rssSiteIds)
+            assertEquals(setOf("IndexerSites"), merged.changedValues().keys)
+            rejectKey = "IndexerSites"
+            val failed = repo.saveSubscribeSearchSettings(merged.copy(rssSiteIds = listOf(33)))
+            assertFalse(failed.success)
+            assertEquals(listOf(19), failed.settings.indexerSiteIds)
+            assertEquals(setOf("IndexerSites"), failed.settings.changedValues().keys)
+            assertEquals(listOf("RssSites", "IndexerSites"), writes)
+            assertEquals("[33]", values["RssSites"])
+            rejectKey = null
+            val saved = repo.saveSubscribeSearchSettings(failed.settings)
+            assertTrue(saved.success)
+            assertTrue(saved.settings.changedValues().isEmpty())
+            val before = writes.size
+            assertTrue(repo.saveSubscribeSearchSettings(saved.settings).success)
+            assertEquals(before, writes.size)
+        }
+    }
+
+    /** 媒体来源和默认规则读取失败不得返回可保存默认值；空配置与明确失败回执分别处理。 */
+    @Test fun editableSettingsRequireValidReadsAndExplicitSaveReceipts() = runBlocking {
+        ApiFixture().use { api ->
+            var readStatus = 503
+            var body = "{}"
+            var saveStatus = 200
+            var saveBody = """{"success":false}"""
+            api.route = { exchange ->
+                if (exchange.requestMethod == "POST") exchange.reply(saveStatus, saveBody)
+                else exchange.reply(readStatus, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            assertTrue(repo.fetchSearchSources().isFailure)
+            assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            readStatus = 200
+            for (invalid in listOf("{}", "broken", """{"success":false,"data":{"value":[]}}""", """{"success":"true","data":{"value":null}}""", """{"value":42}""")) {
+                body = invalid
+                assertTrue(repo.fetchSearchSources().isFailure)
+                assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            }
+            body = """{"success":true,"data":{"value":null}}"""
+            assertEquals(setOf("themoviedb"), repo.fetchSearchSources().getOrThrow())
+            val default = repo.fetchDefaultSubscribeConfig("电影").getOrThrow()
+            assertEquals("电影", default.type)
+            body = """{"value":"themoviedb,bangumi"}"""
+            assertEquals(setOf("themoviedb", "bangumi"), repo.fetchSearchSources().getOrThrow())
+            body = """{"value":{"sites":[3,"bad"]}}"""
+            assertTrue(repo.fetchDefaultSubscribeConfig("电影").isFailure)
+            for ((status, receipt) in listOf(200 to "{}", 200 to "broken", 200 to """{"success":false}""", 200 to """{"success":"true"}""", 200 to """{"success":1}""", 503 to """{"success":true}""")) {
+                saveStatus = status; saveBody = receipt
+                assertFalse(repo.saveSettingValue("SEARCH_SOURCE", "\"bangumi\""))
+                assertFalse(repo.saveDefaultSubscribeConfig("电影", default.copy(showEditDialog = true)).first)
+            }
+            saveStatus = 200; saveBody = """{"success":true}"""
+            assertTrue(repo.saveSettingValue("SEARCH_SOURCE", "\"bangumi\""))
+            assertTrue(repo.saveDefaultSubscribeConfig("电影", default.copy(showEditDialog = true)).first)
+            assertFalse(repo.saveDefaultSubscribeConfig("电影", SubscribeItemDto()).first)
+        }
+    }
+
+    /** 设置选站必须区分合法空目录、读取失败和损坏条目，不能从残缺目录生成可编辑选择。 */
+    @Test fun settingSiteOptionsRejectFailuresAndMalformedOrDuplicateIds() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var body = "[]"
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/site/"))
+                exchange.reply(status, body)
+            }
+            val repo = repository(); api.login(repo, "a")
+            for ((http, invalid) in listOf(
+                503 to "[]", 200 to "{}", 200 to "broken", 200 to """{"success":false,"data":[]}""",
+                200 to """[{"id":1,"name":"valid"},42]""", 200 to """[{"id":"1","name":"invalid"}]""",
+                200 to """[{"id":1,"name":false}]""", 200 to """[{"id":1,"name":"a"},{"id":1,"name":"b"}]""",
+            )) {
+                status = http; body = invalid
+                assertTrue(repo.fetchSettingSiteOptions().isFailure)
+            }
+            status = 200; body = """{"success":true,"data":[]}"""
+            assertTrue(repo.fetchSettingSiteOptions().getOrThrow().isEmpty())
+            body = """[{"id":2,"name":"second","pri":2},{"id":1,"name":"first","pri":1}]"""
+            assertEquals(listOf(1, 2), repo.fetchSettingSiteOptions().getOrThrow().map { it.id })
+        }
+    }
+
+    /** 工作流失败读取不能伪装空数据；整体保存必须使用完整详情并检测已发生的并发改动。 */
+    @Test fun workflowsRequireCompleteDefinitionsAndRetainUneditedFields() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var detail = """{"id":7,"definition_revision":0,"name":"original","description":"old","timer":"","trigger_type":"manual","state":"P","run_count":0,
+                "current_action":"n1","context":{"private":"runtime"},"execution_state":{"nodes":{"n1":{"state":"running"}}},
+                "event_conditions":{"kind":"keep"},"execution_config":{"max_concurrency":2},
+                "actions":[{"id":"n1","type":"Action","name":"node","position":{"x":10,"y":20,"zoom":1.5,"anchor":{"id":"keep"}},"data":{"value":"keep"},"inputs":["context"],"retry":{"max_attempts":3}}],
+                "flows":[]}"""
+            var resourceBody = "[]"
+            var saveStatus = 200
+            var saveBody = """{"success":true}"""
+            val writes = mutableListOf<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestMethod == "PUT" -> {
+                        val payload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        writes += payload
+                        if (saveStatus == 200 && saveBody == """{"success":true}""") {
+                            val savedRevision = payload["expected_definition_revision"]!!.jsonPrimitive.content.toInt() + 1
+                            detail = kotlinx.serialization.json.JsonObject(
+                                payload + ("definition_revision" to kotlinx.serialization.json.JsonPrimitive(savedRevision)),
+                            ).toString()
+                        }
+                        exchange.reply(saveStatus, saveBody)
+                    }
+                    exchange.requestURI.path.endsWith("/workflow/7") -> exchange.reply(status, detail)
+                    else -> exchange.reply(status, resourceBody)
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            for ((failureStatus, invalid) in listOf(503 to "[]", 200 to "{}", 200 to "broken", 200 to """{"success":false,"data":[]}""")) {
+                status = failureStatus; resourceBody = invalid
+                assertTrue(repo.fetchWorkflows().isFailure)
+                assertTrue(repo.fetchWorkflowActionCatalog().isFailure)
+                assertTrue(repo.fetchWorkflowShares().isFailure)
+            }
+            status = 200; resourceBody = "[]"
+            assertTrue(repo.fetchWorkflows().getOrThrow().isEmpty())
+            assertTrue(repo.fetchWorkflowActionCatalog().getOrThrow().isEmpty())
+            val originalDetail = detail
+            for (invalid in listOf(
+                "{}",
+                """{"id":7,"name":"missing graph"}""",
+                """{"id":7,"name":"missing actions","flows":[]}""",
+                """{"id":7,"name":"missing flows","actions":[]}""",
+                """{"id":8,"name":"wrong id","actions":[],"flows":[]}""",
+                """{"id":7,"name":"broken node","actions":[42],"flows":[]}""",
+                """{"id":7,"name":true,"actions":[],"flows":[]}""",
+                """{"id":"7","name":"invalid id","actions":[],"flows":[]}""",
+                """{"id":7,"name":"invalid revision","definition_revision":"0","actions":[],"flows":[]}""",
+                """{"id":7,"name":"duplicate nodes","actions":[{"id":"n1","type":"Action"},{"id":"n1","type":"Action"}],"flows":[]}""",
+                """{"id":7,"name":"broken endpoint","actions":[{"id":"n1","type":"Action"}],"flows":[{"source":"n1","target":"missing"}]}""",
+                """{"id":7,"name":"duplicate edges","actions":[{"id":"n1","type":"Action"}],"flows":[{"id":"e1","source":"n1","target":"n1"},{"id":"e1","source":"n1","target":"n1"}]}""",
+                """{"id":7,"name":"invalid node name","actions":[{"id":"n1","type":"Action","name":42}],"flows":[]}""",
+                """{"id":7,"name":"invalid coordinate","actions":[{"id":"n1","type":"Action","position":{"x":"10"}}],"flows":[]}""",
+                """{"id":7,"name":"nonfinite canvas","actions":[{"id":"n1","type":"Action","position":{"x":1e100}}],"flows":[]}""",
+                """{"id":7,"name":"invalid timeout","actions":[{"id":"n1","type":"Action","timeout":true}],"flows":[]}""",
+                """{"id":7,"name":"invalid inputs","actions":[{"id":"n1","type":"Action","inputs":[42]}],"flows":[]}""",
+                """{"id":7,"name":"invalid retry","actions":[{"id":"n1","type":"Action","retry":{"interval":"2"}}],"flows":[]}""",
+                """{"id":7,"name":"invalid animation","actions":[{"id":"n1","type":"Action"}],"flows":[{"source":"n1","target":"n1","animated":"true"}]}""",
+            )) {
+                detail = invalid
+                assertTrue(repo.fetchWorkflowDetail(7).isFailure)
+            }
+            detail = """{"id":7,"definition_revision":0,"name":"empty graph","actions":null,"flows":null}"""
+            assertTrue(repo.fetchWorkflowDetail(7).getOrThrow().actions.isEmpty())
+            detail = originalDetail
+            val baseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            val draft = baseline.copy(name = "edited")
+            assertFalse(repo.updateWorkflow(draft, WorkflowItemDto(id = 7)).success)
+            assertTrue(writes.isEmpty())
+            detail = originalDetail.replace("\"state\":\"P\"", "\"state\":\"R\"").replace("\"run_count\":0", "\"run_count\":3")
+            val initialSave = repo.updateWorkflow(draft, baseline)
+            assertTrue(initialSave.success)
+            assertEquals(1, initialSave.definitionRevision)
+            assertEquals("edited", writes.last()["name"]?.jsonPrimitive?.content)
+            for (runtimeField in listOf("state", "result", "run_count", "current_action", "context", "execution_state", "add_time", "last_time", "definition_revision")) {
+                assertNull("PUT must exclude runtime/response field $runtimeField", writes.last()[runtimeField])
+            }
+            assertEquals("keep", writes.last()["event_conditions"]?.jsonObject?.get("kind")?.jsonPrimitive?.content)
+            assertEquals("2", writes.last()["execution_config"]?.jsonObject?.get("max_concurrency").toString())
+            val savedNode = (writes.last()["actions"] as kotlinx.serialization.json.JsonArray).first().jsonObject
+            assertEquals("[\"context\"]", savedNode["inputs"].toString())
+            assertEquals("3", savedNode["retry"]?.jsonObject?.get("max_attempts").toString())
+            assertEquals("10", savedNode["position"]?.jsonObject?.get("x")?.jsonPrimitive?.content)
+            assertEquals("1.5", savedNode["position"]?.jsonObject?.get("zoom")?.jsonPrimitive?.content)
+            assertEquals("keep", savedNode["position"]?.jsonObject?.get("anchor")?.jsonObject?.get("id")?.jsonPrimitive?.content)
+            assertEquals("0", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            val firstSaved = draft.copy(definitionRevision = initialSave.definitionRevision)
+            val beforeUnchanged = writes.size
+            val unchanged = repo.updateWorkflow(firstSaved, firstSaved)
+            assertTrue(unchanged.success)
+            assertEquals(1, unchanged.definitionRevision)
+            assertEquals(beforeUnchanged, writes.size)
+            val secondSave = repo.updateWorkflow(firstSaved.copy(description = "second saved draft"), firstSaved)
+            assertTrue(secondSave.success)
+            assertEquals(2, secondSave.definitionRevision)
+            assertEquals("1", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            val savedBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            detail = detail.replace("\"description\":\"second saved draft\"", "\"description\":\"other editor\"")
+            val beforeConflict = writes.size
+            val conflict = repo.updateWorkflow(savedBaseline.copy(name = "draft kept"), savedBaseline)
+            assertFalse(conflict.success)
+            assertTrue(conflict.message.contains("草稿已保留"))
+            assertEquals(beforeConflict, writes.size)
+            detail = originalDetail
+            val revisionBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            detail = originalDetail.replace("\"definition_revision\":0,", "")
+            val beforeMissingRevision = writes.size
+            val missingRevisionResult = repo.updateWorkflow(revisionBaseline.copy(name = "draft without version"), revisionBaseline)
+            assertFalse(missingRevisionResult.success)
+            assertTrue(missingRevisionResult.message.contains("暂不支持工作流版本保护"))
+            assertEquals(beforeMissingRevision, writes.size)
+            detail = originalDetail
+
+            // 模拟最后一次详情读取后、PUT 落库前被另一会话抢先修改；服务端 409 时本地草稿不变。
+            val raceBaseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            val raceDraft = raceBaseline.copy(name = "race draft kept")
+            val beforeRace = writes.size
+            saveStatus = 409
+            saveBody = """{"detail":"工作流已被其他操作修改"}"""
+            val raced = repo.updateWorkflow(raceDraft, raceBaseline)
+            assertFalse(raced.success)
+            assertTrue(raced.message.contains("草稿已保留"))
+            assertEquals("race draft kept", raceDraft.name)
+            assertEquals(beforeRace + 1, writes.size)
+            assertEquals("0", writes.last()["expected_definition_revision"]?.jsonPrimitive?.content)
+            saveStatus = 200
+            saveBody = """{"success":true}"""
+
+            detail = originalDetail
+            status = 503
+            val beforeReadFailure = writes.size
+            assertFalse(repo.updateWorkflow(draft, baseline).success)
+            assertEquals(beforeReadFailure, writes.size)
+            status = 200
+            for ((http, receipt) in listOf(200 to "{}", 200 to "broken", 200 to """{"success":false}""", 200 to """{"success":"true"}""", 200 to """{"success":1}""", 503 to """{"success":true}""")) {
+                saveStatus = http; saveBody = receipt
+                assertFalse(repo.updateWorkflow(draft, baseline).success)
+                assertEquals("edited", draft.name)
+            }
+        }
+    }
+
+    /** 只编辑基本信息或一个节点时，其余可空字段、缺省字段及未来扩展必须逐值保留。 */
+    @Test fun workflowEditsPreserveNullAndUntouchedDefinitionValues() = runBlocking {
+        ApiFixture().use { api ->
+            var detail = """{"id":7,"definition_revision":0,"name":"original","description":null,"timer":null,"trigger_type":"manual","event_type":null,
+                "event_conditions":null,"execution_config":{"max_workers":null,"future":null},
+                "actions":[{"id":"n1","type":"Action","name":null,"description":null,"data":null,"position":null,"timeout":null,"fail_policy":null,"future":{"keep":null}},
+                    {"id":"n2","type":"Action","name":"second","position":{"x":null,"y":null,"anchor":{"keep":true}},"data":{},"retry":{"future":null}}],
+                "flows":[{"id":null,"source":"n1","target":"n2","animated":null,"condition":null,"data":{"future":null},"future":[]}]}"""
+            val writes = mutableListOf<kotlinx.serialization.json.JsonObject>()
+            api.route = { exchange ->
+                if (exchange.requestMethod == "PUT") {
+                    val payload = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                    writes += payload
+                    val revision = payload["expected_definition_revision"]!!.jsonPrimitive.content.toInt() + 1
+                    detail = kotlinx.serialization.json.JsonObject(payload + ("definition_revision" to kotlinx.serialization.json.JsonPrimitive(revision))).toString()
+                    exchange.reply(200, """{"success":true}""")
+                } else exchange.reply(200, detail)
+            }
+            val repo = repository(); api.login(repo, "a")
+            val initial = kotlinx.serialization.json.Json.parseToJsonElement(detail).jsonObject
+            val baseline = repo.fetchWorkflowDetail(7).getOrThrow()
+            assertTrue(repo.updateWorkflow(baseline.copy(name = "renamed"), baseline).success)
+            for (field in listOf("description", "timer", "event_type", "event_conditions", "execution_config", "actions", "flows")) {
+                assertEquals("Untouched $field", initial[field], writes.last()[field])
+            }
+
+            val afterRename = repo.fetchWorkflowDetail(7).getOrThrow()
+            val editedActions = afterRename.actions.map { if (it.id == "n1") it.copy(name = "edited node") else it }
+            assertTrue(repo.updateWorkflow(afterRename.copy(actions = editedActions), afterRename).success)
+            val originalNodes = initial["actions"] as kotlinx.serialization.json.JsonArray
+            val actualNodes = writes.last()["actions"] as kotlinx.serialization.json.JsonArray
+            assertEquals(kotlinx.serialization.json.JsonObject(originalNodes[0].jsonObject + ("name" to kotlinx.serialization.json.JsonPrimitive("edited node"))), actualNodes[0])
+            assertEquals(originalNodes[1], actualNodes[1])
+            assertEquals(initial["flows"], writes.last()["flows"])
+
+            val afterNodeEdit = repo.fetchWorkflowDetail(7).getOrThrow()
+            val movedActions = afterNodeEdit.actions.map { if (it.id == "n2") it.copy(x = 123f) else it }
+            assertTrue(repo.updateWorkflow(afterNodeEdit.copy(actions = movedActions), afterNodeEdit).success)
+            val movedNodes = writes.last()["actions"] as kotlinx.serialization.json.JsonArray
+            val originalPosition = originalNodes[1].jsonObject["position"]!!.jsonObject
+            assertEquals(kotlinx.serialization.json.JsonObject(originalPosition + ("x" to kotlinx.serialization.json.JsonPrimitive(123.0))), movedNodes[1].jsonObject["position"])
+            assertEquals(actualNodes[0], movedNodes[0])
+
+            detail = """{"id":7,"definition_revision":3,"name":"null graph","actions":null,"flows":null}"""
+            val nullGraph = repo.fetchWorkflowDetail(7).getOrThrow()
+            assertTrue(repo.updateWorkflow(nullGraph.copy(description = "edited description"), nullGraph).success)
+            assertEquals(kotlinx.serialization.json.JsonNull, writes.last()["actions"])
+            assertEquals(kotlinx.serialization.json.JsonNull, writes.last()["flows"])
         }
     }
 
@@ -1720,7 +2494,7 @@ class NativeApiRegressionTest {
             assertTrue(repo.shouldShowEditDialogOnSubscribe("音乐"))
             assertFalse(repo.shouldShowEditDialogOnSubscribe("unknown"))
 
-            val tvDefault = repo.fetchDefaultSubscribeConfig("电视剧")
+            val tvDefault = repo.fetchDefaultSubscribeConfig("电视剧").getOrThrow()
             assertTrue(tvDefault.showEditDialog)
             assertTrue(tvDefault.bestVersion)
             assertTrue(tvDefault.bestVersionFull)
@@ -2598,6 +3372,99 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 普通仪表盘任一关键接口 503 不得用降级零值覆盖已有卡片，也不能延长原到期时间。 */
+    @Test fun nonStrictDashboardFailuresKeepScopedWidgetValuesStaleWithoutRenewal() = runBlocking {
+        for (failedMetric in listOf("statistic", "storage", "downloader", "transfer", "cpu", "memory")) {
+            ApiFixture().use { api ->
+                api.route = { exchange ->
+                    val metric = exchange.requestURI.path.substringAfterLast('/')
+                    if (metric == failedMetric) exchange.reply(503, """{"detail":"synthetic unavailable"}""") else when (metric) {
+                        "statistic" -> exchange.reply(200, """{"movie_count":12,"tv_count":4}""")
+                        "storage" -> exchange.reply(200, """{"used_storage":1024,"total_storage":4096}""")
+                        "downloader" -> exchange.reply(200, """{"download_speed":2048}""")
+                        "transfer" -> exchange.reply(200, "[1,2,3]")
+                        "cpu" -> exchange.reply(200, "15.5")
+                        "memory" -> exchange.reply(200, """{"usage":42.0}""")
+                        else -> exchange.reply(404, "{}")
+                    }
+                }
+                val context = MemoryContext.create()
+                val repo = testRepository(context).also { it.secretStore.keepLogin = false }
+                api.login(repo, "a")
+                val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+                val created = System.currentTimeMillis() - 60_000
+                NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), context, nowMs = created, prefix = "overview_")
+                    .putInt("movies", 88).putInt("tvs", 77).putString("overview", "synthetic cached overview").commit()
+                val expires = prefs.getLong("overview_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0)
+                val generation = prefs.getString("overview_${NativeWidgetSessionStore.GENERATION_KEY}", null)
+
+                repo.fetchDashboardStats(includeDownloader = true)
+
+                assertEquals(88, prefs.getInt("movies", 0))
+                assertEquals(77, prefs.getInt("tvs", 0))
+                assertEquals("synthetic cached overview", prefs.getString("overview", null))
+                assertEquals(created, prefs.getLong("overview_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0))
+                assertEquals(expires, prefs.getLong("overview_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0))
+                assertEquals(generation, prefs.getString("overview_${NativeWidgetSessionStore.GENERATION_KEY}", null))
+                assertEquals(NativeWidgetSessionStore.Freshness.STALE, NativeWidgetSessionStore.freshness(context, prefs, prefix = "overview_"))
+            }
+        }
+    }
+
+    /** 仪表盘概览局部刷新只续期概览分区，不应将下载等未更新分区的旧快照误标为新鲜。 */
+    @Test fun partialDashboardStatsRefreshDoesNotRenewOtherWidgetSections() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/dashboard/statistic") ->
+                        exchange.reply(200, """{"movie_count":12,"tv_count":4}""")
+                    exchange.requestURI.path.endsWith("/dashboard/storage") ->
+                        exchange.reply(200, """{"used_storage":1024,"total_storage":4096}""")
+                    exchange.requestURI.path.endsWith("/dashboard/downloader") ->
+                        exchange.reply(200, """{"download_speed":2048,"upload_speed":512,"download_size":8192}""")
+                    exchange.requestURI.path.endsWith("/dashboard/transfer") ->
+                        exchange.reply(200, """[1,2,3,4,5,6,7]""")
+                    exchange.requestURI.path.endsWith("/dashboard/cpu") -> exchange.reply(200, "15.5")
+                    exchange.requestURI.path.endsWith("/dashboard/memory") ->
+                        exchange.reply(200, """{"usage":42.0}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val context = MemoryContext.create()
+            val repo = testRepository(context).also { it.secretStore.keepLogin = false }
+            api.login(repo, "a")
+            val prefs = context.getSharedPreferences("mp_widget_snapshot_v1", Context.MODE_PRIVATE)
+            val oldGenerated = System.currentTimeMillis() - NativeWidgetSessionStore.STALE_AFTER_MS - 1_000L
+            var editor = prefs.edit()
+            editor = NativeWidgetSessionStore.stampCurrentScope(editor, context, nowMs = oldGenerated)
+            listOf("overview", "downloads", "imports", "subscriptions").forEach { section ->
+                editor = NativeWidgetSessionStore.stampCurrentScope(
+                    editor,
+                    context,
+                    nowMs = oldGenerated,
+                    prefix = "${section}_",
+                )
+                editor.putString(section, "{\"content\":\"$section\",\"metrics\":[],\"items\":[]}")
+            }
+            editor.putLong(NativeWidgetSessionStore.EXPIRES_AT_KEY, oldGenerated + NativeWidgetSessionStore.SNAPSHOT_TTL_MS)
+                .commit()
+            val oldDownloadsGenerated = prefs.getLong("downloads_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L)
+            val oldDownloadsExpiry = prefs.getLong("downloads_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0L)
+            val oldGlobalGenerated = prefs.getLong(NativeWidgetSessionStore.GENERATED_AT_KEY, 0L)
+
+            repo.fetchDashboardStats()
+
+            assertTrue(prefs.getLong("overview_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L) > oldGenerated)
+            assertEquals(oldDownloadsGenerated, prefs.getLong("downloads_${NativeWidgetSessionStore.GENERATED_AT_KEY}", 0L))
+            assertEquals(oldDownloadsExpiry, prefs.getLong("downloads_${NativeWidgetSessionStore.EXPIRES_AT_KEY}", 0L))
+            assertEquals(oldGlobalGenerated, prefs.getLong(NativeWidgetSessionStore.GENERATED_AT_KEY, 0L))
+            assertEquals(
+                NativeWidgetSessionStore.Freshness.STALE,
+                NativeWidgetSessionStore.freshness(context, prefs, prefix = "downloads_"),
+            )
+        }
+    }
+
     /** 音乐默认开启，关闭后阻止网络分支，影视请求保持可用并在切换会话时复原。 */
     @Test fun musicPolicyPreservesCompatibilityAndStopsRequests() = runBlocking {
         ApiFixture().use { api ->
@@ -2653,9 +3520,8 @@ class NativeApiRegressionTest {
                 }
             }
             val context = MemoryContext.create()
-            val repo = MoviePilotRepository(context).also {
+            val repo = testRepository(context).also {
                 it.secretStore.keepLogin = false
-                it.secretStore.rememberCredentials = false
             }
             api.login(repo, "a")
             val session = repo.dashboardResourceSession.value!!
@@ -2894,9 +3760,8 @@ class NativeApiRegressionTest {
                 }
             }
             val context = MemoryContext.create()
-            val repo = MoviePilotRepository(context).also {
+            val repo = testRepository(context).also {
                 it.secretStore.keepLogin = false
-                it.secretStore.rememberCredentials = false
             }
             api.login(repo, "a")
             val session = repo.dashboardResourceSession.value!!
@@ -3309,10 +4174,1025 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 完整历史保留小数时间、空消息、显式空片段与二维选择描述，不再过滤成第二份 DTO。 */
+    @Test fun agentHistoryUsesCanonicalCodecWithoutDroppingFields() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            api.route = { it.reply(200, agentHistoryEnvelope()) }
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            val history = service.history("session")
+            assertEquals("session", history.sessionId)
+            assertEquals(2, history.messages.size)
+            assertEquals(1000.125, history.messages[0].createdAt, 0.0)
+            assertTrue(history.messages[0].segments.isEmpty())
+            assertEquals("", history.messages[1].content)
+            val choice = history.messages[0].choices.single()
+            assertEquals("detail", choice.buttonRows.single().single().description)
+            assertEquals("title", choice.title)
+            assertFalse(history.isProcessing)
+        }
+    }
+
+    /** 单条坏消息不能被 mapNotNull 静默丢弃，也不能把业务失败当成空历史。 */
+    @Test fun agentHistoryRejectsMalformedMessagesAndBusinessFailure() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            for (body in listOf(
+                agentHistoryEnvelope().replace("1000.125", "\"bad\""),
+                """{"success":false,"message":"synthetic denied","data":null}""",
+                """{"success":true,"data":{"session_id":"session","is_processing":false,"messages":[null]}}""",
+            )) {
+                api.route = { it.reply(200, body) }
+                try { service.history("session"); fail("坏历史必须明确失败") }
+                catch (_: IllegalStateException) { }
+                catch (_: IllegalArgumentException) { }
+            }
+        }
+    }
+
+    /** 完整 callback 信封保留业务失败、整数和显式 null，不折叠为两个字符串。 */
+    @Test fun agentCallbackReturnsCompleteBusinessReceiptAndTypedOrigins() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"session_id":"session","callback_data":"encoded","original_message_id":7,"original_chat_id":null}""",
+            ).jsonObject
+            for (body in listOf(agentCallbackEnvelope(), """{"success":false,"message":"synthetic denied","data":null}""")) {
+                api.route = { exchange ->
+                    assertEquals(payload, kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()))
+                    exchange.reply(200, body)
+                }
+                assertEquals(kotlinx.serialization.json.Json.parseToJsonElement(body), service.callback(payload))
+            }
+        }
+    }
+
+    /** 停止必须同时检查业务成功与严格布尔，合法 stopped=false 不能当作停止失败。 */
+    @Test fun agentStopDistinguishesNoTaskFromBusinessOrProtocolFailure() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val service = repo.agentConversationService(repo.agentConversationSession.value!!)
+            for (stopped in listOf(true, false)) {
+                api.route = { it.reply(200, """{"success":true,"data":{"stopped":$stopped}}""") }
+                assertEquals(stopped, service.stop("session"))
+            }
+            for (body in listOf(
+                """{"success":false,"message":"denied","data":{"stopped":true}}""",
+                """{"success":true,"data":{"stopped":"true"}}""",
+                """{"success":true,"data":{}}""",
+            )) {
+                api.route = { it.reply(200, body) }
+                try { service.stop("session"); fail("不能将 HTTP 200 当作已停止") }
+                catch (_: IllegalStateException) { }
+            }
+        }
+    }
+
+    /** 同身份同令牌重登撤销旧历史回执；旧 401 不能注销新登录。 */
+    @Test fun agentLateHistoryAndUnauthorizedResponseCannotCrossIdenticalRelogin() = runBlocking {
+        for (status in listOf(200, 401)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val old = repo.agentConversationSession.value!!
+            val service = repo.agentConversationService(old)
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/sessions/session")) {
+                    entered.countDown(); check(release.await(15, TimeUnit.SECONDS))
+                    exchange.reply(status, if (status == 200) agentHistoryEnvelope() else """{"detail":"expired synthetic token"}""")
+                } else exchange.reply(200, "{}")
+            }
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) { service.history("session") }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                val current = repo.agentConversationSession.value!!
+                assertNotSame(old, current)
+                assertFalse(repo.isAgentConversationSessionCurrent(old))
+                release.countDown()
+                try { pending.await(); fail("旧历史不能交给新登录") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+                assertTrue(repo.session.value is SessionState.Authenticated)
+                assertSame(current, repo.agentConversationSession.value)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 水合保持资格与唯一 Controller；同身份重登会清理旧私有状态并创建新 Controller。 */
+    @Test fun agentControllerCacheFollowsAuthGenerationRatherThanIdentityStrings() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            ApiFixture().use { api ->
+                val repo = repository(); api.login(repo, "a")
+                val first = repo.agentConversationSession.value!!
+                val controller = repo.agentConversationController(first, "session", dispatcher)!!
+                repo.hydrateAuthenticatedSession()
+                assertSame(first, repo.agentConversationSession.value)
+                assertSame(controller, repo.agentConversationController(first, "different-initial", dispatcher))
+                api.login(repo, "a")
+                val second = repo.agentConversationSession.value!!
+                assertNotSame(first, second)
+                assertNull(repo.agentConversationController(first, "session", dispatcher))
+                kotlinx.coroutines.withTimeout(5_000) { while (!controller.state.value.disposed) kotlinx.coroutines.delay(10) }
+                assertTrue(controller.messages.isEmpty())
+                val fresh = repo.agentConversationController(second, "session", dispatcher)!!
+                assertNotSame(controller, fresh)
+                kotlinx.coroutines.withContext(dispatcher) { fresh.dispose() }
+            }
+        }
+    }
+
+    /** Agent 的固定认证回调不能在 IO 重新捕获，当前 401 仍准确撤销本代次。 */
+    @Test fun agentRequestsPinAuthFailureHandlerBeforeIoDispatch() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val recaptures = java.util.concurrent.atomic.AtomicInteger()
+            repo.transport.authFailureHandlerProvider = { _, _ -> recaptures.incrementAndGet(); error("must stay pinned") }
+            api.route = { it.reply(401, """{"detail":"expired synthetic token"}""") }
+            try { repo.agentConversationService(snapshot).history("session"); fail("旧认证必须失败") }
+            catch (_: kotlinx.coroutines.CancellationException) { }
+            assertEquals(0, recaptures.get())
+            assertTrue(repo.session.value is SessionState.NeedsLogin)
+            assertNull(repo.agentConversationSession.value)
+        }
+    }
+
+    /** 目录成功空集合与失败明确不同，删除也不能只检查 HTTP 状态。 */
+    @Test fun agentDirectoriesAndDeleteRequireBusinessSuccess() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            api.route = { it.reply(200, """{"success":true,"data":[]}""") }
+            assertTrue(repo.fetchAgentCommands(snapshot).isEmpty())
+            assertTrue(repo.fetchAgentSessions(snapshot = snapshot).isEmpty())
+            api.route = { it.reply(200, """{"success":false,"message":"denied","data":null}""") }
+            try { repo.fetchAgentCommands(snapshot); fail("目录失败不能显示无指令") }
+            catch (_: IllegalStateException) { }
+            try { repo.fetchAgentSessions(snapshot = snapshot); fail("目录失败不能显示无会话") }
+            catch (_: IllegalStateException) { }
+            assertFalse(repo.deleteAgentSession("session", snapshot))
+            api.route = { it.reply(200, """{"success":true,"message":"done","data":null}""") }
+            assertTrue(repo.deleteAgentSession("session", snapshot))
+        }
+    }
+
+    /** 上传结果完整校验摘要、大小和 ready 状态，再提供可发送的真实引用。 */
+    @Test fun agentUploadRequiresCanonicalReceiptMatchingCompleteBytes() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val bytes = "synthetic attachment".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val item = """{"kind":"file","url":"/api/v1/message/agent/file/synthetic","ref":"/api/v1/message/agent/file/synthetic","name":"synthetic.txt","mime_type":"text/plain","size":${bytes.size},"sha256":"$digest","status":"ready"}"""
+            api.route = { it.reply(200, """{"success":true,"data":$item}""") }
+            val uploaded = repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot)!!
+            assertEquals(digest, uploaded.sha256)
+            assertEquals(bytes.size.toLong(), uploaded.size)
+            assertEquals("${api.base}/a/api/v1/message/agent/file/synthetic", uploaded.url)
+            for (bad in listOf(item.replace(digest, "0".repeat(64)), item.replace("ready", "pending"), item.replace("\"sha256\":\"$digest\",", ""))) {
+                api.route = { it.reply(200, """{"success":true,"data":$bad}""") }
+                assertNull(repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot))
+            }
+        }
+    }
+
+    /** 真实 Repository / HTTP / Controller 回调只续发一次且没有展示快照 PUT。 */
+    @Test fun agentCanonicalControllerConsumesRealHistoryCallbackAndUniqueStream() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            ApiFixture().use { api ->
+                val repo = repository(); api.login(repo, "a")
+                val requests = CopyOnWriteArrayList<Pair<String, String>>()
+                val followUps = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+                val callbacks = java.util.concurrent.atomic.AtomicInteger()
+                api.route = { exchange ->
+                    val path = exchange.requestURI.path
+                    requests += exchange.requestMethod to path
+                    when {
+                        path.endsWith("/sessions/session") -> exchange.reply(200, agentHistoryEnvelope())
+                        path.endsWith("/callback") -> {
+                            callbacks.incrementAndGet()
+                            val request = kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                            assertEquals(kotlinx.serialization.json.JsonPrimitive(7), request["original_message_id"])
+                            assertEquals(kotlinx.serialization.json.JsonNull, request["original_chat_id"])
+                            exchange.reply(200, agentCallbackEnvelope())
+                        }
+                        path.endsWith("/stream") -> {
+                            followUps += kotlinx.serialization.json.Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                            exchange.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+                            exchange.reply(200, "data: {\"type\":\"start\",\"session_id\":\"session\",\"assistant_message_id\":\"follow-up\"}\n\ndata: {\"type\":\"delta\",\"assistant_message_id\":\"follow-up\",\"content\":\"completed\"}\n\ndata: {\"type\":\"done\",\"assistant_message_id\":\"follow-up\"}\n\n")
+                        }
+                        else -> exchange.reply(404, "{}")
+                    }
+                }
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    kotlinx.coroutines.withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    kotlinx.coroutines.withTimeout(5_000) { while (controller.state.value.loading) kotlinx.coroutines.delay(10) }
+                    kotlinx.coroutines.withContext(dispatcher) {
+                        assertEquals(2, controller.messages.size)
+                        val message = controller.messages.first()
+                        assertTrue(controller.choose("choice", message.uiId, "encoded", kotlinx.serialization.json.JsonPrimitive(7), kotlinx.serialization.json.JsonNull))
+                        assertFalse(controller.choose("choice", message.uiId, "encoded"))
+                    }
+                    kotlinx.coroutines.withTimeout(5_000) { while (controller.state.value.pendingChoiceIds.isNotEmpty() || controller.state.value.busy) kotlinx.coroutines.delay(10) }
+                    kotlinx.coroutines.withContext(dispatcher) {
+                        assertEquals(1, callbacks.get())
+                        assertEquals(1, followUps.size)
+                        val payload = followUps.single()
+                        assertEquals(kotlinx.serialization.json.JsonPrimitive(false), payload["echo_user"])
+                        assertEquals(kotlinx.serialization.json.JsonPrimitive(7), payload["original_message_id"])
+                        assertEquals(kotlinx.serialization.json.JsonNull, payload["original_chat_id"])
+                        assertEquals("selected", controller.messages.first().choices.single().status)
+                        assertEquals("completed", controller.messages.last().content)
+                        assertEquals("done", controller.messages.last().status)
+                        assertEquals(0, controller.messages.count { it.role == "user" })
+                    }
+                    assertFalse(requests.any { it.first == "PUT" || it.second.endsWith("/display") })
+                } finally { kotlinx.coroutines.withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 外来无正文 done 不能关闭真实 POST 流，历史和并行目标都只产生恢复提示。 */
+    @Test fun agentControllerForeignDoneWithoutBodyKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"$target"}""")
+        }
+    }
+
+    /** 外来 done 的正文既不能写入旧消息，也不能使当前请求丢掉自有后续工具和正文。 */
+    @Test fun agentControllerForeignDoneWithBodyKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"$target","message":"不得写入的外来正文"}""")
+        }
+    }
+
+    /** 外来 error 不冒充所属请求失败，当前与并行真实 Call 在自有终态前保持开放。 */
+    @Test fun agentControllerForeignErrorKeepsRealStreamsOpen() = runBlocking {
+        for (target in listOf("history-wire", "parallel-wire")) {
+            assertAgentControllerSseBoundary("""{"type":"error","assistant_message_id":"$target","message":"不得展示的外来失败"}""")
+        }
+    }
+
+    /** 恢复提示不能吞掉稍后真正属于当前请求的 error，其他真实流仍继续完成。 */
+    @Test fun agentControllerOwnedErrorAfterForeignTerminalStillFailsRealStream() = runBlocking {
+        assertAgentControllerSseBoundary(
+            """{"type":"error","assistant_message_id":"history-wire","message":"外来失败"}""", ending = "error",
+        )
+    }
+
+    /** 忽略外来 done 后的真实 EOF 仍是未完成回复，不能把工具或部分正文伪装为成功。 */
+    @Test fun agentControllerEofAfterForeignTerminalStillFailsRealStream() = runBlocking {
+        assertAgentControllerSseBoundary("""{"type":"done","assistant_message_id":"history-wire"}""", ending = "EOF")
+    }
+
+    /** 外来身份不豁免整帧结构校验，坏身份、坏正文和缺失错误正文仍只取消所属真实 Call。 */
+    @Test fun agentControllerMalformedTerminalStillCancelsOnlyItsRealStream() = runBlocking {
+        for (frame in listOf(
+            """{"type":"done","assistant_message_id":false}""",
+            """{"type":"error","assistant_message_id":"history-wire","message":{"unsafe":"不得展示的坏帧"}}""",
+            """{"type":"error","assistant_message_id":"history-wire"}""",
+        )) assertAgentControllerSseBoundary(frame, malformed = true)
+    }
+
+    /**
+     * 通过真实登录、历史 HTTP、分阶段 SSE、Rust 分帧与缓存 Controller 验证终态边界。
+     * 每批字节先 flush，再等待生产呈现状态确认；自有尾帧只在断言开放状态后由测试放行。
+     */
+    private suspend fun assertAgentControllerSseBoundary(
+        foreignFrame: String,
+        ending: String = "done",
+        malformed: Boolean = false,
+    ) {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture().use { api ->
+                val repo = repository()
+                api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    val historyBefore = withContext(dispatcher) {
+                        assertEquals(listOf("history-wire"), controller.messages.map { it.id })
+                        AgentConversationCodec.encodeMessage(controller.messages.single())
+                    }
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "main") })) }
+                    val main = api.stream("main")
+                    main.write(
+                        """{"type":"start","session_id":"session","assistant_message_id":"current-wire"}""",
+                        """{"type":"delta","assistant_message_id":"current-wire","content":"当前前段"}""",
+                        """{"type":"thinking","assistant_message_id":"current-wire","status":"running","started_at":1001}""",
+                        """{"type":"tool","assistant_message_id":"current-wire","tool_id":"current-tool","tool_name":"search","message":"当前查询","status":"running"}""",
+                    )
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.id == "current-wire" && it.tools.singleOrNull()?.status == "running" }
+                    }
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "parallel") })) }
+                    val parallel = api.stream("parallel")
+                    parallel.write(
+                        """{"type":"start","session_id":"session","assistant_message_id":"parallel-wire"}""",
+                        """{"type":"delta","assistant_message_id":"parallel-wire","content":"并行前段"}""",
+                        """{"type":"tool","assistant_message_id":"parallel-wire","tool_id":"parallel-tool","tool_name":"search","message":"并行查询","status":"running"}""",
+                    )
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.id == "parallel-wire" && it.tools.singleOrNull()?.status == "running" }
+                    }
+                    val before = withContext(dispatcher) { AgentConversationCodec.encodeMessages(controller.messages) }
+                    val parallelBefore = withContext(dispatcher) {
+                        AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" })
+                    }
+                    main.write(foreignFrame)
+                    awaitAgentControllerState(controller, dispatcher) { controller.state.value.notice.isNotEmpty() }
+                    val currentCall = api.call("main")
+                    val parallelCall = api.call("parallel")
+                    withContext(dispatcher) {
+                        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+                        assertEquals(parallelBefore,
+                            AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" }))
+                        assertTrue(controller.state.value.busy)
+                        if (malformed) {
+                            assertEquals("智能助手响应格式无效，已停止接收本次回复。", controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertEquals("error", controller.messages.single { it.id == "current-wire" }.status)
+                            assertEquals("当前前段", controller.messages.single { it.id == "current-wire" }.content)
+                        } else {
+                            assertEquals("会话内容身份发生变化，请重新打开会话记录。", controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertEquals("外来终态不能修改任何消息、工具或思考状态", before,
+                                AgentConversationCodec.encodeMessages(controller.messages))
+                        }
+                    }
+                    if (malformed) {
+                        currentCall.awaitFinished()
+                        assertTrue(currentCall.call.isCanceled())
+                    } else {
+                        assertFalse("外来终态不能取消实际 Call", currentCall.call.isCanceled())
+                        assertEquals(0, currentCall.terminations.get())
+                        if (ending == "done") main.write(
+                            """{"type":"tool","assistant_message_id":"current-wire","tool_id":"current-tool","tool_name":"search","message":"完成","status":"done"}""",
+                            """{"type":"delta","assistant_message_id":"current-wire","content":"自有后段"}""",
+                            """{"type":"done","assistant_message_id":"current-wire"}""",
+                        ) else if (ending == "error") main.write(
+                            """{"type":"error","assistant_message_id":"current-wire","message":"所属请求执行失败"}""",
+                        )
+                        main.finish()
+                        awaitAgentControllerState(controller, dispatcher) {
+                            controller.messages.single { it.id == "current-wire" }.status == if (ending == "done") "done" else "error"
+                        }
+                        currentCall.awaitFinished()
+                        assertEquals(0, currentCall.failures.get())
+                        withContext(dispatcher) {
+                            val own = controller.messages.single { it.id == "current-wire" }
+                            assertEquals(if (ending == "done") "当前前段自有后段" else "当前前段", own.content)
+                            assertEquals(if (ending == "done") "done" else "error", own.tools.single().status)
+                            assertEquals(false, own.thinking)
+                            assertEquals(when (ending) {
+                                "error" -> "所属请求执行失败"
+                                "EOF" -> "智能助手连接中断，请重新打开会话记录。"
+                                else -> "会话内容身份发生变化，请重新打开会话记录。"
+                            }, controller.state.value.notice)
+                            assertTrue(controller.state.value.noticeIsError)
+                            assertTrue("当前终态不能结束另一真实请求", controller.state.value.busy)
+                        }
+                    }
+                    assertFalse("并行 Call 不受当前拒绝或失败影响", parallelCall.call.isCanceled())
+                    assertEquals(0, parallelCall.terminations.get())
+                    withContext(dispatcher) {
+                        assertEquals(parallelBefore,
+                            AgentConversationCodec.encodeMessage(controller.messages.single { it.id == "parallel-wire" }))
+                    }
+                    parallel.write(
+                        """{"type":"tool","assistant_message_id":"parallel-wire","tool_id":"parallel-tool","tool_name":"search","message":"完成","status":"done"}""",
+                        """{"type":"delta","assistant_message_id":"parallel-wire","content":"并行后段"}""",
+                        """{"type":"done","assistant_message_id":"parallel-wire"}""",
+                    )
+                    parallel.finish()
+                    val recovery = if (malformed || ending == "EOF") api.history() else null
+                    if (recovery == null) awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    else withContext(dispatcher) { assertTrue(controller.state.value.busy) }
+                    parallelCall.awaitFinished()
+                    assertEquals(1, currentCall.terminations.get())
+                    assertEquals(1, parallelCall.terminations.get())
+                    assertEquals(0, parallelCall.failures.get())
+                    withContext(dispatcher) {
+                        assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
+                        val other = controller.messages.single { it.id == "parallel-wire" }
+                        assertEquals("并行前段并行后段", other.content)
+                        assertEquals("done", other.status)
+                        assertEquals("done", other.tools.single().status)
+                    }
+                    val expectedRequests = listOf(
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                    ) + if (recovery == null) emptyList() else listOf("GET" to "/a/api/v1/message/agent/sessions/session")
+                    assertEquals(expectedRequests, api.requests.filter { it.second.contains("/message/agent/") })
+                    if (recovery != null) {
+                        recovery.reply(false, "后台最终确认")
+                        awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    }
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 真实 Repository 与 HTTP 断流后必须自动 GET，true 继续等待，false 恢复落盘结果。 */
+    @Test fun agentProcessingRecoveryUsesRealHistoryAfterEof() = runBlocking {
+        assertAgentProcessingRecoveryOverHttp(initial = false, malformed = false)
+    }
+
+    /** 真实 stop=false 只代表没有 worker；Controller 必须 GET 最终详情并合并后台完整答复。 */
+    @Test fun agentStopFalseReconcilesFinalHistoryOverRealHttp() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository(); api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(
+                    repo.agentConversationSession.value!!, "session", dispatcher,
+                )!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    api.history().reply(false, "之前历史")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    withContext(dispatcher) {
+                        assertTrue(controller.send(buildJsonObject { put("text", "main") }))
+                    }
+                    val main = api.stream("main")
+                    main.write("""{"type":"delta","content":"断流前正文"}""")
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.content == "断流前正文" }
+                    }
+                    withContext(dispatcher) { controller.stop() }
+                    val pendingStop = api.stop()
+                    withContext(dispatcher) { assertTrue(controller.state.value.busy) }
+                    pendingStop.reply("false")
+                    val reconciliation = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(controller.state.value.busy)
+                        assertTrue(controller.state.value.backgroundStatusPending)
+                        assertEquals(
+                            "当前没有可停止的后台任务，正在同步会话记录。",
+                            controller.state.value.notice,
+                        )
+                        assertTrue(controller.messages.any { it.content == "断流前正文" })
+                    }
+                    reconciliation.reply(false, "后台已完成的最终答复")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    withContext(dispatcher) {
+                        assertEquals("后台已完成的最终答复", controller.messages.single().content)
+                        assertEquals("会话记录已同步，当前没有后台任务。", controller.state.value.notice)
+                    }
+                    val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
+                    assertEquals(listOf(
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                        "POST" to "/a/api/v1/message/agent/sessions/session/stop",
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                    ), agentRequests)
+                    assertEquals(1, api.maxHistoryInFlight.get())
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 初始 busy 加真实坏帧后，HTTP、业务、JSON 与 processing 类型错误都不能伪装为 false。 */
+    @Test fun agentProcessingRecoveryRejectsFailedHistoryOverRealHttp() = runBlocking {
+        assertAgentProcessingRecoveryOverHttp(initial = true, malformed = true, failures = listOf(
+            500 to """{"success":false,"message":"synthetic HTTP failure"}""",
+            200 to """{"success":false,"message":"synthetic business failure"}""",
+            200 to "{broken}",
+            200 to """{"success":true,"data":{"session_id":"session","messages":[],"is_processing":"false"}}""",
+        ))
+    }
+
+    /** 独立真实服务只安排响应，恢复 GET、严格 codec、真实 SSE 取消与唯一 Controller 均执行生产代码。 */
+    private suspend fun assertAgentProcessingRecoveryOverHttp(
+        initial: Boolean, malformed: Boolean, failures: List<Pair<Int, String>> = emptyList(),
+    ) {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository()
+                api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    api.history().reply(initial, "历史保持")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    val initialCheck = if (initial) api.history() else null
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "main") })) }
+                    initialCheck?.reply(true)
+                    val main = api.stream("main")
+                    main.write("""{"type":"delta","content":"断线前正文"}""")
+                    awaitAgentControllerState(controller, dispatcher) { controller.messages.any { it.content == "断线前正文" } }
+                    if (malformed) main.write("""{"type":"delta","content":false}""") else main.finish()
+                    var checking = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(controller.state.value.busy)
+                        assertFalse(controller.state.value.loading)
+                        assertEquals("error", controller.messages.last().status)
+                        assertTrue(controller.state.value.backgroundStatusPending)
+                    }
+                    for ((status, body) in failures) {
+                        checking.replyRaw(body, status)
+                        checking = api.history()
+                        withContext(dispatcher) {
+                            assertTrue(controller.state.value.busy)
+                            assertTrue(controller.state.value.backgroundStatusPending)
+                            assertEquals("断线前正文", controller.messages.last().content)
+                        }
+                    }
+                    checking.reply(true)
+                    api.history().reply(false, "后台完成结果")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    withContext(dispatcher) {
+                        assertEquals("后台完成结果", controller.messages.single().content)
+                        assertTrue(controller.state.value.noticeIsError)
+                    }
+                    val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
+                    assertEquals(1, agentRequests.count { it.first == "POST" })
+                    assertEquals(3 + (if (initial) 1 else 0) + failures.size, agentRequests.count { it.first == "GET" })
+                    assertTrue(agentRequests.all { it.second.endsWith("/stream") || it.second.endsWith("/sessions/session") })
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 实际旧 GET 的 socket 尚未应答时不能发第二个 quiet GET，新主流仍正常接收。 */
+    @Test fun agentProcessingRecoveryKeepsRealGetFlightAcrossDetachAndNewSend(): Unit = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository(); api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val c = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { c.attachPresentation(); c.openSession("session") }
+                    api.history().reply(false, "历史")
+                    awaitAgentControllerState(c, dispatcher) { !c.state.value.loading }
+                    withContext(dispatcher) { c.send(buildJsonObject { put("text", "main") }) }
+                    api.stream("main").finish()
+                    val old = api.history()
+                    withContext(dispatcher) {
+                        c.detachPresentation(c.state.value.presentationEpoch); c.attachPresentation()
+                        assertTrue(c.send(buildJsonObject { put("text", "parallel") }))
+                    }
+                    val fresh = api.stream("parallel")
+                    fresh.write("""{"type":"delta","content":"新正文"}""", """{"type":"done"}""")
+                    awaitAgentControllerState(c, dispatcher) { c.messages.any { it.content == "新正文" && it.status == "done" } }
+                    val doneRevision = withContext(dispatcher) { c.state.value.revision }
+                    fresh.finish(); api.call("parallel").awaitFinished()
+                    awaitAgentControllerState(c, dispatcher) { c.state.value.revision >= doneRevision + 2 }
+                    assertEquals(2, api.requests.count { it.first == "GET" && it.second.endsWith("/sessions/session") })
+                    assertEquals(2, api.historyCalls.size)
+                    assertFalse(api.historyCalls.last().isCanceled())
+                    old.reply(false, "旧false历史")
+                    val checking = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(c.state.value.busy)
+                        assertTrue(c.messages.any { it.content == "新正文" })
+                        assertFalse(c.messages.any { it.content == "旧false历史" })
+                    }
+                    checking.reply(false, "新落盘")
+                    awaitAgentControllerState(c, dispatcher) { !c.state.value.busy }
+                    assertEquals(1, api.maxHistoryInFlight.get())
+                } finally { withContext(dispatcher) { c.dispose() } }
+            }
+        }
+    }
+
+    /** 真实停止 HTTP 的旧 A 回执不能写入返回后的新 A，迟到历史也须等待全新 GET。 */
+    @Test fun agentProcessingRecoveryRejectsOldStopReceiptAfterSessionRoundTrip(): Unit = runBlocking {
+        for (outcome in listOf("true", "false", "failure")) for (oldProcessing in listOf(true, false)) {
+            java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+                AgentControllerSseFixture(stagedHistory = true).use { api ->
+                    val repo = repository(); api.observeTransport(repo.transport)
+                    val url = repo.connectServer("${api.base}/a").getOrThrow()
+                    check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                    val c = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                    try {
+                        withContext(dispatcher) { c.attachPresentation(); c.stop() }
+                        val pending = api.stop()
+                        withContext(dispatcher) { c.newSession("other"); c.openSession("session") }
+                        val oldHistory = api.history()
+                        val beforeReceipt = withContext(dispatcher) {
+                            assertFalse(c.send(buildJsonObject { put("text", "旧停止仍在途") }))
+                            c.state.value.revision to c.state.value.notice
+                        }
+                        pending.reply(outcome)
+                        awaitAgentControllerState(c, dispatcher) { c.state.value.revision > beforeReceipt.first }
+                        withContext(dispatcher) {
+                            assertTrue(c.state.value.busy)
+                            assertEquals(beforeReceipt.second, c.state.value.notice)
+                            assertTrue(c.messages.isEmpty())
+                        }
+                        oldHistory.reply(oldProcessing, "旧详情不可复活")
+                        val checking = api.history()
+                        withContext(dispatcher) {
+                            assertTrue(c.state.value.busy); assertTrue(c.state.value.backgroundStatusPending)
+                            assertFalse(c.state.value.loading)
+                            assertTrue(c.messages.isEmpty())
+                            assertEquals("已保留当前会话的新消息。", c.state.value.notice)
+                        }
+                        checking.reply(false, "新A权威结果")
+                        awaitAgentControllerState(c, dispatcher) { !c.state.value.busy }
+                        withContext(dispatcher) { assertEquals("新A权威结果", c.messages.single().content) }
+                        val requests = api.requests.filter { it.second.contains("/message/agent/") }
+                        assertEquals(listOf(
+                            "POST" to "/a/api/v1/message/agent/sessions/session/stop",
+                            "GET" to "/a/api/v1/message/agent/sessions/session",
+                            "GET" to "/a/api/v1/message/agent/sessions/session",
+                        ), requests)
+                        assertEquals(1, api.maxHistoryInFlight.get())
+                    } finally { withContext(dispatcher) { c.dispose() } }
+                }
+            }
+        }
+    }
+
+    /** 在 Controller 的串行 owner 上等待实际呈现更新，不使用固定 sleep 代替网络阶段握手。 */
+    private suspend fun awaitAgentControllerState(
+        controller: AgentConversationController,
+        dispatcher: CoroutineDispatcher,
+        ready: () -> Boolean,
+    ) = withTimeout(5_000) { withContext(dispatcher) { controller.state.first { ready() } } }
+
+    /** 同源附件保留资源 Cookie；即使同主机不同端口，跨源公开附件也不得携带实例凭据。 */
+    @Test fun agentDownloadKeepsCanonicalBytesAndSameOriginCredentials() = runBlocking {
+        ApiFixture().use { api ->
+            MockWebServer().use { external ->
+                external.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                val repo = repository(); api.login(repo, "a")
+                val snapshot = repo.agentConversationSession.value!!
+                val bytes = "complete synthetic bytes".toByteArray()
+                val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                var sameOriginDownloads = 0
+                api.route = { exchange ->
+                    assertEquals("Bearer synthetic-a-7", exchange.requestHeaders.entries.first { it.key.equals("Authorization", true) }.value.single())
+                    if (sameOriginDownloads++ > 0) {
+                        assertEquals("resource_token=synthetic-resource", exchange.requestHeaders.entries
+                            .first { it.key.equals("Cookie", true) }.value.single())
+                    }
+                    exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-resource; Path=/; HttpOnly")
+                    exchange.reply(200, String(bytes))
+                }
+                val item = AgentAttachmentDto(url = "/api/v1/message/agent/file/synthetic", size = bytes.size.toLong(), sha256 = hash)
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
+                assertNull(repo.fetchAgentAttachmentBytes(item.copy(sha256 = "0".repeat(64)), snapshot))
+                external.enqueue(MockResponse().setBody(okio.Buffer().write(bytes))
+                    .setHeader("Set-Cookie", "resource_token=synthetic-external; Path=/; HttpOnly"))
+                // MockWebServer.url 默认用 localhost；显式统一 IP 才真正覆盖 Cookie 忽略端口的边界。
+                val externalUrl = external.url("/public").newBuilder().host("127.0.0.1").build()
+                assertEquals(URI(api.base).host, externalUrl.host)
+                assertFalse(URI(api.base).port == externalUrl.port)
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item.copy(url = externalUrl.toString()), snapshot))
+                val externalRequest = external.takeRequest(3, TimeUnit.SECONDS)!!
+                assertNull(externalRequest.getHeader("Authorization"))
+                assertNull(externalRequest.getHeader("Cookie"))
+                // 跨源响应即使同主机，也不得污染后续实例请求所用的资源 Cookie。
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
+            }
+        }
+    }
+
+    /** 下载和上传返回时重新核对原代次，迟到 200 / 401 都不能写到同身份重登后的页面。 */
+    @Test fun agentLateAttachmentResponsesCannotCrossIdenticalRelogin() = runBlocking {
+        for (upload in listOf(false, true)) for (status in listOf(200, 401)) ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val snapshot = repo.agentConversationSession.value!!
+            val bytes = "synthetic bytes".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            api.route = { exchange ->
+                if (exchange.requestURI.path.contains("/message/agent/")) {
+                    entered.countDown(); check(release.await(15, TimeUnit.SECONDS))
+                    val body = if (!upload) String(bytes) else """{"success":true,"data":{"kind":"file","url":"/file","ref":"/file","size":${bytes.size},"sha256":"$digest","status":"ready"}}"""
+                    exchange.reply(status, if (status == 200) body else """{"detail":"expired synthetic token"}""")
+                } else exchange.reply(200, "{}")
+            }
+            val pending = async(kotlinx.coroutines.Dispatchers.IO) {
+                if (upload) repo.uploadAgentAttachment("session", "synthetic.txt", "text/plain", bytes, snapshot)
+                else repo.fetchAgentAttachmentBytes(AgentAttachmentDto(url = "/api/v1/message/agent/file/synthetic", size = bytes.size.toLong()), snapshot)
+            }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                api.login(repo, "a")
+                val current = repo.agentConversationSession.value!!
+                release.countDown()
+                try { pending.await(); fail("迟到附件不能交付新登录") }
+                catch (_: kotlinx.coroutines.CancellationException) { }
+                assertSame(current, repo.agentConversationSession.value)
+                assertTrue(repo.session.value is SessionState.Authenticated)
+            } finally { release.countDown(); pending.cancel() }
+        }
+    }
+
+    /** 同身份重登后，旧 HTTP 响应的 Cookie 不能覆盖新认证代次已经续签的资源资格。 */
+    @Test fun lateResponseCookieCannotOverwriteIdenticalReloginCookie() = runBlocking {
+        verifyLateResponseCookieIsolation(deleteCookie = false)
+    }
+
+    /** 注销再登录后，旧响应的 Cookie 删除指令不能清掉新认证代次资源资格。 */
+    @Test fun lateResponseCookieDeletionCannotClearNewLoginCookie() = runBlocking {
+        verifyLateResponseCookieIsolation(deleteCookie = true)
+    }
+
+    /** 不经过连接页的同身份重登也必须退役旧资源 Cookie，不能只靠切实例时清理。 */
+    @Test fun identicalReloginWithoutReconnectRetiresExistingResourceCookie() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-original; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            assertEquals(listOf("resource_token=synthetic-original"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            val before = repo.agentConversationSession.value!!
+            val auth = repo.session.value as SessionState.Authenticated
+
+            // 必须直接调用生产 login；ApiFixture.login 内含 connectServer，会掩盖提交认证时漏清理的问题。
+            assertTrue(repo.login(auth.serverUrl, auth.identity.name, "synthetic") is LoginOutcome.Success)
+            val current = repo.agentConversationSession.value!!
+            assertNotSame(before, current)
+            assertEquals(auth.token, (repo.session.value as SessionState.Authenticated).token)
+            assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+            assertEquals(listOf(""), observedCookies.toList())
+            assertTrue(repo.exportOriginCookieEntries().isEmpty())
+            assertNull(repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+        }
+    }
+
+    /** 成功重登只移交本次登录响应及身份补读的候选 Cookie，并按真实先后顺序处理删除回执。 */
+    @Test fun successfulReloginPromotesOnlyCandidateResponseCookies() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val passwordCookies = CopyOnWriteArrayList<String>()
+            val identityCookies = CopyOnWriteArrayList<String>()
+            val probeCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") -> {
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-old-active; Path=/; HttpOnly")
+                        exchange.responseHeaders.add("Set-Cookie", "active_only=synthetic-old-only; Path=/; HttpOnly")
+                    }
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> probeCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            assertEquals(listOf("active_only=synthetic-old-only", "resource_token=synthetic-old-active"),
+                repo.exportOriginCookieEntries().map { it.substringBefore(';') }.sorted())
+            api.passwordLogin = { exchange ->
+                passwordCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-login-stage; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_keep=synthetic-login-only; Path=/a/api/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_delete=synthetic-login-delete; Path=/a/; HttpOnly")
+                exchange.reply(200, """{"access_token":"synthetic-a-7","user_name":"member-7","super_user":true,"permissions":{}}""")
+            }
+            api.currentUser = { exchange ->
+                identityCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-identity; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "candidate_delete=; Max-Age=0; Path=/a/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "identity_only=synthetic-identity-only; Path=/a/api/; HttpOnly")
+                exchange.reply(200, """{"id":7,"name":"member-7","is_superuser":true,"permissions":{}}""")
+            }
+
+            assertTrue(repo.login(beforeAuth.serverUrl, "member-7", "synthetic") is LoginOutcome.Success)
+            val currentAuth = repo.session.value as SessionState.Authenticated
+            assertNotSame(beforeAgent, repo.agentConversationSession.value)
+            assertEquals(beforeAuth.token, currentAuth.token)
+            assertEquals(listOf(""), passwordCookies.toList())
+            assertEquals(listOf("candidate_delete=synthetic-login-delete", "candidate_keep=synthetic-login-only",
+                "resource_token=synthetic-login-stage"), identityCookies.single().split(';').map(String::trim).sorted())
+            val expected = listOf("candidate_keep=synthetic-login-only", "identity_only=synthetic-identity-only",
+                "resource_token=synthetic-identity")
+            val probeUrl = "${api.base}/a/api/v1/probe-cookie"
+            assertEquals(expected, repo.exportOriginCookieEntries().map { it.substringBefore(';') }.sorted())
+            assertEquals(expected, repo.buildPlaybackHeaders(probeUrl).getValue("Cookie").split(';').map(String::trim).sorted())
+            assertEquals(200, repo.authedRequest(listOf("probe-cookie")).getOrThrow().status)
+            assertEquals(expected, probeCookies.single().split(';').map(String::trim).sorted())
+        }
+    }
+
+    /** 失败重登的候选响应即使带覆盖 Cookie，也不能替换既有认证代次的资源 Cookie。 */
+    @Test fun failedReloginDoesNotReplaceActiveResourceCookie() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val passwordCookies = CopyOnWriteArrayList<String>()
+            val probeCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-active; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> probeCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            api.passwordLogin = { exchange ->
+                passwordCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-rejected; Path=/; HttpOnly")
+                exchange.responseHeaders.add("Set-Cookie", "failed_only=synthetic-rejected-only; Path=/a/; HttpOnly")
+                exchange.reply(401, """{"detail":"synthetic rejected credentials"}""")
+            }
+            api.currentUser = { fail("失败登录不应补读身份") }
+            val attempt = repo.beginLoginAttempt(beforeAuth.serverUrl)
+            assertTrue(repo.login(beforeAuth.serverUrl, "member-7", "synthetic-rejected", attempt = attempt) is LoginOutcome.Failure)
+            assertTrue("失败结果仍需允许当前页面显示", repo.isLoginAttemptCurrent(attempt))
+            assertFalse("失败事务的 Cookie 不能再接收回执", attempt.cookies.permits(beforeAuth.serverUrl))
+
+            assertSame(beforeAuth, repo.session.value)
+            assertSame(beforeAgent, repo.agentConversationSession.value)
+            assertEquals(listOf(""), passwordCookies.toList())
+            assertEquals(listOf("resource_token=synthetic-active"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            assertEquals("resource_token=synthetic-active", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+            assertEquals(200, repo.authedRequest(listOf("probe-cookie")).getOrThrow().status)
+            assertEquals(listOf("resource_token=synthetic-active"), probeCookies.toList())
+        }
+    }
+
+    /** 资料水合只替换用户 DTO，不退役同代 Cookie、Agent 身份或旧等值 expectedSession 的请求资格。 */
+    @Test fun hydrationKeepsCookieGenerationAndCompatibleExpectedSession() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-hydration; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+            val beforeAuth = repo.session.value as SessionState.Authenticated
+            val beforeAgent = repo.agentConversationSession.value!!
+            val probeUrl = "${api.base}/a/api/v1/probe-cookie"
+            val beforeCookies = repo.transport.captureCookieRequest(probeUrl, beforeAuth.token)
+            api.currentUser = { exchange -> exchange.reply(200,
+                """{"id":7,"name":"member-7","avatar":"synthetic-hydrated-avatar","is_superuser":true,"permissions":{}}""") }
+
+            repo.hydrateAuthenticatedSession()
+
+            val hydrated = repo.session.value as SessionState.Authenticated
+            assertNotSame(beforeAuth, hydrated)
+            assertEquals("synthetic-hydrated-avatar", hydrated.identity.avatar)
+            assertSame(beforeAgent, repo.agentConversationSession.value)
+            assertTrue(beforeCookies.permits(probeUrl))
+            assertEquals("resource_token=synthetic-hydration", repo.buildPlaybackHeaders(probeUrl)["Cookie"])
+            assertEquals(listOf("resource_token=synthetic-hydration"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            val response = repo.authedRequest(listOf("probe-cookie"), expectedSession = beforeAuth).getOrThrow()
+            assertEquals(200, response.status)
+            assertEquals(listOf("resource_token=synthetic-hydration"), observedCookies.toList())
+            assertEquals("resource_token=synthetic-hydration", repo.transport.exportCookieHeader(probeUrl, beforeCookies))
+        }
+    }
+
+    /** 同主机不同挂载路径是不同实例，根路径 Cookie 不得随连接切换或迟到回执进入新实例。 */
+    @Test fun rootCookieCannotCrossInstancePathSwitchOrLateResponse() = runBlocking {
+        verifyInstanceSwitchCookieIsolation(differentPort = false)
+    }
+
+    /** 同主机不同端口是不同实例，Cookie 自身忽略端口的规则不能扩大原生认证资格。 */
+    @Test fun rootCookieCannotCrossInstancePortSwitchOrLateResponse() = runBlocking {
+        verifyInstanceSwitchCookieIsolation(differentPort = true)
+    }
+
+    /** 在真实连接和登录流程间切换实例，分别记录首个请求、当前导出及旧响应后的新 Cookie。 */
+    private suspend fun verifyInstanceSwitchCookieIsolation(differentPort: Boolean) = kotlinx.coroutines.coroutineScope {
+        ApiFixture().use { source ->
+            val other = if (differentPort) ApiFixture() else null
+            try {
+                val target = other ?: source
+                val repo = repository(); source.login(repo, "a")
+                val entered = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val firstTargetCookies = CopyOnWriteArrayList<String>()
+                val probeCookies = CopyOnWriteArrayList<String>()
+                val cookieRoute: (TestExchange) -> Unit = { exchange ->
+                    when {
+                        exchange.requestURI.path == "/a/api/v1/seed-cookie" ->
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-source; Path=/; HttpOnly")
+                        exchange.requestURI.path == "/a/api/v1/late-cookie" -> {
+                            entered.countDown()
+                            check(release.await(15, TimeUnit.SECONDS))
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-late-source; Path=/; HttpOnly")
+                        }
+                        exchange.requestURI.path == "/b/api/v1/seed-cookie" ->
+                            exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-target; Path=/; HttpOnly")
+                        exchange.requestURI.path == "/b/api/v1/probe-cookie" -> probeCookies +=
+                            exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                    }
+                    exchange.reply(200, "{}")
+                }
+                source.route = cookieRoute
+                target.route = cookieRoute
+                target.passwordLogin = { exchange ->
+                    firstTargetCookies += exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                    exchange.reply(200, """{"access_token":"synthetic-b-7","user_name":"member-7","user_id":7,"super_user":true,"permissions":{}}""")
+                }
+                assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                assertEquals(listOf("resource_token=synthetic-source"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                val late = async(kotlinx.coroutines.Dispatchers.IO) { repo.authedRequest(listOf("late-cookie")) }
+                try {
+                    assertTrue(entered.await(8, TimeUnit.SECONDS))
+                    val url = repo.connectServer("${target.base}/b").getOrThrow()
+                    assertTrue(repo.exportOriginCookieEntries().isEmpty())
+                    assertTrue(repo.login(url, "member-7", "synthetic") is LoginOutcome.Success)
+                    val current = repo.agentConversationSession.value!!
+                    val beforeSeed = repo.exportOriginCookieEntries().map { it.substringBefore(';') }
+                    assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                    assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                    assertEquals(listOf("resource_token=synthetic-target"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                    release.countDown()
+                    late.await()
+                    assertSame(current, repo.agentConversationSession.value)
+                    assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                    val afterLate = repo.exportOriginCookieEntries().map { it.substringBefore(';') }
+                    val playbackCookie = repo.buildPlaybackHeaders("${target.base}/b/api/v1/probe-cookie")["Cookie"]
+
+                    // 先执行完整迟到时序再断言，避免首请求已泄漏时让后半段从未真正经过网络。
+                    assertEquals(listOf(""), firstTargetCookies.toList())
+                    assertTrue(beforeSeed.isEmpty())
+                    assertEquals(listOf("", "resource_token=synthetic-target"), probeCookies.toList())
+                    assertEquals(listOf("resource_token=synthetic-target"), afterLate)
+                    assertEquals("resource_token=synthetic-target", playbackCookie)
+                } finally { release.countDown(); late.cancel() }
+            } finally { other?.close() }
+        }
+    }
+
+    /** 真实 HTTP 延迟响应跨越认证替换，观察实际下一次请求及原生导出而非只检查返回值。 */
+    private suspend fun verifyLateResponseCookieIsolation(deleteCookie: Boolean) = kotlinx.coroutines.coroutineScope {
+        ApiFixture().use { api ->
+            val repo = repository(); api.login(repo, "a")
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val observedCookies = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/late-cookie") -> {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                        val cookie = if (deleteCookie) "resource_token=; Max-Age=0; Path=/"
+                            else "resource_token=synthetic-old; Path=/; HttpOnly"
+                        exchange.responseHeaders.add("Set-Cookie", cookie)
+                    }
+                    exchange.requestURI.path.endsWith("/seed-cookie") ->
+                        exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-current; Path=/; HttpOnly")
+                    exchange.requestURI.path.endsWith("/probe-cookie") -> observedCookies +=
+                        exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.single().orEmpty()
+                }
+                exchange.reply(200, "{}")
+            }
+            val late = async(kotlinx.coroutines.Dispatchers.IO) { repo.authedRequest(listOf("late-cookie")) }
+            try {
+                assertTrue(entered.await(8, TimeUnit.SECONDS))
+                if (deleteCookie) assertTrue(repo.logout())
+                // 保持同一服务地址直接重登，不能让 connectServer 的清理替代认证提交边界。
+                assertTrue(repo.login("${api.base}/a", "member-7", "synthetic") is LoginOutcome.Success)
+                val current = repo.agentConversationSession.value
+                assertTrue(repo.authedRequest(listOf("seed-cookie")).isSuccess)
+                assertEquals("resource_token=synthetic-current", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+                assertEquals(listOf("resource_token=synthetic-current"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+                release.countDown()
+                late.await()
+                assertSame(current, repo.agentConversationSession.value)
+                assertTrue(repo.authedRequest(listOf("probe-cookie")).isSuccess)
+                assertEquals(listOf("resource_token=synthetic-current"), observedCookies.toList())
+                assertEquals("resource_token=synthetic-current", repo.buildPlaybackHeaders("${api.base}/a/api/v1/probe-cookie")["Cookie"])
+                assertEquals(listOf("resource_token=synthetic-current"), repo.exportOriginCookieEntries().map { it.substringBefore(';') })
+            } finally { release.countDown(); late.cancel() }
+        }
+    }
+
+    /** 合成历史保留空行、显式空片段与完整选择布局，用于真实 HTTP 解码和组合回归。 */
+    private fun agentHistoryEnvelope(): String = """{"success":true,"message":"ok","data":{"session_id":"session","is_processing":false,"messages":[{"id":"assistant","role":"assistant","content":"before","createdAt":1000.125,"status":"done","segments":[],"choices":[{"id":"choice","title":"title","prompt":"prompt","buttons":[],"button_rows":[[{"label":"label","callback_data":"encoded","description":"detail"}]]}]},{"id":"empty","role":"assistant","content":"","createdAt":1001.5,"status":"done"}]}}"""
+
+    /** 标准现代 callback 回执，整数和显式 null 来源在后续请求中保持 JSON 类型。 */
+    private fun agentCallbackEnvelope(): String = """{"success":true,"message":"ok","data":{"message":"selected prompt","already_selected":false,"display_message":"label","traditional":false,"session_id":"session","original_message_id":7,"original_chat_id":null,"choice_selection":{"choice_id":"choice","selected_label":"label","selected_value":"value","selected_description":"detail"},"feedback":{"request_id":"choice","selected_label":"label","selected_value":"value","selected_description":"detail"}}}"""
+
     /** 独立内存存储，关闭凭据持久化以避免调用宿主机不存在的 Android Keystore。 */
-    private fun repository(): MoviePilotRepository = MoviePilotRepository(MemoryContext.create()).also {
+    private fun repository(): MoviePilotRepository = testRepository(MemoryContext.create()).also {
         it.secretStore.keepLogin = false
-        it.secretStore.rememberCredentials = false
     }
 }
 
@@ -3369,12 +5249,406 @@ private class ApiFixture : AutoCloseable {
         this.account = account
         val url = repo.connectServer("$base/$instance").getOrThrow()
         check(repo.login(url, "member-$account", "synthetic") is LoginOutcome.Success)
+        // 模拟根页面成功后的图片与 Cookie bootstrap；登录本身在激活时同步返回。
+        repo.refreshGlobalImageSettings(url)
+        repo.primeResourceCookie()
     }
 
     /** 停止本案例全部 HTTP 工作线程。 */
     override fun close() {
         server.shutdown()
         if (handlerErrors.isNotEmpty()) throw AssertionError("回环合同处理失败", handlerErrors.first())
+    }
+}
+
+/** 真实登录、历史和可逐批放行的回环 SSE 服务，不替换 Repository、OkHttp 或 Rust 分帧。 */
+private class AgentControllerSseFixture(private val stagedHistory: Boolean = false) : AutoCloseable {
+    private val historyRequests = java.util.concurrent.LinkedBlockingQueue<AgentControllerHistoryRequest>()
+    private val stopRequests = java.util.concurrent.LinkedBlockingQueue<AgentControllerStopRequest>()
+    private val historyCount = java.util.concurrent.atomic.AtomicInteger()
+    val historyCalls = CopyOnWriteArrayList<okhttp3.Call>()
+    val maxHistoryInFlight = java.util.concurrent.atomic.AtomicInteger()
+    private val activeHistoryCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
+    private val executor = java.util.concurrent.Executors.newCachedThreadPool()
+    private val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<java.net.Socket>()
+    private val streams = java.util.concurrent.ConcurrentHashMap<String, AgentControllerLiveSse>()
+    private val ready = mapOf(
+        "main" to kotlinx.coroutines.CompletableDeferred<AgentControllerLiveSse>(),
+        "parallel" to kotlinx.coroutines.CompletableDeferred<AgentControllerLiveSse>(),
+    )
+    private val calls = java.util.concurrent.ConcurrentHashMap<String, AgentControllerObservedCall>()
+    private val callsByInstance = java.util.concurrent.ConcurrentHashMap<okhttp3.Call, AgentControllerObservedCall>()
+    private val handlerErrors = CopyOnWriteArrayList<Throwable>()
+    private var observedClient: okhttp3.OkHttpClient? = null
+    @Volatile private var closing = false
+    val requests = CopyOnWriteArrayList<Pair<String, String>>()
+    /** 使用系统分配的回环端口，凭据和流均限定同一合成实例。 */
+    val base: String get() = "http://127.0.0.1:${server.localPort}"
+    private val acceptor = Thread({ acceptConnections() }, "synthetic-agent-sse-acceptor")
+
+    init {
+        acceptor.isDaemon = true
+        acceptor.start()
+    }
+
+    /** 只接受本案例回环连接，每个 HTTP 请求独占线程，两个 SSE 的阶段等待互不阻塞。 */
+    private fun acceptConnections() {
+        while (!closing) {
+            val socket = try { server.accept() } catch (failure: java.net.SocketException) {
+                if (!closing) handlerErrors += failure
+                return
+            }
+            if (closing) { socket.close(); return }
+            sockets += socket
+            executor.execute {
+                try {
+                    socket.soTimeout = 5_000
+                    handle(AgentControllerHttpExchange.read(socket))
+                } catch (failure: Throwable) {
+                    if (!closing) handlerErrors += failure
+                } finally {
+                    sockets.remove(socket)
+                    socket.close()
+                }
+            }
+        }
+    }
+
+    /** 仅附加生产客户端的事件观察器，保留原认证、Cookie、请求和响应处理。 */
+    fun observeTransport(transport: NativeHttpTransport) {
+        val field = NativeHttpTransport::class.java.getDeclaredField("defaultClient").apply { isAccessible = true }
+        val original = field.get(transport) as okhttp3.OkHttpClient
+        val client = original.newBuilder().eventListener(object : okhttp3.EventListener() {
+            /** 通过实际 POST 正文区分同 URL 的两个 Call，而不是以最近一次请求推断归属。 */
+            override fun callStart(call: okhttp3.Call) {
+                if (call.request().url.encodedPath.endsWith("/message/agent/sessions/session")) {
+                    historyCalls.add(call); activeHistoryCalls.add(call)
+                    maxHistoryInFlight.accumulateAndGet(activeHistoryCalls.size, ::maxOf)
+                    return
+                }
+                if (!call.request().url.encodedPath.endsWith("/message/agent/stream")) return
+                val body = okio.Buffer()
+                requireNotNull(call.request().body).writeTo(body)
+                val name = Json.parseToJsonElement(body.readUtf8()).jsonObject.getValue("text").jsonPrimitive.content
+                val observed = AgentControllerObservedCall(call)
+                check(calls.putIfAbsent(name, observed) == null) { "合成流不得被自动重试或重复请求" }
+                callsByInstance[call] = observed
+            }
+
+            /** 记录真实响应体读完，不能用业务 done 或 Job 完成代替 HTTP 终态。 */
+            override fun callEnd(call: okhttp3.Call) {
+                activeHistoryCalls.remove(call)
+                callsByInstance[call]?.finish(false)
+            }
+
+            /** 记录取消或网络错误对应的实际 Call 结束。 */
+            override fun callFailed(call: okhttp3.Call, ioe: java.io.IOException) {
+                activeHistoryCalls.remove(call)
+                callsByInstance[call]?.finish(true)
+            }
+        }).build()
+        observedClient = client
+        field.set(transport, client)
+    }
+
+    /** 等待真实 HTTP 请求建立，再向该响应体安排下一批 SSE 字节。 */
+    suspend fun stream(name: String): AgentControllerLiveSse = withTimeout(5_000) {
+        ready.getValue(name).await()
+    }
+
+    /** 已到达服务端的流必然先经过客户端 callStart，返回原 Call 供中途隔离断言。 */
+    fun call(name: String): AgentControllerObservedCall = requireNotNull(calls[name])
+
+    /** 等待服务器确实收到下一次 GET，响应由案例明确放行，不替代生产恢复触发。 */
+    suspend fun history(): AgentControllerHistoryRequest = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        requireNotNull(historyRequests.poll(5, TimeUnit.SECONDS)) { "未收到后台状态确认 GET" }
+    }
+
+    /** 等待真实停止 POST 到达服务端，之后由案例放行原会话的回执。 */
+    suspend fun stop(): AgentControllerStopRequest = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        requireNotNull(stopRequests.poll(5, TimeUnit.SECONDS)) { "未收到后台停止 POST" }
+    }
+
+    /** 正式协议回执只包含合成身份，所有 Agent 请求由同一个真实服务端处理。 */
+    private fun handle(exchange: AgentControllerHttpExchange) {
+        try {
+            val path = exchange.path
+            requests += exchange.requestMethod to path
+            val body = exchange.body
+            if (path.contains("/message/agent/")) {
+                check(exchange.header("Authorization") == "Bearer synthetic-controller-session")
+            }
+            when {
+                path.endsWith("/login/access-token") -> reply(exchange,
+                    """{"access_token":"synthetic-controller-session","user_name":"synthetic-member","user_id":7,"super_user":true,"permissions":{}}""")
+                path.endsWith("/user/current") -> reply(exchange,
+                    """{"id":7,"name":"synthetic-member","is_superuser":true,"permissions":{}}""")
+                path.endsWith("/media/source") -> reply(exchange, "{}")
+                path.endsWith("/system/global") -> reply(exchange,
+                    """{"success":true,"data":{"GLOBAL_IMAGE_CACHE":false,"TMDB_IMAGE_DOMAIN":"image.tmdb.org","BANGUMI_PROXY_ENABLE":false,"BANGUMI_IMAGE_DOMAIN":""}}""")
+                path.endsWith("/message/agent/sessions/session/stop") -> {
+                    check(exchange.requestMethod == "POST")
+                    val pending = AgentControllerStopRequest()
+                    stopRequests.put(pending)
+                    val response = pending.awaitResponse()
+                    reply(exchange, response.second, response.first)
+                }
+                path.endsWith("/message/agent/sessions/session") -> {
+                    if (stagedHistory || historyCount.getAndIncrement() > 0) {
+                        val pending = AgentControllerHistoryRequest()
+                        historyRequests.put(pending)
+                        val response = pending.awaitResponse()
+                        reply(exchange, response.second, response.first)
+                    } else reply(exchange,
+                        """{"success":true,"message":"","data":{"session_id":"session","is_processing":false,"messages":[{"id":"history-wire","role":"assistant","createdAt":1000,"content":"历史保持","status":"done"}]}}""")
+                }
+                path.endsWith("/message/agent/stream") -> {
+                    check(exchange.requestMethod == "POST")
+                    check(exchange.header("X-MoviePilot-Agent-Interaction") == "1")
+                    val payload = Json.parseToJsonElement(body).jsonObject
+                    check(payload.getValue("session_id").jsonPrimitive.content == "session")
+                    val name = payload.getValue("text").jsonPrimitive.content
+                    val stream = AgentControllerLiveSse()
+                    check(streams.putIfAbsent(name, stream) == null)
+                    ready.getValue(name).complete(stream)
+                    stream.serve(exchange)
+                }
+                else -> reply(exchange, "{}", 404)
+            }
+        } catch (error: Throwable) {
+            if (!closing) handlerErrors += error
+            exchange.close()
+        }
+    }
+
+    /** 完整 REST 信封经真实 HTTP 返回，历史和登录不通过 Controller 的直接替身注入。 */
+    private fun reply(exchange: AgentControllerHttpExchange, body: String, status: Int = 200) =
+        exchange.replyJson(body, status)
+
+    /** 撤销本案例所有阶段等待和网络资源，既不触及用户服务，也不遗留挂起线程。 */
+    override fun close() {
+        closing = true
+        streams.values.forEach { it.finish() }
+        observedClient?.dispatcher?.cancelAll()
+        observedClient?.connectionPool?.evictAll()
+        server.close()
+        sockets.forEach { it.close() }
+        acceptor.join(5_000)
+        check(!acceptor.isAlive) { "合成 SSE 接收线程未退出" }
+        executor.shutdownNow()
+        check(executor.awaitTermination(5, TimeUnit.SECONDS)) { "合成 SSE 服务未退出" }
+        observedClient?.dispatcher?.executorService?.shutdownNow()
+        if (handlerErrors.isNotEmpty()) throw AssertionError("分阶段 SSE 服务合同失败", handlerErrors.first())
+    }
+}
+
+/** 原停止请求的有限应答闸门，不注入 Controller 的归属、门禁或恢复状态。 */
+private class AgentControllerStopRequest {
+    private val response = java.util.concurrent.ArrayBlockingQueue<Pair<Int, String>>(1)
+    /** 三种真实 HTTP 回执均由严格生产停止解码器解释。 */
+    fun reply(outcome: String) {
+        val receipt = if (outcome == "failure") 500 to """{"success":false,"message":"synthetic old stop"}"""
+            else 200 to """{"success":true,"data":{"stopped":${outcome == "true"}}}"""
+        check(response.offer(receipt))
+    }
+    /** 本地服务线程的等待有界，关闭夹具将中断未放行响应。 */
+    fun awaitResponse(): Pair<Int, String> = requireNotNull(response.poll(10, TimeUnit.SECONDS)) { "停止 POST 未放行" }
+}
+
+/** 一次真正 GET 的应答资格；只控制远端正式信封和完成顺序，不执行客户端恢复逻辑。 */
+private class AgentControllerHistoryRequest {
+    private val response = java.util.concurrent.ArrayBlockingQueue<Pair<Int, String>>(1)
+    /** 交付严格详情，空 true 模拟仍在后台执行，非空 false 模拟最终落盘。 */
+    fun reply(processing: Boolean, content: String? = null) {
+        val messages = if (content == null) "[]" else """[{"id":"history-wire","role":"assistant","createdAt":1000,"content":${kotlinx.serialization.json.JsonPrimitive(content)},"status":"done"}]"""
+        replyRaw("""{"success":true,"message":"","data":{"session_id":"session","is_processing":$processing,"messages":$messages}}""")
+    }
+    /** 提供真实 HTTP/业务失败，验证生产严格解码不能降级为 false。 */
+    fun replyRaw(body: String, status: Int = 200) { check(response.offer(status to body)) }
+    /** 服务器线程仅等待当前请求，所有等待都有上限并随夹具关闭退出。 */
+    fun awaitResponse(): Pair<Int, String> = requireNotNull(response.poll(10, TimeUnit.SECONDS)) { "状态 GET 未放行" }
+}
+
+/** 有限 HTTP/1.1 夹具只支持本测试需要的定长请求、JSON 响应和 chunked SSE。 */
+private class AgentControllerHttpExchange private constructor(
+    private val socket: java.net.Socket,
+    val requestMethod: String,
+    val path: String,
+    private val headers: Map<String, String>,
+    val body: String,
+) {
+    private val output = socket.getOutputStream().buffered()
+
+    /** 请求头名称不区分大小写，重复头已在解析阶段拒绝。 */
+    fun header(name: String): String? = headers[name.lowercase(java.util.Locale.ROOT)]
+
+    /** 返回完整定长 JSON 并声明关闭连接，服务端不需要推断下一请求的边界。 */
+    fun replyJson(body: String, status: Int) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val reason = if (status == 200) "OK" else "Not Found"
+        output.write(("HTTP/1.1 $status $reason\r\nContent-Type: application/json; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.flush()
+    }
+
+    /** 立即发送真实 SSE 响应头，但只有测试显式放行后才发送正文批次。 */
+    fun beginSse() {
+        output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n" +
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 每批使用真实 HTTP chunk 封装，字节长度按 UTF-8 计算而不是按 Kotlin 字符数。 */
+    fun writeSse(events: List<String>) {
+        val bytes = events.joinToString("") { "data: $it\n\n" }.toByteArray(Charsets.UTF_8)
+        check(bytes.isNotEmpty()) { "空批次不能冒充 HTTP EOF" }
+        output.write("${bytes.size.toString(16)}\r\n".toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.write("\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 正常 EOF 必须发送 chunked 结束标记，不能以截断 socket 冒充成功传输。 */
+    fun finishSse() {
+        output.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    /** 只关闭本请求对应的回环连接，失败和清理路径可以重复调用。 */
+    fun close() { socket.close() }
+
+    companion object {
+        /** 严格消费完整请求头及 Content-Length 正文后才调度业务，坏长度或分块请求明确失败。 */
+        fun read(socket: java.net.Socket): AgentControllerHttpExchange {
+            val input = socket.getInputStream().buffered()
+            var headerBytes = 0
+            /** 按 CRLF 读取 ASCII 头行，限制累计大小并拒绝提前 EOF 或裸 LF。 */
+            fun line(): String {
+                val bytes = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val byte = input.read()
+                    check(byte >= 0) { "HTTP 请求头提前结束" }
+                    check(++headerBytes <= 65_536) { "HTTP 请求头超限" }
+                    if (byte == 13) {
+                        check(input.read() == 10) { "HTTP 头行必须以 CRLF 结束" }
+                        check(++headerBytes <= 65_536)
+                        return bytes.toString(Charsets.US_ASCII.name())
+                    }
+                    check(byte in 32..126 || byte == 9) { "HTTP 请求头包含非法字节" }
+                    bytes.write(byte)
+                }
+            }
+            val request = line().split(' ')
+            check(request.size == 3 && request[2] == "HTTP/1.1" && request[1].startsWith('/')) {
+                "只接受 origin-form HTTP/1.1 请求"
+            }
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val row = line()
+                if (row.isEmpty()) break
+                val colon = row.indexOf(':')
+                check(colon > 0 && !row.first().isWhitespace()) { "HTTP 头字段格式错误" }
+                val name = row.substring(0, colon).lowercase(java.util.Locale.ROOT)
+                check(name.matches(Regex("[a-z0-9!#$%&'*+.^_`|~-]+"))) { "HTTP 头名称无效" }
+                check(headers.put(name, row.substring(colon + 1).trim()) == null) { "夹具不接受重复 HTTP 头" }
+            }
+            check("transfer-encoding" !in headers) { "夹具请求必须使用明确 Content-Length" }
+            val rawLength = headers["content-length"]
+            check(request[0] != "POST" || rawLength != null) { "POST 请求必须声明完整正文长度" }
+            check(rawLength == null || rawLength.matches(Regex("[0-9]+"))) { "HTTP 请求长度格式错误" }
+            val length = rawLength?.toIntOrNull() ?: if (rawLength == null) 0 else error("HTTP 请求长度溢出")
+            check(length in 0..1_048_576) { "HTTP 请求正文超限" }
+            val bytes = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val count = input.read(bytes, offset, length - offset)
+                check(count > 0) { "HTTP 请求正文提前结束" }
+                offset += count
+            }
+            return AgentControllerHttpExchange(socket, request[0], URI(request[1]).path, headers,
+                bytes.toString(Charsets.UTF_8))
+        }
+    }
+}
+
+/** 服务端待发送的一批字节或 EOF，flush 回执与客户端归约确认是两个不同阶段。 */
+private class AgentControllerSseBatch(val events: List<String>, val eof: Boolean = false) {
+    val flushed = CountDownLatch(1)
+    val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+}
+
+/** 同一 HTTP 响应体由测试显式放行，未安排尾帧时绝不自动发送自有 done 或 EOF。 */
+private class AgentControllerLiveSse {
+    private val pending = java.util.concurrent.LinkedBlockingQueue<AgentControllerSseBatch>()
+    private val finishing = java.util.concurrent.atomic.AtomicBoolean()
+    private val ended = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** 同步确认字节已写入真实 socket，随后测试仍须等待 Controller 的实际呈现更新。 */
+    fun write(vararg events: String) {
+        check(!ended.get()) { "真实 SSE 响应体已结束" }
+        val batch = AgentControllerSseBatch(events.toList())
+        pending.put(batch)
+        check(batch.flushed.await(5, TimeUnit.SECONDS)) { "SSE 字节未按阶段发出" }
+        batch.failure.get()?.let { throw AssertionError("SSE 阶段写入失败", it) }
+    }
+
+    /** 明确允许真实 chunked EOF；重复清理不会再次创建业务事件或测试请求。 */
+    fun finish() {
+        if (finishing.compareAndSet(false, true)) pending.offer(AgentControllerSseBatch(emptyList(), true))
+    }
+
+    /** 仅服务端线程写 HTTP 正文，队列等待把外来帧和自有后续帧分成可断言的阶段。 */
+    fun serve(exchange: AgentControllerHttpExchange) {
+        exchange.beginSse()
+        try {
+            while (true) {
+                val batch = pending.take()
+                try {
+                    if (batch.eof) {
+                        exchange.finishSse()
+                        break
+                    }
+                    exchange.writeSse(batch.events)
+                } catch (failure: Throwable) {
+                    batch.failure.set(failure)
+                    throw failure
+                } finally { batch.flushed.countDown() }
+            }
+        } catch (_: java.io.IOException) {
+            // 坏帧或场景退出会由生产 awaitClose 关闭客户端 socket，服务端断连本身不是夹具合同失败。
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            ended.set(true)
+            exchange.close()
+            val remaining = mutableListOf<AgentControllerSseBatch>()
+            pending.drainTo(remaining)
+            remaining.forEach {
+                it.failure.set(IllegalStateException("SSE 响应体已关闭"))
+                it.flushed.countDown()
+            }
+        }
+    }
+}
+
+/** 不以消息状态猜测网络结束，独立观察同一个 OkHttp Call 的终止与失败次数。 */
+private class AgentControllerObservedCall(val call: okhttp3.Call) {
+    private val finished = CountDownLatch(1)
+    val terminations = java.util.concurrent.atomic.AtomicInteger()
+    val failures = java.util.concurrent.atomic.AtomicInteger()
+
+    /** 每次真实网络终态分别计数，重复终止会使回归明确失败。 */
+    fun finish(failed: Boolean) {
+        if (failed) failures.incrementAndGet()
+        terminations.incrementAndGet()
+        finished.countDown()
+    }
+
+    /** 有界等待实际 socket 生命周期结束，不用 Job 状态或固定延迟替代。 */
+    suspend fun awaitFinished() = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        check(finished.await(5, TimeUnit.SECONDS)) { "真实 Call 未结束" }
     }
 }
 
@@ -3396,11 +5670,13 @@ private class TestExchange(request: RecordedRequest) {
 /** JVM 平台替身只替换 Context/偏好接口，网络、会话和 Rust 算法仍使用生产实现。 */
 private class MemoryContext : ContextWrapper(null) {
     private lateinit var stores: MutableMap<String, SharedPreferences>
+    var rejectCommits: Boolean = false
+    var rejectWidgetJournalWrites: Boolean = false
     /** 返回本案例自身，避免委托到无 Android Runtime 的父上下文。 */
     override fun getApplicationContext(): Context = this
     /** 按偏好文件隔离内存值，与 Android SharedPreferences 的立即可见语义一致。 */
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-        stores.getOrPut(name) { memoryPreferences() }
+        stores.getOrPut(name) { memoryPreferences { !rejectCommits } }
 
     companion object {
         /** 绕过 android.jar 的占位构造器；实际测试不执行任何 Android 系统服务。 */
@@ -3410,31 +5686,54 @@ private class MemoryContext : ContextWrapper(null) {
             return (type.getMethod("allocateInstance", Class::class.java)
                 .invoke(field.get(null), MemoryContext::class.java) as MemoryContext).also {
                 it.stores = java.util.concurrent.ConcurrentHashMap()
+                val owner = it
+                NativeWidgetSessionStore.useJournalForTesting(it, object : WidgetSessionJournal {
+                    private var record: WidgetSessionRecord? = null
+                    /** 内存介质仅用于既有 JVM 网络测试，耐久语义另由真实文件专项测试覆盖。 */
+                    override fun read(): WidgetSessionRecord? = record
+                    /** 故障注入必须保留旧介质内容，模拟未能开始耐久写入。 */
+                    override fun write(record: WidgetSessionRecord?) {
+                        check(!owner.rejectWidgetJournalWrites) { "synthetic widget storage failure" }
+                        this.record = record
+                    }
+                })
             }
         }
     }
 }
 
 /** 用动态接口替身实现偏好读写，不模拟生产认证或传输逻辑。 */
-private fun memoryPreferences(): SharedPreferences {
+private fun memoryPreferences(canCommit: () -> Boolean): SharedPreferences {
     val values = java.util.concurrent.ConcurrentHashMap<String, Any>()
-    lateinit var editor: SharedPreferences.Editor
-    editor = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
-        arrayOf(SharedPreferences.Editor::class.java)) { _, method, args ->
-        when (method.name) {
-            "apply" -> null
-            "commit" -> true
-            "clear" -> { values.clear(); editor }
-            "remove" -> { values.remove(args!![0]); editor }
-            else -> { if (method.name.startsWith("put")) {
-                if (args!![1] == null) values.remove(args[0]) else values[args[0] as String] = args[1]
-            }; editor }
-        }
-    } as SharedPreferences.Editor
+    /** 新建待提交编辑器；commit 失败仍先变更当前内存视图，模拟 Android SharedPreferences 行为。 */
+    fun editor(): SharedPreferences.Editor {
+        val pending = linkedMapOf<String, Any?>()
+        var clearsAll = false
+        lateinit var current: SharedPreferences.Editor
+        current = Proxy.newProxyInstance(SharedPreferences.Editor::class.java.classLoader,
+            arrayOf(SharedPreferences.Editor::class.java)) { _, method, args ->
+            when (method.name) {
+                "clear" -> { clearsAll = true; current }
+                "remove" -> { pending[args!![0] as String] = null; current }
+                "apply", "commit" -> {
+                    if (clearsAll) values.clear()
+                    pending.forEach { (key, value) ->
+                        if (value == null) values.remove(key) else values[key] = value
+                    }
+                    if (method.name == "commit") canCommit() else null
+                }
+                else -> {
+                    if (method.name.startsWith("put")) pending[args!![0] as String] = args[1]
+                    current
+                }
+            }
+        } as SharedPreferences.Editor
+        return current
+    }
     return Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
         arrayOf(SharedPreferences::class.java)) { _, method, args ->
         when (method.name) {
-            "edit" -> editor
+            "edit" -> editor()
             "getAll" -> values.toMap()
             "contains" -> values.containsKey(args!![0])
             else -> if (method.name.startsWith("get")) values[args!![0]] ?: args[1] else null
@@ -3442,3 +5741,8 @@ private fun memoryPreferences(): SharedPreferences {
     } as SharedPreferences
 
 }
+
+/** 仅测试显式注入独立日志介质；网络、存储提交和生产秘密读取均保持真实实现。 */
+private fun testRepository(context: Context, cipher: NativeSecretCipher = AndroidKeystoreSecretCipher()): MoviePilotRepository = MoviePilotRepository(context,
+    NativeSecretStore(context.getSharedPreferences("mp_native_secure_store", Context.MODE_PRIVATE),
+        cipher, TestAuthenticationJournal()))

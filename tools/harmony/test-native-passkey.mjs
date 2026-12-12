@@ -25,8 +25,12 @@ const ts = require(compilerPath)
 const instance = 'https://instance.example/moviepilot'
 const b64 = bytes => Buffer.from(bytes).toString('base64url')
 
+/** 新会话依赖保持真实实现，只有列出的同目录纯模块允许递归加载。 */
+const agentPureImports = new Set(['./AgentConversationModel', './AgentConversationAdapter',
+  './AgentConversationCallbacks', './AgentConversationController'])
+
 /** 只替换操作系统能力，实际协议解析、请求转换和错误映射保持产品源码。 */
-function load(name, mocks) {
+function load(name, mocks, pureModules = new Map()) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', `${name}.ets`), 'utf8')
   const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
@@ -37,6 +41,12 @@ function load(name, mocks) {
     exports, Uint8Array, canIUse: () => mocks.supported !== false,
     require: name => {
       if (mocks.imports?.[name]) return mocks.imports[name]
+      if (agentPureImports.has(name)) {
+        if (!pureModules.has(name)) {
+          pureModules.set(name, load(name.slice(2), { ...mocks, moduleExports: true }, pureModules))
+        }
+        return pureModules.get(name)
+      }
       // 排期缓存按需初始化，通行密钥用例无需启动订阅专用模块。
       if (name === './SubscribeAirSchedule') return {}
       if (name === '@kit.ArkTS') return { util: {
@@ -54,7 +64,7 @@ function load(name, mocks) {
       throw new Error(`unexpected OS import: ${name}`)
     },
   })
-  return exports[name]
+  return mocks.moduleExports ? exports : exports[name]
 }
 
 /** 为本地实例构造合成服务器挑战，凭据和签名从不接触真实用户。 */
@@ -145,10 +155,12 @@ test('unsupported systems, cancel and expiry fail closed without browser fallbac
 /** 实际仓库执行原生 REST 协议，仅替换网络、系统关联与 Rust 地址边界。 */
 function repositoryHarness(current = { id: 7, name: 'member', is_active: true }) {
   const paths = []
+  const permissionContract = load('HarmonyPermissions', { imports: {}, moduleExports: true })
   const manager = { hydrateOrigin: async () => {}, refreshIfNeeded: async () => {} }
   const transport = class {
     isAllowSelfSigned() { return false }
     setBaseUrl() {}
+    setSessionToken() {}
     clearCookies() {}
     async execute(url) {
       paths.push(url)
@@ -169,19 +181,33 @@ function repositoryHarness(current = { id: 7, name: 'member', is_active: true })
       normalizeServerAddress: value => value.replace(/\/+$/, ''),
       buildV3EndpointUrl: (base, path) => `${base}/api/v1/${path.join('/')}`,
       detectCloudflareAccessChallenge: () => ({ isChallenge: false }),
+      evaluatePermissionsJson: raw => {
+        const parsed = JSON.parse(raw)
+        return JSON.stringify({
+          discovery: parsed.discovery ?? true, search: parsed.search ?? true,
+          subscribe: parsed.subscribe ?? true, manage: parsed.manage ?? false,
+          admin: false, features: parsed.features ?? {},
+        })
+      },
     } },
+    './HarmonyPermissions': permissionContract,
     './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => manager } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: protocol },
     './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: load('NativePasskeyAuthenticator', {}) },
-    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '' }) } },
+    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ loadString: async () => '', invalidateAuthWrites() {},
+      async commitAuthSession(session, creds, remember, valid, committed) { if (!valid()) return false; committed(); return true } }) } },
   } })
   return { repo: new repository(), paths }
 }
 
-test('native repository activates only the current instance verified identity', async () => {
+test('native repository commits only the current instance verified identity', async () => {
   const { repo, paths } = repositoryHarness()
   const result = await repo.loginWithNativePasskey(instance, '', async () => '{"type":"public-key","id":"local"}', () => true)
   assert.equal(result.success, true)
+  assert.equal(result.permissionState.status, 'resolved')
+  assert.equal(result.permissionState.permissions.search, true)
+  assert.equal(repo.token, '')
+  assert.equal(await repo.commitLogin(result, true, false, null, null, () => true), true)
   assert.equal(repo.token, 'synthetic-native')
   assert.equal(repo.baseUrl, instance)
   assert.equal(paths.filter(path => path.endsWith('/finish')).length, 1)

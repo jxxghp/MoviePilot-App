@@ -496,6 +496,11 @@ test('详情页提交异常可恢复并保留草稿；离页后的迟到响应�
 
 /** 编译设置页的真实草稿方法，界面框架和传输通过显式边界替换。 */
 function settingsPage(repo) {
+  // 本组聚焦规则草稿；其他可写项仍必须提供完整成功的读取边界，不借缺方法伪造空配置。
+  repo.fetchSystemSettingNumberArray ??= async () => []
+  repo.fetchSystemSettingString ??= async (_key, fallback) => fallback
+  repo.fetchSystemSettingBool ??= async (_key, fallback) => fallback
+  repo.saveSystemSettingNumberArray ??= async () => true
   const source = fs.readFileSync(path.join(root, 'harmony/features/settings/src/main/ets/SettingsPages.ets'), 'utf8')
   const logic = source.slice(source.indexOf('  private async openSubscribeSearchSettings()'), source.indexOf('  private async saveCrud()'))
   const compiled = ts.transpileModule(`exports.Page = class { ${logic} }`, {

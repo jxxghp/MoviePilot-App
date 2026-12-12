@@ -202,20 +202,60 @@ fun WorkflowsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
+    var editingBaseline by remember { mutableStateOf<WorkflowItemDto?>(null) }
+    var editReadError by remember { mutableStateOf<String?>(null) }
+    var isLoadingEdit by remember { mutableStateOf(false) }
+    var isSavingEdit by remember { mutableStateOf(false) }
+    var editReadTicket by remember { mutableStateOf(0) }
+    var myReadError by remember { mutableStateOf<String?>(null) }
+    var sharesReadError by remember { mutableStateOf<String?>(null) }
+    val readTickets = remember { intArrayOf(0, 0) }
     var confirmResetWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var confirmDeleteWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var forkedShareIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var forkingShareId by remember { mutableStateOf<Int?>(null) }
 
+    /** 失败保留已有列表；只有最新请求才能结束加载和更新错误状态。 */
     suspend fun loadPage(page: Int) {
-        if (page == 0) {
-            workflows = repository.fetchWorkflows()
-            isLoadingMy = false
-        } else {
-            shares = repository.fetchWorkflowShares(1)
-            isLoadingShares = false
+        val ticket = ++readTickets[page]
+        try {
+            if (page == 0) {
+                val result = repository.fetchWorkflows()
+                if (ticket == readTickets[page]) result.fold(
+                    onSuccess = { workflows = it; myReadError = null },
+                    onFailure = { myReadError = "工作流读取失败，请重试" },
+                )
+            } else {
+                val result = repository.fetchWorkflowShares(1)
+                if (ticket == readTickets[page]) result.fold(
+                    onSuccess = { shares = it; sharesReadError = null },
+                    onFailure = { sharesReadError = "社区分享读取失败，请重试" },
+                )
+            }
+        } finally {
+            if (ticket == readTickets[page]) {
+                if (page == 0) isLoadingMy = false else isLoadingShares = false
+                isRefreshing = false
+            }
         }
-        isRefreshing = false
+    }
+
+    /** 元数据编辑同样必须先取得完整详情，不能拿列表旧快照整体保存。 */
+    fun openWorkflowEditor(target: WorkflowItemDto) {
+        val ticket = ++editReadTicket
+        editingWorkflow = target
+        editingBaseline = null
+        editReadError = null
+        isLoadingEdit = true
+        scope.launch {
+            try {
+                val result = repository.fetchWorkflowDetail(target.id)
+                if (ticket == editReadTicket && editingWorkflow?.id == target.id) result.fold(
+                    onSuccess = { editingBaseline = it },
+                    onFailure = { editReadError = "完整工作流详情读取失败，请重试" },
+                )
+            } finally { if (ticket == editReadTicket) isLoadingEdit = false }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -273,8 +313,19 @@ fun WorkflowsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        val readError = if (pageIdx == 0) myReadError else sharesReadError
+                        if (readError != null) {
+                            item {
+                                CinematicPanel(padding = 16.dp, showsShadow = false) {
+                                    Column {
+                                        Text(readError, color = colors.danger)
+                                        TextButton(onClick = { scope.launch { loadPage(pageIdx) } }) { Text("重试读取") }
+                                    }
+                                }
+                            }
+                        }
                         if (pageIdx == 0) {
-                            if (workflows.isEmpty()) {
+                            if (workflows.isEmpty() && myReadError == null) {
                                 item {
                                     CinematicPanel(padding = 28.dp, showsShadow = false) {
                                         Column(
@@ -360,7 +411,7 @@ fun WorkflowsScreen(
                                                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
-                                                                editingWorkflow = wf
+                                                                openWorkflowEditor(wf)
                                                             },
                                                         )
                                                         DropdownMenuItem(
@@ -486,7 +537,7 @@ fun WorkflowsScreen(
                                 }
                             }
                         } else {
-                            if (shares.isEmpty()) {
+                            if (shares.isEmpty() && sharesReadError == null) {
                                 item {
                                     CinematicPanel(padding = 26.dp, showsShadow = false) {
                                         Text("暂无社区分享工作流，下拉可重新刷新。", color = colors.textSecondary, fontSize = 14.sp)
@@ -568,35 +619,55 @@ fun WorkflowsScreen(
         }
     }
 
-    if (showCreateSheet || editingWorkflow != null) {
+    if (editingWorkflow != null && editingBaseline == null) {
+        NativeGlassSheet(onDismissRequest = { if (!isSavingEdit) { editingWorkflow = null; editReadTicket++ } }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("读取完整工作流", color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                if (isLoadingEdit) CircularProgressIndicator(color = colors.accent)
+                editReadError?.let { Text(it, color = colors.danger) }
+                TextButton(onClick = { editingWorkflow?.let(::openWorkflowEditor) }, enabled = !isLoadingEdit) { Text("重试读取") }
+            }
+        }
+    }
+    if (showCreateSheet || editingBaseline != null) {
         WorkflowEditorSheet(
-            existing = editingWorkflow,
+            existing = editingBaseline,
+            isSaving = isSavingEdit,
             onDismiss = {
-                showCreateSheet = false
-                editingWorkflow = null
+                if (!isSavingEdit) {
+                    showCreateSheet = false
+                    editingWorkflow = null
+                    editingBaseline = null
+                    editReadTicket++
+                }
             },
             onSave = { name, desc, triggerType, timer, eventType ->
-                val target = editingWorkflow
-                scope.launch {
-                    val (ok, msg) = if (target == null) {
-                        repository.createWorkflow(name, desc, triggerType, timer, eventType)
-                    } else {
-                        repository.updateWorkflow(
-                            target.copy(
-                                name = name,
-                                description = desc,
-                                triggerType = triggerType,
-                                timer = if (triggerType == "timer") timer else "",
-                                eventType = if (triggerType == "event") eventType else "",
-                            ),
-                        )
-                    }
-                    if (ok) {
-                        showCreateSheet = false
-                        editingWorkflow = null
-                        loadPage(0)
-                    }
-                    snackbar?.showSnackbar(msg)
+                val target = editingBaseline
+                if (!isSavingEdit) scope.launch {
+                    isSavingEdit = true
+                    try {
+                        val (ok, msg) = if (target == null) {
+                            repository.createWorkflow(name, desc, triggerType, timer, eventType)
+                        } else {
+                            repository.updateWorkflow(
+                                target.copy(
+                                    name = name,
+                                    description = desc,
+                                    triggerType = triggerType,
+                                    timer = if (triggerType == "timer") timer else "",
+                                    eventType = if (triggerType == "event") eventType else "",
+                                ),
+                                baseline = target,
+                            ).let { it.success to it.message }
+                        }
+                        if (ok) {
+                            showCreateSheet = false
+                            editingWorkflow = null
+                            editingBaseline = null
+                            loadPage(0)
+                        }
+                        snackbar?.showSnackbar(msg)
+                    } finally { isSavingEdit = false }
                 }
             },
         )
@@ -653,10 +724,12 @@ fun WorkflowsScreen(
     }
 }
 
+/** 完整详情就绪后编辑元数据，保存期间冻结草稿并按回执决定是否关闭。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkflowEditorSheet(
     existing: WorkflowItemDto?,
+    isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, description: String, triggerType: String, timer: String, eventType: String) -> Unit,
 ) {
@@ -667,7 +740,7 @@ private fun WorkflowEditorSheet(
     var timer by remember(existing) { mutableStateOf(existing?.timer?.ifBlank { "0 */6 * * *" } ?: "0 */6 * * *") }
     var eventType by remember(existing) { mutableStateOf(existing?.eventType ?: "") }
 
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -686,21 +759,21 @@ private fun WorkflowEditorSheet(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = onDismiss, enabled = !isSaving) { Text("取消") }
             }
 
             NativeFormSection(title = "基本信息") {
                 NativeFormInputRow(
                     label = "工作流名称 *",
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { if (!isSaving) name = it },
                     placeholder = "输入工作流名称",
                 )
                 NativeFormDivider()
                 NativeFormMultilineRow(
                     label = "描述",
                     value = description,
-                    onValueChange = { description = it },
+                    onValueChange = { if (!isSaving) description = it },
                     placeholder = "可选描述说明",
                     minLines = 2,
                     maxLines = 4,
@@ -714,7 +787,7 @@ private fun WorkflowEditorSheet(
                         NativeAdaptivePill(
                             title = label,
                             selected = triggerType == id,
-                            onClick = { triggerType = id },
+                            onClick = { if (!isSaving) triggerType = id },
                         )
                     }
                 }
@@ -728,7 +801,7 @@ private fun WorkflowEditorSheet(
                     NativeFormInputRow(
                         label = "Cron 表达式",
                         value = timer,
-                        onValueChange = { timer = it },
+                        onValueChange = { if (!isSaving) timer = it },
                         placeholder = "0 */6 * * *",
                         monospace = true,
                     )
@@ -738,7 +811,7 @@ private fun WorkflowEditorSheet(
                     NativeFormInputRow(
                         label = "事件标识",
                         value = eventType,
-                        onValueChange = { eventType = it },
+                        onValueChange = { if (!isSaving) eventType = it },
                         placeholder = "transfer.complete",
                         monospace = true,
                     )
@@ -747,7 +820,7 @@ private fun WorkflowEditorSheet(
 
             Button(
                 onClick = { onSave(name.trim(), description.trim(), triggerType, timer.trim(), eventType.trim()) },
-                enabled = name.trim().isNotEmpty(),
+                enabled = !isSaving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                 modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
@@ -783,11 +856,16 @@ fun WorkflowCanvasScreen(
     val nodeHeightPx = with(density) { nodeHeightDp.dp.toPx() }
 
     var activeWorkflow by remember(workflow.id) { mutableStateOf(workflow) }
-    var nodes by remember(workflow.id) { mutableStateOf(resolveNonOverlappingNodes(workflow.actions)) }
-    var edges by remember(workflow.id) { mutableStateOf(workflow.flows) }
+    var nodes by remember(workflow.id) { mutableStateOf(if (repository == null) resolveNonOverlappingNodes(workflow.actions) else emptyList()) }
+    var edges by remember(workflow.id) { mutableStateOf(if (repository == null) workflow.flows else emptyList()) }
     var actionCatalog by remember { mutableStateOf<List<WorkflowActionCatalogDto>>(emptyList()) }
     var isLoadingDetail by remember(workflow.id) { mutableStateOf(repository != null && workflow.id > 0) }
     var isSaving by remember { mutableStateOf(false) }
+    var baseline by remember(workflow.id) { mutableStateOf<WorkflowItemDto?>(null) }
+    var detailError by remember(workflow.id) { mutableStateOf<String?>(null) }
+    var catalogError by remember(workflow.id) { mutableStateOf<String?>(null) }
+    var catalogLoaded by remember(workflow.id) { mutableStateOf(false) }
+    var isLoadingCatalog by remember(workflow.id) { mutableStateOf(false) }
     var hasUnsavedChanges by remember(workflow.id) { mutableStateOf(false) }
 
     var scale by remember { mutableFloatStateOf(0.86f) }
@@ -799,25 +877,46 @@ fun WorkflowCanvasScreen(
     var showNodeEditorSheet by remember { mutableStateOf(false) }
     var showLinkSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(workflow.id) {
-        if (repository != null && workflow.id > 0) {
-            coroutineScope {
-                launch {
-                    val detail = repository.fetchWorkflowDetail(workflow.id)
-                    if (detail != null) {
-                        activeWorkflow = detail
-                        nodes = resolveNonOverlappingNodes(detail.actions)
-                        edges = detail.flows
-                        hasUnsavedChanges = false
-                    }
-                    isLoadingDetail = false
-                }
-                launch {
-                    actionCatalog = repository.fetchWorkflowActionCatalog()
-                }
-            }
+    /** 完整详情成功前不展示列表快照为可编辑画布。 */
+    suspend fun loadDetail() {
+        val repo = repository ?: return
+        if (baseline != null) return
+        isLoadingDetail = true
+        try {
+            repo.fetchWorkflowDetail(workflow.id).fold(
+                onSuccess = { detail ->
+                    activeWorkflow = detail
+                    baseline = detail
+                    nodes = resolveNonOverlappingNodes(detail.actions)
+                    edges = detail.flows
+                    hasUnsavedChanges = false
+                    detailError = null
+                },
+                onFailure = { detailError = "完整工作流详情读取失败，请重试" },
+            )
+        } finally { isLoadingDetail = false }
+    }
+
+    /** 动作目录重试仅更新目录，保留画布中尚未保存的编辑。 */
+    suspend fun loadCatalog() {
+        val repo = repository ?: return
+        if (isLoadingCatalog) return
+        isLoadingCatalog = true
+        try {
+            repo.fetchWorkflowActionCatalog().fold(
+                onSuccess = { actionCatalog = it; catalogLoaded = true; catalogError = null },
+                onFailure = { catalogError = "动作目录读取失败，请重试" },
+            )
+        } finally { isLoadingCatalog = false }
+    }
+
+    LaunchedEffect(workflow.id, repository) {
+        if (repository != null && workflow.id > 0) coroutineScope {
+            launch { loadDetail() }
+            launch { loadCatalog() }
         }
     }
+    val canEdit = repository != null && baseline != null && !isLoadingDetail && !isSaving
 
     val selectedNode = nodes.firstOrNull { it.id == selectedNodeId }
     val (stateLabel, stateTone) = workflowStateMeta(activeWorkflow.state)
@@ -830,19 +929,24 @@ fun WorkflowCanvasScreen(
     }
     val isPaused = activeWorkflow.state.equals("P", ignoreCase = true)
 
+    /** 只有完整详情基线与实际编辑同时存在时才整体保存；失败保留当前草稿。 */
     fun saveCanvas() {
         val repo = repository ?: return
-        if (activeWorkflow.id <= 0 || isSaving) return
+        val original = baseline ?: return
+        if (activeWorkflow.id <= 0 || !canEdit || !hasUnsavedChanges) return
         isSaving = true
         scope.launch {
-            val payload = activeWorkflow.copy(actions = nodes, flows = edges)
-            val (ok, msg) = repo.updateWorkflow(payload)
-            isSaving = false
-            if (ok) {
-                activeWorkflow = payload
-                hasUnsavedChanges = false
-            }
-            snackbar?.showSnackbar(msg)
+            try {
+                val payload = activeWorkflow.copy(actions = nodes, flows = edges)
+                val result = repo.updateWorkflow(payload, baseline = original)
+                if (result.success) {
+                    val saved = payload.copy(definitionRevision = result.definitionRevision)
+                    activeWorkflow = saved
+                    baseline = saved
+                    hasUnsavedChanges = false
+                }
+                snackbar?.showSnackbar(result.message)
+            } finally { isSaving = false }
         }
     }
 
@@ -853,12 +957,12 @@ fun WorkflowCanvasScreen(
             onBack = onBack,
             actions = {
                 if (repository != null && activeWorkflow.id > 0) {
-                    ExpressiveHeaderActionButton(
+                    if (canEdit && catalogLoaded) ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.Add,
                         contentDescription = "添加动作节点",
                         onClick = { showAddNodeSheet = true },
                     )
-                    ExpressiveHeaderActionButton(
+                    if (canEdit && hasUnsavedChanges) ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.Save,
                         contentDescription = "保存画布",
                         onClick = { saveCanvas() },
@@ -877,6 +981,12 @@ fun WorkflowCanvasScreen(
             },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                if (catalogError != null) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(catalogError!!, color = colors.danger, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { scope.launch { loadCatalog() } }, enabled = !isLoadingCatalog) { Text("重试目录") }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compactHeight) 4.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1020,7 +1130,14 @@ fun WorkflowCanvasScreen(
                         }
                     }
 
-                    if (isLoadingDetail && nodes.isEmpty()) {
+                    if (detailError != null && baseline == null && !isLoadingDetail) {
+                        CinematicPanel(padding = 24.dp, modifier = Modifier.align(Alignment.Center).padding(24.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(detailError!!, color = colors.danger)
+                                TextButton(onClick = { scope.launch { loadDetail() } }) { Text("重试读取详情") }
+                            }
+                        }
+                    } else if (isLoadingDetail && nodes.isEmpty()) {
                         CircularProgressIndicator(
                             color = colors.accent,
                             modifier = Modifier.align(Alignment.Center),
@@ -1042,7 +1159,7 @@ fun WorkflowCanvasScreen(
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center,
                                 )
-                                if (repository != null) {
+                                if (canEdit && catalogLoaded) {
                                     NativeAdaptivePill(
                                         title = "添加动作节点",
                                         selected = true,
@@ -1083,8 +1200,8 @@ fun WorkflowCanvasScreen(
                                     color = if (isSelected) colors.accent else colors.borderSubtle.copy(alpha = 0.65f),
                                     shape = RoundedCornerShape(16.dp),
                                 )
-                                .pointerInput(node.id, scale) {
-                                    detectDragGestures(
+                                .pointerInput(node.id, scale, canEdit) {
+                                    if (canEdit) detectDragGestures(
                                         onDragStart = { selectedNodeId = node.id },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
@@ -1116,7 +1233,7 @@ fun WorkflowCanvasScreen(
             }
         }
 
-        if (selectedNode != null) {
+        if (selectedNode != null && canEdit) {
             CinematicPanel(
                 padding = if (compactHeight) 12.dp else 15.dp,
                 elevatedBlur = true,
@@ -1195,7 +1312,7 @@ fun WorkflowCanvasScreen(
         }
     }
 
-    if (showAddNodeSheet) {
+    if (showAddNodeSheet && canEdit && catalogLoaded) {
         WorkflowAddNodeSheet(
             catalog = actionCatalog,
             onDismiss = { showAddNodeSheet = false },
@@ -1231,7 +1348,7 @@ fun WorkflowCanvasScreen(
         )
     }
 
-    if (showNodeEditorSheet && selectedNode != null) {
+    if (showNodeEditorSheet && selectedNode != null && canEdit) {
         WorkflowNodeEditorSheet(
             node = selectedNode,
             onDismiss = { showNodeEditorSheet = false },
@@ -1243,7 +1360,7 @@ fun WorkflowCanvasScreen(
         )
     }
 
-    if (showLinkSheet && selectedNode != null) {
+    if (showLinkSheet && selectedNode != null && canEdit) {
         WorkflowNodeLinkSheet(
             sourceNode = selectedNode,
             allNodes = nodes,

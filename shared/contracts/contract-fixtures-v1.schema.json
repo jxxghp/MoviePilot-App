@@ -1,0 +1,731 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moviepilot.local/contracts/contract-fixtures-v1.schema.json",
+  "title": "共享黄金夹具结构 v1",
+  "description": "cases 为 Schema 正反例；sequences 以独立预期状态供生产适配器执行，不能由被测实现生成答案，机器形状校验不替代动作副作用验收。",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "const": 1
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Case"
+      }
+    },
+    "sequences": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/AgentSequence"
+          },
+          {
+            "$ref": "#/$defs/SettingsSequence"
+          },
+          {
+            "$ref": "#/$defs/DeviceSequence"
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "contractVersion",
+    "cases"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Case": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+\\.schema\\.json(#/\\$defs/[a-zA-Z0-9_]+)?$"
+        },
+        "instance": {
+          "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+        },
+        "valid": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "purpose",
+        "schema",
+        "instance",
+        "valid"
+      ],
+      "additionalProperties": false
+    },
+    "Environment": {
+      "type": "object",
+      "properties": {
+        "clockMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "authenticated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "clockMs",
+        "authenticated"
+      ],
+      "additionalProperties": false
+    },
+    "AgentAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "event"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/Event"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "frame"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/SSEFrame"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "callback"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/CallbackResponse"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "transport"
+            },
+            "raw": {
+              "type": "string"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            },
+            "controlHeader": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind",
+            "raw",
+            "context"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "history"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/SessionDetail"
+            },
+            "context": {
+              "$ref": "#/$defs/StreamContext"
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "context"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SettingsAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "readFailure"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "edit"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "save"
+            },
+            "outcomes": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AgentSequence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "const": "agent"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "object",
+          "properties": {
+            "clockMs": {
+              "type": "number",
+              "minimum": 0
+            },
+            "authenticated": {
+              "type": "boolean"
+            },
+            "mainRunId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "localAssistantId": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "clockMs",
+            "authenticated",
+            "mainRunId",
+            "sessionId"
+          ],
+          "additionalProperties": false
+        },
+        "initial": {
+          "type": "array",
+          "items": {
+            "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentAction"
+          }
+        },
+        "expected": {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "attachments": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Attachment"
+              }
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Choice"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Tool"
+              }
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Segment"
+              }
+            },
+            "followUpCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "choiceSelection": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/Selection"
+            },
+            "history": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+              }
+            },
+            "copyText": {
+              "type": "string"
+            },
+            "exportText": {
+              "type": "string"
+            },
+            "protectedOutput": {
+              "type": "string"
+            },
+            "mainStreamOpen": {
+              "type": "boolean"
+            },
+            "activeAssistantId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timeline": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+              }
+            },
+            "ignoredEventCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "uiMessageIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "recoveryRequired": {
+              "type": "boolean"
+            },
+            "isProcessing": {
+              "type": "boolean"
+            },
+            "roundTripMessages": {
+              "type": "array",
+              "items": {
+                "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+              }
+            },
+            "malformedEventCount": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "phase": {
+          "enum": [
+            "identity-history",
+            "full-events"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "domain",
+        "purpose",
+        "environment",
+        "initial",
+        "actions",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsSequence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "const": "settings"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        },
+        "initial": {
+          "type": "object",
+          "properties": {
+            "loaded": {
+              "type": "boolean"
+            },
+            "baseline": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+              }
+            }
+          },
+          "required": [
+            "loaded",
+            "baseline"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SettingsAction"
+          }
+        },
+        "expected": {
+          "type": "object",
+          "properties": {
+            "writes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+                }
+              }
+            },
+            "loaded": {
+              "type": "boolean"
+            },
+            "baseline": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/JsonValue"
+              }
+            }
+          },
+          "required": [
+            "writes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "domain",
+        "purpose",
+        "environment",
+        "initial",
+        "actions",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
+    "StreamContext": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "enum": [
+            "main",
+            "steeringAck"
+          ]
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "channel",
+        "runId",
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceSequence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "const": "device"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "object",
+          "properties": {
+            "platform": {
+              "enum": [
+                "ios",
+                "android",
+                "harmony"
+              ]
+            },
+            "permissions": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/PermissionStatus"
+              }
+            },
+            "features": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/FeatureReport"
+              }
+            }
+          },
+          "required": [
+            "platform",
+            "permissions",
+            "features"
+          ],
+          "additionalProperties": false
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "request": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/Request"
+              },
+              "driverOutcome": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "opened",
+                      "completed",
+                      "cancelled",
+                      "copied",
+                      "failed",
+                      "unavailable",
+                      "scheduled"
+                    ]
+                  },
+                  "errorCode": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mechanism": {
+                    "enum": [
+                      "system",
+                      "process"
+                    ]
+                  },
+                  "persistent": {
+                    "type": "boolean"
+                  },
+                  "files": {
+                    "type": "array",
+                    "description": "系统选择顺序及独立资源元数据；base64 是合成 reader 内容，sizeBytes 是 stat 结果，故意不等长用于读取完整性回归。不得直接作为 handler 成功输出。",
+                    "items": {
+                      "$ref": "plugin-device-v1.schema.json#/$defs/PickedFile"
+                    }
+                  },
+                  "readFailureIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "合成 reader 在此选择项失败，用于证明整批失败及超数量项不读取。"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "request",
+              "driverOutcome"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expected": {
+          "type": "object",
+          "properties": {
+            "results": {
+              "type": "array",
+              "items": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/Result"
+              }
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "shareOpened",
+                  "clipboardCopied",
+                  "notificationScheduled",
+                  "pickerOpened",
+                  "noSideEffect",
+                  "notificationDeliveryFailed",
+                  "notificationPublished"
+                ]
+              }
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/Event"
+              }
+            }
+          },
+          "required": [
+            "results",
+            "errors",
+            "effects"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "domain",
+        "purpose",
+        "environment",
+        "actions",
+        "expected"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
