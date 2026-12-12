@@ -87,7 +87,6 @@ import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
-import com.moviepilot.rustbridge.distinctMusicAlbums
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDetailDto
 import com.moviepilot.rustbridge.MusicAlbumDto
@@ -690,7 +689,8 @@ fun MusicArtistDetailScreen(
             detail?.lifeSpan?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
     }
-    val albums = detail?.albums.orEmpty().distinctMusicAlbums()
+    val albums = detail?.albums.orEmpty()
+    val albumItems = remember(albums) { buildMusicAlbumLazyItems(albums) }
 
     ExpressiveTintedScaffold(
         title = displayName,
@@ -775,7 +775,8 @@ fun MusicArtistDetailScreen(
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    items(albums, key = { it.listIdentity }) { album ->
+                    items(albumItems, key = { it.key }) { entry ->
+                        val album = entry.album
                         val enrichedAlbum = if (album.artist.isBlank()) {
                             album.copy(artist = displayName, artistId = artistId)
                         } else {

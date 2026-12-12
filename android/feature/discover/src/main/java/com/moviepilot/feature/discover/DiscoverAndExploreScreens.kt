@@ -154,7 +154,6 @@ import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaRatingBadgeDto
 import com.moviepilot.rustbridge.MediaSearchSourceDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
-import com.moviepilot.rustbridge.distinctMusicAlbums
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.RecommendSourceDto
@@ -449,6 +448,7 @@ fun DiscoverScreen(
     var movies by remember { mutableStateOf(initialSnapshot?.movies.orEmpty()) }
     var tvs by remember { mutableStateOf(initialSnapshot?.tvs.orEmpty()) }
     var musicAlbums by remember { mutableStateOf(initialSnapshot?.musicAlbums.orEmpty()) }
+    val musicAlbumItems = remember(musicAlbums) { buildMusicAlbumLazyItems(musicAlbums) }
     var doubanShowing by remember { mutableStateOf(initialSnapshot?.showing.orEmpty()) }
     var doubanTop250 by remember { mutableStateOf(initialSnapshot?.top250.orEmpty()) }
     var continueItems by remember { mutableStateOf(initialSnapshot?.continueWatching.orEmpty()) }
@@ -1374,7 +1374,8 @@ fun DiscoverScreen(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            items(musicAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
+                                            items(musicAlbumItems, key = { it.key }) { entry ->
+                                                val album = entry.album
                                                 val side = posterWidth + 14.dp
                                                 Column(
                                                     modifier = Modifier
@@ -2309,6 +2310,7 @@ fun ExploreScreen(
     var canLoadMore by remember(cacheKey) { mutableStateOf(initialCached?.hasMore ?: true) }
     var items by remember(cacheKey) { mutableStateOf(initialCached?.items.orEmpty()) }
     var musicAlbums by remember(cacheKey) { mutableStateOf(initialCached?.musicAlbums.orEmpty()) }
+    val musicAlbumItems = remember(musicAlbums) { buildMusicAlbumLazyItems(musicAlbums) }
     var selectedAlbum by remember { mutableStateOf<MusicAlbumDto?>(null) }
     var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var isSavingQuickEditor by remember { mutableStateOf(false) }
@@ -2480,7 +2482,8 @@ fun ExploreScreen(
                             )
                         }
                     }
-                    items(musicAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
+                    items(musicAlbumItems, key = { it.key }) { entry ->
+                        val album = entry.album
                         CinematicPanel(
                             padding = 10.dp,
                             cornerRadius = 20.dp,
@@ -3576,14 +3579,14 @@ fun MusicDiscoveryScreen(
         loadFeed(force = false)
     }
 
-    val filteredAlbums = remember(albums, filterKeyword) {
-        val distinctAlbums = albums.distinctMusicAlbums()
+    val albumItems = remember(albums) { buildMusicAlbumLazyItems(albums) }
+    val filteredAlbums = remember(albumItems, filterKeyword) {
         val kw = filterKeyword.trim().lowercase()
         if (kw.isEmpty()) {
-            distinctAlbums
+            albumItems
         } else {
-            distinctAlbums.filter {
-                it.title.lowercase().contains(kw) || it.artist.lowercase().contains(kw)
+            albumItems.filter { entry ->
+                entry.album.title.lowercase().contains(kw) || entry.album.artist.lowercase().contains(kw)
             }
         }
     }
@@ -3666,7 +3669,8 @@ fun MusicDiscoveryScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(filteredAlbums.distinctMusicAlbums(), key = { it.listIdentity }) { album ->
+                        items(filteredAlbums, key = { it.key }) { entry ->
+                            val album = entry.album
                             val isResolvingThis = resolvingAlbumId == album.id
                             CinematicPanel(
                                 padding = 11.dp,
