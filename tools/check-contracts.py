@@ -47,6 +47,13 @@ REQUIRED_SEQUENCES["device"].update(
                      "zero-byte", "oversize", "short-read", "partial-read", "startup-failure")
     for platform in ("ios", "android", "harmony")
 )
+# 扫码每端独立执行相同语义；不能删掉失败 / 权限路径后仅保留识别成功。
+REQUIRED_SEQUENCES["device"].update(
+    f"device-scan-{scenario}-{platform}"
+    for scenario in ("decoded", "linear", "cancelled", "permission-denied", "unavailable",
+                     "startup-failure", "runtime-failure", "empty-result", "unknown-format")
+    for platform in ("ios", "android", "harmony")
+)
 
 
 def load_json(path: Path) -> dict:

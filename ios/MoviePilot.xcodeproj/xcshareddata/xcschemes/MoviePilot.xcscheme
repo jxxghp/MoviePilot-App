@@ -45,6 +45,17 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A77D986E7E52D6EC789DAF38"
+               BuildableName = "MoviePilotNativeCapabilityTests.xctest"
+               BlueprintName = "MoviePilotNativeCapabilityTests"
+               ReferencedContainer = "container:MoviePilot.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "47C0627A69FCA9D1B257AA5A"
                BuildableName = "MoviePilotUITests.xctest"
                BlueprintName = "MoviePilotUITests"

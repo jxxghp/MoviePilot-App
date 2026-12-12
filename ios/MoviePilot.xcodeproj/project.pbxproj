@@ -19,11 +19,13 @@
 		1239E3EF7CE49B9F5D5C757C /* WidgetService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDA1934688E4D109E194DB96 /* WidgetService.swift */; };
 		1643E5D3ACDFDECB97B3BD54 /* NativeSitesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F33A2CBF14E52CA99816FE7 /* NativeSitesPage.swift */; };
 		169682793A6AB8E0FB58A3E7 /* NativeAgentPetManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABDB7D26B25547D2A4BA97CD /* NativeAgentPetManager.swift */; };
+		1A830D9468E08D9F089BB89D /* PluginScanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C225EE23C0DB85B6E1904F /* PluginScanViewController.swift */; };
 		1B6DCC76020A6EE81DA87E69 /* NativeEntityIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D4C74144CA16E15C0B2839 /* NativeEntityIcons.swift */; };
 		1C92A256F9DF407CB0D39639 /* NativeSettingsHubPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */; };
 		21666CAD1184959714A12971 /* DanmakuEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 365E2792CA694B9640677A70 /* DanmakuEngine.swift */; };
 		23E731081F1C8B9393CDE436 /* MoviePilotWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A53F32D403882DC68D3CE17 /* MoviePilotWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		26EA21BAF0EB0F9D663FE97F /* MoviePilotWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E9D58111CB3F6D0CC5F8EB /* MoviePilotWidgets.swift */; };
+		27FEBC717A28BE0BC2FB8DD2 /* PluginScanCameraDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311A535F262B1DB61D293513 /* PluginScanCameraDriver.swift */; };
 		29D3DF44DA14967EB9C79979 /* NativeSystemSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */; };
 		29E6D5DE3717F6EBA7D36D69 /* NativeDynamicActionCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06C61A153F85D5CD1A2B2698 /* NativeDynamicActionCenter.swift */; };
 		2BA2E297A78BF7DB111DB06C /* NativeSystemIntegrationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A47B559552B90D83BE13166 /* NativeSystemIntegrationSheets.swift */; };
@@ -37,6 +39,7 @@
 		41EAC1FFF43BBB88B9E028CD /* NativeAppearanceSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3EF638076E3852573384373 /* NativeAppearanceSettingsPage.swift */; };
 		49B4D0B75FD74C15C723375D /* MediaPictureInPictureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33F2AC19EE7708468CFADFF /* MediaPictureInPictureController.swift */; };
 		49E389A8F3CA2E221DC15FD7 /* MpvPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800433E6B69542DBF4C24A8B /* MpvPlaybackEngine.swift */; };
+		4F8D760B6F31DBA621B2B6B8 /* PluginNativeScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */; };
 		528DDA8EB6B423A11DB733E6 /* TokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E0A361DAFEEE9F51B4F91B7 /* TokenStore.swift */; };
 		54E9EBAF180B0BCF04DE4FC6 /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 1E7CB3F32BC8E527322728D1 /* MPVKit-GPL */; };
 		570ED0CADD7D194D0F7AE95E /* PlaybackProgressReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0741479EF6479213B9E981B /* PlaybackProgressReporter.swift */; };
@@ -52,6 +55,7 @@
 		6BEF4859F2AE0A164D9941B7 /* LegacyWebsiteStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEA3031D7DC4E14A074F6218 /* LegacyWebsiteStorage.swift */; };
 		6CDCB467D0F4D78498B4B275 /* NativeMediaServerLibraryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B862EABE429A361CC27AD33 /* NativeMediaServerLibraryPage.swift */; };
 		713D9E91E655AFBD94513CE8 /* NativeCommunityMedal3D.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6175439779975CFCB2785F /* NativeCommunityMedal3D.swift */; };
+		743AB7CECF8EAD1B545683AB /* MoviePilotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7D81C9948A768245DC022052 /* MoviePilotCore */; };
 		74BB072F347838874E453BDA /* MoviePilotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5EA1036A3B6223749CA83C56 /* MoviePilotCore */; };
 		7AABB93D21AB8486474D8357 /* NativeAgentPetOverlayHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16ED956F46719320197A4C /* NativeAgentPetOverlayHost.swift */; };
 		81225805767A9EA522F839C9 /* PluginShell in Resources */ = {isa = PBXBuildFile; fileRef = E0B1D45452F242A84DDE3942 /* PluginShell */; };
@@ -135,6 +139,13 @@
 			remoteGlobalIDString = 041FC8968A8BC1370CA5FC40;
 			remoteInfo = MoviePilotWidgets;
 		};
+		C2EE6046564CBC687F7260C3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E704AAD7139432F3D0E6BEF0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 086EFD7E743CFBF7993B0D93;
+			remoteInfo = MoviePilot;
+		};
 		DE0B2FCD17054DFAF7E0E89C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = E704AAD7139432F3D0E6BEF0 /* Project object */;
@@ -181,12 +192,14 @@
 		2A663A5F20E9060A67A02499 /* APNs.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = APNs.entitlements; sourceTree = "<group>"; };
 		2E6175439779975CFCB2785F /* NativeCommunityMedal3D.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCommunityMedal3D.swift; sourceTree = "<group>"; };
 		2E76B95589CF91ADA4DD7FA6 /* NativeWorkflowsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWorkflowsPage.swift; sourceTree = "<group>"; };
+		311A535F262B1DB61D293513 /* PluginScanCameraDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginScanCameraDriver.swift; sourceTree = "<group>"; };
 		311A8C9F7207218D1D1F8D15 /* NativeCalendarPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCalendarPage.swift; sourceTree = "<group>"; };
 		326FD64AC22302FFA0758F17 /* NativeV2MainShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeV2MainShell.swift; sourceTree = "<group>"; };
 		365E2792CA694B9640677A70 /* DanmakuEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DanmakuEngine.swift; sourceTree = "<group>"; };
 		38A4D15B8082C9119B8C37AC /* NativeAppearanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAppearanceStore.swift; sourceTree = "<group>"; };
 		3B862EABE429A361CC27AD33 /* NativeMediaServerLibraryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaServerLibraryPage.swift; sourceTree = "<group>"; };
 		3C5522D23DCCE1A49988D78B /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		3C9C38B07B3C6B0FADBB4427 /* MoviePilotNativeCapabilityTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MoviePilotNativeCapabilityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3D388D03E1CAFD2739ADF561 /* NativePluginDataPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginDataPageView.swift; sourceTree = "<group>"; };
 		3E0B3A43D3BA4AA717CEB29B /* NativeResourceSearchPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeResourceSearchPage.swift; sourceTree = "<group>"; };
 		4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsHubPage.swift; sourceTree = "<group>"; };
@@ -195,6 +208,7 @@
 		45EAB81992967CE5216573A7 /* PluginWebViewPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginWebViewPool.swift; sourceTree = "<group>"; };
 		45F7C55CF76C93C422A267E7 /* MoviePilotUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MoviePilotUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		474B78994605A9AAE8AE2900 /* AVPlayerPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVPlayerPlaybackEngine.swift; sourceTree = "<group>"; };
+		49C225EE23C0DB85B6E1904F /* PluginScanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginScanViewController.swift; sourceTree = "<group>"; };
 		4A47B559552B90D83BE13166 /* NativeSystemIntegrationSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSystemIntegrationSheets.swift; sourceTree = "<group>"; };
 		4B46855E6AB548E26061B2F7 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		4C16ED956F46719320197A4C /* NativeAgentPetOverlayHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAgentPetOverlayHost.swift; sourceTree = "<group>"; };
@@ -234,6 +248,7 @@
 		A8D947D97A101D7977471583 /* NativeMediaServerDetailPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaServerDetailPage.swift; sourceTree = "<group>"; };
 		ABDB7D26B25547D2A4BA97CD /* NativeAgentPetManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAgentPetManager.swift; sourceTree = "<group>"; };
 		AC48C1614B5128296F31DB7D /* CinematicSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinematicSurfaces.swift; sourceTree = "<group>"; };
+		AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginNativeScanTests.swift; sourceTree = "<group>"; };
 		B27822CB5BB7D354B979B834 /* NativePluginFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginFormView.swift; sourceTree = "<group>"; };
 		B3191247C287F641E8A353FB /* DanmakuRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DanmakuRepository.swift; sourceTree = "<group>"; };
 		B3FF0D1740E03C0842FF3D7E /* PluginRemoteRuntimeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRemoteRuntimeModels.swift; sourceTree = "<group>"; };
@@ -281,6 +296,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				B2C3708C0E188496C9510428 /* MoviePilotCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A0CB1DB392315C1E219BFC3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				743AB7CECF8EAD1B545683AB /* MoviePilotCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -361,6 +384,14 @@
 			path = MoviePilotUITests;
 			sourceTree = "<group>";
 		};
+		24F2AC5DC904EEC55C4A63AF /* MoviePilotNativeCapabilityTests */ = {
+			isa = PBXGroup;
+			children = (
+				AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */,
+			);
+			path = MoviePilotNativeCapabilityTests;
+			sourceTree = "<group>";
+		};
 		267004C4E5B90C068A2A03F1 /* Pages */ = {
 			isa = PBXGroup;
 			children = (
@@ -422,6 +453,7 @@
 			isa = PBXGroup;
 			children = (
 				0F5FD4DBFB4E453146F0DC76 /* MoviePilot */,
+				24F2AC5DC904EEC55C4A63AF /* MoviePilotNativeCapabilityTests */,
 				C971C5BCC1523A2A6DF08A2E /* MoviePilotNotificationService */,
 				20352EABCFD827E28242AA9C /* MoviePilotUITests */,
 				AC0CEF8B46CED949EE963387 /* MoviePilotWidgets */,
@@ -435,6 +467,7 @@
 			isa = PBXGroup;
 			children = (
 				5459CACEBD27D42F6FD137E0 /* MoviePilot.app */,
+				3C9C38B07B3C6B0FADBB4427 /* MoviePilotNativeCapabilityTests.xctest */,
 				9FF40B2EA20A6C8CD2EB16E7 /* MoviePilotNotificationService.appex */,
 				45F7C55CF76C93C422A267E7 /* MoviePilotUITests.xctest */,
 				1A53F32D403882DC68D3CE17 /* MoviePilotWidgets.appex */,
@@ -544,6 +577,8 @@
 				5D13029A866D8EC8500F1592 /* PluginNativeCapabilitiesService.swift */,
 				17BA1AD0A6153767FAE766F9 /* PluginRemoteDiskCache.swift */,
 				B3FF0D1740E03C0842FF3D7E /* PluginRemoteRuntimeModels.swift */,
+				311A535F262B1DB61D293513 /* PluginScanCameraDriver.swift */,
+				49C225EE23C0DB85B6E1904F /* PluginScanViewController.swift */,
 				43A6F2A1F8489C21FBF44F14 /* PluginShellSchemeHandler.swift */,
 				45EAB81992967CE5216573A7 /* PluginWebViewPool.swift */,
 			);
@@ -637,6 +672,26 @@
 			productReference = 9FF40B2EA20A6C8CD2EB16E7 /* MoviePilotNotificationService.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A77D986E7E52D6EC789DAF38 /* MoviePilotNativeCapabilityTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DF4D3864EB1F3DC258090516 /* Build configuration list for PBXNativeTarget "MoviePilotNativeCapabilityTests" */;
+			buildPhases = (
+				6A9DE1A71BEB328CDA7D0B39 /* Sources */,
+				5A0CB1DB392315C1E219BFC3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F92F48FFBCF46F34683A8935 /* PBXTargetDependency */,
+			);
+			name = MoviePilotNativeCapabilityTests;
+			packageProductDependencies = (
+				7D81C9948A768245DC022052 /* MoviePilotCore */,
+			);
+			productName = MoviePilotNativeCapabilityTests;
+			productReference = 3C9C38B07B3C6B0FADBB4427 /* MoviePilotNativeCapabilityTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -660,6 +715,10 @@
 						TestTargetID = 086EFD7E743CFBF7993B0D93;
 					};
 					569B7FDEFCE9A983B2456F45 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					A77D986E7E52D6EC789DAF38 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -689,6 +748,7 @@
 				086EFD7E743CFBF7993B0D93 /* MoviePilot */,
 				041FC8968A8BC1370CA5FC40 /* MoviePilotWidgets */,
 				569B7FDEFCE9A983B2456F45 /* MoviePilotNotificationService */,
+				A77D986E7E52D6EC789DAF38 /* MoviePilotNativeCapabilityTests */,
 				47C0627A69FCA9D1B257AA5A /* MoviePilotUITests */,
 			);
 		};
@@ -727,6 +787,14 @@
 				26EA21BAF0EB0F9D663FE97F /* MoviePilotWidgets.swift in Sources */,
 				AC5C0E3A9E5BA8C48F089160 /* Provider.swift in Sources */,
 				BE036DC842893643B15A3BE2 /* Views.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6A9DE1A71BEB328CDA7D0B39 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4F8D760B6F31DBA621B2B6B8 /* PluginNativeScanTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -817,6 +885,8 @@
 				AC07DD66FE7609C2E207A531 /* PluginNativeCapabilitiesService.swift in Sources */,
 				0C84D194ABE2A7346BAF979C /* PluginRemoteDiskCache.swift in Sources */,
 				583FB6CD9EF8B2E2AC490998 /* PluginRemoteRuntimeModels.swift in Sources */,
+				27FEBC717A28BE0BC2FB8DD2 /* PluginScanCameraDriver.swift in Sources */,
+				1A830D9468E08D9F089BB89D /* PluginScanViewController.swift in Sources */,
 				FA3F4B6F20008329F812EEEB /* PluginShellSchemeHandler.swift in Sources */,
 				A2064D5F490C78CF9AF2AD29 /* PluginWebViewPool.swift in Sources */,
 				D25729D75787FFE684BCE836 /* SceneDelegate.swift in Sources */,
@@ -859,6 +929,11 @@
 			isa = PBXTargetDependency;
 			target = 041FC8968A8BC1370CA5FC40 /* MoviePilotWidgets */;
 			targetProxy = C22464F252D17635DE6CC587 /* PBXContainerItemProxy */;
+		};
+		F92F48FFBCF46F34683A8935 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 086EFD7E743CFBF7993B0D93 /* MoviePilot */;
+			targetProxy = C2EE6046564CBC687F7260C3 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -904,6 +979,24 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		06603B6644D7AB5617479BF5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moviepilot.app.nativecapabilitytests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MoviePilot.app/MoviePilot";
+			};
+			name = Release;
 		};
 		1286F1AC767C00C40E8D8894 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1145,6 +1238,24 @@
 			};
 			name = Release;
 		};
+		B69074796AB7ADB1767E5735 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moviepilot.app.nativecapabilitytests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MoviePilot.app/MoviePilot";
+			};
+			name = Debug;
+		};
 		DE472F32EFD9FAA801D2A164 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1204,6 +1315,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		DF4D3864EB1F3DC258090516 /* Build configuration list for PBXNativeTarget "MoviePilotNativeCapabilityTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B69074796AB7ADB1767E5735 /* Debug */,
+				06603B6644D7AB5617479BF5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		F8789B3CD6539F406D10081C /* Build configuration list for PBXNativeTarget "MoviePilot" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -1256,6 +1376,10 @@
 			productName = MoviePilotPluginForms;
 		};
 		5EA1036A3B6223749CA83C56 /* MoviePilotCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MoviePilotCore;
+		};
+		7D81C9948A768245DC022052 /* MoviePilotCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MoviePilotCore;
 		};

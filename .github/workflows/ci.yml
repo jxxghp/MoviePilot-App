@@ -83,28 +83,38 @@ jobs:
         run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
       - name: Build iOS simulator app & WidgetKit extension
         run: |
-          # 普通编译不接受测试专用参数；开启回归时才准备测试产物。
-          build_action=build
-          test_options=()
-          if [[ '${{ inputs.run_ios_ui_tests }}' == 'true' ]]; then
-            build_action=build-for-testing
-            test_options=(-enableCodeCoverage NO)
-          fi
-          xcodebuild "$build_action" "${test_options[@]}" \
+          # 默认编译原生能力测试；可选 UI smoke 复用同一份 Products。
+          xcodebuild build-for-testing -enableCodeCoverage NO \
             -project ios/MoviePilot.xcodeproj \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath DerivedData \
+            -derivedDataPath "${{ runner.temp }}/DerivedData" \
             -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
+            -resultBundlePath "${{ runner.temp }}/native-capability-build.xcresult" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
-          test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
+          test -d "${{ runner.temp }}/DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex"
+      - name: Run App-hosted native capability tests
+        if: ${{ always() }}
+        timeout-minutes: 10
+        run: >-
+          python3 tools/ios/test-native-capabilities.py
+          --derived-data "${{ runner.temp }}/DerivedData"
+          --output-dir "${{ runner.temp }}/native-capability-results"
+      - name: Upload native capability failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-capability-results
+          path: |
+            ${{ runner.temp }}/native-capability-results
+            ${{ runner.temp }}/native-capability-build.xcresult
       - name: Run API-only simulator smoke tests
         if: ${{ inputs.run_ios_ui_tests == true }}
         timeout-minutes: 35
         run: >-
           python3 tools/ios/test-api-smoke.py
-          --derived-data DerivedData
+          --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/api-smoke-results"
       - name: Upload API smoke failure evidence
         if: ${{ failure() && inputs.run_ios_ui_tests == true }}

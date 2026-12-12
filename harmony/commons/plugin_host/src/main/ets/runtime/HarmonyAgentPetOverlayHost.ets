@@ -790,7 +790,14 @@ struct HarmonyPluginAgentPetWebLayer {
             if (!ev || !ev.request) { return null; }
             return this.handleInterceptRequest(ev.request.getRequestUrl(), ev.request.getRequestMethod());
           })
+          .onShowFileSelector((event) => {
+            if (!event) { return true; }
+            if (!this.bridge) { event.result.handleFileList([]); return true; }
+            return this.bridge.nativeCapabilities.handleHtmlFileSelector(event.fileSelector, event.result,
+              (message: string): void => { this.getUIContext().getPromptAction().showToast({ message }); });
+          })
           .onRenderExited(() => {
+            this.bridge?.cleanupNativeCapabilities();
             this.isMounted = false;
             this.onFailed('渲染进程中断');
           })
@@ -840,7 +847,14 @@ struct HarmonyPluginAgentPetWebLayer {
             if (!ev || !ev.request) { return null; }
             return this.handleInterceptRequest(ev.request.getRequestUrl(), ev.request.getRequestMethod());
           })
+          .onShowFileSelector((event) => {
+            if (!event) { return true; }
+            if (!this.bridge) { event.result.handleFileList([]); return true; }
+            return this.bridge.nativeCapabilities.handleHtmlFileSelector(event.fileSelector, event.result,
+              (message: string): void => { this.getUIContext().getPromptAction().showToast({ message }); });
+          })
           .onRenderExited(() => {
+            this.bridge?.cleanupNativeCapabilities();
             this.isMounted = false;
             this.onFailed('渲染进程中断');
           })

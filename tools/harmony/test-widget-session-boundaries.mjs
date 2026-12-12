@@ -212,6 +212,8 @@ function environment({ now = null, token = 'A-token', notificationEnabled = true
     return ability
   }
   const service = load(syncPath, { '@moviepilot/core_rust_bridge': core }).HarmonyWidgetSyncService.shared()
+  commonImports['./HarmonyPluginDeviceUiGate'] = load('harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginDeviceUiGate.ets')
+  commonImports['./HarmonyPluginScanService'] = load('harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginScanService.ets')
   const notifications = load(notificationPath)
   const Bridge = load(bridgePath, { '@moviepilot/core_rust_bridge': core,
     './HarmonyPluginPickerService': load(pickerPath),

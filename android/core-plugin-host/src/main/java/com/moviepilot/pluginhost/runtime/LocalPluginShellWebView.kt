@@ -152,6 +152,7 @@ fun LocalPluginShellWebView(
     }
 
     val pickerLauncher = remember(context) { AndroidPluginPickerLauncher(context, { context.findHostActivity() as? ComponentActivity }) }
+    val scannerLauncher = remember(context) { AndroidPluginScannerLauncher(context, { context.findHostActivity() as? ComponentActivity }) }
     val activityHost = remember(context) {
         object : AndroidPluginActivityHost {
             /** 不覆盖尚未返回的系统权限回调；失败由调用方按未获授权处理。 */
@@ -173,6 +174,13 @@ fun LocalPluginShellWebView(
             /** 系统交互归属撤销后，旧 registry 回调不再可投递。 */
             override fun cancelPicker(owner: Any) = pickerLauncher.cancel(owner)
 
+            /** 应用内相机和随包 decoder 由独立 owner 协调，不复用选择器 callback。 */
+            override fun scanCode(owner: Any, options: AndroidPluginScanOptions, onResult: (AndroidPluginScanOutcome) -> Unit) = scannerLauncher.start(owner, options, onResult)
+
+            /** 先撤销请求，再由实际相机 CLOSED 与界面移除共同释放租约。 */
+            override fun cancelScan(owner: Any) = scannerLauncher.cancel(owner)
+
+            /** 仅改变当前前台 Activity 窗口的常亮标志。 */
             override fun setKeepAwake(enabled: Boolean) {
                 val act = context.findHostActivity() ?: return
                 if (enabled) {
@@ -182,6 +190,7 @@ fun LocalPluginShellWebView(
                 }
             }
 
+            /** 深链限定本应用处理，不从扫码结果隐式调用。 */
             override fun openDeepLink(deepLink: String) {
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
@@ -193,6 +202,7 @@ fun LocalPluginShellWebView(
             }
 
             @Suppress("DEPRECATION")
+            /** 系统设备凭据交互独立于扫码和媒体选择器。 */
             override fun authenticate(reason: String, onResult: (Boolean, String) -> Unit) {
                 val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                 val intent = km?.createConfirmDeviceCredentialIntent("身份验证", reason)
@@ -439,6 +449,7 @@ fun LocalPluginShellWebView(
     DisposableEffect(Unit) {
         onDispose {
             pickerLauncher.dispose()
+            scannerLauncher.dispose()
             pendingBackFallback.value?.let { backHandler.removeCallbacks(it) }
             pendingBackFallback.value = null
             chromeController?.invokeActionHandler = null
@@ -572,6 +583,8 @@ fun LocalPluginShellWebView(
         }
     }
 
+    scannerLauncher.presentation?.let { AndroidPluginScannerSheet(it, scannerLauncher) }
+
     standaloneConfirm?.let { conf ->
         AlertDialog(
             onDismissRequest = {
@@ -604,6 +617,7 @@ fun LocalPluginShellWebView(
     }
 }
 
+/** 从 Compose 上下文包装链中解析当前 Activity，不保留过期窗口。 */
 private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findHostActivity()

@@ -242,6 +242,54 @@ class ContractGateTests(unittest.TestCase):
         self.assertTrue(identifier.is_valid("!~"))
         self.assertTrue(identifier.is_valid("a" * 128))
 
+    def test_scanner_prompt_formats_and_cancel_are_strict(self):
+        """扫码提示按码点计数，原生数字 / 私有格式与伪装取消不能成为合法结果。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        request = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_scanCodeRequest", schemas, registry)
+        result = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_scanCodeResult", schemas, registry)
+        self.assertTrue(request.is_valid({}))
+        self.assertTrue(request.is_valid({"prompt": "😀" * 200}))
+        for value in ("", " \n\t", "\u0085\ufeff", "😀" * 201, None, 1, True):
+            with self.subTest(prompt=repr(value)):
+                self.assertFalse(request.is_valid({"prompt": value}))
+        self.assertFalse(request.is_valid({"prompt": "合成扫码", "unknown": True}))
+        self.assertTrue(result.is_valid({"cancelled": True}))
+        self.assertFalse(result.is_valid({"cancelled": True, "value": "隐藏错误"}))
+        for value, scan_format in (("", "QR_CODE"), ("abc", "11"), ("abc", "org.iso.QRCode")):
+            with self.subTest(value=value, scan_format=scan_format):
+                self.assertFalse(result.is_valid({"cancelled": False, "value": value, "format": scan_format}))
+        self.assertTrue(result.is_valid({"cancelled": False, "value": "001234567890", "format": "CODE_128"}))
+
+    def test_scanner_capabilities_distinguish_conditional_formats(self):
+        """八格式报告独立于请求参数与权限；旧能力报告仍兼容，不允许未知格式或状态。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        feature = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/FeatureReport", schemas, registry)
+        legacy = {"support": "partial", "parameters": {"prompt": "supported"},
+                  "permission": "undetermined", "limitations": ["FORMATS_NOT_PROBED"]}
+        self.assertTrue(feature.is_valid(legacy))
+        formats = {name: "conditional" for name in
+                   ("QR_CODE", "EAN_8", "EAN_13", "CODE_128", "CODE_39", "PDF_417", "AZTEC", "DATA_MATRIX")}
+        self.assertTrue(feature.is_valid({**legacy, "formats": formats}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {**formats, "11": "supported"}}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {**formats, "QR_CODE": "maybe"}}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {"QR_CODE": "conditional"}}))
+
+    def test_each_platform_scanner_failure_golden_cannot_disappear(self):
+        """任一端的扫码运行失败序列缺失均失败，不能由其他端或取消用例替代。"""
+        for platform in ("ios", "android", "harmony"):
+            with self.subTest(platform=platform):
+                fixture = self.root / "shared/fixtures/contracts/device.json"
+                original = fixture.read_bytes()
+                missing = f"device-scan-runtime-failure-{platform}"
+                self.mutate("shared/fixtures/contracts/device.json",
+                            lambda doc: doc.update(sequences=[item for item in doc["sequences"]
+                                                              if item["id"] != missing]))
+                try:
+                    with self.assertRaisesRegex(ValueError, "缺少关键动作序列：device"):
+                        CHECK.check_contracts(self.root)
+                finally:
+                    fixture.write_bytes(original)
+
     def test_deterministic_fixture_sync_detects_drift_read_only(self):
         """实际同步器按字节复制，检查模式仅报告差异并处理过时受管夹具。"""
         initial = SYNC.sync_contract_fixtures(self.root, check=True)

@@ -7,6 +7,7 @@ import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { media } from '@kit.MediaKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { HarmonyPluginDeviceUiGate, HarmonyPluginDeviceUiLease } from './HarmonyPluginDeviceUiGate';
 
 /** 选择器统一错误，保留调用方能够区分的失败原因。 */
 export class HarmonyPluginPickerFailure extends Error {
@@ -37,6 +38,8 @@ interface PluginPickerPending {
   token: number;
   requestId: string;
   context: common.UIAbilityContext;
+  lease: HarmonyPluginDeviceUiLease;
+  deliver: ((uris: string[]) => void) | null;
 }
 
 /** 系统返回的真实资源与拍摄临时文件，临时文件必须最终删除。 */
@@ -65,6 +68,9 @@ interface PluginPickerMetadata {
 export class HarmonyPluginPickerService {
   static readonly MAX_BASE64_BYTES = 15 * 1024 * 1024;
   private nextToken: number = 0;
+  private owner: number = HarmonyPluginDeviceUiGate.ownerIdentity();
+  private gate: HarmonyPluginDeviceUiGate = HarmonyPluginDeviceUiGate.shared();
+  private uploadPaths: string[] = [];
   private pending: PluginPickerPending | null = null;
   private closed: boolean = false;
   private getContext: () => common.UIAbilityContext | null;
@@ -153,9 +159,12 @@ export class HarmonyPluginPickerService {
     this.closed = true;
     const pending = this.pending;
     this.pending = null;
-    if (pending && this.isOwnerCurrent()) {
+    if (pending?.deliver) { pending.deliver([]); pending.deliver = null; }
+    else if (pending && this.isOwnerCurrent()) {
       this.respond(pending.requestId, false, '{}', 'HOST_DISPOSED', 410, '选择器所属插件已关闭');
     }
+    for (const path of this.uploadPaths) { this.removeTemporary(path); }
+    this.uploadPaths = [];
   }
 
   /** 严格解析后占用请求槽，只有真实取消才返回空取消结果。 */
@@ -170,7 +179,9 @@ export class HarmonyPluginPickerService {
       if (this.pending) { throw new HarmonyPluginPickerFailure('PICKER_BUSY', 409, '已有打开的媒体或文件选择器'); }
       const context = this.getContext();
       if (!context) { throw new HarmonyPluginPickerFailure('PICKER_FAILED', 500, '当前界面无法打开选择器'); }
-      pending = { token: ++this.nextToken, requestId, context };
+      const lease = this.gate.acquire(this.owner, 'sdkPicker');
+      if (!lease) { throw new HarmonyPluginPickerFailure('PICKER_BUSY', 409, '已有设备界面正在使用'); }
+      pending = { token: ++this.nextToken, requestId, context, lease, deliver: null };
       this.pending = pending;
       // 文件过滤的可表达性也在打开系统界面之前确认。
       const suffixes = options.method === 'device.pickFile' ? this.suffixFilters(options.accept) : [];
@@ -198,6 +209,84 @@ export class HarmonyPluginPickerService {
       if (selection && selection.temporaryPath.length > 0) {
         // 结果或旧回调失效都不得留下本次拍摄临时文件。
         this.removeTemporary(selection.temporaryPath);
+      }
+      if (pending) { this.gate.release(pending.lease); }
+    }
+  }
+
+  /** 接管 ArkWeb file input；始终消费事件，避免忙时又打开默认系统选择器。 */
+  handleHtml(selector: FileSelectorParam, result: FileSelectorResult, feedback: (message: string) => void): boolean {
+    this.selectHtml(selector, result, feedback).catch((): void => {});
+    return true;
+  }
+
+  /** HTML 复用真实系统驱动和严格类型校验，只交付 URI，不导出 Base64。 */
+  private async selectHtml(selector: FileSelectorParam, result: FileSelectorResult, feedback: (message: string) => void): Promise<void> {
+    let pending: PluginPickerPending | null = null;
+    let selection: PluginPickerSelection | null = null;
+    let delivered: boolean = false;
+    const deliver = (uris: string[]): void => {
+      if (delivered) { return; }
+      delivered = true;
+      result.handleFileList(uris);
+    };
+    const copies: string[] = [];
+    try {
+      if (this.closed || !this.isOwnerCurrent()) { throw new HarmonyPluginPickerFailure('HOST_DISPOSED', 410, '上传页面已关闭'); }
+      const mode = selector.getMode();
+      if (mode !== 0 && mode !== 1) { throw new HarmonyPluginPickerFailure('UNSUPPORTED_PARAMETER', 400, '此上传入口不支持选择目录或保存文件'); }
+      const accepts = selector.getAcceptType().filter((entry: string): boolean => entry.length > 0);
+      const payload: Record<string, Object> = { 'accept': accepts, 'multiple': mode === 1, 'includeBase64': false };
+      const options = this.parse('device.pickFile', 'html-upload', payload);
+      const capture = selector.isCapture();
+      if (capture) {
+        if (mode === 1) { throw new HarmonyPluginPickerFailure('UNSUPPORTED_PARAMETER', 400, '相机上传只支持拍摄一个文件'); }
+        const imageOnly = accepts.length > 0 && accepts.every((entry: string): boolean => entry.toLowerCase().startsWith('image/'));
+        const videoOnly = accepts.length > 0 && accepts.every((entry: string): boolean => entry.toLowerCase().startsWith('video/'));
+        if (!imageOnly && !videoOnly) { throw new HarmonyPluginPickerFailure('UNSUPPORTED_PARAMETER', 400, '相机上传需要明确的图片或视频类型'); }
+        options.source = 'camera';
+        options.mediaType = imageOnly ? 'image' : 'video';
+      }
+      if (this.pending) { throw new HarmonyPluginPickerFailure('PICKER_BUSY', 409, '已有选择器正在使用'); }
+      const context = this.getContext();
+      if (!context) { throw new HarmonyPluginPickerFailure('PICKER_FAILED', 500, '当前页面无法打开选择器'); }
+      const suffixes = capture ? [] : this.suffixFilters(options.accept);
+      const lease = this.gate.acquire(this.owner, 'htmlPicker');
+      if (!lease) { throw new HarmonyPluginPickerFailure('PICKER_BUSY', 409, '扫码或选择器正在使用，请稍后重试'); }
+      pending = { token: ++this.nextToken, requestId: 'html-upload', context, lease, deliver };
+      this.pending = pending;
+      // capture 复用相机分支，但读文件仍按原 accept 验证，不能默默忽略类型。
+      const driverOptions: PluginPickerOptions = { method: capture ? 'device.pickMedia' : options.method,
+        source: options.source, mediaType: options.mediaType, maximum: options.maximum,
+        multiple: options.multiple, includeBase64: false, accept: options.accept };
+      selection = await this.select(pending, driverOptions, suffixes);
+      this.assertCurrent(pending);
+      const uris: string[] = [];
+      for (const uri of selection.uris.slice(0, options.maximum)) {
+        const metadata = await this.readFile(pending, uri, options, selection.cameraType);
+        this.assertCurrent(pending);
+        // 复制到原 Web 持有的沙箱文件，既不依赖临时媒体 URI 授权，也不整文件读进内存。
+        const safeName = metadata.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `${context.cacheDir}/plugin_upload_${util.generateRandomUUID()}_${safeName}`;
+        copies.push(path);
+        const source = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        try { fileIo.copyFileSync(source.fd, path); } finally { fileIo.closeSync(source); }
+        this.assertCurrent(pending);
+        uris.push(fileUri.getUriFromPath(path));
+      }
+      this.uploadPaths.push(...copies);
+      copies.splice(0, copies.length);
+      pending.deliver = null;
+      deliver(uris);
+    } catch (error) {
+      deliver([]);
+      if (!this.closed && this.isOwnerCurrent()) { feedback(this.failure(error, 'PICKER_FAILED', '打开上传选择器失败').message); }
+    } finally {
+      for (const path of copies) { this.removeTemporary(path); }
+      if (selection?.temporaryPath) { this.removeTemporary(selection.temporaryPath); }
+      if (pending) {
+        if (this.pending?.token === pending.token) { this.pending = null; }
+        this.gate.release(pending.lease);
       }
     }
   }

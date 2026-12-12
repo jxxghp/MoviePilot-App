@@ -133,8 +133,22 @@ final class PluginNativeCapabilitiesService: NSObject {
   // MARK: - System & UI Picker State
   private var keepAwakeEnabled: Bool = false
   private let pickerCoordinator = PluginDevicePickerCoordinator()
+  private let interactionCoordinator: PluginDeviceInteractionCoordinator
+  private let scanEnvironment: PluginDeviceScanHandler.Environment?
+  private let pickerCameraAuthorization: (() async throws -> Void)?
+  private let presentationSource: () -> UIViewController?
   private var pickerToken: PluginDevicePickerCoordinator.Token?
+  private var pickerLease: PluginDeviceInteractionCoordinator.Lease?
   private weak var pickerController: UIViewController?
+  private var pickerDismissed = true
+  private var pickerSettled = true
+  private var pickerAuthorizingLease: PluginDeviceInteractionCoordinator.Lease?
+  private var scanHandler: PluginDeviceScanHandler?
+  private var scanController: PluginScanViewController?
+  private weak var scanScene: UIWindowScene?
+  private var scanBackgroundObserver: NSObjectProtocol?
+  private var probedScanFormats: Set<PluginDeviceScanFormat>?
+  private var probedScanCameraID: String?
   private var activeAsyncTasks: Set<UUID> = []
   private var runningTasks: [UUID: Task<Void, Never>] = [:]
   private let pathMonitor = NWPathMonitor()
@@ -152,13 +166,21 @@ final class PluginNativeCapabilitiesService: NSObject {
       ) -> Void,
     sendDeviceEvent: @escaping (_ event: String, _ data: [String: Any]) -> Void,
     sessionContextProvider: @escaping () -> PluginShellSchemeHandler.SessionContext?,
-    nativeSessionProvider: @escaping () -> NativeSession?
+    nativeSessionProvider: @escaping () -> NativeSession?,
+    interactionCoordinator: PluginDeviceInteractionCoordinator = .shared,
+    scanEnvironment: PluginDeviceScanHandler.Environment? = nil,
+    pickerCameraAuthorization: (() async throws -> Void)? = nil,
+    presentationSource: @escaping () -> UIViewController? = { nil }
   ) {
     self.urlSession = urlSession
     self.sendResponse = sendResponse
     self.sendDeviceEvent = sendDeviceEvent
     self.sessionContextProvider = sessionContextProvider
     self.nativeSessionProvider = nativeSessionProvider
+    self.interactionCoordinator = interactionCoordinator
+    self.scanEnvironment = scanEnvironment
+    self.pickerCameraAuthorization = pickerCameraAuthorization
+    self.presentationSource = presentationSource
     self.activePluginID = Self.pendingPluginID
     self.activePluginName = Self.pendingPluginName
     super.init()
@@ -214,12 +236,21 @@ final class PluginNativeCapabilitiesService: NSObject {
     runningTasks.removeAll()
     activeAsyncTasks.removeAll()
     if let pending = pickerCoordinator.dispose() {
-      pickerController?.dismiss(animated: false)
+      dismissPicker()
       pickerController = nil
       pickerToken = nil
       sendError(
         requestId: pending.requestID, code: "HOST_DISPOSED", status: 410, message: "插件宿主已释放选择器请求")
     }
+    scanHandler?.cleanup()
+    if let scanBackgroundObserver {
+      NotificationCenter.default.removeObserver(scanBackgroundObserver)
+    }
+    scanBackgroundObserver = nil
+    scanHandler = nil
+    scanController = nil
+    pickerSettled = true
+    releasePickerIfClosed()
   }
 
   /// 路由原生能力消息；若消息类型属于本服务则返回 `true`。
@@ -391,6 +422,8 @@ final class PluginNativeCapabilitiesService: NSObject {
     ]
     if UIImagePickerController.isSourceTypeAvailable(.camera) {
       caps.append("device.camera")
+    }
+    if PluginAVCaptureScanBackend.camera() != nil {
       caps.append("device.scanCode")
     }
     let isDark = UITraitCollection.current.userInterfaceStyle == .dark
@@ -407,6 +440,11 @@ final class PluginNativeCapabilitiesService: NSObject {
         "isDark": isDark,
         "capabilities": caps,
         "features": [
+          "device.scanCode": PluginDeviceScanHandler.capabilityReport(
+            available: PluginAVCaptureScanBackend.camera() != nil,
+            permission: Self.mapAVAuthStatus(AVCaptureDevice.authorizationStatus(for: .video)),
+            probedFormats: probedScanCameraID == PluginAVCaptureScanBackend.camera()?.uniqueID
+              ? probedScanFormats : nil),
           "device.notify": PluginDeviceNotificationHandler.capabilityReport,
           "device.pickMedia": PluginDevicePickerReader.capabilityReport(
             isMedia: true, cameraAvailable: UIImagePickerController.isSourceTypeAvailable(.camera),
@@ -3007,22 +3045,48 @@ final class PluginNativeCapabilitiesService: NSObject {
     do {
       let options = try PluginDevicePickerOptions(
         payload: payload, requestID: requestId, isMedia: true)
-      let token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      guard let lease = interactionCoordinator.acquire(owner: UUID(), kind: "picker") else {
+        throw PluginDevicePickerFailure("PICKER_BUSY", 409, "已有打开或正在关闭的相机或选择器")
+      }
+      let token: PluginDevicePickerCoordinator.Token
+      do {
+        token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      } catch {
+        interactionCoordinator.release(lease)
+        throw error
+      }
+      pickerLease = lease
+      pickerDismissed = true
+      pickerSettled = false
       pickerToken = token
       if options.source == "camera" {
         runManagedTask { [weak self] in
-          guard let self else { return }
+          guard let self, self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+          guard self.pickerCameraAuthorization != nil || self.originatingPresenter() != nil else {
+            self.finishPicker(
+              token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前宿主存在系统弹窗或无法呈现相机"))
+            return
+          }
+          self.pickerAuthorizingLease = lease
+          defer {
+            if self.pickerAuthorizingLease == lease { self.pickerAuthorizingLease = nil }
+            self.releasePickerIfClosed()
+          }
           do {
-            try await PluginDevicePickerReader.requireCamera(
-              available: UIImagePickerController.isSourceTypeAvailable(.camera),
-              requestPermission: {
-                let status = AVCaptureDevice.authorizationStatus(for: .video)
-                if status == .authorized { return true }
-                if status == .notDetermined {
-                  return await AVCaptureDevice.requestAccess(for: .video)
-                }
-                return false
-              })
+            if let authorize = self.pickerCameraAuthorization {
+              try await authorize()
+            } else {
+              try await PluginDevicePickerReader.requireCamera(
+                available: UIImagePickerController.isSourceTypeAvailable(.camera),
+                requestPermission: {
+                  let status = AVCaptureDevice.authorizationStatus(for: .video)
+                  if status == .authorized { return true }
+                  if status == .notDetermined {
+                    return await AVCaptureDevice.requestAccess(for: .video)
+                  }
+                  return false
+                })
+            }
           } catch {
             guard self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
             self.finishPicker(
@@ -3043,7 +3107,7 @@ final class PluginNativeCapabilitiesService: NSObject {
   /// 相册提供原始表示，相机 any 同时允许实际照片和视频，不静默改为单一图片。
   private func presentMediaPicker(_ token: PluginDevicePickerCoordinator.Token) {
     guard pickerCoordinator.isCurrent(token) else { return }
-    guard let presenter = Self.topViewController(), !presenter.isBeingDismissed,
+    guard let presenter = originatingPresenter(), !presenter.isBeingDismissed,
       presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
     else {
       finishPicker(token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前界面无法打开媒体选择器"))
@@ -3065,6 +3129,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       }
       picker.delegate = self
       pickerController = picker
+      pickerDismissed = false
       presenter.present(picker, animated: true)
       picker.presentationController?.delegate = self
     } else {
@@ -3080,6 +3145,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       let picker = PHPickerViewController(configuration: config)
       picker.delegate = self
       pickerController = picker
+      pickerDismissed = false
       presenter.present(picker, animated: true)
       picker.presentationController?.delegate = self
     }
@@ -3091,9 +3157,21 @@ final class PluginNativeCapabilitiesService: NSObject {
       let options = try PluginDevicePickerOptions(
         payload: payload, requestID: requestId, isMedia: false)
       let types = try options.documentTypes()
-      let token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      guard let lease = interactionCoordinator.acquire(owner: UUID(), kind: "picker") else {
+        throw PluginDevicePickerFailure("PICKER_BUSY", 409, "已有打开或正在关闭的相机或选择器")
+      }
+      let token: PluginDevicePickerCoordinator.Token
+      do {
+        token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      } catch {
+        interactionCoordinator.release(lease)
+        throw error
+      }
+      pickerLease = lease
+      pickerDismissed = true
+      pickerSettled = false
       pickerToken = token
-      guard let presenter = Self.topViewController(), !presenter.isBeingDismissed,
+      guard let presenter = originatingPresenter(), !presenter.isBeingDismissed,
         presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
       else {
         finishPicker(
@@ -3104,6 +3182,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       picker.allowsMultipleSelection = options.multiple
       picker.delegate = self
       pickerController = picker
+      pickerDismissed = false
       presenter.present(picker, animated: true)
       picker.presentationController?.delegate = self
     } catch { sendPickerFailure(requestID: requestId, error: error) }
@@ -3131,7 +3210,7 @@ final class PluginNativeCapabilitiesService: NSObject {
     guard pickerController === controller, let token = pickerToken,
       pickerCoordinator.beginLoading(token)
     else { return nil }
-    controller.dismiss(animated: true)
+    dismissPicker()
     return token
   }
 
@@ -3143,6 +3222,8 @@ final class PluginNativeCapabilitiesService: NSObject {
     guard pickerCoordinator.finish(token) else { return }
     pickerController = nil
     pickerToken = nil
+    pickerSettled = true
+    releasePickerIfClosed()
     do {
       let result = try PluginDevicePickerReader.completion(
         files: files, cancelled: cancelled, failure: failure)
@@ -3222,38 +3303,123 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
+  /// 严格处理器在授权前取得共享租约，原宿主后台事件撤销当前扫码归属。
   private func handleScanCode(requestId: String, payload: [String: Any]) {
-    guard UIImagePickerController.isSourceTypeAvailable(.camera),
-      let presenter = Self.topViewController()
-    else {
-      sendError(requestId: requestId, code: "UNSUPPORTED", status: 400, message: "当前设备不支持相机扫码")
-      return
+    if scanHandler == nil {
+      scanHandler = makeScanHandler()
     }
-    let prompt = (payload["prompt"] as? String) ?? "将二维码或条形码放入框内扫描"
-    runManagedTask { [weak self] in
-      guard let self else { return }
-      let granted = await AVCaptureDevice.requestAccess(for: .video)
-      guard granted else {
-        self.sendError(
-          requestId: requestId, code: "PERMISSION_DENIED", status: 403, message: "未获得相机权限")
-        return
-      }
-      let scanner = PluginQRScannerViewController(prompt: prompt) { [weak self] result in
-        Task { @MainActor [weak self] in
-          guard let self else { return }
-          if let (value, format) = result {
-            self.sendSuccess(
-              requestId: requestId,
-              data: ["cancelled": false, "value": value, "format": format]
-            )
-          } else {
-            self.sendSuccess(requestId: requestId, data: ["cancelled": true])
-          }
+    scanScene = presentationSource()?.viewIfLoaded?.window?.windowScene
+    if scanBackgroundObserver == nil {
+      scanBackgroundObserver = NotificationCenter.default.addObserver(
+        forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { [weak self] notification in
+        let notifiedScene = notification.object as? UIScene
+        MainActor.assumeIsolated {
+          guard let self, let scene = self.scanScene, notifiedScene === scene
+          else { return }
+          self.scanHandler?.interrupt()
         }
       }
-      scanner.modalPresentationStyle = .fullScreen
-      presenter.present(scanner, animated: true)
     }
+    scanHandler?.start(requestID: requestId, payload: payload)
+  }
+
+  /// 创建正式扫码处理器，所有 UIKit 与 AVFoundation 资源由请求身份绑定。
+  private func makeScanHandler() -> PluginDeviceScanHandler {
+    let environment = PluginDeviceScanHandler.Environment(
+      available: { PluginAVCaptureScanBackend.camera() != nil },
+      authorize: { [weak self] in
+        guard let self, self.originatingPresenter() != nil else {
+          throw PluginDeviceScanFailure("SCAN_BUSY", 409, "当前宿主存在系统弹窗或无法呈现扫码器")
+        }
+        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String != nil
+        else {
+          throw PluginDeviceScanFailure("SCAN_FAILED", 500, "扫码相机缺少系统权限说明")
+        }
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        if status == .authorized { return true }
+        if status == .notDetermined { return await AVCaptureDevice.requestAccess(for: .video) }
+        return false
+      },
+      present: { [weak self] id, options, event in
+        guard let self, let presenter = self.originatingPresenter(),
+          presenter.viewIfLoaded?.window != nil, !presenter.isBeingDismissed,
+          presenter.presentedViewController == nil
+        else { throw PluginDeviceScanFailure("SCAN_FAILED", 500, "当前界面无法打开扫码器") }
+        let driver = PluginScanCameraDriver()
+        let controller = PluginScanViewController(
+          token: id, prompt: options.prompt ?? L10n.text("将二维码或条形码放入框内扫描"), driver: driver,
+          onOutcome: event,
+          onFormats: { [weak self] formats in
+            self?.probedScanFormats = Set(formats)
+            self?.probedScanCameraID = PluginAVCaptureScanBackend.camera()?.uniqueID
+          })
+        self.scanController = controller
+        controller.modalPresentationStyle = .fullScreen
+        presenter.present(controller, animated: true)
+      },
+      close: { [weak self] id, completion in
+        guard let self, let controller = self.scanController, controller.token == id else {
+          completion()
+          return
+        }
+        controller.close(completion: completion)
+        self.scanController = nil
+      })
+    return PluginDeviceScanHandler(
+      environment: scanEnvironment ?? environment, interactions: interactionCoordinator
+    ) { [weak self] requestID, outcome in
+      guard let self else { return }
+      switch outcome {
+      case .result(let result): self.sendSuccess(requestId: requestID, data: result.bridgePayload)
+      case .failure(let failure):
+        self.sendError(
+          requestId: requestID, code: failure.code, status: failure.status, message: failure.message
+        )
+      }
+    }
+  }
+
+  /// 以原宿主控制器为起点拒绝已有 HTML/系统 modal，不把其它窗口顶部界面当原宿主。
+  private func originatingPresenter() -> UIViewController? {
+    guard let source = presentationSource(),
+      source.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+      source.presentedViewController == nil, !source.isBeingPresented, !source.isBeingDismissed
+    else { return nil }
+    var ancestor = source.parent
+    while let current = ancestor {
+      if let modal = current.presentedViewController {
+        var descendant: UIViewController? = source
+        while descendant != nil, descendant !== modal { descendant = descendant?.parent }
+        if descendant == nil { return nil }
+      }
+      ancestor = current.parent
+    }
+    return source
+  }
+
+  /// picker 的 dismissal 与读取终态独立确认，两者都结束才释放共享资源。
+  private func dismissPicker() {
+    guard let controller = pickerController, !pickerDismissed else { return }
+    let lease = pickerLease
+    if controller.presentingViewController == nil {
+      pickerDismissed = true
+      releasePickerIfClosed()
+      return
+    }
+    controller.dismiss(animated: false) { [self] in
+      guard pickerLease == lease else { return }
+      pickerDismissed = true
+      releasePickerIfClosed()
+    }
+  }
+
+  /// 保留租约直到系统界面确已消失，避免旧 dismissal 抢占后续相机。
+  private func releasePickerIfClosed() {
+    guard pickerDismissed, pickerSettled, pickerAuthorizingLease == nil, let lease = pickerLease
+    else { return }
+    interactionCoordinator.release(lease)
+    pickerLease = nil
   }
 
   private func handleAuthenticate(requestId: String, payload: [String: Any]) {
@@ -3864,124 +4030,6 @@ extension PluginNativeCapabilitiesService: UIAdaptivePresentationControllerDeleg
         let token = self.beginPickerCallback(presentationController.presentedViewController)
       else { return }
       self.finishPicker(token, cancelled: true)
-    }
-  }
-}
-
-// MARK: - Lightweight Native QR / Barcode Scanner
-
-@MainActor
-private final class PluginQRScannerViewController: UIViewController,
-  AVCaptureMetadataOutputObjectsDelegate
-{
-  private let promptText: String
-  private var onFinish: (((String, String)?) -> Void)?
-  private let session = AVCaptureSession()
-  private var previewLayer: AVCaptureVideoPreviewLayer?
-  private var didComplete = false
-
-  init(prompt: String, onFinish: @escaping (((String, String)?) -> Void)) {
-    self.promptText = prompt
-    self.onFinish = onFinish
-    super.init(nibName: nil, bundle: nil)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    view.backgroundColor = .black
-
-    if let device = AVCaptureDevice.default(for: .video),
-      let input = try? AVCaptureDeviceInput(device: device),
-      session.canAddInput(input)
-    {
-      session.addInput(input)
-      let output = AVCaptureMetadataOutput()
-      if session.canAddOutput(output) {
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [
-          .qr, .ean8, .ean13, .code128, .code39, .pdf417, .aztec, .dataMatrix,
-        ]
-      }
-      let preview = AVCaptureVideoPreviewLayer(session: session)
-      preview.videoGravity = .resizeAspectFill
-      preview.frame = view.bounds
-      view.layer.addSublayer(preview)
-      previewLayer = preview
-      let capSession = session
-      DispatchQueue.global(qos: .userInitiated).async {
-        capSession.startRunning()
-      }
-    }
-
-    let closeBtn = UIButton(type: .system)
-    closeBtn.setTitle(L10n.text("取消"), for: .normal)
-    closeBtn.setTitleColor(.white, for: .normal)
-    closeBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-    closeBtn.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-    closeBtn.layer.cornerRadius = 18
-    closeBtn.translatesAutoresizingMaskIntoConstraints = false
-    closeBtn.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
-    view.addSubview(closeBtn)
-
-    let label = UILabel()
-    label.text = promptText
-    label.textColor = .white
-    label.font = .systemFont(ofSize: 14, weight: .medium)
-    label.textAlignment = .center
-    label.numberOfLines = 2
-    label.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(label)
-
-    NSLayoutConstraint.activate([
-      closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
-      closeBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      closeBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
-      closeBtn.heightAnchor.constraint(equalToConstant: 36),
-      label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -40),
-      label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-      label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-    ])
-  }
-
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    previewLayer?.frame = view.bounds
-  }
-
-  @objc private func handleCancel() {
-    complete(with: nil)
-  }
-
-  private func complete(with result: (String, String)?) {
-    guard !didComplete else { return }
-    didComplete = true
-    let capSession = session
-    DispatchQueue.global(qos: .userInitiated).async {
-      if capSession.isRunning { capSession.stopRunning() }
-    }
-    let cb = onFinish
-    onFinish = nil
-    dismiss(animated: true) {
-      cb?(result)
-    }
-  }
-
-  nonisolated func metadataOutput(
-    _ output: AVCaptureMetadataOutput,
-    didOutput metadataObjects: [AVMetadataObject],
-    from connection: AVCaptureConnection
-  ) {
-    guard let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-      let val = readable.stringValue, !val.isEmpty
-    else { return }
-    let format = readable.type.rawValue
-    Task { @MainActor [weak self] in
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
-      self?.complete(with: (val, format))
     }
   }
 }

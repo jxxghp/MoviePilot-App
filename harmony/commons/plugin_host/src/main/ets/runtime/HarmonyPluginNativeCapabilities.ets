@@ -13,12 +13,12 @@ import { connection, http } from '@kit.NetworkKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
-import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { RustCoreBridge, MoviePilotRepository, CloudflareAccessOAuthManager } from '@moviepilot/core_rust_bridge';
 import { HarmonyAppearanceStore } from '@moviepilot/design_system';
 import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
 import { HarmonyPluginNotificationService } from './HarmonyPluginNotificationService';
 import { HarmonyPluginPickerService } from './HarmonyPluginPickerService';
+import { HarmonyPluginScanService, HarmonyPluginScanManager, HarmonyPluginScanKitDriver } from './HarmonyPluginScanService';
 import {
   NativeWidgetSessionEnvelope,
   NativeWidgetReadGuard,
@@ -66,6 +66,7 @@ export class HarmonyPluginNativeCapabilities {
   private requestNotificationPermission: (ctx: common.UIAbilityContext) => Promise<void>;
   private publishNotification: (request: notificationManager.NotificationRequest) => Promise<void>;
   private pickerService: HarmonyPluginPickerService | null = null;
+  private scanService: HarmonyPluginScanService | null = null;
 
   // Recording state
   private avRecorder: media.AVRecorder | null = null;
@@ -165,9 +166,11 @@ export class HarmonyPluginNativeCapabilities {
     return true;
   }
 
-  /** 绑定当前插件标识并撤销旧选择器；卡片身份仍固定在桥创建时的认证会话。 */
+  /** 绑定当前插件标识并撤销旧扫码和选择器；卡片身份仍固定在桥创建时的认证会话。 */
   setActivePluginId(pluginId: string, pluginName: string = ''): void {
     if (this.activePluginId !== pluginId.trim()) {
+      this.scanService?.cleanup();
+      this.scanService = null;
       this.pickerService?.cleanup();
       this.pickerService = null;
     }
@@ -214,8 +217,9 @@ export class HarmonyPluginNativeCapabilities {
     this.widgetOwnerUser = repo.userName;
   }
 
-  /** 先撤销选择器与卡片写入资格，再释放媒体、录音和插件监听。 */
+  /** 先撤销扫码、选择器与卡片写入资格，再释放媒体、录音和插件监听。 */
   cleanup(): void {
+    this.scanService?.cleanup();
     this.pickerService?.cleanup();
     this.widgetOwnerClosed = true;
     this.cancelActiveRecording(false).catch(() => {});
@@ -279,7 +283,7 @@ export class HarmonyPluginNativeCapabilities {
         this.handleSaveMedia(requestId, payload).catch(() => {});
         return true;
       case 'device.scanCode':
-        this.handleScanCode(requestId).catch(() => {});
+        this.handleScanCode(requestId, payload).catch(() => {});
         return true;
       case 'device.authenticate':
         this.handleAuthenticate(requestId, payload);
@@ -395,7 +399,6 @@ export class HarmonyPluginNativeCapabilities {
       'device.pickMedia',
       'device.pickFile',
       'device.saveMedia',
-      'device.scanCode',
       'device.authenticate'
     ];
     const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true;
@@ -412,6 +415,9 @@ export class HarmonyPluginNativeCapabilities {
         : ['SYSTEM_REMINDER_UNAVAILABLE']
     };
     const features = HarmonyPluginPickerService.features(this.getContext());
+    const scanner = HarmonyPluginScanManager.shared();
+    features['device.scanCode'] = scanner.feature(this.getContext());
+    if (scanner.available(this.getContext())) { caps.push('device.scanCode'); }
     if (HarmonyPluginPickerService.hasCamera(this.getContext())) { caps.push('device.camera'); }
     features['device.notify'] = notifyFeature;
     const obj: Record<string, Object> = {
@@ -770,28 +776,28 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
-  private async handleScanCode(requestId: string): Promise<void> {
-    const ctx = this.getContext();
-    if (!ctx) {
-      this.sendErr(requestId, 'NO_CONTEXT', 500, '当前上下文无法调用系统扫码');
-      return;
+  /** 自定义扫码使用进程唯一相机协调器，严格参数和原桥身份均由专用服务管理。 */
+  private async handleScanCode(requestId: string, payload: Record<string, Object>): Promise<void> {
+    if (!this.scanService) {
+      this.scanService = new HarmonyPluginScanService(this.getContext, (): boolean => this.deviceOwnerCurrent(),
+        (): Promise<boolean> => HarmonyPluginScanKitDriver.requestPermission(this.getContext()), this.sendResponse);
     }
-    try {
-      const options: scanBarcode.ScanOptions = {
-        scanTypes: [scanCore.ScanType.ALL],
-        enableMultiMode: false,
-        enableAlbum: true
-      };
-      const result = await scanBarcode.startScanForResult(ctx, options);
-      const val = result.originalValue ?? '';
-      if (val.length > 0) {
-        this.sendOk(requestId, `{"cancelled":false,"value":${JSON.stringify(val)},"format":${JSON.stringify(String(result.scanType ?? 'qr'))}}`);
-      } else {
-        this.sendOk(requestId, '{"cancelled":true}');
-      }
-    } catch {
-      this.sendOk(requestId, '{"cancelled":true}');
-    }
+    await this.scanService.handle(requestId, payload);
+  }
+
+  /** 设备界面异步完成必须仍属于创建桥时的认证身份，不能交付给后来账号。 */
+  private deviceOwnerCurrent(): boolean {
+    const repo = MoviePilotRepository.shared();
+    return !this.widgetOwnerClosed && repo.nativePasskeySession() === this.widgetOwnerGeneration &&
+      repo.token === this.widgetOwnerToken && this.getAuthToken() === this.widgetOwnerToken &&
+      repo.baseUrl === this.widgetOwnerServer && repo.userName === this.widgetOwnerUser &&
+      String(this.getServerUrl()).replace(/\/+$/, '') === this.widgetOwnerServer;
+  }
+
+  /** HTML 上传交给真实系统选择器，返回 URI 并保留原宿主的文件寿命。 */
+  handleHtmlFileSelector(selector: FileSelectorParam, result: FileSelectorResult,
+    feedback: (message: string) => void): boolean {
+    return this.pluginPicker().handleHtml(selector, result, feedback);
   }
 
   private handleAuthenticate(requestId: string, payload: Record<string, Object>): void {

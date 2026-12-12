@@ -68,7 +68,9 @@ import {
   HarmonyAgentPetPickerSheet,
   HarmonyGlobalVuePluginOverlay,
   HarmonyPluginCapsuleManager,
-  HarmonyPluginFloatingCapsule
+  HarmonyPluginFloatingCapsule,
+  HarmonyPluginScannerOverlay,
+  HarmonyPluginScanManager
 } from '@moviepilot/plugin_host';
 
 import EntryAbility from '../entryability/EntryAbility';
@@ -192,6 +194,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    HarmonyPluginScanManager.shared().interrupt('主窗口已关闭');
     HarmonyAudioSession.shared().unsubscribe(this.audioSyncListener);
   }
 
@@ -336,10 +339,12 @@ struct Index {
   }
 
   onPendingDeepLinkChanged(): void {
+    HarmonyPluginScanManager.shared().interrupt('外部导航已接管当前页面');
     this.consumePendingIntents();
   }
 
   onPendingMediaUriChanged(): void {
+    HarmonyPluginScanManager.shared().interrupt('外部媒体已接管当前页面');
     this.consumePendingIntents();
   }
 
@@ -952,6 +957,7 @@ struct Index {
 
   /** 地址连接先撤销旧认证，确保迟到结果不能重新切回旧地址。 */
   private commitConnectedServer(url: string, selfSigned: boolean): void {
+    HarmonyPluginScanManager.shared().interrupt('实例连接已变更');
     const returningFromMain = this.serverSwitchReturnStage === 'main';
     const sameAuthenticatedServer = returningFromMain &&
       url === this.serverUrl &&
@@ -1029,6 +1035,7 @@ struct Index {
 
   /** 同步撤销内存身份和旧提交，再排队清理持久化会话。 */
   private handleLogout(_fromSessionExpired: boolean = false): void {
+    HarmonyPluginScanManager.shared().interrupt('认证会话已结束');
     if (this.authStage !== 'main' && _fromSessionExpired) {
       return;
     }
@@ -1073,6 +1080,7 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (HarmonyPluginScanManager.shared().consumeBack()) { return true; }
     if (this.activePlayer) {
       if (this.activePlayer.isAudio) {
         this.dismissAudioPlayerRespectingPreference();
@@ -1700,6 +1708,7 @@ struct Index {
           }
         })
       }
+      HarmonyPluginScannerOverlay()
     }
     .width('100%')
     .height('100%')
