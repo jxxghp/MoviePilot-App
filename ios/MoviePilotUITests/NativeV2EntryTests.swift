@@ -1362,6 +1362,55 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 真实服务已有空会话可读为合法空闲；不伪造可见历史，也不发送消息或停止请求。
+  func testLiveBackendAgentEmptyHistoryConfirmsIdle() async throws {
+    continueAfterFailure = false
+    let input = try await readLiveBackendInput()
+    let sessionID = try XCTUnwrap(input.agentSessionID)
+    let app = XCUIApplication()
+    defer { app.terminate() }
+    app.launchArguments =
+      arguments + [
+        "-moviepilot.instance.selected.v1", "", "-nativeV2.showFloatingAssistant", "YES",
+      ]
+    app.launch()
+    let address = app.textFields["native-v2-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 15))
+    tap(address, app: app)
+    let clear = app.buttons["native-v2-clear-address"]
+    if clear.exists { clear.tap() }
+    address.typeText(input.backendURL + "\n")
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 15))
+    tap(username, app: app)
+    username.typeText(input.username + "\n")
+    app.secureTextFields["native-v2-password"].typeText(input.password + "\n")
+    dismissKeyboard(app)
+    if app.switches["native-v2-remember-session"].value as? String == "1" {
+      toggle("native-v2-remember-session", to: false, app: app)
+    }
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("发现", app: app).waitForExistence(timeout: 30))
+    dismissSystemPasswordSavePrompt(app)
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 20))
+    try await selectAgentFixtureSession(sessionID, app: app)
+    XCTAssertTrue(app.buttons["native-agent-sessions-close"].waitForNonExistence(timeout: 8))
+    // 空历史没有消息节点可作为完成信号，给实际 GET 续体时间并由脚本核对真实只读响应。
+    try await Task.sleep(for: .seconds(2))
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].exists)
+    XCTAssertFalse(app.staticTexts["读取会话记录失败。"].exists)
+    XCTAssertFalse(app.staticTexts["读取会话列表失败。"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    XCTAssertEqual(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier BEGINSWITH %@", "native-agent-message-")
+      ).count, 0)
+    XCTAssertTrue(app.textFields["native-agent-input"].isEnabled)
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 用真实 AgentPets 的舞台与渲染器验证弹窗往返；运行脚本负责恢复原有服务端选择。
   func testLiveAgentPetRestoresAfterDialogs() async throws {
     let input = try await readLiveBackendInput()
@@ -2947,7 +2996,12 @@ final class NativeV2EntryTests: XCTestCase {
       app.descendants(matching: .any)["native-agent-message-malformed-user"].exists)
     XCTAssertFalse(
       app.descendants(matching: .any)["native-agent-message-malformed-continuation"].exists)
-    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-done")
+    try await releaseAgentFixturePhase("processing-check")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
     XCTAssertEqual(app.webViews.count, 0)
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
@@ -2980,6 +3034,651 @@ final class NativeV2EntryTests: XCTestCase {
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 初始详情 false 不能成为 SSE 意外 EOF 后后台任务已结束的依据。
+  func testNativeAgentInitialFalseEOFConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-false-eof")
+  }
+
+  /// 初始详情 true 的未完成流断开后保留正文，持续确认到服务端明确结束。
+  func testNativeAgentInitialTrueEOFConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-true-eof")
+  }
+
+  /// 初始 false 的畸形事件只能报告读取失败，不能把后台处理状态置为完成。
+  func testNativeAgentInitialFalseMalformedConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-false-malformed")
+  }
+
+  /// 初始 true 的畸形事件保留原始错误反馈，并由权威详情结束后台占用。
+  func testNativeAgentInitialTrueMalformedConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-true-malformed")
+  }
+
+  /// 正常 false 历史后的真实运输失败仍需查询后台，不能只清本地忙碌。
+  func testNativeAgentInitialFalseNetworkFailureConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-false-network")
+  }
+
+  /// 后台已知 true 的运输失败保留 last known，重试详情直到权威完成。
+  func testNativeAgentInitialTrueNetworkFailureConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingRecovery(mode: "agent-processing-true-network")
+  }
+
+  /// 真实 Store 与 HTTP 屏障区分未知、仍在运行、权威完成，期间不重放业务动作。
+  private func verifyAgentProcessingRecovery(mode: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: mode)
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证后台状态恢复", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-recovery-read")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    let status = app.staticTexts["native-agent-processing-status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 8))
+    XCTAssertEqual(status.label, "正在确认后台任务状态。")
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    if mode.hasSuffix("-network") {
+      // URLSession 的本地化运输错误因运行时而异；原反馈必须独立保留，不能被 quiet 状态覆盖。
+      let feedback = app.staticTexts["native-agent-feedback"]
+      XCTAssertTrue(feedback.exists)
+      XCTAssertEqual(feedback.label, "智能助手服务暂不可用，请检查大模型配置或网络连接。")
+      XCTAssertFalse(app.staticTexts["智能助手连接中断，请重新打开会话记录。"].exists)
+      XCTAssertFalse(app.staticTexts["会话消息读取失败，请重新打开会话记录。"].exists)
+    } else {
+      let failure =
+        mode.hasSuffix("-malformed")
+        ? "会话消息读取失败，请重新打开会话记录。" : "智能助手连接中断，请重新打开会话记录。"
+      XCTAssertTrue(app.staticTexts[failure].exists)
+    }
+    try await releaseAgentFixturePhase("processing-check")
+    let running = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "后台任务仍在运行。"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 8), .completed)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(status.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertGreaterThanOrEqual(counts["a"]?["agent-processing-recovery-read"] ?? 0, 2)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/sess-1/stop"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["PUT api/v1/message/agent/sessions/sess-1/display"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["agent-processing-check-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// HTTP 错误不能被当成后台已结束，恢复查询仍须重试到合法权威。
+  func testNativeAgentProcessingHTTPFailureRetries() async throws {
+    try await verifyAgentProcessingQueryFailure(kind: "http")
+  }
+
+  /// HTTP 200 业务拒绝保留后台未知，不得以空 data 解除忙碌。
+  func testNativeAgentProcessingBusinessFailureRetries() async throws {
+    try await verifyAgentProcessingQueryFailure(kind: "business")
+  }
+
+  /// 详情 JSON 截断必须显示确认失败并重试，不能补造 false。
+  func testNativeAgentProcessingInvalidJSONRetries() async throws {
+    try await verifyAgentProcessingQueryFailure(kind: "json")
+  }
+
+  /// 字符串 processing 不符合 Bool 合同，必须等待后续合法详情。
+  func testNativeAgentProcessingInvalidDTORetries() async throws {
+    try await verifyAgentProcessingQueryFailure(kind: "dto")
+  }
+
+  /// 独立屏障让失败反馈可观察，再由第二次真实 GET 给出 true 和最终 false。
+  private func verifyAgentProcessingQueryFailure(kind: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-bad-\(kind)")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证确认失败重试", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-retry-waiting")
+    let status = app.staticTexts["native-agent-processing-status"]
+    XCTAssertEqual(status.label, "后台任务状态确认失败，正在重试。")
+    XCTAssertTrue(app.staticTexts["智能助手连接中断，请重新打开会话记录。"].exists)
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    capture("native-agent-processing-query-failed-\(kind)")
+    try await releaseAgentFixturePhase("processing-retry")
+    let running = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "后台任务仍在运行。"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 8), .completed)
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(status.exists)
+    let counts = try await stats()
+    XCTAssertGreaterThanOrEqual(counts["a"]?["agent-processing-recovery-read"] ?? 0, 3)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 1, stops: 0)
+  }
+
+  /// 停止 HTTP 失败保留原任务状态，并自动确认真正的后台结果。
+  func testNativeAgentStopFailureConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingStop(outcome: "failed")
+  }
+
+  /// 坏 stopped DTO 不能当停止成功，必须显示失败并重新确认。
+  func testNativeAgentStopMalformedReceiptConfirmsBackgroundProcessing() async throws {
+    try await verifyAgentProcessingStop(outcome: "malformed")
+  }
+
+  /// stopped=false 不含最终历史；必须等详情 GET 确认并同步已完成消息后才能解除忙碌。
+  func testNativeAgentStopFalseReceiptShowsNoRunningTask() async throws {
+    try await verifyAgentProcessingStop(outcome: "false")
+  }
+
+  /// 合法 stopped=true 显示明确停止反馈，额外 metadata 不影响解码。
+  func testNativeAgentStopTrueReceiptShowsStoppedTask() async throws {
+    try await verifyAgentProcessingStop(outcome: "true")
+  }
+
+  /// 停止回执扣住时仍是忙碌；只有合法回执或新的详情权威能够解除。
+  private func verifyAgentProcessingStop(outcome: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-true-stop-\(outcome)")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证停止回执", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].waitForExistence(timeout: 8))
+    tap(app.buttons["native-agent-stop"], app: app)
+    try await waitForAgentFixtureCount("agent-processing-stop-waiting")
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("main")
+    try await releaseAgentFixturePhase("processing-stop")
+    if outcome == "failed" || outcome == "malformed" {
+      XCTAssertTrue(app.staticTexts["停止后台任务失败，正在确认任务状态。"].waitForExistence(timeout: 8))
+      try await waitForAgentFixtureCount("agent-processing-check-waiting")
+      XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+      XCTAssertEqual(app.staticTexts["native-agent-processing-status"].label, "正在确认后台任务状态。")
+      XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+      try await releaseAgentFixturePhase("processing-done")
+      try await releaseAgentFixturePhase("processing-check")
+      XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+    } else {
+      if outcome == "true" {
+        XCTAssertTrue(app.staticTexts["已停止后台任务。"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+      } else {
+        XCTAssertTrue(
+          app.staticTexts["当前没有可停止的后台任务，正在确认最新会话记录。"]
+            .waitForExistence(timeout: 8))
+        try await waitForAgentFixtureCount("agent-processing-check-waiting")
+        XCTAssertEqual(app.staticTexts["native-agent-processing-status"].label, "正在确认后台任务状态。")
+        XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+        XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+        // stop=false 不作最终内容回执；只有真实详情给出 processing=false 才提交完成历史。
+        try await releaseAgentFixturePhase("processing-done")
+        try await releaseAgentFixturePhase("processing-check")
+        XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+      }
+    }
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    let counts = try await stats()
+    if outcome == "true" {
+      XCTAssertEqual(counts["a"]?["agent-processing-recovery-read"] ?? 0, 0)
+    } else if outcome == "false" {
+      XCTAssertEqual(counts["a"]?["agent-processing-recovery-read"], 1)
+    }
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 1, stops: 1)
+  }
+
+  /// 旧 A 停止成功不能跨 A→B→A 代次清除新 A 后台待确认状态。
+  func testNativeAgentLateStopTrueRequiresFreshAuthority() async throws {
+    try await verifyAgentLateStop(outcome: "true")
+  }
+
+  /// 旧 A 的无任务回执也不能成为新 A 的后台状态权威。
+  func testNativeAgentLateStopFalseRequiresFreshAuthority() async throws {
+    try await verifyAgentLateStop(outcome: "false")
+  }
+
+  /// 旧 A 的停止失败不把旧错误反馈写入新 A，仍需独立确认。
+  func testNativeAgentLateStopFailureRequiresFreshAuthority() async throws {
+    try await verifyAgentLateStop(outcome: "failed")
+  }
+
+  /// 会话切回后先读 true，再放旧停止回执；新 quiet GET 才能证明最终完成。
+  private func verifyAgentLateStop(outcome: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-true-stop-late-\(outcome)")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证迟到停止", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    tap(app.buttons["native-agent-stop"], app: app)
+    try await waitForAgentFixtureCount("agent-processing-stop-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await selectAgentFixtureSession("sess-2", app: app)
+    try await selectAgentFixtureSession("sess-1", app: app)
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForExistence(timeout: 8))
+    let before = try await stats()["a"]?["agent-processing-recovery-read"] ?? 0
+    try await releaseAgentFixturePhase("processing-stop")
+    for _ in 0..<60 {
+      if try await stats()["a"]?["agent-processing-recovery-read"] ?? 0 > before { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    let after = try await stats()["a"]?["agent-processing-recovery-read"] ?? 0
+    XCTAssertGreaterThan(after, before)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertFalse(app.staticTexts["已停止后台任务。"].exists)
+    XCTAssertFalse(app.staticTexts["当前没有可停止的后台任务。"].exists)
+    XCTAssertFalse(app.staticTexts["停止后台任务失败，正在确认任务状态。"].exists)
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    try await assertAgentProcessingReadOnlyEffects(stats(), streams: 1, stops: 1)
+  }
+
+  /// 离页暂停 quiet 查询，重新展示同一 Store 才恢复，并采用最终权威历史。
+  func testNativeAgentProcessingPausesWhileDismissedAndResumes() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证离页恢复", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    let status = app.staticTexts["native-agent-processing-status"]
+    let running = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "后台任务仍在运行。"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 8), .completed)
+    tap(app.buttons["native-agent-sheet-close"], app: app)
+    XCTAssertTrue(app.scrollViews["native-agent-scroll"].waitForNonExistence(timeout: 8))
+    let before = try await stats()["a"]?["agent-processing-recovery-read"] ?? 0
+    try await Task.sleep(for: .milliseconds(2300))
+    let dismissedCounts = try await stats()
+    XCTAssertEqual(dismissedCounts["a"]?["agent-processing-recovery-read"] ?? 0, before)
+    try await releaseAgentFixturePhase("processing-done")
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    let counts = try await stats()
+    XCTAssertGreaterThan(counts["a"]?["agent-processing-recovery-read"] ?? 0, before)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 1, stops: 0)
+  }
+
+  /// 等待间隔内快速关闭并重展多次，取消旧等待任务的 finally 不能永久阻止新查询。
+  func testNativeAgentProcessingRapidReopenKeepsPolling() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证快速重展轮询", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    for _ in 0..<3 {
+      let status = app.staticTexts["native-agent-processing-status"]
+      let running = XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "label == %@", "后台任务仍在运行。"), object: status)
+      XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 8), .completed)
+      let before = try await stats()["a"]?["agent-processing-recovery-read"] ?? 0
+      tap(app.buttons["native-agent-sheet-close"], app: app)
+      try await openAgentConversation(app)
+      for _ in 0..<60 {
+        if try await stats()["a"]?["agent-processing-recovery-read"] ?? 0 > before { break }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      let after = try await stats()["a"]?["agent-processing-recovery-read"] ?? 0
+      XCTAssertGreaterThan(after, before)
+      XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    }
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    try await assertAgentProcessingReadOnlyEffects(stats(), streams: 1, stops: 0)
+  }
+
+  /// 旧 quiet GET 跨新主流完成后迟到，必须由内容代次拒绝，再读新权威。
+  func testNativeAgentStaleProcessingGETCannotReplaceNewReply() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-stale")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("产生旧状态读取", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await sendAgentFixtureText("新的主请求", app: app)
+    XCTAssertTrue(app.staticTexts["新的请求已完成"].waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-retry-waiting")
+    XCTAssertTrue(app.staticTexts["新的请求已完成"].exists)
+    XCTAssertFalse(app.staticTexts["过期状态快照不能覆盖新回复"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-retry")
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["新的请求已完成"].exists)
+    XCTAssertFalse(app.staticTexts["过期状态快照不能覆盖新回复"].exists)
+    try await assertAgentProcessingReadOnlyEffects(stats(), streams: 2, stops: 0)
+  }
+
+  /// 从实际目录按钮切换会话，不直接构造 Store 私有代次。
+  private func selectAgentFixtureSession(_ session: String, app: XCUIApplication) async throws {
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let entry = app.buttons["native-agent-session-\(session)"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 8))
+    tap(entry, app: app)
+  }
+
+  /// canonical 详情携带 client_session_id 证明时，仍须拦住该客户端会话尚在途的停止。
+  func testNativeAgentCanonicalAliasCannotBypassPendingStop() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-true-stop-alias")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证已证明别名停止", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    tap(app.buttons["native-agent-stop"], app: app)
+    try await waitForAgentFixtureCount("agent-processing-stop-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await selectAgentFixtureSession("sess-2", app: app)
+    try await selectAgentFixtureSession("sess-canonical", app: app)
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    try await sendAgentFixtureText("停止期间禁止经别名发送", app: app)
+    XCTAssertTrue(app.staticTexts["正在停止后台任务，请稍后发送。"].waitForExistence(timeout: 8))
+    let pending = try await stats()
+    XCTAssertEqual(pending["a"]?["POST api/v1/message/agent/stream"], 1)
+    let input = app.textFields["native-agent-input"]
+    XCTAssertEqual(input.value as? String, "停止期间禁止经别名发送")
+    // 清空被正确拒绝而保留的草稿后，主输入控件才显示停止/发送切换的真实状态。
+    replacePlainText(input, with: "", app: app)
+    dismissKeyboard(app)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-stop")
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    let counts = try await stats()
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 1, stops: 1)
+  }
+
+  /// 回调提交期间旧 quiet GET 不得替换选择或续流正文，续流结束后再读独立权威。
+  func testNativeAgentProcessingGETCannotReplacePendingCallback() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-callback")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    try await sendAgentFixtureText("验证后台查询与选择并发", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    reveal(choice, app: app)
+    tap(choice, app: app)
+    try await waitForAgentFixtureCount("agent-callback-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-check-released")
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertFalse(app.staticTexts["已选择：合成选项"].exists)
+    let pending = try await stats()
+    XCTAssertEqual(pending["a"]?["agent-processing-recovery-read"], 1)
+    try await releaseAgentFixturePhase("callback")
+    try await waitForAgentFixtureCount("agent-followup-selection-complete")
+    try await waitForAgentFixtureCount("agent-processing-retry-waiting")
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已收到「合成后续命令」"))
+      .firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["已选择：合成选项"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-retry")
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(reply.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 1)
+    for key in [
+      "agent-followup-echo-false", "agent-followup-original-m2",
+      "agent-followup-session-sess-1", "agent-followup-selection-complete",
+    ] {
+      XCTAssertEqual(counts["a"]?[key], 1, key)
+    }
+    XCTAssertEqual(counts["a"]?["agent-callback-timeout"] ?? 0, 0)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 2, stops: 0)
+  }
+
+  /// 手动同会话读取优先于在途 quiet GET；旧 false 不能覆盖较新的 true 历史。
+  func testNativeAgentProcessingGETCannotReplaceManualHistory() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-manual")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证手动刷新优先", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await selectAgentFixtureSession("sess-1", app: app)
+    try await waitForAgentFixtureCount("agent-processing-retry-waiting")
+    try await releaseAgentFixturePhase("processing-retry")
+    XCTAssertTrue(app.staticTexts["手动读取仍在运行"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-final-waiting")
+    XCTAssertTrue(app.staticTexts["手动读取仍在运行"].exists)
+    XCTAssertFalse(app.staticTexts["旧quiet状态快照不能覆盖手动读取"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-final")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["旧quiet状态快照不能覆盖手动读取"].exists)
+    try await assertAgentProcessingReadOnlyEffects(stats(), streams: 1, stops: 0)
+  }
+
+  /// processing=true 的安全非空快照可展示中间结果，仍须等待 false 才解除后台忙碌。
+  func testNativeAgentProcessingTrueHistoryShowsIntermediateResult() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-nonempty")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证后台中间结果", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    XCTAssertTrue(app.staticTexts["后台已保存的中间结果"].waitForExistence(timeout: 8))
+    XCTAssertEqual(app.staticTexts["native-agent-processing-status"].label, "后台任务仍在运行。")
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertTrue(app.staticTexts["智能助手连接中断，请重新打开会话记录。"].exists)
+    capture("native-agent-processing-intermediate-result")
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    try await assertAgentProcessingReadOnlyEffects(stats(), streams: 1, stops: 0)
+  }
+
+  /// 真实退出后用同值合成令牌重新登录；取消或迟到返回的旧认证 GET 均不能写入新 Store。
+  func testNativeAgentProcessingGETCannotCrossReauthentication() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-auth")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("验证重新认证隔离", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    tap(app.buttons["native-agent-sheet-close"], app: app)
+    openSettingsHub(app: app)
+    tap(app.buttons["native-v2-logout"], app: app)
+    let confirm = app.alerts["退出登录"].buttons["退出登录"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+    confirm.tap()
+    let username = app.textFields["native-v2-username"]
+    XCTAssertTrue(username.waitForExistence(timeout: 10))
+    replacePlainText(username, with: "native-a", app: app)
+    let password = app.secureTextFields["native-v2-password"]
+    focusTextField(password, app: app)
+    password.typeText("fixture-a123")
+    dismissKeyboard(app)
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("发现", app: app).waitForExistence(timeout: 15))
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["新认证会话独立历史"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-check-released")
+    var delivered = 0
+    var disconnected = 0
+    for _ in 0..<100 {
+      let counts = try await stats()["a"] ?? [:]
+      delivered = counts["agent-processing-auth-response-written"] ?? 0
+      disconnected = counts["agent-processing-auth-response-disconnected"] ?? 0
+      if delivered + disconnected > 0 { break }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    // 登出会使旧 APIClient.invalidateAndCancel；服务端应明确观察到完整响应写出或旧连接撤销。
+    XCTAssertEqual(delivered + disconnected, 1)
+    // 服务端已确认旧响应成功写入仍在途的 socket；给 MainActor 消费一个短调度窗口后检查新认证。
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertTrue(app.staticTexts["新认证会话独立历史"].exists)
+    XCTAssertFalse(app.staticTexts["旧认证状态快照不能覆盖新会话"].exists)
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-processing-auth-login"], 2)
+    XCTAssertEqual(counts["a"]?["agent-processing-recovery-read"], 1)
+    XCTAssertEqual(counts["a"]?["agent-processing-auth-response-written"] ?? 0, delivered)
+    XCTAssertEqual(counts["a"]?["agent-processing-auth-response-disconnected"] ?? 0, disconnected)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 1, stops: 0)
+  }
+
+  /// 第一条流断开而另一条流仍开放时不查询历史，第二条流完成后才确认后台状态。
+  func testNativeAgentProcessingWaitsForAllParallelStreams() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-parallel")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("先发起第一条任务", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await sendAgentFixtureText("再发起并行任务", app: app)
+    try await waitForAgentFixtureCount("agent-parallel-waiting")
+    XCTAssertTrue(app.staticTexts["并行流前段"].waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("main")
+    XCTAssertTrue(app.staticTexts["智能助手连接中断，请重新打开会话记录。"].waitForExistence(timeout: 8))
+    let open = try await stats()
+    XCTAssertEqual(open["a"]?["agent-processing-recovery-read"] ?? 0, 0)
+    XCTAssertTrue(app.staticTexts["并行流前段"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("parallel")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "并行流后段"))
+        .firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("processing-check")
+    let status = app.staticTexts["native-agent-processing-status"]
+    let running = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label == %@", "后台任务仍在运行。"), object: status)
+    XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 8), .completed)
+    try await releaseAgentFixturePhase("processing-done")
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertTrue(app.staticTexts["并行流前段并行流后段"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-parallel-timeout"] ?? 0, 0)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 2, stops: 0)
+  }
+
+  /// start 后合法 ACK done 只结束追问，后台恢复需求仍须新的权威 GET。
+  func testNativeAgentProcessingExplicitAckDoneKeepsRecovery() async throws {
+    try await verifyAgentProcessingAck(variant: "explicit-done")
+  }
+
+  /// start 后合法 ACK error 只报告追问失败，不能解除后台恢复需求。
+  func testNativeAgentProcessingExplicitAckErrorKeepsRecovery() async throws {
+    try await verifyAgentProcessingAck(variant: "explicit-error")
+  }
+
+  /// 没有 start 的直接 ACK done 也不能把待确认后台状态清为空闲。
+  func testNativeAgentProcessingDirectAckDoneKeepsRecovery() async throws {
+    try await verifyAgentProcessingAck(variant: "direct-done")
+  }
+
+  /// 没有 start 的直接 ACK error 后仍须确认原后台任务。
+  func testNativeAgentProcessingDirectAckErrorKeepsRecovery() async throws {
+    try await verifyAgentProcessingAck(variant: "direct-error")
+  }
+
+  /// 真实 steering 响应在终态前扣住，旧 GET 被拒绝，终态后新的 false 才能结束恢复。
+  private func verifyAgentProcessingAck(variant: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-processing-false-eof-ack-\(variant)")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("先产生后台恢复需求", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-processing-check-waiting")
+    try await sendAgentFixtureText("恢复期间补充要求", app: app)
+    try await waitForAgentFixtureCount("agent-ack-waiting")
+    try await releaseAgentFixturePhase("processing-check")
+    try await waitForAgentFixtureCount("agent-processing-check-released")
+    try await Task.sleep(for: .milliseconds(500))
+    let pending = try await stats()
+    XCTAssertEqual(pending["a"]?["agent-processing-recovery-read"], 1)
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    try await releaseAgentFixturePhase("ack")
+    try await waitForAgentFixtureCount("agent-processing-retry-waiting")
+    XCTAssertEqual(app.staticTexts["native-agent-processing-status"].label, "正在确认后台任务状态。")
+    XCTAssertTrue(app.staticTexts["断流前保留正文"].exists)
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    if variant.hasSuffix("-error") {
+      let error = app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS %@", "合成补充指令未被接受，后台状态仍需确认。")
+      )
+      .firstMatch
+      XCTAssertTrue(error.waitForExistence(timeout: 5))
+    }
+    try await releaseAgentFixturePhase("processing-retry")
+    XCTAssertTrue(app.staticTexts["后台任务已完成并保存结果"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForNonExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-ack-terminal-sent"], 1)
+    XCTAssertEqual(counts["a"]?["agent-ack-timeout"] ?? 0, 0)
+    try await assertAgentProcessingReadOnlyEffects(counts, streams: 2, stops: 0)
+  }
+
+  /// 集中断言恢复只读，不重放业务 POST、写 display 或自动停止。
+  private func assertAgentProcessingReadOnlyEffects(
+    _ counts: [String: [String: Int]], streams: Int, stops: Int
+  ) async throws {
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], streams)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/sess-1/stop"] ?? 0, stops)
+    XCTAssertFalse((counts["a"] ?? [:]).keys.contains { $0.hasPrefix("PUT api/v1/message/agent/") })
+    XCTAssertFalse((counts["a"] ?? [:]).keys.contains { $0.contains("/display") })
+    for key in [
+      "agent-main-timeout", "agent-processing-check-timeout", "agent-processing-stop-timeout",
+      "agent-processing-retry-timeout", "agent-processing-final-timeout",
+    ] {
+      XCTAssertEqual(counts["a"]?[key] ?? 0, 0, key)
+    }
+    XCTAssertEqual(counts["unexpected"], [:])
+    XCTAssertEqual(XCUIApplication().webViews.count, 0)
   }
 
   /// 显式 ACK start 和 done 仅结束补充请求，主流仍能应用补充并完成。
@@ -6057,7 +6756,7 @@ final class NativeV2EntryTests: XCTestCase {
   /// 通过系统全选替换普通文本，避免点击位置使退格只删除光标之前的部分内容。
   private func replacePlainText(_ field: XCUIElement, with value: String, app: XCUIApplication) {
     focusTextField(field, app: app)
-    if let current = field.value as? String, !current.isEmpty {
+    if let current = field.value as? String, !current.isEmpty, current != field.placeholderValue {
       field.press(forDuration: 1.2)
       let selectAll = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label IN %@", ["全选", "Select All"]))
@@ -6066,8 +6765,13 @@ final class NativeV2EntryTests: XCTestCase {
       selectAll.tap()
       field.typeText(XCUIKeyboardKey.delete.rawValue)
     }
-    field.typeText(value)
-    XCTAssertEqual(field.value as? String, value)
+    if value.isEmpty {
+      let actual = field.value as? String
+      XCTAssertTrue(actual == "" || actual == field.placeholderValue)
+    } else {
+      field.typeText(value)
+      XCTAssertEqual(field.value as? String, value)
+    }
   }
 
   /// 确保输入框在冷启动模拟器下真正获得键盘焦点后再执行 `typeText`，避免竞态失败。

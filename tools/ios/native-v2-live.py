@@ -397,6 +397,196 @@ def agent_history_evidence(value, report, returncode):
     return evidence
 
 
+class AgentEmptyLiveProbe:
+    """只读选择已有空闲空会话，前后复读核对；不创建历史或触发任何 Agent 动作。"""
+
+    def __init__(self, username, password, port, access_log_path=None):
+        """凭据和真实身份仅留内存，公开报告不保留标题、正文或会话标识。"""
+        self.base = backend_api_base(port)
+        self.username, self.password = username, password
+        self.headers = {}
+        self.session_id = None
+        self.baseline = None
+        self.session_ids = None
+        self.access_log_path = Path(access_log_path) if access_log_path is not None else None
+        self.access_log_identity = None
+        self.access_log_offset = None
+        self.access_log_pattern = None
+        self.report = {
+            "verified": False, "readOnly": True, "sessionsListed": 0, "detailsRead": 0,
+            "messagesRead": 0, "processingFalse": False, "postflightVerified": False,
+            "sessionUnchanged": False, "sessionSetUnchanged": False,
+            "probeBusinessWritesSent": 0, "businessWriteCountersAvailable": False,
+            "uiDetailAccessLogAvailable": False, "uiDetailGET200Count": 0,
+            "uiDetailGET200Observed": False,
+        }
+
+    def request(self, path):
+        """只发业务 GET，严格读取正式信封；不探测不存在的写请求统计接口。"""
+        with urlopen(Request(self.base + path, headers=self.headers), timeout=20) as response:
+            value = json.load(response)
+        if (not isinstance(value, dict) or value.get("success") is not True
+                or not isinstance(value.get("message"), str) or "data" not in value):
+            raise RuntimeError("空会话只读预检未取得正式成功信封。")
+        return value["data"]
+
+    @staticmethod
+    def listed_session_ids(rows):
+        """目录身份须非空且唯一；保留内存集合用于验收后检查，不写入证据。"""
+        if not isinstance(rows, list):
+            raise ValueError("空会话目录结构无效。")
+        ids = [row.get("session_id") if isinstance(row, dict) else None for row in rows]
+        if (any(not isinstance(value, str) or not value.strip() for value in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("空会话目录身份无效。")
+        return frozenset(ids)
+
+    @staticmethod
+    def is_idle_empty(detail, session_id):
+        """严格 Bool false 与真正空数组才是可验收目标，不能把缺字段或零值当空闲。"""
+        return (isinstance(detail, dict) and detail.get("session_id") == session_id
+                and detail.get("is_processing") is False
+                and isinstance(detail.get("messages"), list) and not detail["messages"])
+
+    def start_access_observation(self):
+        """预检后记录既有私有 access 日志位置，只接受外置任务盘普通文件和准确详情路由。"""
+        if self.access_log_path is None:
+            return
+        try:
+            path = self.access_log_path
+            info = path.lstat()
+            if (not path.resolve().is_relative_to(EXTERNAL_TEMP_ROOT.resolve())
+                    or not stat.S_ISREG(info.st_mode) or info.st_size > 16 * 1024 * 1024):
+                return
+            data = path.read_bytes()
+            route = "/api/v1/message/agent/sessions/" + quote(self.session_id, safe="")
+            pattern = re.compile(rb'"GET ' + re.escape(route.encode()) + rb'(?:\?[^ "\r\n]*)? HTTP/[0-9.]+"\s+200(?:\s|$)')
+            # 先确认预检的真实 GET 已留下可识别记录；不把任意后台日志误当 access 来源。
+            if pattern.search(data) is None:
+                return
+            self.access_log_identity = (info.st_dev, info.st_ino)
+            self.access_log_offset = len(data)
+            self.access_log_pattern = pattern
+            self.report["uiDetailAccessLogAvailable"] = True
+        except (OSError, ValueError):
+            return
+
+    def observe_ui_reads(self):
+        """自行后读前只数 UI 期间追加的目标 GET 200，原始行、路径及身份从不进入报告。"""
+        if self.access_log_identity is None:
+            return
+        try:
+            info = self.access_log_path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != self.access_log_identity
+                    or info.st_size < self.access_log_offset
+                    or info.st_size - self.access_log_offset > 16 * 1024 * 1024):
+                self.report["uiDetailAccessLogAvailable"] = False
+                return
+            with self.access_log_path.open("rb") as stream:
+                stream.seek(self.access_log_offset)
+                data = stream.read(16 * 1024 * 1024 + 1)
+            if len(data) > 16 * 1024 * 1024:
+                self.report["uiDetailAccessLogAvailable"] = False
+                return
+            count = len(self.access_log_pattern.findall(data))
+            self.report["uiDetailGET200Count"] = count
+            self.report["uiDetailGET200Observed"] = count > 0
+        except OSError:
+            self.report["uiDetailAccessLogAvailable"] = False
+
+    def prepare(self):
+        """仅登录并读取既有目录和详情；无合格会话时失败，不补造或清空会话。"""
+        try:
+            request = Request(
+                self.base + "login/access-token",
+                data=urlencode({"username": self.username, "password": self.password}).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            with urlopen(request, timeout=20) as response:
+                value = json.load(response)
+            token = value.get("access_token") if isinstance(value, dict) else None
+            if not isinstance(token, str) or not token:
+                raise RuntimeError("空会话只读预检登录失败。")
+            self.headers = {"Authorization": "Bearer " + token}
+            rows = self.request("message/agent/sessions?" + urlencode({"page": 1, "count": 30}))
+            self.session_ids = self.listed_session_ids(rows)
+            self.report["sessionsListed"] = len(rows)
+            for row in rows:
+                session_id = row["session_id"]
+                detail = self.request("message/agent/sessions/" + quote(session_id, safe=""))
+                self.report["detailsRead"] += 1
+                if isinstance(detail, dict) and isinstance(detail.get("messages"), list):
+                    self.report["messagesRead"] += len(detail["messages"])
+                if not self.is_idle_empty(detail, session_id):
+                    continue
+                self.session_id, self.baseline = session_id, detail
+                self.report["verified"] = self.report["processingFalse"] = True
+                self.start_access_observation()
+                return {"agentSessionID": session_id}
+            raise RuntimeError("没有既有的合法空闲空会话。")
+        except Exception as error:
+            if isinstance(error, HTTPError):
+                error.close()
+            self.close()
+            raise RuntimeError("空会话只读预检失败，未取得可验收的既有空闲会话。") from None
+        finally:
+            self.username = self.password = None
+
+    def finish(self):
+        """验收后只读复核目标和目录未变，任何异常均留失败布尔值并释放身份引用。"""
+        try:
+            if self.session_id is None or not self.report["verified"]:
+                return self.report
+            self.observe_ui_reads()
+            detail = self.request("message/agent/sessions/" + quote(self.session_id, safe=""))
+            self.report["detailsRead"] += 1
+            rows = self.request("message/agent/sessions?" + urlencode({"page": 1, "count": 30}))
+            ids = self.listed_session_ids(rows)
+            self.report["sessionUnchanged"] = (
+                self.is_idle_empty(detail, self.session_id) and detail == self.baseline)
+            self.report["sessionSetUnchanged"] = ids == self.session_ids
+            self.report["postflightVerified"] = (
+                self.report["sessionUnchanged"] and self.report["sessionSetUnchanged"])
+        except Exception as error:
+            if isinstance(error, HTTPError):
+                error.close()
+        finally:
+            self.close()
+        return self.report
+
+    def close(self):
+        """清除瞬时凭据与会话资料引用；不请求后端，不修改任何业务状态。"""
+        self.username = self.password = None
+        self.headers = {}
+        self.session_id = self.baseline = self.session_ids = None
+        self.access_log_path = self.access_log_identity = self.access_log_offset = self.access_log_pattern = None
+
+
+def agent_empty_evidence(value, report, returncode):
+    """只公开计数和布尔值；UI、实际详情 GET 观察与前后复读须同时成功。"""
+    evidence = {
+        key: value.get(key) if type(value.get(key)) is int else 0
+        for key in ("passedTests", "failedTests", "skippedTests")
+    }
+    evidence["runnerSucceeded"] = returncode == 0
+    evidence["testPassed"] = (
+        value.get("result") == "Passed" and evidence["passedTests"] == 1
+        and evidence["failedTests"] == 0 and evidence["skippedTests"] == 0 and returncode == 0
+        and report.get("verified") is True and report.get("postflightVerified") is True
+        and report.get("uiDetailAccessLogAvailable") is True and report.get("uiDetailGET200Observed") is True
+        and type(report.get("uiDetailGET200Count")) is int and report["uiDetailGET200Count"] >= 1)
+    allowed = {
+        "verified", "readOnly", "sessionsListed", "detailsRead", "messagesRead", "processingFalse",
+        "postflightVerified", "sessionUnchanged", "sessionSetUnchanged",
+        "probeBusinessWritesSent", "businessWriteCountersAvailable",
+        "uiDetailAccessLogAvailable", "uiDetailGET200Count", "uiDetailGET200Observed",
+    }
+    evidence["agentEmptyPreflight"] = {
+        key: item for key, item in report.items() if key in allowed and type(item) in (int, bool)
+    }
+    return evidence
+
+
 class SessionInputServer(HTTPServer):
     """只向持有一次性随机口令的本机测试运行器交付一次输入。"""
 
@@ -598,11 +788,12 @@ def main():
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--target", choices=("media", "plugins", "agent", "agent-history", "settings", "workflow", "dashboard", "file-recognition"),
+        "--target", choices=("media", "plugins", "agent", "agent-history", "agent-empty", "settings", "workflow", "dashboard", "file-recognition"),
         default="media",
     )
     parser.add_argument("--backend-port", type=int, default=3001)
     parser.add_argument("--username", default="admin")
+    parser.add_argument("--agent-access-log", type=Path, help="agent-empty 详情 GET 验收所需的本任务外置私有 access 日志（只读）")
     args = parser.parse_args()
     backend_url = backend_api_base(args.backend_port).removesuffix("api/v1/")
     output = args.output.resolve()
@@ -616,16 +807,21 @@ def main():
     username = args.username
     password = getpass.getpass("Backend password (hidden): ")
     history_probe = AgentHistoryLiveProbe(username, password, args.backend_port) if args.target == "agent-history" else None
+    empty_probe = AgentEmptyLiveProbe(
+        username, password, args.backend_port, args.agent_access_log,
+    ) if args.target == "agent-empty" else None
+    readonly_probe = history_probe or empty_probe
+    readonly_evidence = agent_history_evidence if history_probe is not None else agent_empty_evidence
     history_input = {}
-    if history_probe is not None:
+    if readonly_probe is not None:
         try:
-            history_input = history_probe.prepare()
+            history_input = readonly_probe.prepare()
         except Exception:
-            evidence = agent_history_evidence({}, history_probe.report, 1)
+            evidence = readonly_evidence({}, readonly_probe.report, 1)
             (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
             print(json.dumps(evidence, ensure_ascii=False), flush=True)
             username = password = None
-            raise SystemExit("历史只读预检失败，未启动 UI 验收。") from None
+            raise SystemExit("会话只读预检失败，未启动 UI 验收。") from None
     identities = (
         next_page_identities(username, password, port=args.backend_port)
         if args.target == "media" else []
@@ -674,6 +870,8 @@ def main():
         thread.join()
         shutil.rmtree(simulator_cache, ignore_errors=True)
         shutil.rmtree(temporary, ignore_errors=True)
+        if empty_probe is not None:
+            empty_probe.close()
         raise
     staged_run = staged_runs[0]
     raw = simulator_cache / "smoke.xcresult"
@@ -691,6 +889,7 @@ def main():
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
              "agent": "testLiveAgentPetRestoresAfterDialogs",
              "agent-history": "testLiveBackendAgentHistoryRestoresCanonicalMessages",
+             "agent-empty": "testLiveBackendAgentEmptyHistoryConfirmsIdle",
              "file-recognition": "testLiveBackendFileRecognitionDisplaysMedia",
              "settings": "testLiveBackendSettingsLoadAndSave",
             "workflow": "testLiveBackendWorkflowBasicEdit",
@@ -699,6 +898,7 @@ def main():
         "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_ALLOWED=YES",
     ]
     evidence = {}
+    value = {}
     result = None
     restored = None
     recognition_probe = None
@@ -783,12 +983,12 @@ def main():
             if match is not None
         )
         evidence["failedSourceLines"] = sorted(source_lines)
-        if args.target in ("dashboard", "agent-history", "file-recognition"):
+        if args.target in ("dashboard", "agent-history", "agent-empty", "file-recognition"):
             # XCTest 失败详情可能包含真实卡片的无障碍树；该目标只保留计数与测试源码行号。
             evidence.pop("failureDetails", None)
             evidence.pop("runnerErrors", None)
-        if history_probe is not None:
-            evidence = agent_history_evidence(value, history_probe.report, result.returncode)
+        if readonly_probe is not None:
+            evidence = readonly_evidence(value, readonly_probe.report, result.returncode)
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
         if args.target in ("media", "plugins", "settings", "file-recognition"):
             exported.mkdir(parents=True, exist_ok=True)
@@ -805,7 +1005,7 @@ def main():
         if args.target == "settings":
             evidence["settingsOutcomes"] = settings_outcomes(exported)
             (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
-        if workflow_probe is None and args.target != "file-recognition":
+        if workflow_probe is None and args.target != "file-recognition" and empty_probe is None:
             print(json.dumps(evidence, ensure_ascii=False), flush=True)
     finally:
         server.payload = None
@@ -821,6 +1021,11 @@ def main():
         shutil.rmtree(exported, ignore_errors=True)
         shutil.rmtree(simulator_cache, ignore_errors=True)
         shutil.rmtree(temporary, ignore_errors=True)
+        if empty_probe is not None:
+            empty_report = empty_probe.finish()
+            evidence = agent_empty_evidence(value, empty_report, result.returncode if result is not None else 1)
+            (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
+            print(json.dumps(evidence, ensure_ascii=False), flush=True)
         if recognition_probe is not None:
             recognition_report = recognition_probe.finish()
             evidence = file_recognition_evidence(
@@ -848,7 +1053,7 @@ def main():
             evidence["result"] = "Failed"
         (output / "summary.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
         print(json.dumps(evidence, ensure_ascii=False), flush=True)
-    passed = evidence.get("testPassed") if history_probe is not None else evidence.get("result") != "Failed"
+    passed = evidence.get("testPassed") if readonly_probe is not None else evidence.get("result") != "Failed"
     raise SystemExit(result.returncode if result is not None and passed else 1)
 
 

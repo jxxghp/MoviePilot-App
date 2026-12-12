@@ -456,6 +456,7 @@ export struct HarmonyAgentChatPage {
   @State private controllerRevision: number = 0;
   @State private protectedDeliveries: AgentConversationProtectedDelivery[] = [];
   @State private controllerNotice: string = '';
+  @State private processingNotice: string = '';
   @State private pendingAttachments: MpAgentAttachment[] = [];
   @State private prompt: string = '';
   @State private loadingMessages: boolean = true;
@@ -553,6 +554,7 @@ export struct HarmonyAgentChatPage {
       this.sending = false;
       this.loadingMessages = false;
       this.controllerNotice = '';
+      this.processingNotice = '';
       this.sessions = [];
       this.commands = [];
       this.notice = '';
@@ -579,6 +581,7 @@ export struct HarmonyAgentChatPage {
     this.sending = controller.busy;
     this.loadingMessages = controller.loading;
     this.controllerNotice = controller.notice;
+    this.processingNotice = controller.processingNotice;
     const summary = this.sessions.find((item: MpAgentSessionSummary) => item.sessionId === controller.sessionID);
     if (summary) { this.activeSessionTitle = summary.title; }
   }
@@ -1092,6 +1095,15 @@ export struct HarmonyAgentChatPage {
         Text(this.notice || this.controllerNotice)
           .fontSize(12)
           .fontColor('#34C759')
+          .padding({ left: 16, right: 16, bottom: 4 })
+          .width('100%')
+          .constraintSize({ maxWidth: 780 })
+      }
+
+      if (this.processingNotice.length > 0) {
+        Text(this.processingNotice)
+          .fontSize(12)
+          .fontColor(this.accentHex)
           .padding({ left: 16, right: 16, bottom: 4 })
           .width('100%')
           .constraintSize({ maxWidth: 780 })

@@ -12,6 +12,281 @@ import org.junit.Test
 
 /** 控制真实规范归约器的异步效果顺序，网络字节与 Rust 分帧另由传输组合回归证明。 */
 class AgentConversationControllerTest {
+    /** 初始空闲快照不能证明断流后的后台空闲，必须重新读取 true 并等到权威 false。 */
+    @Test fun processingRecoveryRechecksInitialFalseAfterEof() = scenario {
+        controller.send(payload("问题")); val main = stream(0)
+        main.emit("""{"type":"tool","tool_id":"t","tool_name":"search","status":"running"}""")
+        main.emit("""{"type":"delta","content":"部分"}""")
+        until { controller.messages.any { it.content == "部分" } }
+        main.close()
+        val checking = history(0)
+        assertTrue(controller.state.value.busy)
+        assertFalse(controller.state.value.loading)
+        val own = controller.messages.single { it.role == "assistant" }
+        assertEquals("error", own.status); assertEquals("error", own.tools.single().status)
+        val notice = controller.state.value.notice
+        checking.reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+        nextProcessingCheck()
+        val later = history(1)
+        assertTrue(controller.state.value.busy)
+        assertEquals("部分", controller.messages.single { it.role == "assistant" }.content)
+        later.reply.complete(historyValue("s", "后台最终结果"))
+        until { !controller.state.value.busy }
+        assertEquals("后台最终结果", controller.messages.single().content)
+        assertEquals(notice, controller.state.value.notice)
+    }
+
+    /** 已知后台忙碌的历史在没有本地流时也要自动确认，不能停留在过期 true。 */
+    @Test fun processingRecoveryRechecksLoadedTrueHistory() = scenario {
+        controller.openSession("s")
+        history(0).reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+        val checking = history(1)
+        assertTrue(controller.state.value.busy)
+        assertFalse(controller.state.value.loading)
+        checking.reply.complete(historyValue("s", "已完成"))
+        until { !controller.state.value.busy }
+        assertEquals("已完成", controller.messages.single().content)
+    }
+
+    /** 旧停止不能成为新 A 代次的权威；其完成挡住旧 GET，只有新 GET false 才解除未知。 */
+    @Test fun processingRecoveryStopReceiptGuardsHistoryStartedAfterReturn() {
+        for (outcome in listOf("true", "false", "failure")) for (oldProcessing in listOf(true, false)) scenario {
+            controller.stop(); val pending = stop(0)
+            controller.newSession("other"); controller.openSession("s")
+            val older = history(0)
+            assertFalse(controller.send(payload("旧stop尚在途")))
+            val beforeNotice = controller.state.value.notice
+            val beforeReceipt = controller.state.value.revision
+            if (outcome == "failure") pending.reply.completeExceptionally(IllegalStateException("synthetic old stop"))
+            else pending.reply.complete(outcome == "true")
+            until { controller.state.value.revision > beforeReceipt }
+            assertEquals(beforeNotice, controller.state.value.notice)
+            assertTrue(controller.state.value.busy)
+            older.reply.complete(AgentConversationHistory("s", mutableListOf(), oldProcessing))
+            val checking = history(1)
+            assertFalse(controller.state.value.loading)
+            assertTrue(controller.state.value.busy)
+            assertTrue(controller.state.value.backgroundStatusPending)
+            assertEquals("已保留当前会话的新消息。", controller.state.value.notice)
+            checking.reply.complete(historyValue("s", "新A权威"))
+            until { !controller.state.value.busy }
+            assertEquals("新A权威", controller.messages.single().content)
+        }
+    }
+
+    /** 初始 true/false 的 EOF、网络和坏结构均为未知，失败和 true 只在等待后重试。 */
+    @Test fun processingRecoveryCoversInitialStateAndEveryIndeterminateEnding() {
+        for (initial in listOf(false, true)) for (ending in listOf("eof", "network", "malformed")) scenario {
+            controller.openSession("s")
+            history(0).reply.complete(AgentConversationHistory("s", mutableListOf(), initial))
+            until { !controller.state.value.loading }
+            if (initial) history(1)
+            controller.send(payload("问题")); val main = stream(0)
+            if (initial) service.histories[1].reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+            main.emit("""{"type":"thinking","status":"running"}""")
+            main.emit("""{"type":"tool","tool_id":"t","tool_name":"search","status":"running"}""")
+            main.emit("""{"type":"delta","content":"部分"}""")
+            until { controller.messages.any { it.content == "部分" } }
+            val readIndex = service.histories.size
+            when (ending) {
+                "eof" -> main.close()
+                "network" -> main.close(IllegalStateException("synthetic network"))
+                else -> main.emit("""{"type":"delta","content":false}""")
+            }
+            val checking = history(readIndex)
+            assertTrue(controller.state.value.busy); assertTrue(controller.state.value.backgroundStatusPending)
+            val partial = controller.messages.last()
+            assertEquals("error", partial.status); assertEquals(false, partial.thinking)
+            assertEquals("error", partial.tools.single().status)
+            assertEquals("部分", partial.content)
+            val notice = controller.state.value.notice
+            checking.reply.completeExceptionally(IllegalStateException("synthetic history failure"))
+            nextProcessingCheck()
+            assertTrue(controller.state.value.busy); assertTrue(controller.state.value.backgroundStatusPending)
+            assertEquals(notice, controller.state.value.notice)
+            val retry = history(readIndex + 1)
+            retry.reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+            nextProcessingCheck()
+            assertTrue(controller.state.value.busy); assertFalse(controller.state.value.backgroundStatusPending)
+            assertEquals("部分", partial.content)
+            history(readIndex + 2).reply.complete(historyValue("s", "最终落盘"))
+            until { !controller.state.value.busy }
+            assertEquals("最终落盘", controller.messages.single().content)
+            assertEquals(notice, controller.state.value.notice)
+            assertEquals(1, service.streams.size); assertTrue(service.stops.isEmpty())
+        }
+    }
+
+    /** 并行流未结束时延后 GET，不能覆盖其后续工具和正文。 */
+    @Test fun processingRecoveryDefersWhileParallelStreamOwnsNewContent() = scenario {
+        controller.send(payload("一")); val main = stream(0)
+        main.emit("""{"type":"delta","content":"一部分"}""")
+        controller.send(payload("二")); val parallel = stream(1)
+        parallel.emit("""{"type":"tool","tool_id":"t","tool_name":"search","status":"running"}""")
+        parallel.emit("""{"type":"delta","content":"二前文"}""")
+        until { controller.messages.any { it.content == "二前文" } }
+        main.close(); until { main.cancelled }
+        assertTrue(service.histories.isEmpty())
+        assertTrue(controller.state.value.busy)
+        parallel.emit("""{"type":"tool","tool_id":"t","status":"done"}""")
+        parallel.emit("""{"type":"delta","content":"二后文"}""")
+        parallel.emit("""{"type":"done"}"""); parallel.close()
+        val checking = history(0)
+        assertEquals("一部分", controller.messages.filter { it.role == "assistant" }[0].content)
+        val other = controller.messages.last()
+        assertEquals("二前文二后文", other.content)
+        assertEquals("done", other.status); assertEquals("done", other.tools.single().status)
+        assertTrue(controller.state.value.busy)
+        checking.reply.complete(historyValue("s", "服务端最终历史"))
+        until { !controller.state.value.busy }
+    }
+
+    /** 新发送撤销旧查询，新流正文及 busy 不受迟到 false 影响，最后再获取新历史。 */
+    @Test fun processingRecoveryRejectsOldFalseAfterNewSend() = scenario {
+        controller.send(payload("一")); stream(0).close()
+        val old = history(0)
+        controller.send(payload("二")); val fresh = stream(1)
+        fresh.emit("""{"type":"delta","content":"新正文"}""")
+        until { controller.messages.any { it.content == "新正文" } }
+        old.reply.complete(historyValue("s", "旧历史"))
+        repeat(10) { yield() }
+        assertTrue(controller.state.value.busy)
+        assertFalse(controller.messages.any { it.content == "旧历史" })
+        assertEquals(1, service.histories.size)
+        fresh.emit("""{"type":"done"}"""); fresh.close()
+        history(1).reply.complete(historyValue("s", "新落盘"))
+        until { !controller.state.value.busy }
+        assertEquals("新落盘", controller.messages.single().content)
+    }
+
+    /** 回调期间暂停恢复，旧详情不得替换卡片；真实续流完成后再确认。 */
+    @Test fun processingRecoveryWaitsForCallbackAndItsFollowUp() = scenario {
+        loadCard()
+        controller.send(payload("问题")); stream(0).close()
+        val old = history(1)
+        val card = controller.messages.first()
+        assertTrue(controller.choose("c", card.uiId, "cb"))
+        callback(0)
+        old.reply.complete(historyValue("s", "旧卡片历史"))
+        repeat(10) { yield() }
+        assertTrue(controller.messages.any { it.uiId == card.uiId })
+        assertEquals(2, service.histories.size)
+        callback(0).reply.complete(receipt())
+        val followUp = stream(1)
+        assertEquals(2, service.histories.size)
+        followUp.emit("""{"type":"delta","content":"续答"}""")
+        followUp.emit("""{"type":"done"}"""); followUp.close()
+        history(2).reply.complete(historyValue("s", "最终续答"))
+        until { !controller.state.value.busy }
+        assertEquals(2, service.streams.size)
+    }
+
+    /** 用户主动读取优先于 quiet 查询，旧结果也不能释放新 loading。 */
+    @Test fun processingRecoveryManualReadSupersedesQuietQuery() = scenario {
+        controller.send(payload("问题")); stream(0).close()
+        val quiet = history(0)
+        controller.openSession("s"); val manual = history(1)
+        quiet.reply.complete(historyValue("s", "过期"))
+        repeat(10) { yield() }
+        assertTrue(controller.state.value.loading)
+        manual.reply.complete(historyValue("s", "手动最终历史"))
+        until { !controller.state.value.loading && !controller.state.value.busy }
+        assertEquals("手动最终历史", controller.messages.single().content)
+        assertEquals(2, service.histories.size)
+    }
+
+    /** 离页撤销当前 GET，重新展示才继续，旧 finally 不能抢走新查询资格。 */
+    @Test fun processingRecoveryPausesOnDetachAndResumesOnAttach() = scenario {
+        controller.send(payload("问题")); stream(0).close()
+        val old = history(0)
+        controller.detachPresentation(owner)
+        old.reply.complete(historyValue("s", "旧返回"))
+        repeat(10) { yield() }
+        assertTrue(controller.state.value.busy)
+        assertEquals(1, service.histories.size)
+        owner = controller.attachPresentation()
+        history(1).reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+        nextProcessingCheck()
+        history(2).reply.complete(historyValue("s", "最终"))
+        until { !controller.state.value.busy }
+    }
+
+    /** 会话切走返回和认证撤销都阻止旧查询 true、false 与异常写入当前会话。 */
+    @Test fun processingRecoveryRejectsSessionAndAuthLateResults() {
+        for (change in listOf("session", "auth")) for (result in listOf("true", "false", "error")) scenario {
+            controller.send(payload("问题")); stream(0).close()
+            val old = history(0)
+            if (change == "session") { controller.newSession("other"); controller.newSession("s") }
+            else { service.current = false; controller.revokeScope(); until { controller.state.value.disposed } }
+            if (result == "error") old.reply.completeExceptionally(IllegalStateException("old"))
+            else old.reply.complete(AgentConversationHistory("s", mutableListOf(), result == "true"))
+            repeat(10) { yield() }
+            assertTrue(controller.messages.isEmpty())
+            assertFalse(controller.state.value.busy)
+            assertEquals("", controller.state.value.notice)
+            assertEquals(1, service.histories.size)
+        }
+    }
+
+    /** ACK 的正常、错误和 EOF 只结束控制请求，不能清后台恢复需求。 */
+    @Test fun processingRecoverySurvivesEveryAckEnding() {
+        for (ending in listOf("done", "error", "eof")) scenario {
+            controller.openSession("s")
+            history(0).reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+            val old = history(1)
+            controller.send(payload("补充")); val ack = stream(0)
+            ack.emit("""{"type":"start","session_id":"s","assistant_message_id":"ack"}""", control = "steering")
+            if (ending != "eof") ack.emit("""{"type":"$ending","assistant_message_id":"ack","message":"控制回执"}""", control = "steering")
+            old.reply.complete(historyValue("s", "旧false"))
+            ack.close()
+            val checking = history(2)
+            assertTrue(controller.state.value.busy)
+            assertEquals(0, controller.messages.count { it.role == "assistant" })
+            checking.reply.complete(historyValue("s", "最终历史"))
+            until { !controller.state.value.busy }
+        }
+    }
+
+    /** 停止失败保留最后已知 true 和原失败反馈，权威失败不能降级为空闲。 */
+    @Test fun processingRecoveryRechecksFailedStopWithoutForgingIdle() = scenario {
+        controller.openSession("s")
+        history(0).reply.complete(AgentConversationHistory("s", mutableListOf(), true))
+        val old = history(1)
+        controller.stop(); stop(0).reply.completeExceptionally(IllegalStateException("synthetic"))
+        old.reply.complete(historyValue("s", "旧false"))
+        val checking = history(2)
+        assertTrue(controller.state.value.busy); assertTrue(controller.state.value.backgroundStatusPending)
+        val notice = controller.state.value.notice
+        assertTrue(notice.contains("后台任务可能仍在运行"))
+        checking.reply.completeExceptionally(IllegalStateException("synthetic GET failure"))
+        nextProcessingCheck()
+        assertTrue(controller.state.value.busy)
+        assertEquals(notice, controller.state.value.notice)
+        history(3).reply.complete(historyValue("s", "已空闲"))
+        until { !controller.state.value.busy }
+    }
+
+    /** 忽略取消的旧 GET 未返回前不得创建第二条 quiet GET，新主流仍能优先发送并完成。 */
+    @Test fun processingRecoveryKeepsFlightUntilNonCooperativeGetReturns() = scenario {
+        service.ignoreHistoryCancellation = true
+        controller.send(payload("一")); stream(0).close()
+        val old = history(0)
+        controller.detachPresentation(owner); owner = controller.attachPresentation()
+        controller.send(payload("二")); val fresh = stream(1)
+        fresh.emit("""{"type":"delta","content":"新正文"}""")
+        fresh.emit("""{"type":"done"}"""); fresh.close()
+        until { fresh.cancelled }
+        repeat(10) { yield() }
+        assertEquals(1, service.histories.size)
+        assertTrue(controller.state.value.busy)
+        old.reply.complete(historyValue("s", "旧false"))
+        val checking = history(1)
+        assertTrue(controller.messages.any { it.content == "新正文" })
+        assertFalse(controller.messages.any { it.content == "旧false" })
+        checking.reply.complete(historyValue("s", "新落盘"))
+        until { !controller.state.value.busy }
+    }
+
     /** 收到真实主流事件前只有用户行，ACK 完成不能结束另一条请求。 */
     @Test fun concurrentAcknowledgementDoesNotCreateOrCloseMainAssistant() = scenario {
         assertTrue(controller.send(payload("第一问")))
@@ -241,10 +516,13 @@ class AgentConversationControllerTest {
         controller.newSession("s")
         assertFalse(controller.send(payload("仍禁止")))
         assertTrue(controller.state.value.busy)
+        val pendingNotice = controller.state.value.notice
         stopped.reply.complete(true)
-        until { !controller.state.value.busy }
-        assertEquals("已停止后台任务。", controller.state.value.notice)
+        history(0)
+        assertTrue(controller.state.value.busy)
+        assertEquals(pendingNotice, controller.state.value.notice)
         until { main.cancelled }
+        confirmBackendIdle(0)
         assertTrue(controller.send(payload("可以重发")))
     }
 
@@ -261,7 +539,10 @@ class AgentConversationControllerTest {
         assertEquals("canonical", controller.sessionId)
         assertTrue(service.streams.isEmpty())
         pending.reply.complete(true)
-        until { !controller.state.value.busy }
+        history(1)
+        assertTrue(controller.state.value.busy)
+        assertEquals("正在停止后台任务，请稍后再发送。", controller.state.value.notice)
+        confirmBackendIdle(1)
     }
 
     /** 已接收 start 的客户端别名也与规范会话共享停止门禁。 */
@@ -275,7 +556,10 @@ class AgentConversationControllerTest {
         assertEquals("canonical", controller.sessionId)
         assertEquals(1, service.streams.size)
         pending.reply.complete(true)
-        until { !controller.state.value.busy }
+        history(0)
+        assertTrue(controller.state.value.busy)
+        assertEquals("正在停止后台任务，请稍后再发送。", controller.state.value.notice)
+        confirmBackendIdle(0)
     }
 
     /** 从目录直接读取规范 ID 时，详情中的客户端身份也证明同一后台停止归属。 */
@@ -289,7 +573,10 @@ class AgentConversationControllerTest {
         assertTrue(controller.state.value.busy)
         assertFalse(controller.send(payload("禁止目录规范身份绕过")))
         pending.reply.complete(true)
-        until { !controller.state.value.busy }
+        history(1)
+        assertTrue(controller.state.value.busy)
+        assertEquals("正在停止后台任务，请稍后再发送。", controller.state.value.notice)
+        confirmBackendIdle(1)
         assertTrue(controller.send(payload("停止完成后可发")))
     }
 
@@ -303,16 +590,23 @@ class AgentConversationControllerTest {
         history(0).reply.complete(historyValue("canonical", "历史", metadata = obj("""{"client_session_id":"s"}""")))
         until { !controller.state.value.loading }
         assertTrue(controller.state.value.busy)
+        val beforeReceipt = controller.state.value.revision
+        val pendingNotice = controller.state.value.notice
         clientStop.reply.complete(true)
-        until { controller.state.value.notice == "已停止后台任务。" }
+        until { controller.state.value.revision > beforeReceipt }
+        assertEquals(pendingNotice, controller.state.value.notice)
         assertTrue(controller.state.value.busy)
+        assertEquals(1, service.histories.size)
         assertFalse(controller.send(payload("另一停止尚在途")))
         canonicalStop.reply.complete(true)
-        until { !controller.state.value.busy }
+        history(1)
+        assertTrue(controller.state.value.busy)
+        assertEquals("正在停止后台任务，请稍后再发送。", controller.state.value.notice)
+        confirmBackendIdle(1)
         assertTrue(controller.send(payload("全部停止完成后可发")))
     }
 
-    /** 停止期间历史规范化别名也必须领取原停止回执并清除门禁。 */
+    /** 别名规范化后旧停止仅释放原登记，返回后的会话仍需新详情确认空闲。 */
     @Test fun stopReceiptReleasesGateAfterHistoryNormalizesPendingAlias() = scenario {
         controller.stop(); val pending = stop(0)
         controller.newSession("other")
@@ -322,8 +616,10 @@ class AgentConversationControllerTest {
         assertEquals("canonical", controller.sessionId)
         assertFalse(controller.send(payload("停止尚在途")))
         pending.reply.complete(true)
-        until { !controller.state.value.busy }
-        assertEquals("已停止后台任务。", controller.state.value.notice)
+        history(1)
+        assertTrue(controller.state.value.busy)
+        assertEquals("正在停止后台任务，请稍后再发送。", controller.state.value.notice)
+        confirmBackendIdle(1)
         assertTrue(controller.send(payload("停止已完成")))
     }
 
@@ -331,18 +627,33 @@ class AgentConversationControllerTest {
     @Test fun failedStopKeepsAccurateBackendWarning() = scenario {
         controller.send(payload("问题")); val main = stream(0)
         controller.stop(); stop(0).reply.completeExceptionally(IllegalStateException("synthetic"))
-        until { !controller.state.value.busy }
+        history(0)
         until { main.cancelled }
         assertTrue(controller.state.value.noticeIsError)
         assertTrue(controller.state.value.notice.contains("后台任务可能仍在运行"))
+        assertTrue(controller.state.value.busy)
+        confirmBackendIdle(0)
     }
 
-    /** success=true/stopped=false 是准确空闲结果，不能冒充网络或业务失败。 */
+    /** stopped=false 不是历史回执；保持忙碌并读取最终详情后才同步内容与空闲状态。 */
     @Test fun stoppedFalseHasExplicitSuccessfulNoTaskFeedback() = scenario {
-        controller.stop(); stop(0).reply.complete(false)
+        controller.send(payload("问题")); val main = stream(0)
+        main.emit("""{"type":"delta","content":"断流前正文"}""")
+        until { controller.messages.any { it.content == "断流前正文" } }
+        controller.stop(); val pendingStop = stop(0)
+        assertTrue(controller.state.value.busy)
+        pendingStop.reply.complete(false)
+        val authoritative = history(0)
+        assertTrue(controller.state.value.busy)
+        assertTrue(controller.state.value.backgroundStatusPending)
+        assertEquals("当前没有可停止的后台任务，正在同步会话记录。", controller.state.value.notice)
+        authoritative.reply.complete(historyValue("s", "后台已完成的最终答复"))
         until { !controller.state.value.busy }
         assertFalse(controller.state.value.noticeIsError)
-        assertEquals("当前没有可停止的后台任务。", controller.state.value.notice)
+        assertEquals("后台已完成的最终答复", controller.messages.single().content)
+        assertEquals("会话记录已同步，当前没有后台任务。", controller.state.value.notice)
+        assertEquals(1, service.streams.size)
+        assertEquals(1, service.stops.size)
     }
 
     /** 无业务终态的 EOF 保留部分内容并报中断，不把结构化运行工具写成 done。 */
@@ -352,11 +663,13 @@ class AgentConversationControllerTest {
         main.emit("""{"type":"delta","content":"部分"}""")
         until { controller.messages.any { it.content == "部分" } }
         main.close()
-        until { !controller.state.value.busy }
+        history(0)
         val message = controller.messages.single { it.role == "assistant" }
         assertEquals("部分", message.content); assertEquals("error", message.status)
         assertEquals("error", message.tools.single().status)
         assertTrue(controller.state.value.noticeIsError)
+        assertTrue(controller.state.value.busy)
+        confirmBackendIdle(0)
     }
 
     /** 真 done 收口不会在正常 EOF 后变成中断，也不会伪造助手空回复。 */
@@ -398,9 +711,11 @@ class AgentConversationControllerTest {
         controller.openSession("s")
         history(0).reply.complete(historyValue("s", "既有历史").copy(isProcessing = true))
         until { !controller.state.value.loading }
+        val initialCheck = history(1)
         assertTrue(controller.state.value.busy)
         val historyBefore = AgentConversationCodec.encodeMessage(controller.messages.single())
         assertTrue(controller.send(payload("问题"))); val main = stream(0)
+        initialCheck.reply.complete(AgentConversationHistory("s", mutableListOf(), true))
         main.emit("""{"type":"start","session_id":"s","assistant_message_id":"wire-main"}""")
         main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"前半"}""")
         until { controller.messages.any { it.id == "wire-main" && it.content == "前半" } }
@@ -411,12 +726,15 @@ class AgentConversationControllerTest {
         assertFalse(main.cancelled)
         assertTrue(controller.state.value.notice.contains("重新打开会话记录"))
         assertFalse(controller.state.value.notice.contains("private"))
+        val confirmingIndex = service.histories.size
         main.emit("""{"type":"delta","assistant_message_id":"wire-main","content":"后半"}""")
         main.emit("""{"type":"done","assistant_message_id":"wire-main"}""")
         main.close()
-        until { main.cancelled && !controller.state.value.busy }
+        until { main.cancelled }
         assertEquals("前半后半", controller.messages.single { it.id == "wire-main" }.content)
         assertEquals("done", controller.messages.single { it.id == "wire-main" }.status)
+        assertTrue(controller.state.value.busy)
+        confirmBackendIdle(confirmingIndex)
         assertEquals(historyBefore, AgentConversationCodec.encodeMessage(controller.messages.first()))
     }
 
@@ -512,8 +830,10 @@ class AgentConversationControllerTest {
         assertFalse(parallel.cancelled)
         parallel.emit("""{"type":"delta","content":"继续"}""")
         parallel.emit("""{"type":"done"}"""); parallel.close()
-        until { !controller.state.value.busy }
+        until { parallel.cancelled }
         assertEquals("并行保持继续", controller.messages.single { it.content.startsWith("并行保持") }.content)
+        if (failure != "own-error") { history(1); assertTrue(controller.state.value.busy); confirmBackendIdle(1) }
+        else until { !controller.state.value.busy }
     }
 
     /** 业务 done 后发生真实传输错误仍必须给出准确网络错误。 */
@@ -633,7 +953,12 @@ class AgentConversationControllerTest {
     /** 单场景所有命令在一个 owner，等待明确业务条件而不是用固定睡眠伪造顺序。 */
     private class Environment(dispatcher: CoroutineDispatcher) {
         val service = Service()
-        val controller = AgentConversationController(service, "scope", "s", dispatcher)
+        private val processingWaits = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+        val controller = AgentConversationController(service, "scope", "s", dispatcher) {
+            val waiting = CompletableDeferred<Unit>()
+            processingWaits.send(waiting)
+            waiting.await()
+        }
         var owner = controller.attachPresentation()
         /** 等待异步效果在同一串行 owner 上登记。 */
         suspend fun stream(index: Int): Stream { until { service.streams.size > index }; return service.streams[index] }
@@ -643,6 +968,15 @@ class AgentConversationControllerTest {
         suspend fun callback(index: Int): Callback { until { service.callbacks.size > index }; return service.callbacks[index] }
         /** 等待后台停止效果。 */
         suspend fun stop(index: Int): Stop { until { service.stops.size > index }; return service.stops[index] }
+        /** 只放行生产循环请求的下一次等待，不以直接调用 history 代替触发。 */
+        suspend fun nextProcessingCheck() { withTimeout(3_000) { processingWaits.receive().complete(Unit) }; yield() }
+        /** 案例明确提供权威 false；此前必须已精确断言正文与工具，服务替身绝不自动返回空闲。 */
+        suspend fun confirmBackendIdle(index: Int) {
+            val pending = history(index)
+            val retained = controller.messages.map(AgentConversationCodec::cloneMessage).toMutableList()
+            pending.reply.complete(AgentConversationHistory(controller.sessionId, retained, false))
+            until { !controller.state.value.busy }
+        }
         /** 使用完整规范历史恢复带真实按钮的卡片。 */
         suspend fun loadCard() {
             controller.openSession("s")
@@ -672,6 +1006,7 @@ class AgentConversationControllerTest {
     /** 固定作用域网络效果；实际 HTTP 组合由 Repository / Transport 专项回归覆盖。 */
     private class Service : AgentConversationService {
         @Volatile var current = true
+        var ignoreHistoryCancellation = false
         val streams = mutableListOf<Stream>()
         val histories = mutableListOf<History>()
         val callbacks = mutableListOf<Callback>()
@@ -679,7 +1014,10 @@ class AgentConversationControllerTest {
         /** 模拟仓库不可变认证快照有效性。 */
         override fun isCurrentScope(): Boolean = current
         /** 记录一次历史效果并等待外部给出结果。 */
-        override suspend fun history(sessionId: String): AgentConversationHistory = History(sessionId).also { histories += it }.reply.await()
+        override suspend fun history(sessionId: String): AgentConversationHistory {
+            val pending = History(sessionId).also { histories += it }
+            return if (ignoreHistoryCancellation) withContext(NonCancellable) { pending.reply.await() } else pending.reply.await()
+        }
         /** 记录完整回调效果并等待原始信封。 */
         override suspend fun callback(payload: JsonObject): JsonElement = Callback(payload).also { callbacks += it }.reply.await()
         /** 记录独立停止效果。 */

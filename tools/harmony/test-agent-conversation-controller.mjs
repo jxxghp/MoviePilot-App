@@ -281,6 +281,9 @@ for (const route of ['start', 'direct']) {
       assert.equal(c.messages.find(item => item.id === 'main-wire').tools[0].status, 'done')
       assert.deepEqual(plain(c.messages[0]), before[0])
       assert.equal(c.messages.filter(item => item.role === 'assistant').length, 2)
+      assert.equal(c.busy, true)
+      await answerProcessingCheck(h, 1, true) // 已被新请求撤销的旧 quiet 结果必须丢弃。
+      await answerProcessingCheck(h, 2, false, h.runtime.AgentConversationCodec.encodeMessages(c.messages))
       assert.equal(c.busy, false)
       assert.equal(main.client.destroys, 1)
       assert.equal(main.client.listeners.size, 0)
@@ -386,6 +389,8 @@ test('坏 JSON 由真实 Transport 终止本请求，不公开原文或中断另
   await complete(second)
   assert.equal(c.messages.find(item => item.id === 'second').content, 'valid other stream')
   assert.equal(c.messages.find(item => item.id === 'first').content, 'partial')
+  assert.equal(c.busy, true)
+  await answerProcessingCheck(h, 0, false, h.runtime.AgentConversationCodec.encodeMessages(c.messages))
   assert.equal(c.busy, false)
 })
 
@@ -434,8 +439,12 @@ test('无业务终态的 EOF 保留部分内容并明确失败', async () => {
   await complete(stream)
   assert.equal(c.messages[1].content, 'partial')
   assert.equal(c.messages[1].status, 'error')
-  assert.equal(c.busy, false)
+  assert.equal(c.busy, true)
   assert.equal(c.notice, '智能助手连接中断，请重新打开会话记录。')
+  await answerProcessingCheck(h, 0, false, h.runtime.AgentConversationCodec.encodeMessages(c.messages))
+  assert.equal(c.messages[1].content, 'partial')
+  assert.equal(c.messages[1].status, 'error')
+  assert.equal(c.busy, false)
 })
 
 test('业务 done 后才获知的 HTTP 失败仍反馈，正文不被错误响应替换', async () => {
@@ -636,6 +645,7 @@ test('processing 历史保持忙碌，ACK 完成不能伪装后台任务结束',
   c.dispose()
 })
 
+// stopped=false 不是 final history；只有新的 processing=false 详情才能解除恢复忙碌。
 for (const stopResult of [true, false, 'reject']) {
   test(`停止先取消本地接收，再准确表达后台结果 ${stopResult}`, async () => {
     const h = harness(), c = h.controller
@@ -655,9 +665,26 @@ for (const stopResult of [true, false, 'reject']) {
     else h.stops[0].resolve(stopResult)
     await stopping
     assert.equal(c.messages[1].content, 'partial')
+    if (stopResult === 'reject') {
+      assert.equal(c.busy, true)
+      await answerProcessingCheck(h, 0, false, h.runtime.AgentConversationCodec.encodeMessages(c.messages))
+    } else if (stopResult === false) {
+      assert.equal(c.busy, true)
+      assert.equal(c.processingNotice, '后台任务状态待确认。')
+      assert.equal(c.notice, '当前没有可停止的后台任务，正在确认最新记录。')
+      await answerProcessingCheck(h, 0, false, [
+        message('final-user', 'user', 'question'),
+        message('final-answer', 'assistant', '服务端最终答复', { status: 'done' }),
+      ])
+      assert.equal(c.messages.at(-1).content, '服务端最终答复')
+      assert.equal(c.notice, '当前没有可停止的后台任务，已同步最新记录。')
+    }
     assert.equal(c.busy, false)
     assert.equal(c.notice, stopResult === true ? '已停止后台任务。' : stopResult === false
-      ? '当前没有可停止的后台任务。' : '停止请求失败，本地接收已取消，后台任务可能仍在运行。')
+      ? '当前没有可停止的后台任务，已同步最新记录。' : '停止请求失败，本地接收已取消，后台任务可能仍在运行。')
+    assert.equal(h.histories.length, stopResult === false || stopResult === 'reject' ? 1 : 0)
+    assert.equal(h.stops.length, 1)
+    assert.equal(h.streams.length, 1)
   })
 }
 
@@ -764,14 +791,17 @@ for (const stopped of [true, false]) test(`停止回执 ${stopped} 先完成后�
   const pendingHistory = h.histories.at(-1)
   h.stops[0].resolve(stopped)
   await stopping
-  assert.equal(c.busy, false)
+  assert.equal(c.busy, true)
   pendingHistory.resolve(history(h, 'session-A', [message('old', 'assistant', 'old background')], true))
   await reading
-  const busy = c.busy
-  assert.equal(c.notice, stopped ? '已停止后台任务。' : '当前没有可停止的后台任务。')
+  assert.equal(c.messages.some(item => item.id === 'old'), false)
+  assert.equal(c.loading, false)
+  assert.equal(c.busy, true)
+  await answerProcessingCheck(h, h.histories.length - 1, false)
+  assert.equal(c.busy, false)
+  assert.notEqual(c.notice, stopped ? '已停止后台任务。' : '当前没有可停止的后台任务。')
   c.dispose()
   await flush()
-  assert.equal(busy, false)
 })
 
 test('回调经 service 完整信封消费，双击和重复领取最多产生一次 echo_user=false 续发', async () => {
@@ -859,3 +889,310 @@ for (const change of ['detach', 'new', 'scope', 'stop', 'dispose']) {
     assert.equal(c.isCallbackPending('choice'), false)
   })
 }
+
+/** 用已发出的 quiet GET 回答权威状态，不替生产控制器主动调用 openSession。 */
+async function answerProcessingCheck(h, index, processing, messages = []) {
+  const request = h.histories[index]
+  assert.ok(request, `后台确认应自动发出第${index + 1}个详情请求`)
+  request.resolve(history(h, request.sessionID, messages, processing))
+  await flush()
+}
+
+// 旧 false 不能证明断流后的后台已结束；每种实际传输失败都须先确认，再由权威 false 解锁。
+for (const initial of [false, true]) for (const failure of ['eof', 'network', 'json', 'known']) {
+  test(`后台确认/${initial}/${failure}首轮立即且true后受控轮询false`, async () => {
+    const h = harness(), c = h.controller
+    try {
+      await open(h, 'session', [], initial)
+      if (initial) await answerProcessingCheck(h, 1, true)
+      const baseline = h.histories.length
+      await c.send('question', [])
+      const stream = h.streams[0]
+      headers(stream)
+      frame(stream, { type: 'start', session_id: 'session', assistant_message_id: 'own' })
+      frame(stream, { type: 'delta', content: 'partial' })
+      frame(stream, { type: 'thinking', status: 'running' })
+      frame(stream, { type: 'tool', tool_id: 'running', tool_name: 'search', status: 'running' })
+      if (failure === 'network') stream.client.reject(new Error('synthetic network'))
+      else if (failure === 'json') malformed(stream)
+      else if (failure === 'known') frame(stream, { type: 'done', assistant_message_id: false })
+      else stream.client.resolve(200)
+      await flush()
+      assert.equal(c.messages.at(-1).status, 'error')
+      assert.equal(c.messages.at(-1).content, 'partial')
+      assert.equal(c.messages.at(-1).thinking, false)
+      assert.equal(c.messages.at(-1).tools[0].status, 'error')
+      assert.equal(c.busy, true)
+      assert.match(c.processingNotice, /待确认/)
+      const interrupted = c.notice
+      assert.notEqual(interrupted, '')
+      assert.equal(h.histories.length, baseline + 1)
+      assert.equal(c.loading, false)
+      await answerProcessingCheck(h, baseline, true)
+      assert.equal(c.busy, true)
+      assert.equal(c.notice, interrupted)
+      assert.equal(h.runtime.timers.size, 1)
+      assert.equal(h.histories.length, baseline + 1)
+      h.runtime.timers.runNext()
+      await flush()
+      await answerProcessingCheck(h, baseline + 1, false, [message('final', 'assistant', '权威完成')])
+      assert.equal(c.busy, false)
+      assert.equal(c.processingNotice, '')
+      assert.equal(c.messages[0].content, '权威完成')
+      assert.equal(c.notice, interrupted)
+      assert.equal(h.runtime.timers.size, 0)
+      assert.equal(h.streams.length, 1)
+      assert.equal(h.stops.length, 0)
+    } finally { c.dispose() }
+  })
+}
+
+for (const terminal of ['done', 'error']) test(`后台确认/正常${terminal}不新增无必要GET`, async () => {
+  const h = harness(), c = h.controller
+  try {
+    await c.send('question', [])
+    const stream = h.streams[0]
+    headers(stream)
+    frame(stream, { type: 'delta', content: 'answer' })
+    frame(stream, terminal === 'done' ? { type: terminal } : { type: terminal, message: '业务错误' })
+    await complete(stream)
+    assert.equal(c.busy, false)
+    assert.equal(h.histories.length, 0)
+    assert.equal(h.runtime.timers.size, 0)
+  } finally { c.dispose() }
+})
+
+test('后台确认/失败不清旧processing和正文且受控重试', async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'session', [message('old', 'assistant', '原文')], true)
+    assert.equal(h.histories.length, 2)
+    h.histories[1].reject(new Error('synthetic history failure'))
+    await flush()
+    assert.equal(c.busy, true)
+    assert.equal(c.adapter.isProcessing, true)
+    assert.equal(c.messages[0].content, '原文')
+    assert.match(c.processingNotice, /失败/)
+    assert.equal(h.runtime.timers.size, 1)
+    h.runtime.timers.runNext()
+    await flush()
+    await answerProcessingCheck(h, 2, false, [message('final', 'assistant', '完成')])
+    assert.equal(c.busy, false)
+    assert.equal(c.messages[0].content, '完成')
+  } finally { c.dispose() }
+})
+
+test('后台确认/detach撤销结果且attach重新确认并保持单个在途owner', async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'session', [], true)
+    assert.equal(h.histories.length, 2)
+    c.detach()
+    c.attach(() => {})
+    assert.equal(h.histories.length, 2)
+    await answerProcessingCheck(h, 1, false, [message('stale', 'assistant', '旧结果')])
+    assert.equal(c.busy, true)
+    assert.equal(c.messages.some(item => item.id === 'stale'), false)
+    assert.equal(h.histories.length, 3)
+    await answerProcessingCheck(h, 2, true)
+    assert.equal(h.runtime.timers.size, 1)
+    c.detach()
+    assert.equal(h.runtime.timers.size, 0)
+    c.attach(() => {})
+    await flush()
+    assert.equal(h.histories.length, 4)
+    await answerProcessingCheck(h, 3, false)
+    assert.equal(c.busy, false)
+  } finally { c.dispose(); assert.equal(h.runtime.timers.size, 0) }
+})
+
+for (const change of ['send', 'callback', 'manual', 'session', 'scope']) {
+  test(`后台确认/${change}撤销旧GET且旧finally不抢新资格`, async () => {
+    const h = harness(), c = h.controller
+    try {
+      await open(h, 'session', [message('choice-message', 'assistant', '原文', { choices: [card()] })], true)
+      assert.equal(h.histories.length, 2)
+      let pending
+      if (change === 'send') {
+        await c.send('new', [])
+        const stream = h.streams[0]
+        headers(stream)
+        frame(stream, { type: 'delta', content: 'new answer' })
+        frame(stream, { type: 'done' })
+        await complete(stream)
+      } else if (change === 'callback') {
+        pending = c.choose('choice-message', 'choice', 'choose-a')
+      } else if (change === 'manual') pending = c.openSession('session')
+      else if (change === 'session') pending = c.openSession('other')
+      else h.setScope('new-scope')
+      const before = plain(c.messages)
+      await answerProcessingCheck(h, 1, false, [message('stale', 'assistant', '旧结果')])
+      if (change === 'scope') {
+        assert.deepEqual(plain(c.messages), [])
+        assert.equal(h.runtime.timers.size, 0)
+        return
+      }
+      assert.deepEqual(plain(c.messages), before)
+      if (change === 'callback') {
+        assert.equal(h.histories.length, 2)
+        h.callbacks[0].resolve(callbackEnvelope({ already_selected: true }))
+        await pending
+        await flush()
+        await answerProcessingCheck(h, 2, false)
+      } else if (change === 'manual' || change === 'session') {
+        await answerProcessingCheck(h, 2, false, [message('fresh', 'assistant', '新权威')])
+        await pending
+      } else await answerProcessingCheck(h, 2, false)
+      assert.equal(c.busy, false)
+      assert.equal(c.messages.some(item => item.id === 'stale'), false)
+    } finally { c.dispose() }
+  })
+}
+
+for (const stopped of [true, false, 'reject']) test(`后台确认/stop${stopped}撤销旧poll并保留失败状态`, async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'session', [message('old', 'assistant', '原文')], true)
+    const stopping = c.stop()
+    assert.equal(c.adapter.isProcessing, true)
+    assert.equal(c.busy, true)
+    if (stopped === 'reject') h.stops[0].reject(new Error('synthetic stop failure'))
+    else h.stops[0].resolve(stopped)
+    await stopping
+    await answerProcessingCheck(h, 1, true, [message('stale', 'assistant', '旧轮询')])
+    assert.equal(c.messages[0].content, '原文')
+    if (stopped === false) {
+      assert.equal(c.adapter.isProcessing, true)
+      assert.equal(c.busy, true)
+      assert.equal(c.processingNotice, '后台任务状态待确认。')
+      assert.equal(c.notice, '当前没有可停止的后台任务，正在确认最新记录。')
+      await answerProcessingCheck(h, 2, false, [message('complete', 'assistant', '服务端最终答复')])
+      assert.equal(c.messages.at(-1).content, '服务端最终答复')
+      assert.equal(c.notice, '当前没有可停止的后台任务，已同步最新记录。')
+    } else if (stopped === 'reject') {
+      assert.equal(c.adapter.isProcessing, true)
+      assert.equal(c.busy, true)
+      assert.match(c.notice, /停止请求失败/)
+      await answerProcessingCheck(h, 2, false, [message('complete', 'assistant', '完成')])
+    }
+    assert.equal(c.busy, false)
+    assert.equal(h.runtime.timers.size, 0)
+  } finally { c.dispose() }
+})
+
+for (const route of ['start', 'direct']) for (const terminal of ['done', 'error', 'eof']) {
+  test(`后台确认/恢复期间ACK${route}/${terminal}不能清需求`, async () => {
+    const h = harness(), c = h.controller
+    try {
+      await open(h, 'session', [], true)
+      await answerProcessingCheck(h, 1, true)
+      await c.send('补充', [])
+      const ack = h.streams[0]
+      headers(ack, 'steering')
+      if (route === 'start') frame(ack, { type: 'start', session_id: 'session', assistant_message_id: 'ack' })
+      if (terminal !== 'eof') frame(ack, terminal === 'done' ? { type: terminal, assistant_message_id: 'ack' }
+        : { type: terminal, assistant_message_id: 'ack', message: '补充失败' })
+      await complete(ack)
+      assert.equal(c.adapter.isProcessing, true)
+      assert.equal(c.busy, true)
+      await answerProcessingCheck(h, 2, false)
+      assert.equal(c.busy, false)
+    } finally { c.dispose() }
+  })
+}
+
+// 一个断流和另一个正常终态不能互相取消后台确认；仅最后一条 HTTP 退出后发起权威 GET。
+test('后台确认/并行流和HTTP尾都退出才确认且不覆盖新正文', async () => {
+  const h = harness(), c = h.controller
+  try {
+    await c.send('first', [])
+    const first = h.streams[0]
+    headers(first)
+    frame(first, { type: 'delta', content: 'first partial' })
+    await c.send('second', [])
+    const second = h.streams[1]
+    headers(second)
+    frame(second, { type: 'delta', content: 'second before' })
+    await complete(first)
+    assert.equal(h.histories.length, 0)
+    frame(second, { type: 'delta', content: ' second after' })
+    frame(second, { type: 'done' })
+    assert.equal(h.histories.length, 0)
+    assert.equal(c.messages.at(-1).content, 'second before second after')
+    await complete(second)
+    assert.equal(c.busy, true)
+    assert.equal(h.histories.length, 1)
+    await answerProcessingCheck(h, 0, false, h.runtime.AgentConversationCodec.encodeMessages(c.messages))
+    assert.equal(c.busy, false)
+    assert.equal(c.messages.at(-1).content, 'second before second after')
+  } finally { c.dispose() }
+})
+
+// A→B→A 不复用旧 GET；停止成功或失败都形成迟到读取门禁，并始终由当前 owner 收尾。
+for (const late of ['true', 'false', 'failure']) test(`后台确认/A-B-A旧${late}不能覆盖新会话`, async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'A', [message('old', 'assistant', 'A old')], true)
+    await open(h, 'B', [message('B', 'assistant', 'B')])
+    await open(h, 'A', [message('fresh', 'assistant', 'A fresh')], true)
+    assert.equal(h.histories.length, 4)
+    if (late === 'failure') { h.histories[1].reject(new Error('old error')); await flush() }
+    else await answerProcessingCheck(h, 1, late === 'true', [message('stale', 'assistant', 'stale')])
+    assert.equal(c.messages[0].id, 'fresh')
+    assert.equal(c.busy, true)
+    assert.equal(h.histories.length, 5)
+    await answerProcessingCheck(h, 4, false, [message('final', 'assistant', 'final')])
+    assert.equal(c.busy, false)
+    assert.equal(c.messages[0].id, 'final')
+  } finally { c.dispose() }
+})
+
+// 停止失败先于进入原会话时发出的详情返回：旧 false 也不能伪造后台已结束。
+test('后台确认/stop失败形成内容门禁拒绝切回会话的迟到false', async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'A')
+    const stopping = c.stop()
+    await open(h, 'B')
+    const reading = c.openSession('A')
+    h.stops[0].reject(new Error('synthetic stop failure'))
+    await stopping
+    h.histories[2].resolve(history(h, 'A', [message('stale', 'assistant', '旧false')], false))
+    await reading
+    assert.equal(c.loading, false)
+    assert.equal(c.busy, true)
+    assert.equal(c.messages.some(item => item.id === 'stale'), false)
+    assert.equal(c.notice.includes('停止请求失败'), false)
+    await answerProcessingCheck(h, 3, false)
+    assert.equal(c.busy, false)
+  } finally { c.dispose() }
+})
+
+// 服务端会话同名不等于同一页面效果代次：旧 stop 成功和失败均不能写回重新打开的 A。
+for (const outcome of [true, false, 'failure']) test(`后台确认/旧stop${outcome}不能写回A-B-A新代次`, async () => {
+  const h = harness(), c = h.controller
+  try {
+    await open(h, 'A', [message('old', 'assistant', '旧A')])
+    const stopping = c.stop()
+    await open(h, 'B')
+    await open(h, 'A', [message('fresh', 'assistant', '新A')])
+    const before = plain(c.messages)
+    if (outcome === 'failure') h.stops[0].reject(new Error('old stop failure'))
+    else h.stops[0].resolve(outcome)
+    await stopping
+    assert.equal(c.notice, '')
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(c.busy, true)
+    assert.equal(c.loading, false)
+    assert.match(c.processingNotice, /待确认/)
+    assert.equal(h.histories.length, 4)
+    await answerProcessingCheck(h, 3, true)
+    assert.equal(c.busy, true)
+    h.runtime.timers.runNext()
+    await flush()
+    await answerProcessingCheck(h, 4, false, [message('final', 'assistant', '新A权威完成')])
+    assert.equal(c.busy, false)
+    assert.equal(c.notice, '')
+    assert.equal(c.messages[0].content, '新A权威完成')
+  } finally { c.dispose() }
+})

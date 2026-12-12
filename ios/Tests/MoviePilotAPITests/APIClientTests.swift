@@ -785,6 +785,74 @@ struct APIClientTests {
     }
   }
 
+  /// 正式停止信封中的布尔结果分别交付并兼容附加元数据，请求只发一次且保留精确会话路径。
+  @Test(arguments: [true, false], [false, true])
+  func agentStopPreservesBooleanOutcome(_ stopped: Bool, _ withMetadata: Bool) async throws {
+    var data: [String: JSONValue] = ["stopped": .bool(stopped)]
+    if withMetadata { data["metadata"] = .object(["future": .string("compatible")]) }
+    let envelope: [String: JSONValue] = [
+      "success": .bool(true), "message": .string(""), "data": .object(data),
+    ]
+    APIURLProtocol.state.prepare(
+      body: try JSONEncoder().encode(envelope))
+    let response = try await Self.client().request(
+      APIEndpoint(path: ["message", "agent", "sessions", "session-stop", "stop"], method: .post),
+      as: AgentConversationStopResult.self)
+    #expect(response.value.stopped == stopped)
+    let requests = APIURLProtocol.state.requests()
+    #expect(requests.count == 1)
+    #expect(requests.first?.request.httpMethod == "POST")
+    #expect(
+      requests.first?.request.url?.path
+        == "/moviepilot/api/v1/message/agent/sessions/session-stop/stop")
+  }
+
+  /// 缺省、空值和非布尔不是停止确认，裸响应与缺失 data 也不能绕过正式信封。
+  @Test(arguments: [
+    #"{"success":true,"data":{}}"#,
+    #"{"success":true,"data":{"stopped":null}}"#,
+    #"{"success":true,"data":{"stopped":"true"}}"#,
+    #"{"success":true,"data":{"stopped":1}}"#,
+    #"{"success":true,"data":{"stopped":0}}"#,
+    #"{"success":true,"data":{"stopped":[]}}"#,
+    #"{"success":true,"data":{"stopped":{}}}"#,
+    #"{"success":true,"data":null}"#,
+    #"{"success":true}"#,
+    #"{"stopped":true}"#,
+    #"{"success":true,"data":[]}"#,
+  ])
+  func agentStopRejectsMalformedConfirmation(_ json: String) async throws {
+    var envelope = try #require(
+      JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    if envelope["success"] != nil { envelope["message"] = "" }
+    APIURLProtocol.state.prepare(body: try JSONSerialization.data(withJSONObject: envelope))
+    await #expect(throws: APIError.invalidResponse) {
+      try await Self.client().request(
+        APIEndpoint(path: ["message", "agent", "sessions", "session-stop", "stop"], method: .post),
+        as: AgentConversationStopResult.self)
+    }
+    #expect(APIURLProtocol.state.requests().count == 1)
+  }
+
+  /// 业务拒绝和 HTTP 失败保留各自错误，不能被合法形状的 stopped 值掩盖或自动重发。
+  @Test func agentStopRetainsBusinessAndHttpFailure() async throws {
+    let endpoint = try APIEndpoint(
+      path: ["message", "agent", "sessions", "session-stop", "stop"], method: .post)
+    APIURLProtocol.state.prepare(
+      body: Data(#"{"success":false,"message":"合成拒绝","data":{"stopped":true}}"#.utf8))
+    await #expect(throws: APIError.businessFailure) {
+      try await Self.client().request(endpoint, as: AgentConversationStopResult.self)
+    }
+    #expect(APIURLProtocol.state.requests().count == 1)
+    APIURLProtocol.state.prepare(
+      status: 500,
+      body: Data(#"{"success":true,"message":"","data":{"stopped":true}}"#.utf8))
+    await #expect(throws: APIError.httpStatus(500)) {
+      try await Self.client().request(endpoint, as: AgentConversationStopResult.self)
+    }
+    #expect(APIURLProtocol.state.requests().count == 1)
+  }
+
   /// 注入污染配置来证明客户端清理边界；不会读本机真实账号或 Cookie。
   private static func client(
     address: String = "https://example.test/moviepilot/", token: String? = "synthetic.token",

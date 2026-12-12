@@ -40,11 +40,24 @@ final class NativeAgentChatStore: ObservableObject {
   @Published fileprivate var isLoadingInitialSession = true
   @Published fileprivate var isLoadingSessions = false
   @Published fileprivate var feedback: NativeAgentFeedback?
+  @Published fileprivate var processingStatus: String?
 
   private var sendTasks: [String: Task<Void, Never>] = [:]
   private var isRestoringProcessing = false
+  private var processingRecoveryNeeded = false
+  private var processingCheckFailed = false
+  private var presentationActive = false
   @Published fileprivate var protectedDeliveries: [AgentConversationProtectedDelivery] = []
   private var processingPollTask: Task<Void, Never>?
+  private var processingPollOwner: UUID?
+  private var processingPollInFlight = false
+  private var processingPollEpoch = UUID()
+  private var contentRevision: UInt64 = 0
+  private var manualHistoryOwner: UUID?
+  private var pendingCallbacks: Set<String> = []
+  private var pendingStops: [UUID: String] = [:]
+  private var pendingStopKnownProcessing: [UUID: Bool] = [:]
+  private var sessionAliases = AgentConversationSessionAliases()
   private var hasBootstrapped = false
   private var conversation: AgentConversationAdapter
   private var historyRequestID = UUID()
@@ -67,17 +80,78 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 取消认证作用域内的请求，并使迟到流和历史响应失效。
   func cancelTasks() {
+    revokeProcessingPoll()
     conversation.cancelRequests(messages: &messages)
     conversation.invalidate()
     conversationGeneration = UUID()
     historyRequestID = UUID()
+    contentRevision &+= 1
+    manualHistoryOwner = nil
+    pendingCallbacks.removeAll()
     for task in sendTasks.values { task.cancel() }
     sendTasks.removeAll()
     isRestoringProcessing = false
+    processingRecoveryNeeded = false
+    processingCheckFailed = false
     protectedDeliveries = []
-    processingPollTask?.cancel()
-    processingPollTask = nil
-    isSending = false
+    refreshActivity()
+  }
+
+  /// 撤销旧查询的提交资格；已发 HTTP 仍占有唯一 flight，直到实际返回才由原任务释放。
+  private func revokeProcessingPoll() {
+    processingPollEpoch = UUID()
+    if !processingPollInFlight { processingPollTask?.cancel() }
+  }
+
+  /// 后台已知运行与状态待确认分别呈现；控制流结束不能清除任一事实。
+  private func refreshActivity() {
+    isSending =
+      conversation.hasOpenRequests || isRestoringProcessing || processingRecoveryNeeded
+      || isStoppingCurrentSession
+    if processingCheckFailed && (isRestoringProcessing || processingRecoveryNeeded) {
+      processingStatus = "后台任务状态确认失败，正在重试。"
+    } else if processingRecoveryNeeded {
+      processingStatus = "正在确认后台任务状态。"
+    } else if isRestoringProcessing {
+      processingStatus = "后台任务仍在运行。"
+    } else {
+      processingStatus = nil
+    }
+  }
+
+  /// 已证明的别名只用于同一后台任务的停止门禁，不跨会话猜测身份。
+  private func canonicalSession(_ id: String) -> String { sessionAliases.canonicalSession(id) }
+
+  /// 只记住已验证响应证明的别名，停止在途期间也能防止经别名发起同一任务的新输入。
+  private func rememberSessionAlias(_ detail: AgentConversationHistory, requestedSessionID: String)
+  {
+    guard sessionAliases.remember(detail, requestedSessionID: requestedSessionID) else { return }
+    migratePendingStopAliases()
+  }
+
+  /// 多个停止效果保留各自 owner，只将已证明等价的目标迁移到同一规范任务。
+  private func migratePendingStopAliases() {
+    for owner in Array(pendingStops.keys) {
+      if let target = pendingStops[owner] { pendingStops[owner] = canonicalSession(target) }
+    }
+  }
+
+  /// 停止回执在途期间禁止相同后台任务的新输入，并阻止历史提交覆盖停止结果。
+  fileprivate var isStoppingCurrentSession: Bool {
+    pendingStops.values.contains { canonicalSession($0) == canonicalSession(activeSessionID) }
+  }
+
+  /// 仅在当前页面无任何消息写入者时读取权威历史，避免静默替换在途流或选择事务。
+  private var canConfirmProcessing: Bool {
+    presentationActive && sendTasks.isEmpty && !conversation.hasOpenRequests
+      && pendingCallbacks.isEmpty && manualHistoryOwner == nil && !isStoppingCurrentSession
+      && (processingRecoveryNeeded || isRestoringProcessing)
+  }
+
+  /// 断流只说明本地连接结束，后台状态必须由详情确认；原中断提示继续保留。
+  private func requireProcessingConfirmation() {
+    processingRecoveryNeeded = true
+    refreshActivity()
   }
 
   /// 恢复最近会话并并行加载目录；用户在等待期间新建或切换会话后，旧恢复请求不得继续选中历史。
@@ -149,67 +223,131 @@ final class NativeAgentChatStore: ObservableObject {
       feedback = nil
       return
     }
-    if !isSameActiveSession || recoveryRequired { cancelTasks() }
+    if !isSameActiveSession {
+      cancelTasks()
+      activeSessionID = sessionID
+      conversation.invalidate(sessionID: sessionID)
+      messages = []
+      recoveryRequired = false
+      isRestoringProcessing = pendingStops.contains { owner, target in
+        canonicalSession(target) == canonicalSession(sessionID)
+          && pendingStopKnownProcessing[owner] == true
+      }
+      refreshActivity()
+    }
+    revokeProcessingPoll()
     let requestID = UUID()
     historyRequestID = requestID
+    manualHistoryOwner = requestID
+    let generation = conversationGeneration
+    let revision = contentRevision
+    defer {
+      if manualHistoryOwner == requestID {
+        manualHistoryOwner = nil
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
     do {
       let endpoint = try APIEndpoint(path: ["message", "agent", "sessions", sessionID])
       let detail = try await session.request(endpoint, as: AgentConversationHistory.self).value
-      guard historyRequestID == requestID, !Task.isCancelled else { return }
-      let resolvedID = detail.sessionID
-      let sameSession = resolvedID == activeSessionID || sessionID == activeSessionID
-      activeSessionID = resolvedID
-      // 同会话刷新不撤销已在服务端接受、仍等待续发的选择事务。
-      if !sameSession { conversation.invalidate(sessionID: resolvedID) }
-      UserDefaults.standard.set(activeSessionID, forKey: lastSessionStorageKey)
-      messages = AgentConversationAdapter.restoredMessages(
-        from: detail, preserving: sameSession ? messages : [])
+      guard historyRequestID == requestID, conversationGeneration == generation,
+        contentRevision == revision, activeSessionID == sessionID, !Task.isCancelled
+      else { return }
+      guard detail.resolves(requestedSessionID: sessionID) else { throw APIError.invalidResponse }
+      rememberSessionAlias(detail, requestedSessionID: sessionID)
+      guard sendTasks.isEmpty, !conversation.hasOpenRequests, pendingCallbacks.isEmpty,
+        !isStoppingCurrentSession
+      else { return }
+      acceptHistory(detail, requestedSessionID: sessionID)
       feedback = nil
-      recoveryRequired = false
-      isRestoringProcessing = detail.isProcessing
-      if detail.isProcessing {
-        isSending = true
-        if sendTasks.isEmpty { startProcessingPoll(for: resolvedID) }
-      } else if sendTasks.isEmpty {
-        processingPollTask?.cancel()
-        processingPollTask = nil
-        isSending = false
-      }
     } catch {
-      guard historyRequestID == requestID, !Task.isCancelled else { return }
+      guard historyRequestID == requestID, conversationGeneration == generation,
+        activeSessionID == sessionID, !Task.isCancelled
+      else { return }
       if !silentOnFailure { feedback = NativeAgentFeedback(isError: true, message: "读取会话记录失败。") }
     }
   }
 
-  /// 轮询恢复中的后台会话，使用请求代次拒绝旧响应。
-  private func startProcessingPoll(for sessionID: String) {
-    processingPollTask?.cancel()
-    let requestID = historyRequestID
+  /// 安全提交权威详情，只有合法 false 能解除恢复需求；空的处理中历史保留本地正文。
+  private func acceptHistory(_ detail: AgentConversationHistory, requestedSessionID: String) {
+    let resolvedID = detail.sessionID
+    rememberSessionAlias(detail, requestedSessionID: requestedSessionID)
+    activeSessionID = resolvedID
+    _ = conversation.adoptHistorySession(detail, requestedSessionID: requestedSessionID)
+    UserDefaults.standard.set(resolvedID, forKey: lastSessionStorageKey)
+    messages = AgentConversationAdapter.restoredMessages(from: detail, preserving: messages)
+    contentRevision &+= 1
+    recoveryRequired = false
+    isRestoringProcessing = detail.isProcessing
+    processingRecoveryNeeded = false
+    processingCheckFailed = false
+    refreshActivity()
+  }
+
+  /// 一个 quiet flight 首轮立即确认，true 或失败后两秒再查；旧 owner 仅在真实请求返回后释放。
+  private func scheduleProcessingConfirmation() {
+    guard processingPollOwner == nil, canConfirmProcessing else { return }
+    do { try session.checkActive() } catch { return }
+    let owner = UUID()
+    let epoch = processingPollEpoch
+    let generation = conversationGeneration
+    let scope = session.scope
+    processingPollOwner = owner
     processingPollTask = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2))
-        guard !Task.isCancelled, let self, self.activeSessionID == sessionID,
-          self.historyRequestID == requestID
-        else { break }
-        guard self.sendTasks.isEmpty else { break }
-        guard
-          let endpoint = try? APIEndpoint(path: ["message", "agent", "sessions", sessionID]),
-          let detail = try? await self.session.request(
-            endpoint, as: AgentConversationHistory.self
-          ).value
-        else { continue }
-        guard !Task.isCancelled, self.activeSessionID == sessionID,
-          self.historyRequestID == requestID
-        else { break }
-        self.messages = AgentConversationAdapter.restoredMessages(
-          from: detail, preserving: self.messages)
-        if !detail.isProcessing {
-          self.isRestoringProcessing = false
-          self.isSending = self.conversation.hasOpenRequests
+      guard let self else { return }
+      defer {
+        if self.processingPollOwner == owner {
+          self.processingPollOwner = nil
           self.processingPollTask = nil
-          await self.loadSessions()
-          break
+          // 取消等待的旧 Task 不能携带取消状态调用 checkActive，独立任务重新领取当前资格。
+          Task { @MainActor [weak self] in
+            self?.scheduleProcessingConfirmation()
+          }
         }
+      }
+      while !Task.isCancelled {
+        guard self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+          self.session.scope == scope, self.canConfirmProcessing
+        else { return }
+        do { try self.session.checkActive() } catch { return }
+        let requestedSessionID = self.activeSessionID
+        let revision = self.contentRevision
+        let requestID = UUID()
+        self.historyRequestID = requestID
+        do {
+          let endpoint = try APIEndpoint(
+            path: ["message", "agent", "sessions", requestedSessionID])
+          self.processingPollInFlight = true
+          let detail = try await self.session.request(endpoint, as: AgentConversationHistory.self)
+            .value
+          self.processingPollInFlight = false
+          guard !Task.isCancelled, self.processingPollOwner == owner,
+            self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+            self.session.scope == scope, self.activeSessionID == requestedSessionID,
+            self.historyRequestID == requestID, self.contentRevision == revision,
+            self.canConfirmProcessing
+          else { return }
+          guard detail.resolves(requestedSessionID: requestedSessionID) else {
+            throw APIError.invalidResponse
+          }
+          self.acceptHistory(detail, requestedSessionID: requestedSessionID)
+          if !detail.isProcessing {
+            await self.loadSessions()
+            return
+          }
+        } catch {
+          self.processingPollInFlight = false
+          guard !Task.isCancelled, self.processingPollOwner == owner,
+            self.processingPollEpoch == epoch, self.conversationGeneration == generation,
+            self.activeSessionID == requestedSessionID, self.historyRequestID == requestID,
+            self.contentRevision == revision, self.canConfirmProcessing
+          else { return }
+          do { try self.session.checkActive() } catch { return }
+          self.processingCheckFailed = true
+          self.refreshActivity()
+        }
+        do { try await Task.sleep(for: .seconds(2)) } catch { return }
       }
     }
   }
@@ -241,17 +379,69 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 停止当前任务，并拒绝已取消运行的后续回执。
   func stopCurrentTask() async {
+    guard !isStoppingCurrentSession else { return }
     let stoppedSessionID = activeSessionID
+    let stoppedScope = session.scope
+    let owner = UUID()
+    let lastKnownProcessing = isRestoringProcessing
+    let pendingConfirmation = processingRecoveryNeeded
+    pendingStops[owner] = stoppedSessionID
+    pendingStopKnownProcessing[owner] = lastKnownProcessing
     cancelTasks()
+    isRestoringProcessing = lastKnownProcessing
+    processingRecoveryNeeded = pendingConfirmation
+    refreshActivity()
+    let generation = conversationGeneration
     let requestID = historyRequestID
+    var didConfirmCurrentStop = false
+    defer {
+      pendingStopKnownProcessing.removeValue(forKey: owner)
+      if let target = pendingStops.removeValue(forKey: owner) {
+        if session.scope == stoppedScope,
+          canonicalSession(activeSessionID) == canonicalSession(target),
+          !didConfirmCurrentStop
+        {
+          // 代次或手动读取已撤销结果时不采纳旧回执，撤销期间历史并重新确认真实后台。
+          contentRevision &+= 1
+          historyRequestID = UUID()
+          revokeProcessingPoll()
+          requireProcessingConfirmation()
+        }
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
     do {
       let endpoint = try APIEndpoint(
         path: ["message", "agent", "sessions", stoppedSessionID, "stop"], method: .post)
-      try await session.perform(endpoint)
-      guard historyRequestID == requestID, activeSessionID == stoppedSessionID else { return }
-      feedback = NativeAgentFeedback(isError: false, message: "已停止当前助手任务。")
+      let result = try await session.request(endpoint, as: AgentConversationStopResult.self).value
+      guard session.scope == stoppedScope, conversationGeneration == generation,
+        historyRequestID == requestID, activeSessionID == stoppedSessionID,
+        pendingStops[owner] != nil, !Task.isCancelled
+      else { return }
+      revokeProcessingPoll()
+      contentRevision &+= 1
+      historyRequestID = UUID()
+      processingCheckFailed = false
+      if result.stopped {
+        isRestoringProcessing = false
+        processingRecoveryNeeded = false
+        recoveryRequired = false
+        didConfirmCurrentStop = true
+        feedback = NativeAgentFeedback(isError: false, message: "已停止后台任务。")
+      } else {
+        // false 仅说明服务端此刻没有 worker；需重新读取详情，才能同步可能已完成的最终消息。
+        requireProcessingConfirmation()
+        feedback = NativeAgentFeedback(
+          isError: false, message: "当前没有可停止的后台任务，正在确认最新会话记录。")
+      }
     } catch {
-      return
+      guard session.scope == stoppedScope, conversationGeneration == generation,
+        activeSessionID == stoppedSessionID, pendingStops[owner] != nil,
+        !Task.isCancelled
+      else { return }
+      requireProcessingConfirmation()
+      feedback = NativeAgentFeedback(isError: true, message: "停止后台任务失败，正在确认任务状态。")
     }
   }
 
@@ -263,9 +453,17 @@ final class NativeAgentChatStore: ObservableObject {
     choiceSelection: JSONValue? = nil,
     originalMessageID: String? = nil
   ) {
+    guard !isStoppingCurrentSession else {
+      feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后发送。")
+      return
+    }
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty || !uploads.isEmpty else { return }
 
+    revokeProcessingPoll()
+    manualHistoryOwner = nil
+    historyRequestID = UUID()
+    contentRevision &+= 1
     feedback = nil
 
     let userAttachments = uploads.map {
@@ -323,13 +521,13 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 所有请求都先登记归属；响应头决定 ACK 或完整主流，不依赖发送时的忙碌状态。
   private func launchAgentRequest(payload: [String: JSONValue], userUIID: String? = nil) {
+    revokeProcessingPoll()
     historyRequestID = UUID()
-    recoveryRequired = false
+    manualHistoryOwner = nil
+    contentRevision &+= 1
     let context = conversation.registerRequest(
       assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
-    isSending = true
-    processingPollTask?.cancel()
-    processingPollTask = nil
+    refreshActivity()
     sendTasks[context.runID] = Task { [weak self] in
       await self?.consumeAgentStream(payload: payload, context: context)
     }
@@ -342,11 +540,10 @@ final class NativeAgentChatStore: ObservableObject {
     defer {
       sendTasks.removeValue(forKey: context.runID)
       if conversation.isCurrent(context) {
-        isSending = conversation.hasOpenRequests || isRestoringProcessing
+        contentRevision &+= 1
+        refreshActivity()
         protectedDeliveries = conversation.protectedDeliveries
-        if sendTasks.isEmpty && isRestoringProcessing {
-          startProcessingPoll(for: activeSessionID)
-        }
+        scheduleProcessingConfirmation()
       }
     }
     do {
@@ -359,36 +556,53 @@ final class NativeAgentChatStore: ObservableObject {
       for try await event in stream {
         guard !Task.isCancelled, conversation.isCurrent(context) else { return }
         do {
+          let previousSessionID = conversation.sessionID
           let result = try conversation.apply(
             eventName: event.event, data: Data(event.data.utf8), controlHeader: event.controlHeader,
             context: context, messages: &messages)
+          if result == .applied, previousSessionID != conversation.sessionID {
+            sessionAliases.rememberAcceptedStart(
+              previousSessionID: previousSessionID, sessionID: conversation.sessionID)
+            migratePendingStopAliases()
+          }
+          contentRevision &+= 1
           publishConversationResult(result)
         } catch {
+          if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
           publishConversationResult(
             conversation.failRequest(
               message: "会话消息读取失败，请重新打开会话记录。", context: context, messages: &messages))
           recoveryRequired = true
+          contentRevision &+= 1
         }
         activeSessionID = conversation.sessionID
         UserDefaults.standard.set(activeSessionID, forKey: lastSessionStorageKey)
         protectedDeliveries = conversation.protectedDeliveries
-        isSending = conversation.hasOpenRequests || isRestoringProcessing
+        refreshActivity()
         if !conversation.isRequestOpen(context) { break }
       }
       guard !Task.isCancelled, conversation.isCurrent(context) else { return }
-      if conversation.isRequestOpen(context) { recoveryRequired = true }
+      if conversation.isRequestOpen(context) {
+        recoveryRequired = true
+        if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
+      }
       publishConversationResult(conversation.finishRequest(context: context, messages: &messages))
+      contentRevision &+= 1
       await loadSessions()
     } catch is CancellationError {
       return
     } catch {
       guard conversation.isCurrent(context), !Task.isCancelled else { return }
-      recoveryRequired = true
+      if conversation.isRequestOpen(context) {
+        recoveryRequired = true
+        if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
+      }
       let text =
         (error as? APIError)?.userVisibleDescription
         ?? "智能助手连接中断，请检查服务状态或大模型配置。"
       publishConversationResult(
         conversation.failRequest(message: text, context: context, messages: &messages))
+      contentRevision &+= 1
     }
   }
 
@@ -397,6 +611,7 @@ final class NativeAgentChatStore: ObservableObject {
     switch result {
     case .recoveryRequired:
       recoveryRequired = true
+      requireProcessingConfirmation()
       feedback = NativeAgentFeedback(isError: true, message: "会话消息已变化，请重新打开会话记录。")
     case .feedback(let message, let isError):
       feedback = NativeAgentFeedback(isError: isError, message: message)
@@ -404,22 +619,41 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
-  /// 展示生命周期仅影响保护通道；普通后台流在关闭后继续存活。
+  /// 离页暂停权威确认与秘密接收，普通后台流保留；再次展示后继续未完成的确认。
   func setProtectedPresentationActive(_ active: Bool) {
+    presentationActive = active
+    if !active { revokeProcessingPoll() }
     conversation.setProtectedPresentationActive(active)
     protectedDeliveries = conversation.protectedDeliveries
+    if active { scheduleProcessingConfirmation() }
   }
 
   /// 选择回执由严格合同及本地事务领取单次效果，迟到响应不能写入新会话。
   fileprivate func triggerChoiceCallback(
     card: NativeAgentChoiceCard, button: NativeAgentChoiceButton, messageID: String
   ) async {
+    guard !isStoppingCurrentSession else {
+      feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后提交选择。")
+      return
+    }
     guard
       let transaction = conversation.beginCallback(
         choiceID: card.id, messageUIID: messageID, callbackData: button.callbackData)
     else { return }
+    revokeProcessingPoll()
+    historyRequestID = UUID()
+    contentRevision &+= 1
+    pendingCallbacks.insert(transaction.id)
     let callbackSessionID = activeSessionID
     let callbackGeneration = conversationGeneration
+    defer {
+      pendingCallbacks.remove(transaction.id)
+      if conversationGeneration == callbackGeneration {
+        contentRevision &+= 1
+        refreshActivity()
+        scheduleProcessingConfirmation()
+      }
+    }
     let wireMessageID = messages.first(where: { $0.id == messageID })?.wireID ?? messageID
     do {
       let body = try JSONEncoder().encode([
@@ -429,12 +663,15 @@ final class NativeAgentChatStore: ObservableObject {
       let endpoint = try APIEndpoint(
         path: ["message", "agent", "callback"], method: .post, body: body)
       let result = try await session.request(endpoint, as: AgentConversationCallbackData.self).value
-      guard conversationGeneration == callbackGeneration, !Task.isCancelled else { return }
+      guard conversationGeneration == callbackGeneration, activeSessionID == callbackSessionID,
+        !Task.isCancelled
+      else { return }
       switch try conversation.applyCallback(result, transaction: transaction, messages: &messages) {
       case .followUp(let command): launchAgentRequest(payload: command.payload)
       case .feedbackOnly: break
       case .rejected:
         if activeSessionID == callbackSessionID {
+          requireProcessingConfirmation()
           feedback = NativeAgentFeedback(isError: true, message: "选择回执与当前会话不一致，请重新读取会话记录。")
         }
       }
@@ -499,6 +736,15 @@ struct NativeAgentChatPage: View {
             .padding(.horizontal, CinematicStyle.margin)
             .padding(.top, 8)
         }
+        if let status = store.processingStatus {
+          Text(status)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, CinematicStyle.margin)
+            .padding(.top, 8)
+            .accessibilityIdentifier("native-agent-processing-status")
+        }
         ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -536,7 +782,7 @@ struct NativeAgentChatPage: View {
               if isSending {
                 HStack(spacing: 6) {
                   ProgressView().controlSize(.small).tint(appearance.accentColor)
-                  Text("思考中")
+                  Text(store.processingStatus ?? "思考中")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 }
@@ -1272,6 +1518,7 @@ struct NativeAgentChatPage: View {
         )
         .foregroundStyle(feedback.isError ? NativeTheme.warning : NativeTheme.success)
         Text(feedback.message).font(.caption).foregroundStyle(.primary)
+          .accessibilityIdentifier("native-agent-feedback")
         Spacer(minLength: 0)
         Button {
           store.feedback = nil
@@ -1324,6 +1571,10 @@ struct NativeAgentChatPage: View {
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     let uploads = pendingUploads
     guard !text.isEmpty || !uploads.isEmpty else { return }
+    guard !store.isStoppingCurrentSession else {
+      store.feedback = NativeAgentFeedback(isError: true, message: "正在停止后台任务，请稍后发送。")
+      return
+    }
     draftText = ""
     pendingUploads = []
     store.sendMessage(

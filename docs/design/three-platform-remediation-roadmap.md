@@ -11,7 +11,7 @@
 ## 状态与执行约定
 
 - 当前分支：`codex/three-platform-remediation`，起点与获取的 `origin/v2` 一致。
-- 当前唯一活动叶子：**R07b5f 后台任务状态恢复**。R07b5g 两端代码及主机回归通过，平台构建 / 打包待集中执行，未标记完成。R07b5e 两端主机回归、集中构建与 iOS 模拟器 5/5 通过；真实 3001 / 实体设备和 Harmony 安装仍未验收。R07b5d Android 955 项、Lint / APK 校验本地通过，设备依用户选择暂缓。R07b5c Harmony 592 项回归、ArkTS 编译与无签名 HAP 校验通过，缺 HDC / 签名，设备和真实 3001 未验收。R07b5b Swift、工具与集中构建通过，10 项不同夹具 UI 均有通过证据（首批 9/10，超时项补跑 1/1），真实 3001 只读历史 UI 1/1；实体 iOS 与真实流式 / callback 待验收。R07b5a 九模块 941 项、Lint 和 APK 校验本地通过，Android 设备暂缓，插件容器验收留 R07c。U03 首批已推送，最终 `6bc63640` 四个 CI 作业通过，Issue #188 已关闭；未合并或发版，OnePlus 12 未验收。U02 真实 3001 / 实体设备仍待验收。其余各叶既有边界保持。
+- 当前唯一活动叶子：**R07c-1 `device.share` 结果适配**。R07b5f 三端代码、回归与集中平台门禁已通过；Android 设备按用户选择暂缓，实体 iOS 与 Harmony 设备 / HDC 及真实 3001 均未验收，因此保持“本地验证通过，待设备验收”，不把本叶标完成。R07b5g 代码、主机回归和集中平台构建通过，设备未验收。R07b5e 两端主机回归、集中构建与 iOS 模拟器 5/5 通过；真实 3001 / 实体设备和 Harmony 安装仍未验收。R07b5d Android 955 项、Lint / APK 校验本地通过，设备依用户选择暂缓。R07b5c Harmony 592 项回归、ArkTS 编译与无签名 HAP 校验通过，缺 HDC / 签名，设备和真实 3001 未验收。R07b5b Swift、工具与集中构建通过，10 项不同夹具 UI 均有通过证据（首批 9/10，超时项补跑 1/1），真实 3001 只读历史 UI 1/1；实体 iOS 与真实流式 / callback 待验收。R07b5a 九模块 941 项、Lint 和 APK 校验本地通过，Android 设备暂缓。U03 首批已推送，最终 `6bc63640` 四个 CI 作业通过，Issue #188 已关闭；未合并或发版，OnePlus 12 未验收。U02 真实 3001 / 实体设备仍待验收。其余各叶既有边界保持。
 - 一次只激活一个叶子的代码编辑；同叶子内可并行实现、回归或只读复核，其他叶子只做独立准备。
 - 状态使用：待开始、实施中、本地验证通过、待设备验收、完成、阻塞。每次推进记录证据，不把生成资源同步、编译、安装与真实交互混同。
 - 新发现若不是当前叶子成立所必需，登记为后续叶子；不把所有问题堆进一个不可审阅变更。
@@ -29,7 +29,7 @@
 | 1 身份与数据 | R04 鸿蒙 RBAC 消费 | A05 | 实际用户权限在菜单、操作、路由和深链一致生效，后端仍负责最终鉴权 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R05 AI 附件字节完整性 | A06 | 统一限制与完整读写；超限明确拒绝；不截断；上传与取回可闭环 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R06 卡片身份与清理 | A07、D02 | 实例 / 账号绑定；注销和换账号立即清私有快照；失败与注销不同处理 | 本地验证通过，待设备验收 |
-| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过，R07b5g 代码 / 主机回归通过、待平台门禁，当前 R07b5f，其余待开始 |
+| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过；R07b5f、R07b5g 代码 / 主机回归 / 平台构建通过，设备验收未齐；当前 R07c-1，其余待开始 |
 | 2 AI 与共享合同 | R08 鸿蒙 AI 事件与交互恢复 | B01 | choice、attachment、替换、保护、回调和历史可完整往返；依赖 R07 对应合同 | 待开始 |
 | 2 AI 与共享合同 | R09 AI 历史任务与内容操作 | B02、B03 | 运行任务恢复、附件操作、消息顺序、链接与格式、删除反馈及朗读能力准确 | 待开始 |
 | 3 主要业务 | R10 完整分页与消息分类 | B04、B13、B14 | 历史 / 社区 / 会话可翻页，筛选搜索不受首批截断，空分类仍可查后续 | 待开始 |
@@ -141,7 +141,7 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **设备边界：** 先前 R06 APK 已安装到 Android API 35 `emulator-5580`，并建立端口映射；用户选择暂缓 Android 设备验收，尚无本轮卡片登录 / 注销 / 换账号的 UI 验收。真实 3001 当前认证可用，不能再把早期密码拒绝记为现存阻塞。iOS B16 已有模拟器夹具及真实 3001 UI 通过，R06 桌面卡片设备流程与实体 iPhone 仍未验收。主机已安装 HarmonyOS API 26.0.1 模拟器，本轮启动到锁屏，但 `uiLayout` / `fill` 返回 `HDC not connected`；已知 SDK 目录未找到 `hdc`，项目也没有签名配置，因此 HAP 未安装、交互未验收。任务启动的模拟器已停止并复核。R06 保持“本地验证通过，待设备验收”；设备上仍须覆盖放置卡片、普通失败、注销、换实例 / 账号、进程重启与过期。未推送、发布或部署。
 
-## R07 业务与设备桥契约基础（当前 R07b5f）
+## R07 业务与设备桥契约基础（当前 R07c-1）
 
 **初始缺口：** `shared/contracts/plugin-host-bridge-v2.json` 是协议目录，不能验证单条消息的参数和结果。Rust SSE 只分帧，事件消费仍散落于三端页面；Harmony 使用默认 `event = "message"` 优先于 `data.type`，会与后端主要使用 `data.type` 的帧不一致。现有源码字符串断言不能证明平台实际消费语义。
 
@@ -153,7 +153,7 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 | --- | --- | --- |
 | R07a 机器合同与夹具 | 使用标准 JSON Schema 校验器检查 Schema、正反例、方法覆盖与夹具身份；确定性同步测试资源并接入现有同步 / CI 门禁 | 合同基础可以先交付；不代表 E03 或平台消费已完成 |
 | R07b Agent 消费适配 | 从真实页面 / Repository 抽取并接入生产解析与状态归约器，三端执行同一黄金动作序列；覆盖 SSE 事件选择、完整消息替换、choice / callback / 历史 / 附件与 processing 状态 | iOS / Android / Harmony 都必须运行真实适配器；不能只证明 Rust 分帧成功。完整页面交互与恢复设备验收仍属 R08 / R09 |
-| R07c 设备桥适配 | 原生 handle 实际调用参数 / 结果适配器；保留兼容能力数组，新增按方法和参数的 supported / partial / unsupported / unavailable 报告；权限与平台支持分别表示 | 黄金用例运行真实适配器并注入系统边界。分享 opened / completed / cancelled / copied、通知持久性、选择器错误、MIME 和目标必须准确；具体驱动与设备验收保留在 R20 / R21 |
+| R07c 设备桥适配 | 原生 handle 实际调用参数 / 结果适配器；保留兼容能力数组，新增按方法和参数的 supported / partial / unsupported / unavailable 报告；权限与平台支持分别表示 | 黄金用例运行真实适配器并注入系统边界。分享 opened / completed / cancelled / copied、通知持久性、选择器错误、MIME 和目标必须准确；具体驱动与设备验收保留在 R20 / R21。当前仅实施 C01 的 `device.share` 结果适配，C02–C08 不随之宣称完成 |
 | R07d 设置结果与汇总门禁 | 同一夹具作用于 R02 已接入的真实设置消费逻辑，覆盖未知读取、合法 null、部分保存和成功基线推进；校验三端资源没有漂移 | 子项全部有代码与相应证据后才可把 E03 标为本地实现完成；未符合项不得 skip / xfail 后计作通过 |
 
 **事实依据：** 后端 `app/api/endpoints/agent.py` 的 `_build_web_agent_sse`、`app/schemas/agent.py` 与 `app/application/messaging/agent.py`。无名帧以 `data.type` 分派，命名保护事件、`[DONE]`、坏 JSON 和未知事件分别处理。`message_update.target_message` 是完整替换（包含空正文、身份、附件、工具与有序片段）；重复回调 `already_selected` 只能恢复反馈，不能再次续发。选择卡保留按钮行、描述和选择状态，后台处理状态要有真实恢复动作。上述合同必须以源代码生产者与实际消费测试核对，不能以本文声明代替实现。
@@ -240,8 +240,8 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 | R07b5c HarmonyOS 消费身份与 null 收口 | 同类请求退役、终态身份及 callback null 语义与共享合同一致；真实生产 Controller / Repository 组合回归、ArkTS 编译与 HAP 校验，设备边界单列 | 本地验证通过：592 项、ArkTS / HAP 校验通过；已有外置模拟器镜像和实例，但缺 HDC 与签名，安装 / ArkUI 及真实 3001 未验收 |
 | R07b5d Android 外来终态组合消费 | `Controller.receive` 不能把 Adapter 拒绝的合法外来终态转为当前请求失败；保留恢复提示并继续消费自有后续帧，结构错误仍明确终止。经实际 Repository / SSE 组合验证，不能只测 Adapter | 本地验证通过：955 项、Lint / APK 与签名校验通过，设备继续按用户选择暂缓 |
 | R07b5e iOS / Harmony 显式 ACK 兼容 | 合法 steering ACK 没有普通助手，显式 done / error 必须只关闭自身；未拥有普通助手的直接 ACK 同样兼容，pending 已有普通助手不能借头绕过外来身份门禁 | 本地验证通过：Swift / Node / 工具回归、集中构建及 iOS 模拟器 5/5；真实 3001 / 实体设备、Harmony 安装和远端 CI 未验收。当前后端默认 ACK 省略助手 ID，不声称其默认路径必现 |
-| R07b5f 后台任务状态恢复 | EOF / 坏结构仅证明本地流结束，后台状态须由绑定原认证 / 会话代次的权威详情确认；并行流、停止与迟到历史不能互相覆盖 | 当前活动；Android / Harmony 缺自动确认，iOS initial true 已有轮询、initial false 断流缺权威确认，停止失败也缺准确恢复反馈；单任务 quiet GET、代次 / 内容门禁和失败不清零须由生产组合验证 |
-| R07b5g iOS / Harmony 初始助手空终态 | pending 请求预存当前普通助手但尚未登记 owned 时，首帧合法显式空正文 done 也应准确收口该助手和运行工具；不能只关闭请求 | 代码及主机回归通过：Swift 979 展开 / XCTest 29、Node 645；平台构建 / 打包与设备仍待集中执行。保持省略 ID 的空 done 不造占位，Android b5d 对照已通过；不把 b5e 旧包记为 g 验证 |
+| R07b5f 后台任务状态恢复 | EOF / 坏结构仅证明本地流结束，后台状态须由绑定原认证 / 会话代次的权威详情确认；并行流、停止与迟到历史不能互相覆盖 | 代码、主机与集中平台门禁通过；iOS 专用模拟器 UI 1/1。Android 设备按用户选择暂缓，实体 iOS / Harmony 设备、Harmony HDC 与真实 3001 未验收；保持待设备验收 |
+| R07b5g iOS / Harmony 初始助手空终态 | pending 请求预存当前普通助手但尚未登记 owned 时，首帧合法显式空正文 done 也应准确收口该助手和运行工具；不能只关闭请求 | 代码、主机回归与本轮集中平台构建通过：Swift 979 展开 / XCTest 29、Node 645；设备验收仍待补。保持省略 ID 的空 done 不造占位，Android b5d 对照已通过 |
 
 **R07b5a 实现与本地证据（2026-12-12）：** 实际回环 HTTP 先复现资源 Cookie 覆盖 CF、同 Token 重登及实例路径 / 端口切换后的迟到续签，再将原生 REST、两类 SSE、multipart、文件下载、Coil 图片及播放 / 容器导出统一绑定原认证 Cookie 快照。HTTP 头部与流式 trailers 只能写回原代次；公开或已撤销请求剥离实例凭据，也不能使新登录失效。保留 Cookie 的域、路径、Secure、HttpOnly 和有效期，同名多路径按更具体路径优先。既有登录尝试独占候选 Cookie，成功才移交本事务最终有效值；失败 / 取消退役，不继承旧账号 Cookie，身份确认签发的合法 Cookie 仍保留。错仓库或错实例调用只拒绝，不撤销原合法尝试；资料水合保持 Cookie 代次。
 
@@ -322,6 +322,12 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **R07b5e 页面验收收口：** 本地代码提交 `afa50afd`。本次 iOS 编译 73 条警告，忽略源码行列及 AppIntents 时间 / 进程号后与 b5b 语义多重集相同；运行时各 5 条 Invalid frame dimension / Publishing changes from within view updates 属既有警告类别，源码问题仍待 R22，不能宣称修复。XCTest 诊断收集仍报告 simctl 查找错误，实际结果包独立读取为 5 通过 / 0 失败 / 0 跳过。已复制 build / UI 结果到外置证据目录，清理本次内部盘缓存、独立模拟器和夹具监听，原有模拟器保持启动；共享编译缓存保留。R07 / E03 与 39 组总目标继续未完成。
 
-**R07b5g 代码与主机证据（2026-12-12）：** iOS / Harmony 普通 done 在合法显式助手 ID 或既有非空正文时先登记当前助手归属，再按原条件补正文并收口。缺省、空串、纯空白正文都能结束预存助手的 streaming / thinking 与运行工具，既有正文、片段、已完成 / 失败工具、历史和并行请求保持；ACK / error / processing 未修改，省略 ID 的空终态继续不创建占位。iOS 旧生产 20 个缺陷变体失败、5 个兼容变体通过；修复后 focused 111 个展开用例通过，全量 Swift Testing 578 方法 / 979 展开与 XCTest 29 通过，无失败、错误、跳过或编译警告。API 五种变体经 URLProtocol 合成响应、实际 URLSession / SSE / APIClient 到生产 Adapter，不能称真实 socket 或 3001。Harmony focused 19 项中旧生产 10 失败 / 9 通过，修复后 19 / 19、全量 Node 645 / 645。当前公开 Controller 路径会创建新助手 UI，不能自然建立该预存归属前置；未伪造私有 Controller 状态冒充端到端。严格格式、合同、SSOT 和独立只读复核通过。证据在外置 `moviepilot-r07b5g/evidence.json`；本叶尚无新 xcodebuild / HAP / 设备证据，将与下一阶段集中验证，不能标记完成。
+**R07b5g 代码、主机与平台构建证据（2026-12-12）：** iOS / Harmony 普通 done 在合法显式助手 ID 或既有非空正文时先登记当前助手归属，再按原条件补正文并收口。缺省、空串、纯空白正文都能结束预存助手的 streaming / thinking 与运行工具，既有正文、片段、已完成 / 失败工具、历史和并行请求保持；ACK / error / processing 未修改，省略 ID 的空终态继续不创建占位。iOS 旧生产 20 个缺陷变体失败、5 个兼容变体通过；修复后 focused 111 个展开用例通过，全量 Swift Testing 578 方法 / 979 展开与 XCTest 29 通过，无失败、错误、跳过或编译警告。API 五种变体经 URLProtocol 合成响应、实际 URLSession / SSE / APIClient 到生产 Adapter，不能称真实 socket 或 3001。Harmony focused 19 项中旧生产 10 失败 / 9 通过，修复后 19 / 19、全量 Node 645 / 645。当前公开 Controller 路径会创建新助手 UI，不能自然建立该预存归属前置；未伪造私有 Controller 状态冒充端到端。严格格式、合同、SSOT 和独立只读复核通过。后续集中门禁同时编译了 g 的源码：iOS `build-for-testing` 成功；Android 全量门禁 985 / 985；Harmony 全量 Node 704 / 704 且无增量 Release HAP 构建成功。R07b5g 没有单独设备交互验收，设备能力仍未验证。原代码与主机证据 `/Volumes/DISK/TmpBuild/moviepilot-r07b5g/evidence.json`；集中门禁分别见 `moviepilot-r07b5f/ios-stop-false-evidence.json`、`moviepilot-r07b5f/android/final-stop-reconcile/evidence.json`、`moviepilot-r07b5f/harmony/final-stop-reconcile/evidence.json`。
 
-**R07b5f 实施合同：** 后端断线仍执行任务，复用严格详情 GET 确认后台，不重发业务 POST、不写 display、不自动 stop。后台待确认与已知 processing=true 分别表达；单任务 quiet GET 绑定认证、会话、读取序号、恢复代次和内容版本，首次立即确认、true 或失败后受控等待，安全 false 才更新最终历史并解除恢复需求。新发送 / callback / 手动读取 / stop 撤销旧查询资格，并行流和本地新正文不能被旧历史覆盖；离页暂停查询、重新展示继续，认证撤销清理任务。ACK 不能清后台恢复需求。停止的本地取消不代表服务端已结束，严格区分 stopped 回执与失败；停止效果也须形成迟到历史门禁。iOS 既有 initial true 轮询保留并补实际 Store 回归，另修 initial false 断流确认和停止失败反馈。此段是待实现合同，详细只读准备在外置 `moviepilot-r07b5f-readonly.md`，不能当作运行通过。
+**R07b5f 实现与回归证据（2026-12-12）：** 对话 SSE EOF / 错误只表示流结束，不能断言后台任务完成；`stop` 返回 `stopped=false` 也表示没有可由该调用停止的活动后台任务，而不是最终会话快照。三端在断流、未完成请求或停止结果需要确认时复用单任务 quiet session-detail GET；安全详情确认后台 `is_processing=false` 后才合并最终历史并解除忙碌 / 恢复状态，仍在处理或读取失败则保留待确认状态并受控重试。恢复读取绑定当前认证、会话、读取序号 / 代次和内容版本；活跃流、callback、手动读取、stop、离页或身份变化会阻止迟到历史覆盖新消息；不重发业务 POST、不写 display、不把 ACK 当恢复完成，也不自动再次 stop。iOS 页面状态与 Store/UI 路径已有覆盖；Android 和 Harmony 的真实 Repository / 网络边界回归覆盖 false 回复、最终详情合并与旧请求门禁。
+
+iOS 全量 host 套件 **591 个 Swift Testing 方法 / 1018 展开用例 + XCTest 29 项**通过，严格 Swift 格式和 `build-for-testing` 通过；专用 iPhone 17 / iOS 26.1 模拟器中 stop=false 最终记录同步 UI **1/1** 通过。另一次三 UI 用例组合运行 2 过 / 1 失败，失败在登录自动化等待动画 idle 的 4 分钟 XCTest 限制内、未进入 Agent 断言；同项隔离补跑 1/1 通过，另一个认证代次用例 1/1 通过，保留失败记录，不把组合运行写成全绿。Android 10 模块 **985 / 985、87 suites**通过，Lint **753 Warning / 1 Hint / 0 error**；本轮改动文件没有 Lint 定位。arm64 `2.1.3` APK 构建及版本、ABI、Rust 库 / 73 勋章 / 36 Logo 校验通过，SHA-256 `70e3d02d2aef09473f837ff4d604dec2b0a858027588750eb68800d3c4006709`，使用本机 Android Debug 证书；NDK 27.2 与工程指定 27.0 不同，指定版本环境未验。Harmony 全量 Node **704 / 704**、`sync-all --check` 通过；禁用增量缓存后 Release ArkTS 构建 **153 / 153 tasks** 成功，ArkTS 警告 219 条与构建前基线一致；未签名 HAP 校验通过，SHA-256 `6c19baf489a92e1663e42d403f265cb3e3e47b9b719a158efba3919cae2d67c4`。外置证据分别位于 `/Volumes/DISK/TmpBuild/moviepilot-r07b5f/ios-stop-false-evidence.json`、`/Volumes/DISK/TmpBuild/moviepilot-r07b5f/android/final-stop-reconcile/evidence.json` 与 `/Volumes/DISK/TmpBuild/moviepilot-r07b5f/harmony/final-stop-reconcile/evidence.json`。
+
+本叶尚未验收实体 iOS、Android 或 HarmonyOS 设备，也未在 3001 真实服务完成运行任务到终态的交互验收。Android 设备按用户选择暂缓；Harmony 当前无可用 HDC / 签名配置；iOS stop=false UI 使用本地合成 HTTP 夹具，不代表真实服务验收。以上限制保留为待验收，不把本地门禁写成整叶完成。本批未提交、推送或取得远端 CI 结果。
+
+**R07c-1 当前实施边界：** 先为 `device.share` 增加结果适配器，调用真实生产请求处理逻辑并把系统 / chooser / clipboard 边界注入 host 测试。三端必须区分 iOS 实际分享完成或取消、Android chooser 已打开、Harmony 文本 / URL 已复制；不支持的 Harmony 二进制分享明确返回不支持，不静默丢弃参数后报成功。共享夹具及机器合同应独立核对 outcome 与兼容布尔字段。该子项只验证请求到 native handler 的结果映射，不代替 R20 / R21 的系统 UI、设备分享目标或真机验收。

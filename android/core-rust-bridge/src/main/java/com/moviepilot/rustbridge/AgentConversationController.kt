@@ -27,6 +27,7 @@ data class AgentConversationPresentation(
     val pendingChoiceIds: Set<String> = emptySet(), val presentationEpoch: Long = 0,
     val attached: Boolean = false, val disposed: Boolean = false,
     val conversationEpoch: Long = 0, val sessionEstablished: Boolean = false,
+    val backgroundStatusPending: Boolean = false,
 )
 
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
@@ -47,6 +48,7 @@ class AgentConversationController(
     val scopeId: String,
     initialSessionId: String,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val awaitNextProcessingCheck: suspend () -> Unit = { delay(2_000) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val adapter = AgentConversationAdapter(scopeId, initialSessionId)
@@ -73,6 +75,12 @@ class AgentConversationController(
     private var loading = false
     private var latestHistorySequence = 0L
     private var historyJob: Job? = null
+    private var processingJob: Job? = null
+    private var processingQueryInFlight = false
+    private var processingFlight = 0L
+    private var processingCheckEpoch = 0L
+    private var processingRecoveryNeeded = false
+    private var backgroundStatusPending = false
     private var notice = ""
     private var noticeIsError = false
     private var originalChatId: JsonElement? = null
@@ -119,6 +127,8 @@ class AgentConversationController(
     fun dispose() {
         if (disposed) return
         disposed = true
+        cancelProcessingCheck()
+        processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
         cancelLocal()
         historyJob?.cancel(); historyJob = null
@@ -139,6 +149,7 @@ class AgentConversationController(
         val id = resolveSession(requestedId)
         if (id == sessionId && rejectDuringStop()) return
         if (id != sessionId) resetConversation(id)
+        cancelProcessingCheck()
         val expectedConversation = conversation
         val expectedContent = contentRevision
         val read = adapter.beginHistoryRead()
@@ -154,24 +165,7 @@ class AgentConversationController(
                 } else if (expectedContent != contentRevision) {
                     if (notice.isEmpty()) setNotice("已保留当前会话的新消息。")
                 } else {
-                    // 后端可把客户端别名规范化为服务端身份，必须以明确别名字段证明归属。
-                    val restoreContext = if (history.sessionId != read.sessionId &&
-                        history.metadata["client_session_id"] == JsonPrimitive(read.sessionId)) {
-                        rememberAlias(read.sessionId, history.sessionId)
-                        adapter.invalidate(resolveSession(history.sessionId))
-                        adapter.beginHistoryRead()
-                    } else read
-                    val result = adapter.restoreHistory(history, restoreContext)
-                    if (result.kind == "recoveryRequired") setNotice("会话记录身份不匹配，请重新选择会话。", true)
-                    else if (result.kind != "ignored") {
-                        // 直接读取规范 ID 时，完整详情同样能证明先前客户端别名的停止归属。
-                        (history.metadata["client_session_id"] as? JsonPrimitive)
-                            ?.takeIf { it.isString && it.content.isNotBlank() }
-                            ?.content?.let { rememberAlias(it, sessionId) }
-                        originalChatId = history.metadata["original_chat_id"]
-                        sessionEstablished = true
-                        contentRevision++
-                    }
+                    restoreHistory(history, read)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
@@ -212,6 +206,7 @@ class AgentConversationController(
             setNotice("附件引用或发送内容无效，请重新选择后发送。", true); changed(); return false
         }
         adapter.messages.add(message)
+        cancelProcessingCheck()
         sessionEstablished = true
         contentRevision++; clearNotice()
         launch(fixed, userId)
@@ -227,6 +222,7 @@ class AgentConversationController(
         val transaction = try { callbacks.begin(choiceId, messageUiId, callbackData,
             originalMessageId, originalChatId ?: this.originalChatId) } catch (_: Exception) { null } ?: return false
         val payload = callbacks.requestPayload(transaction) ?: return false
+        cancelProcessingCheck()
         val expectedConversation = conversation
         val token = presentationEpoch
         choices[choiceId] = transaction to null
@@ -263,27 +259,52 @@ class AgentConversationController(
         if (!checkScope() || pendingStops.containsKey(sessionId)) return
         val target = sessionId
         val marker = ++identity
+        cancelProcessingCheck()
         conversation++
+        val expectedConversation = conversation
         pendingStops.getOrPut(target) { mutableSetOf() }.add(marker)
+        val knownProcessing = adapter.isProcessing
         cancelLocal(); historyJob?.cancel(); historyJob = null; loading = false
+        adapter.isProcessing = knownProcessing
         setNotice("本地接收已取消，正在请求停止后台任务。")
         changed()
         scope.launch {
             try {
                 val stopped = service.stop(target)
-                if (!isCurrentScope() || sessionId != resolveSession(target)) return@launch
-                adapter.isProcessing = false
-                setNotice(if (stopped) "已停止后台任务。" else "当前没有可停止的后台任务。")
+                if (!accepts(expectedConversation) || sessionId != resolveSession(target) ||
+                    pendingStops[resolveSession(target)]?.contains(marker) != true) return@launch
+                cancelProcessingCheck(); contentRevision++
+                if (stopped) {
+                    adapter.isProcessing = false
+                    processingRecoveryNeeded = false; backgroundStatusPending = false
+                    setNotice("已停止后台任务。")
+                } else {
+                    // false 仅表示没有活动 worker；必须重新读取最终历史后才能清除忙碌状态。
+                    requireProcessingRecovery()
+                    setNotice("当前没有可停止的后台任务，正在同步会话记录。")
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                if (isCurrentScope() && sessionId == resolveSession(target)) setNotice("停止请求失败，本地接收已取消，后台任务可能仍在运行。", true)
+                if (accepts(expectedConversation) && sessionId == resolveSession(target) &&
+                    pendingStops[resolveSession(target)]?.contains(marker) == true) {
+                    cancelProcessingCheck(); contentRevision++
+                    requireProcessingRecovery()
+                    setNotice("停止请求失败，本地接收已取消，后台任务可能仍在运行。", true)
+                }
             } finally {
                 // 在途历史可证明新的规范身份；登记移动后仍由同一个停止效果领取清理。
                 val resolvedTarget = resolveSession(target)
                 val markers = pendingStops[resolvedTarget]
                 if (markers?.remove(marker) == true) {
                     if (markers.isEmpty()) pendingStops.remove(resolvedTarget)
-                    if (isCurrentScope() && sessionId == resolvedTarget) changed()
+                    if (isCurrentScope() && sessionId == resolvedTarget) {
+                        if (conversation != expectedConversation) {
+                            // 只释放旧停止自己的 marker，新 A 代次须以全新详情确认后台结果。
+                            cancelProcessingCheck(); contentRevision++
+                            requireProcessingRecovery()
+                        }
+                        changed()
+                    }
                 }
             }
         }
@@ -298,11 +319,13 @@ class AgentConversationController(
             try {
                 service.stream(payload).collect { frame -> receive(frame, request) }
                 if (acceptsRequest(request)) {
+                    if (request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
                     showResult(adapter.finishRequest(context)); contentRevision++; changed()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (acceptsRequest(request) && !request.failed) {
+                    if (request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
                     val message = "智能助手请求中断，请检查网络或服务端状态。"
                     adapter.failRequest(message, context)
                     setNotice(message, true)
@@ -337,6 +360,9 @@ class AgentConversationController(
             if (!adapter.isRequestOpen(request.context) && request.channel != "steering") adapter.isProcessing = false
             contentRevision++; changed()
         } catch (failure: Exception) {
+            if (request.channel != "steering" && frame.controlHeader?.equals("steering", ignoreCase = true) != true) {
+                requireProcessingRecovery()
+            }
             if (!request.failed) {
                 request.failed = true
                 showResult(adapter.failRequest("智能助手响应格式无效，已停止接收本次回复。", request.context))
@@ -365,6 +391,8 @@ class AgentConversationController(
 
     /** 切会话清空旧普通状态，保留按会话记录的在途停止请求。 */
     private fun resetConversation(id: String) {
+        cancelProcessingCheck()
+        processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
         sessionEstablished = false
         cancelLocal(); historyJob?.cancel(); historyJob = null
@@ -394,6 +422,7 @@ class AgentConversationController(
 
     /** 撤销保护和回调展示资格，不影响普通流。 */
     private fun revokePresentation() {
+        cancelProcessingCheck()
         attached = false; presentationEpoch++
         adapter.setProtectedPresentationActive(false)
         cancelChoices()
@@ -432,9 +461,96 @@ class AgentConversationController(
     /** 发布不可变呈现元信息，普通消息继续保持同一核心对象。 */
     private fun changed() {
         presentation.value = AgentConversationPresentation(++revision, sessionId,
-            pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing,
+            pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing || processingRecoveryNeeded,
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
-            conversation, sessionEstablished)
+            conversation, sessionEstablished, backgroundStatusPending)
+        scheduleProcessingRecovery()
+    }
+
+    /** 手动与静默读取共用严格身份、别名和唯一历史提交，失败不伪装成空闲。 */
+    private fun restoreHistory(history: AgentConversationHistory, read: AgentConversationHistoryContext) {
+        val restoreContext = if (history.sessionId != read.sessionId &&
+            history.metadata["client_session_id"] == JsonPrimitive(read.sessionId)) {
+            rememberAlias(read.sessionId, history.sessionId)
+            adapter.invalidate(resolveSession(history.sessionId))
+            adapter.beginHistoryRead()
+        } else read
+        val result = adapter.restoreHistory(history, restoreContext)
+        if (result.kind == "recoveryRequired") setNotice("会话记录身份不匹配，请重新选择会话。", true)
+        else if (result.kind != "ignored") {
+            (history.metadata["client_session_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }
+                ?.content?.let { rememberAlias(it, sessionId) }
+            originalChatId = history.metadata["original_chat_id"]
+            sessionEstablished = true
+            processingRecoveryNeeded = history.isProcessing
+            backgroundStatusPending = false
+            if (!history.isProcessing && notice == "当前没有可停止的后台任务，正在同步会话记录。") {
+                setNotice("会话记录已同步，当前没有后台任务。")
+            }
+            contentRevision++
+        }
+    }
+
+    /** 本地失败只代表后台未知，保留最后权威 processing 与部分正文。 */
+    private fun requireProcessingRecovery() {
+        processingRecoveryNeeded = true
+        backgroundStatusPending = true
+    }
+
+    /** 撤销计时和旧结果资格；旧 finally 不能清理新恢复任务。 */
+    private fun cancelProcessingCheck() {
+        processingCheckEpoch++
+        // REST 取消协程不等于 socket 已结束；在途 GET 保留唯一 flight 到真实返回，仅撤销提交资格。
+        if (!processingQueryInFlight) processingJob?.cancel()
+    }
+
+    /** 活动流、选择、读取与停止都优先，静默历史只能在唯一状态稳定时恢复。 */
+    private fun canCheckProcessing(): Boolean = isCurrentScope() && attached && processingRecoveryNeeded &&
+        !loading && choices.isEmpty() && live.isEmpty() && !adapter.hasOpenRequests && !pendingStops.containsKey(sessionId)
+
+    /** 单任务首次立即确认，true 或失败后再等待；所有提交核对完整读取与内容归属。 */
+    private fun scheduleProcessingRecovery() {
+        if (processingJob != null || !canCheckProcessing()) return
+        val epoch = processingCheckEpoch
+        val flight = ++processingFlight
+        val expectedConversation = conversation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                while (epoch == processingCheckEpoch && accepts(expectedConversation) && canCheckProcessing()) {
+                    val expectedSession = sessionId
+                    val expectedContent = contentRevision
+                    val read = adapter.beginHistoryRead()
+                    latestHistorySequence = read.sequence
+                    try {
+                        val history = try {
+                            processingQueryInFlight = true
+                            service.history(expectedSession)
+                        } finally { processingQueryInFlight = false }
+                        if (epoch != processingCheckEpoch || !accepts(expectedConversation) ||
+                            expectedSession != sessionId || read.sequence != latestHistorySequence ||
+                            expectedContent != contentRevision || !canCheckProcessing()) return@launch
+                        restoreHistory(history, read)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
+                        backgroundStatusPending = true
+                        if (notice.isEmpty()) setNotice("后台状态暂未确认，稍后将重试。", true)
+                    }
+                    if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
+                    changed()
+                    if (!canCheckProcessing()) return@launch
+                    awaitNextProcessingCheck()
+                }
+            } finally {
+                if (flight == processingFlight) {
+                    processingJob = null
+                    // 先让撤销查询的同步发送/切换命令完成，再决定是否有新的静默恢复资格。
+                    scope.launch { yield(); scheduleProcessingRecovery() }
+                }
+            }
+        }
+        processingJob = job
+        job.start()
     }
 
     /** 单调序号保证同一毫秒内消息、请求与运行拥有不同身份。 */

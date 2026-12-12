@@ -1,5 +1,5 @@
 import { AgentConversationAdapter, AgentConversationApplyResult, AgentConversationRunContext,
-  AgentConversationProtectedDelivery } from './AgentConversationAdapter';
+  AgentConversationProtectedDelivery, AgentConversationHistoryContext } from './AgentConversationAdapter';
 import { AgentConversationAttachment, AgentConversationCodec, AgentConversationHistory,
   AgentConversationMessage } from './AgentConversationModel';
 import { AgentConversationCallbacks, AgentConversationCallbackTransaction } from './AgentConversationCallbacks';
@@ -52,6 +52,11 @@ export class AgentConversationController {
   private sequence: number = 0;
   private reading: boolean = false;
   private latestHistorySequence: number = 0;
+  private processingRecoveryNeeded: boolean = false;
+  private processingCheckFailed: boolean = false;
+  private processingCheckEpoch: number = 0;
+  private processingTimer: number = -1;
+  private processingFlight: number = -1;
   private pendingStops: Map<string, number> = new Map<string, number>();
   private feedback: string = '';
   private originalChatID: string | null | undefined = undefined;
@@ -76,7 +81,14 @@ export class AgentConversationController {
   /** 不含凭据的认证归属用于拒绝旧上传和页面操作。 */
   get scopeID(): string { return this.authScope; }
   /** ACK 结束不影响另一主流；后台 processing 也保持忙碌提示。 */
-  get busy(): boolean { return this.isStopping() || this.adapter.hasOpenRequests || this.adapter.isProcessing; }
+  get busy(): boolean {
+    return this.isStopping() || this.adapter.hasOpenRequests || this.adapter.isProcessing || this.processingRecoveryNeeded;
+  }
+  /** 未知后台状态独立于服务端上次 processing 快照，不把断流误报为任务仍在执行。 */
+  get processingNotice(): string {
+    if (!this.processingRecoveryNeeded) { return ''; }
+    return this.processingCheckFailed ? '后台任务状态确认失败，将自动重试。' : '后台任务状态待确认。';
+  }
   /** 历史读取与 SSE 忙碌相互独立。 */
   get loading(): boolean { return this.reading; }
   /** 网络和业务失败的明确用户反馈，不包含原始秘密或坏帧。 */
@@ -94,10 +106,12 @@ export class AgentConversationController {
     this.attached = true;
     this.adapter.setProtectedPresentationActive(true);
     this.changed();
+    this.scheduleProcessingCheck();
   }
 
   /** 离页清秘密与未领取回调，普通网络流继续在同一规范状态归约。 */
   detach(): void {
+    this.revokeProcessingCheck();
     this.attached = false;
     this.presentation++;
     this.adapter.setProtectedPresentationActive(false);
@@ -114,6 +128,8 @@ export class AgentConversationController {
     this.cancelLocal();
     this.adapter.invalidate();
     this.adapter.messages = [];
+    this.processingRecoveryNeeded = false;
+    this.processingCheckFailed = false;
     this.pendingStops.clear();
     this.reading = false;
     this.feedback = '';
@@ -129,6 +145,7 @@ export class AgentConversationController {
     if (sessionID !== this.sessionID) {
       this.resetConversation(sessionID);
     }
+    this.revokeProcessingCheck();
     const conversation = this.conversation;
     const revision = this.revision;
     const read = this.adapter.beginHistoryRead();
@@ -148,12 +165,9 @@ export class AgentConversationController {
         if (this.feedback.length === 0) { this.feedback = '已保留当前会话的新消息。'; }
         return;
       }
-      const result = this.adapter.restoreHistory(history, read);
+      const result = this.restoreHistory(history, read);
       if (result.kind === 'recoveryRequired') {
         this.feedback = '会话记录身份不匹配，请重新选择会话。';
-      } else if (result.kind !== 'ignored') {
-        this.originalChatID = history.original_chat_id;
-        this.revision++;
       }
     } catch {
       if (this.accepts(conversation) && read.sequence === this.latestHistorySequence) {
@@ -163,6 +177,7 @@ export class AgentConversationController {
       if (this.accepts(conversation) && read.sequence === this.latestHistorySequence) {
         this.reading = false;
         this.changed();
+        this.scheduleProcessingCheck();
       }
     }
   }
@@ -199,6 +214,7 @@ export class AgentConversationController {
       return false;
     }
     message.uiId = userID;
+    this.revokeProcessingCheck();
     this.adapter.messages.push(message);
     this.revision++;
     this.feedback = '';
@@ -217,6 +233,7 @@ export class AgentConversationController {
     if (!transaction) { return; }
     const payload = this.callbacks.requestPayload(transaction);
     if (!payload) { return; }
+    this.revokeProcessingCheck();
     this.pendingChoices.set(choiceID, transaction);
     const conversation = this.conversation;
     const presentation = this.presentation;
@@ -246,6 +263,7 @@ export class AgentConversationController {
         this.pendingChoices.delete(choiceID);
         this.callbacks.cancel(transaction);
         this.changed();
+        this.scheduleProcessingCheck();
       }
     }
   }
@@ -255,26 +273,52 @@ export class AgentConversationController {
     if (!this.checkScope()) { return; }
     if (this.isStopping()) { return; }
     const session = this.sessionID;
+    this.revokeProcessingCheck();
     this.conversation++;
     const conversation = this.conversation;
     this.pendingStops.set(session, conversation);
+    const lastProcessing = this.adapter.isProcessing;
     this.cancelLocal();
+    // 本地接收的撤销不证明服务端后台已经结束；失败时仍保留最近的权威值。
+    this.adapter.isProcessing = lastProcessing;
     this.reading = false;
     this.feedback = '本地接收已取消，正在请求停止后台任务。';
     this.changed();
     try {
       const stopped = await this.service.stopAgentSession(session);
-      if (!this.isCurrentScope() || this.sessionID !== session) { return; }
+      if (!this.accepts(conversation) || this.sessionID !== session || this.pendingStops.get(session) !== conversation) { return; }
+      this.revokeProcessingCheck();
       this.revision++;
-      this.adapter.isProcessing = false;
-      this.feedback = stopped ? '已停止后台任务。' : '当前没有可停止的后台任务。';
+      this.processingCheckFailed = false;
+      if (stopped) {
+        this.adapter.isProcessing = false;
+        this.processingRecoveryNeeded = false;
+        this.feedback = '已停止后台任务。';
+      } else {
+        // false 只说明当前没有可取消 worker，最终消息仍须由新的会话详情确认。
+        this.processingRecoveryNeeded = true;
+        this.feedback = '当前没有可停止的后台任务，正在确认最新记录。';
+      }
     } catch {
-      if (!this.isCurrentScope() || this.sessionID !== session) { return; }
+      if (!this.accepts(conversation) || this.sessionID !== session || this.pendingStops.get(session) !== conversation) { return; }
+      this.revokeProcessingCheck();
+      this.revision++;
+      this.processingRecoveryNeeded = true;
       this.feedback = '停止请求失败，本地接收已取消，后台任务可能仍在运行。';
     } finally {
       if (this.pendingStops.get(session) === conversation) {
         this.pendingStops.delete(session);
-        if (this.isCurrentScope() && this.sessionID === session) { this.changed(); }
+        if (this.isCurrentScope() && this.sessionID === session) {
+          if (this.conversation !== conversation) {
+            // 同名会话重新打开后不应用旧 stop 效果；旧读取也不能跨过回执完成时刻成为新权威。
+            this.revokeProcessingCheck();
+            this.revision++;
+            this.processingRecoveryNeeded = true;
+            this.processingCheckFailed = false;
+          }
+          this.changed();
+          this.scheduleProcessingCheck();
+        }
       }
     }
   }
@@ -311,6 +355,7 @@ export class AgentConversationController {
 
   /** 每个请求独立登记，ACK 无主流内容时不会预建助手气泡。 */
   private launch(payload: Record<string, Object>, userUIID: string): void {
+    this.revokeProcessingCheck();
     const context = this.adapter.registerRequest(this.newIdentity('run'), this.newIdentity('assistant'), userUIID);
     const request = new AgentConversationLiveRequest(context, this.conversation);
     this.live.set(context.runID, request);
@@ -321,6 +366,8 @@ export class AgentConversationController {
       request.handle = handle;
       handle.completion.then((status: number): void => {
         if (!this.acceptsRequest(request)) { return; }
+        const unfinished = this.adapter.isRequestOpen(context);
+        if (unfinished && request.channel !== 'steering') { this.processingRecoveryNeeded = true; }
         if (status === 0) {
           this.feedback = '认证状态已变化，请重新打开会话。';
           this.adapter.failRequest(this.feedback, context);
@@ -331,6 +378,9 @@ export class AgentConversationController {
         this.changed();
       }).catch((): void => {
         if (!this.acceptsRequest(request)) { return; }
+        if (this.adapter.isRequestOpen(context) && request.channel !== 'steering') {
+          this.processingRecoveryNeeded = true;
+        }
         if (!request.failure) {
           this.feedback = '智能助手请求中断，请检查网络或服务端状态。';
           this.adapter.failRequest(this.feedback, context);
@@ -339,10 +389,13 @@ export class AgentConversationController {
         this.changed();
       }).finally((): void => {
         if (this.live.get(context.runID) === request) { this.live.delete(context.runID); }
+        this.scheduleProcessingCheck();
       });
     } catch {
+      this.processingRecoveryNeeded = true;
       this.showResult(this.adapter.failRequest('智能助手请求未能启动，请重试。', context));
       this.live.delete(context.runID);
+      this.scheduleProcessingCheck();
     }
     this.changed();
   }
@@ -366,6 +419,10 @@ export class AgentConversationController {
       this.revision++;
       this.changed();
     } catch {
+      const acknowledgement = request.channel === 'steering' || frame.controlHeader?.toLowerCase() === 'steering';
+      if (!acknowledgement && this.adapter.isRequestOpen(request.context)) {
+        this.processingRecoveryNeeded = true;
+      }
       if (!request.failure) {
         request.failure = true;
         this.showResult(this.adapter.failRequest('智能助手响应格式无效，已停止接收本次回复。', request.context));
@@ -378,6 +435,9 @@ export class AgentConversationController {
 
   /** 切会话撤销所有请求与回调，同时保持控制器对象和页面订阅稳定。 */
   private resetConversation(sessionID: string): void {
+    this.revokeProcessingCheck();
+    this.processingRecoveryNeeded = false;
+    this.processingCheckFailed = false;
     this.conversation++;
     this.cancelLocal();
     this.adapter.invalidate(sessionID);
@@ -390,11 +450,88 @@ export class AgentConversationController {
 
   /** 先撤销归约归属再取消传输，避免取消 Promise 反向写入新会话。 */
   private cancelLocal(): void {
+    this.revokeProcessingCheck();
     this.adapter.cancelRequests();
     this.pendingChoices.forEach((transaction: AgentConversationCallbackTransaction) => this.callbacks.cancel(transaction));
     this.pendingChoices.clear();
     this.live.forEach((request: AgentConversationLiveRequest) => { request.handle?.cancel(); });
     this.live.clear();
+  }
+
+  /** 手动和静默读取共用规范恢复，只在身份及内容版本门禁通过后更新后台快照。 */
+  private restoreHistory(history: AgentConversationHistory, read: AgentConversationHistoryContext): AgentConversationApplyResult {
+    const result = this.adapter.restoreHistory(history, read);
+    if (result.kind !== 'ignored' && result.kind !== 'recoveryRequired') {
+      this.originalChatID = history.original_chat_id;
+      this.processingRecoveryNeeded = history.is_processing;
+      this.processingCheckFailed = false;
+      this.revision++;
+    }
+    return result;
+  }
+
+  /** 撤销查询资格与等待；不能假装取消没有取消接口的 REST，在途 owner 留到实际 finally。 */
+  private revokeProcessingCheck(): void {
+    this.processingCheckEpoch++;
+    if (this.processingTimer >= 0) { clearTimeout(this.processingTimer); this.processingTimer = -1; }
+  }
+
+  /** 活跃流、回调、手动读取及停止优先，静默恢复不能覆盖这些效果产生的新消息。 */
+  private canCheckProcessing(): boolean {
+    return this.attached && this.isCurrentScope() && this.processingRecoveryNeeded &&
+      !this.isStopping() && !this.reading && this.pendingChoices.size === 0 &&
+      !this.adapter.hasOpenRequests && this.live.size === 0;
+  }
+
+  /** 初次立即确认；已确认仍忙或读取失败只安排一枚两秒单次计时器，避免重叠轮询。 */
+  private scheduleProcessingCheck(delayed: boolean = false): void {
+    if (!this.checkScope() || !this.canCheckProcessing() || this.processingFlight >= 0 || this.processingTimer >= 0) { return; }
+    if (!delayed) { this.checkProcessing(); return; }
+    const epoch = this.processingCheckEpoch;
+    this.processingTimer = setTimeout((): void => {
+      this.processingTimer = -1;
+      if (epoch === this.processingCheckEpoch) { this.checkProcessing(); }
+    }, 2000);
+  }
+
+  /** 单任务详情确认绑定认证、会话、内容版本和读取序号；异常永远不是后台 false 证据。 */
+  private async checkProcessing(): Promise<void> {
+    if (!this.canCheckProcessing() || this.processingFlight >= 0) { return; }
+    const epoch = this.processingCheckEpoch;
+    const conversation = this.conversation;
+    const session = this.sessionID;
+    const revision = this.revision;
+    const read = this.adapter.beginHistoryRead();
+    this.latestHistorySequence = read.sequence;
+    this.processingFlight = epoch;
+    this.processingCheckFailed = false;
+    let delayed = false;
+    try {
+      const history = await this.service.fetchAgentSessionDetail(session);
+      if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
+      const result = this.restoreHistory(history, read);
+      if (result.kind === 'ignored' || result.kind === 'recoveryRequired') { this.processingCheckFailed = true; }
+      else if (!history.is_processing && this.feedback === '当前没有可停止的后台任务，正在确认最新记录。') {
+        // 只有详情已安全提交后才把 stop=false 的过渡反馈改成完成状态。
+        this.feedback = '当前没有可停止的后台任务，已同步最新记录。';
+      }
+      delayed = true;
+      this.changed();
+    } catch {
+      if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
+      this.processingCheckFailed = true;
+      delayed = true;
+      this.changed();
+    } finally {
+      if (this.processingFlight === epoch) { this.processingFlight = -1; }
+      this.scheduleProcessingCheck(delayed);
+    }
+  }
+
+  /** 迟到 true、false、失败和 finally 都不能跨过任何新效果或展示/认证代次。 */
+  private acceptsProcessingCheck(epoch: number, conversation: number, session: string, revision: number, read: number): boolean {
+    return this.accepts(conversation) && epoch === this.processingCheckEpoch && session === this.sessionID &&
+      revision === this.revision && read === this.latestHistorySequence && this.canCheckProcessing();
   }
 
   /** 只有当前会话与认证代次的结果可见，迟到 completion 不能清除新请求 busy。 */

@@ -346,11 +346,20 @@ public struct AgentConversationMessage: Codable, Equatable, Sendable, Identifiab
 /// 会话历史读取响应；合法空消息与无法解码的响应明确区分。
 public struct AgentConversationHistory: Codable, Equatable, Sendable {
   public let sessionID: String
+  public let clientSessionID: String?
   public let messages: [AgentConversationMessage]
   public let isProcessing: Bool
+
+  /// 只接受精确会话或服务端显式证明的客户端别名，不凭正文和 UI 身份猜测会话归属。
+  public func resolves(requestedSessionID: String) -> Bool {
+    !sessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (sessionID == requestedSessionID || clientSessionID == requestedSessionID)
+  }
+
   /// 将规范属性映射到后端字段名。
   private enum CodingKeys: String, CodingKey {
     case sessionID = "session_id"
+    case clientSessionID = "client_session_id"
     case messages
     case isProcessing = "is_processing"
   }
@@ -524,6 +533,22 @@ public struct AgentConversationAdapter: Sendable {
 
   /// 页面忙碌状态来自全部请求，而不是某一个 ACK 的结束。
   public var hasOpenRequests: Bool { requests.values.contains { $0.open } }
+
+  /// 只读取已通过生产归属校验并提交的控制通道，页面不能用外来响应头猜测 ACK 身份。
+  public func isSteeringRequest(_ context: AgentConversationRunContext) -> Bool {
+    isCurrent(context) && requests[context.runID]?.channel == "steering"
+  }
+
+  /// 权威历史只能采用精确会话或明确别名；保留已登记请求及选择事务，不隐式重建运行。
+  public mutating func adoptHistorySession(
+    _ history: AgentConversationHistory, requestedSessionID: String
+  ) -> Bool {
+    guard sessionID == requestedSessionID,
+      history.resolves(requestedSessionID: requestedSessionID)
+    else { return false }
+    sessionID = history.sessionID
+    return true
+  }
 
   /// 根据当前请求的助手归属定位；服务端显式 ID 不能落到历史或另一请求。
   public func messageIndex(

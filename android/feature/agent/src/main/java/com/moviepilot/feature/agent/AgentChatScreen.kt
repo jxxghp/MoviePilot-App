@@ -647,6 +647,10 @@ fun AgentChatScreen(
                     }
                 }
             }
+            if (presentation.backgroundStatusPending) {
+                Text("后台状态待确认", color = colors.textSecondary, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = margin, vertical = 4.dp))
+            }
             if ((isInitialLoading || presentation.loading) && messages.isEmpty()) {
                 NativeCardListSkeleton(style = SkeletonCardStyle.ChatBubbles, count = 4,
                     contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), modifier = Modifier.weight(1f))

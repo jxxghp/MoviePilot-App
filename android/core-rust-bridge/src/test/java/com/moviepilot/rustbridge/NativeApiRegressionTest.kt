@@ -4543,7 +4543,9 @@ class NativeApiRegressionTest {
                         """{"type":"done","assistant_message_id":"parallel-wire"}""",
                     )
                     parallel.finish()
-                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    val recovery = if (malformed || ending == "EOF") api.history() else null
+                    if (recovery == null) awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    else withContext(dispatcher) { assertTrue(controller.state.value.busy) }
                     parallelCall.awaitFinished()
                     assertEquals(1, currentCall.terminations.get())
                     assertEquals(1, parallelCall.terminations.get())
@@ -4555,12 +4557,233 @@ class NativeApiRegressionTest {
                         assertEquals("done", other.status)
                         assertEquals("done", other.tools.single().status)
                     }
-                    assertEquals(listOf(
+                    val expectedRequests = listOf(
                         "GET" to "/a/api/v1/message/agent/sessions/session",
                         "POST" to "/a/api/v1/message/agent/stream",
                         "POST" to "/a/api/v1/message/agent/stream",
-                    ), api.requests.filter { it.second.contains("/message/agent/") })
+                    ) + if (recovery == null) emptyList() else listOf("GET" to "/a/api/v1/message/agent/sessions/session")
+                    assertEquals(expectedRequests, api.requests.filter { it.second.contains("/message/agent/") })
+                    if (recovery != null) {
+                        recovery.reply(false, "后台最终确认")
+                        awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    }
                 } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 真实 Repository 与 HTTP 断流后必须自动 GET，true 继续等待，false 恢复落盘结果。 */
+    @Test fun agentProcessingRecoveryUsesRealHistoryAfterEof() = runBlocking {
+        assertAgentProcessingRecoveryOverHttp(initial = false, malformed = false)
+    }
+
+    /** 真实 stop=false 只代表没有 worker；Controller 必须 GET 最终详情并合并后台完整答复。 */
+    @Test fun agentStopFalseReconcilesFinalHistoryOverRealHttp() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository(); api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(
+                    repo.agentConversationSession.value!!, "session", dispatcher,
+                )!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    api.history().reply(false, "之前历史")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    withContext(dispatcher) {
+                        assertTrue(controller.send(buildJsonObject { put("text", "main") }))
+                    }
+                    val main = api.stream("main")
+                    main.write("""{"type":"delta","content":"断流前正文"}""")
+                    awaitAgentControllerState(controller, dispatcher) {
+                        controller.messages.any { it.content == "断流前正文" }
+                    }
+                    withContext(dispatcher) { controller.stop() }
+                    val pendingStop = api.stop()
+                    withContext(dispatcher) { assertTrue(controller.state.value.busy) }
+                    pendingStop.reply("false")
+                    val reconciliation = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(controller.state.value.busy)
+                        assertTrue(controller.state.value.backgroundStatusPending)
+                        assertEquals(
+                            "当前没有可停止的后台任务，正在同步会话记录。",
+                            controller.state.value.notice,
+                        )
+                        assertTrue(controller.messages.any { it.content == "断流前正文" })
+                    }
+                    reconciliation.reply(false, "后台已完成的最终答复")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    withContext(dispatcher) {
+                        assertEquals("后台已完成的最终答复", controller.messages.single().content)
+                        assertEquals("会话记录已同步，当前没有后台任务。", controller.state.value.notice)
+                    }
+                    val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
+                    assertEquals(listOf(
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                        "POST" to "/a/api/v1/message/agent/stream",
+                        "POST" to "/a/api/v1/message/agent/sessions/session/stop",
+                        "GET" to "/a/api/v1/message/agent/sessions/session",
+                    ), agentRequests)
+                    assertEquals(1, api.maxHistoryInFlight.get())
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 初始 busy 加真实坏帧后，HTTP、业务、JSON 与 processing 类型错误都不能伪装为 false。 */
+    @Test fun agentProcessingRecoveryRejectsFailedHistoryOverRealHttp() = runBlocking {
+        assertAgentProcessingRecoveryOverHttp(initial = true, malformed = true, failures = listOf(
+            500 to """{"success":false,"message":"synthetic HTTP failure"}""",
+            200 to """{"success":false,"message":"synthetic business failure"}""",
+            200 to "{broken}",
+            200 to """{"success":true,"data":{"session_id":"session","messages":[],"is_processing":"false"}}""",
+        ))
+    }
+
+    /** 独立真实服务只安排响应，恢复 GET、严格 codec、真实 SSE 取消与唯一 Controller 均执行生产代码。 */
+    private suspend fun assertAgentProcessingRecoveryOverHttp(
+        initial: Boolean, malformed: Boolean, failures: List<Pair<Int, String>> = emptyList(),
+    ) {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository()
+                api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val controller = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { controller.attachPresentation(); controller.openSession("session") }
+                    api.history().reply(initial, "历史保持")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.loading }
+                    val initialCheck = if (initial) api.history() else null
+                    withContext(dispatcher) { assertTrue(controller.send(buildJsonObject { put("text", "main") })) }
+                    initialCheck?.reply(true)
+                    val main = api.stream("main")
+                    main.write("""{"type":"delta","content":"断线前正文"}""")
+                    awaitAgentControllerState(controller, dispatcher) { controller.messages.any { it.content == "断线前正文" } }
+                    if (malformed) main.write("""{"type":"delta","content":false}""") else main.finish()
+                    var checking = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(controller.state.value.busy)
+                        assertFalse(controller.state.value.loading)
+                        assertEquals("error", controller.messages.last().status)
+                        assertTrue(controller.state.value.backgroundStatusPending)
+                    }
+                    for ((status, body) in failures) {
+                        checking.replyRaw(body, status)
+                        checking = api.history()
+                        withContext(dispatcher) {
+                            assertTrue(controller.state.value.busy)
+                            assertTrue(controller.state.value.backgroundStatusPending)
+                            assertEquals("断线前正文", controller.messages.last().content)
+                        }
+                    }
+                    checking.reply(true)
+                    api.history().reply(false, "后台完成结果")
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    withContext(dispatcher) {
+                        assertEquals("后台完成结果", controller.messages.single().content)
+                        assertTrue(controller.state.value.noticeIsError)
+                    }
+                    val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
+                    assertEquals(1, agentRequests.count { it.first == "POST" })
+                    assertEquals(3 + (if (initial) 1 else 0) + failures.size, agentRequests.count { it.first == "GET" })
+                    assertTrue(agentRequests.all { it.second.endsWith("/stream") || it.second.endsWith("/sessions/session") })
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
+    /** 实际旧 GET 的 socket 尚未应答时不能发第二个 quiet GET，新主流仍正常接收。 */
+    @Test fun agentProcessingRecoveryKeepsRealGetFlightAcrossDetachAndNewSend(): Unit = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture(stagedHistory = true).use { api ->
+                val repo = repository(); api.observeTransport(repo.transport)
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val c = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) { c.attachPresentation(); c.openSession("session") }
+                    api.history().reply(false, "历史")
+                    awaitAgentControllerState(c, dispatcher) { !c.state.value.loading }
+                    withContext(dispatcher) { c.send(buildJsonObject { put("text", "main") }) }
+                    api.stream("main").finish()
+                    val old = api.history()
+                    withContext(dispatcher) {
+                        c.detachPresentation(c.state.value.presentationEpoch); c.attachPresentation()
+                        assertTrue(c.send(buildJsonObject { put("text", "parallel") }))
+                    }
+                    val fresh = api.stream("parallel")
+                    fresh.write("""{"type":"delta","content":"新正文"}""", """{"type":"done"}""")
+                    awaitAgentControllerState(c, dispatcher) { c.messages.any { it.content == "新正文" && it.status == "done" } }
+                    val doneRevision = withContext(dispatcher) { c.state.value.revision }
+                    fresh.finish(); api.call("parallel").awaitFinished()
+                    awaitAgentControllerState(c, dispatcher) { c.state.value.revision >= doneRevision + 2 }
+                    assertEquals(2, api.requests.count { it.first == "GET" && it.second.endsWith("/sessions/session") })
+                    assertEquals(2, api.historyCalls.size)
+                    assertFalse(api.historyCalls.last().isCanceled())
+                    old.reply(false, "旧false历史")
+                    val checking = api.history()
+                    withContext(dispatcher) {
+                        assertTrue(c.state.value.busy)
+                        assertTrue(c.messages.any { it.content == "新正文" })
+                        assertFalse(c.messages.any { it.content == "旧false历史" })
+                    }
+                    checking.reply(false, "新落盘")
+                    awaitAgentControllerState(c, dispatcher) { !c.state.value.busy }
+                    assertEquals(1, api.maxHistoryInFlight.get())
+                } finally { withContext(dispatcher) { c.dispose() } }
+            }
+        }
+    }
+
+    /** 真实停止 HTTP 的旧 A 回执不能写入返回后的新 A，迟到历史也须等待全新 GET。 */
+    @Test fun agentProcessingRecoveryRejectsOldStopReceiptAfterSessionRoundTrip(): Unit = runBlocking {
+        for (outcome in listOf("true", "false", "failure")) for (oldProcessing in listOf(true, false)) {
+            java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+                AgentControllerSseFixture(stagedHistory = true).use { api ->
+                    val repo = repository(); api.observeTransport(repo.transport)
+                    val url = repo.connectServer("${api.base}/a").getOrThrow()
+                    check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                    val c = repo.agentConversationController(repo.agentConversationSession.value!!, "session", dispatcher)!!
+                    try {
+                        withContext(dispatcher) { c.attachPresentation(); c.stop() }
+                        val pending = api.stop()
+                        withContext(dispatcher) { c.newSession("other"); c.openSession("session") }
+                        val oldHistory = api.history()
+                        val beforeReceipt = withContext(dispatcher) {
+                            assertFalse(c.send(buildJsonObject { put("text", "旧停止仍在途") }))
+                            c.state.value.revision to c.state.value.notice
+                        }
+                        pending.reply(outcome)
+                        awaitAgentControllerState(c, dispatcher) { c.state.value.revision > beforeReceipt.first }
+                        withContext(dispatcher) {
+                            assertTrue(c.state.value.busy)
+                            assertEquals(beforeReceipt.second, c.state.value.notice)
+                            assertTrue(c.messages.isEmpty())
+                        }
+                        oldHistory.reply(oldProcessing, "旧详情不可复活")
+                        val checking = api.history()
+                        withContext(dispatcher) {
+                            assertTrue(c.state.value.busy); assertTrue(c.state.value.backgroundStatusPending)
+                            assertFalse(c.state.value.loading)
+                            assertTrue(c.messages.isEmpty())
+                            assertEquals("已保留当前会话的新消息。", c.state.value.notice)
+                        }
+                        checking.reply(false, "新A权威结果")
+                        awaitAgentControllerState(c, dispatcher) { !c.state.value.busy }
+                        withContext(dispatcher) { assertEquals("新A权威结果", c.messages.single().content) }
+                        val requests = api.requests.filter { it.second.contains("/message/agent/") }
+                        assertEquals(listOf(
+                            "POST" to "/a/api/v1/message/agent/sessions/session/stop",
+                            "GET" to "/a/api/v1/message/agent/sessions/session",
+                            "GET" to "/a/api/v1/message/agent/sessions/session",
+                        ), requests)
+                        assertEquals(1, api.maxHistoryInFlight.get())
+                    } finally { withContext(dispatcher) { c.dispose() } }
+                }
             }
         }
     }
@@ -5012,7 +5235,13 @@ private class ApiFixture : AutoCloseable {
 }
 
 /** 真实登录、历史和可逐批放行的回环 SSE 服务，不替换 Repository、OkHttp 或 Rust 分帧。 */
-private class AgentControllerSseFixture : AutoCloseable {
+private class AgentControllerSseFixture(private val stagedHistory: Boolean = false) : AutoCloseable {
+    private val historyRequests = java.util.concurrent.LinkedBlockingQueue<AgentControllerHistoryRequest>()
+    private val stopRequests = java.util.concurrent.LinkedBlockingQueue<AgentControllerStopRequest>()
+    private val historyCount = java.util.concurrent.atomic.AtomicInteger()
+    val historyCalls = CopyOnWriteArrayList<okhttp3.Call>()
+    val maxHistoryInFlight = java.util.concurrent.atomic.AtomicInteger()
+    private val activeHistoryCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
     private val executor = java.util.concurrent.Executors.newCachedThreadPool()
     private val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<java.net.Socket>()
@@ -5066,6 +5295,11 @@ private class AgentControllerSseFixture : AutoCloseable {
         val client = original.newBuilder().eventListener(object : okhttp3.EventListener() {
             /** 通过实际 POST 正文区分同 URL 的两个 Call，而不是以最近一次请求推断归属。 */
             override fun callStart(call: okhttp3.Call) {
+                if (call.request().url.encodedPath.endsWith("/message/agent/sessions/session")) {
+                    historyCalls.add(call); activeHistoryCalls.add(call)
+                    maxHistoryInFlight.accumulateAndGet(activeHistoryCalls.size, ::maxOf)
+                    return
+                }
                 if (!call.request().url.encodedPath.endsWith("/message/agent/stream")) return
                 val body = okio.Buffer()
                 requireNotNull(call.request().body).writeTo(body)
@@ -5077,11 +5311,13 @@ private class AgentControllerSseFixture : AutoCloseable {
 
             /** 记录真实响应体读完，不能用业务 done 或 Job 完成代替 HTTP 终态。 */
             override fun callEnd(call: okhttp3.Call) {
+                activeHistoryCalls.remove(call)
                 callsByInstance[call]?.finish(false)
             }
 
             /** 记录取消或网络错误对应的实际 Call 结束。 */
             override fun callFailed(call: okhttp3.Call, ioe: java.io.IOException) {
+                activeHistoryCalls.remove(call)
                 callsByInstance[call]?.finish(true)
             }
         }).build()
@@ -5096,6 +5332,16 @@ private class AgentControllerSseFixture : AutoCloseable {
 
     /** 已到达服务端的流必然先经过客户端 callStart，返回原 Call 供中途隔离断言。 */
     fun call(name: String): AgentControllerObservedCall = requireNotNull(calls[name])
+
+    /** 等待服务器确实收到下一次 GET，响应由案例明确放行，不替代生产恢复触发。 */
+    suspend fun history(): AgentControllerHistoryRequest = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        requireNotNull(historyRequests.poll(5, TimeUnit.SECONDS)) { "未收到后台状态确认 GET" }
+    }
+
+    /** 等待真实停止 POST 到达服务端，之后由案例放行原会话的回执。 */
+    suspend fun stop(): AgentControllerStopRequest = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        requireNotNull(stopRequests.poll(5, TimeUnit.SECONDS)) { "未收到后台停止 POST" }
+    }
 
     /** 正式协议回执只包含合成身份，所有 Agent 请求由同一个真实服务端处理。 */
     private fun handle(exchange: AgentControllerHttpExchange) {
@@ -5114,8 +5360,22 @@ private class AgentControllerSseFixture : AutoCloseable {
                 path.endsWith("/media/source") -> reply(exchange, "{}")
                 path.endsWith("/system/global") -> reply(exchange,
                     """{"success":true,"data":{"GLOBAL_IMAGE_CACHE":false,"TMDB_IMAGE_DOMAIN":"image.tmdb.org","BANGUMI_PROXY_ENABLE":false,"BANGUMI_IMAGE_DOMAIN":""}}""")
-                path.endsWith("/message/agent/sessions/session") -> reply(exchange,
-                    """{"success":true,"message":"","data":{"session_id":"session","is_processing":false,"messages":[{"id":"history-wire","role":"assistant","createdAt":1000,"content":"历史保持","status":"done"}]}}""")
+                path.endsWith("/message/agent/sessions/session/stop") -> {
+                    check(exchange.requestMethod == "POST")
+                    val pending = AgentControllerStopRequest()
+                    stopRequests.put(pending)
+                    val response = pending.awaitResponse()
+                    reply(exchange, response.second, response.first)
+                }
+                path.endsWith("/message/agent/sessions/session") -> {
+                    if (stagedHistory || historyCount.getAndIncrement() > 0) {
+                        val pending = AgentControllerHistoryRequest()
+                        historyRequests.put(pending)
+                        val response = pending.awaitResponse()
+                        reply(exchange, response.second, response.first)
+                    } else reply(exchange,
+                        """{"success":true,"message":"","data":{"session_id":"session","is_processing":false,"messages":[{"id":"history-wire","role":"assistant","createdAt":1000,"content":"历史保持","status":"done"}]}}""")
+                }
                 path.endsWith("/message/agent/stream") -> {
                     check(exchange.requestMethod == "POST")
                     check(exchange.header("X-MoviePilot-Agent-Interaction") == "1")
@@ -5154,6 +5414,33 @@ private class AgentControllerSseFixture : AutoCloseable {
         observedClient?.dispatcher?.executorService?.shutdownNow()
         if (handlerErrors.isNotEmpty()) throw AssertionError("分阶段 SSE 服务合同失败", handlerErrors.first())
     }
+}
+
+/** 原停止请求的有限应答闸门，不注入 Controller 的归属、门禁或恢复状态。 */
+private class AgentControllerStopRequest {
+    private val response = java.util.concurrent.ArrayBlockingQueue<Pair<Int, String>>(1)
+    /** 三种真实 HTTP 回执均由严格生产停止解码器解释。 */
+    fun reply(outcome: String) {
+        val receipt = if (outcome == "failure") 500 to """{"success":false,"message":"synthetic old stop"}"""
+            else 200 to """{"success":true,"data":{"stopped":${outcome == "true"}}}"""
+        check(response.offer(receipt))
+    }
+    /** 本地服务线程的等待有界，关闭夹具将中断未放行响应。 */
+    fun awaitResponse(): Pair<Int, String> = requireNotNull(response.poll(10, TimeUnit.SECONDS)) { "停止 POST 未放行" }
+}
+
+/** 一次真正 GET 的应答资格；只控制远端正式信封和完成顺序，不执行客户端恢复逻辑。 */
+private class AgentControllerHistoryRequest {
+    private val response = java.util.concurrent.ArrayBlockingQueue<Pair<Int, String>>(1)
+    /** 交付严格详情，空 true 模拟仍在后台执行，非空 false 模拟最终落盘。 */
+    fun reply(processing: Boolean, content: String? = null) {
+        val messages = if (content == null) "[]" else """[{"id":"history-wire","role":"assistant","createdAt":1000,"content":${kotlinx.serialization.json.JsonPrimitive(content)},"status":"done"}]"""
+        replyRaw("""{"success":true,"message":"","data":{"session_id":"session","is_processing":$processing,"messages":$messages}}""")
+    }
+    /** 提供真实 HTTP/业务失败，验证生产严格解码不能降级为 false。 */
+    fun replyRaw(body: String, status: Int = 200) { check(response.offer(status to body)) }
+    /** 服务器线程仅等待当前请求，所有等待都有上限并随夹具关闭退出。 */
+    fun awaitResponse(): Pair<Int, String> = requireNotNull(response.poll(10, TimeUnit.SECONDS)) { "状态 GET 未放行" }
 }
 
 /** 有限 HTTP/1.1 夹具只支持本测试需要的定长请求、JSON 响应和 chunked SSE。 */

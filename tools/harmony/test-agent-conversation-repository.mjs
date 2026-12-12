@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { controlledTimers } from './agent-conversation-test-runtime.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url)
@@ -36,7 +37,7 @@ function compile(relative) {
 
 /** 创建真实仓库和传输实例，HTTP 请求与响应顺序由测试控制。 */
 function runtime({ actualController = false } = {}) {
-  const modules = new Map(), clients = [], controllers = [], storage = new Map()
+  const modules = new Map(), clients = [], controllers = [], storage = new Map(), timers = controlledTimers()
   const base = 'https://synthetic.invalid/instance', token = 'synthetic-session'
   const rust = {
     normalizeServerAddress: value => value.replace(/\/+$/, ''),
@@ -80,6 +81,7 @@ function runtime({ actualController = false } = {}) {
     if (modules.has(relative)) return modules.get(relative)
     const exports = {}; modules.set(relative, exports)
     vm.runInNewContext(compile(relative), { exports, Uint8Array, ArrayBuffer,
+      setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
       require(name) {
         if (stubs[name]) return stubs[name]
@@ -93,7 +95,7 @@ function runtime({ actualController = false } = {}) {
   const { MoviePilotRepository } = load(`${api}MoviePilotRepository.ets`)
   const repo = new MoviePilotRepository()
   repo.configure(base, token, 'synthetic-user', false)
-  return { repo, clients, controllers, base, token, ...load(`${api}AgentConversationModel.ets`) }
+  return { repo, clients, controllers, base, token, timers, ...load(`${api}AgentConversationModel.ets`) }
 }
 
 /** 将 VM 规范对象转为当前 realm 值比较。 */
@@ -102,6 +104,7 @@ function plain(value) { return JSON.parse(JSON.stringify(value)) }
 /** 以真实 HTTP 传输回调交付正式响应信封。 */
 function respond(h, data, { status = 200, success = true, message = '', raw, headers = {} } = {}) {
   const client = h.clients.at(-1)
+  client.answered = true
   client.resolve({ responseCode: status, result: raw ?? JSON.stringify({ success, message, data }), header: headers })
   return client
 }
@@ -466,8 +469,13 @@ for (const invalid of [
   assert.equal(c.messages.find(item => item.id === 'parallel-wire').status, 'done')
   assert.equal(h.current.destroys, 1)
   assert.equal(h.parallel.destroys, 1)
+  assert.equal(c.busy, true)
+  const confirmation = ownedProcessingClient(h, c)
+  answerOwnedProcessing(h, confirmation, { session_id: c.sessionID, is_processing: false,
+    messages: h.AgentConversationCodec.encodeMessages(c.messages) })
+  await flush()
   assert.equal(c.busy, false)
-  assert.equal(h.clients.length, 3)
+  assert.equal(h.clients.length, 4)
 })
 
 test('真实Repo缓存的Controller在认证变更后清消息并拒绝旧对象发送', async () => {
@@ -502,4 +510,310 @@ test('删除会话 HTTP 失败明确拒绝，不隐藏目录中的原会话', as
   const rejection = assert.rejects(pending, /HTTP 503/)
   respond(h, null, { status: 503 })
   await rejection
+})
+
+/** 按捕获的认证 owner、会话 URL 和调用游标定位 GET，不把并发 SSE 或旧认证请求误当详情。 */
+function ownedProcessingClient(h, controller, afterIndex = 0) {
+  const owner = { scopeID: controller.scopeID, sessionID: controller.sessionID, afterIndex }
+  const url = `${h.base}/api/v1/message/agent/sessions/${encodeURIComponent(owner.sessionID)}`
+  const matches = h.clients.filter((client, index) => index >= afterIndex && client.url === url &&
+    client.options.method === 'GET' && !client.answered)
+  assert.equal(matches.length, 1, `owner ${owner.scopeID} 的会话 GET 应唯一`)
+  return { ...owner, url, client: matches[0] }
+}
+
+/** 只向原请求交付正式 HTTP 信封，迟到响应也保持它原来的 owner 和 URL。 */
+function answerOwnedProcessing(h, owner, data, { status = 200, success = true, raw, headers = {} } = {}) {
+  assert.equal(owner.client.url, owner.url)
+  assert.equal(owner.client.options.method, 'GET')
+  assert.equal(owner.client.answered, undefined)
+  owner.client.answered = true
+  owner.client.resolve({ responseCode: status, result: raw ?? JSON.stringify({ success, message: '', data }), header: headers })
+}
+
+/** 通过正式历史创建真实缓存 Controller，返回已经完成的初始化 GET 游标。 */
+async function recoveryRepository(initial = false) {
+  const h = runtime({ actualController: true }), c = h.repo.getAgentConversationController()
+  c.attach(() => {})
+  const opening = c.openSession('recovery-session')
+  answerOwnedProcessing(h, ownedProcessingClient(h, c), {
+    session_id: c.sessionID, is_processing: initial, messages: [],
+  })
+  await opening
+  if (initial) {
+    answerOwnedProcessing(h, ownedProcessingClient(h, c), { session_id: c.sessionID, is_processing: true, messages: [] })
+    await flush()
+  }
+  return { ...h, controller: c }
+}
+
+// 实际 Repository→鉴权Transport→严格信封与codec→Controller→SSE，断流不重发POST或伪造false。
+for (const initial of [false, true]) for (const failure of ['eof', 'network', 'json', 'known']) {
+  test(`后台确认真实Repo/${initial}/${failure}先true再false恢复最终历史`, async () => {
+    const h = await recoveryRepository(initial), c = h.controller
+    try {
+      const cursor = h.clients.length
+      await c.send('synthetic question', [])
+      const streams = h.clients.filter((client, index) => index >= cursor && client.options.method === 'POST' &&
+        client.url === `${h.base}/api/v1/message/agent/stream`)
+      assert.equal(streams.length, 1)
+      const stream = streams[0]
+      stream.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+      streamFrames(stream, { type: 'start', session_id: c.sessionID, assistant_message_id: 'own' },
+        { type: 'delta', content: 'partial' }, { type: 'thinking', status: 'running' },
+        { type: 'tool', tool_id: 'running', tool_name: 'search', status: 'running' })
+      if (failure === 'network') stream.reject(new Error('synthetic network'))
+      else if (failure === 'json') stream.emit('dataReceive', new TextEncoder().encode('data: {broken}\n\n').buffer)
+      else if (failure === 'known') streamFrames(stream, { type: 'done', assistant_message_id: false })
+      else stream.resolve(200)
+      await flush()
+      const interrupted = c.notice
+      assert.notEqual(interrupted, '')
+      assert.equal(c.messages.at(-1).status, 'error')
+      assert.equal(c.messages.at(-1).thinking, false)
+      assert.equal(c.messages.at(-1).tools[0].status, 'error')
+      assert.equal(c.busy, true)
+      const check = ownedProcessingClient(h, c, cursor)
+      assert.equal(check.client.options.header.Authorization, `Bearer ${h.token}`)
+      answerOwnedProcessing(h, check, { session_id: c.sessionID, is_processing: true, messages: [] })
+      await flush()
+      assert.equal(c.messages.at(-1).content, 'partial')
+      assert.equal(c.busy, true)
+      assert.equal(h.timers.size, 1)
+      h.timers.runNext()
+      await flush()
+      answerOwnedProcessing(h, ownedProcessingClient(h, c, cursor), {
+        session_id: c.sessionID, is_processing: false,
+        messages: [{ id: 'final', role: 'assistant', createdAt: 2000, content: '权威完成', status: 'done' }],
+      })
+      await flush()
+      assert.equal(c.busy, false)
+      assert.equal(c.notice, interrupted)
+      assert.equal(c.messages[0].content, '权威完成')
+      assert.equal(h.timers.size, 0)
+      assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 1)
+      assert.equal(h.clients.filter(client => client.options.method === 'GET').length, initial ? 4 : 3)
+      assert.equal(h.clients.every(client => client.url === `${h.base}/api/v1/message/agent/stream` ||
+        client.url === `${h.base}/api/v1/message/agent/sessions/${c.sessionID}`), true)
+      assert.equal(h.clients.some(client => client.url.endsWith('/stop') || client.url.endsWith('/display')), false)
+    } finally { c.dispose(); assert.equal(h.timers.size, 0) }
+  })
+}
+
+for (const bad of [
+  { name: 'HTTP500', status: 500 }, { name: '业务拒绝', success: false }, { name: '坏JSON', raw: '{broken' },
+  { name: '缺processing', data: { session_id: 'recovery-session', messages: [] } },
+  { name: '错processing', data: { session_id: 'recovery-session', messages: [], is_processing: 'false' } },
+  { name: '错会话', data: { session_id: 'other', messages: [], is_processing: false } },
+]) test(`后台确认真实Repo/${bad.name}保留未知状态后重试`, async () => {
+  const h = await recoveryRepository(false), c = h.controller
+  try {
+    const cursor = h.clients.length
+    await c.send('synthetic question', [])
+    const stream = h.clients.find((client, index) => index >= cursor && client.options.method === 'POST')
+    stream.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+    streamFrames(stream, { type: 'delta', content: '部分正文' })
+    stream.resolve(200)
+    await flush()
+    const check = ownedProcessingClient(h, c, cursor), before = plain(c.messages), notice = c.notice
+    answerOwnedProcessing(h, check, bad.data ?? null, bad)
+    await flush()
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(c.notice, notice)
+    assert.equal(c.busy, true)
+    assert.match(c.processingNotice, /失败/)
+    assert.equal(h.timers.size, 1)
+    h.timers.runNext()
+    await flush()
+    answerOwnedProcessing(h, ownedProcessingClient(h, c, cursor), {
+      session_id: c.sessionID, is_processing: false, messages: h.AgentConversationCodec.encodeMessages(c.messages),
+    })
+    await flush()
+    assert.equal(c.busy, false)
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(c.notice, notice)
+  } finally { c.dispose() }
+})
+
+// 同值令牌重新认证仍更换 owner，旧GET及Set-Cookie不能越过生产Transport代次。
+test('后台确认真实Repo/认证变更后旧GET与Cookie不能污染新Controller', async () => {
+  const h = await recoveryRepository(false), first = h.controller
+  try {
+    const cursor = h.clients.length
+    await first.send('old question', [])
+    const stream = h.clients.find((client, index) => index >= cursor && client.options.method === 'POST')
+    stream.resolve(200)
+    await flush()
+    const old = ownedProcessingClient(h, first, cursor)
+    h.repo.setAuthToken(h.token)
+    const fresh = h.repo.getAgentConversationController()
+    fresh.attach(() => {})
+    const freshCursor = h.clients.length
+    const reading = fresh.openSession(old.sessionID)
+    answerOwnedProcessing(h, old, { session_id: old.sessionID, is_processing: true,
+      messages: [{ id: 'stale', role: 'assistant', createdAt: 1, content: '旧认证' }] },
+      { headers: { 'Set-Cookie': 'CF_Authorization=synthetic-old; Path=/' } })
+    await flush()
+    const current = ownedProcessingClient(h, fresh, freshCursor)
+    assert.notEqual(current.scopeID, old.scopeID)
+    assert.equal(current.client.options.header.Cookie, undefined)
+    answerOwnedProcessing(h, current, { session_id: fresh.sessionID, is_processing: false,
+      messages: [{ id: 'fresh', role: 'assistant', createdAt: 2, content: '新认证' }] })
+    await reading
+    assert.equal(fresh.busy, false)
+    assert.equal(fresh.messages[0].id, 'fresh')
+    assert.deepEqual(plain(first.messages), [])
+    assert.equal(h.timers.size, 0)
+    fresh.dispose()
+  } finally { first.dispose() }
+})
+
+// 服务端真实 steering 响应头不能清除已需要确认的后台状态；控制回执只关闭自身HTTP。
+for (const terminal of ['done', 'error', 'eof']) test(`后台确认真实Repo/ACK${terminal}保持恢复需求`, async () => {
+  const h = await recoveryRepository(true), c = h.controller
+  try {
+    const cursor = h.clients.length
+    await c.send('补充输入', [])
+    const stream = h.clients.find((client, index) => index >= cursor && client.options.method === 'POST')
+    stream.emit('headersReceive', { 'Content-Type': 'text/event-stream', 'X-MoviePilot-Agent-Control': 'steering' })
+    streamFrames(stream, { type: 'start', session_id: c.sessionID, assistant_message_id: 'ack-wire' })
+    if (terminal !== 'eof') streamFrames(stream, terminal === 'done' ? { type: terminal, assistant_message_id: 'ack-wire' }
+      : { type: terminal, assistant_message_id: 'ack-wire', message: '补充失败' })
+    stream.resolve(200)
+    await flush()
+    assert.equal(c.busy, true)
+    assert.equal(c.messages.filter(item => item.role === 'assistant').length, 0)
+    const owner = ownedProcessingClient(h, c, cursor)
+    answerOwnedProcessing(h, owner, { session_id: c.sessionID, is_processing: false, messages: [] })
+    await flush()
+    assert.equal(c.busy, false)
+    assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 1)
+    assert.equal(h.clients.some(client => client.url.endsWith('/stop') || client.url.endsWith('/display')), false)
+  } finally { c.dispose() }
+})
+
+// 在途 quiet GET 必须被新发送撤销，旧 false 不能盖过新正文，也不能让新普通流的完成跳过恢复。
+test('后台确认真实Repo/新流期间旧GET不提交且HTTP尾后才重查', async () => {
+  const h = await recoveryRepository(false), c = h.controller
+  try {
+    const firstCursor = h.clients.length
+    await c.send('first', [])
+    const first = h.clients.find((client, index) => index >= firstCursor && client.options.method === 'POST')
+    first.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+    streamFrames(first, { type: 'delta', content: 'first partial' })
+    first.resolve(200)
+    await flush()
+    const old = ownedProcessingClient(h, c, firstCursor)
+    const nextCursor = h.clients.length
+    await c.send('second', [])
+    const second = h.clients.find((client, index) => index >= nextCursor && client.options.method === 'POST')
+    second.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+    streamFrames(second, { type: 'delta', content: 'second before' })
+    const before = plain(c.messages)
+    answerOwnedProcessing(h, old, { session_id: c.sessionID, is_processing: false,
+      messages: [{ id: 'stale', role: 'assistant', createdAt: 1, content: '旧快照' }] })
+    await flush()
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(c.busy, true)
+    assert.equal(h.clients.length, nextCursor + 1)
+    streamFrames(second, { type: 'delta', content: ' second after' }, { type: 'done' })
+    assert.equal(h.clients.length, nextCursor + 1)
+    second.resolve(200)
+    await flush()
+    assert.equal(c.messages.at(-1).content, 'second before second after')
+    const next = ownedProcessingClient(h, c, nextCursor)
+    answerOwnedProcessing(h, next, { session_id: c.sessionID, is_processing: false,
+      messages: h.AgentConversationCodec.encodeMessages(c.messages) })
+    await flush()
+    assert.equal(c.busy, false)
+    assert.equal(c.messages.at(-1).content, 'second before second after')
+    assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 2)
+    assert.equal(h.clients.some(client => client.url.endsWith('/stop') || client.url.endsWith('/display')), false)
+  } finally { c.dispose() }
+})
+
+// 真实 Repository 验证 stop=false 后要等新的权威详情，并同步刚完成的最终消息。
+for (const stopped of [true, false, 'failure']) test(`后台确认真实Repo/stop${stopped}拒绝旧GET并准确表达结果`, async () => {
+  const h = await recoveryRepository(false), c = h.controller
+  try {
+    const cursor = h.clients.length
+    await c.send('question', [])
+    const stream = h.clients.find((client, index) => index >= cursor && client.options.method === 'POST')
+    stream.resolve(200)
+    await flush()
+    const old = ownedProcessingClient(h, c, cursor), before = plain(c.messages)
+    const stopping = c.stop()
+    const stops = h.clients.filter(client => client.options.method === 'POST' && client.url.endsWith('/stop'))
+    assert.equal(stops.length, 1)
+    assert.equal(c.busy, true)
+    stops[0].resolve({ responseCode: stopped === 'failure' ? 503 : 200,
+      result: JSON.stringify({ success: true, message: '', data: { stopped: stopped === true } }), header: {} })
+    await stopping
+    answerOwnedProcessing(h, old, { session_id: c.sessionID, is_processing: true,
+      messages: [{ id: 'stale', role: 'assistant', createdAt: 1, content: '旧快照' }] })
+    await flush()
+    assert.deepEqual(plain(c.messages), before)
+    if (stopped === false) {
+      assert.equal(c.busy, true)
+      assert.equal(c.processingNotice, '后台任务状态待确认。')
+      assert.equal(c.notice, '当前没有可停止的后台任务，正在确认最新记录。')
+      const current = ownedProcessingClient(h, c, cursor)
+      assert.notEqual(current.client, old.client)
+      answerOwnedProcessing(h, current, {
+        session_id: c.sessionID,
+        is_processing: false,
+        messages: [{ id: 'final', role: 'assistant', createdAt: 2, content: '服务端已完成的最终答复', status: 'done' }],
+      })
+      await flush()
+      assert.equal(c.messages.at(-1).id, 'final')
+      assert.equal(c.messages.at(-1).content, '服务端已完成的最终答复')
+      assert.equal(c.notice, '当前没有可停止的后台任务，已同步最新记录。')
+    } else if (stopped === 'failure') {
+      assert.equal(c.busy, true)
+      assert.match(c.notice, /停止请求失败/)
+      answerOwnedProcessing(h, ownedProcessingClient(h, c, cursor), {
+        session_id: c.sessionID, is_processing: false, messages: h.AgentConversationCodec.encodeMessages(c.messages),
+      })
+      await flush()
+    } else assert.equal(c.notice, '已停止后台任务。')
+    assert.equal(c.busy, false)
+    assert.equal(h.timers.size, 0)
+    assert.equal(h.clients.filter(client => client.url.endsWith('/stop')).length, 1)
+    assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 2)
+    assert.equal(h.clients.some(client => client.url.endsWith('/display')), false)
+  } finally { c.dispose() }
+})
+
+// stop HTTP 必须绑定发起时Controller代次，A→B→A后只有新详情可确认后台结果。
+for (const outcome of [true, false, 'failure']) test(`后台确认真实Repo/迟到stop${outcome}不写回新A代次`, async () => {
+  const h = await recoveryRepository(false), c = h.controller
+  try {
+    const originalSession = c.sessionID
+    const stopping = c.stop()
+    const stopClient = h.clients.find(client => client.url.endsWith('/stop'))
+    const openingB = c.openSession('B')
+    answerOwnedProcessing(h, ownedProcessingClient(h, c), { session_id: 'B', is_processing: false, messages: [] })
+    await openingB
+    const openingA = c.openSession(originalSession)
+    answerOwnedProcessing(h, ownedProcessingClient(h, c), { session_id: originalSession, is_processing: false,
+      messages: [{ id: 'fresh-A', role: 'assistant', createdAt: 2, content: '新A消息' }] })
+    await openingA
+    const before = plain(c.messages), cursor = h.clients.length
+    stopClient.resolve({ responseCode: outcome === 'failure' ? 503 : 200,
+      result: JSON.stringify({ success: true, message: '', data: { stopped: outcome === true } }), header: {} })
+    await stopping
+    await flush()
+    assert.equal(c.notice, '')
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(c.busy, true)
+    assert.match(c.processingNotice, /待确认/)
+    const current = ownedProcessingClient(h, c, cursor)
+    answerOwnedProcessing(h, current, { session_id: c.sessionID, is_processing: false,
+      messages: h.AgentConversationCodec.encodeMessages(c.messages) })
+    await flush()
+    assert.equal(c.busy, false)
+    assert.equal(c.notice, '')
+    assert.deepEqual(plain(c.messages), before)
+    assert.equal(h.clients.filter(client => client.url.endsWith('/stop')).length, 1)
+  } finally { c.dispose() }
 })

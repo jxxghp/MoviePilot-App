@@ -56,6 +56,29 @@ def agent_history_fixture(rich=False, choice=False, traditional=False, nullable_
     }]
 
 
+def agent_processing_history(session_id, processing, content=None):
+    """构造独立后台详情快照，不借客户端状态填充正文或 processing。"""
+    return {"session_id": session_id, "title": "合成科幻推荐", "message_count": int(content is not None),
+            "is_processing": processing, "messages": [
+        {"id": "processing-result", "role": "assistant", "createdAt": 2000, "status": "done",
+         "content": content, "tools": [], "segments": [{"type": "text", "content": content}],
+         "attachments": [], "choices": []}
+    ] if content is not None else []}
+
+
+def agent_processing_parallel_history(session_id):
+    """完整最终历史保留断流和并行助手各自身份、正文及已完成工具。"""
+    value = agent_processing_history(session_id, False, "断流前保留正文")
+    value["messages"][0]["id"] = "assistant-server-1"
+    parallel = agent_processing_history(session_id, False, "并行流前段并行流后段")["messages"][0]
+    parallel.update({"id": "assistant-server-2", "createdAt": 2001,
+                     "tools": [{"id": "tool-parallel", "tool_name": "search", "message": "并行检索完成", "status": "done"}],
+                     "segments": [{"type": "tool", "toolIndex": 0}, {"type": "text", "content": parallel["content"]}]})
+    value["messages"].append(parallel)
+    value["message_count"] = 2
+    return value
+
+
 class NativeFixture(ThreadingHTTPServer):
     """四个部署子路径模拟隔离实例，控制端点只保存合成状态与请求计数。"""
 
@@ -70,7 +93,7 @@ class NativeFixture(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.agent_bootstrap_release = {name: threading.Event() for name in ("a", "b", "new", "slow")}
         self.agent_phase_release = {
-            name: {phase: threading.Event() for phase in ("callback", "main", "protected", "ack")}
+            name: {phase: threading.Event() for phase in ("callback", "main", "protected", "ack", "parallel", "processing-check", "processing-done", "processing-stop", "processing-retry", "processing-final")}
             for name in ("a", "b", "new", "slow")
         }
         self.profiles = {
@@ -250,6 +273,23 @@ class NativeHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def reply_agent_processing_auth_snapshot(self, name, value):
+        """记录旧认证快照是否确实写入本机 HTTP 流，连接失败只暴露整数计数。"""
+        data = json.dumps({"success": True, "message": "", "data": value}, ensure_ascii=False).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-auth-response-disconnected"] += 1
+        else:
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-auth-response-written"] += 1
+
     @staticmethod
     def png_chunk(kind, data):
         """生成带 CRC 的 PNG 块，夹具不需要图像处理依赖。"""
@@ -368,6 +408,22 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "agent-steering-ack-direct-done", "agent-steering-ack-direct-error",
                     "agent-steering-fallback", "agent-protected", "agent-malformed-event",
                     "agent-foreign-done", "agent-foreign-error",
+                    "agent-processing-false-eof", "agent-processing-true-eof",
+                    "agent-processing-false-malformed", "agent-processing-true-malformed",
+                    "agent-processing-false-network", "agent-processing-true-network",
+                    "agent-processing-false-eof-bad-http", "agent-processing-false-eof-bad-business",
+                    "agent-processing-false-eof-bad-json", "agent-processing-false-eof-bad-dto",
+                    "agent-processing-true-stop-failed", "agent-processing-true-stop-malformed",
+                    "agent-processing-true-stop-false", "agent-processing-true-stop-true",
+                    "agent-processing-true-stop-late-true", "agent-processing-true-stop-late-false",
+                    "agent-processing-true-stop-late-failed",
+                    "agent-processing-false-eof-stale",
+                    "agent-processing-false-eof-callback", "agent-processing-false-eof-manual",
+                    "agent-processing-false-eof-nonempty", "agent-processing-false-eof-auth",
+                    "agent-processing-false-eof-parallel",
+                    "agent-processing-false-eof-ack-explicit-done", "agent-processing-false-eof-ack-explicit-error",
+                    "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
+                    "agent-processing-true-stop-alias",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
                     "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
                 }:
@@ -388,15 +444,19 @@ class NativeHandler(BaseHTTPRequestHandler):
                     for event in self.server.agent_phase_release[name].values():
                         event.set()
                     self.server.agent_phase_release[name] = {
-                        phase: threading.Event() for phase in ("callback", "main", "protected", "ack")
+                        phase: threading.Event() for phase in ("callback", "main", "protected", "ack", "parallel", "processing-check", "processing-done", "processing-stop", "processing-retry", "processing-final")
                     }
                     profile.pop("storage_files", None)
                     profile.pop("setting_values", None)
                     profile.pop("setting_writes", None)
                     profile.pop("workflow_writes", None)
+                    profile.pop("agent_recovery_stage", None)
                 profile["mode"] = mode
                 if config.get("reset"):
                     profile["counts"].clear()
+                    if mode == "agent-processing-false-eof-auth":
+                        profile["counts"]["agent-processing-auth-response-written"] = 0
+                        profile["counts"]["agent-processing-auth-response-disconnected"] = 0
                     profile["pet_fixture_version"] = f"1.2.0-dismissal-{time.time_ns()}"
                     profile["subscriptions"].clear()
                     profile["sub_items"] = [
@@ -509,9 +569,21 @@ class NativeHandler(BaseHTTPRequestHandler):
                         },
                     ]
                     profile["agent_sessions"] = agent_history_fixture(
-                        rich=mode == "agent-message-replacement", choice=mode.startswith("agent-callback-"),
+                        rich=mode == "agent-message-replacement",
+                        choice=mode.startswith("agent-callback-") or mode == "agent-processing-false-eof-callback",
                         traditional=mode in {"agent-callback-traditional", "agent-callback-traditional-null"},
                         nullable_choice=mode == "agent-callback-traditional-null")
+                    if mode.startswith("agent-processing-"):
+                        profile["agent_sessions"][0]["is_processing"] = "-true-" in mode
+                        if "-stop-late-" in mode or mode.endswith("-stop-alias"):
+                            second = agent_history_fixture()[0]
+                            second.update({"session_id": "sess-2", "title": "另一段合成会话"})
+                            profile["agent_sessions"].append(second)
+                        if mode.endswith("-stop-alias"):
+                            canonical = agent_history_fixture()[0]
+                            canonical.update({"session_id": "sess-canonical", "client_session_id": "sess-1",
+                                              "title": "已证明别名的合成会话", "is_processing": True})
+                            profile["agent_sessions"].append(canonical)
             self.reply(200, {"success": True})
             return
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
@@ -953,6 +1025,45 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"success": False})
                 return
             value = dict(matched)
+            if self.agent_processing_boundary_detail(name, mode, sid):
+                return
+            if (mode.startswith("agent-processing-") or mode == "agent-malformed-event") and (
+                    sid == "sess-1" or mode.endswith("-stop-alias") and sid == "sess-canonical"):
+                with self.server.lock:
+                    recovering = self.server.profiles[name].get("agent_recovery_stage") == "recovering"
+                    releases = self.server.agent_phase_release[name]
+                    if recovering:
+                        self.server.profiles[name]["counts"]["agent-processing-recovery-read"] += 1
+                        read_number = self.server.profiles[name]["counts"]["agent-processing-recovery-read"]
+                if recovering:
+                    if mode.endswith("-stale") and read_number == 1:
+                        # 请求开始时就冻结旧快照；发送新流以后放行也不能把它变成最新权威。
+                        value = {"session_id": sid, "is_processing": False, "messages": [
+                            {"id": "stale-processing", "role": "assistant", "status": "done", "createdAt": 1999,
+                             "content": "过期状态快照不能覆盖新回复", "tools": [], "segments": [], "attachments": [], "choices": []}]}
+                    if not self.wait_for_agent_phase(name, "processing-check", releases["processing-check"]):
+                        self.reply(504, {"success": False, "message": "合成状态确认未放行", "data": None})
+                        return
+                    finished = releases["processing-done"].is_set()
+                    if "-bad-" in mode and read_number == 1:
+                        self.reply_agent_processing_failure(mode)
+                        return
+                    if ("-bad-" in mode or mode.endswith("-stale")) and read_number == 2:
+                        if not self.wait_for_agent_phase(name, "processing-retry", releases["processing-retry"]):
+                            self.reply(504, {"success": False, "data": None})
+                            return
+                    if mode.endswith("-stale") and read_number == 1:
+                        self.reply(200, {"success": True, "message": "", "data": value})
+                        return
+                    result = "新的请求已完成" if mode.endswith("-stale") else "后台任务已完成并保存结果"
+                    finished = finished or mode.endswith("-stale")
+                    value = {"session_id": sid, "title": "合成科幻推荐", "is_processing": not finished,
+                             "messages": [{"id": "processing-result", "role": "assistant", "status": "done", "createdAt": 2000,
+                                           "content": result, "tools": [],
+                                           "segments": [{"type": "text", "content": result}],
+                                           "attachments": [], "choices": []}] if finished else []}
+                    if mode.endswith("-stop-alias") and sid == "sess-canonical":
+                        value["client_session_id"] = "sess-1"
         elif endpoint in {
             "api/v1/discover/source",
             "api/v1/recommend/tmdb_trending",
@@ -2771,6 +2882,61 @@ export async function get(moduleName) {
             self.server.profiles[name]["counts"][f"agent-{phase}-{'released' if released else 'timeout'}"] += 1
         return released
 
+    def agent_processing_boundary_detail(self, name, mode, session_id):
+        """新边界各自冻结原 GET 和事件，不重置认证前在途请求或代替 Store 决定提交。"""
+        if mode not in {
+            "agent-processing-false-eof-callback", "agent-processing-false-eof-manual",
+            "agent-processing-false-eof-nonempty", "agent-processing-false-eof-auth",
+            "agent-processing-false-eof-parallel",
+            "agent-processing-false-eof-ack-explicit-done", "agent-processing-false-eof-ack-explicit-error",
+            "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
+        } or session_id != "sess-1":
+            return False
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            if profile.get("agent_recovery_stage") != "recovering":
+                return False
+            profile["counts"]["agent-processing-recovery-read"] += 1
+            ordinal = profile["counts"]["agent-processing-recovery-read"]
+            releases = self.server.agent_phase_release[name]
+            if mode.endswith("-manual"):
+                phase = "processing-check" if ordinal == 1 else "processing-retry" if ordinal == 2 else "processing-final"
+            elif mode.endswith("-callback") or "-eof-ack-" in mode:
+                phase = "processing-check" if ordinal == 1 else "processing-retry"
+            else:
+                phase = "processing-check"
+            release = releases[phase]
+        if mode.endswith("-auth"):
+            value = agent_processing_history(session_id, False, "旧认证状态快照不能覆盖新会话")
+        elif mode.endswith("-manual"):
+            value = agent_processing_history(session_id, ordinal == 2,
+                "旧quiet状态快照不能覆盖手动读取" if ordinal == 1 else
+                "手动读取仍在运行" if ordinal == 2 else "后台任务已完成并保存结果")
+        elif mode.endswith("-callback"):
+            value = agent_processing_history(session_id, ordinal == 1,
+                None if ordinal == 1 else "已收到「合成后续命令」，推荐观看《合成电影 101》。")
+        elif "-eof-ack-" in mode:
+            value = agent_processing_history(session_id, ordinal == 1,
+                None if ordinal == 1 else "后台任务已完成并保存结果")
+        else:
+            value = None
+        if not self.wait_for_agent_phase(name, phase, release):
+            self.reply(504, {"success": False, "message": "合成状态确认未放行", "data": None})
+            return True
+        if value is None:
+            finished = releases["processing-done"].is_set()
+            if mode.endswith("-parallel"):
+                value = (agent_processing_parallel_history(session_id) if finished else
+                         agent_processing_history(session_id, True))
+            else:
+                value = agent_processing_history(session_id, not finished,
+                    "后台任务已完成并保存结果" if finished else "后台已保存的中间结果")
+        if mode.endswith("-auth") and ordinal == 1:
+            self.reply_agent_processing_auth_snapshot(name, value)
+            return True
+        self.reply(200, {"success": True, "message": "", "data": value})
+        return True
+
     def agent_callback_endpoint(self, name, body):
         """返回业务拒绝、畸形或完整选择回执；重复成功仍为 false，检验客户端单次续发。"""
         with self.server.lock:
@@ -2790,7 +2956,7 @@ export async function get(moduleName) {
         except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False, "message": "合成选择归属不匹配", "data": None})
             return
-        if mode == "agent-callback-delayed" and not self.wait_for_agent_phase(name, "callback", release):
+        if mode in {"agent-callback-delayed", "agent-processing-false-eof-callback"} and not self.wait_for_agent_phase(name, "callback", release):
             self.reply(504, {"success": False, "message": "合成回调未放行", "data": None})
             return
         if mode == "agent-callback-rejected":
@@ -2921,6 +3087,8 @@ export async function get(moduleName) {
                 self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "主流后段"})
             elif mode == "agent-malformed-event":
                 # 已知事件的嵌套数据故意畸形，客户端必须先完整校验，再推进 timeline。
+                with self.server.lock:
+                    self.server.profiles[name]["agent_recovery_stage"] = "recovering"
                 display = {"id": "malformed-user", "role": "user", "createdAt": "invalid-time", "status": "done",
                            "content": "不应插入的用户", "tools": [], "segments": [{"type": "text", "content": "不应插入的用户"}],
                            "attachments": [], "choices": [], "steering_message_id": "malformed-steering"}
@@ -2939,6 +3107,93 @@ export async function get(moduleName) {
                 self.write_agent_frame("[DONE]")
             except (BrokenPipeError, ConnectionResetError):
                 pass
+
+    def agent_processing_concurrent_stream(self, name, mode, payload, ordinal):
+        """恢复需求与第二条真实连接并存；普通并行和 steering ACK 分别受独立业务屏障控制。"""
+        parallel = mode == "agent-processing-false-eof-parallel"
+        acknowledgment = mode.startswith("agent-processing-false-eof-ack-")
+        if ordinal < 2 or not (parallel or acknowledgment):
+            return False
+        sid = payload.get("session_id") or "sess-live"
+        assistant_id = f"assistant-server-{ordinal}"
+        phase = "parallel" if parallel else "ack"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name][phase]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if acknowledgment:
+            self.send_header("X-MoviePilot-Agent-Control", "steering")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            if parallel:
+                self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "并行流前段"})
+            elif "-explicit-" in mode:
+                self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+                self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
+                                        "content": payload.get("text") or ""})
+            if not self.wait_for_agent_phase(name, phase, release):
+                self.write_agent_frame({"type": "error", "assistant_message_id": assistant_id, "message": "合成并发阶段未放行"})
+                return True
+            if parallel:
+                for status in ("running", "done"):
+                    self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
+                                            "tool_id": "tool-parallel", "tool_name": "search",
+                                            "message": "并行检索完成", "status": status})
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "并行流后段"})
+            terminal = {"type": "error" if acknowledgment and mode.endswith("-error") else "done",
+                        "assistant_message_id": assistant_id}
+            if terminal["type"] == "error":
+                terminal["message"] = "合成补充指令未被接受，后台状态仍需确认。"
+            self.write_agent_frame(terminal)
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-parallel-terminal-sent" if parallel else "agent-ack-terminal-sent"] += 1
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-concurrent-client-disconnected"] += 1
+        finally:
+            try:
+                self.write_agent_frame("[DONE]")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-parallel-http-finished" if parallel else "agent-processing-ack-http-finished"] += 1
+        return True
+
+    def agent_processing_stream(self, name, mode, sid, ordinal):
+        """主动断开未完成 SSE；后台状态独立通过详情 GET 确认，不伪造 done 或运输哨兵。"""
+        assistant_id = f"assistant-server-{ordinal}"
+        with self.server.lock:
+            release = self.server.agent_phase_release[name]["main"]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if mode.endswith("-network"):
+            # 声明未发完的响应体，制造真实 URLSession 运输失败而非正常 EOF。
+            self.send_header("Content-Length", "1048576")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
+            if mode.endswith("-stale") and ordinal == 2:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "新的请求已完成"})
+                self.write_agent_frame({"type": "done", "assistant_message_id": assistant_id})
+                return
+            self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "断流前保留正文"})
+            if not self.wait_for_agent_phase(name, "main", release):
+                return
+            with self.server.lock:
+                self.server.profiles[name]["agent_recovery_stage"] = "recovering"
+                self.server.profiles[name]["counts"]["agent-processing-stream-interrupted"] += 1
+            if "-malformed" in mode:
+                self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": {"invalid": True}})
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.profiles[name]["counts"]["agent-processing-client-disconnected"] += 1
 
     def write_agent_frame(self, value, event=None):
         """每帧立即刷新到真实网络，named 保护事件故意不附 type 或 assistant 身份。"""
@@ -2967,7 +3222,12 @@ export async function get(moduleName) {
         except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False})
             return
-        if mode.startswith("agent-callback-"):
+        if self.agent_processing_concurrent_stream(name, mode, payload, ordinal):
+            return
+        if mode.startswith("agent-processing-") and not (mode == "agent-processing-false-eof-callback" and ordinal > 1):
+            self.agent_processing_stream(name, mode, sid, ordinal)
+            return
+        if mode.startswith("agent-callback-") or mode == "agent-processing-false-eof-callback":
             with self.server.lock:
                 counts = profile["counts"]
                 counts["agent-followup-echo-false"] += payload.get("echo_user") is False
@@ -3105,11 +3365,44 @@ export async function get(moduleName) {
         self.reply(200, {"success": True, "message": "", "data": summary})
 
     def agent_stop_endpoint(self, name, endpoint):
-        """单次响应停止 Agent 任务请求。"""
+        """停止回执与本地断流独立；合成延迟、失败和严格 Bool 回执供实际页面验收。"""
         with self.server.lock:
             profile = self.server.profiles[name]
             profile["counts"][f"POST {endpoint}"] += 1
+            mode = profile["mode"]
+            release = self.server.agent_phase_release[name]["processing-stop"]
+            if "-stop-" in mode:
+                profile["agent_recovery_stage"] = "recovering"
+        if mode.startswith("agent-processing-") and "-stop-" in mode:
+            if not self.wait_for_agent_phase(name, "processing-stop", release):
+                self.reply(504, {"success": False, "message": "合成停止未放行", "data": None})
+                return
+            if mode.endswith("-failed"):
+                self.reply(503, {"success": False, "message": "合成停止失败", "data": None})
+            else:
+                stopped = "true" if mode.endswith("-malformed") else mode.endswith("-true")
+                self.reply(200, {"success": True, "message": "", "data": {"stopped": stopped, "metadata": "保留扩展字段"}})
+            return
         self.reply(200, {"success": True, "message": "已停止", "data": {"stopped": True}})
+
+    def reply_agent_processing_failure(self, mode):
+        """只让首次状态确认失败，后续真实 GET 仍由独立完成屏障给出 true 或 false。"""
+        if mode.endswith("-bad-http"):
+            self.reply(503, {"success": False, "message": "合成确认暂不可用", "data": None})
+        elif mode.endswith("-bad-business"):
+            self.reply(200, {"success": False, "message": "合成确认被拒绝", "data": None})
+        elif mode.endswith("-bad-dto"):
+            self.reply(200, {"success": True, "message": "", "data": {"session_id": "sess-1", "messages": [], "is_processing": "false"}})
+        else:
+            data = b'{"success":true,"data":'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def agent_session_delete_endpoint(self, name, endpoint):
         """单次删除指定 Agent 历史会话。"""
@@ -3806,6 +4099,15 @@ export async function get(moduleName) {
         elif mode == "otp" and fields.get("otp_password") != ["012345"]:
             self.reply(401, {"success": False, "data": {"mfa_methods": ["otp"]}}, {"X-MFA-Required": "true"})
         else:
+            if mode == "agent-processing-false-eof-auth":
+                with self.server.lock:
+                    profile = self.server.profiles[name]
+                    profile["counts"]["agent-processing-auth-login"] += 1
+                    if profile["counts"]["agent-processing-auth-login"] >= 2:
+                        # 同值令牌的新认证仅替换新读取快照，旧事件与旧响应保持在途等待。
+                        profile.pop("agent_recovery_stage", None)
+                        profile["agent_sessions"] = [agent_processing_history(
+                            "sess-1", False, "新认证会话独立历史")]
             self.reply(200, {
                 "access_token": f"synthetic-native-{name}", "token_type": "bearer",
                 "user_id": 10 if name == "a" else 20, "user_name": f"native-{name}",
@@ -3840,12 +4142,30 @@ export async function get(moduleName) {
         return permissions
 
 
-def main():
-    """显式命令启动回环服务，退出不保存任何认证输入。"""
+def agent_phase_timeout_argument(value):
+    """阶段超时只接受大于零且不超过 180 秒的有限值，防止夹具无限等待。"""
+    try:
+        timeout = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("阶段超时必须是 (0, 180] 内的秒数") from error
+    if not 0 < timeout <= 180:
+        raise argparse.ArgumentTypeError("阶段超时必须是 (0, 180] 内的秒数")
+    return timeout
+
+
+def parse_arguments(argv=None):
+    """解析回环端口与有上限的阶段超时，默认保持已有 45 秒等待合同。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5330)
-    args = parser.parse_args()
+    parser.add_argument("--agent-phase-timeout", type=agent_phase_timeout_argument, default=45)
+    return parser.parse_args(argv)
+
+
+def main():
+    """显式命令启动回环服务，退出不保存任何认证输入。"""
+    args = parse_arguments()
     server = NativeFixture(args.port)
+    server.agent_phase_timeout = args.agent_phase_timeout
     print(f"Native API-only fixture: 127.0.0.1:{server.server_port}", flush=True)
     try:
         server.serve_forever()

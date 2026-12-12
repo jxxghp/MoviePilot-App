@@ -1,11 +1,17 @@
 """用真实回环 HTTP 验证夹具没有前端兜底、跨实例令牌或自动初始化捷径。"""
 
 import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
+from http.client import IncompleteRead
+import io
 import json
 from pathlib import Path
+import socket
+import struct
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -592,6 +598,565 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(result[2]["continuation_message_id"], "assistant-continuation")
         self.assertEqual(result[-1]["assistant_message_id"], "assistant-continuation")
 
+    def test_agent_processing_recovery_uses_independent_authority_after_incomplete_stream(self):
+        """四种断流场景无终态和哨兵；只有独立 GET 屏障能给出 true 到 false 的权威状态。"""
+        for initial in ("false", "true"):
+            for ending in ("eof", "malformed"):
+                with self.subTest(initial=initial, ending=ending):
+                    self.configure_agent_mode(f"agent-processing-{initial}-{ending}")
+                    _, before = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                    self.assertEqual(before["data"]["is_processing"], initial == "true")
+                    chunks, failures, detail = [], [], []
+
+                    def read_stream():
+                        """仅记录真实网络字节，不把 EOF 伪装成完成事件。"""
+                        try:
+                            request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"test"}',
+                                              headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+                            with urlopen(request, timeout=5) as response:
+                                chunks.append(response.read().decode())
+                        except Exception as error:
+                            failures.append(error)
+
+                    def read_detail():
+                        """使用独立连接读取被确认屏障扣住的后台状态。"""
+                        try:
+                            detail.append(self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a"))
+                        except Exception as error:
+                            failures.append(error)
+
+                    stream = threading.Thread(target=read_stream, daemon=True)
+                    query = threading.Thread(target=read_detail, daemon=True)
+                    stream.start()
+                    try:
+                        self.wait_for_agent_count("agent-main-waiting")
+                        self.release_agent_phase("main")
+                        stream.join(timeout=2)
+                        self.assertFalse(stream.is_alive())
+                        self.assertEqual(failures, [])
+                        self.assertNotIn("[DONE]", chunks[0])
+                        events = [json.loads(line[6:]) for line in chunks[0].splitlines() if line.startswith("data: ")]
+                        self.assertEqual([event["type"] for event in events],
+                                         ["start", "delta"] + (["delta"] if ending == "malformed" else []))
+                        self.assertEqual(events[1]["content"], "断流前保留正文")
+                        query.start()
+                        self.wait_for_agent_count("agent-processing-check-waiting")
+                        self.assertTrue(query.is_alive())
+                        self.assertEqual(detail, [])
+                        self.release_agent_phase("processing-check")
+                        query.join(timeout=2)
+                        self.assertFalse(query.is_alive())
+                        self.assertEqual(failures, [])
+                        self.assertTrue(detail[0][1]["data"]["is_processing"])
+                        self.assertEqual(detail[0][1]["data"]["messages"], [])
+                        self.release_agent_phase("processing-done")
+                        _, final = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                        self.assertFalse(final["data"]["is_processing"])
+                        self.assertEqual(final["data"]["messages"][0]["content"], "后台任务已完成并保存结果")
+                        self.assert_agent_contract("SessionDetail", final["data"])
+                    finally:
+                        self.release_agent_phase("main")
+                        self.release_agent_phase("processing-check")
+                        self.release_agent_phase("processing-done")
+                        stream.join(timeout=2)
+                        if query.ident is not None:
+                            query.join(timeout=2)
+
+    def interrupt_agent_processing_eof_fixture(self, mode):
+        """经真实主连接进入恢复阶段；保留合法初始历史，不用控制端直接伪造断流状态。"""
+        self.configure_agent_mode(mode)
+        status, initial = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assert_agent_contract("SessionDetail", initial["data"])
+        self.assertIs(initial["data"]["is_processing"], False)
+        chunks, failures = [], []
+
+        def read_stream():
+            """读取未完成 HTTP SSE 的原字节，异常单独交回主测试线程。"""
+            try:
+                request = Request(self.base + "/a/api/v1/message/agent/stream",
+                                  data=b'{"session_id":"sess-1","text":"test"}',
+                                  headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+                with urlopen(request, timeout=5) as response:
+                    chunks.append(response.read().decode())
+            except Exception as error:
+                failures.append(error)
+
+        worker = threading.Thread(target=read_stream, daemon=True)
+        worker.start()
+        try:
+            self.wait_for_agent_count("agent-main-waiting")
+            self.assertTrue(worker.is_alive())
+            self.assertEqual(chunks, [])
+            self.release_agent_phase("main")
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
+            self.assertEqual(len(chunks), 1)
+            self.assertNotIn("[DONE]", chunks[0])
+            events = [json.loads(line[6:]) for line in chunks[0].splitlines() if line.startswith("data: ")]
+            self.assertEqual([event["type"] for event in events], ["start", "delta"])
+            for event in events:
+                self.assert_agent_contract("Event", event)
+            self.assertEqual(events[1]["content"], "断流前保留正文")
+        finally:
+            self.release_agent_phase("main")
+            worker.join(timeout=2)
+        return initial["data"]
+
+    def start_agent_processing_detail(self):
+        """启动独立真实详情连接，保留结果和运输异常以验证阶段握手。"""
+        responses, failures = [], []
+
+        def read_detail():
+            """详情线程不提交任何客户端状态，只记录服务端实际返回值。"""
+            try:
+                responses.append(self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a"))
+            except Exception as error:
+                failures.append(error)
+
+        worker = threading.Thread(target=read_detail, daemon=True)
+        worker.start()
+        return worker, responses, failures
+
+    def finish_agent_processing_detail(self, read):
+        """仅在显式释放之后等待响应，校验其严格详情合同并返回完整快照。"""
+        worker, responses, failures = read
+        worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(len(responses), 1)
+        status, response = responses[0]
+        self.assertEqual(status, 200)
+        self.assertTrue(response["success"])
+        self.assert_agent_contract("SessionDetail", response["data"])
+        return response["data"]
+
+    def test_agent_processing_callback_keeps_old_query_and_receipt_independent(self):
+        """旧 quiet GET 可跨越真实回调和完成续流；新确认必须等待独立 retry 屏障。"""
+        initial = self.interrupt_agent_processing_eof_fixture("agent-processing-false-eof-callback")
+        self.assertEqual(initial["messages"][1]["choices"][0]["status"], "pending")
+        old = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        receipts, failures = [], []
+
+        def read_callback():
+            """沿生产选择端点取得严格回执，不让夹具替客户端发起续流。"""
+            try:
+                receipts.append(self.callback_request())
+            except Exception as error:
+                failures.append(error)
+
+        callback = threading.Thread(target=read_callback, daemon=True)
+        callback.start()
+        self.wait_for_agent_count("agent-callback-waiting")
+        self.assertTrue(old[0].is_alive())
+        self.assertTrue(callback.is_alive())
+        _, before = self.request("/__native/stats")
+        self.assertEqual(before["a"]["POST api/v1/message/agent/stream"], 1)
+        self.release_agent_phase("callback")
+        callback.join(timeout=2)
+        self.assertFalse(callback.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(receipts[0][0], 200)
+        self.assert_agent_contract("CallbackResponse", receipts[0][1])
+        receipt = receipts[0][1]["data"]
+        self.assertFalse(receipt["already_selected"])
+        events = self.agent_stream_events({
+            "session_id": receipt["session_id"], "text": receipt["message"], "echo_user": False,
+            "original_message_id": receipt["original_message_id"], "choice_selection": receipt["choice_selection"],
+        })
+        self.assertEqual([event["type"] for event in events], ["start", "tool", "tool", "delta", "delta", "done"])
+        self.assertEqual(events[-1]["assistant_message_id"], "assistant-server-2")
+        self.assertTrue(old[0].is_alive())
+        self.assertEqual(old[1], [])
+        self.release_agent_phase("processing-check")
+        stale = self.finish_agent_processing_detail(old)
+        self.assertIs(stale["is_processing"], True)
+        self.assertEqual(stale["messages"], [])
+        fresh = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-retry-waiting")
+        self.release_agent_phase("processing-check")
+        self.assertTrue(fresh[0].is_alive())
+        self.assertEqual(fresh[1], [])
+        self.release_agent_phase("processing-retry")
+        final = self.finish_agent_processing_detail(fresh)
+        self.assertIs(final["is_processing"], False)
+        self.assertEqual(final["messages"][0]["content"], "已收到「合成后续命令」，推荐观看《合成电影 101》。")
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/callback"], 1)
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 2)
+        self.assertEqual(counts["a"]["agent-processing-recovery-read"], 2)
+        for key in ("agent-followup-echo-false", "agent-followup-original-m2", "agent-followup-session-sess-1",
+                    "agent-followup-selection-complete"):
+            self.assertEqual(counts["a"][key], 1)
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_processing_manual_reads_use_three_independent_phases(self):
+        """手动读取可先于旧 quiet GET 完成，随后第三次确认只能由 final 放行。"""
+        self.interrupt_agent_processing_eof_fixture("agent-processing-false-eof-manual")
+        old = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        manual = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-retry-waiting")
+        self.assertTrue(old[0].is_alive())
+        self.assertTrue(manual[0].is_alive())
+        self.release_agent_phase("processing-retry")
+        current = self.finish_agent_processing_detail(manual)
+        self.assertIs(current["is_processing"], True)
+        self.assertEqual(current["messages"][0]["content"], "手动读取仍在运行")
+        self.assertTrue(old[0].is_alive())
+        self.assertEqual(old[1], [])
+        self.release_agent_phase("processing-check")
+        stale = self.finish_agent_processing_detail(old)
+        self.assertIs(stale["is_processing"], False)
+        self.assertEqual(stale["messages"][0]["content"], "旧quiet状态快照不能覆盖手动读取")
+        fresh = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-final-waiting")
+        self.release_agent_phase("processing-retry")
+        self.assertTrue(fresh[0].is_alive())
+        self.assertEqual(fresh[1], [])
+        self.release_agent_phase("processing-final")
+        final = self.finish_agent_processing_detail(fresh)
+        self.assertIs(final["is_processing"], False)
+        self.assertEqual(final["messages"][0]["content"], "后台任务已完成并保存结果")
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-processing-recovery-read"], 3)
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
+        for phase in ("processing-check", "processing-retry", "processing-final"):
+            self.assertEqual(counts["a"][f"agent-{phase}-waiting"], 1)
+
+    def test_agent_processing_nonempty_true_snapshot_precedes_final_false(self):
+        """独立 true GET 本身携带完整中间正文，完成屏障只影响后续 false 快照。"""
+        self.interrupt_agent_processing_eof_fixture("agent-processing-false-eof-nonempty")
+        query = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        self.assertTrue(query[0].is_alive())
+        self.assertEqual(query[1], [])
+        self.release_agent_phase("processing-check")
+        current = self.finish_agent_processing_detail(query)
+        self.assertIs(current["is_processing"], True)
+        self.assertEqual(current["messages"][0]["content"], "后台已保存的中间结果")
+        self.release_agent_phase("processing-done")
+        final = self.finish_agent_processing_detail(self.start_agent_processing_detail())
+        self.assertIs(final["is_processing"], False)
+        self.assertEqual(final["messages"][0]["content"], "后台任务已完成并保存结果")
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-processing-recovery-read"], 2)
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
+
+    def test_agent_processing_same_token_relogin_preserves_old_inflight_response(self):
+        """同值令牌的新登录更新后续历史，旧 GET 保持阻塞且放行后仍返回冻结旧快照。"""
+        self.configure_agent_mode("agent-processing-false-eof-auth")
+        login_path = "/a/api/v1/login/access-token"
+        login_body = b"username=native-a&password=fixture-a123&otp_password="
+        form = "application/x-www-form-urlencoded"
+        status, first_login = self.request(login_path, login_body, content=form)
+        self.assertEqual(status, 200)
+        # 本用例不能调用会重置配置的通用启动 helper，否则第一次登录计数会丢失。
+        stream = Request(self.base + "/a/api/v1/message/agent/stream",
+                         data=b'{"session_id":"sess-1","text":"auth"}',
+                         headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        self.release_agent_phase("main")
+        with urlopen(stream, timeout=5) as response:
+            raw = response.read().decode()
+        self.assertNotIn("[DONE]", raw)
+        events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
+        self.assertEqual([event["type"] for event in events], ["start", "delta"])
+        for event in events:
+            self.assert_agent_contract("Event", event)
+        old = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        old_release = self.server.agent_phase_release["a"]["processing-check"]
+        self.assertFalse(old_release.is_set())
+        status, next_login = self.request(login_path, login_body, content=form)
+        self.assertEqual(status, 200)
+        self.assertEqual(first_login["access_token"], next_login["access_token"])
+        self.assertIs(self.server.agent_phase_release["a"]["processing-check"], old_release)
+        self.assertFalse(old_release.is_set())
+        self.assertTrue(old[0].is_alive())
+        self.assertEqual(old[1], [])
+        status, sessions = self.request("/a/api/v1/message/agent/sessions", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertEqual([row["session_id"] for row in sessions["data"]], ["sess-1"])
+        current = self.finish_agent_processing_detail(self.start_agent_processing_detail())
+        self.assertEqual(current["messages"][0]["content"], "新认证会话独立历史")
+        self.assertIs(current["is_processing"], False)
+        self.assertTrue(old[0].is_alive())
+        _, held = self.request("/__native/stats")
+        self.assertEqual(held["a"]["agent-processing-auth-login"], 2)
+        self.assertEqual(held["a"]["agent-processing-recovery-read"], 1)
+        self.assertNotIn("agent-processing-check-released", held["a"])
+        self.release_agent_phase("processing-check")
+        stale = self.finish_agent_processing_detail(old)
+        self.assertIs(stale["is_processing"], False)
+        self.assertEqual(stale["messages"][0]["content"], "旧认证状态快照不能覆盖新会话")
+        _, delivered = self.request("/__native/stats")
+        self.assertEqual(delivered["a"]["agent-processing-auth-response-written"], 1)
+        self.assertEqual(delivered["a"]["agent-processing-auth-response-disconnected"], 0)
+        self.assertIs(type(delivered["a"]["agent-processing-auth-response-written"]), int)
+        self.assertIs(type(delivered["a"]["agent-processing-auth-response-disconnected"]), int)
+        after = self.finish_agent_processing_detail(self.start_agent_processing_detail())
+        self.assertEqual(after, current)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["POST api/v1/login/access-token"], 2)
+        self.assertEqual(counts["a"]["agent-processing-recovery-read"], 1)
+        self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 1)
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_processing_auth_snapshot_counts_reset_client_connection(self):
+        """真回环 GET 已进入旧认证屏障后主动 RST，只增加断连整数而绝不记作写成。"""
+        self.interrupt_agent_processing_eof_fixture("agent-processing-false-eof-auth")
+        client = socket.create_connection(("127.0.0.1", self.server.server_port), timeout=5)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        client.sendall(
+            b"GET /a/api/v1/message/agent/sessions/sess-1 HTTP/1.1\r\n"
+            b"Host: 127.0.0.1\r\n"
+            b"Authorization: Bearer synthetic-native-a\r\n"
+            b"Connection: keep-alive\r\n\r\n"
+        )
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        client.close()
+        self.release_agent_phase("processing-check")
+        counts = self.wait_for_agent_count("agent-processing-auth-response-disconnected")
+        self.assertEqual(counts["a"]["agent-processing-auth-response-disconnected"], 1)
+        self.assertEqual(counts["a"].get("agent-processing-auth-response-written", 0), 0)
+        self.assertIs(type(counts["a"]["agent-processing-auth-response-disconnected"]), int)
+        self.assertIs(type(counts["a"]["agent-processing-auth-response-written"]), int)
+
+    def open_agent_processing_response(self, body):
+        """打开真实 SSE 并立即交回响应，允许测试分批消费与控制并发 HTTP 生命周期。"""
+        request = Request(self.base + "/a/api/v1/message/agent/stream", data=json.dumps(body).encode(),
+                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+        response = urlopen(request, timeout=5)
+        self.assertEqual(response.headers.get_content_type(), "text/event-stream")
+        return response
+
+    def read_agent_contract_frame(self, response):
+        """逐帧读取已刷新网络字节；哨兵单列，普通事件必须符合共享 schema。"""
+        while True:
+            line = response.readline()
+            self.assertNotEqual(line, b"", "期望 SSE 帧时出现提前 EOF")
+            if line.startswith(b"data: "):
+                value = line[6:].decode().strip()
+                self.assertEqual(response.readline(), b"\n", "合成 SSE 单行帧必须以空行分隔")
+                if value == "[DONE]":
+                    return value
+                event = json.loads(value)
+                self.assert_agent_contract("Event", event)
+                return event
+
+    def test_agent_processing_parallel_stream_finishes_before_independent_confirmation(self):
+        """A 断流后 B 的真实连接仍开放；B 完成工具和正文后才独立查询最终完整历史。"""
+        self.configure_agent_mode("agent-processing-false-eof-parallel")
+        status, initial = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+        self.assertEqual(status, 200)
+        self.assertIs(initial["data"]["is_processing"], False)
+        self.assert_agent_contract("SessionDetail", initial["data"])
+        with self.open_agent_processing_response({"session_id": "sess-1", "text": "main"}) as main:
+            main_events = [self.read_agent_contract_frame(main), self.read_agent_contract_frame(main)]
+            self.assertEqual([event["type"] for event in main_events], ["start", "delta"])
+            self.assertEqual(main_events[1]["content"], "断流前保留正文")
+            self.wait_for_agent_count("agent-main-waiting")
+            with self.open_agent_processing_response({"session_id": "sess-1", "text": "parallel"}) as parallel:
+                before = [self.read_agent_contract_frame(parallel), self.read_agent_contract_frame(parallel)]
+                self.assertEqual([event["type"] for event in before], ["start", "delta"])
+                self.assertEqual(before[1]["content"], "并行流前段")
+                self.assertEqual(before[0]["assistant_message_id"], "assistant-server-2")
+                self.wait_for_agent_count("agent-parallel-waiting")
+                self.release_agent_phase("main")
+                self.assertNotIn("[DONE]", main.read().decode())
+                held = self.wait_for_agent_count("agent-processing-stream-interrupted")
+                self.assertEqual(held["a"].get("agent-processing-recovery-read", 0), 0)
+                self.assertNotIn("agent-parallel-terminal-sent", held["a"])
+                self.assertNotIn("agent-parallel-http-finished", held["a"])
+                self.assertEqual(held["a"]["POST api/v1/message/agent/stream"], 2)
+                self.release_agent_phase("parallel")
+                tail = [self.read_agent_contract_frame(parallel) for _ in range(4)]
+                self.assertEqual([event["type"] for event in tail], ["tool", "tool", "delta", "done"])
+                self.assertEqual([tail[index]["status"] for index in (0, 1)], ["running", "done"])
+                self.assertEqual(tail[2]["content"], "并行流后段")
+                self.assertTrue(all(event["assistant_message_id"] == "assistant-server-2" for event in tail))
+                self.assertEqual(self.read_agent_contract_frame(parallel), "[DONE]")
+                self.assertEqual(parallel.read(), b"")
+        settled = self.wait_for_agent_count("agent-parallel-http-finished")
+        self.assertEqual(settled["a"].get("agent-processing-recovery-read", 0), 0)
+        query = self.start_agent_processing_detail()
+        self.wait_for_agent_count("agent-processing-check-waiting")
+        self.assertTrue(query[0].is_alive())
+        self.release_agent_phase("processing-check")
+        current = self.finish_agent_processing_detail(query)
+        self.assertIs(current["is_processing"], True)
+        self.assertEqual(current["messages"], [])
+        self.release_agent_phase("processing-done")
+        final = self.finish_agent_processing_detail(self.start_agent_processing_detail())
+        self.assertIs(final["is_processing"], False)
+        self.assertEqual([message["id"] for message in final["messages"]], ["assistant-server-1", "assistant-server-2"])
+        self.assertEqual([message["content"] for message in final["messages"]],
+                         ["断流前保留正文", "并行流前段并行流后段"])
+        self.assertEqual(final["messages"][1]["tools"][0]["status"], "done")
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["agent-processing-recovery-read"], 2)
+        self.assertEqual(counts["a"]["agent-parallel-terminal-sent"], 1)
+        self.assertEqual(counts["a"]["agent-parallel-http-finished"], 1)
+        self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_processing_ack_preserves_held_query_until_explicit_terminal(self):
+        """四种 steering ACK 在终态前扣住，旧确认可先返回；终态之后还需独立 retry 权威。"""
+        for kind in ("explicit", "direct"):
+            for terminal in ("done", "error"):
+                with self.subTest(kind=kind, terminal=terminal):
+                    self.interrupt_agent_processing_eof_fixture(f"agent-processing-false-eof-ack-{kind}-{terminal}")
+                    old = self.start_agent_processing_detail()
+                    self.wait_for_agent_count("agent-processing-check-waiting")
+                    with self.open_agent_processing_response({"session_id": "sess-1", "text": "补充指令"}) as acknowledgment:
+                        self.assertEqual(acknowledgment.headers.get("X-MoviePilot-Agent-Control"), "steering")
+                        if kind == "explicit":
+                            start = self.read_agent_contract_frame(acknowledgment)
+                            queued = self.read_agent_contract_frame(acknowledgment)
+                            self.assertEqual(start, {"type": "start", "session_id": "sess-1", "assistant_message_id": "assistant-server-2"})
+                            self.assertEqual(queued["type"], "steering")
+                            self.assertEqual(queued["status"], "queued")
+                        held = self.wait_for_agent_count("agent-ack-waiting")
+                        self.assertTrue(old[0].is_alive())
+                        self.assertEqual(old[1], [])
+                        self.assertNotIn("agent-ack-terminal-sent", held["a"])
+                        self.assertNotIn("agent-processing-ack-http-finished", held["a"])
+                        self.release_agent_phase("processing-check")
+                        stale = self.finish_agent_processing_detail(old)
+                        self.assertIs(stale["is_processing"], True)
+                        self.assertEqual(stale["messages"], [])
+                        _, pending = self.request("/__native/stats")
+                        self.assertEqual(pending["a"]["agent-processing-recovery-read"], 1)
+                        self.assertNotIn("agent-ack-terminal-sent", pending["a"])
+                        self.release_agent_phase("ack")
+                        outcome = self.read_agent_contract_frame(acknowledgment)
+                        self.assertEqual(outcome["type"], terminal)
+                        self.assertEqual(outcome["assistant_message_id"], "assistant-server-2")
+                        if terminal == "error":
+                            self.assertEqual(outcome["message"], "合成补充指令未被接受，后台状态仍需确认。")
+                        self.assertEqual(self.read_agent_contract_frame(acknowledgment), "[DONE]")
+                        self.assertEqual(acknowledgment.read(), b"")
+                    settled = self.wait_for_agent_count("agent-processing-ack-http-finished")
+                    self.assertEqual(settled["a"]["agent-processing-recovery-read"], 1)
+                    query = self.start_agent_processing_detail()
+                    self.wait_for_agent_count("agent-processing-retry-waiting")
+                    self.assertTrue(query[0].is_alive())
+                    self.assertEqual(query[1], [])
+                    self.release_agent_phase("processing-retry")
+                    final = self.finish_agent_processing_detail(query)
+                    self.assertIs(final["is_processing"], False)
+                    self.assertEqual(final["messages"][0]["content"], "后台任务已完成并保存结果")
+                    _, counts = self.request("/__native/stats")
+                    self.assertEqual(counts["a"]["POST api/v1/message/agent/stream"], 2)
+                    self.assertEqual(counts["a"]["agent-processing-recovery-read"], 2)
+                    self.assertEqual(counts["a"]["agent-ack-terminal-sent"], 1)
+                    self.assertEqual(counts["a"]["agent-processing-ack-http-finished"], 1)
+                    self.assertEqual(counts["unexpected"], {})
+
+    def test_agent_phase_timeout_cli_default_bounds_and_server_wiring(self):
+        """CLI 默认 45 秒，UI 可显式选 90 秒；零、负值、非有限及超上限值必须失败。"""
+        self.assertEqual(MODULE.parse_arguments([]).agent_phase_timeout, 45)
+        self.assertEqual(MODULE.parse_arguments(["--agent-phase-timeout", "90"]).agent_phase_timeout, 90)
+        self.assertEqual(MODULE.parse_arguments(["--agent-phase-timeout", "180"]).agent_phase_timeout, 180)
+        self.assertEqual(MODULE.parse_arguments(["--agent-phase-timeout", "0.01"]).agent_phase_timeout, 0.01)
+        for invalid in ("0", "-1", "180.1", "nan", "inf", "text"):
+            with self.subTest(invalid=invalid), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    MODULE.parse_arguments(["--agent-phase-timeout", invalid])
+                self.assertEqual(caught.exception.code, 2)
+        with patch.object(MODULE, "NativeFixture") as factory, patch("sys.argv", ["native-v2-fixture.py", "--port", "0", "--agent-phase-timeout", "90"]), redirect_stdout(io.StringIO()):
+            factory.return_value.serve_forever.side_effect = KeyboardInterrupt
+            MODULE.main()
+            factory.assert_called_once_with(0)
+            self.assertEqual(factory.return_value.agent_phase_timeout, 90)
+            factory.return_value.server_close.assert_called_once_with()
+
+    def test_agent_processing_network_failure_is_truncated_transport(self):
+        """声明大于实际字节数的真实 HTTP SSE 必须抛运输异常，不能冒充正常 EOF 或 done。"""
+        for initial in ("false", "true"):
+            with self.subTest(initial=initial):
+                self.configure_agent_mode(f"agent-processing-{initial}-network")
+                self.release_agent_phase("main")
+                request = Request(self.base + "/a/api/v1/message/agent/stream", data=b'{"session_id":"sess-1","text":"network"}',
+                                  headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+                with urlopen(request, timeout=5) as response:
+                    with self.assertRaises(IncompleteRead) as caught:
+                        response.read()
+                partial = caught.exception.partial.decode()
+                self.assertIn("断流前保留正文", partial)
+                self.assertNotIn("[DONE]", partial)
+                events = [json.loads(line[6:]) for line in partial.splitlines() if line.startswith("data: ")]
+                self.assertEqual([event["type"] for event in events], ["start", "delta"])
+                with self.server.lock:
+                    self.assertEqual(self.server.profiles["a"]["counts"]["agent-processing-stream-interrupted"], 1)
+
+    def test_agent_processing_failure_modes_do_not_forge_false_authority(self):
+        """首次失败响应保持原错误形状；后续 GET 受独立屏障控制，不能补成 false。"""
+        for kind in ("http", "business", "json", "dto"):
+            with self.subTest(kind=kind):
+                self.configure_agent_mode(f"agent-processing-false-eof-bad-{kind}")
+                with self.server.lock:
+                    self.server.profiles["a"]["agent_recovery_stage"] = "recovering"
+                self.release_agent_phase("processing-check")
+                if kind == "json":
+                    with self.assertRaises(json.JSONDecodeError):
+                        self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                else:
+                    status, first = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                    if kind == "http":
+                        self.assertEqual(status, 503)
+                    elif kind == "business":
+                        self.assertEqual(status, 200)
+                        self.assertFalse(first["success"])
+                    else:
+                        self.assertEqual(first["data"]["is_processing"], "false")
+                self.release_agent_phase("processing-retry")
+                _, second = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                self.assertIs(second["data"]["is_processing"], True)
+                self.release_agent_phase("processing-done")
+                _, final = self.request("/a/api/v1/message/agent/sessions/sess-1", token="synthetic-native-a")
+                self.assertIs(final["data"]["is_processing"], False)
+                self.assert_agent_contract("SessionDetail", final["data"])
+
+    def test_agent_processing_stop_receipts_are_independent_and_preserve_bad_dto(self):
+        """停止必须被单独释放，true、false、HTTP 失败和坏 Bool 均忠实返回真实网络。"""
+        for ending in ("true", "false", "failed", "malformed", "late-true", "late-false", "late-failed"):
+            with self.subTest(ending=ending):
+                self.configure_agent_mode(f"agent-processing-true-stop-{ending}")
+                responses = []
+
+                def stop():
+                    """只收集真实停止响应，不替客户端触发任何恢复读取。"""
+                    responses.append(self.request("/a/api/v1/message/agent/sessions/sess-1/stop", b"{}", token="synthetic-native-a"))
+
+                worker = threading.Thread(target=stop, daemon=True)
+                worker.start()
+                try:
+                    self.wait_for_agent_count("agent-processing-stop-waiting")
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(responses, [])
+                    self.release_agent_phase("processing-stop")
+                    worker.join(timeout=2)
+                    self.assertFalse(worker.is_alive())
+                    status, response = responses[0]
+                    if ending.endswith("failed"):
+                        self.assertEqual(status, 503)
+                    else:
+                        stopped = response["data"]["stopped"]
+                        if ending == "malformed":
+                            self.assertEqual(stopped, "true")
+                        else:
+                            self.assertIs(stopped, ending.endswith("true"))
+                        self.assertEqual(response["data"]["metadata"], "保留扩展字段")
+                    with self.server.lock:
+                        counts = self.server.profiles["a"]["counts"]
+                        self.assertEqual(counts["agent-processing-recovery-read"], 0)
+                        self.assertEqual(counts["POST api/v1/message/agent/stream"], 0)
+                finally:
+                    self.release_agent_phase("processing-stop")
+                    worker.join(timeout=2)
+
     def test_agent_explicit_ack_variants_only_close_their_own_http_response(self):
         """四种真实头与帧序列保持独立主连接；夹具不替客户端建立助手归属或处理 ACK。"""
         for kind in ("explicit", "direct"):
@@ -683,6 +1248,8 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(events[0]["display_message"]["createdAt"], "invalid-time")
         self.assertEqual(events[0]["continuation_message_id"], "malformed-continuation")
         self.assertEqual(events[1]["content"], "不应接收的尾帧")
+        self.release_agent_phase("processing-check")
+        self.release_agent_phase("processing-done")
         self.assertNotIn("malformed-user", json.dumps(self.read_agent_history(), ensure_ascii=False))
 
     def test_agent_stop_fixture_keeps_terminal_and_pending_tools_before_late_tail(self):

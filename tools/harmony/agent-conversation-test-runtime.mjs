@@ -18,6 +18,29 @@ assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compiler)
 const compiled = new Map()
 
+/** 保留真实回调的单次时钟；测试显式放行下一轮，不以零间隔循环或真实睡眠推测请求顺序。 */
+export function controlledTimers() {
+  const pending = new Map()
+  let sequence = 0
+  return {
+    /** 记录指定延时和原始回调，不启动宿主机计时器。 */
+    setTimeout(callback, delay) { const id = ++sequence; pending.set(id, { callback, delay }); return id },
+    /** 撤销指定等待，模拟系统 clearTimeout 的单次取消语义。 */
+    clearTimeout(id) { pending.delete(id) },
+    /** 只统计尚未放行的等待，便于证明没有重复调度或遗留计时器。 */
+    get size() { return pending.size },
+    /** 先移除一次任务再调用真实生产回调，下一轮必须由控制器自行登记。 */
+    runNext() {
+      const next = pending.entries().next().value
+      assert.ok(next, '没有可放行的后台确认计时器')
+      const [id, task] = next
+      assert.equal(task.delay, 2000)
+      pending.delete(id)
+      task.callback()
+    },
+  }
+}
+
 /** 对实际源码做 SDK 转译，不提取或重写生产方法体。 */
 function compile(file) {
   if (!compiled.has(file)) {
@@ -33,7 +56,7 @@ function compile(file) {
 
 /** 每个测试有独立模块与原生网络状态，避免单例或全局会话污染。 */
 export function conversationRuntime() {
-  const modules = new Map(), clients = []
+  const modules = new Map(), clients = [], timers = controlledTimers()
   const http = { RequestMethod: { POST: 'POST' }, createHttp() {
     let resolve, reject
     const completion = new Promise((yes, no) => { resolve = yes; reject = no })
@@ -66,6 +89,7 @@ export function conversationRuntime() {
     const exports = {}
     modules.set(file, exports)
     vm.runInNewContext(compile(file), { exports, Uint8Array, ArrayBuffer, console,
+      setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       require(name) {
         if (name === '@kit.NetworkKit') return { http }
         if (name === '@kit.CoreFileKit') return { fileIo: {} }
@@ -80,7 +104,7 @@ export function conversationRuntime() {
     return exports
   }
   const api = 'harmony/commons/core_rust_bridge/src/main/ets/api/'
-  return { load, clients,
+  return { load, clients, timers,
     ...load(`${api}AgentConversationModel.ets`),
     ...load(`${api}AgentConversationAdapter.ets`),
     ...load(`${api}AgentConversationCallbacks.ets`),
