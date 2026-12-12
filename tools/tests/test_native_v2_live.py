@@ -823,8 +823,8 @@ class AgentEmptyLiveProbeTests(unittest.TestCase):
             self.assertIsNone(probe.access_log_path)
 
     def test_access_observation_reports_unavailable_or_zero_without_forging_ui_transport(self):
-        """无 access、无 UI 新请求或日志被替换时不冒充已观察到实际页面详情读取。"""
-        for change in ("no-access", "no-ui", "rotation"):
+        """无 access、目录外日志、无 UI 新请求或日志被替换时不冒充真实详情读取。"""
+        for change in ("no-access", "outside-root", "no-ui", "rotation"):
             with self.subTest(change=change), tempfile.TemporaryDirectory(
                     prefix="agent-empty-access-", dir=TEST_TEMP_ROOT) as folder:
                 log = Path(folder) / "private.log"
@@ -832,8 +832,13 @@ class AgentEmptyLiveProbeTests(unittest.TestCase):
                 log.write_text('backend startup only\n' if change == "no-access"
                                else f'INFO: "GET {route} HTTP/1.1" 200 OK\n')
                 probe = MODULE.AgentEmptyLiveProbe("synthetic-reader", "synthetic-only", 47031, log)
-                with patch.object(MODULE, "EXTERNAL_TEMP_ROOT", Path(folder)):
+                allowed_root = Path(folder) / "allowed" if change == "outside-root" else Path(folder)
+                allowed_root.mkdir(exist_ok=True)
+                with patch.object(MODULE, "EXTERNAL_TEMP_ROOT", allowed_root):
                     probe.prepare()
+                if change == "outside-root":
+                    with log.open("a") as stream:
+                        stream.write(f'INFO: "GET {route} HTTP/1.1" 200 OK\n')
                 if change == "rotation":
                     log.rename(log.with_suffix(".old"))
                     log.write_text(f'INFO: "GET {route} HTTP/1.1" 200 OK\n')
@@ -903,6 +908,7 @@ class AgentEmptyLiveProbeTests(unittest.TestCase):
                         patch.object(MODULE.getpass, "getpass", return_value="synthetic-only"), \
                         patch.object(MODULE, "SessionInputServer", side_effect=input_server), \
                         patch.object(MODULE.Path, "home", return_value=root), \
+                        patch.object(MODULE, "EXTERNAL_TEMP_ROOT", root), \
                         patch.object(MODULE.subprocess, "run", side_effect=run), \
                         patch.object(MODULE, "agent_selection_restorer", side_effect=AssertionError("unexpected write")), \
                         patch("sys.stdout", new_callable=io.StringIO) as stdout, self.assertRaises(SystemExit) as raised:

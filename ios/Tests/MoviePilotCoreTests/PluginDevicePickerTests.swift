@@ -314,9 +314,16 @@ struct PluginDevicePickerTests {
 
   /// 真实文件路径也走元数据/有界流，不用只测试注入版读取器。
   @Test func actualFileURLPreservesMOVAndZeroBytes() throws {
-    let directory = URL(
-      fileURLWithPath:
-        "/Volumes/DISK/TmpBuild/moviepilot-r07c-pickers/ios/tests-\(UUID().uuidString)")
+    // 本机优先外置卷，CI 使用运行器临时目录，不要求运行器具备本机磁盘挂载。
+    let external = URL(fileURLWithPath: "/Volumes/DISK/TmpBuild", isDirectory: true)
+    let environment = ProcessInfo.processInfo.environment
+    let temporaryRoot =
+      FileManager.default.fileExists(atPath: external.path)
+      ? external
+      : environment["RUNNER_TEMP"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.temporaryDirectory
+    let directory = temporaryRoot.appendingPathComponent(
+      "moviepilot-picker-tests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appendingPathComponent("camera.mov")
