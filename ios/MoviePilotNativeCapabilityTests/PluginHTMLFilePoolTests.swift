@@ -20,9 +20,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let context = try localContext()
     let slot = pool.acquire(context: context)
     harness.host(slot)
-    let ready = expectation(description: "production-pool-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "production-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let originalWebView = slot.webView
     let originalStore = originalWebView.htmlFileStore
@@ -57,9 +55,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     registerCleanup(for: harness)
     let slot = pool.acquire(context: try localContext())
     harness.host(slot)
-    let ready = expectation(description: "terminated-pool-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "terminated-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     assertSharedLeaseBusy()
@@ -84,9 +80,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     registerCleanup(for: harness)
     let slot = pool.acquire(context: try localContext())
     harness.host(slot)
-    let ready = expectation(description: "scene-background-pool-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "scene-background-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     let binding = try XCTUnwrap(slot.htmlFilePanel)
@@ -120,9 +114,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     registerCleanup(for: harness)
     let slot = pool.acquire(context: try localContext())
     harness.host(slot)
-    let ready = expectation(description: "navigation-pool-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "navigation-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     let binding = try XCTUnwrap(slot.htmlFilePanel)
@@ -525,9 +517,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     registerCleanup(for: harness)
     let slot = pool.acquire(context: try localContext())
     harness.host(slot)
-    let ready = expectation(description: "additional-html-pool-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "additional-html-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     return (slot, harness)
   }
@@ -564,9 +554,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     registerCleanup(for: harness, file: file, line: line)
     let slot = pool.acquire(context: try localContext())
     harness.host(slot)
-    let ready = expectation(description: "iframe-owner-production-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "iframe-owner-production-shell-ready")
     XCTAssertTrue(slot.isShellReady, file: file, line: line)
     try await installSiblingIframes(in: slot)
     let ownerPicker = try await openDocumentPicker(
@@ -782,9 +770,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let slot = pool.acquire(context: context)
     harness.host(slot)
     slot.bindActivePlugin(id: "pool-sdk-owner", name: "SDK Owner")
-    let ready = expectation(description: "park-sdk-production-shell-ready")
-    slot.whenShellReady { ready.fulfill() }
-    await fulfillment(of: [ready], timeout: 15)
+    try await waitForProductionShellReady(slot, description: "park-sdk-production-shell-ready")
     let service = try await waitForService(pluginID: "pool-sdk-owner")
 
     for requestID in ["park-sdk-A", "park-sdk-B"] {
@@ -852,9 +838,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let a = pool.acquire(context: context)
     harness.host(a)
     a.bindActivePlugin(id: "pool-owner-A", name: "Plugin A")
-    let aReady = expectation(description: "owner-A-production-shell-ready")
-    a.whenShellReady { aReady.fulfill() }
-    await fulfillment(of: [aReady], timeout: 15)
+    try await waitForProductionShellReady(a, description: "owner-A-production-shell-ready")
     let serviceA = try await waitForService(pluginID: "pool-owner-A")
     XCTAssertEqual(serviceA.activePluginName, "Plugin A")
 
@@ -875,9 +859,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     emptyBridge.cleanupNativeCapabilities()
     XCTAssertTrue(PluginNativeCapabilitiesService.latestActiveService === serviceA)
 
-    let bReady = expectation(description: "owner-B-production-shell-ready")
-    b.whenShellReady { bReady.fulfill() }
-    await fulfillment(of: [bReady], timeout: 15)
+    try await waitForProductionShellReady(b, description: "owner-B-production-shell-ready")
     let serviceB = try await waitForService(pluginID: "pool-owner-B")
     XCTAssertFalse(serviceB === serviceA)
     // 同一 frame 的消息依序处理；后续 info 回包证明旧 sync 确实已经经过正式桥。
@@ -929,6 +911,79 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertEqual(serviceA.activePluginName, "Restored A")
     XCTAssertEqual(serviceB.activePluginID, "pool-owner-B")
     XCTAssertEqual(serviceB.activePluginName, "Renamed B")
+  }
+
+  /// 单独等待正式包内壳准备，记录系统冷启动状态；失败立即抛出，不能继续执行业务断言。
+  private func waitForProductionShellReady(
+    _ slot: PooledPluginWebView, description: String,
+    file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    // CI 已实际观测 WebContent/Networking 启动约 29.5 秒；准备预算不改变 chooser 的 5 秒断言。
+    let preparationBudget: TimeInterval = 45
+    let started = ProcessInfo.processInfo.systemUptime
+    let ready = XCTestExpectation(description: description)
+    let previousTermination = slot.onProcessTerminated
+    var observing = true
+    var signaled = false
+    var observedReady = false
+    var observedTermination = slot.state == .disposed
+    let finish: () -> Void = {
+      guard observing, !signaled else { return }
+      signaled = true
+      ready.fulfill()
+    }
+    slot.onProcessTerminated = {
+      if observing {
+        observedTermination = true
+        finish()
+      }
+      previousTermination?()
+    }
+    defer {
+      observing = false
+      slot.onProcessTerminated = previousTermination
+    }
+    slot.whenShellReady {
+      guard observing else { return }
+      observedReady = true
+      finish()
+    }
+    if observedTermination { finish() }
+    let result = await XCTWaiter.fulfillment(of: [ready], timeout: preparationBudget)
+    let prepared =
+      result == .completed && observedReady && !observedTermination
+      && slot.isShellReady && slot.state != .disposed && slot.sessionContext != nil
+    let diagnostics: [String: Any] = [
+      "phase": "production-shell-preparation",
+      "description": description,
+      "elapsedSeconds": ProcessInfo.processInfo.systemUptime - started,
+      "budgetSeconds": preparationBudget,
+      "waiterResult": String(describing: result),
+      "observedShellReady": observedReady,
+      "observedProcessTermination": observedTermination,
+      "disposed": slot.state == .disposed,
+      "shellReady": slot.isShellReady,
+      "slotState": String(describing: slot.state),
+      "hasSessionContext": slot.sessionContext != nil,
+      "currentActiveSlot": PluginWebViewPool.shared.currentActiveSlot === slot,
+      "url": slot.webView.url?.absoluteString ?? "nil",
+      "isLoading": slot.webView.isLoading,
+      "estimatedProgress": slot.webView.estimatedProgress,
+      "hasWindow": slot.webView.window != nil,
+      "prepared": prepared,
+      "sourceFile": String(describing: file),
+      "sourceLine": line,
+    ]
+    let data = try JSONSerialization.data(
+      withJSONObject: diagnostics, options: [.prettyPrinted, .sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = description + "-preparation"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    guard prepared else {
+      let diagnosticText = String(decoding: data, as: UTF8.self)
+      throw HTMLFilePoolFailure.shellPreparationFailed(diagnosticText)
+    }
   }
 
   /// 观察实际壳发送的 context.sync，不为测试直接创建或替换桥的服务。
@@ -1036,6 +1091,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
 private enum HTMLFilePoolFailure: Error {
   case closeTimedOut
   case navigationTimedOut
+  case shellPreparationFailed(String)
 }
 
 /// 仅从真实 WebKit message 读取 frame 身份，不替换生产导航 delegate 或手造 navigation action。

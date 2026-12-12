@@ -432,6 +432,10 @@ Pool 现于同步策略入口固定真实 `frame.request.url`，异步阶段仍�
 
 严格摘要仍有 **23 条**既有音频线程风险 warning；appearance、WebKit/系统日志和诊断 simctl error 72 另存，实际测试 exit 0。专用设备 shutdown/delete 后已核对消失，内部独占镜像已删除，外置红/绿 xcresult、源码和二进制摘要、导航附件及警告明细保留在 `moviepilot-r07c-scan/owner-hash-race/green-run/verification.json`。本叶不是实际系统 Files 选择、相机或真实 3001 上传验收；本地 27.0 也不代替 CI 的系统版本，新最终 SHA 远端门禁另行追踪。
 
+**d521 远端终态与测试准备修正（2026-12-13）：** push `49033300439`、PR `49033304717` 全部作业终态，合计 **6/8 成功**；两组 iOS 均 **59 通过/1 失败/0 跳过/0 预期失败**，xcodebuild 65。失败分别是 SDK picker park 用例和 pending frame policy 用例的正式 shell-ready 15 秒准备等待；日志实际记录 WebContent/Networking 启动约 14.8 秒和 29.5 秒。原 hash/POST 与三个新增导航回归在两组均通过，不能据此将整个 iOS 门禁记绿。其余 SSOT/Rust、Android 单测/Lint/APK、Harmony 各 929 项及 HAP 均通过，设备清理和失败结果已留存，详见 `moviepilot-r07c-scan/final-d521-ci/ci-status.json`。
+
+测试侧将九处包内 shell 准备统一为有界 45 秒，仍完全等待正式 `whenShellReady`；成功和失败均附真实状态/耗时，进程终止提前结束，准备失败直接抛出，避免旧用例报错后继续执行业务。生产逻辑、实际业务 5 秒断言、单项 120 秒和严格计数不变。严格格式、diff 及一次 build-for-testing 通过；全新专用 iPhone 17/iOS 27.0 arm64 整个 App-hosted 目标一次 **60/60**、零失败/跳过/预期失败，源码与实际安装二进制摘要一致。16 份正式准备附件覆盖九处调用点，实际耗时 0.59–1.87 秒，未在本地复现 CI 的冷启动迟延；最终提交仍须独立跟踪远端门禁。23 条既有音频 runtime warning 及诊断 simctl 72 保留，专用设备/内部镜像清理并核对；证据见 `moviepilot-r07c-scan/shell-preparation/native-run/verification.json`。本叶不增加设备/真实 3001 业务验收范围，R07c 与完整目标继续未完成。
+
 **R07c-4b 音频来源修复（2026-12-13）：** 参照固定 WebKit 源码，`audio/*` 的有效系统类型改为 movie，精确 `audio/mpeg`/`.mp3` 的文档提示仍保留；原 accept/capture 字符串不改写。capture 只按 ASCII 规则识别 user，其余已存在值偏好后置；实际镜头不可用时回退另一镜头。存在 capture 且相机可用时优先相机，类型无交集则回退实际可用相机类型，并依据最终 movie 类型申请麦克风；目录保持优先走文档。`build-for-testing` exit 0、App-hosted **57/57**，零失败/跳过/预期失败，两个变更文件摘要保持，独立 review 无阻断。
 
 新增证据包括真实来源菜单→PHPicker 视频/混合筛选与物理关闭、精确音频/目录的真实文档窗口，以及注入的相机/麦克风拒绝、等待中撤销和迟到授权只确认一次关闭。相册来源通过正式 `selectSource` 入口注入，不声称实际点击系统菜单；权限与可用性同样注入，未呈现假相机，不证明真实授权或录制。此音频批次未验默认无 hook 的 WK 对照、系统 Files 实际选择或真实 3001 插件上传；后续 Files 小文件证据见下，不能把固定开源源码当作所用系统二进制的实测结果。最终仍有 **23 条**音频主线程风险 warning，专用模拟器/内部镜像清理已核对，外置证据 `moviepilot-r07c-scan/audio-capture/verification.json`。
