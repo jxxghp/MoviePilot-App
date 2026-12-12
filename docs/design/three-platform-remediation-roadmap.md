@@ -267,6 +267,8 @@ iOS 独立缺陷 B16 已通过最终夹具 UI 回归 **1/1**，验证约 10 秒�
 
 **R07b5e 当前实施边界：** b5b / b5c 前置门禁误把没有普通助手的显式 ACK 视为外来终态；仅按 b5d 已验证四条件豁免真实 ACK，其他终态继续精确归属门禁且保持拒绝原子性。回归需覆盖 start 后显式 done / error、首帧直接 ACK、已有初始普通助手的 pending 反例、历史 / 并行快照和自有后续；实际 Controller / Store / 传输与 iOS 模拟器分别取证，不复用旧 UI 结果冒充本叶通过。后台任务处理另列 b5f，后端断线保留执行，不能以 EOF 清零服务端忙碌状态。
 
+**上游 #189 集成验证（2026-12-12）：** 已合并 `origin/v2` 的 `46ee422f`，本地合并提交 `6cda4c46`。保留 U03 的 Repository 按规范身份稳定去重、详情生命周期身份，以及上游音乐 UI 在筛选前生成的逐次出现 key；后者防御缓存或直接 DTO 中的重复项，不能据此声称原始重复项经过 Repository 后仍全部保留。构建脚本同时保留 Agent 与新增 Discover 门禁。合并后的十模块 **967 项 / 87 套件，0 失败、错误、跳过**；Discover 新增 12 项 JVM 回归通过，4 项 Compose 用例仅完成 instrumentation Kotlin 编译，设备执行仍按用户选择暂缓。Lint 为既有 778 Warning / 1 Hint，APK 构建、版本 / ABI / 共享资产和 v2 签名校验通过；本机仍采用 Java 17、外置 NDK 27.2 覆盖与 Debug 签名，未验证规定 NDK 27.0、设备或远端 CI。此证据对应合并后的 Android 源码，不借用 b5d 的旧 APK；本批未推送、未发版。详细结果与产物摘要保存在外置 `moviepilot-upstream189/evidence.json`。
+
 ## U01 用户补充：iOS 文件管理识别结果误判（本地及模拟器验证通过）
 
 用户提供文件管理识别结果截图：`Running.Point.S01E08.2160p.NF.WEB-DL.DV.H.265.DDP5.1.Atmos-ADWeb.mkv` 后台已有识别信息，App 却提示未识别。实际本机 3001 HTTP 与后端 `ResponseAPIRouter` 均确认 `/media/recognize_file` 返回 `{success,message,data:Context}`；iOS 使用 `.payload` 直接解码全可选 Context，静默得到空字段。Android / Harmony 的同类入口已解包，不扩大为三端同一代码故障。
