@@ -147,9 +147,9 @@ final class PluginHTMLFilePanelCoordinator {
     return response("released")
   }
 
-  /// 在目标 frame 中实际读取 nonce；hash 豁免资格由真实导航类型与 HTTP 方法共同决定。
+  /// 异步只核验目标 frame 的原 nonce；hash 豁免使用同步起点快照及真实导航类型与方法。
   func prepareForFrameNavigation(
-    _ frame: WKFrameInfo, to destination: URL, allowsFragmentOnly: Bool
+    _ frame: WKFrameInfo, from source: URL?, to destination: URL, allowsFragmentOnly: Bool
   ) async {
     guard !Task.isCancelled, !disposed, allowsFrame(frame), let current = request,
       isActive(current.nonce),
@@ -157,19 +157,14 @@ final class PluginHTMLFilePanelCoordinator {
     else { return }
     do {
       let result = try await webView.callAsyncJavaScript(
-        """
-        return {
-          context: window.__mpHTMLFileInputTracker?.context(nonce) ?? null,
-          href: location.href
-        };
-        """, arguments: ["nonce": current.nonce], in: frame, contentWorld: .page)
+        "return window.__mpHTMLFileInputTracker?.context(nonce) ?? null;",
+        arguments: ["nonce": current.nonce], in: frame, contentWorld: .page)
       guard !Task.isCancelled, isActive(current.nonce), request?.lease == current.lease,
-        let payload = result as? [String: Any],
-        let context = payload["context"] as? [String: Any],
-        context["nonce"] as? String == current.nonce,
-        let href = payload["href"] as? String, let source = URL(string: href)
+        let context = result as? [String: Any], context["nonce"] as? String == current.nonce
       else { return }
-      var previous = URLComponents(url: source, resolvingAgainstBaseURL: false)
+      var previous = source.flatMap {
+        URLComponents(url: $0, resolvingAgainstBaseURL: false)
+      }
       var next = URLComponents(url: destination, resolvingAgainstBaseURL: false)
       let fragmentChanged = previous?.fragment != next?.fragment
       previous?.fragment = nil

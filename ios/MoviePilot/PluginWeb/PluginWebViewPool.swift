@@ -46,6 +46,10 @@ final class PooledPluginWebView: NSObject {
     var task: Task<Void, Never>?
   }
   private var pendingHTMLFrameNavigations: [UUID: PendingHTMLFrameNavigation] = [:]
+  #if DEBUG
+    /// 仅被动观察系统真实导航策略元数据；默认关闭，观察者不能替代或决定生产 policy。
+    var onHTMLFrameNavigationPolicyObserved: (@MainActor (WKNavigationAction) -> Void)?
+  #endif
 
   /// 槽位只保存当前绑定；旧 driver 由自己的关闭 ACK 链持有到物理结束。
   init(
@@ -91,7 +95,7 @@ final class PooledPluginWebView: NSObject {
     return panel
   }
 
-  /// 登记原绑定的待决导航，精确 frame 复核完成后也只能由这一代槽位作最终决定。
+  /// 同步固定真实 frame 的导航起点；异步复核 nonce 后仍只由原绑定结算待决策略。
   func prepareHTMLFrameNavigation(
     _ frame: WKFrameInfo, to destination: URL, allowsFragmentOnly: Bool,
     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
@@ -100,12 +104,13 @@ final class PooledPluginWebView: NSObject {
       decisionHandler(.cancel)
       return
     }
+    let sourceURL = frame.request.url
     let identifier = UUID()
     pendingHTMLFrameNavigations[identifier] = PendingHTMLFrameNavigation(
       bindingID: htmlFileBindingID, panel: panel, decisionHandler: decisionHandler)
     let task = Task { @MainActor [weak self] in
       await panel.prepareForFrameNavigation(
-        frame, to: destination, allowsFragmentOnly: allowsFragmentOnly)
+        frame, from: sourceURL, to: destination, allowsFragmentOnly: allowsFragmentOnly)
       self?.finishHTMLFrameNavigation(identifier)
     }
     pendingHTMLFrameNavigations[identifier]?.task = task
@@ -519,6 +524,9 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
       } else if let target = navigationAction.targetFrame,
         let slot = slot(for: webView), slot.htmlFilePanel != nil
       {
+        #if DEBUG
+          slot.onHTMLFrameNavigationPolicyObserved?(navigationAction)
+        #endif
         slot.prepareHTMLFrameNavigation(
           target, to: url, allowsFragmentOnly: allowsFragmentOnly,
           decisionHandler: decisionHandler)

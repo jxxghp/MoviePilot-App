@@ -215,6 +215,21 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let picker = try await openDocumentPicker(
       in: slot, harness: harness, frameID: "pool-owner-frame")
     let binding = try XCTUnwrap(slot.htmlFilePanel)
+    #if DEBUG
+      var policyObservations: [[String: String]] = []
+      slot.onHTMLFrameNavigationPolicyObserved = { action in
+        policyObservations.append([
+          "targetFrameURL": action.targetFrame?.request.url?.absoluteString ?? "nil",
+          "sourceFrameURL": action.sourceFrame.request.url?.absoluteString ?? "nil",
+          "destination": action.request.url?.absoluteString ?? "nil",
+          "navigationType": String(action.navigationType.rawValue),
+          "method": action.request.httpMethod ?? "nil",
+          "body": action.request.httpBody.map { String($0.count) } ?? "nil",
+          "bodyStream": action.request.httpBodyStream == nil ? "nil" : "present",
+        ])
+      }
+      defer { slot.onHTMLFrameNavigationPolicyObserved = nil }
+    #endif
     let fragment = "iframe-hash-" + UUID().uuidString
     let observed = try await slot.webView.callAsyncJavaScript(
       """
@@ -231,6 +246,14 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       });
       """, arguments: ["fragment": fragment], in: nil, contentWorld: .page)
     XCTAssertEqual(observed as? Bool, true)
+    #if DEBUG
+      let observation = try JSONSerialization.data(
+        withJSONObject: policyObservations, options: [.prettyPrinted, .sortedKeys])
+      let attachment = XCTAttachment(data: observation, uniformTypeIdentifier: "public.json")
+      attachment.name = "actual-owner-hash-policy-metadata"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    #endif
     XCTAssertTrue(slot.htmlFilePanel === binding)
     assertPickerPresented(picker, harness: harness)
     assertSharedLeaseBusy()
@@ -261,6 +284,152 @@ final class PluginHTMLFilePoolTests: XCTestCase {
       """, arguments: ["fragment": "iframe-post-" + UUID().uuidString],
       in: nil, contentWorld: .page)
     XCTAssertEqual(loaded as? Bool, true, "必须实际 load 并看到新文档，不能仅以 policy 决定代替导航证据")
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+  }
+
+  /// 先真实改变同一文档的 URL 再复核原 frame，固定异步 owner 查询晚于 URL 变化的策略边界。
+  func testDelayedOwnerProbeUsesCapturedFrameSourceAfterDOMHashChanges() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    try await installSiblingIframes(in: slot)
+    let picker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let frame = try await captureOwnerFrame(in: slot)
+    let sourceURL = try XCTUnwrap(frame.request.url)
+    var destination = try XCTUnwrap(
+      URLComponents(url: sourceURL, resolvingAgainstBaseURL: false))
+    destination.fragment = "delayed-owner-probe-" + UUID().uuidString
+    let destinationURL = try XCTUnwrap(destination.url)
+    // history.replaceState 真实改变当前 DOM URL 但不发起另一条导航；随后显式调用正式 policy seam。
+    // 这不冒充真实 WKNavigationDelegate 被挂起，也不伪造 frame、nonce、JS 返回值或 chooser。
+    let changed = try await slot.webView.callAsyncJavaScript(
+      """
+      const child = document.getElementById('pool-owner-frame').contentWindow;
+      child.__poolDelayedProbeDocument = true;
+      child.history.replaceState({ policySeam: true }, '', destination);
+      return {
+        href: child.location.href,
+        sameDocument: child.__poolDelayedProbeDocument === true,
+        sameInput: !!child.document.getElementById('pool-file-input')
+      };
+      """, arguments: ["destination": destinationURL.absoluteString],
+      in: nil, contentWorld: .page)
+    let document = try XCTUnwrap(changed as? [String: Any])
+    XCTAssertEqual(document["href"] as? String, destinationURL.absoluteString)
+    XCTAssertEqual(document["sameDocument"] as? Bool, true)
+    XCTAssertEqual(document["sameInput"] as? Bool, true)
+    XCTAssertEqual(frame.request.url, sourceURL)
+    assertPickerPresented(picker, harness: harness)
+    let checked = expectation(description: "delayed-owner-frame-policy-finished")
+    slot.prepareHTMLFrameNavigation(frame, to: destinationURL, allowsFragmentOnly: true) { policy in
+      XCTAssertEqual(policy, .allow)
+      checked.fulfill()
+    }
+    await fulfillment(of: [checked], timeout: 5)
+    assertPickerPresented(picker, harness: harness)
+    assertSharedLeaseBusy()
+    PluginWebViewPool.shared.release(slot)
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+  }
+
+  /// 原 owner 的真实同 URL GET 赋值仍替换文档，不能把 URL 相等宽松地当作 hash 豁免。
+  func testOwnerIframeSameURLGetReplacesDocumentAndClosesPanel() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    try await installSiblingIframes(in: slot)
+    let picker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let loaded = try await slot.webView.callAsyncJavaScript(
+      """
+      const frame = document.getElementById('pool-owner-frame');
+      const child = frame.contentWindow;
+      const destination = child.location.href;
+      child.__poolSameURLDocument = true;
+      return await new Promise(resolve => {
+        const finish = value => {
+          clearTimeout(timer);
+          frame.removeEventListener('load', onLoad);
+          resolve(value);
+        };
+        const onLoad = () => finish(frame.contentWindow.location.href === destination
+          && !frame.contentWindow.__poolSameURLDocument
+          && !frame.contentDocument.getElementById('pool-file-input'));
+        const timer = setTimeout(() => finish(false), 5000);
+        frame.addEventListener('load', onLoad);
+        child.location.href = destination;
+      });
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(loaded as? Bool, true, "必须真实加载同 URL 新文档，不能只观察 policy 决定")
+    try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+  }
+
+  /// owner 先真实切换 hash 后，以 reload 保留完整 URL 换文档，不能借旧 source 快照豁免关闭。
+  func testOwnerIframeReloadAfterHashClosesActualPanel() async throws {
+    let (slot, harness) = try await readyHTMLSlot()
+    try await installSiblingIframes(in: slot)
+    let picker = try await openDocumentPicker(
+      in: slot, harness: harness, frameID: "pool-owner-frame")
+    let binding = try XCTUnwrap(slot.htmlFilePanel)
+    #if DEBUG
+      var policyObservations: [[String: String]] = []
+      slot.onHTMLFrameNavigationPolicyObserved = { action in
+        policyObservations.append([
+          "targetFrameURL": action.targetFrame?.request.url?.absoluteString ?? "nil",
+          "sourceFrameURL": action.sourceFrame.request.url?.absoluteString ?? "nil",
+          "destination": action.request.url?.absoluteString ?? "nil",
+          "navigationType": String(action.navigationType.rawValue),
+          "method": action.request.httpMethod ?? "nil",
+        ])
+      }
+      defer { slot.onHTMLFrameNavigationPolicyObserved = nil }
+    #endif
+    let fragment = "iframe-reload-" + UUID().uuidString
+    let hashChanged = try await slot.webView.callAsyncJavaScript(
+      """
+      const child = document.getElementById('pool-owner-frame').contentWindow;
+      child.__poolReloadDocument = true;
+      return await new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), 5000);
+        child.addEventListener('hashchange', () => {
+          clearTimeout(timer);
+          resolve(child.location.hash === '#' + fragment
+            && child.__poolReloadDocument === true
+            && !!child.document.getElementById('pool-file-input'));
+        }, {once: true});
+        child.location.hash = fragment;
+      });
+      """, arguments: ["fragment": fragment], in: nil, contentWorld: .page)
+    XCTAssertEqual(hashChanged as? Bool, true)
+    XCTAssertTrue(slot.htmlFilePanel === binding)
+    assertPickerPresented(picker, harness: harness)
+    assertSharedLeaseBusy()
+
+    let loaded = try await slot.webView.callAsyncJavaScript(
+      """
+      const frame = document.getElementById('pool-owner-frame');
+      const child = frame.contentWindow;
+      const destination = child.location.href;
+      return await new Promise(resolve => {
+        const finish = value => {
+          clearTimeout(timer);
+          frame.removeEventListener('load', onLoad);
+          resolve(value);
+        };
+        const onLoad = () => finish(frame.contentWindow.location.href === destination
+          && !frame.contentWindow.__poolReloadDocument
+          && !frame.contentDocument.getElementById('pool-file-input'));
+        const timer = setTimeout(() => finish(false), 5000);
+        frame.addEventListener('load', onLoad);
+        child.location.reload();
+      });
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(loaded as? Bool, true, "必须保留带 hash 的完整 URL 并实际加载新文档")
+    #if DEBUG
+      let observation = try JSONSerialization.data(
+        withJSONObject: policyObservations, options: [.prettyPrinted, .sortedKeys])
+      let attachment = XCTAttachment(data: observation, uniformTypeIdentifier: "public.json")
+      attachment.name = "actual-owner-reload-after-hash-policy-metadata"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    #endif
     try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
   }
 
@@ -361,6 +530,27 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     await fulfillment(of: [ready], timeout: 15)
     XCTAssertTrue(slot.isShellReady)
     return (slot, harness)
+  }
+
+  /// 仅从真实 owner 的 WebKit 消息取 frame 快照，不手造 frame 或替换生产 delegate。
+  private func captureOwnerFrame(in slot: PooledPluginWebView) async throws -> WKFrameInfo {
+    let received = expectation(description: "captured-owner-frame-before-dom-url-change")
+    let observer = HTMLFilePoolFrameObserver()
+    var frame: WKFrameInfo?
+    observer.onFrame = { value in
+      frame = value
+      received.fulfill()
+    }
+    let content = slot.webView.configuration.userContentController
+    content.add(observer, name: "poolDelayedOwnerProbe")
+    defer { content.removeScriptMessageHandler(forName: "poolDelayedOwnerProbe") }
+    _ = try await slot.webView.callAsyncJavaScript(
+      "document.getElementById('pool-owner-frame').contentWindow.webkit.messageHandlers.poolDelayedOwnerProbe.postMessage(null); return true;",
+      arguments: [:], in: nil, contentWorld: .page)
+    await fulfillment(of: [received], timeout: 5)
+    let actualFrame = try XCTUnwrap(frame)
+    XCTAssertFalse(actualFrame.isMainFrame)
+    return actualFrame
   }
 
   /// 通过真实 iframe 事件与 UIKit 呈现验证归属，不手造导航动作或把 DOM 事件当关闭 ACK。
@@ -507,8 +697,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertTrue(harness.presenter.presentedViewController === picker, file: file, line: line)
     XCTAssertTrue(picker.presentingViewController === harness.presenter, file: file, line: line)
     XCTAssertTrue(picker.viewIfLoaded?.window === harness.window, file: file, line: line)
-    XCTAssertFalse(picker.isBeingPresented, file: file, line: line)
-    XCTAssertFalse(picker.isBeingDismissed, file: file, line: line)
+    XCTAssertFalse(picker.isBeingPresented, "原 chooser 不应重新进入呈现转场", file: file, line: line)
+    XCTAssertFalse(picker.isBeingDismissed, "保留原文档时 chooser 不应进入关闭转场", file: file, line: line)
   }
 
   /// 停驻 A 终止或已失效时拒绝恢复，前台 B 的上下文、活动身份和共享租约均保持有效。
