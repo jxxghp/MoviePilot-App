@@ -11,7 +11,7 @@
 ## 状态与执行约定
 
 - 当前实施分支：`codex/three-platform-scan`。C05 App 恢复点 `ee9b7c50` 及后续正式容器、SDK 生命周期修复已分批推送至草稿 [#196](https://github.com/jxxghp/MoviePilot-App/pull/196)；主分支 `1e637f21` 的整合恢复点为 `ca86eb40`，受影响本地验证已记录。Frontend C05 `6208fb29` 仍只在本地，未发布；旧任务分支清理没有覆盖本地工作。
-- 当前唯一活动叶子：**R07c-4b / HTML 选择与扫码互斥补全**。共享黄金与三端扫码生产链已有集中本地验证；iOS 18.4+ 正式容器、SDK 生命周期、插件身份及 iframe owner 失效的 App-hosted 52 项已通过，音频 capture、低系统版本和真实服务交互仍待补。权限弹窗等待中的 cleanup 可撤销结果，但须等真实授权返回后释放交互租约；关闭中的扫码结果也必须可撤销。
+- 当前唯一活动叶子：**R07c-4b / HTML 选择与扫码互斥补全**。共享黄金与三端扫码生产链已有集中本地验证；iOS 18.4+ 正式容器、SDK 生命周期、插件身份、iframe owner 失效及音频来源修复的 App-hosted 57 项已通过，低系统版本、实际录制/选择和真实服务交互仍待补。权限弹窗等待中的 cleanup 可撤销结果，但须等真实授权返回后释放交互租约；关闭中的扫码结果也必须可撤销。
 - 已推送批次现已合入产品主分支：App [#193](https://github.com/jxxghp/MoviePilot-App/pull/193) → `v2` / `1e637f21`，其头提交 `c517db1e` 的 push / PR 两轮共 8 个门禁全通过，合并 SHA 的 [CI 48962954197](https://github.com/jxxghp/MoviePilot-App/actions/runs/48962954197) 四个作业全部通过；Frontend [#1009](https://github.com/jxxghp/MoviePilot-Frontend/pull/1009) → `v3` / `7d65b9ec`，合并 CI 经同树校验复用完整 PR 检查。通知、选择器及更早整改均在该批次中；没有发版或生产部署。
 - U04 / Issue #191 已由 [#192](https://github.com/jxxghp/MoviePilot-App/pull/192) 合入 `v2` / `43f69557`，并包含在上述整合结果中。Android 设备按用户选择暂缓；Harmony 返回验收仍待专用模拟器输入法基本模式授权，不能把 Node 回归和 HAP 构建写成设备交互通过。
 - 已有叶子的源码 / 主机回归 / 构建证据保留在下文，真实设备、3001 服务和系统交互按各叶分别验收。R07c-1/2/3、R20、R21 及总目标均未因合并代码而标完成；R22 继续保留 iOS 布局运行警告和独立 Android library lint 的未解决项。
@@ -418,4 +418,8 @@ Frontend C05 类型与受控壳桥回归已接线：四项静态门禁（格式�
 
 生产 catch 在发布错误前检查当前协程活性，保留取消语义；未改 socket 取消、Rust 解析或正常错误回执。新增回归在真实正文开始后通过线程上下文获取实际 reader Job，阻住 `Call.cancel` 返回直至该 Job 结束，旧生产 **2 项/1 失败**；另用服务端真实截断确认活动流仍抛 IOException。修复后整类 **25/25**、core-rust-bridge 全套 **491/491**，零失败/错误/跳过，34 份 XML、源码冻结摘要和独立 review 已核对。均使用随机回环 HTTP 与合成身份，不是 3001 或 Android 设备验收。正式源码包含修复的远端门禁仍须跟踪，早先绿作业不能代替；红绿、CI 完整栈与源码链保留在 `moviepilot-r07c-scan/android-cancel-ci/verification-summary.json`。
 
-**C05 尚未完成：** 当前继续 **R07c-4b / HTML 选择与扫码互斥补全** 的音频 capture 及真服务接线验收。iOS 16–18.3 只有来源场景模态守卫，不能沿用上述 18.4+ 证据。`audio/*` capture 的 WebKit 视频录制兼容路径仍待实际对照与修复；精确音频 MIME/扩展名的 capture 来源还需分别核验，不能以文档选择器代替。目录 URL / FileList 已有 WebKit 回归，但系统 Files 实际选择及正式插件大文件上传链仍未验收，现有桥 multipart 的整文件 Base64 / Data 也不能由 chooser URL 回归代替。不能用 partial 能力声明替代缺失功能。R20 仍需实际相机 / 权限 / 系统关闭及真实 3001 插件路径验收；Android 设备按用户选择暂缓，Harmony 输入法授权仍未获确认。本叶及总目标均保持未完成。
+**R07c-4b 音频来源修复（2026-12-13）：** 参照固定 WebKit 源码，`audio/*` 的有效系统类型改为 movie，精确 `audio/mpeg`/`.mp3` 的文档提示仍保留；原 accept/capture 字符串不改写。capture 只按 ASCII 规则识别 user，其余已存在值偏好后置；实际镜头不可用时回退另一镜头。存在 capture 且相机可用时优先相机，类型无交集则回退实际可用相机类型，并依据最终 movie 类型申请麦克风；目录保持优先走文档。`build-for-testing` exit 0、App-hosted **57/57**，零失败/跳过/预期失败，两个变更文件摘要保持，独立 review 无阻断。
+
+新增证据包括真实来源菜单→PHPicker 视频/混合筛选与物理关闭、精确音频/目录的真实文档窗口，以及注入的相机/麦克风拒绝、等待中撤销和迟到授权只确认一次关闭。相册来源通过正式 `selectSource` 入口注入，不声称实际点击系统菜单；权限与可用性同样注入，未呈现假相机，不证明真实授权或录制。默认无 hook 的 WK 对照、系统 Files 实际选择和真实 3001 插件上传仍待验，不能把固定开源源码当作所用系统二进制的实测结果。最终仍有 **23 条**音频主线程风险 warning，专用模拟器/内部镜像清理已核对，外置证据 `moviepilot-r07c-scan/audio-capture/verification.json`。
+
+**C05 尚未完成：** 当前继续 **R07c-4b / HTML 选择与扫码互斥补全** 的系统选择、实际 capture 对照及真服务接线验收。iOS 16–18.3 只有来源场景模态守卫，不能沿用上述 18.4+ 证据。目录 URL / FileList 已有 WebKit 回归，但系统 Files 实际选择及正式插件大文件上传链仍未验收，现有桥 multipart 的整文件 Base64 / Data 也不能由 chooser URL 回归代替。3001 健康检查可用，但本轮只读预检的运行态 Vue remotes 为空，尚未具备正式上传插件入口；磁盘插件源码不是运行态挂载证据。不能用 partial 能力声明替代缺失功能。R20 仍需实际相机 / 权限 / 系统关闭及真实 3001 插件路径验收；Android 设备按用户选择暂缓，Harmony 输入法授权仍未获确认。本叶及总目标均保持未完成。

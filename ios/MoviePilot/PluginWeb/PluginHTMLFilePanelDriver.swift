@@ -8,15 +8,25 @@ import UniformTypeIdentifiers
 
 /// HTML 文件类型提示保留 MIME、扩展名和 capture，不能套用 SDK picker 的载荷上限。
 struct PluginHTMLFilePanelOptions {
+  /// capture 保留原始字符串，只有有效镜头偏好按 HTML 的 ASCII 大小写规则归一化。
+  enum CaptureDirection: Equatable {
+    case user, environment
+  }
+
   let context: PluginHTMLFileInputContext
   let contentTypes: [UTType]
   let allowsImages: Bool
   let allowsMovies: Bool
   let hasUnknownAccept: Bool
+  let captureDirection: CaptureDirection?
 
   /// accept 是系统选择提示；未知 token 保留可浏览入口而不是静默取消上传。
   init(context: PluginHTMLFileInputContext) {
     self.context = context
+    captureDirection = context.capture.map { value in
+      value.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }
+        .elementsEqual("user".utf8) ? .user : .environment
+    }
     let tokens = context.accept.split(separator: ",").map {
       $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }.filter { !$0.isEmpty }
@@ -27,7 +37,8 @@ struct PluginHTMLFilePanelOptions {
       switch token {
       case "image/*": type = .image
       case "video/*": type = .movie
-      case "audio/*": type = .audio
+      // 系统图像 picker 不支持仅录音；WebKit 对 audio/* 同样使用电影表示。
+      case "audio/*": type = .movie
       case "*/*": type = .item
       default:
         type =
@@ -48,6 +59,24 @@ struct PluginHTMLFilePanelOptions {
       tokens.isEmpty || unknown || types.contains { $0 == .item || $0.conforms(to: .image) }
     allowsMovies =
       tokens.isEmpty || unknown || types.contains { $0 == .item || $0.conforms(to: .movie) }
+  }
+
+  /// 精确音频等 capture 没有交集时仍使用相机实际支持的类型，不改写文档 accept 提示。
+  func cameraMediaTypes(available: [String]) -> [String] {
+    let matching = available.filter { identifier in
+      guard let availableType = UTType(identifier) else { return false }
+      return contentTypes.contains { $0.conforms(to: availableType) }
+    }
+    return matching.isEmpty ? available : matching
+  }
+
+  /// 镜头偏好不可用时采用另一实际镜头；没有 capture 的菜单相机默认使用后置。
+  func cameraDevice(frontAvailable: Bool, rearAvailable: Bool)
+    -> UIImagePickerController.CameraDevice?
+  {
+    if captureDirection == .user, frontAvailable { return .front }
+    if rearAvailable { return .rear }
+    return frontAvailable ? .front : nil
   }
 }
 
@@ -235,7 +264,7 @@ final class PluginHTMLFilePanelDriver: NSObject {
       close: { [self] in close(completion: $0) })
   }
 
-  /// 按原 input 提示构造来源选择，目录直接交文档 picker，capture 只偏好匹配的相机类型。
+  /// 目录直接交文档 picker；存在 capture 且相机可用时，沿 WebKit 语义优先实际相机。
   func present(
     _ context: PluginHTMLFileInputContext,
     outcome: @escaping (PluginHTMLFilePanelCoordinator.Outcome) -> Void
@@ -251,9 +280,7 @@ final class PluginHTMLFilePanelDriver: NSObject {
     self.options = options
     if context.directory {
       presentDocuments(options)
-    } else if context.capture != nil, options.allowsImages || options.allowsMovies,
-      cameraAccess.available()
-    {
+    } else if options.captureDirection != nil, cameraAccess.available() {
       requestCamera(options)
     } else if options.allowsImages || options.allowsMovies {
       let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
@@ -362,11 +389,7 @@ final class PluginHTMLFilePanelDriver: NSObject {
 
   /// 系统权限等待期间仍属旧代次，cleanup 后迟到授权不能呈现相机。
   private func requestCamera(_ options: PluginHTMLFilePanelOptions) {
-    let mediaTypes = cameraAccess.mediaTypes().filter {
-      guard let type = UTType($0) else { return false }
-      return options.allowsImages && type.conforms(to: .image)
-        || options.allowsMovies && type.conforms(to: .movie)
-    }
+    let mediaTypes = options.cameraMediaTypes(available: cameraAccess.mediaTypes())
     let recordsVideo = mediaTypes.contains { UTType($0)?.conforms(to: .movie) == true }
     guard !mediaTypes.isEmpty,
       Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") is String,
@@ -407,13 +430,11 @@ final class PluginHTMLFilePanelDriver: NSObject {
       let picker = UIImagePickerController()
       picker.sourceType = .camera
       picker.mediaTypes = mediaTypes
-      if options.context.capture == "user", UIImagePickerController.isCameraDeviceAvailable(.front)
+      if let device = options.cameraDevice(
+        frontAvailable: UIImagePickerController.isCameraDeviceAvailable(.front),
+        rearAvailable: UIImagePickerController.isCameraDeviceAvailable(.rear))
       {
-        picker.cameraDevice = .front
-      } else if options.context.capture == "environment",
-        UIImagePickerController.isCameraDeviceAvailable(.rear)
-      {
-        picker.cameraDevice = .rear
+        picker.cameraDevice = device
       }
       picker.delegate = self
       presentController(picker)

@@ -1,4 +1,5 @@
 import Foundation
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -7,6 +8,17 @@ import XCTest
 
 /// 原生 URL 保真与真实文档控制器生命周期回归，不启动相机或伪造文件选择结果。
 final class PluginHTMLFileDriverTests: XCTestCase {
+  /// 新增真实系统窗口用例统一等待正式 driver 关闭，失败清理也不另发第二次 dismissal。
+  @MainActor
+  private func registerCleanup(
+    _ harness: HTMLFileDriverWindow, driver: PluginHTMLFilePanelDriver
+  ) {
+    harness.ownedDriver = driver
+    addTeardownBlock { @MainActor [harness] in
+      await harness.closeDriverAndDispose()
+    }
+  }
+
   /// 正式 driver 实际呈现文档 picker，并且只有 UIKit dismissal 完成后才能确认关闭。
   @MainActor
   func testActualDocumentPickerCloseAcknowledgesAfterDismissal() async throws {
@@ -193,6 +205,228 @@ final class PluginHTMLFileDriverTests: XCTestCase {
     XCTAssertEqual(outcomes, 0)
   }
 
+  /// 音频通配符与无相机 capture 实际呈现媒体菜单，再经正式来源分派进入视频相册。
+  @MainActor
+  func testAudioWildcardPresentsActualFilteredLibraryAndCloses() async throws {
+    let cases: [(String, String?, Bool, PHPickerFilter)] = [
+      ("audio/*", nil, false, .videos),
+      ("audio/*", "USER", true, .videos),
+      ("image/*,audio/*", nil, true, .any(of: [.images, .videos])),
+    ]
+    for (accept, capture, multiple, expectedFilter) in cases {
+      let harness = try HTMLFileDriverWindow()
+      let driver = PluginHTMLFilePanelDriver(
+        cameraAccess: .init(
+          available: { false }, mediaTypes: { [] },
+          authorizeCamera: {
+            XCTFail("无相机 fallback 不应申请权限")
+            return false
+          },
+          authorizeMicrophone: {
+            XCTFail("无相机 fallback 不应申请麦克风")
+            return false
+          }
+        ), presentationSource: { harness.presenter })
+      registerCleanup(harness, driver: driver)
+      let menuPresented = expectation(description: "audio-source-menu-presented")
+      let libraryPresented = expectation(description: "audio-real-library-presented")
+      var menu: UIAlertController?
+      var library: PHPickerViewController?
+      harness.presenter.onPresentationCompleted = { controller in
+        if let source = controller as? UIAlertController {
+          menu = source
+          menuPresented.fulfill()
+        } else if let picker = controller as? PHPickerViewController {
+          library = picker
+          XCTAssertNil(menu?.presentingViewController)
+          XCTAssertNil(menu?.viewIfLoaded?.window)
+          libraryPresented.fulfill()
+        } else {
+          XCTFail("音频通配符来源必须进入真实媒体相册")
+        }
+      }
+      let context = try PluginHTMLFileInputContext(
+        payload: [
+          "accept": accept, "capture": capture.map { $0 as Any } ?? NSNull(),
+          "multiple": multiple, "directory": false,
+        ], nonce: UUID().uuidString)
+      var outcomes = 0
+      driver.present(context) { _ in outcomes += 1 }
+      await fulfillment(of: [menuPresented], timeout: 5)
+      XCTAssertEqual(menu?.actions.count, 3, "实际不可用的相机不能出现在来源菜单")
+      // 注入与 UIAlertAction 相同的正式入口，只证明真实 UIKit 转场，不声称用户已点击菜单。
+      driver.selectSource(.library)
+      await fulfillment(of: [libraryPresented], timeout: 5)
+      let picker = try XCTUnwrap(library)
+      XCTAssertTrue(harness.root.presentedViewController === picker)
+      XCTAssertEqual(picker.configuration.filter, expectedFilter)
+      XCTAssertEqual(picker.configuration.selectionLimit, multiple ? 0 : 1)
+      XCTAssertEqual(picker.configuration.selection, .ordered)
+      XCTAssertEqual(picker.configuration.preferredAssetRepresentationMode, .current)
+      let closed = expectation(description: "audio-real-library-close-ack")
+      driver.close {
+        XCTAssertNil(picker.presentingViewController)
+        XCTAssertNil(picker.viewIfLoaded?.window)
+        XCTAssertNil(harness.root.presentedViewController)
+        closed.fulfill()
+      }
+      await fulfillment(of: [closed], timeout: 5)
+      XCTAssertEqual(outcomes, 0)
+      await harness.closeDriverAndDispose()
+    }
+  }
+
+  /// 精确音频不带 capture 或没有相机时直接走真实文档 picker，目录始终优先于 capture。
+  @MainActor
+  func testExactAudioAndDirectoryPresentActualDocumentPicker() async throws {
+    let cases: [(String, String?, Bool)] = [
+      ("audio/mpeg", nil, false), (".mp3", nil, false),
+      (".mp3", "USER", false), ("audio/*", "USER", true),
+    ]
+    for (accept, capture, directory) in cases {
+      let harness = try HTMLFileDriverWindow()
+      var availabilityChecks = 0
+      let driver = PluginHTMLFilePanelDriver(
+        cameraAccess: .init(
+          available: {
+            availabilityChecks += 1
+            return directory
+          }, mediaTypes: { [] },
+          authorizeCamera: {
+            XCTFail("文档/目录分支不能申请相机权限")
+            return false
+          },
+          authorizeMicrophone: {
+            XCTFail("文档/目录分支不能申请麦克风权限")
+            return false
+          }
+        ), presentationSource: { harness.presenter })
+      registerCleanup(harness, driver: driver)
+      let presented = expectation(description: "exact-audio-or-directory-document-picker")
+      var picker: UIDocumentPickerViewController?
+      harness.presenter.onPresentationCompleted = { controller in
+        picker = controller as? UIDocumentPickerViewController
+        XCTAssertNotNil(picker)
+        presented.fulfill()
+      }
+      let context = try PluginHTMLFileInputContext(
+        payload: [
+          "accept": accept, "capture": capture.map { $0 as Any } ?? NSNull(),
+          "multiple": true, "directory": directory,
+        ], nonce: UUID().uuidString)
+      driver.present(context) { _ in XCTFail("未选择文件不能产生结果") }
+      await fulfillment(of: [presented], timeout: 5)
+      XCTAssertTrue(try XCTUnwrap(picker).allowsMultipleSelection)
+      XCTAssertEqual(availabilityChecks, capture != nil && !directory ? 1 : 0)
+      await harness.closeDriverAndDispose()
+    }
+  }
+
+  /// capture 的精确音频/非媒体无交集回退必须真正走授权边界，拒绝时不能呈现模拟相机。
+  @MainActor
+  func testAudioAndNonmediaCapturePermissionDenialUsesCameraFallback() async throws {
+    for accept in ["audio/*", "audio/mpeg", ".mp3", ".pdf"] {
+      for cameraAllowed in [false, true] {
+        let harness = try HTMLFileDriverWindow()
+        var cameraCalls = 0
+        var microphoneCalls = 0
+        let driver = PluginHTMLFilePanelDriver(
+          cameraAccess: .init(
+            available: { true },
+            mediaTypes: { [UTType.image.identifier, UTType.movie.identifier] },
+            authorizeCamera: {
+              cameraCalls += 1
+              return cameraAllowed
+            },
+            authorizeMicrophone: {
+              microphoneCalls += 1
+              return false
+            }
+          ), presentationSource: { harness.presenter })
+        registerCleanup(harness, driver: driver)
+        let context = try PluginHTMLFileInputContext(
+          payload: [
+            "accept": accept, "capture": "", "multiple": false, "directory": false,
+          ], nonce: UUID().uuidString)
+        let denied = expectation(description: "capture-fallback-permission-denied")
+        var outcomes = 0
+        driver.present(context) { outcome in
+          outcomes += 1
+          guard case .failed(let error) = outcome else {
+            XCTFail("实际拒绝授权必须报失败，不能变文档选择或用户取消")
+            denied.fulfill()
+            return
+          }
+          XCTAssertEqual(error as? PluginHTMLFileURLStore.Failure, .permissionDenied)
+          denied.fulfill()
+        }
+        await fulfillment(of: [denied], timeout: 5)
+        XCTAssertEqual(cameraCalls, 1)
+        XCTAssertEqual(microphoneCalls, cameraAllowed ? 1 : 0)
+        XCTAssertEqual(outcomes, 1)
+        XCTAssertNil(harness.presenter.presentationStartedController)
+        XCTAssertNil(harness.root.presentedViewController)
+        await harness.closeDriverAndDispose()
+      }
+    }
+  }
+
+  /// 原生授权等待仍占有旧请求；撤销后的迟到 camera/mic 同意只完成关闭而不呈现相机。
+  @MainActor
+  func testAudioCaptureLatePermissionAfterRevocationAcknowledgesExactlyOnce() async throws {
+    for waitingForCamera in [true, false] {
+      let harness = try HTMLFileDriverWindow()
+      let permission = HTMLFilePermissionGate()
+      let started = expectation(description: "audio-capture-permission-started")
+      var cameraCalls = 0
+      var microphoneCalls = 0
+      let driver = PluginHTMLFilePanelDriver(
+        cameraAccess: .init(
+          available: { true },
+          mediaTypes: { [UTType.image.identifier, UTType.movie.identifier] },
+          authorizeCamera: {
+            cameraCalls += 1
+            return waitingForCamera ? await permission.wait { started.fulfill() } : true
+          },
+          authorizeMicrophone: {
+            microphoneCalls += 1
+            return await permission.wait { started.fulfill() }
+          }
+        ), presentationSource: { harness.presenter })
+      harness.permissionCleanup = { permission.release(true) }
+      registerCleanup(harness, driver: driver)
+      let context = try PluginHTMLFileInputContext(
+        payload: [
+          "accept": waitingForCamera ? ".mp3" : "audio/*", "capture": "USER",
+          "multiple": false, "directory": false,
+        ], nonce: UUID().uuidString)
+      var outcomes = 0
+      driver.present(context) { _ in outcomes += 1 }
+      await fulfillment(of: [started], timeout: 5)
+      let closed = expectation(description: "audio-permission-real-return-close-acks")
+      closed.expectedFulfillmentCount = 2
+      var acknowledgements: [Int] = []
+      driver.close {
+        acknowledgements.append(1)
+        closed.fulfill()
+      }
+      driver.close {
+        acknowledgements.append(2)
+        closed.fulfill()
+      }
+      XCTAssertTrue(acknowledgements.isEmpty, "权限尚未返回，重复 close 也不能提前确认")
+      permission.release(true)
+      await fulfillment(of: [closed], timeout: 5)
+      XCTAssertEqual(acknowledgements, [1, 2])
+      XCTAssertEqual(cameraCalls, 1)
+      XCTAssertEqual(microphoneCalls, waitingForCamera ? 0 : 1)
+      XCTAssertEqual(outcomes, 0)
+      XCTAssertNil(harness.presenter.presentationStartedController)
+      XCTAssertNil(harness.root.presentedViewController)
+      await harness.closeDriverAndDispose()
+    }
+  }
+
   /// 祖先已有 modal 时拒绝从子控制器另开文档 picker，清理不得关闭不属于 driver 的 modal。
   @MainActor
   func testAncestorModalRejectsDocumentPickerWithoutDismissingOwner() async throws {
@@ -370,10 +604,65 @@ final class PluginHTMLFileDriverTests: XCTestCase {
     XCTAssertEqual(wildcard.contentTypes, [.movie])
     XCTAssertFalse(wildcard.allowsImages)
     XCTAssertTrue(wildcard.allowsMovies)
+    let audioWildcard = try options("audio/*")
+    XCTAssertEqual(audioWildcard.contentTypes, [.movie])
+    XCTAssertFalse(audioWildcard.allowsImages)
+    XCTAssertTrue(audioWildcard.allowsMovies)
+    for accept in ["audio/mpeg", ".mp3"] {
+      let exactAudio = try options(accept)
+      XCTAssertEqual(exactAudio.contentTypes, [.mp3])
+      XCTAssertFalse(exactAudio.allowsImages)
+      XCTAssertFalse(exactAudio.allowsMovies)
+    }
+    XCTAssertEqual(try options("audio/*,.mp3,audio/*").contentTypes, [.movie, .mp3])
     let unknown = try options("malformed")
     XCTAssertEqual(unknown.contentTypes, [.item])
     XCTAssertTrue(unknown.hasUnknownAccept)
     XCTAssertEqual(try options(".txt", directory: true).contentTypes, [.folder])
+    XCTAssertEqual(try options("audio/*", directory: true).contentTypes, [.folder])
+  }
+
+  /// 有效 capture 方向只按 ASCII user 归一化，原属性和精确文件类型仍无损保留。
+  func testCaptureDirectionAndCameraTypesPreserveRawInputHints() throws {
+    let available = [UTType.image.identifier, UTType.movie.identifier]
+    let cases: [(String?, PluginHTMLFilePanelOptions.CaptureDirection?)] = [
+      (nil, nil), ("user", .user), ("USER", .user), ("UsEr", .user),
+      ("", .environment), ("unknown", .environment), (" user ", .environment),
+      ("uſer", .environment),
+    ]
+    for (capture, direction) in cases {
+      let context = try PluginHTMLFileInputContext(
+        payload: [
+          "accept": ".mp3", "capture": capture.map { $0 as Any } ?? NSNull(),
+          "multiple": false, "directory": false,
+        ], nonce: "raw-capture-direction")
+      let options = PluginHTMLFilePanelOptions(context: context)
+      XCTAssertEqual(options.context.capture, capture)
+      XCTAssertEqual(options.captureDirection, direction)
+      XCTAssertEqual(options.contentTypes, [.mp3])
+      XCTAssertEqual(options.cameraMediaTypes(available: available), available)
+      XCTAssertEqual(
+        options.cameraDevice(frontAvailable: true, rearAvailable: true),
+        direction == .user ? .front : .rear)
+      XCTAssertEqual(options.cameraDevice(frontAvailable: true, rearAvailable: false), .front)
+      XCTAssertEqual(options.cameraDevice(frontAvailable: false, rearAvailable: true), .rear)
+      XCTAssertNil(options.cameraDevice(frontAvailable: false, rearAvailable: false))
+    }
+    for (accept, expected) in [
+      ("audio/*", [UTType.movie.identifier]),
+      ("image/*,audio/*", available), ("image/png", [UTType.image.identifier]),
+      (".pdf", available),
+    ] {
+      let context = try PluginHTMLFileInputContext(
+        payload: [
+          "accept": accept, "capture": "", "multiple": false, "directory": false,
+        ], nonce: "actual-camera-types")
+      XCTAssertEqual(
+        PluginHTMLFilePanelOptions(context: context).cameraMediaTypes(available: available),
+        expected)
+      XCTAssertEqual(
+        PluginHTMLFilePanelOptions(context: context).cameraMediaTypes(available: []), [])
+    }
   }
 
   /// 超过桥上限的 MOV 与零字节保留实际磁盘内容，文档 URL 不改写。
@@ -415,6 +704,9 @@ private final class HTMLFileDriverWindow {
   let root: HTMLFileDriverPresentationObserver
   let presenter: HTMLFileDriverPresentationObserver
   private let previousKeyWindow: UIWindow?
+  var ownedDriver: PluginHTMLFilePanelDriver?
+  var permissionCleanup: (() -> Void)?
+  private var disposed = false
 
   /// 可选子控制器让祖先阻塞测试保持真实 UIKit containment 与可见 view/window。
   init(nestedPresenter: Bool = false) throws {
@@ -444,9 +736,56 @@ private final class HTMLFileDriverWindow {
     presenter.onPresentationCompleted = nil
     root.onPresentationCompleted = nil
     root.dismiss(animated: false)
+    hideWindow()
+  }
+
+  /// 先归还注入的授权 callback，再等真实 driver ACK 和 UIKit 关联拆除，最后仅隐藏自有窗口。
+  func closeDriverAndDispose() async {
+    guard !disposed else { return }
+    permissionCleanup?()
+    permissionCleanup = nil
+    if let ownedDriver {
+      await withCheckedContinuation { continuation in
+        ownedDriver.close { continuation.resume() }
+      }
+    }
+    XCTAssertNil(root.presentedViewController)
+    XCTAssertNil(presenter.presentedViewController)
+    XCTAssertNil(presenter.presentationStartedController?.presentingViewController)
+    XCTAssertNil(presenter.presentationStartedController?.viewIfLoaded?.window)
+    ownedDriver = nil
+    presenter.onPresentationCompleted = nil
+    root.onPresentationCompleted = nil
+    hideWindow()
+  }
+
+  /// 已完成物理清理后恢复原 key window；不再发起任何 dismissal 或强制解锁。
+  private func hideWindow() {
+    disposed = true
     window.isHidden = true
     window.rootViewController = nil
     if let previousKeyWindow, !previousKeyWindow.isHidden { previousKeyWindow.makeKey() }
+  }
+}
+
+/// 只控制权限回调的时序，不假造 UIImagePicker 相机能力或系统授权弹窗。
+@MainActor
+private final class HTMLFilePermissionGate {
+  private var continuation: CheckedContinuation<Bool, Never>?
+
+  /// 保留真实 driver 正等待的授权边界，通知测试后必须由 release 明确返回。
+  func wait(onStart: () -> Void) async -> Bool {
+    await withCheckedContinuation { continuation in
+      self.continuation = continuation
+      onStart()
+    }
+  }
+
+  /// 失败清理与正常回归共用同一次返回，重复调用不产生第二次授权结果。
+  func release(_ granted: Bool) {
+    let pending = continuation
+    continuation = nil
+    pending?.resume(returning: granted)
   }
 }
 
