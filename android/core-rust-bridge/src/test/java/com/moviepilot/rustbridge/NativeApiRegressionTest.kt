@@ -115,6 +115,33 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 搜索匿名资格仅随认证换代，资料水合保留；同身份 true→true 重登也不能复用旧资格。 */
+    @Test fun globalSearchSessionChangesForEveryAuthenticationGeneration() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "a")
+            val first = repo.captureGlobalSearchSession()
+            assertSame(first, repo.globalSearchSession.value)
+            assertTrue(repo.isGlobalSearchSessionCurrent(first))
+            val auth = repo.session.value as SessionState.Authenticated
+            api.currentUser = { it.reply(200, """{"id":7,"name":"member-7","is_superuser":true,"avatar":"hydrated","permissions":{}}""") }
+            repo.hydrateAuthenticatedSession()
+            assertEquals("hydrated", (repo.session.value as SessionState.Authenticated).identity.avatar)
+            assertSame(first, repo.captureGlobalSearchSession())
+            // 不经过 connect/logout，生产密码登录直接把已认证态替换为同一身份的新认证。
+            assertTrue(repo.login(auth.serverUrl, "member-7", "synthetic") is LoginOutcome.Success)
+            val second = repo.captureGlobalSearchSession()
+            assertNotSame(first, second)
+            assertSame(second, repo.globalSearchSession.value)
+            assertFalse(repo.isGlobalSearchSessionCurrent(first))
+            assertTrue(repo.isGlobalSearchSessionCurrent(second))
+            repo.logout()
+            assertFalse(repo.isGlobalSearchSessionCurrent(second))
+            api.login(repo, "b", 8)
+            assertNotSame(second, repo.captureGlobalSearchSession())
+        }
+    }
+
     /** 密码挑战后首次提交验证码即可登录；复制分组空白不能改变六位口令或丢失前导零。 */
     @Test fun passwordLoginAcceptsFirstOtpSubmissionIncludingGroupedCopies() = runBlocking {
         for (input in listOf("012345", "012 345", "\t012\u00a0345\n", "012\u202f345")) {

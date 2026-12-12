@@ -1222,8 +1222,46 @@ struct Index {
     .height('100%')
   }
 
+  /** 搜索仍在子路由栈中时复用同一页面实例，避免详情返回后丢失关键词和结果。 */
+  private shouldKeepGlobalSearchMounted(): boolean {
+    return this.routeStack.indexOf('search') >= 0;
+  }
+
+  /** 将搜索页留在覆盖层底部，详情可覆盖显示并在返回时恢复原页面状态。 */
   @Builder
   subRouteOverlayBuilder() {
+    Stack() {
+      if (this.shouldKeepGlobalSearchMounted()) {
+        HarmonyGlobalSearchPage({
+          onBack: () => this.popRoute(),
+          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+          onOpenPerson: (person: MpCastMember) => {
+            this.selectedPerson = person;
+            this.pushRoute('person');
+          },
+          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+        })
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'search' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.currentRoute() !== 'search') {
+        this.activeSubRouteBuilder()
+      }
+    }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(
+        this.currentRoute() === 'search'
+          ? HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+          : Color.Transparent
+      )
+  }
+
+  /** 绘制当前活动的子页面，搜索根页由覆盖栈单独保留。 */
+  @Builder
+  activeSubRouteBuilder() {
     Column() {
       if (this.currentRoute() === 'media_library') {
         HarmonyMediaServerLibraryPage({
@@ -1241,16 +1279,6 @@ struct Index {
           initialSource: this.exploreSource,
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
-        })
-      } else if (this.currentRoute() === 'search') {
-        HarmonyGlobalSearchPage({
-          onBack: () => this.popRoute(),
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onOpenPerson: (person: MpCastMember) => {
-            this.selectedPerson = person;
-            this.pushRoute('person');
-          },
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
       } else if (this.currentRoute() === 'mediaserver_detail' && this.selectedMedia) {
@@ -1413,13 +1441,13 @@ struct Index {
         })
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(
-      (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
-        ? Color.Transparent
-        : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
-    )
+      .width('100%')
+      .height('100%')
+      .backgroundColor(
+        (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
+          ? Color.Transparent
+          : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+      )
   }
 
   build() {

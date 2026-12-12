@@ -813,9 +813,21 @@ final class NativeV2EntryTests: XCTestCase {
     let firstResult = app.buttons.matching(
       NSPredicate(format: "identifier BEGINSWITH 'native-media-search-result-'")
     ).firstMatch
+    // 专项验收必须实际进入搜索详情；不能把无结果或详情未加载的条件分支视为通过。
+    if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "search" {
+      XCTAssertTrue(firstResult.waitForExistence(timeout: 30), "真实服务必须提供可进入详情的搜索结果")
+    }
     if firstResult.waitForExistence(timeout: 8) {
+      let resultIdentifier = firstResult.identifier
       tap(firstResult, app: app)
-      if app.staticTexts["native-media-detail-title"].waitForExistence(timeout: 15) {
+      // 真实媒体可用图片 Logo 呈现标题，和无 Logo 的合成夹具共用同一语义标识。
+      let detailTitle = app.descendants(matching: .any)["native-media-detail-title"].firstMatch
+      if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "search" {
+        XCTAssertTrue(
+          detailTitle.waitForExistence(timeout: 30),
+          "必须打开真实搜索详情后再验收返回")
+      }
+      if detailTitle.waitForExistence(timeout: 15) {
         try await Task.sleep(nanoseconds: 1_500_000_000)
         capture("native-v2-live-tv-detail")
         let tvScroll = app.scrollViews["native-media-detail-scroll"]
@@ -824,6 +836,13 @@ final class NativeV2EntryTests: XCTestCase {
           try await Task.sleep(nanoseconds: 900_000_000)
           capture("native-v2-live-tv-seasons")
         }
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        tap(back, app: app)
+        XCTAssertTrue(app.scrollViews["native-media-search-scroll"].waitForExistence(timeout: 8))
+        XCTAssertEqual(query.value as? String, "超感神探")
+        XCTAssertTrue(app.buttons[resultIdentifier].waitForExistence(timeout: 8))
+        capture("native-v2-live-search-return")
       }
     }
     XCTAssertEqual(app.webViews.count, 0)
@@ -4786,7 +4805,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 仅有发现权限也可原生搜索，草稿不发请求，失败由用户重试并继续分页。
+  /// 仅有发现权限也可原生搜索；重试和分页后进入详情再返回，保留关键词、结果与原请求次数。
   func testNativeMediaSearchOnlySubmitsOnActionAndRetries() async throws {
     let app = try await signInToNativeBusiness("b", mode: "discovery-only")
     defer { app.terminate() }
@@ -4821,9 +4840,23 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     XCTAssertEqual(title.label, "合成电影 129")
     XCTAssertEqual(app.webViews.count, 0)
+    let back = app.navigationBars.buttons.firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    tap(back, app: app)
+    XCTAssertTrue(scroll.waitForExistence(timeout: 8))
+    XCTAssertTrue(lastResult.waitForExistence(timeout: 8))
+    XCTAssertTrue(lastResult.isHittable, "详情返回后应保留第二页结果与滚动位置")
+    XCTAssertEqual(field.value as? String, "galaxy")
+    XCTAssertFalse(retry.exists)
+    XCTAssertFalse(app.buttons["native-media-search-more"].exists)
+    capture("native-v2-media-search-return-page-two")
+    for _ in 0..<8 where !firstResult.isHittable { scroll.swipeDown() }
+    XCTAssertTrue(firstResult.isHittable, "返回后仍可查看已加载的第一页结果")
+    capture("native-v2-media-search-return-page-one")
     let counts = try await stats()
     XCTAssertEqual(counts["b"]?["search:galaxy:1"], 2)
     XCTAssertEqual(counts["b"]?["search:galaxy:2"], 1)
+    XCTAssertEqual(counts["b"]?["GET api/v1/media/search"], 3, "详情返回不能重新搜索或丢失分页")
     XCTAssertEqual(counts["b"]?["GET api/v1/media/129"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
   }
