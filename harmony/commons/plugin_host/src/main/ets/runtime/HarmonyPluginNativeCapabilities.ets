@@ -60,6 +60,7 @@ export class HarmonyPluginNativeCapabilities {
   private sendResponse: (requestId: string, ok: boolean, dataJson: string, errCode?: string, errStatus?: number, errMsg?: string) => void;
   private sendDeviceEvent: (event: string, dataJson: string) => void;
   private openDeepLink: (deepLink: string) => void;
+  private writeShareClipboard: (text: string) => void;
 
   // Recording state
   private avRecorder: media.AVRecorder | null = null;
@@ -176,7 +177,8 @@ export class HarmonyPluginNativeCapabilities {
     getAuthToken: () => string,
     sendResponse: (requestId: string, ok: boolean, dataJson: string, errCode?: string, errStatus?: number, errMsg?: string) => void,
     sendDeviceEvent: (event: string, dataJson: string) => void,
-    openDeepLink: (deepLink: string) => void
+    openDeepLink: (deepLink: string) => void,
+    writeShareClipboard?: (text: string) => void
   ) {
     this.getContext = getContext;
     this.getServerUrl = getServerUrl;
@@ -184,6 +186,10 @@ export class HarmonyPluginNativeCapabilities {
     this.sendResponse = sendResponse;
     this.sendDeviceEvent = sendDeviceEvent;
     this.openDeepLink = openDeepLink;
+    this.writeShareClipboard = writeShareClipboard ?? ((text: string): void => {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+      pasteboard.getSystemPasteboard().setDataSync(data);
+    });
     const repo = MoviePilotRepository.shared();
     this.widgetOwnerGeneration = repo.nativePasskeySession();
     this.widgetOwnerToken = repo.token;
@@ -499,7 +505,18 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 复制文本或 URL 并准确反馈结果；无法消费的分享参数必须明确拒绝。 */
   private handleShare(requestId: string, payload: Record<string, Object>): void {
+    if (payload['base64'] !== undefined) {
+      this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, '鸿蒙暂不支持二进制分享');
+      return;
+    }
+    for (const key of ['title', 'mimeType', 'fileName']) {
+      if (payload[key] !== undefined) {
+        this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, `鸿蒙剪贴板分享不支持参数 ${key}`);
+        return;
+      }
+    }
     const text = typeof payload['text'] === 'string' ? (payload['text'] as string) : '';
     const url = typeof payload['url'] === 'string' ? (payload['url'] as string) : '';
     const combined = [text, url].filter((s: string) => s.length > 0).join('\n');
@@ -508,9 +525,8 @@ export class HarmonyPluginNativeCapabilities {
       return;
     }
     try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, combined);
-      pasteboard.getSystemPasteboard().setDataSync(data);
-      this.sendOk(requestId, '{"completed":true,"cancelled":false}');
+      this.writeShareClipboard(combined);
+      this.sendOk(requestId, '{"outcome":"copied","completed":false,"cancelled":false}');
     } catch {
       this.sendErr(requestId, 'SHARE_FAILED', 500, '复制分享内容失败');
     }

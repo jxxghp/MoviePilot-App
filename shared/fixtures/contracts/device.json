@@ -637,6 +637,48 @@
       "purpose": "结果与关联请求方法一致"
     },
     {
+      "id": "result-share-completed",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "completed",
+          "completed": true,
+          "cancelled": false
+        }
+      },
+      "valid": true,
+      "purpose": "真实确认完成后才设置 completed"
+    },
+    {
+      "id": "result-share-cancelled",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "cancelled",
+          "completed": false,
+          "cancelled": true
+        }
+      },
+      "valid": true,
+      "purpose": "用户取消与完成结果区分"
+    },
+    {
+      "id": "result-share-copied",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.share",
+        "result": {
+          "outcome": "copied",
+          "completed": false,
+          "cancelled": false
+        }
+      },
+      "valid": true,
+      "purpose": "Harmony 剪贴板副作用不冒充系统分享完成"
+    },
+    {
       "id": "result-missing-device.share",
       "schema": "plugin-device-v1.schema.json#/$defs/Result",
       "instance": {
@@ -2731,6 +2773,198 @@
         "errors": [],
         "effects": [
           "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-ios-completed",
+      "domain": "device",
+      "purpose": "iOS 系统回调确认完成后结果才报告 completed",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "完成分享"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "completed",
+              "completed": true,
+              "cancelled": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-ios-cancelled",
+      "domain": "device",
+      "purpose": "iOS 系统分享的取消回调不能报告完成",
+      "environment": {
+        "platform": "ios",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "取消分享"
+            }
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "cancelled",
+              "completed": false,
+              "cancelled": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "shareOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-copied",
+      "domain": "device",
+      "purpose": "Harmony 文本剪贴板副作用准确报告 copied",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "仅复制"
+            }
+          },
+          "driverOutcome": {
+            "state": "copied"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.share",
+            "result": {
+              "outcome": "copied",
+              "completed": false,
+              "cancelled": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "clipboardCopied"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-binary-rejected",
+      "domain": "device",
+      "purpose": "Harmony 不支持二进制分享时返回参数错误且没有剪贴板副作用",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "base64": "AQ==",
+              "mimeType": "application/octet-stream",
+              "fileName": "fixture.bin"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "UNSUPPORTED_PARAMETER"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED_PARAMETER",
+            "message": "鸿蒙暂不支持二进制分享"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-share-harmony-title-rejected",
+      "domain": "device",
+      "purpose": "剪贴板适配不能静默忽略没有对应输出槽位的标题参数",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {},
+        "features": {}
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.share",
+            "params": {
+              "text": "文本内容",
+              "title": "分享标题"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "UNSUPPORTED_PARAMETER"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED_PARAMETER",
+            "message": "鸿蒙剪贴板分享不支持参数 title"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
         ]
       }
     },

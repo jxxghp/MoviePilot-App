@@ -21,6 +21,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    sourceSets.getByName("test").resources.srcDir("../core-plugin-host/src/test/resources")
 }
 
 dependencies {

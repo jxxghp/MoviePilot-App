@@ -18,6 +18,15 @@ const formPath = 'harmony/entry/src/main/ets/widget/MoviePilotFormAbility.ets'
 const bridgePath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginNativeCapabilities.ets'
 const entryPath = 'harmony/entry/src/main/ets/entryability/EntryAbility.ets'
 const rootPath = 'harmony/entry/src/main/ets/pages/Index.ets'
+const deviceContractFixture = JSON.parse(fs.readFileSync(path.join(root, 'shared/fixtures/contracts/device.json'), 'utf8'))
+
+/** 从共享黄金用例中取出指定设备桥场景。 */
+function shareFixture(id) {
+  const sequence = deviceContractFixture.sequences.find(item => item.id === id)
+  assert.ok(sequence, `missing device fixture: ${id}`)
+  assert.equal(sequence.environment.platform, 'harmony')
+  return sequence
+}
 
 /** 运行真实生命周期方法，只剥离方法之外的 ArkUI 声明式布局。 */
 function methodClass(relative, names, className, globals) {
@@ -51,7 +60,9 @@ function environment({ now = null, token = 'A-token' } = {}) {
   const ctx = { filesDir: '/widget-test' }
   const updates = []
   const responses = []
+  const clipboardWrites = []
   const failures = { delete: false, flush: false, short: false, rename: false, open: false, unlink: false }
+  let failClipboardWrite = false
   const Clock = now ? class extends Date { static now() { return now.value } } : Date
   const repo = { baseUrl: 'https://example.test/mp', token, userName: 'A', generation: 1,
     nativePasskeySession() { return this.token ? this.generation : -1 },
@@ -108,6 +119,7 @@ function environment({ now = null, token = 'A-token' } = {}) {
     assert.equal(output.diagnostics?.length ?? 0, 0)
     const exports = {}
     vm.runInNewContext(output.outputText, { exports, JSON, Date: Clock, Math, Object, Array, String, Number, Set, Map, Uint8Array,
+      AppStorage: { get: () => '', setOrCreate() {} },
       setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
       require(name) { if (name in imports) return imports[name]; if (name in commonImports) return commonImports[name];
         if (name.startsWith('@kit.')) return {}; throw new Error('unexpected import '+name) },
@@ -131,7 +143,10 @@ function environment({ now = null, token = 'A-token' } = {}) {
   }
   const service = load(syncPath, { '@moviepilot/core_rust_bridge': core }).HarmonyWidgetSyncService.shared()
   const Bridge = load(bridgePath, { '@moviepilot/core_rust_bridge': core }).HarmonyPluginNativeCapabilities
-  const bridge = new Bridge(() => ctx, () => repo.baseUrl, () => repo.token, (...args) => responses.push(args), () => {}, () => {})
+  const bridge = new Bridge(() => ctx, () => repo.baseUrl, () => repo.token, (...args) => responses.push(args), () => {}, () => {}, (text) => {
+    if (failClipboardWrite) { throw new Error('clipboard unavailable') }
+    clipboardWrites.push(text)
+  })
   bridge.activePluginId = 'plugin'
   bridge.activePluginName = 'Plugin'
   async function activate() {
@@ -145,9 +160,91 @@ function environment({ now = null, token = 'A-token' } = {}) {
     'ohos.extra.param.key.form_identity': id, 'ohos.extra.param.key.form_name': name,
     'ohos.extra.param.key.form_dimension': '2*4',
   } }) }
-  return { disk, values, persisted, ctx, updates, responses, failures, repo, pref, load, session, core,
+  return { disk, values, persisted, ctx, updates, responses, clipboardWrites, failures, repo, pref, load, session, core,
+    setClipboardFailure(value) { failClipboardWrite = value },
     loadForm, service, bridge, activate, add, huks, preferencesApi, formProvider }
 }
+
+test('真实 device.share handler 消费共享 copied 黄金序列', () => {
+  const sequence = shareFixture('device-share-harmony-copied')
+  const action = sequence.actions[0]
+  const h = environment()
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  const response = h.responses.at(-1)
+  const expected = sequence.expected.results[0]
+  const actualResult = JSON.parse(response[2])
+  assert.equal(response[1], true)
+  assert.equal(expected.method, action.request.method)
+  assert.deepEqual(actualResult, expected.result)
+  assert.equal(action.driverOutcome.state, actualResult.outcome)
+  assert.deepEqual(sequence.expected.errors, [])
+  assert.deepEqual(sequence.expected.effects, ['clipboardCopied'])
+  const parts = [action.request.params.text, action.request.params.url].filter(value => typeof value === 'string' && value.length > 0)
+  assert.deepEqual(h.clipboardWrites, [parts.join('\n')])
+})
+
+test('真实 device.share handler 消费共享 binary-rejected 黄金序列且无剪贴板副作用', () => {
+  const sequence = shareFixture('device-share-harmony-binary-rejected')
+  const action = sequence.actions[0]
+  const h = environment()
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  const response = h.responses.at(-1)
+  const expectedError = sequence.expected.errors[0]
+  assert.equal(response[1], false)
+  assert.equal(response[3], expectedError.code)
+  assert.equal(response[5], expectedError.message)
+  assert.equal(action.driverOutcome.state, 'failed')
+  assert.equal(action.driverOutcome.errorCode, response[3])
+  assert.deepEqual(sequence.expected.results, [])
+  assert.deepEqual(sequence.expected.effects, ['noSideEffect'])
+  assert.deepEqual(h.clipboardWrites, [])
+})
+
+test('真实 device.share handler 消费共享 title-rejected 黄金序列且无剪贴板副作用', () => {
+  const sequence = shareFixture('device-share-harmony-title-rejected')
+  const action = sequence.actions[0]
+  const h = environment()
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  const response = h.responses.at(-1)
+  const expectedError = sequence.expected.errors[0]
+  assert.equal(response[1], false)
+  assert.equal(response[3], expectedError.code)
+  assert.equal(response[5], expectedError.message)
+  assert.equal(action.driverOutcome.state, 'failed')
+  assert.equal(action.driverOutcome.errorCode, response[3])
+  assert.deepEqual(sequence.expected.results, [])
+  assert.deepEqual(sequence.expected.effects, ['noSideEffect'])
+  assert.deepEqual(h.clipboardWrites, [])
+})
+
+test('真实 device.share handler 明确拒绝未消费的 title、mimeType 和 fileName', () => {
+  for (const params of [
+    { text: '内容', mimeType: 'application/pdf' },
+    { text: '内容', fileName: 'item.pdf' },
+  ]) {
+    const h = environment()
+    assert.equal(h.bridge.handle('device.share', 'share-rejected', params), true)
+    assert.deepEqual(h.clipboardWrites, [])
+    assert.deepEqual(h.responses.at(-1).slice(0, 5), [
+      'share-rejected', false, '{}', 'UNSUPPORTED_PARAMETER', 400,
+    ])
+  }
+})
+
+test('真实 device.share dispatch 拒绝空内容并把剪贴板错误作为失败返回', () => {
+  const empty = environment()
+  assert.equal(empty.bridge.handle('device.share', 'share-empty', {}), true)
+  assert.deepEqual(empty.clipboardWrites, [])
+  assert.equal(empty.responses.at(-1)[1], false)
+  assert.equal(empty.responses.at(-1)[3], 'EMPTY_SHARE')
+
+  const failed = environment()
+  failed.setClipboardFailure(true)
+  assert.equal(failed.bridge.handle('device.share', 'share-failed', { text: '内容' }), true)
+  assert.deepEqual(failed.clipboardWrites, [])
+  assert.equal(failed.responses.at(-1)[1], false)
+  assert.equal(failed.responses.at(-1)[3], 'SHARE_FAILED')
+})
 
 test('真实播放桥写入 scoped envelope，系统重新投影保持曲目信息和当前会话', async () => {
   const h = environment(); const scope = await h.activate()

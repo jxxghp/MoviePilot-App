@@ -123,6 +123,8 @@ class AndroidPluginNativeCapabilities(
     private val sessionProvider: () -> VuePluginSessionPayload?,
     private val sendResponse: (requestId: String, ok: Boolean, data: JsonObject?, errorCode: String?, errorStatus: Int, errorMessage: String?) -> Unit,
     private val sendDeviceEvent: (event: String, data: JsonObject) -> Unit,
+    /** 可注入 chooser 启动边界，测试可经过正式请求处理验证启动结果。 */
+    private val startShareActivity: (Intent) -> Unit = { intent -> appContext.startActivity(intent) },
 ) {
     companion object {
         const val MAX_BASE64_BYTES = 15 * 1024 * 1024
@@ -503,9 +505,16 @@ class AndroidPluginNativeCapabilities(
                 val chooser = Intent.createChooser(intent, title.ifBlank { "分享" }).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                runCatching { appContext.startActivity(chooser) }
+                runCatching { startShareActivity(chooser) }
                     .onSuccess {
-                        sendSuccess(requestId, buildJsonObject { put("completed", true); put("cancelled", false) })
+                        sendSuccess(
+                            requestId,
+                            buildJsonObject {
+                                put("outcome", "opened")
+                                put("completed", false)
+                                put("cancelled", false)
+                            },
+                        )
                     }
                     .onFailure { err ->
                         sendError(requestId, "SHARE_FAILED", 500, err.message ?: "无法打开系统分享")

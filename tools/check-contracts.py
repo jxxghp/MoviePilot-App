@@ -31,7 +31,10 @@ REQUIRED_SEQUENCES = {
     },
     "settings": {"settings-unknown-does-not-write", "settings-partial-save-retry"},
     "device": {
-        "device-share-open-observation", "device-notify-delay-rejected",
+        "device-share-open-observation", "device-share-ios-completed",
+        "device-share-ios-cancelled", "device-share-harmony-copied",
+        "device-share-harmony-binary-rejected", "device-share-harmony-title-rejected",
+        "device-notify-delay-rejected",
         "device-picker-failure-not-cancel", "device-permission-denied-runtime",
     },
 }

@@ -2935,10 +2935,8 @@ final class PluginNativeCapabilitiesService: NSObject {
         try? FileManager.default.removeItem(at: tempFileURL)
       }
       Task { @MainActor [weak self] in
-        self?.sendSuccess(
-          requestId: requestId,
-          data: ["completed": completed, "cancelled": !completed]
-        )
+        let result = PluginDeviceShareResult(activityCompleted: completed)
+        self?.sendSuccess(requestId: requestId, data: result.bridgePayload)
       }
     }
     presenter.present(vc, animated: true)
