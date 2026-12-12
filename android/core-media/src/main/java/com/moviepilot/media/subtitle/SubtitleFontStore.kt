@@ -8,11 +8,10 @@ import java.io.File
 /**
  * MPV/libass 字幕字体目录管理。
  *
- * libass 在 Android 上依赖 fontconfig 查找字体：
- * - 系统字体目录（`/system/fonts`、`/product/fonts`、`/vendor/fonts`）保证中文有回退；
- * - 用户导入的字体目录用于匹配 ASS 样式里指定的商业字体。
- *
- * `fonts.conf` 与字体文件都放在应用私有目录，播放时通过 `config=yes` + `config-dir` 交给 mpv。
+ * 当前 libmpv 0.5.1 不含 fontconfig；系统字体兜底由 [MpvSubtitleFontFallback] 的
+ * `subfont.ttf` 提供，用户导入目录交给 libass 匹配 ASS 样式中的字体。
+ * `fonts.conf` 为支持 fontconfig 的构建保留，不能单独保证当前版本的系统字体回退。
+ * 所有文件位于应用私有目录，播放时通过 `config=yes` + `config-dir` 交给 mpv。
  */
 object SubtitleFontStore {
     private const val CONFIG_DIR = "mpv"
@@ -28,6 +27,17 @@ object SubtitleFontStore {
 
     fun fontsDir(context: Context): File =
         File(configDir(context), FONTS_DIR).apply { mkdirs() }
+
+    /**
+     * 显式指定 libass 的字体目录，不依赖 fonts.conf 的模式过滤。
+     * 空字符串会让 mpv 重新扫描默认 config-dir/fonts，故关闭时改用独立空目录。
+     * 不删除导入字体，不禁用视频附件或 ASS 内嵌字体。
+     */
+    fun mpvFontsDir(context: Context): File =
+        mpvFontsDir(configDir(context), isSystemMode(context))
+
+    internal fun mpvFontsDir(configDir: File, systemMode: Boolean): File =
+        File(configDir, if (systemMode) "system-fonts-only" else FONTS_DIR).apply { mkdirs() }
 
     private fun orderFile(context: Context): File = File(configDir(context), ORDER_FILE)
 
@@ -129,8 +139,8 @@ object SubtitleFontStore {
     /**
      * 生成/更新 `fonts.conf`：用户导入字体目录在前，系统字体目录在后。
      * 关闭自定义字体时只保留系统字体目录。
-     * 不内置也不推荐任何回退字体：缺字时由 fontconfig 在系统字体里找，找不到就留空。
-     * 内容变化才写入，避免每次播放都触发 fontconfig 重建缓存。
+     * 此配置仅在原生库编入 fontconfig 时生效；当前 0.5.1 另用 subfont.ttf 兜底。
+     * 内容变化才写入，避免无谓重建字体缓存。
      */
     fun ensureConfig(context: Context): File {
         val dir = configDir(context).apply { mkdirs() }
