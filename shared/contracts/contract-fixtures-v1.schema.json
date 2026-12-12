@@ -684,8 +684,16 @@
                   "clipboardCopied",
                   "notificationScheduled",
                   "pickerOpened",
-                  "noSideEffect"
+                  "noSideEffect",
+                  "notificationDeliveryFailed",
+                  "notificationPublished"
                 ]
+              }
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "plugin-device-v1.schema.json#/$defs/Event"
               }
             }
           },

@@ -337,6 +337,9 @@
     },
     "widget.action": {
       "$ref": "#/$defs/widget_actionEvent"
+    },
+    "device.notify.error": {
+      "$ref": "#/$defs/device_notify_errorEvent"
     }
   },
   "oneOf": [
@@ -1695,9 +1698,43 @@
                 "const": false
               }
             }
+          },
+          "else": {
+            "properties": {
+              "persistent": {
+                "const": true
+              }
+            }
           }
         }
       ]
+    },
+    "device_notify_errorEvent": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "const": "NOTIFY_FAILED"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId",
+        "id",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
     },
     "device_pickMediaRequest": {
       "type": "object",
@@ -4331,6 +4368,22 @@
             },
             "data": {
               "$ref": "#/$defs/widget_actionEvent"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "const": "device.notify.error"
+            },
+            "data": {
+              "$ref": "#/$defs/device_notify_errorEvent"
             }
           },
           "required": [

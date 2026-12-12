@@ -2659,6 +2659,21 @@
       "purpose": "拒绝会误导调用方的成功结果"
     },
     {
+      "id": "notify-system-nonpersistent",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.notify",
+        "result": {
+          "scheduled": true,
+          "id": "fixture-notice",
+          "mechanism": "system",
+          "persistent": false
+        }
+      },
+      "valid": false,
+      "purpose": "系统托管回执必须与 SDK 的 system/true 联合类型一致"
+    },
+    {
       "id": "picker-error-not-cancel",
       "schema": "plugin-device-v1.schema.json#/$defs/Result",
       "instance": {
@@ -2734,6 +2749,37 @@
       },
       "valid": false,
       "purpose": "未消费的来源参数不能遗留"
+    },
+    {
+      "id": "event-device.notify.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "device.notify.error",
+        "data": {
+          "requestId": "fixture-request",
+          "id": "fixture-notice",
+          "code": "NOTIFY_FAILED",
+          "message": "系统未能提交通知"
+        }
+      },
+      "valid": true,
+      "purpose": "进程内延时通知已排队但系统提交失败时显式回报"
+    },
+    {
+      "id": "event-unknown-device.notify.error",
+      "schema": "plugin-device-v1.schema.json#/$defs/Event",
+      "instance": {
+        "event": "device.notify.error",
+        "data": {
+          "requestId": "fixture-request",
+          "id": "fixture-notice",
+          "code": "NOTIFY_FAILED",
+          "message": "系统未能提交通知",
+          "unknown_parameter": true
+        }
+      },
+      "valid": false,
+      "purpose": "通知错误事件拒绝未声明字段"
     }
   ],
   "sequences": [
@@ -2969,9 +3015,9 @@
       }
     },
     {
-      "id": "device-notify-delay-rejected",
+      "id": "device-notify-harmony-fractional-delay-rejected",
       "domain": "device",
-      "purpose": "不支持延时的驱动必须拒绝非默认 delay，不得立即发送后报告已安排",
+      "purpose": "Harmony 系统代理只支持正整数秒，非整数延迟必须明确拒绝且不发布立即通知",
       "environment": {
         "platform": "harmony",
         "permissions": {
@@ -2981,10 +3027,11 @@
           "device.notify": {
             "support": "partial",
             "parameters": {
-              "delaySec": "unsupported"
+              "delaySec": "supported"
             },
             "limitations": [
-              "DELAY_UNSUPPORTED"
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
             ]
           }
         }
@@ -2995,7 +3042,7 @@
             "method": "device.notify",
             "params": {
               "title": "合成通知",
-              "delaySec": 12
+              "delaySec": 0.5
             }
           },
           "driverOutcome": {
@@ -3097,6 +3144,299 @@
         ],
         "effects": [
           "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-ios-system-scheduled",
+      "domain": "device",
+      "purpose": "iOS 系统通知按请求延迟持久调度",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-android-process-scheduled",
+      "domain": "device",
+      "purpose": "Android Handler 接纳进程内延时任务且准确报告非持久",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "process",
+            "persistent": false
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "process",
+              "persistent": false
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-harmony-system-scheduled",
+      "domain": "device",
+      "purpose": "Harmony 系统通知立即提交并准确报告机制",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "partial",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": [
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 0
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationPublished"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-harmony-timer-scheduled",
+      "domain": "device",
+      "purpose": "Harmony 正整数秒延迟交由系统提醒代理托管，进程退出不影响已接纳的提醒",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "partial",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": [
+              "POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS",
+              "SYSTEM_REMINDER_QUOTA"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "测试通知",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "system",
+            "persistent": true
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "system",
+              "persistent": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled"
+        ]
+      }
+    },
+    {
+      "id": "device-notify-android-delayed-failure",
+      "domain": "device",
+      "purpose": "Android 延迟通知已接纳但稍后系统提交失败时通过设备事件回报，不二次响应原请求",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "notifications": "granted"
+        },
+        "features": {
+          "device.notify": {
+            "support": "supported",
+            "parameters": {
+              "delaySec": "supported"
+            },
+            "limitations": []
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.notify",
+            "params": {
+              "title": "合成通知",
+              "body": "稍后失败",
+              "id": "fixture-notice",
+              "delaySec": 12
+            }
+          },
+          "driverOutcome": {
+            "state": "scheduled",
+            "mechanism": "process",
+            "persistent": false
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.notify",
+            "result": {
+              "scheduled": true,
+              "id": "fixture-notice",
+              "mechanism": "process",
+              "persistent": false
+            }
+          }
+        ],
+        "events": [
+          {
+            "event": "device.notify.error",
+            "data": {
+              "requestId": "fixture-request",
+              "id": "fixture-notice",
+              "code": "NOTIFY_FAILED",
+              "message": "系统未能提交通知"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "notificationScheduled",
+          "notificationDeliveryFailed"
         ]
       }
     }

@@ -53,7 +53,7 @@ class ContractGateTests(unittest.TestCase):
         """真实 SSOT 的全部正反例、序列和注册项均执行标准校验器。"""
         report = CHECK.check_contracts(ROOT)
         self.assertEqual(report["methods"], 37)
-        self.assertEqual(report["events"], 12)
+        self.assertEqual(report["events"], 13)
         self.assertGreaterEqual(report["cases"], 230)
         self.assertGreaterEqual(report["sequences"], 6)
 
@@ -181,6 +181,18 @@ class ContractGateTests(unittest.TestCase):
         metadata = {"name": "fixture.bin", "mimeType": "application/octet-stream", "sizeBytes": 33554432}
         self.assertTrue(validator.is_valid(metadata))
         self.assertFalse(validator.is_valid({**metadata, "base64": "YWJj"}))
+
+    def test_notification_mechanism_and_persistence_must_agree(self):
+        """系统托管和进程队列的持久性必须与 SDK 联合类型一致，不能只约束其中一个方向。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        validator = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/Result", schemas, registry)
+        for mechanism, persistent in (("system", True), ("process", False)):
+            with self.subTest(mechanism=mechanism):
+                result = {"scheduled": True, "id": "fixture-notice", "mechanism": mechanism,
+                          "persistent": persistent}
+                self.assertTrue(validator.is_valid({"method": "device.notify", "result": result}))
+                self.assertFalse(validator.is_valid({"method": "device.notify",
+                                                     "result": {**result, "persistent": not persistent}}))
 
     def test_deterministic_fixture_sync_detects_drift_read_only(self):
         """实际同步器按字节复制，检查模式仅报告差异并处理过时受管夹具。"""

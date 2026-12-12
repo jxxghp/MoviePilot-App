@@ -138,6 +138,7 @@ final class PluginNativeCapabilitiesService: NSObject {
   private let pathMonitor = NWPathMonitor()
   private var currentNetworkType: String = "unknown"
 
+  /// 绑定当前桥接响应、认证提供者与网络会话，继承挂载插件身份并登记系统监听。
   init(
     urlSession: URLSession,
     sendResponse:
@@ -357,6 +358,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Device Info & Capabilities
 
+  /// 保留旧版能力数组，并明确系统托管通知的参数支持和回执观察范围。
   private func handleCapabilities(requestId: String) {
     var caps: [String] = [
       "audio.record",
@@ -399,6 +401,9 @@ final class PluginNativeCapabilitiesService: NSObject {
         "networkType": currentNetworkType,
         "isDark": isDark,
         "capabilities": caps,
+        "features": [
+          "device.notify": PluginDeviceNotificationHandler.capabilityReport
+        ],
       ]
     )
   }
@@ -2942,37 +2947,43 @@ final class PluginNativeCapabilitiesService: NSObject {
     presenter.present(vc, animated: true)
   }
 
+  /// 通过同一生产处理器校验通知并提交系统；零延迟不创建计时触发器。
   private func handleNotify(requestId: String, payload: [String: Any]) {
-    let title = (payload["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let body = (payload["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let notifId =
-      (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "plugin_\(UUID().uuidString)"
-    let delaySec = max((payload["delaySec"] as? Double) ?? 0.2, 0.2)
-    guard !title.isEmpty || !body.isEmpty else {
-      sendError(
-        requestId: requestId, code: "INVALID_NOTIFICATION", status: 400, message: "通知标题和内容不能同时为空")
-      return
-    }
+    let pluginID = resolvedActivePluginID()
     runManagedTask { [weak self] in
       guard let self else { return }
       let center = UNUserNotificationCenter.current()
-      let granted =
-        (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-      guard granted else {
-        self.sendError(
-          requestId: requestId, code: "PERMISSION_DENIED", status: 403, message: "未获得系统通知权限")
-        return
-      }
-      let content = UNMutableNotificationContent()
-      content.title = title.isEmpty ? "MoviePilot" : title
-      content.body = body
-      content.sound = .default
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delaySec, repeats: false)
-      let req = UNNotificationRequest(identifier: notifId, content: content, trigger: trigger)
       do {
-        try await center.add(req)
-        self.sendSuccess(requestId: requestId, data: ["scheduled": true, "id": notifId])
+        let receipt = try await PluginDeviceNotificationHandler.handle(
+          payload: payload,
+          pluginID: pluginID,
+          requestAuthorization: {
+            try await center.requestAuthorization(options: [.alert, .sound, .badge])
+          },
+          submit: { request in
+            let content = UNMutableNotificationContent()
+            content.title = request.title
+            content.body = request.body
+            content.sound = .default
+            let trigger: UNNotificationTrigger? =
+              request.delaySec > 0
+              ? UNTimeIntervalNotificationTrigger(timeInterval: request.delaySec, repeats: false)
+              : nil
+            try await center.add(
+              UNNotificationRequest(
+                identifier: request.systemIdentifier, content: content, trigger: trigger))
+          })
+        guard !Task.isCancelled else { return }
+        self.sendSuccess(requestId: requestId, data: receipt.bridgePayload)
+      } catch is CancellationError {
+        // 插件卸载已撤销响应资格；不把被取消的请求重新回传到后续挂载。
+      } catch let failure as PluginDeviceNotificationFailure {
+        guard !Task.isCancelled else { return }
+        self.sendError(
+          requestId: requestId, code: failure.code, status: failure.status, message: failure.message
+        )
       } catch {
+        guard !Task.isCancelled else { return }
         self.sendError(
           requestId: requestId, code: "NOTIFY_FAILED", status: 500,
           message: error.localizedDescription)

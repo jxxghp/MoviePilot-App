@@ -34,7 +34,9 @@ REQUIRED_SEQUENCES = {
         "device-share-open-observation", "device-share-ios-completed",
         "device-share-ios-cancelled", "device-share-harmony-copied",
         "device-share-harmony-binary-rejected", "device-share-harmony-title-rejected",
-        "device-notify-delay-rejected",
+        "device-notify-harmony-fractional-delay-rejected", "device-notify-harmony-timer-scheduled", "device-notify-ios-system-scheduled",
+        "device-notify-android-process-scheduled", "device-notify-harmony-system-scheduled",
+        "device-notify-android-delayed-failure",
         "device-picker-failure-not-cancel", "device-permission-denied-runtime",
     },
 }

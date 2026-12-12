@@ -66,6 +66,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.log10
@@ -125,6 +126,20 @@ class AndroidPluginNativeCapabilities(
     private val sendDeviceEvent: (event: String, data: JsonObject) -> Unit,
     /** 可注入 chooser 启动边界，测试可经过正式请求处理验证启动结果。 */
     private val startShareActivity: (Intent) -> Unit = { intent -> appContext.startActivity(intent) },
+    /** 可注入系统通知提交边界，保留字符串标签以避免 ID 哈希碰撞。 */
+    private val publishPluginNotification: (tag: String, id: Int, notification: Notification) -> Unit = { tag, id, notification ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(appContext).notify(tag, id, notification)
+            } catch (error: SecurityException) {
+                throw IllegalStateException("系统通知权限已关闭", error)
+            }
+        } else {
+            throw SecurityException("系统通知权限已关闭")
+        }
+    },
 ) {
     companion object {
         const val MAX_BASE64_BYTES = 15 * 1024 * 1024
@@ -151,6 +166,10 @@ class AndroidPluginNativeCapabilities(
         private const val MAX_WIDGET_LAYOUT_DEPTH = 5
         private const val MAX_WIDGET_LAYOUT_NODES = 40
         private const val MEDIA_INFO_AUDIO_RENDERING_START_CODE = 4
+        /** 插件卸载重建后仍由同一进程队列管理待发送任务；相同通知身份可准确撤销旧任务。 */
+        private val pluginNotificationHandler = Handler(Looper.getMainLooper())
+        /** 同一插件通知 ID 只保留最后接纳的任务，固定 Handler 保证跨桥实例撤销生效。 */
+        private val pendingNotificationTasks = mutableMapOf<String, Runnable>()
     }
 
     /** 播放元数据中的一行时间同步歌词。 */
@@ -325,6 +344,7 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Device Info & Permissions
 
+    /** 区分方法入口与参数支持，明确通知延迟依赖当前进程及毫秒精度。 */
     private fun handleCapabilities(requestId: String) {
         val hasCamera = appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         val caps = mutableListOf(
@@ -363,6 +383,19 @@ class AndroidPluginNativeCapabilities(
                 put("networkType", currentNetworkType())
                 put("isDark", isSystemDark())
                 put("capabilities", buildJsonArray { caps.forEach { add(JsonPrimitive(it)) } })
+                put("features", buildJsonObject {
+                    put("device.notify", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            listOf("title", "body", "id", "delaySec").forEach { put(it, "supported") }
+                        })
+                        put("resultObservation", "scheduled")
+                        put("limitations", buildJsonArray {
+                            add(JsonPrimitive("PROCESS_LIFETIME"))
+                            add(JsonPrimitive("POSITIVE_DELAY_ROUNDED_UP_TO_MILLISECONDS"))
+                        })
+                    })
+                })
             },
         )
     }
@@ -523,32 +556,128 @@ class AndroidPluginNativeCapabilities(
         }
     }
 
+    /** 按进程内 Handler 的真实生命周期报告延迟能力，并检查系统通知提交结果。 */
     private fun handleNotify(requestId: String, payload: JsonObject) {
-        val title = payload["title"]?.strOrNull().orEmpty().trim()
-        val body = payload["body"]?.strOrNull().orEmpty().trim()
-        val idStr = payload["id"]?.strOrNull()?.takeIf { it.isNotBlank() } ?: "plugin_${UUID.randomUUID()}"
-        val delayMs = (((payload["delaySec"] as? JsonPrimitive)?.doubleOrNull ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-        if (title.isBlank() && body.isBlank()) {
-            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题和内容不能同时为空")
+        // 请求入口传入 wire payload，requestId 属于桥接信封而非业务参数。
+        val unknownParameter = payload.keys.firstOrNull { it !in setOf("title", "body", "id", "delaySec", "requestId") }
+        if (unknownParameter != null) {
+            sendError(requestId, "UNSUPPORTED_PARAMETER", 400, "不支持通知参数：$unknownParameter")
+            return
+        }
+        val requestIdValue = payload["requestId"]
+        if (requestIdValue != null &&
+            (requestIdValue !is JsonPrimitive || !requestIdValue.isString || requestIdValue.content != requestId)
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知请求身份不匹配")
+            return
+        }
+        val titleValue = payload["title"]
+        val title = (titleValue as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        val bodyValue = payload["body"]
+        val body = (bodyValue as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        if (titleValue != null && (titleValue !is JsonPrimitive || !titleValue.isString) ||
+            bodyValue != null && (bodyValue !is JsonPrimitive || !bodyValue.isString)
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题和内容必须是文本")
+            return
+        }
+        val idValue = payload["id"]
+        val requestedId = (idValue as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (idValue != null && requestedId.isNullOrBlank()) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知 ID 必须是非空文本")
+            return
+        }
+        val idStr = requestedId ?: "plugin_${UUID.randomUUID()}"
+        val delayValue = payload["delaySec"]
+        val delaySec = (delayValue as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+        if (delayValue != null && delaySec == null) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知延迟必须是数字")
+            return
+        }
+        val delaySeconds = delaySec ?: 0.0
+        val delayMilliseconds = ceil(delaySeconds * 1000.0)
+        if (!delaySeconds.isFinite() || delaySeconds < 0.0 ||
+            delayMilliseconds >= (Long.MAX_VALUE - SystemClock.uptimeMillis()).toDouble()
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知延迟必须是有效的非负秒数")
+            return
+        }
+        if (title.isBlank()) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题不能为空")
             return
         }
 
-        val postNow: () -> Unit = {
-            ensureNotificationChannel()
-            val notif = NotificationCompat.Builder(appContext, NOTIF_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(title.ifBlank { "MoviePilot" })
-                .setContentText(body)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-            val emit = Runnable {
-                runCatching {
-                    NotificationManagerCompat.from(appContext).notify(idStr.hashCode(), notif)
+        val notification = NotificationCompat.Builder(appContext, NOTIF_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        val pluginId = activePluginId.trim()
+        // 长度前缀使插件和通知 ID 都含分隔符时仍保持独立身份。
+        val notificationTag = "mp.plugin.notify:${pluginId.length}:$pluginId:${idStr.length}:$idStr"
+        val result = buildJsonObject {
+            put("scheduled", true)
+            put("id", idStr)
+            put("mechanism", "process")
+            put("persistent", false)
+        }
+        val delayMs = delayMilliseconds.toLong()
+        val publish = {
+            try {
+                ensureNotificationChannel()
+                check(pluginNotificationsEnabled()) {
+                    "系统通知权限已关闭"
+                }
+                publishPluginNotification(notificationTag, 0, notification)
+                null
+            } catch (error: Exception) {
+                error.message ?: "系统通知提交失败"
+            }
+        }
+        val submit: () -> Unit = fun() {
+            if (!pluginNotificationsEnabled()) {
+                sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
+                return
+            }
+            synchronized(pendingNotificationTasks) {
+                if (delayMs == 0L) {
+                    val failure = publish()
+                    if (failure != null) {
+                        sendError(requestId, "NOTIFY_FAILED", 500, failure)
+                        return
+                    }
+                    pendingNotificationTasks.remove(notificationTag)?.let { pluginNotificationHandler.removeCallbacks(it) }
+                } else {
+                    lateinit var task: Runnable
+                    task = Runnable {
+                        synchronized(pendingNotificationTasks) {
+                            if (pendingNotificationTasks[notificationTag] !== task) return@Runnable
+                            pendingNotificationTasks.remove(notificationTag)
+                            publish()?.let { message ->
+                                // Handler 已异步确认入队；若到期后的系统提交失败，通过设备事件显式暴露失败。
+                                sendDeviceEvent(
+                                    "device.notify.error",
+                                    buildJsonObject {
+                                        put("requestId", requestId)
+                                        put("id", idStr)
+                                        put("code", "NOTIFY_FAILED")
+                                        put("message", message)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    val accepted = pluginNotificationHandler.postDelayed(task, delayMs)
+                    if (!accepted) {
+                        sendError(requestId, "NOTIFY_FAILED", 500, "系统无法接收延迟通知任务")
+                        return
+                    }
+                    pendingNotificationTasks.put(notificationTag, task)?.let { pluginNotificationHandler.removeCallbacks(it) }
                 }
             }
-            if (delayMs > 0L) mainHandler.postDelayed(emit, delayMs) else mainHandler.post(emit)
-            sendSuccess(requestId, buildJsonObject { put("scheduled", true); put("id", idStr) })
+            sendSuccess(requestId, result)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -561,11 +690,11 @@ class AndroidPluginNativeCapabilities(
             }
             mainHandler.post {
                 host.requestPermission(Manifest.permission.POST_NOTIFICATIONS) { granted ->
-                    if (granted) postNow() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
+                    if (granted) submit() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
                 }
             }
         } else {
-            postNow()
+            submit()
         }
     }
 
@@ -2992,6 +3121,14 @@ class AndroidPluginNativeCapabilities(
         return map
     }
 
+    /** 检查通知总开关与插件通知渠道，渠道被用户关闭时不返回虚假的安排成功。 */
+    private fun pluginNotificationsEnabled(): Boolean {
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return NotificationManagerCompat.from(appContext).areNotificationsEnabled() &&
+            manager.getNotificationChannel(NOTIF_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** 创建插件本地通知渠道；系统保留用户对既有渠道的权限选择。 */
     private fun ensureNotificationChannel() {
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (nm.getNotificationChannel(NOTIF_CHANNEL_ID) == null) {

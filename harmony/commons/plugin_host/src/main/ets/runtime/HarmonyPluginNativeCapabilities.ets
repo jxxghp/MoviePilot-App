@@ -4,7 +4,7 @@ import { util } from '@kit.ArkTS';
 import { display, window } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
 import { avSession } from '@kit.AVSessionKit';
-import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo, pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import { image } from '@kit.ImageKit';
@@ -18,6 +18,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { RustCoreBridge, MoviePilotRepository, CloudflareAccessOAuthManager } from '@moviepilot/core_rust_bridge';
 import { HarmonyAppearanceStore } from '@moviepilot/design_system';
 import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
+import { HarmonyPluginNotificationService } from './HarmonyPluginNotificationService';
 import {
   NativeWidgetSessionEnvelope,
   NativeWidgetReadGuard,
@@ -61,6 +62,9 @@ export class HarmonyPluginNativeCapabilities {
   private sendDeviceEvent: (event: string, dataJson: string) => void;
   private openDeepLink: (deepLink: string) => void;
   private writeShareClipboard: (text: string) => void;
+  private notificationIsEnabled: () => Promise<boolean>;
+  private requestNotificationPermission: (ctx: common.UIAbilityContext) => Promise<void>;
+  private publishNotification: (request: notificationManager.NotificationRequest) => Promise<void>;
 
   // Recording state
   private avRecorder: media.AVRecorder | null = null;
@@ -170,7 +174,7 @@ export class HarmonyPluginNativeCapabilities {
     this.consumePendingWidgetPluginEvent();
   }
 
-  /** 创建绑定当前已验证账号的原生能力桥，迟到任务不能继承后续登录。 */
+  /** 创建绑定当前已验证账号的原生能力桥，系统通知权限和发布边界可在主机回归中注入。 */
   constructor(
     getContext: () => common.UIAbilityContext | null,
     getServerUrl: () => string,
@@ -178,7 +182,12 @@ export class HarmonyPluginNativeCapabilities {
     sendResponse: (requestId: string, ok: boolean, dataJson: string, errCode?: string, errStatus?: number, errMsg?: string) => void,
     sendDeviceEvent: (event: string, dataJson: string) => void,
     openDeepLink: (deepLink: string) => void,
-    writeShareClipboard?: (text: string) => void
+    writeShareClipboard?: (text: string) => void,
+    notificationIsEnabled: () => Promise<boolean> = () => notificationManager.isNotificationEnabled(),
+    requestNotificationPermission: (ctx: common.UIAbilityContext) => Promise<void> =
+      (ctx: common.UIAbilityContext): Promise<void> => notificationManager.requestEnableNotification(ctx),
+    publishNotification: (request: notificationManager.NotificationRequest) => Promise<void> =
+      (request: notificationManager.NotificationRequest): Promise<void> => notificationManager.publish(request)
   ) {
     this.getContext = getContext;
     this.getServerUrl = getServerUrl;
@@ -190,6 +199,9 @@ export class HarmonyPluginNativeCapabilities {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
       pasteboard.getSystemPasteboard().setDataSync(data);
     });
+    this.notificationIsEnabled = notificationIsEnabled;
+    this.requestNotificationPermission = requestNotificationPermission;
+    this.publishNotification = publishNotification;
     const repo = MoviePilotRepository.shared();
     this.widgetOwnerGeneration = repo.nativePasskeySession();
     this.widgetOwnerToken = repo.token;
@@ -354,6 +366,7 @@ export class HarmonyPluginNativeCapabilities {
 
   // MARK: - Device Info & Permissions
 
+  /** 返回现有能力集合及通知驱动的系统托管机制和整数秒限制。 */
   private handleCapabilities(requestId: string): void {
     const caps: string[] = [
       'audio.record',
@@ -380,6 +393,19 @@ export class HarmonyPluginNativeCapabilities {
       'device.authenticate'
     ];
     const isDark = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true;
+    const reminderSupported = HarmonyPluginNotificationService.isReminderSupported();
+    const notifyParameters: Record<string, string> = {
+      'title': 'supported', 'body': 'supported', 'id': 'supported',
+      'delaySec': reminderSupported ? 'supported' : 'unsupported'
+    };
+    const notifyFeature: Record<string, Object> = {
+      'support': 'partial', 'parameters': notifyParameters,
+      'resultObservation': 'scheduled',
+      'limitations': reminderSupported
+        ? ['POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS', 'SYSTEM_REMINDER_QUOTA']
+        : ['SYSTEM_REMINDER_UNAVAILABLE']
+    };
+    const features: Record<string, Object> = { 'device.notify': notifyFeature };
     const obj: Record<string, Object> = {
       'platform': 'harmony',
       'osVersion': deviceInfo.osFullName || `API ${deviceInfo.sdkApiVersion}`,
@@ -387,7 +413,8 @@ export class HarmonyPluginNativeCapabilities {
       'deviceModel': deviceInfo.marketName || deviceInfo.productModel || 'HarmonyOS',
       'networkType': this.currentNetworkType(),
       'isDark': isDark,
-      'capabilities': caps
+      'capabilities': caps,
+      'features': features
     };
     this.sendOk(requestId, JSON.stringify(obj));
   }
@@ -552,35 +579,86 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 立即通知及整数秒延迟提醒均交给系统托管，不用进程定时器冒充持久安排。 */
   private async handleNotify(requestId: string, payload: Record<string, Object>): Promise<void> {
-    const title = typeof payload['title'] === 'string' ? (payload['title'] as string).trim() : '';
-    const body = typeof payload['body'] === 'string' ? (payload['body'] as string).trim() : '';
-    const idStr = typeof payload['id'] === 'string' && (payload['id'] as string).length > 0
-      ? (payload['id'] as string)
-      : `plugin_${Date.now()}`;
-    if (title.length === 0 && body.length === 0) {
-      this.sendErr(requestId, 'INVALID_NOTIFICATION', 400, '通知标题和内容不能同时为空');
+    // 正式桥传入的 payload 保留 requestId 元数据；只接纳与已解析请求一致的标识。
+    const transportRequestId = payload['requestId'];
+    if (transportRequestId !== undefined && (typeof transportRequestId !== 'string' || transportRequestId !== requestId)) {
+      this.sendErr(requestId, 'INVALID_REQUEST_ID', 400, '通知请求标识与桥接元数据不一致');
+      return;
+    }
+    const supportedParameters = ['title', 'body', 'id', 'delaySec', 'requestId'];
+    const unsupportedParameter = Object.keys(payload).find(key => !supportedParameters.includes(key));
+    if (unsupportedParameter !== undefined) {
+      this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, `鸿蒙通知不支持参数 ${unsupportedParameter}`);
+      return;
+    }
+    const rawTitle = payload['title'];
+    if (typeof rawTitle !== 'string') {
+      this.sendErr(requestId, 'INVALID_NOTIFICATION', 400, '通知标题必须是字符串');
+      return;
+    }
+    const title = rawTitle.trim();
+    if (title.length === 0) {
+      this.sendErr(requestId, 'INVALID_NOTIFICATION', 400, '通知标题不能为空');
+      return;
+    }
+    const rawBody = payload['body'];
+    if (rawBody !== undefined && typeof rawBody !== 'string') {
+      this.sendErr(requestId, 'INVALID_NOTIFICATION_BODY', 400, '通知内容必须是字符串');
+      return;
+    }
+    const body = typeof rawBody === 'string' ? rawBody.trim() : '';
+    const rawId = payload['id'];
+    if (rawId !== undefined && (typeof rawId !== 'string' || (rawId as string).length === 0)) {
+      this.sendErr(requestId, 'INVALID_NOTIFICATION_ID', 400, '通知标识必须是非空字符串');
+      return;
+    }
+    const delaySec = payload['delaySec'];
+    if (delaySec !== undefined && (typeof delaySec !== 'number' || !Number.isFinite(delaySec as number) || (delaySec as number) < 0)) {
+      this.sendErr(requestId, 'INVALID_NOTIFICATION_DELAY', 400, '通知延迟必须是非负有限数字');
+      return;
+    }
+    if (typeof delaySec === 'number' && delaySec > 0 && !Number.isSafeInteger(delaySec)) {
+      this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, '鸿蒙系统提醒的正延迟只支持安全范围内的整数秒');
+      return;
+    }
+    if (typeof delaySec === 'number' && delaySec > 0 && !HarmonyPluginNotificationService.isReminderSupported()) {
+      this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, '当前系统没有提醒代理能力，请使用立即通知');
       return;
     }
     try {
+      const idStr = typeof rawId === 'string' ? rawId : `plugin_${util.generateRandomUUID()}`;
+      const pluginId = this.activePluginId.trim();
+      // 长度前缀无损区分插件和调用方标识；持久注册表分配无碰撞的系统数值 ID。
+      const label = `${pluginId.length}:${pluginId}${idStr}`;
       const ctx = this.getContext();
-      const enabled = await notificationManager.isNotificationEnabled();
-      if (!enabled && ctx) {
-        await notificationManager.requestEnableNotification(ctx);
+      if (!ctx) {
+        this.sendErr(requestId, 'NO_CONTEXT', 500, '当前没有可提交系统通知的应用上下文');
+        return;
       }
-      const req: notificationManager.NotificationRequest = {
-        id: Math.abs(this.hashCode(idStr)) % 1000000,
-        content: {
-          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-          normal: {
-            title: title || 'MoviePilot',
-            text: body || title
-          }
-        }
-      };
-      await notificationManager.publish(req);
-      this.sendOk(requestId, `{"scheduled":true,"id":${JSON.stringify(idStr)}}`);
+      let enabled = await this.notificationIsEnabled();
+      if (!enabled && ctx) {
+        await this.requestNotificationPermission(ctx);
+        enabled = await this.notificationIsEnabled();
+      }
+      if (!enabled) {
+        this.sendErr(requestId, 'PERMISSION_DENIED', 403, '未获得系统通知权限');
+        return;
+      }
+      await HarmonyPluginNotificationService.submit(ctx, label, title, body,
+        typeof delaySec === 'number' ? delaySec : 0, this.publishNotification);
+      this.sendOk(requestId, `{"scheduled":true,"id":${JSON.stringify(idStr)},"mechanism":"system","persistent":true}`);
     } catch (err) {
+      const code = err ? (err as BusinessError).code : 0;
+      if (code === 201 || code === 1700001 || code === 1600004 || code === 1600005 || code === 1600014 || code === 1600020) {
+        this.sendErr(requestId, 'PERMISSION_DENIED', 403, '系统通知或通知渠道权限未开启');
+        return;
+      }
+      if (code === 1700002) {
+        this.sendErr(requestId, 'NOTIFY_LIMIT_REACHED', 429, '系统提醒数量已达上限，请清理已有提醒后重试');
+        return;
+      }
       this.sendErr(requestId, 'NOTIFY_FAILED', 500, err ? String(err) : '发送本地通知失败');
     }
   }

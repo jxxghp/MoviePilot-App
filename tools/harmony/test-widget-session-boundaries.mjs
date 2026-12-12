@@ -16,12 +16,21 @@ const sessionPath = 'harmony/commons/core_rust_bridge/src/main/ets/api/NativeWid
 const syncPath = 'harmony/entry/src/main/ets/widget/HarmonyWidgetSyncService.ets'
 const formPath = 'harmony/entry/src/main/ets/widget/MoviePilotFormAbility.ets'
 const bridgePath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginNativeCapabilities.ets'
+const notificationPath = 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyPluginNotificationService.ets'
 const entryPath = 'harmony/entry/src/main/ets/entryability/EntryAbility.ets'
 const rootPath = 'harmony/entry/src/main/ets/pages/Index.ets'
 const deviceContractFixture = JSON.parse(fs.readFileSync(path.join(root, 'shared/fixtures/contracts/device.json'), 'utf8'))
 
 /** 从共享黄金用例中取出指定设备桥场景。 */
 function shareFixture(id) {
+  const sequence = deviceContractFixture.sequences.find(item => item.id === id)
+  assert.ok(sequence, `missing device fixture: ${id}`)
+  assert.equal(sequence.environment.platform, 'harmony')
+  return sequence
+}
+
+/** 从共享黄金序列中读取 Harmony 通知场景。 */
+function notifyFixture(id) {
   const sequence = deviceContractFixture.sequences.find(item => item.id === id)
   assert.ok(sequence, `missing device fixture: ${id}`)
   assert.equal(sequence.environment.platform, 'harmony')
@@ -53,14 +62,20 @@ function deferred() {
 }
 
 /** 仅替代 OHOS 边界；所有状态转换运行仓库实际 ArkTS 方法。 */
-function environment({ now = null, token = 'A-token' } = {}) {
+function environment({ now = null, token = 'A-token', notificationEnabled = true,
+  permissionGranted = true, notificationPublishFails = false, reminderSupported = true } = {}) {
   const disk = new Map()
   const values = new Map()
   const persisted = new Map()
-  const ctx = { filesDir: '/widget-test' }
+  const ctx = { filesDir: '/widget-test', abilityInfo: { bundleName: 'org.moviepilot.app', name: 'EntryAbility' } }
   const updates = []
   const responses = []
   const clipboardWrites = []
+  const notificationState = { enabled: notificationEnabled, permissionGranted, publishFails: notificationPublishFails,
+    permissionChecks: 0, permissionRequests: 0, requests: [], permissionErrorCode: 0, publishErrorCode: 0,
+    reminders: [], reminderRequests: [], reminderAttempts: [], immediateAttempts: [], cancelledReminders: [],
+    cancelAttempts: [], reminderErrorCode: 0, cancelErrorCode: 0, listErrorCode: 0, nextReminderId: 1,
+    reminderPublishGate: null, operations: [], displayedNotifications: new Map() }
   const failures = { delete: false, flush: false, short: false, rename: false, open: false, unlink: false }
   let failClipboardWrite = false
   const Clock = now ? class extends Date { static now() { return now.value } } : Date
@@ -84,7 +99,13 @@ function environment({ now = null, token = 'A-token' } = {}) {
     async get(k, fallback) { return values.get(k) ?? fallback },
     async put(k, v) { values.set(k, v) },
     async delete(k) { if (failures.delete) throw new Error('delete failed'); values.delete(k) },
-    async flush() { if (failures.flush) throw new Error('flush failed'); persisted.clear(); for (const [k,v] of values) persisted.set(k,v) },
+    /** 区分写入内存和真正落盘，记录系统副作用之前的耐久提交顺序。 */
+    async flush() {
+      notificationState.operations.push('flush')
+      if (failures.flush) throw new Error('flush failed')
+      persisted.clear()
+      for (const [k,v] of values) persisted.set(k,v)
+    },
   }
   const fileIo = {
     OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4, READ_ONLY: 8 },
@@ -101,15 +122,62 @@ function environment({ now = null, token = 'A-token' } = {}) {
   const preferencesApi = { getPreferencesSync: () => pref, getPreferences: async () => pref }
   const formProvider = { updateForm: async (id, value) => { updates.push({ id, value }) } }
   const commonImports = {
-    '@kit.AbilityKit': {}, '@kit.CoreFileKit': { fileIo },
+    '@kit.AbilityKit': { bundleManager: { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 },
+      getBundleInfoForSelfSync: () => ({ versionName: 'test-version' }) } }, '@kit.CoreFileKit': { fileIo },
     '@kit.ArkData': { preferences: preferencesApi },
     '@kit.FormKit': { FormExtensionAbility: class {}, formBindingData: { createFormBindingData: v => v },
       formProvider },
     '@kit.CryptoArchitectureKit': { cryptoFramework },
+    '@kit.BasicServicesKit': { deviceInfo: { osFullName: 'HarmonyOS test', sdkApiVersion: 12, marketName: 'Test device' } },
+    '@kit.NetworkKit': { connection: { NetBearType: { BEARER_WIFI: 1 },
+      getDefaultNetSync: () => ({ netId: 1 }), getNetCapabilitiesSync: () => ({ bearerTypes: [1] }) } },
+    '@kit.NotificationKit': { notificationManager: { ContentType: { NOTIFICATION_CONTENT_BASIC_TEXT: 0 } } },
+    '@kit.BackgroundTasksKit': { reminderAgentManager: {
+      ReminderType: { REMINDER_TYPE_TIMER: 0 },
+      /** 返回系统托管的有效提醒，支持权限撤销故障。 */
+      async getAllValidReminders() {
+        notificationState.operations.push('list')
+        if (notificationState.listErrorCode) {
+          throw Object.assign(new Error('reminder enumeration failed'), { code: notificationState.listErrorCode })
+        }
+        return notificationState.reminders.slice()
+      },
+      /** 模拟枚举后刚好到期的提醒和其它取消失败，保留实际尝试记录。 */
+      async cancelReminder(reminderId) {
+        notificationState.operations.push(`cancel:${reminderId}`)
+        notificationState.cancelAttempts.push(reminderId)
+        if (notificationState.cancelErrorCode) {
+          if (notificationState.cancelErrorCode === 1700003) {
+            notificationState.reminders = notificationState.reminders.filter(item => item.reminderId !== reminderId)
+          }
+          throw Object.assign(new Error('reminder cancellation failed'), { code: notificationState.cancelErrorCode })
+        }
+        notificationState.cancelledReminders.push(reminderId)
+        notificationState.reminders = notificationState.reminders.filter(item => item.reminderId !== reminderId)
+      },
+      /** 只替代系统提交边界，可挂起接纳过程，服务和桥接 handler 仍运行真实实现。 */
+      async publishReminder(reminderReq) {
+        notificationState.operations.push(`reminder:${reminderReq.notificationId}`)
+        notificationState.reminderAttempts.push(reminderReq)
+        if (notificationState.reminderPublishGate) { await notificationState.reminderPublishGate }
+        if (notificationState.reminderErrorCode) {
+          throw Object.assign(new Error('reminder submission failed'), { code: notificationState.reminderErrorCode })
+        }
+        const reminderId = notificationState.nextReminderId++
+        notificationState.reminderRequests.push(reminderReq)
+        // SDK 以 notificationId 替换旧提醒，只有成功接纳才移除旧安排。
+        notificationState.reminders = notificationState.reminders.filter(item =>
+          item.reminderReq.notificationId !== reminderReq.notificationId)
+        notificationState.reminders.push({ reminderId, reminderReq })
+        return reminderId
+      },
+    } },
     '@kit.ArkTS': { util: { TextEncoder: class { encodeInto(s) { return new TextEncoder().encode(s) } },
+      generateRandomUUID: () => 'test-notification-uuid',
       Base64Helper: class { decodeSync(value) { return Uint8Array.from(Buffer.from(value, 'base64')) } },
       TextDecoder: { create: () => ({ decodeToString: bytes => new TextDecoder().decode(bytes) }) } } },
-    '@moviepilot/design_system': {}, './HarmonyPluginCapsule': { HarmonyPluginCapsuleManager: { shared: () => ({}) } },
+    '@moviepilot/design_system': { HarmonyAppearanceStore: { KEY_IS_DARK: 'isDark' } },
+    './HarmonyPluginCapsule': { HarmonyPluginCapsuleManager: { shared: () => ({}) } },
   }
   /** 每次加载使用独立 JS 全局，模拟 FormExtensionAbility 新进程。 */
   function load(relative, imports = {}) {
@@ -119,6 +187,7 @@ function environment({ now = null, token = 'A-token' } = {}) {
     assert.equal(output.diagnostics?.length ?? 0, 0)
     const exports = {}
     vm.runInNewContext(output.outputText, { exports, JSON, Date: Clock, Math, Object, Array, String, Number, Set, Map, Uint8Array,
+      canIUse: capability => capability === 'SystemCapability.Notification.ReminderAgent' ? reminderSupported : true,
       AppStorage: { get: () => '', setOrCreate() {} },
       setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
       require(name) { if (name in imports) return imports[name]; if (name in commonImports) return commonImports[name];
@@ -142,13 +211,37 @@ function environment({ now = null, token = 'A-token' } = {}) {
     return ability
   }
   const service = load(syncPath, { '@moviepilot/core_rust_bridge': core }).HarmonyWidgetSyncService.shared()
-  const Bridge = load(bridgePath, { '@moviepilot/core_rust_bridge': core }).HarmonyPluginNativeCapabilities
-  const bridge = new Bridge(() => ctx, () => repo.baseUrl, () => repo.token, (...args) => responses.push(args), () => {}, () => {}, (text) => {
-    if (failClipboardWrite) { throw new Error('clipboard unavailable') }
-    clipboardWrites.push(text)
-  })
-  bridge.activePluginId = 'plugin'
-  bridge.activePluginName = 'Plugin'
+  const notifications = load(notificationPath)
+  const Bridge = load(bridgePath, { '@moviepilot/core_rust_bridge': core,
+    './HarmonyPluginNotificationService': notifications }).HarmonyPluginNativeCapabilities
+  /** 创建真实桥；重载时使用全新服务类和静态队列，系统提醒及已落盘身份保持不变。 */
+  function createNotificationBridge({ reloadService = false } = {}) {
+    const NotificationBridge = reloadService ? load(bridgePath, { '@moviepilot/core_rust_bridge': core,
+      './HarmonyPluginNotificationService': load(notificationPath) }).HarmonyPluginNativeCapabilities : Bridge
+    const result = new NotificationBridge(() => ctx, () => repo.baseUrl, () => repo.token, (...args) => responses.push(args), () => {}, () => {}, (text) => {
+      if (failClipboardWrite) { throw new Error('clipboard unavailable') }
+      clipboardWrites.push(text)
+    }, async () => {
+      notificationState.permissionChecks++
+      return notificationState.enabled
+    },
+    async () => {
+      notificationState.permissionRequests++
+      if (notificationState.permissionErrorCode) { throw Object.assign(new Error('permission request failed'), { code: notificationState.permissionErrorCode }) }
+      notificationState.enabled = notificationState.permissionGranted
+    }, async (request) => {
+      notificationState.operations.push(`immediate:${request.id}`)
+      notificationState.immediateAttempts.push(request)
+      if (notificationState.publishErrorCode) { throw Object.assign(new Error('notification publish denied'), { code: notificationState.publishErrorCode }) }
+      if (notificationState.publishFails) { throw new Error('publish failed') }
+      notificationState.requests.push(request)
+      notificationState.displayedNotifications.set(request.id, request)
+    })
+    result.activePluginId = 'plugin'
+    result.activePluginName = 'Plugin'
+    return result
+  }
+  const bridge = createNotificationBridge()
   async function activate() {
     const scope = await session.nativeWidgetScopeForIdentity(repo.baseUrl, repo.userName)
     values.set('mp_active_widget_scope_v1', scope)
@@ -160,10 +253,582 @@ function environment({ now = null, token = 'A-token' } = {}) {
     'ohos.extra.param.key.form_identity': id, 'ohos.extra.param.key.form_name': name,
     'ohos.extra.param.key.form_dimension': '2*4',
   } }) }
-  return { disk, values, persisted, ctx, updates, responses, clipboardWrites, failures, repo, pref, load, session, core,
+  return { disk, values, persisted, ctx, updates, responses, clipboardWrites, notificationState, failures, repo, pref, load, session, core,
     setClipboardFailure(value) { failClipboardWrite = value },
-    loadForm, service, bridge, activate, add, huks, preferencesApi, formProvider }
+    loadForm, service, bridge, createNotificationBridge, activate, add, huks, preferencesApi, formProvider }
 }
+
+/** 经真实桥分发并等待一次异步队列清空，按请求标识提取回执，避免读取其它请求结果。 */
+async function submitNotification(h, requestId, params, bridge = h.bridge) {
+  assert.equal(bridge.handle('device.notify', requestId, params), true)
+  await new Promise(resolve => setImmediate(resolve))
+  const response = h.responses.find(item => item[0] === requestId)
+  assert.ok(response, `missing notification response: ${requestId}`)
+  return response
+}
+
+test('缺少提醒代理时正延迟明确拒绝且无权限存储和系统代理副作用', async () => {
+  const h = environment({ reminderSupported: false, notificationEnabled: false })
+  const response = await submitNotification(h, 'syscap-delayed-unavailable', { title: '系统无代理', id: 'same-id', delaySec: 12 })
+
+  assert.equal(response[1], false)
+  assert.equal(response[3], 'UNSUPPORTED_PARAMETER')
+  assert.equal(response[4], 400)
+  assert.equal(h.notificationState.permissionChecks, 0)
+  assert.equal(h.notificationState.permissionRequests, 0)
+  assert.deepEqual(h.notificationState.operations, [])
+  assert.equal(h.persisted.has('identities'), false)
+  assert.deepEqual(h.notificationState.reminderAttempts, [])
+  assert.deepEqual(h.notificationState.immediateAttempts, [])
+})
+
+test('缺少提醒代理时重复立即通知仍成功且不枚举或取消系统提醒', async () => {
+  const h = environment({ reminderSupported: false })
+  // 若实现误触碰系统提醒代理，实际 unavailable 错误必须暴露，不能由空列表掩盖。
+  h.notificationState.listErrorCode = 801
+  const first = await submitNotification(h, 'syscap-immediate-first', { title: '首次立即通知', id: 'same-id', delaySec: 0 })
+  const repeated = await submitNotification(h, 'syscap-immediate-repeat', { title: '重复立即通知', id: 'same-id' })
+
+  assert.equal(first[1], true)
+  assert.equal(repeated[1], true)
+  assert.deepEqual(h.notificationState.operations, ['flush', 'immediate:1000000', 'flush', 'immediate:1000000'])
+  assert.deepEqual(h.notificationState.requests.map(request => request.id), [1000000, 1000000])
+  assert.equal(h.notificationState.displayedNotifications.get(1000000).content.normal.title, '重复立即通知')
+  assert.deepEqual(h.notificationState.reminderAttempts, [])
+  assert.deepEqual(h.notificationState.cancelAttempts, [])
+})
+
+test('实际能力报告按提醒代理 syscap 准确声明延迟且保留立即通知能力', () => {
+  for (const supported of [false, true]) {
+    const h = environment({ reminderSupported: supported })
+    assert.equal(h.bridge.handle('device.capabilities', `syscap-capabilities-${supported}`, {}), true)
+    const response = h.responses.at(-1)
+    assert.equal(response[1], true)
+    const report = JSON.parse(response[2])
+    assert.equal(report.platform, 'harmony')
+    assert.equal(report.appVersion, 'test-version')
+    assert.equal(report.networkType, 'wifi')
+    assert.ok(report.capabilities.includes('device.notify'))
+    const feature = report.features['device.notify']
+    assert.equal(feature.support, 'partial')
+    assert.deepEqual(feature.parameters, { title: 'supported', body: 'supported', id: 'supported', delaySec: supported ? 'supported' : 'unsupported' })
+    if (supported) {
+      assert.ok(feature.limitations.includes('POSITIVE_DELAY_REQUIRES_SAFE_INTEGER_SECONDS'))
+      assert.ok(feature.limitations.includes('SYSTEM_REMINDER_QUOTA'))
+      assert.equal(feature.limitations.includes('SYSTEM_REMINDER_UNAVAILABLE'), false)
+    } else {
+      assert.ok(feature.limitations.includes('SYSTEM_REMINDER_UNAVAILABLE'))
+    }
+    assert.equal(h.notificationState.permissionChecks, 0)
+    assert.equal(h.notificationState.permissionRequests, 0)
+    assert.deepEqual(h.notificationState.operations, [])
+  }
+})
+
+for (const legacyId of [1, 999999]) {
+  test(`升级通知服务不覆盖旧哈希区间系统通知 ${legacyId}`, async () => {
+    const h = environment()
+    const legacyRequest = { id: legacyId, content: { normal: { title: '升级前仍可见通知' } } }
+    h.notificationState.displayedNotifications.set(legacyId, legacyRequest)
+    const response = await submitNotification(h, `upgrade-legacy-${legacyId}`, { title: '新插件通知', id: 'new-public-id' })
+
+    assert.equal(response[1], true)
+    assert.deepEqual(h.notificationState.displayedNotifications.get(legacyId), legacyRequest)
+    assert.ok(h.notificationState.requests[0].id >= 1000000, '新身份必须避开已发布旧版的 0..999999 哈希区间')
+    assert.equal(h.notificationState.displayedNotifications.size, 2)
+  })
+}
+
+test('升级通知服务拒绝低区间 registry 身份且无系统副作用', async () => {
+  for (const notificationId of [1, 999999]) {
+    for (const delaySec of [0, 12]) {
+      const h = environment()
+      const registry = JSON.stringify([{ key: '6:pluginsame-id', notificationId }])
+      h.values.set('identities', registry)
+      h.persisted.set('identities', registry)
+      const response = await submitNotification(h, `upgrade-invalid-${notificationId}-${delaySec}`, {
+        title: '低区间损坏身份', id: 'same-id', delaySec,
+      })
+
+      assert.equal(response[1], false)
+      assert.equal(response[3], 'NOTIFY_FAILED')
+      assert.equal(response[4], 500)
+      assert.deepEqual(h.notificationState.operations, [])
+      assert.equal(h.notificationState.requests.length, 0)
+      assert.equal(h.notificationState.reminderRequests.length, 0)
+      assert.equal(h.persisted.get('identities'), registry)
+    }
+  }
+})
+
+test('定时替换提交失败仍保留旧提醒且不提前取消', async () => {
+  const h = environment()
+  await submitNotification(h, 'timer-replace-failure-old', { title: '原有效提醒', id: 'same-id', delaySec: 12 })
+  h.notificationState.reminderErrorCode = 1700002
+  h.notificationState.operations.length = 0
+  const response = await submitNotification(h, 'timer-replace-failure-new', { title: '系统拒绝替换', id: 'same-id', delaySec: 2 })
+
+  assert.equal(response[1], false)
+  assert.equal(response[3], 'NOTIFY_LIMIT_REACHED')
+  assert.equal(h.notificationState.reminders.length, 1)
+  assert.equal(h.notificationState.reminders[0].reminderReq.title, '原有效提醒')
+  assert.deepEqual(h.notificationState.cancelAttempts, [])
+})
+
+test('真实 device.notify handler 拒绝非整数秒延迟且无系统副作用', () => {
+  const sequence = notifyFixture('device-notify-harmony-fractional-delay-rejected')
+  const action = sequence.actions[0]
+  const h = environment()
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  const response = h.responses.at(-1)
+  assert.equal(response[1], false)
+  assert.equal(response[3], sequence.expected.errors[0].code)
+  assert.equal(action.driverOutcome.errorCode, response[3])
+  assert.deepEqual(sequence.expected.results, [])
+  assert.deepEqual(sequence.expected.effects, ['noSideEffect'])
+  assert.deepEqual(h.notificationState.requests, [])
+  assert.equal(h.notificationState.permissionRequests, 0)
+})
+
+test('真实 device.notify handler 要求合同规定的非空标题', () => {
+  const h = environment()
+  assert.equal(h.bridge.handle('device.notify', 'notify-missing-title', { body: '内容' }), true)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'INVALID_NOTIFICATION')
+  assert.deepEqual(h.notificationState.requests, [])
+  assert.equal(h.notificationState.permissionRequests, 0)
+})
+
+test('真实 device.notify handler 拒绝合同外参数且不触碰权限或系统通知', () => {
+  const h = environment()
+  assert.equal(h.bridge.handle('device.notify', 'notify-unknown', {
+    requestId: 'notify-unknown', title: '合成通知', sound: true,
+  }), true)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'UNSUPPORTED_PARAMETER')
+  assert.equal(h.responses.at(-1)[5], '鸿蒙通知不支持参数 sound')
+  assert.deepEqual(h.notificationState.requests, [])
+  assert.equal(h.notificationState.permissionRequests, 0)
+})
+
+test('真实 device.notify handler 消费共享 Harmony 系统发布成功黄金序列', async () => {
+  const sequence = notifyFixture('device-notify-harmony-system-scheduled')
+  const action = sequence.actions[0]
+  const h = environment()
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  const response = h.responses.at(-1)
+  const expected = sequence.expected.results[0]
+  const driverOutcome = action.driverOutcome
+  assert.equal(response[1], true)
+  assert.equal(expected.method, action.request.method)
+  assert.deepEqual(JSON.parse(response[2]), expected.result)
+  assert.equal(driverOutcome.state, 'scheduled')
+  assert.equal(driverOutcome.mechanism, expected.result.mechanism)
+  assert.equal(driverOutcome.persistent, expected.result.persistent)
+  assert.deepEqual(sequence.expected.errors, [])
+  assert.deepEqual(sequence.expected.effects, ['notificationPublished'])
+  assert.equal(h.notificationState.requests.length, 1)
+  assert.equal(h.notificationState.requests[0].id, 1000000)
+  assert.equal(h.persisted.get('identities'), '[{"key":"6:pluginfixture-notice","notificationId":1000000}]')
+})
+
+test('真实定时通知服务消费正整数秒黄金序列且系统接纳前不回成功', async () => {
+  const sequence = notifyFixture('device-notify-harmony-timer-scheduled')
+  const action = sequence.actions[0]
+  const h = environment()
+  const gate = deferred()
+  h.notificationState.reminderPublishGate = gate.promise
+  assert.equal(h.bridge.handle(action.request.method, sequence.id, action.request.params), true)
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(h.responses.length, 0)
+  assert.equal(h.notificationState.reminders.length, 0)
+  assert.equal(h.notificationState.reminderAttempts.length, 1)
+  assert.deepEqual(h.notificationState.operations, ['flush', 'reminder:1000000'])
+  assert.equal(JSON.parse(h.persisted.get('identities'))[0].notificationId, 1000000)
+  gate.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(h.responses.length, 1)
+  assert.equal(h.responses[0][1], true)
+  assert.deepEqual(JSON.parse(h.responses[0][2]), sequence.expected.results[0].result)
+  assert.deepEqual(sequence.expected.effects, ['notificationScheduled'])
+  assert.equal(action.driverOutcome.mechanism, 'system')
+  assert.equal(action.driverOutcome.persistent, true)
+  assert.equal(h.notificationState.requests.length, 0)
+  assert.equal(h.notificationState.reminders.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(h.notificationState.reminderRequests[0])), {
+    reminderType: 0,
+    triggerTimeInSeconds: action.request.params.delaySec,
+    title: action.request.params.title,
+    content: action.request.params.body,
+    notificationId: 1000000,
+    ringDuration: 0,
+    wantAgent: { pkgName: 'org.moviepilot.app', abilityName: 'EntryAbility' },
+  })
+})
+
+test('真实定时通知服务串行处理跨桥同插件同标识请求并由系统接纳后替换旧提醒', async () => {
+  const h = environment()
+  const secondBridge = h.createNotificationBridge()
+  assert.equal(h.bridge.handle('device.notify', 'timer-first', {
+    title: '首次提醒', id: 'same-id', delaySec: 12,
+  }), true)
+  assert.equal(secondBridge.handle('device.notify', 'timer-replacement', {
+    title: '替换提醒', id: 'same-id', delaySec: 2,
+  }), true)
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(h.responses.length, 2)
+  assert.ok(h.responses.every(response => response[1] === true), JSON.stringify(h.responses))
+  assert.deepEqual(h.notificationState.reminderRequests.map(request => request.notificationId), [1000000, 1000000])
+  assert.deepEqual(h.notificationState.cancelledReminders, [])
+  assert.deepEqual(h.notificationState.operations, [
+    'flush', 'reminder:1000000', 'flush', 'reminder:1000000',
+  ])
+  assert.equal(h.notificationState.reminders.length, 1)
+  assert.equal(h.notificationState.reminders[0].reminderId, 2)
+  assert.equal(h.notificationState.reminders[0].reminderReq.title, '替换提醒')
+  assert.equal(h.notificationState.reminders[0].reminderReq.triggerTimeInSeconds, 2)
+  assert.equal(JSON.parse(h.persisted.get('identities')).length, 1)
+})
+
+test('真实定时通知服务用立即通知替换同标识提醒后不保留旧定时任务', async () => {
+  const h = environment()
+  await submitNotification(h, 'timer-before-immediate', { title: '稍后提醒', id: 'same-id', delaySec: 12 })
+  h.notificationState.operations.length = 0
+  const response = await submitNotification(h, 'immediate-replacement', { title: '立即提醒', id: 'same-id', delaySec: 0 })
+
+  assert.equal(response[1], true)
+  assert.deepEqual(h.notificationState.operations, ['flush', 'list', 'immediate:1000000', 'cancel:1'])
+  assert.deepEqual(h.notificationState.cancelledReminders, [1])
+  assert.equal(h.notificationState.reminders.length, 0)
+  assert.equal(h.notificationState.requests.length, 1)
+  assert.equal(h.notificationState.requests[0].id, 1000000)
+  assert.equal(h.notificationState.requests[0].content.normal.title, '立即提醒')
+})
+
+test('立即替换发布失败时保留旧系统提醒并且不提前取消', async (t) => {
+  for (const systemCode of [0, 1600020]) {
+    await t.test(systemCode === 0 ? '普通系统提交失败' : '发布时通知权限撤销', async () => {
+      const h = environment()
+      await submitNotification(h, 'timer-before-failed-immediate', { title: '原系统提醒', id: 'same-id', delaySec: 12 })
+      const originalReminder = JSON.stringify(h.notificationState.reminders[0])
+      h.notificationState.publishFails = systemCode === 0
+      h.notificationState.publishErrorCode = systemCode
+      h.notificationState.operations.length = 0
+      const response = await submitNotification(h, 'failed-immediate-replacement', { title: '失败的立即通知', id: 'same-id', delaySec: 0 })
+
+      assert.equal(response[1], false)
+      assert.equal(response[3], systemCode === 0 ? 'NOTIFY_FAILED' : 'PERMISSION_DENIED')
+      assert.equal(h.notificationState.immediateAttempts.length, 1)
+      assert.equal(h.notificationState.requests.length, 0)
+      assert.equal(h.notificationState.reminders.length, 1)
+      assert.equal(JSON.stringify(h.notificationState.reminders[0]), originalReminder)
+      assert.deepEqual(h.notificationState.cancelAttempts, [])
+      assert.deepEqual(h.notificationState.operations, ['flush', 'list', 'immediate:1000000'])
+    })
+  }
+})
+
+test('真实定时通知服务替换同名标识时保留其它插件的系统提醒', async () => {
+  const h = environment()
+  h.bridge.activePluginId = 'plugin-A'
+  await submitNotification(h, 'plugin-a-timer', { title: '甲提醒', id: 'same-id', delaySec: 12 })
+  h.bridge.activePluginId = 'plugin-B'
+  await submitNotification(h, 'plugin-b-timer', { title: '乙提醒', id: 'same-id', delaySec: 12 })
+  h.bridge.activePluginId = 'plugin-A'
+  const response = await submitNotification(h, 'plugin-a-replacement', { title: '甲替换提醒', id: 'same-id', delaySec: 3 })
+
+  assert.equal(response[1], true)
+  assert.deepEqual(h.notificationState.reminderRequests.map(request => request.notificationId), [1000000, 1000001, 1000000])
+  assert.deepEqual(h.notificationState.cancelledReminders, [])
+  assert.deepEqual(h.notificationState.reminders.map(reminder => reminder.reminderId), [2, 3])
+  assert.equal(h.notificationState.reminders[0].reminderReq.title, '乙提醒')
+  assert.equal(JSON.parse(h.persisted.get('identities')).length, 2)
+})
+
+test('真实定时通知服务重载后只从耐久身份复用数值标识并替换对应旧提醒', async () => {
+  const h = environment()
+  h.bridge.activePluginId = 'plugin-A'
+  await submitNotification(h, 'reload-a', { title: '甲提醒', id: 'Aa', delaySec: 12 })
+  h.bridge.activePluginId = 'plugin-B'
+  await submitNotification(h, 'reload-b', { title: '乙提醒', id: 'BB', delaySec: 12 })
+
+  // 清空进程内 Preferences 视图，再以已 flush 的值和全新模块恢复服务。
+  h.values.clear()
+  for (const [key, value] of h.persisted) h.values.set(key, value)
+  const reloaded = h.createNotificationBridge({ reloadService: true })
+  reloaded.activePluginId = 'plugin-B'
+  const replacement = await submitNotification(h, 'reload-b-replacement', {
+    title: '乙重载提醒', id: 'BB', delaySec: 3,
+  }, reloaded)
+  const next = await submitNotification(h, 'reload-new-id', { title: '新标识提醒', id: 'CC', delaySec: 4 }, reloaded)
+
+  assert.equal(replacement[1], true)
+  assert.equal(next[1], true)
+  assert.deepEqual(h.notificationState.reminderRequests.map(request => request.notificationId), [1000000, 1000001, 1000001, 1000002])
+  assert.deepEqual(h.notificationState.cancelledReminders, [])
+  assert.deepEqual(h.notificationState.reminders.map(reminder => reminder.reminderId), [1, 3, 4])
+  assert.equal(h.notificationState.reminders[0].reminderReq.title, '甲提醒')
+  assert.deepEqual(JSON.parse(h.persisted.get('identities')), [
+    { key: '8:plugin-AAa', notificationId: 1000000 },
+    { key: '8:plugin-BBB', notificationId: 1000001 },
+    { key: '8:plugin-BCC', notificationId: 1000002 },
+  ])
+})
+
+test('真实通知服务身份 flush 反复失败时立即和定时请求都无系统副作用', async () => {
+  for (const delaySec of [0, 12]) {
+    const h = environment()
+    h.failures.flush = true
+    for (const suffix of ['first', 'retry']) {
+      const response = await submitNotification(h, `flush-${delaySec}-${suffix}`, { title: '持久化失败', id: 'same-id', delaySec })
+      assert.equal(response[1], false)
+      assert.equal(response[3], 'NOTIFY_FAILED')
+      assert.equal(response[4], 500)
+    }
+    assert.deepEqual(h.notificationState.operations, ['flush', 'flush'])
+    assert.deepEqual(h.notificationState.reminderAttempts, [])
+    assert.deepEqual(h.notificationState.immediateAttempts, [])
+    assert.deepEqual(h.notificationState.cancelAttempts, [])
+    assert.equal(h.persisted.has('identities'), false)
+
+    h.failures.flush = false
+    const recovered = await submitNotification(h, `flush-${delaySec}-recovered`, { title: '落盘恢复', id: 'same-id', delaySec })
+    assert.equal(recovered[1], true)
+    assert.equal(JSON.parse(h.persisted.get('identities'))[0].notificationId, 1000000)
+    assert.equal(h.notificationState.reminderRequests.length + h.notificationState.requests.length, 1)
+  }
+})
+
+test('真实通知服务替换前 flush 失败会保留旧系统提醒且不发布新请求', async () => {
+  for (const delaySec of [0, 3]) {
+    const h = environment()
+    await submitNotification(h, `old-before-flush-${delaySec}`, { title: '原提醒', id: 'same-id', delaySec: 12 })
+    h.failures.flush = true
+    h.notificationState.operations.length = 0
+    const response = await submitNotification(h, `replacement-flush-${delaySec}`, { title: '不应发布', id: 'same-id', delaySec })
+
+    assert.equal(response[1], false)
+    assert.equal(response[3], 'NOTIFY_FAILED')
+    assert.deepEqual(h.notificationState.operations, ['flush'])
+    assert.deepEqual(h.notificationState.cancelAttempts, [])
+    assert.equal(h.notificationState.reminderAttempts.length, 1)
+    assert.equal(h.notificationState.immediateAttempts.length, 0)
+    assert.equal(h.notificationState.reminders.length, 1)
+    assert.equal(h.notificationState.reminders[0].reminderReq.title, '原提醒')
+  }
+})
+
+test('真实定时通知 handler 将系统权限及额度错误映射回调用方且失败不阻断队列', async () => {
+  // 错误码来自当前 SDK reminderAgentManager.publishReminder 的公开契约。
+  for (const [systemCode, bridgeCode, status] of [
+    [201, 'PERMISSION_DENIED', 403],
+    [1700001, 'PERMISSION_DENIED', 403],
+    [1700002, 'NOTIFY_LIMIT_REACHED', 429],
+  ]) {
+    const h = environment()
+    h.notificationState.reminderErrorCode = systemCode
+    const response = await submitNotification(h, `timer-error-${systemCode}`, { title: '系统拒绝', id: 'same-id', delaySec: 12 })
+    assert.equal(response[1], false)
+    assert.equal(response[3], bridgeCode)
+    assert.equal(response[4], status)
+    assert.equal(h.notificationState.reminderAttempts.length, 1)
+    assert.equal(h.notificationState.reminders.length, 0)
+    assert.equal(h.notificationState.requests.length, 0)
+
+    h.notificationState.reminderErrorCode = 0
+    const recovered = await submitNotification(h, `timer-recovered-${systemCode}`, { title: '恢复提醒', id: 'same-id', delaySec: 1 })
+    assert.equal(recovered[1], true)
+    assert.equal(h.notificationState.reminders.length, 1)
+    assert.equal(h.notificationState.reminders[0].reminderReq.notificationId, 1000000)
+  }
+})
+
+test('真实定时通知 handler 未获授权时不分配身份或调用提醒代理', async () => {
+  const h = environment({ notificationEnabled: false, permissionGranted: false })
+  const response = await submitNotification(h, 'timer-permission-denied', { title: '需要授权', id: 'same-id', delaySec: 12 })
+  assert.equal(response[1], false)
+  assert.equal(response[3], 'PERMISSION_DENIED')
+  assert.equal(response[4], 403)
+  assert.equal(h.notificationState.permissionRequests, 1)
+  assert.deepEqual(h.notificationState.operations, [])
+  assert.deepEqual(h.notificationState.reminderAttempts, [])
+  assert.equal(h.persisted.has('identities'), false)
+})
+
+test('真实定时通知服务取消遇到已过期 1700003 仍继续提交立即通知', async () => {
+  const h = environment()
+  await submitNotification(h, 'expires-before-cancel', { title: '刚好到期', id: 'same-id', delaySec: 12 })
+  h.notificationState.cancelErrorCode = 1700003
+  const response = await submitNotification(h, 'replace-expired', { title: '新通知', id: 'same-id', delaySec: 0 })
+
+  assert.equal(response[1], true)
+  assert.deepEqual(h.notificationState.cancelAttempts, [1])
+  assert.deepEqual(h.notificationState.cancelledReminders, [])
+  assert.deepEqual(h.notificationState.reminders, [])
+  assert.equal(h.notificationState.requests.length, 1)
+  assert.equal(h.notificationState.requests[0].content.normal.title, '新通知')
+  assert.equal(h.notificationState.requests[0].id, 1000000)
+})
+
+test('立即通知已提交后取消旧提醒失败会如实返回错误并保留部分系统结果', async () => {
+  const h = environment()
+  await submitNotification(h, 'cancel-failure-original', { title: '仍然有效', id: 'same-id', delaySec: 12 })
+  h.notificationState.cancelErrorCode = 1700004
+  const response = await submitNotification(h, 'cancel-failure-new', { title: '已提交的立即通知', id: 'same-id', delaySec: 0 })
+
+  assert.equal(response[1], false)
+  assert.equal(response[3], 'NOTIFY_FAILED')
+  assert.deepEqual(h.notificationState.cancelAttempts, [1])
+  assert.equal(h.notificationState.reminderAttempts.length, 1)
+  assert.equal(h.notificationState.reminders.length, 1)
+  assert.equal(h.notificationState.reminders[0].reminderReq.title, '仍然有效')
+  assert.equal(h.notificationState.requests.length, 1)
+  assert.equal(h.notificationState.requests[0].content.normal.title, '已提交的立即通知')
+  assert.deepEqual(h.notificationState.operations.slice(-4), ['flush', 'list', 'immediate:1000000', 'cancel:1'])
+})
+
+test('真实定时通知服务枚举旧提醒遇到权限撤销时保留旧提醒并返回权限错误', async () => {
+  const h = environment()
+  await submitNotification(h, 'list-denied-original', { title: '原提醒', id: 'same-id', delaySec: 12 })
+  h.notificationState.listErrorCode = 201
+  const response = await submitNotification(h, 'list-denied-replacement', { title: '权限已撤销', id: 'same-id', delaySec: 0 })
+
+  assert.equal(response[1], false)
+  assert.equal(response[3], 'PERMISSION_DENIED')
+  assert.equal(response[4], 403)
+  assert.deepEqual(h.notificationState.cancelAttempts, [])
+  assert.equal(h.notificationState.reminderAttempts.length, 1)
+  assert.equal(h.notificationState.reminders.length, 1)
+  assert.equal(h.notificationState.requests.length, 0)
+})
+
+test('真实 device.notify handler 接纳 SDK wire payload 的 requestId 元数据', async () => {
+  const sequence = notifyFixture('device-notify-harmony-system-scheduled')
+  const action = sequence.actions[0]
+  const h = environment()
+  const requestId = 'wire-notify-request'
+  assert.equal(h.bridge.handle(action.request.method, requestId, {
+    requestId, ...action.request.params,
+  }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.responses.length, 1)
+  assert.equal(h.responses[0][0], requestId)
+  assert.equal(h.responses[0][1], true, JSON.stringify(h.responses[0]))
+  assert.deepEqual(JSON.parse(h.responses[0][2]), sequence.expected.results[0].result)
+  assert.equal(h.notificationState.requests.length, 1)
+})
+
+test('真实 device.notify handler 拒绝不匹配或非字符串的 transport requestId', () => {
+  for (const requestId of ['other-request', 7]) {
+    const h = environment()
+    assert.equal(h.bridge.handle('device.notify', 'notify-bound', {
+      requestId, title: '合成通知',
+    }), true)
+    assert.equal(h.responses.length, 1)
+    assert.equal(h.responses[0][1], false)
+    assert.equal(h.responses[0][3], 'INVALID_REQUEST_ID')
+    assert.equal(h.notificationState.requests.length, 0)
+    assert.equal(h.notificationState.permissionRequests, 0)
+  }
+})
+
+test('真实 device.notify handler 用持久数值映射区分哈希碰撞 ID 与不同插件', async () => {
+  const h = environment()
+  h.bridge.activePluginId = 'plugin-A'
+  const invoke = (requestId, id) => h.bridge.handle('device.notify', requestId, { title: '合成通知', body: '测试', id })
+  assert.equal(invoke('notify-aa', 'Aa'), true)
+  assert.equal(invoke('notify-bb', 'BB'), true)
+  assert.equal(invoke('notify-aa-update', 'Aa'), true)
+  h.bridge.activePluginId = 'plugin-B'
+  assert.equal(invoke('notify-plugin-b', 'Aa'), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  assert.equal(h.notificationState.requests.length, 4, JSON.stringify(h.responses))
+  const [aa, bb, aaUpdate, pluginB] = h.notificationState.requests
+  assert.equal(aa.id, 1000000)
+  assert.equal(bb.id, 1000001)
+  assert.equal(aaUpdate.id, aa.id)
+  assert.equal(pluginB.id, 1000002)
+  for (const response of h.responses) {
+    assert.equal(response[1], true)
+    const expectedId = response[0] === 'notify-bb' ? 'BB' : 'Aa'
+    assert.deepEqual(JSON.parse(response[2]), {
+      scheduled: true,
+      id: expectedId,
+      mechanism: 'system',
+      persistent: true,
+    })
+  }
+})
+
+test('真实 device.notify handler 的长 Unicode 标识不受旧 label 字节限制也不截断', async () => {
+  const h = environment()
+  const id = '通知'.repeat(100)
+  assert.equal(h.bridge.handle('device.notify', 'notify-long-id', { title: '合成通知', id }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.responses.at(-1)[1], true)
+  assert.equal(JSON.parse(h.responses.at(-1)[2]).id, id)
+  assert.equal(JSON.parse(h.persisted.get('identities'))[0].key, `6:plugin${id}`)
+})
+
+test('真实 device.notify handler 获得系统授权后才发布通知', async () => {
+  const h = environment({ notificationEnabled: false, permissionGranted: true })
+  assert.equal(h.bridge.handle('device.notify', 'notify-granted', { title: '合成通知' }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.notificationState.permissionRequests, 1)
+  assert.equal(h.notificationState.requests.length, 1)
+  assert.equal(h.responses.at(-1)[1], true)
+  assert.deepEqual(JSON.parse(h.responses.at(-1)[2]), {
+    scheduled: true,
+    id: 'plugin_test-notification-uuid',
+    mechanism: 'system',
+    persistent: true,
+  })
+})
+
+test('真实 device.notify handler 请求权限后复核授权，拒绝时不发布通知', async () => {
+  const h = environment({ notificationEnabled: false, permissionGranted: false })
+  assert.equal(h.bridge.handle('device.notify', 'notify-denied', { title: '合成通知' }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.notificationState.permissionRequests, 1)
+  assert.equal(h.notificationState.requests.length, 0)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'PERMISSION_DENIED')
+})
+
+test('真实 device.notify handler 将系统授权拒绝错误映射为权限失败', async () => {
+  const h = environment({ notificationEnabled: false })
+  h.notificationState.permissionErrorCode = 1600004
+  assert.equal(h.bridge.handle('device.notify', 'notify-permission-error', { title: '合成通知' }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.notificationState.requests.length, 0)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'PERMISSION_DENIED')
+})
+
+test('真实 device.notify handler 将系统发布时权限撤销映射为权限失败', async () => {
+  const h = environment()
+  h.notificationState.publishErrorCode = 1600020
+  assert.equal(h.bridge.handle('device.notify', 'notify-publish-denied', { title: '合成通知' }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.notificationState.requests.length, 0)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'PERMISSION_DENIED')
+})
+
+test('真实 device.notify handler 将系统发布失败反馈为错误', async () => {
+  const h = environment({ notificationPublishFails: true })
+  assert.equal(h.bridge.handle('device.notify', 'notify-failed', { title: '合成通知' }), true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(h.notificationState.requests.length, 0)
+  assert.equal(h.responses.at(-1)[1], false)
+  assert.equal(h.responses.at(-1)[3], 'NOTIFY_FAILED')
+})
 
 test('真实 device.share handler 消费共享 copied 黄金序列', () => {
   const sequence = shareFixture('device-share-harmony-copied')
