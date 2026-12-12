@@ -420,6 +420,8 @@ Frontend C05 类型与受控壳桥回归已接线：四项静态门禁（格式�
 
 **Android Passkey 测试依赖（2026-12-13）：** `c6951985` push 中 `PasskeyBrowserTest` 七项均在 Robolectric Maven SDK 获取链失败，日志没有完整 HTTP 状态，未据此断言具体网络故障。现复用 Widget 的现有方案，由 Gradle 固定解析并 Sync API29/35 SDK，测试进程使用本模块离线目录。运行 SDK 仍为原 `@Config(29)`；API35 是 Robolectric 4.14.1 加载应用资源所需，不是更换用例系统或修改产品 compileSdk。仅准备 API29 的首次离线验证明确报缺 API35；补齐后使用 Gradle `--offline` 与独立空 Maven 仓库，原七项 **7/7**、零失败/错误/跳过，结束时该 Maven 仓库仍为空。源码、两份 SDK 长度/摘要、红绿日志与独立 review 见 `moviepilot-r07c-scan/final-c695-ci/auth-dependency-fix/verification.json`；本次未重复未变的 core 全套、Lint 或 APK，修复提交的最终远端门禁另行跟踪。
 
+**iOS CI 冷启动预算（2026-12-13）：** `c6951985` push 原生步骤被十分钟上限终止，不能记通过。限定失败 artifact 的 `test.log` 实际记录 **57 started / 57 passed / 0 failed**，但首次 bootstatus 数据迁移耗时约六分钟，严格 xcresult 摘要启动后即遇步骤 timeout；artifact 没有完成的摘要、设备清理或测试结果留存。现将该步骤预算改为二十分钟，为冷启动、测试、摘要与清理留量，单用例上限、严格计数、零跳过要求和总作业上限均保留。日志与 artifact 摘要见 `moviepilot-r07c-scan/final-c695-ci/`，修复后仍需最终 SHA 的终态证据，不拿 PR 同源绿作业替代。
+
 **R07c-4b 音频来源修复（2026-12-13）：** 参照固定 WebKit 源码，`audio/*` 的有效系统类型改为 movie，精确 `audio/mpeg`/`.mp3` 的文档提示仍保留；原 accept/capture 字符串不改写。capture 只按 ASCII 规则识别 user，其余已存在值偏好后置；实际镜头不可用时回退另一镜头。存在 capture 且相机可用时优先相机，类型无交集则回退实际可用相机类型，并依据最终 movie 类型申请麦克风；目录保持优先走文档。`build-for-testing` exit 0、App-hosted **57/57**，零失败/跳过/预期失败，两个变更文件摘要保持，独立 review 无阻断。
 
 新增证据包括真实来源菜单→PHPicker 视频/混合筛选与物理关闭、精确音频/目录的真实文档窗口，以及注入的相机/麦克风拒绝、等待中撤销和迟到授权只确认一次关闭。相册来源通过正式 `selectSource` 入口注入，不声称实际点击系统菜单；权限与可用性同样注入，未呈现假相机，不证明真实授权或录制。默认无 hook 的 WK 对照、系统 Files 实际选择和真实 3001 插件上传仍待验，不能把固定开源源码当作所用系统二进制的实测结果。最终仍有 **23 条**音频主线程风险 warning，专用模拟器/内部镜像清理已核对，外置证据 `moviepilot-r07c-scan/audio-capture/verification.json`。

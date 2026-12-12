@@ -96,7 +96,8 @@ jobs:
           test -d "${{ runner.temp }}/DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex"
       - name: Run App-hosted native capability tests
         if: ${{ always() }}
-        timeout-minutes: 10
+        # 冷启动迁移可能耗时六分钟；为测试、严格摘要和专用设备清理一并留出预算。
+        timeout-minutes: 20
         run: >-
           python3 tools/ios/test-native-capabilities.py
           --derived-data "${{ runner.temp }}/DerivedData"
