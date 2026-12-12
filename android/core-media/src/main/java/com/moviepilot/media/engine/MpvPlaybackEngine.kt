@@ -22,6 +22,7 @@ import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackHttpDataSource
 import com.moviepilot.media.PrefetchedSubtitle
 import com.moviepilot.media.SubtitlePrefetcher
+import com.moviepilot.media.subtitle.MpvSubtitleFontFallback
 import com.moviepilot.media.subtitle.SubtitleFontStore
 import com.moviepilot.rustbridge.NativeSecretStore
 import dev.jdtech.mpv.MPVLib
@@ -375,11 +376,15 @@ class MpvPlaybackEngine(
         MPVLib.setOptionString("demuxer-max-back-bytes", if (isLargeBuffer) "64MiB" else "32MiB")
         MPVLib.setOptionString("sub-auto", "no")
         MPVLib.setOptionString("embeddedfonts", "yes")
-        // libass 在 Android 上依赖 fontconfig 查字体，未配置时拿不到系统字体，
-        // 无 [Fonts] 段的外挂 ASS 会整段空白；fonts.conf 同时包含系统目录与用户导入字体。
+        // 保留字体配置与用户导入目录；0.5.1 未编入 fontconfig，还需提供可直接读取的
+        // subfont.ttf 路径兜底。必须在 init / 首个字幕 renderer 创建前准备好。
         val configDir = SubtitleFontStore.ensureConfig(appContext)
+        MpvSubtitleFontFallback.ensure(configDir)
         MPVLib.setOptionString("config", "yes")
         MPVLib.setOptionString("config-dir", configDir.absolutePath)
+        val fontsDir = SubtitleFontStore.mpvFontsDir(appContext).absolutePath
+        MPVLib.setOptionString("sub-fonts-dir", fontsDir)
+        MPVLib.setOptionString("osd-fonts-dir", fontsDir)
         MPVLib.setOptionString("sub-ass-override", if (prefs.ignoreAssStyle) "strip" else "no")
         MPVLib.setOptionString("sub-scale", "%.2f".format(prefs.subtitleScale.coerceIn(0.75f, 1.5f)))
         MPVLib.setOptionString("speed", "%.2f".format(currentSpeed))
