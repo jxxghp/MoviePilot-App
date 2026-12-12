@@ -9,8 +9,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -205,6 +208,29 @@ class AgentSseTransportTest {
     /** Rust 已交付首帧后取消阻塞正文读取，主流和 ACK 的后续帧必须继续到达。 */
     @Test fun cancellingDuringBodyReadClosesOnlyItsOwnCall() = runBlocking {
         assertAgentCancellationIsolation(beforeHeaders = false)
+    }
+
+    /** 在 Call.cancel 返回前等真实读取 Job 结束，取消的 socket 错误仍不能污染 Flow 或其它流。 */
+    @Test fun cancelledBodyReadNeverPublishesSocketFailureWhileCallCancelIsReturning() = runBlocking {
+        assertAgentCancellationIsolation(beforeHeaders = false, waitForCancelledRead = true)
+    }
+
+    /** 活动收集者遇到服务端截断正文时仍交付真实 IOException，不能因取消修复而静默结束。 */
+    @Test fun activeBodyReadStillPublishesUnexpectedSocketFailure() = runBlocking {
+        SseTransportFixture().use { fixture ->
+            fixture.route = {
+                sse("data: ${"partial".repeat(2_000)}\n\n")
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+            }
+            val failure = runCatching {
+                withTimeout(3_000) {
+                    fixture.transport.streamAgentSse(fixture.url("/disconnect"), TOKEN, PAYLOAD) {}.toList()
+                }
+            }.exceptionOrNull()
+            assertTrue("活动流的真实正文读取错误必须交付收集者：$failure", failure is IOException)
+            val observed = fixture.awaitCall("/disconnect")
+            assertFalse("读取失败时 Call 尚未被取消", requireNotNull(observed.cancelledAtFailure.get()))
+        }
     }
 
     /** Multipart 显式失效处理器不经 Provider 重绑定，且文件与表单字段仍由真实 HTTP 发出。 */
@@ -501,8 +527,9 @@ class AgentSseTransportTest {
     }
 
     /** 三条真实流并发存在；观察 socket 退出以及未取消两流的后续业务帧，避免只断言 Job 结束。 */
-    private suspend fun assertAgentCancellationIsolation(beforeHeaders: Boolean) = coroutineScope {
+    private suspend fun assertAgentCancellationIsolation(beforeHeaders: Boolean, waitForCancelledRead: Boolean = false) = coroutineScope {
         SseTransportFixture().use { fixture ->
+            fixture.waitForReadCompletionWhenCancelled = waitForCancelledRead
             fixture.route = { request ->
                 when (request.path) {
                     "/main" -> slowSse("main-first", "main-second")
@@ -516,11 +543,16 @@ class AgentSseTransportTest {
             val ackFrames = Channel<NativeAgentSseFrame>(Channel.UNLIMITED)
             val cancelFrames = Channel<NativeAgentSseFrame>(Channel.UNLIMITED)
             val authFailures = AtomicInteger()
+            val collectorContext = if (waitForCancelledRead) Dispatchers.Unconfined + SseReadJobContext() else Dispatchers.Default
             val jobs = listOf("/main" to mainFrames, "/ack" to ackFrames, "/cancel" to cancelFrames).map { (path, frames) ->
-                launch(Dispatchers.Default) {
-                    fixture.transport.streamAgentSse(fixture.url(path), TOKEN, PAYLOAD) {
-                        authFailures.incrementAndGet()
-                    }.collect { frames.send(it) }
+                launch(collectorContext) {
+                    try {
+                        fixture.transport.streamAgentSse(fixture.url(path), TOKEN, PAYLOAD) {
+                            authFailures.incrementAndGet()
+                        }.collect { frames.send(it) }
+                    } catch (failure: IOException) {
+                        throw AssertionError("真实 SSE $path 收集失败；${fixture.callStates()}", failure)
+                    }
                 }
             }
             try {
@@ -673,6 +705,25 @@ private class ObservedSseCall(val call: Call) {
     val bodyStarted = CountDownLatch(1)
     val finished = CountDownLatch(1)
     val failure = AtomicReference<IOException?>()
+    val cancelledAtFailure = AtomicReference<Boolean?>()
+    val readCompleted = CountDownLatch(1)
+}
+
+/** 把继承上下文的真实读取 Job 暴露给同步 OkHttp 监听器，取消时序不依赖固定 sleep 或线程栈。 */
+private class SseReadJobContext : ThreadContextElement<Job?>, AbstractCoroutineContextElement(Key) {
+    /** 安装正在执行回调的协程 Job，并返回原值供线程复用时恢复。 */
+    override fun updateThreadContext(context: CoroutineContext): Job? = current.get().also { current.set(context[Job]) }
+
+    /** 每次协程离开线程时恢复原上下文，防止其它 Call 误用读取 Job。 */
+    override fun restoreThreadContext(context: CoroutineContext, oldState: Job?) { current.set(oldState) }
+
+    /** 上下文键与线程局部值仅用于本案例实际网络读取生命周期的观察。 */
+    companion object Key : CoroutineContext.Key<SseReadJobContext> {
+        private val current = ThreadLocal<Job?>()
+
+        /** 同步网络监听器只读取当前真实协程，不新建或替换网络任务。 */
+        fun currentJob(): Job? = current.get()
+    }
 }
 
 /** 本机 MockWebServer 与生产传输夹具；监听器仅观察真实网络，不替换请求、响应或 Rust 解析器。 */
@@ -682,6 +733,7 @@ private class SseTransportFixture : AutoCloseable {
     private val handlerFailures = CopyOnWriteArrayList<Throwable>()
     private val server = MockWebServer()
     private val client: OkHttpClient
+    var waitForReadCompletionWhenCancelled = false
     @Volatile var route: (RecordedRequest) -> MockResponse = { MockResponse().setResponseCode(404) }
 
     init {
@@ -704,7 +756,20 @@ private class SseTransportFixture : AutoCloseable {
 
             /** 只在生产代码确实开始读取真实响应体时记录正文阶段。 */
             override fun responseBodyStart(call: Call) {
-                calls.getValue(call.request().url.encodedPath).bodyStarted.countDown()
+                calls.getValue(call.request().url.encodedPath).apply {
+                    if (waitForReadCompletionWhenCancelled && call.request().url.encodedPath == "/cancel") {
+                        requireNotNull(SseReadJobContext.currentJob()).invokeOnCompletion { readCompleted.countDown() }
+                    }
+                    bodyStarted.countDown()
+                }
+            }
+
+            /** 在关闭真实 socket 后阻住 cancel 返回，确保已取消的读取 Job 先走完异常路径。 */
+            override fun canceled(call: Call) {
+                val observed = calls.getValue(call.request().url.encodedPath)
+                if (waitForReadCompletionWhenCancelled && call.request().url.encodedPath == "/cancel" && observed.bodyStarted.count == 0L) {
+                    check(observed.readCompleted.await(1, TimeUnit.SECONDS)) { "取消的真实读取 Job 未退出" }
+                }
             }
 
             /** 正常读完响应体时记录真实 Call 终止。 */
@@ -715,6 +780,7 @@ private class SseTransportFixture : AutoCloseable {
             /** 网络读取因取消退出后记录实际 IOException，而不是把 Job 取消当作 socket 关闭。 */
             override fun callFailed(call: Call, ioe: IOException) {
                 calls.getValue(call.request().url.encodedPath).apply {
+                    cancelledAtFailure.set(call.isCanceled())
                     failure.set(ioe)
                     finished.countDown()
                 }
@@ -744,6 +810,11 @@ private class SseTransportFixture : AutoCloseable {
     suspend fun awaitCall(path: String): ObservedSseCall = withTimeout(3_000) {
         while (calls[path] == null) delay(5)
         calls.getValue(path)
+    }
+
+    /** 只报告合成请求路径及真实 Call 状态，给并发取消失败保留来源。 */
+    fun callStates(): String = calls.entries.sortedBy { it.key }.joinToString { (path, observed) ->
+        "$path: canceled=${observed.call.isCanceled()}, finished=${observed.finished.count == 0L}, failure=${observed.failure.get()?.javaClass?.simpleName}"
     }
 
     /** 清理本案例独占的连接和监听端口，不碰其它生产传输或用户进程。 */
