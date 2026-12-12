@@ -663,11 +663,14 @@ public struct AgentConversationAdapter: Sendable {
       guard let user = validated.steeringMessage else { throw AgentConversationError.invalidEvent }
       return applySteering(object, user: user, state: &state, messages: &messages)
     case "done":
-      if let content = Self.string(object["message"]) ?? Self.string(object["content"]),
-        let index = currentIndex(object, state: &state, messages: &messages),
-        messages[index].content.isEmpty
+      let content = Self.string(object["message"]) ?? Self.string(object["content"])
+      // 显式身份已通过归属预检，空正文也需认领初始助手；旧协议空终态仍不创建占位。
+      if Self.string(object["assistant_message_id"]) != nil || content != nil,
+        let index = currentIndex(object, state: &state, messages: &messages)
       {
-        Self.appendText(content, to: &messages[index])
+        if let content, messages[index].content.isEmpty {
+          Self.appendText(content, to: &messages[index])
+        }
       }
       close(&state, messages: &messages, failed: false)
       return .applied

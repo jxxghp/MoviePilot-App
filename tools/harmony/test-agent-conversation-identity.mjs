@@ -303,3 +303,83 @@ for (const type of ['done', 'error']) {
     assert.deepEqual(plain(a.messages), before)
   })
 }
+
+// 显式空终态仍须登记预存助手；正文与片段保持原值，收尾只影响本请求的展示和工具。
+for (const [bodyName, body] of [
+  ['无正文', {}], ['message空串', { message: '' }], ['message空白', { message: ' \t ' }],
+  ['content空串', { content: '' }], ['content空白', { content: ' \n ' }],
+]) {
+  for (const content of ['', '保留正文']) {
+    test(`pending显式空done/${bodyName}/${content ? '已有正文' : '空正文'}收口预存助手和工具`, () => {
+      const own = message('own-wire', 'assistant', { content, status: 'streaming', thinking: true,
+        thinking_started_at: 1, thinking_elapsed_ms: 25,
+        tools: [
+          { id: 'structured-running', tool_name: 'search', message: '结构化执行中', status: 'running' },
+          { id: 'legacy-running', message: '旧工具执行中', status: 'running' },
+          { id: 'completed', tool_name: 'search', message: '已完成', status: 'done' },
+          { id: 'failed', tool_name: 'search', message: '既有失败', status: 'error' },
+        ] })
+      const a = adapter([message('history', 'assistant', { content: '历史保持',
+        tools: [{ id: 'history-tool', tool_name: 'search', message: '历史工具', status: 'running' }] }), own])
+      const parallel = running(a, 'parallel', 'parallel-ui', 'parallel-wire')
+      const request = a.registerRequest('pending', own.uiId), before = plain(a.messages)
+      const ownBefore = before.find(item => item.id === 'own-wire')
+      assert.equal(a.requests.get('pending').channel, 'pending')
+      assert.equal(a.requests.get('pending').ownedAssistantIDs.size, 0)
+      assert.equal(own.tools[0].structured, true)
+      assert.equal(own.tools[1].structured, false)
+      assert.equal(apply(a, request, { type: 'done', assistant_message_id: 'own-wire', ...body }).kind, 'applied')
+      assert.equal(a.isRequestOpen(request), false)
+      assert.equal(own.status, 'done')
+      assert.equal(own.thinking, false)
+      assert.equal(own.content, content)
+      assert.equal(own.thinking_started_at, ownBefore.thinking_started_at)
+      assert.equal(own.thinking_elapsed_ms, ownBefore.thinking_elapsed_ms)
+      assert.deepEqual(plain(own.segments), ownBefore.segments)
+      assert.deepEqual(plain(own.tools), ownBefore.tools.map((tool, index) => ({ ...tool,
+        status: index === 0 ? 'error' : index === 1 ? 'done' : tool.status })))
+      assert.deepEqual(plain(a.messages[0]), before[0])
+      assert.deepEqual(plain(a.currentMessage(parallel)), before.find(item => item.id === 'parallel-wire'))
+      assert.equal(a.isRequestOpen(parallel), true)
+      assert.equal(a.messages.length, before.length)
+      const completed = plain(a.messages)
+      assert.equal(a.finishRequest(request).kind, 'ignored')
+      assert.deepEqual(plain(a.messages), completed)
+    })
+  }
+}
+
+// 旧协议省略助手身份且没有非空正文时，空 done 不应为了登记归属而生成占位助手。
+for (const [bodyName, body] of [
+  ['无正文', {}], ['message空串', { message: '' }], ['message空白', { message: ' \t ' }],
+  ['content空串', { content: '' }], ['content空白', { content: ' \n ' }],
+]) {
+  test(`省略身份空done/${bodyName}不创建助手或改变历史`, () => {
+    const a = adapter([message('history', 'assistant', { content: '历史保持',
+      tools: [{ id: 'history-tool', tool_name: 'search', message: '历史工具', status: 'running' }] })])
+    const request = a.registerRequest('pending', 'uncreated-ui'), before = plain(a.messages)
+    assert.equal(apply(a, request, { type: 'done', ...body }).kind, 'applied')
+    assert.equal(a.isRequestOpen(request), false)
+    assert.equal(a.requests.get('pending').ownedAssistantIDs.size, 0)
+    assert.deepEqual(plain(a.messages), before)
+    assert.equal(a.finishRequest(request).kind, 'ignored')
+    assert.deepEqual(plain(a.messages), before)
+  })
+}
+
+// 非空正文仍走原 currentIndex 路径，仅在预存助手正文为空时追加，不改变 done 的兼容行为。
+for (const field of ['message', 'content']) {
+  for (const content of ['', '既有正文']) {
+    test(`非空done正文/${field}/${content ? '已有正文' : '空正文'}仍登记并收口预存助手`, () => {
+      const own = message('own-wire', 'assistant', { content, status: 'streaming', thinking: true })
+      const a = adapter([own]), request = a.registerRequest('pending', own.uiId)
+      assert.equal(apply(a, request, { type: 'done', [field]: '最终正文' }).kind, 'applied')
+      assert.equal(a.isRequestOpen(request), false)
+      assert.equal(own.status, 'done')
+      assert.equal(own.thinking, false)
+      assert.equal(own.content, content || '最终正文')
+      assert.equal(a.messages.length, 1)
+      assert.equal(a.finishRequest(request).kind, 'ignored')
+    })
+  }
+}

@@ -314,6 +314,80 @@ struct AgentConversationAdapterTests {
     #expect(Array(messages.prefix(2)) == Array(original.prefix(2)))
   }
 
+  /// 显式空正文终态仍认领初始助手并收口展示；已有正文、已结束工具与其他请求保持原样。
+  @Test(
+    arguments: ["absent", "empty-message", "blank-message", "empty-content", "blank-content"],
+    ["streaming", "done", "error"])
+  func explicitDoneWithoutBodyClosesPreexistingAssistant(_ variant: String, _ status: String)
+    throws
+  {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages: [AgentConversationMessage] = []
+    let parallel = try seedAcknowledgementMain(adapter: &adapter, messages: &messages)
+    var initial = localMessage()
+    initial.wireID = "own-wire"
+    initial.status = status
+    initial.thinking = true
+    initial.tools = [
+      .init(
+        id: "structured", toolName: "search", message: "结构化运行", structured: true, status: "running"),
+      .init(id: "legacy", toolName: nil, message: "传统运行", structured: false, status: "running"),
+      .init(id: "complete", toolName: "search", message: "已完成", structured: true, status: "done"),
+      .init(id: "failed", toolName: nil, message: "已失败", structured: false, status: "error"),
+    ]
+    messages.append(initial)
+    let pending = adapter.registerRequest(
+      runID: "pending", assistantUIID: initial.id, messages: &messages)
+    #expect(adapter.requests[pending.runID]?.ownedAssistantIDs.isEmpty == true)
+    #expect(adapter.requests[pending.runID]?.channel == "pending")
+    let original = messages
+    var event = emptyDoneEvent(variant)
+    event["assistant_message_id"] = "own-wire"
+    let result = try apply(event, adapter: &adapter, request: pending, messages: &messages)
+    #expect(result == .applied)
+    #expect(!adapter.isRequestOpen(pending))
+    #expect(adapter.isRequestOpen(parallel))
+    #expect(Array(messages.prefix(2)) == Array(original.prefix(2)))
+    let current = try #require(messages.last)
+    #expect(current.id == initial.id)
+    #expect(current.wireID == "own-wire")
+    #expect(current.content == initial.content)
+    #expect(current.segments == initial.segments)
+    #expect(current.status == (status == "streaming" ? "done" : status))
+    #expect(current.thinking == false)
+    #expect(current.tools.map(\.status) == ["error", "done", "done", "error"])
+    #expect(current.tools.map(\.message) == initial.tools.map(\.message))
+    let completed = messages
+    #expect(adapter.finishRequest(context: pending, messages: &messages) == .ignored)
+    #expect(messages == completed)
+  }
+
+  /// 旧协议省略身份且无有效正文时只结束请求，不创建或认领普通助手占位。
+  @Test(arguments: ["absent", "empty-message", "blank-message", "empty-content", "blank-content"])
+  func emptyDoneWithoutIdentityKeepsPlaceholderAbsent(_ variant: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages: [AgentConversationMessage] = []
+    let pending = adapter.registerRequest(
+      runID: "pending", assistantUIID: "unused", messages: &messages)
+    let result = try apply(
+      emptyDoneEvent(variant), adapter: &adapter, request: pending, messages: &messages)
+    #expect(result == .applied)
+    #expect(!adapter.isRequestOpen(pending))
+    #expect(messages.isEmpty)
+    #expect(adapter.requests[pending.runID]?.ownedAssistantIDs.isEmpty == true)
+  }
+
+  /// 构造两种正文键的缺省、空串与空白原始事件，不预先替生产归约器归一化正文。
+  private func emptyDoneEvent(_ variant: String) -> [String: Any] {
+    var event: [String: Any] = ["type": "done"]
+    if variant.hasSuffix("message") {
+      event["message"] = variant.hasPrefix("empty") ? "" : " \t\n "
+    } else if variant.hasSuffix("content") {
+      event["content"] = variant.hasPrefix("empty") ? "" : " \t\n "
+    }
+    return event
+  }
+
   /// 普通请求即使 UI 身份相同也不能把用户行当作助手终态目标，拒绝不提交通道或归属。
   @Test(arguments: ["done", "error"])
   func ordinaryExplicitTerminalRequiresAssistantRole(_ type: String) throws {

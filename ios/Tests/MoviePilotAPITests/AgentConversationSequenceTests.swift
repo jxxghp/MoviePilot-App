@@ -217,6 +217,94 @@ struct AgentConversationSequenceTests {
       })
   }
 
+  /// 首帧显式空正文 done 经实际 URLSession 与 SSE 后收口初始助手，自然 EOF 不再产生连接错误。
+  @Test(arguments: ["absent", "empty-message", "blank-message", "empty-content", "blank-content"])
+  func explicitDoneWithoutBodyClosesInitialAssistantThroughTransport(_ variant: String)
+    async throws
+  {
+    let client = try client()
+    defer { client.cancel() }
+    AgentSequenceURLProtocol.state.reset()
+    var messages = try JSONDecoder().decode(
+      [AgentConversationMessage].self,
+      from: Data(
+        #"[{"id":"history","role":"assistant","createdAt":1,"content":"独立历史","status":"error","thinking":true,"tools":[{"id":"history-tool","message":"历史工具","status":"running"}]},{"id":"parallel-wire","role":"assistant","createdAt":2,"content":"并行正文","status":"streaming","thinking":true,"tools":[{"id":"parallel-tool","tool_name":"search","message":"并行工具","status":"running"}]},{"id":"own-wire","role":"assistant","createdAt":3,"content":"保留正文","status":"streaming","thinking":true,"tools":[{"id":"structured","tool_name":"search","message":"结构化运行","status":"running"},{"id":"legacy","message":"传统运行","status":"running"},{"id":"complete","tool_name":"search","message":"已完成","status":"done"},{"id":"failed","message":"已失败","status":"error"}]}]"#
+          .utf8))
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    let parallel = adapter.registerRequest(
+      runID: "parallel", assistantUIID: "parallel-wire", messages: &messages)
+    let pending = adapter.registerRequest(
+      runID: "pending", assistantUIID: "own-wire", messages: &messages)
+    let original = messages
+    var done = ["type": "done", "assistant_message_id": "own-wire"]
+    if variant.hasSuffix("message") {
+      done["message"] = variant.hasPrefix("empty") ? "" : " \t\n "
+    } else if variant.hasSuffix("content") {
+      done["content"] = variant.hasPrefix("empty") ? "" : " \t\n "
+    }
+    let endpoint = try APIEndpoint(
+      path: ["message", "agent", "stream"], method: .post,
+      body: Data(#"{"text":"合成请求","session_id":"session"}"#.utf8),
+      responseContract: .eventStream)
+    AgentSequenceURLProtocol.state.prepare(
+      body: try acknowledgementWireBytes([done]),
+      headers: ["Content-Type": "text/event-stream; charset=utf-8"])
+    var received = 0
+    for try await frame in client.streamEvents(
+      endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+    {
+      let result = try adapter.apply(
+        eventName: frame.event, data: Data(frame.data.utf8), controlHeader: frame.controlHeader,
+        context: pending, messages: &messages)
+      #expect(result == .applied)
+      received += 1
+    }
+    #expect(received == 1)
+    #expect(!adapter.isRequestOpen(pending))
+    #expect(adapter.isRequestOpen(parallel))
+    #expect(Array(messages.prefix(2)) == Array(original.prefix(2)))
+    let current = try #require(messages.last)
+    #expect(current.content == "保留正文")
+    #expect(current.segments == original.last?.segments)
+    #expect(current.status == "done")
+    #expect(current.thinking == false)
+    #expect(current.tools.map(\.status) == ["error", "done", "done", "error"])
+    #expect(current.tools.map(\.message) == original.last?.tools.map(\.message))
+    let completed = messages
+    let eof = adapter.finishRequest(context: pending, messages: &messages)
+    #expect(eof == .ignored)
+    #expect(messages == completed)
+
+    AgentSequenceURLProtocol.state.prepare(
+      body: try acknowledgementWireBytes([
+        ["type": "delta", "assistant_message_id": "parallel-wire", "content": "继续"],
+        ["type": "done", "assistant_message_id": "parallel-wire"],
+      ]),
+      headers: ["Content-Type": "text/event-stream; charset=utf-8"])
+    for try await frame in client.streamEvents(
+      endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+    {
+      let result = try adapter.apply(
+        eventName: frame.event, data: Data(frame.data.utf8), controlHeader: frame.controlHeader,
+        context: parallel, messages: &messages)
+      #expect(result == .applied)
+    }
+    #expect(!adapter.isRequestOpen(parallel))
+    #expect(messages[0] == original[0])
+    #expect(messages[1].content == "并行正文继续")
+    #expect(messages[1].status == "done")
+    #expect(messages[2] == current)
+    let parallelEOF = adapter.finishRequest(context: parallel, messages: &messages)
+    #expect(parallelEOF == .ignored)
+    let requests = AgentSequenceURLProtocol.state.requests()
+    #expect(requests.count == 2)
+    #expect(
+      requests.allSatisfy {
+        $0.httpMethod == "POST" && $0.url?.host == "agent-contract.example"
+          && $0.value(forHTTPHeaderField: "X-MoviePilot-Agent-Interaction") == "1"
+      })
+  }
+
   /// 只编码普通事件的原始 SSE 字节，HTTP 头、UTF-8 与分帧仍由实际 URLSession/APIClient 处理。
   private func acknowledgementWireBytes(_ events: [[String: String]]) throws -> Data {
     var body = Data()

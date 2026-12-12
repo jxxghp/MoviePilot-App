@@ -293,9 +293,10 @@ export class AgentConversationAdapter {
         return this.applySteering(object, validated.steeringMessage, state);
       case 'done': {
         const content = this.identity(object['message']) ?? this.identity(object['content']);
-        if (content !== undefined) {
+        // 显式空终态也要登记预存助手归属；旧协议无身份且无正文时仍不创建占位。
+        if (object['assistant_message_id'] !== undefined || content !== undefined) {
           const index = this.currentIndex(object, state);
-          if (index >= 0 && this.messages[index].content.length === 0) {
+          if (content !== undefined && index >= 0 && this.messages[index].content.length === 0) {
             this.appendText(content, this.messages[index]);
           }
         }
