@@ -39,6 +39,14 @@ dependencies {
 
 // 真实 HTTP/JNA 契约测试使用构建脚本已生成的宿主 Rust 库。
 tasks.withType<Test>().configureEach {
+    // 保留真实网络取消失败的完整异常链，避免 CI 短栈掩盖具体调用位置。
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
+    }
     inputs.files(hostTestJna)
     doFirst {
         classpath = files(hostTestJna) + classpath

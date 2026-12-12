@@ -153,6 +153,15 @@ jobs:
         run: rustup target add aarch64-linux-android
       - name: Run Android unit tests and verify Release APK gate
         run: bash tools/android/build-android.sh artifacts
+      # 只保留共享传输测试报告，便于定位真实 Call 的取消异常，不上传构建目录。
+      - name: Upload Android core unit test failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-core-unit-test-results
+          path: |
+            android/core-rust-bridge/build/test-results/testDebugUnitTest
+            android/core-rust-bridge/build/reports/tests/testDebugUnitTest
 
   harmony:
     runs-on: ubuntu-latest
