@@ -8,7 +8,9 @@ import UIKit
 /// 弱引用消息代理，防止 `WKUserContentController` 与 `PluginHostBridgeV2` 形成强引用环。
 final class WeakPluginHostBridgeV2Handler: NSObject, WKScriptMessageHandler {
   weak var target: (any WKScriptMessageHandler)?
+  /// 弱持有实际消息接收者，避免与 WKUserContentController 相互保留。
   init(_ target: any WKScriptMessageHandler) { self.target = target }
+  /// 只转交本弱代理所绑定宿主的脚本消息，避免脚本控制器强持有实际桥。
   func userContentController(
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
@@ -31,8 +33,14 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
   private var sessionContext: PluginShellSchemeHandler.SessionContext?
   private var inFlightTasks: [String: Task<Void, Never>] = [:]
   private let urlSession: URLSession
-  private lazy var capabilitiesService: PluginNativeCapabilitiesService = {
-    PluginNativeCapabilitiesService(
+  private var existingCapabilitiesService: PluginNativeCapabilitiesService?
+  private var activePluginID = ""
+  private var activePluginName = ""
+
+  /// 服务只在本桥实际收到能力请求时创建，绑定身份不借用其他宿主的全局最近实例。
+  private var capabilitiesService: PluginNativeCapabilitiesService {
+    if let existingCapabilitiesService { return existingCapabilitiesService }
+    let service = PluginNativeCapabilitiesService(
       urlSession: self.urlSession,
       sendResponse: { [weak self] requestId, ok, data, error in
         guard let self else { return }
@@ -65,6 +73,8 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
       },
       sessionContextProvider: { [weak self] in self?.sessionContext },
       nativeSessionProvider: { [weak self] in self?.nativeSession },
+      pluginID: activePluginID,
+      pluginName: activePluginName,
       presentationSource: { [weak self] in
         var responder: UIResponder? = self?.webView
         while let current = responder {
@@ -74,7 +84,9 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
         return nil
       }
     )
-  }()
+    existingCapabilitiesService = service
+    return service
+  }
 
   var onShellReady: (() -> Void)?
   var onPluginMounted: ((_ mountId: String, _ title: String) -> Void)?
@@ -139,8 +151,24 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     inFlightTasks.removeAll()
   }
 
+  /// 身份属于本桥，懒创建与热复用都不能改写另一停驻插件的音频归属。
+  func bindActivePlugin(id: String, name: String) {
+    activePluginID = id
+    activePluginName = name
+    existingCapabilitiesService?.bindActivePlugin(id: id, name: name)
+  }
+
+  /// 最小化仅撤销已创建服务的临时交互，不为清理创建服务或清除音频会话。
+  func revokeTransientNativeInteractions() {
+    existingCapabilitiesService?.revokeTransientInteractions()
+  }
+
+  /// 归还或销毁清理本桥已有服务；从未使用能力的壳不会因清理抢占全局路由。
   func cleanupNativeCapabilities() {
-    capabilitiesService.cleanup()
+    existingCapabilitiesService?.cleanup()
+    existingCapabilitiesService = nil
+    activePluginID = ""
+    activePluginName = ""
     nativeSession = nil
   }
 
@@ -251,6 +279,7 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
 
   // MARK: - Web -> Host
 
+  /// 按协议路由当前壳的消息，插件物理身份始终以本桥的原生绑定为准。
   func userContentController(
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
@@ -274,6 +303,12 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     let payload = (envelope["payload"] as? [String: Any]) ?? [:]
 
     switch type {
+    case "plugin.context.sync":
+      // 热复用前已排队的旧脚本不能把新服务重新标成另一个插件。
+      _ = capabilitiesService.handle(
+        type: type, requestId: "",
+        payload: ["pluginId": activePluginID, "pluginName": activePluginName])
+
     case "shell.ready":
       onShellReady?()
 

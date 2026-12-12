@@ -32,20 +32,16 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   /// 最近一次活跃的原生能力服务实例弱引用。
   static weak var latestActiveService: PluginNativeCapabilitiesService?
-  private static var pendingPluginID: String = ""
-  private static var pendingPluginName: String = ""
 
   /// 当前挂载插件的物理标识。
   var activePluginID: String = ""
   /// 当前挂载插件的显示名称。
   var activePluginName: String = ""
 
-  /// 登记最新挂载的插件标识与名称，供懒加载的能力服务实例初始化继承。
-  static func registerActivePlugin(id: String, name: String) {
-    pendingPluginID = id
-    pendingPluginName = name
-    latestActiveService?.activePluginID = id
-    latestActiveService?.activePluginName = name
+  /// 身份只绑定本服务所属的 bridge，停驻播放器不跟随另一个插件的挂载而改名。
+  func bindActivePlugin(id: String, name: String) {
+    activePluginID = id
+    activePluginName = name
   }
 
   private let sendResponse:
@@ -139,9 +135,12 @@ final class PluginNativeCapabilitiesService: NSObject {
   private let presentationSource: () -> UIViewController?
   private var pickerToken: PluginDevicePickerCoordinator.Token?
   private var pickerLease: PluginDeviceInteractionCoordinator.Lease?
-  private weak var pickerController: UIViewController?
+  private var pickerController: UIViewController?
   private var pickerDismissed = true
   private var pickerSettled = true
+  private var pickerPresentationPending = false
+  private var pickerCloseRequested = false
+  private var pickerDismissalPending = false
   private var pickerAuthorizingLease: PluginDeviceInteractionCoordinator.Lease?
   private var scanHandler: PluginDeviceScanHandler?
   private var scanController: PluginScanViewController?
@@ -154,7 +153,7 @@ final class PluginNativeCapabilitiesService: NSObject {
   private let pathMonitor = NWPathMonitor()
   private var currentNetworkType: String = "unknown"
 
-  /// 绑定当前桥接响应、认证提供者与网络会话，继承挂载插件身份并登记系统监听。
+  /// 在注册小组件路由前绑定所属 bridge 的身份，避免懒创建时以空身份消费待处理命令。
   init(
     urlSession: URLSession,
     sendResponse:
@@ -167,6 +166,8 @@ final class PluginNativeCapabilitiesService: NSObject {
     sendDeviceEvent: @escaping (_ event: String, _ data: [String: Any]) -> Void,
     sessionContextProvider: @escaping () -> PluginShellSchemeHandler.SessionContext?,
     nativeSessionProvider: @escaping () -> NativeSession?,
+    pluginID: String = "",
+    pluginName: String = "",
     interactionCoordinator: PluginDeviceInteractionCoordinator = .shared,
     scanEnvironment: PluginDeviceScanHandler.Environment? = nil,
     pickerCameraAuthorization: (() async throws -> Void)? = nil,
@@ -181,8 +182,8 @@ final class PluginNativeCapabilitiesService: NSObject {
     self.scanEnvironment = scanEnvironment
     self.pickerCameraAuthorization = pickerCameraAuthorization
     self.presentationSource = presentationSource
-    self.activePluginID = Self.pendingPluginID
-    self.activePluginName = Self.pendingPluginName
+    self.activePluginID = pluginID
+    self.activePluginName = pluginName
     super.init()
     Self.latestActiveService = self
     DarwinWidgetCommandRouter.shared.register(self)
@@ -216,6 +217,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   /// 释放所有运行中的原生能力资源（录音、内联播放、频谱采集、音量监听、常亮锁与在途异步任务）。
   func cleanup() {
+    revokeTransientInteractions()
     cancelActiveRecording(emitEvent: false)
     stopInlinePlayback(emitEvent: false)
     clearNowPlayingMetadata()
@@ -235,21 +237,23 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
     runningTasks.removeAll()
     activeAsyncTasks.removeAll()
-    if let pending = pickerCoordinator.dispose() {
-      dismissPicker()
-      pickerController = nil
-      pickerToken = nil
-      sendError(
-        requestId: pending.requestID, code: "HOST_DISPOSED", status: 410, message: "插件宿主已释放选择器请求")
-    }
-    scanHandler?.cleanup()
     if let scanBackgroundObserver {
       NotificationCenter.default.removeObserver(scanBackgroundObserver)
     }
     scanBackgroundObserver = nil
-    scanHandler = nil
-    scanController = nil
-    pickerSettled = true
+  }
+
+  /// 最小化只撤销本次相机与选择器交互；音频、控件、插件身份及其他任务继续保活。
+  func revokeTransientInteractions() {
+    if let pending = pickerCoordinator.dispose() {
+      pickerToken = nil
+      pickerSettled = true
+      dismissPicker()
+      sendError(
+        requestId: pending.requestID, code: "HOST_DISPOSED", status: 410, message: "插件宿主已释放选择器请求")
+    }
+    // cleanup 也会撤销正在关闭但尚未回包的成功，不以 interrupt 遗漏 closing 状态。
+    scanHandler?.cleanup()
     releasePickerIfClosed()
   }
 
@@ -2249,37 +2253,15 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - App Group Widget Shared Storage & Darwin Command Handling
 
-  /// 解析当前活跃插件物理 ID（优先读取实例字段，回退活动槽或最小化胶囊槽）。
+  /// 只解析本服务的物理身份，不猜测其他活动槽或最小化胶囊的插件 ID。
   fileprivate func resolvedActivePluginID() -> String {
-    let trimmed = activePluginID.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { return trimmed }
-    if let slotID = PluginWebViewPool.shared.currentActiveSlot?.activePluginID, !slotID.isEmpty {
-      return slotID
-    }
-    if let parkedID = PluginCapsuleManager.shared.currentSession?.pluginID, !parkedID.isEmpty {
-      return parkedID
-    }
-    return Self.pendingPluginID.trimmingCharacters(in: .whitespacesAndNewlines)
+    activePluginID.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// 解析当前活跃插件显示名称。
+  /// 显示名称为空时仅回退本服务 ID，不能取前台另一个插件的名称。
   fileprivate func resolvedActivePluginName() -> String {
     let trimmed = activePluginName.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { return trimmed }
-    let pid = resolvedActivePluginID()
-    if let slot = PluginWebViewPool.shared.currentActiveSlot,
-      slot.activePluginID.caseInsensitiveCompare(pid) == .orderedSame,
-      !slot.activePluginName.isEmpty
-    {
-      return slot.activePluginName
-    }
-    if let parked = PluginCapsuleManager.shared.currentSession,
-      parked.pluginID.caseInsensitiveCompare(pid) == .orderedSame,
-      !parked.pluginName.isEmpty
-    {
-      return parked.pluginName
-    }
-    return Self.pendingPluginName.isEmpty ? pid : Self.pendingPluginName
+    return trimmed.isEmpty ? resolvedActivePluginID() : trimmed
   }
 
   /// 获取小组件共享根目录 `MoviePilotWidgets-v1`（个人签名环境无 App Group 时安全回退 Caches 目录）。
@@ -3058,6 +3040,9 @@ final class PluginNativeCapabilitiesService: NSObject {
       pickerLease = lease
       pickerDismissed = true
       pickerSettled = false
+      pickerPresentationPending = false
+      pickerCloseRequested = false
+      pickerDismissalPending = false
       pickerToken = token
       if options.source == "camera" {
         runManagedTask { [weak self] in
@@ -3128,10 +3113,7 @@ final class PluginNativeCapabilitiesService: NSObject {
         return
       }
       picker.delegate = self
-      pickerController = picker
-      pickerDismissed = false
-      presenter.present(picker, animated: true)
-      picker.presentationController?.delegate = self
+      presentPicker(picker, from: presenter)
     } else {
       var config = PHPickerConfiguration(photoLibrary: .shared())
       config.selectionLimit = options.maxCount ?? 1
@@ -3144,10 +3126,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       }
       let picker = PHPickerViewController(configuration: config)
       picker.delegate = self
-      pickerController = picker
-      pickerDismissed = false
-      presenter.present(picker, animated: true)
-      picker.presentationController?.delegate = self
+      presentPicker(picker, from: presenter)
     }
   }
 
@@ -3170,6 +3149,9 @@ final class PluginNativeCapabilitiesService: NSObject {
       pickerLease = lease
       pickerDismissed = true
       pickerSettled = false
+      pickerPresentationPending = false
+      pickerCloseRequested = false
+      pickerDismissalPending = false
       pickerToken = token
       guard let presenter = originatingPresenter(), !presenter.isBeingDismissed,
         presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
@@ -3181,10 +3163,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
       picker.allowsMultipleSelection = options.multiple
       picker.delegate = self
-      pickerController = picker
-      pickerDismissed = false
-      presenter.present(picker, animated: true)
-      picker.presentationController?.delegate = self
+      presentPicker(picker, from: presenter)
     } catch { sendPickerFailure(requestID: requestId, error: error) }
   }
 
@@ -3220,7 +3199,6 @@ final class PluginNativeCapabilitiesService: NSObject {
     cancelled: Bool = false, failure: PluginDevicePickerFailure? = nil
   ) {
     guard pickerCoordinator.finish(token) else { return }
-    pickerController = nil
     pickerToken = nil
     pickerSettled = true
     releasePickerIfClosed()
@@ -3356,15 +3334,17 @@ final class PluginNativeCapabilitiesService: NSObject {
           })
         self.scanController = controller
         controller.modalPresentationStyle = .fullScreen
-        presenter.present(controller, animated: true)
+        try controller.present(from: presenter)
       },
       close: { [weak self] id, completion in
         guard let self, let controller = self.scanController, controller.token == id else {
           completion()
           return
         }
-        controller.close(completion: completion)
-        self.scanController = nil
+        controller.close { [weak self] in
+          if self?.scanController === controller { self?.scanController = nil }
+          completion()
+        }
       })
     return PluginDeviceScanHandler(
       environment: scanEnvironment ?? environment, interactions: interactionCoordinator
@@ -3388,6 +3368,7 @@ final class PluginNativeCapabilitiesService: NSObject {
     else { return nil }
     var ancestor = source.parent
     while let current = ancestor {
+      guard !current.isBeingPresented, !current.isBeingDismissed else { return nil }
       if let modal = current.presentedViewController {
         var descendant: UIViewController? = source
         while descendant != nil, descendant !== modal { descendant = descendant?.parent }
@@ -3398,25 +3379,93 @@ final class PluginNativeCapabilitiesService: NSObject {
     return source
   }
 
-  /// picker 的 dismissal 与读取终态独立确认，两者都结束才释放共享资源。
+  /// present 返回时 UIKit 可能尚未挂接控制器，呈现完成前保留原控制器与租约。
+  private func presentPicker(_ controller: UIViewController, from presenter: UIViewController) {
+    guard let lease = pickerLease else { return }
+    pickerController = controller
+    pickerDismissed = false
+    pickerPresentationPending = true
+    presenter.present(controller, animated: true) { [self] in
+      guard pickerLease == lease, pickerController === controller else { return }
+      pickerPresentationPending = false
+      if pickerCloseRequested { dismissPicker() }
+    }
+    controller.presentationController?.delegate = self
+  }
+
+  /// 请求关闭与物理结束分开，呈现中的撤销只排队，不能把尚未挂接误判为已关闭。
   private func dismissPicker() {
-    guard let controller = pickerController, !pickerDismissed else { return }
-    let lease = pickerLease
-    if controller.presentingViewController == nil {
-      pickerDismissed = true
+    pickerCloseRequested = true
+    guard !pickerPresentationPending, !pickerDismissalPending else { return }
+    guard let controller = pickerController, !pickerDismissed, let lease = pickerLease else {
       releasePickerIfClosed()
       return
     }
-    controller.dismiss(animated: false) { [self] in
-      guard pickerLease == lease else { return }
-      pickerDismissed = true
-      releasePickerIfClosed()
+    if controller.isBeingDismissed || controller.isBeingPresented {
+      observePickerTransition(controller, lease: lease)
+      return
     }
+    if controller.presentingViewController != nil {
+      pickerDismissalPending = true
+      controller.dismiss(animated: false) { [self] in
+        // UIKit completion 返回后再核对真实关联，重复 dismiss 不能代替已经开始的转场。
+        DispatchQueue.main.async { [self] in
+          guard pickerLease == lease, pickerController === controller else { return }
+          pickerDismissalPending = false
+          confirmPickerPhysicalClose(controller, lease: lease)
+        }
+      }
+    } else {
+      confirmPickerPhysicalClose(controller, lease: lease)
+    }
+  }
+
+  /// 旁观已开始的系统/交互关闭；取消转场后重新关闭，未知结束状态继续占用而不提前确认。
+  private func observePickerTransition(
+    _ controller: UIViewController, lease: PluginDeviceInteractionCoordinator.Lease
+  ) {
+    guard pickerLease == lease, pickerController === controller, !pickerDismissalPending,
+      let transition = controller.transitionCoordinator
+    else { return }
+    pickerDismissalPending = true
+    let joined = transition.animate(alongsideTransition: nil) { [self] context in
+      let cancelled = context.isCancelled
+      DispatchQueue.main.async { [self] in
+        guard pickerLease == lease, pickerController === controller else { return }
+        pickerDismissalPending = false
+        if cancelled {
+          dismissPicker()
+        } else {
+          confirmPickerPhysicalClose(controller, lease: lease)
+        }
+      }
+    }
+    if !joined { pickerDismissalPending = false }
+  }
+
+  /// 所有 UIKit 关联确已拆除才归还租约；presenting 为 nil 自身不能证明窗口或转场已结束。
+  private func confirmPickerPhysicalClose(
+    _ controller: UIViewController, lease: PluginDeviceInteractionCoordinator.Lease
+  ) {
+    guard pickerLease == lease, pickerController === controller, !pickerPresentationPending else {
+      return
+    }
+    guard controller.presentingViewController == nil, controller.viewIfLoaded?.window == nil,
+      !controller.isBeingPresented, !controller.isBeingDismissed
+    else {
+      observePickerTransition(controller, lease: lease)
+      return
+    }
+    pickerController = nil
+    pickerDismissalPending = false
+    pickerDismissed = true
+    releasePickerIfClosed()
   }
 
   /// 保留租约直到系统界面确已消失，避免旧 dismissal 抢占后续相机。
   private func releasePickerIfClosed() {
-    guard pickerDismissed, pickerSettled, pickerAuthorizingLease == nil, let lease = pickerLease
+    guard pickerDismissed, pickerSettled, !pickerPresentationPending, !pickerDismissalPending,
+      pickerAuthorizingLease == nil, let lease = pickerLease
     else { return }
     interactionCoordinator.release(lease)
     pickerLease = nil
@@ -4021,15 +4070,22 @@ extension PluginNativeCapabilitiesService: UIDocumentPickerDelegate {
 }
 
 extension PluginNativeCapabilitiesService: UIAdaptivePresentationControllerDelegate {
-  /// 用户手势关闭系统 Sheet 同样是明确取消，但不能重复结算已进入加载阶段的请求。
+  /// 真实系统关闭也推进已撤销请求的物理结束；只有仍待选择的原 token 才结算用户取消。
   func presentationControllerDidDismiss(
     _ presentationController: UIPresentationController
   ) {
     Task { @MainActor [weak self] in
-      guard let self,
-        let token = self.beginPickerCallback(presentationController.presentedViewController)
+      guard let self, let lease = self.pickerLease,
+        self.pickerController === presentationController.presentedViewController
       else { return }
-      self.finishPicker(token, cancelled: true)
+      let controller = presentationController.presentedViewController
+      let token = self.pickerToken.flatMap {
+        self.pickerCoordinator.beginLoading($0) ? $0 : nil
+      }
+      self.pickerPresentationPending = false
+      self.pickerDismissalPending = false
+      self.confirmPickerPhysicalClose(controller, lease: lease)
+      if let token { self.finishPicker(token, cancelled: true) }
     }
   }
 }

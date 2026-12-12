@@ -249,6 +249,181 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     addTeardownBlock { try await harness.dispose(file: file, line: line) }
   }
 
+  /// 正式 park 关闭 SDK 的真实系统选择器；恢复后沿用同一服务并可再次请求。
+  func testParkRevokesActualSDKPickerAndRestoredSessionCanPickAgain() async throws {
+    let pool = PluginWebViewPool.shared
+    let capsules = PluginCapsuleManager.shared
+    pool.resetForSessionChange()
+    let harness = try HTMLFilePoolWindow()
+    registerCleanup(for: harness)
+    let context = try localContext()
+    let slot = pool.acquire(context: context)
+    harness.host(slot)
+    slot.bindActivePlugin(id: "pool-sdk-owner", name: "SDK Owner")
+    let ready = expectation(description: "park-sdk-production-shell-ready")
+    slot.whenShellReady { ready.fulfill() }
+    await fulfillment(of: [ready], timeout: 15)
+    let service = try await waitForService(pluginID: "pool-sdk-owner")
+
+    for requestID in ["park-sdk-A", "park-sdk-B"] {
+      let presented = expectation(description: requestID + "-actual-picker-presented")
+      harness.presenter.onPresentationCompleted = { controller in
+        XCTAssertTrue(controller is UIDocumentPickerViewController)
+        presented.fulfill()
+      }
+      _ = try await slot.webView.callAsyncJavaScript(
+        """
+        if (!window.__poolSDKResponses) {
+          window.__poolSDKResponses = [];
+          const original = window.__mpPluginHostReceive;
+          // 正式 setter 故意不向外部 hook 暴露 response；仅在测试入口透明记录并原样转交 dispatcher。
+          Object.defineProperty(window, '__mpPluginHostReceive', {
+            configurable: true,
+            value: envelope => {
+              if (envelope?.type === 'bridge.response') window.__poolSDKResponses.push(envelope.payload);
+              return original?.(envelope);
+            }
+          });
+        }
+        window.webkit.messageHandlers.mpPluginHostV2.postMessage({
+          protocol: 'moviepilot.pluginHost', major: 2, type: 'device.pickFile',
+          payload: { requestId: requestID, accept: ['text/plain'], multiple: false }
+        });
+        return null;
+        """, arguments: ["requestID": requestID], in: nil, contentWorld: .page)
+      await fulfillment(of: [presented], timeout: 5)
+      harness.presenter.onPresentationCompleted = nil
+      let picker = try XCTUnwrap(
+        harness.presenter.presentedViewController as? UIDocumentPickerViewController)
+      assertSharedLeaseBusy()
+      capsules.parkSession(
+        MinimizedPluginSession(
+          pluginID: "pool-sdk-owner", pluginName: "SDK Owner", surface: .dataPage,
+          pluginHasPage: true, serverURL: context.address.url, slot: slot,
+          snapshot: .from(pluginID: "pool-sdk-owner", fallbackName: "SDK Owner", payload: [:])))
+      try await waitForPhysicalCloseAndSharedRelease(picker, harness: harness)
+      let responses = try await slot.webView.callAsyncJavaScript(
+        "return window.__poolSDKResponses.filter(item => item.requestId === requestID);",
+        arguments: ["requestID": requestID], in: nil, contentWorld: .page)
+      let replies = try XCTUnwrap(responses as? [[String: Any]])
+      XCTAssertEqual(replies.count, 1)
+      let reply = try XCTUnwrap(replies.first)
+      XCTAssertEqual(reply["ok"] as? Bool, false)
+      XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "HOST_DISPOSED")
+      let restored = try XCTUnwrap(
+        capsules.consumeMatchingSession(pluginID: "pool-sdk-owner", serverURL: context.address.url))
+      pool.activateRestoredSlot(restored.slot)
+      harness.host(restored.slot)
+      XCTAssertTrue(PluginNativeCapabilitiesService.latestActiveService === service)
+      XCTAssertEqual(service.activePluginID, "pool-sdk-owner")
+      XCTAssertEqual(service.activePluginName, "SDK Owner")
+    }
+  }
+
+  /// 停驻插件的服务身份归本桥，绑定另一插件或清理空桥都不能改写它。
+  func testParkedServiceIdentitySurvivesAnotherPluginBindingAndEmptyBridgeCleanup() async throws {
+    let pool = PluginWebViewPool.shared
+    pool.resetForSessionChange()
+    let harness = try HTMLFilePoolWindow()
+    registerCleanup(for: harness)
+    let context = try localContext()
+    let a = pool.acquire(context: context)
+    harness.host(a)
+    a.bindActivePlugin(id: "pool-owner-A", name: "Plugin A")
+    let aReady = expectation(description: "owner-A-production-shell-ready")
+    a.whenShellReady { aReady.fulfill() }
+    await fulfillment(of: [aReady], timeout: 15)
+    let serviceA = try await waitForService(pluginID: "pool-owner-A")
+    XCTAssertEqual(serviceA.activePluginName, "Plugin A")
+
+    let capsules = PluginCapsuleManager.shared
+    capsules.parkSession(
+      MinimizedPluginSession(
+        pluginID: "pool-owner-A", pluginName: "Plugin A", surface: .dataPage,
+        pluginHasPage: true, serverURL: context.address.url, slot: a,
+        snapshot: .from(pluginID: "pool-owner-A", fallbackName: "Plugin A", payload: [:])))
+    let b = pool.acquire(context: context)
+    harness.host(b)
+    b.bindActivePlugin(id: "pool-owner-B", name: "Plugin B")
+    // B 尚未懒创建能力服务时，旧的 static pending/latest 绑定会在这里污染 A。
+    XCTAssertEqual(serviceA.activePluginID, "pool-owner-A")
+    XCTAssertEqual(serviceA.activePluginName, "Plugin A")
+    let emptyBridge = PluginHostBridgeV2()
+    emptyBridge.revokeTransientNativeInteractions()
+    emptyBridge.cleanupNativeCapabilities()
+    XCTAssertTrue(PluginNativeCapabilitiesService.latestActiveService === serviceA)
+
+    let bReady = expectation(description: "owner-B-production-shell-ready")
+    b.whenShellReady { bReady.fulfill() }
+    await fulfillment(of: [bReady], timeout: 15)
+    let serviceB = try await waitForService(pluginID: "pool-owner-B")
+    XCTAssertFalse(serviceB === serviceA)
+    // 同一 frame 的消息依序处理；后续 info 回包证明旧 sync 确实已经经过正式桥。
+    let staleContextProbe = try await b.webView.callAsyncJavaScript(
+      """
+      return await new Promise(resolve => {
+        const descriptor = Object.getOwnPropertyDescriptor(window, '__mpPluginHostReceive');
+        const original = window.__mpPluginHostReceive;
+        const timer = setTimeout(() => {
+          Object.defineProperty(window, '__mpPluginHostReceive', descriptor);
+          resolve(false);
+        }, 5000);
+        // 保留正式分派器和每个真实回包，仅透明观察本探针，不用被保护的外部 setter。
+        Object.defineProperty(window, '__mpPluginHostReceive', {
+          configurable: true,
+          value: envelope => {
+            const result = original?.(envelope);
+            if (envelope?.type === 'bridge.response'
+                && envelope.payload?.requestId === 'stale-context-probe') {
+              clearTimeout(timer);
+              Object.defineProperty(window, '__mpPluginHostReceive', descriptor);
+              resolve(envelope.payload.ok === true);
+            }
+            return result;
+          }
+        });
+        const send = (type, payload) => window.webkit.messageHandlers.mpPluginHostV2.postMessage({
+          protocol: 'moviepilot.pluginHost', major: 2, type, payload
+        });
+        send('plugin.context.sync', { pluginId: 'pool-owner-A', pluginName: 'Stale A' });
+        send('device.info', { requestId: 'stale-context-probe' });
+      });
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(staleContextProbe as? Bool, true)
+    XCTAssertEqual(serviceB.activePluginID, "pool-owner-B")
+    XCTAssertEqual(serviceB.activePluginName, "Plugin B")
+    b.bindActivePlugin(id: "pool-owner-B", name: "Renamed B")
+    XCTAssertEqual(serviceB.activePluginName, "Renamed B")
+    XCTAssertEqual(serviceA.activePluginID, "pool-owner-A")
+    XCTAssertEqual(serviceA.activePluginName, "Plugin A")
+
+    let restored = try XCTUnwrap(
+      capsules.consumeMatchingSession(pluginID: "pool-owner-A", serverURL: context.address.url))
+    pool.activateRestoredSlot(restored.slot)
+    harness.host(restored.slot)
+    restored.slot.bindActivePlugin(id: "pool-owner-A", name: "Restored A")
+    let resumedService = try await waitForService(pluginID: "pool-owner-A")
+    XCTAssertTrue(resumedService === serviceA)
+    XCTAssertEqual(serviceA.activePluginName, "Restored A")
+    XCTAssertEqual(serviceB.activePluginID, "pool-owner-B")
+    XCTAssertEqual(serviceB.activePluginName, "Renamed B")
+  }
+
+  /// 观察实际壳发送的 context.sync，不为测试直接创建或替换桥的服务。
+  private func waitForService(pluginID: String) async throws -> PluginNativeCapabilitiesService {
+    let deadline = Date().addingTimeInterval(5)
+    while Date() < deadline {
+      if let service = PluginNativeCapabilitiesService.latestActiveService,
+        service.activePluginID == pluginID
+      {
+        return service
+      }
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    XCTFail("正式壳未创建并绑定本插件的能力服务")
+    throw HTMLFilePoolFailure.navigationTimedOut
+  }
+
   /// 空凭据仅供包内壳读取，本测试不挂载远程插件、不访问后端或持久化登录态。
   private func localContext() throws -> PluginShellSchemeHandler.SessionContext {
     .init(

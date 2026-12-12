@@ -12,6 +12,13 @@ final class PluginScanViewController: UIViewController {
   private let onFormats: ([PluginDeviceScanFormat]) -> Void
   private let preview = AVCaptureVideoPreviewLayer()
   private var closing = false
+  private var closed = false
+  private var captureStopped = false
+  private var presentationStarted = false
+  private var presentationPending = false
+  private var dismissalPending = false
+  private var closeCallbacks: [() -> Void] = []
+  private weak var originatingScene: UIWindowScene?
   private var backgroundObserver: NSObjectProtocol?
 
   /// 每个控制器只绑定一个请求，旧界面不能结算后续扫码。
@@ -31,6 +38,37 @@ final class PluginScanViewController: UIViewController {
   /// 扫码界面只能以带归属的正式初始化器创建。
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// 先登记真实呈现的等待状态，present 返回尚未建立 UIKit 关联时 close 也不能提前确认。
+  func present(from presenter: UIViewController) throws {
+    guard !closing, !presentationStarted,
+      presenter.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+      presenter.presentedViewController == nil, !presenter.isBeingPresented,
+      !presenter.isBeingDismissed
+    else { throw PluginDeviceScanFailure("SCAN_BUSY", 409, "当前宿主无法呈现扫码器") }
+    var ancestor = presenter.parent
+    while let current = ancestor {
+      guard !current.isBeingPresented, !current.isBeingDismissed else {
+        throw PluginDeviceScanFailure("SCAN_BUSY", 409, "当前宿主正在切换界面")
+      }
+      if let modal = current.presentedViewController {
+        var descendant: UIViewController? = presenter
+        while descendant != nil, descendant !== modal { descendant = descendant?.parent }
+        guard descendant != nil else {
+          throw PluginDeviceScanFailure("SCAN_BUSY", 409, "当前宿主存在系统弹窗")
+        }
+      }
+      ancestor = current.parent
+    }
+    presentationStarted = true
+    presentationPending = true
+    originatingScene = presenter.view.window?.windowScene
+    modalPresentationStyle = .fullScreen
+    presenter.present(self, animated: true) { [self] in
+      presentationPending = false
+      advanceClose()
+    }
+  }
 
   /// 先建立可取消界面，再异步配置相机；任何失败都会明确回传处理器。
   override func viewDidLoad() {
@@ -85,7 +123,7 @@ final class PluginScanViewController: UIViewController {
     ) { [weak self] notification in
       let scene = notification.object as? UIScene
       MainActor.assumeIsolated {
-        guard let self, scene === self.view.window?.windowScene,
+        guard let self, scene === (self.originatingScene ?? self.view.window?.windowScene),
           !self.closing
         else { return }
         self.onOutcome(.failure(.init("SCAN_INTERRUPTED", 409, "扫码因应用进入后台而结束")))
@@ -102,25 +140,70 @@ final class PluginScanViewController: UIViewController {
   /// 外部关闭不能伪装为用户点击取消，正式 close 路径有 closing 保护。
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
-    if !closing { onOutcome(.failure(.init("SCAN_INTERRUPTED", 409, "扫码界面已中断"))) }
+    if closing {
+      // UIKit 可能在 didDisappear 后才拆除 presenting 关联；下一轮只检查实际状态，不按时间解锁。
+      continueCloseAfterTransition()
+    } else {
+      onOutcome(.failure(.init("SCAN_INTERRUPTED", 409, "扫码界面已中断")))
+    }
   }
 
   /// 只有自有按钮明确产生用户取消。
-  @objc private func cancelScan() { onOutcome(.result(.cancelled)) }
+  @objc private func cancelScan() {
+    guard !closing else { return }
+    onOutcome(.result(.cancelled))
+  }
 
   /// serial stop 确认后才拆预览和关闭界面，completion 表示租约可以释放。
   func close(completion: @escaping () -> Void) {
+    guard !closed else {
+      completion()
+      return
+    }
+    closeCallbacks.append(completion)
     guard !closing else { return }
     closing = true
     if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
     backgroundObserver = nil
     driver.close { [self] in
       preview.session = nil
-      if presentingViewController != nil {
-        dismiss(animated: false, completion: completion)
-      } else {
-        completion()
+      captureStopped = true
+      advanceClose()
+    }
+  }
+
+  /// 捕获停止与真实呈现都已确认后，才发起一次物理关闭；正在消失则加入原转场。
+  private func advanceClose() {
+    guard closing, !closed, captureStopped, !presentationPending, !dismissalPending else { return }
+    if isBeingDismissed {
+      guard let transition = transitionCoordinator else { return }
+      dismissalPending = true
+      transition.animate(alongsideTransition: nil) { [self] _ in
+        dismissalPending = false
+        continueCloseAfterTransition()
       }
+      return
+    }
+    if presentingViewController != nil {
+      dismissalPending = true
+      dismiss(animated: false) { [self] in
+        dismissalPending = false
+        advanceClose()
+      }
+      return
+    }
+    guard viewIfLoaded?.window == nil, !isBeingPresented else { return }
+    closed = true
+    let pending = closeCallbacks
+    closeCallbacks.removeAll()
+    for completion in pending { completion() }
+  }
+
+  /// 下一轮执行器重新核对 UIKit 关联，取消的系统转场也会重新发起所属窗口关闭。
+  private func continueCloseAfterTransition() {
+    Task { @MainActor [self] in
+      await Task.yield()
+      advanceClose()
     }
   }
 }

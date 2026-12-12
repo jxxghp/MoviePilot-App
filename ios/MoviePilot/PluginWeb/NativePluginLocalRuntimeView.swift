@@ -337,8 +337,6 @@ struct NativePluginLocalRuntimeView: View {
         slot.bridge.nativeSession = session
         PluginWebViewPool.shared.activateRestoredSlot(slot)
         slot.bindActivePlugin(id: pluginID, name: resumed.pluginName)
-        PluginNativeCapabilitiesService.latestActiveService?.activePluginID = pluginID
-        PluginNativeCapabilitiesService.latestActiveService?.activePluginName = resumed.pluginName
         activeSlot = slot
         bindBridgeCallbacks(for: slot)
         let visualTokens = PluginVisualTokensSnapshot.make(
@@ -369,8 +367,6 @@ struct NativePluginLocalRuntimeView: View {
       let resolvedDisplayName =
         pluginName.isEmpty ? (descriptor.name ?? pluginID) : pluginName
       slot.bindActivePlugin(id: pluginID, name: resolvedDisplayName)
-      PluginNativeCapabilitiesService.latestActiveService?.activePluginID = pluginID
-      PluginNativeCapabilitiesService.latestActiveService?.activePluginName = resolvedDisplayName
       activeSlot = slot
       bindBridgeCallbacks(for: slot)
 

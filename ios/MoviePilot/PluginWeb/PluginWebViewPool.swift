@@ -92,7 +92,7 @@ final class PooledPluginWebView: NSObject {
   func bindActivePlugin(id: String, name: String) {
     activePluginID = id
     activePluginName = name
-    PluginNativeCapabilitiesService.registerActivePlugin(id: id, name: name)
+    bridge.bindActivePlugin(id: id, name: name)
     whenShellReady { [weak self] in
       guard let self else { return }
       let envelope: [String: Any] = [
@@ -863,12 +863,13 @@ final class PluginCapsuleManager: ObservableObject {
     }
   }
 
-  /// 最小化保留页面和文件缓存，同时撤销不能在不可见宿主中继续占用的选择器。
+  /// 最小化保留页面、文件缓存与音频，只撤销不可见宿主的相机、扫码和选择器。
   func parkSession(_ session: MinimizedPluginSession) {
     if let existing = currentSession, existing.slot !== session.slot {
       PluginWebViewPool.shared.release(existing.slot)
     }
     session.slot.revokeHTMLFilePanel()
+    session.slot.bridge.revokeTransientNativeInteractions()
     session.slot.webView.removeFromSuperview()
     session.slot.activePluginID = session.pluginID
     session.slot.activePluginName = session.pluginName
