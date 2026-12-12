@@ -545,6 +545,7 @@ public struct AgentConversationAdapter: Sendable {
     guard isRequestOpen(context), var state = requests[context.runID] else { return .ignored }
     var commitRequestState = false
     defer { if commitRequestState { requests[context.runID] = state } }
+    let priorChannel = state.channel
     if let controlHeader, controlHeader.lowercased() == "steering" {
       state.channel = "steering"
     } else if state.channel == "pending" {
@@ -574,9 +575,16 @@ public struct AgentConversationAdapter: Sendable {
     ]
     guard known.contains(type) else { return .ignored }
     let validated = try AgentConversationEventValidation.validate(type, object: object)
-    if ["done", "error"].contains(type), let suppliedID = object["assistant_message_id"] {
+    // 未拥有普通助手的真实 ACK 可直接结束；已有助手不能借 steering 头跳过归属检查。
+    let acknowledgement =
+      state.channel == "steering" && priorChannel != "main" && state.ownedAssistantIDs.isEmpty
+      && !messages.contains { $0.role == "assistant" && $0.id == state.currentAssistantID }
+    if !acknowledgement, ["done", "error"].contains(type),
+      let suppliedID = object["assistant_message_id"]
+    {
       guard let wireID = Self.string(suppliedID),
         let index = messages.firstIndex(where: { $0.wireID == wireID }),
+        messages[index].role == "assistant",
         messages[index].id == state.currentAssistantID
           || state.ownedAssistantIDs.contains(messages[index].id)
       else { return .recoveryRequired }

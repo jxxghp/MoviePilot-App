@@ -239,6 +239,96 @@ test('忙碌期间补充输入由真实 steering 头分类，ACK 不生成助手
   assert.equal(c.busy, false)
 })
 
+// 真实响应头和 SSE 分帧共同决定 ACK；显式终态只能结束补充请求，主流仍消费后续工具和正文。
+for (const route of ['start', 'direct']) {
+  for (const type of ['done', 'error']) {
+    test(`显式ACK真实Transport/${route}/${type}保留历史processing并让主流继续`, async () => {
+      const h = harness(), c = h.controller
+      await open(h, 'session', [message('historical', 'assistant', '历史保持', { status: 'done' })], true)
+      await c.send('当前提问', [])
+      const main = h.streams[0]
+      headers(main)
+      frame(main, { type: 'start', session_id: 'session', assistant_message_id: 'main-wire' })
+      frame(main, { type: 'delta', assistant_message_id: 'main-wire', content: '前段' })
+      frame(main, { type: 'tool', tool_id: 'tool', tool_name: 'search', status: 'running' })
+      await c.send('补充', [])
+      const ack = h.streams[1], before = plain(c.messages)
+      headers(ack, 'StEeRiNg')
+      if (route === 'start') frame(ack, { type: 'start', session_id: 'must-not-switch', assistant_message_id: 'ack-wire' })
+      const terminal = { type, assistant_message_id: 'historical' }
+      if (type === 'error') terminal.message = '本次补充未被接受'
+      else terminal.content = '控制回执正文不得落入历史'
+      frame(ack, terminal)
+      await flush()
+      assert.equal(c.notice, type === 'done' ? '' : '本次补充未被接受')
+      assert.deepEqual(plain(c.messages), before)
+      assert.equal(c.sessionID, 'session')
+      assert.equal(c.adapter.isProcessing, true)
+      assert.equal(c.busy, true)
+      assert.equal(main.client.destroys, 0)
+      assert.equal(main.client.listeners.size, 2)
+      await complete(ack)
+      assert.equal(c.notice, type === 'done' ? '' : '本次补充未被接受')
+      assert.equal(c.adapter.isProcessing, true)
+      assert.equal(ack.client.destroys, 1)
+      assert.equal(ack.client.listeners.size, 0)
+      frame(main, { type: 'tool', assistant_message_id: 'main-wire', tool_id: 'tool', status: 'done' })
+      frame(main, { type: 'delta', assistant_message_id: 'main-wire', content: '后段' })
+      frame(main, { type: 'done', assistant_message_id: 'main-wire' })
+      await complete(main)
+      assert.equal(c.messages.find(item => item.id === 'main-wire').content, '前段后段')
+      assert.equal(c.messages.find(item => item.id === 'main-wire').status, 'done')
+      assert.equal(c.messages.find(item => item.id === 'main-wire').tools[0].status, 'done')
+      assert.deepEqual(plain(c.messages[0]), before[0])
+      assert.equal(c.messages.filter(item => item.role === 'assistant').length, 2)
+      assert.equal(c.busy, false)
+      assert.equal(main.client.destroys, 1)
+      assert.equal(main.client.listeners.size, 0)
+      assert.equal(h.streams.length, 2)
+      assert.equal(h.stops.length, 0)
+    })
+  }
+}
+
+// 结构校验必须先于 ACK 身份豁免；坏控制帧只取消自身传输，不能误伤仍开放的普通主流。
+for (const route of ['start', 'direct']) {
+  for (const type of ['done', 'error']) {
+    test(`显式ACK真实Transport坏结构/${route}/${type}仅终止控制请求`, async () => {
+      const h = harness(), c = h.controller
+      await c.send('当前提问', [])
+      const main = h.streams[0]
+      headers(main)
+      frame(main, { type: 'start', session_id: c.sessionID, assistant_message_id: 'main-wire' })
+      frame(main, { type: 'delta', assistant_message_id: 'main-wire', content: '前段' })
+      await c.send('补充', [])
+      const ack = h.streams[1], before = plain(c.messages)
+      headers(ack, 'steering')
+      if (route === 'start') frame(ack, { type: 'start', session_id: c.sessionID, assistant_message_id: 'ack-wire' })
+      const terminal = { type, assistant_message_id: ' \t ' }
+      if (type === 'error') terminal.message = 'synthetic failure'
+      frame(ack, terminal)
+      await flush()
+      assert.equal(c.notice, '智能助手响应格式无效，已停止接收本次回复。')
+      assert.deepEqual(plain(c.messages), before)
+      assert.equal(c.busy, true)
+      assert.equal(ack.client.destroys, 1)
+      assert.equal(ack.client.listeners.size, 0)
+      assert.equal(main.client.destroys, 0)
+      ack.client.resolve(200)
+      await flush()
+      frame(main, { type: 'delta', assistant_message_id: 'main-wire', content: '后段' })
+      frame(main, { type: 'done', assistant_message_id: 'main-wire' })
+      await complete(main)
+      assert.equal(c.messages.find(item => item.id === 'main-wire').content, '前段后段')
+      assert.equal(c.messages.find(item => item.id === 'main-wire').status, 'done')
+      assert.equal(c.messages.filter(item => item.role === 'assistant').length, 1)
+      assert.equal(c.busy, false)
+      assert.equal(h.streams.length, 2)
+      assert.equal(h.stops.length, 0)
+    })
+  }
+}
+
 test('合法身份恢复反馈不失败或取消当前流，自有后续帧仍正常完成', async () => {
   const h = harness(), c = h.controller
   await open(h, 'session', [message('historical', 'assistant', '历史保持', { status: 'done' })])

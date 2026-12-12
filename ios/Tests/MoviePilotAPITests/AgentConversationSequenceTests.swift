@@ -115,6 +115,118 @@ struct AgentConversationSequenceTests {
     #expect(AgentSequenceURLProtocol.state.requests().count == 2)
   }
 
+  /// 显式 ACK 身份经过真实响应头与逐字节 SSE 后正常收口，主流及历史快照不被控制请求改写。
+  @Test(arguments: ["start", "direct"], ["done", "error"])
+  func explicitAcknowledgementIdentitySurvivesActualTransport(_ path: String, _ type: String)
+    async throws
+  {
+    let client = try client()
+    defer { client.cancel() }
+    AgentSequenceURLProtocol.state.reset()
+    var messages = try JSONDecoder().decode(
+      [AgentConversationMessage].self,
+      from: Data(
+        #"[{"id":"history","role":"assistant","createdAt":1,"content":"独立历史","status":"done"}]"#
+          .utf8))
+    let history = messages[0]
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session", clock: { 1000 })
+    let main = adapter.registerRequest(
+      runID: "main", assistantUIID: "main-ui", messages: &messages)
+    let ack = adapter.registerRequest(
+      runID: "ack", assistantUIID: "ack-ui", messages: &messages)
+    var original: [AgentConversationMessage] = []
+    var snapshotBeforeAcknowledgement: JSONValue?
+    for stage in 0..<3 {
+      var events: [[String: String]]
+      let context: AgentConversationRunContext
+      var headers = ["Content-Type": "text/event-stream; charset=utf-8"]
+      switch stage {
+      case 0:
+        context = main
+        events = [
+          ["type": "start", "session_id": "session", "assistant_message_id": "main-wire"],
+          ["type": "delta", "assistant_message_id": "main-wire", "content": "主文"],
+        ]
+      case 1:
+        context = ack
+        headers["X-MoviePilot-Agent-Control"] = "StEeRiNg"
+        events =
+          path == "start"
+          ? [["type": "start", "session_id": "session", "assistant_message_id": "ack-wire"]]
+          : []
+        events.append([
+          "type": type, "assistant_message_id": "ack-wire", "message": "合成控制结果",
+        ])
+      default:
+        context = main
+        events = [
+          ["type": "delta", "assistant_message_id": "main-wire", "content": "继续"],
+          ["type": "done", "assistant_message_id": "main-wire"],
+        ]
+      }
+      AgentSequenceURLProtocol.state.prepare(
+        body: try acknowledgementWireBytes(events), headers: headers)
+      let endpoint = try APIEndpoint(
+        path: ["message", "agent", "stream"], method: .post,
+        body: JSONEncoder().encode(["text": "合成请求-\(stage)", "session_id": "session"]),
+        responseContract: .eventStream)
+      var frameCount = 0
+      for try await frame in client.streamEvents(
+        endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+      {
+        frameCount += 1
+        #expect(frame.controlHeader == (stage == 1 ? "StEeRiNg" : nil))
+        let result = try adapter.apply(
+          eventName: frame.event, data: Data(frame.data.utf8), controlHeader: frame.controlHeader,
+          context: context, messages: &messages)
+        #expect(result != .recoveryRequired)
+        if stage == 1, frameCount == events.count {
+          #expect(result == (type == "done" ? .applied : .feedback("合成控制结果", isError: true)))
+        }
+      }
+      #expect(frameCount == events.count)
+      switch stage {
+      case 0:
+        original = messages
+        let snapshot = try #require(try adapter.snapshot(messages: messages, context: main))
+        snapshotBeforeAcknowledgement = try JSONDecoder().decode(JSONValue.self, from: snapshot)
+        #expect(adapter.isRequestOpen(main))
+      case 1:
+        #expect(!adapter.isRequestOpen(ack))
+        #expect(adapter.isRequestOpen(main))
+        #expect(messages == original)
+        #expect(!messages.contains { $0.id == "ack-ui" || $0.wireID == "ack-wire" })
+        let snapshot = try #require(try adapter.snapshot(messages: messages, context: main))
+        #expect(snapshotBeforeAcknowledgement != nil)
+        #expect(
+          try JSONDecoder().decode(JSONValue.self, from: snapshot) == snapshotBeforeAcknowledgement)
+      default:
+        #expect(!adapter.isRequestOpen(main))
+        #expect(!adapter.hasOpenRequests)
+        #expect(messages.first { $0.id == "main-ui" }?.content == "主文继续")
+        #expect(messages.first { $0.id == "main-ui" }?.status == "done")
+      }
+      #expect(messages[0] == history)
+    }
+    let requests = AgentSequenceURLProtocol.state.requests()
+    #expect(requests.count == 3)
+    #expect(
+      requests.allSatisfy {
+        $0.httpMethod == "POST" && $0.url?.host == "agent-contract.example"
+          && $0.value(forHTTPHeaderField: "X-MoviePilot-Agent-Interaction") == "1"
+      })
+  }
+
+  /// 只编码普通事件的原始 SSE 字节，HTTP 头、UTF-8 与分帧仍由实际 URLSession/APIClient 处理。
+  private func acknowledgementWireBytes(_ events: [[String: String]]) throws -> Data {
+    var body = Data()
+    for event in events {
+      let encoded = try JSONEncoder().encode(event)
+      body.append(Data("data: \(String(decoding: encoded, as: UTF8.self))\n\n".utf8))
+    }
+    return body
+  }
+
   /// 十条独立预期逐字段验证；控制头只取 HTTP 响应，不以夹具 channel 代替真实分类。
   @Test(arguments: sequenceIDs)
   func sharedProductionSequence(_ id: String) async throws {

@@ -223,6 +223,165 @@ struct AgentConversationAdapterTests {
     #expect(restored[0].segments.isEmpty)
   }
 
+  /// ACK 的 start 仅确认控制通道，后续显式终态无需普通助手行且不影响主流与历史。
+  @Test(arguments: ["done", "error"])
+  func explicitAcknowledgementStartClosesWithoutOrdinaryAssistant(_ type: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages: [AgentConversationMessage] = []
+    let main = try seedAcknowledgementMain(adapter: &adapter, messages: &messages)
+    let original = messages
+    let ack = adapter.registerRequest(
+      runID: "ack", assistantUIID: "ack-ui", messages: &messages)
+    let started = try apply(
+      ["type": "start", "session_id": "session", "assistant_message_id": "ack-wire"],
+      adapter: &adapter, request: ack, messages: &messages, header: "StEeRiNg")
+    #expect(started == .applied)
+    #expect(messages == original)
+    let result = try apply(
+      ["type": type, "assistant_message_id": "ack-wire", "message": "合成控制结果"],
+      adapter: &adapter, request: ack, messages: &messages)
+    #expect(result == (type == "done" ? .applied : .feedback("合成控制结果", isError: true)))
+    #expect(!adapter.isRequestOpen(ack))
+    #expect(adapter.isRequestOpen(main))
+    #expect(messages == original)
+    #expect(!messages.contains { $0.id == "ack-ui" || $0.wireID == "ack-wire" })
+    try assertMainContinuesAfterAcknowledgement(
+      adapter: &adapter, main: main, messages: &messages, history: original[0])
+  }
+
+  /// 首帧直接显式 ACK 终态只结束控制请求，不借不存在的助手身份制造气泡。
+  @Test(arguments: ["done", "error"])
+  func directPendingExplicitAcknowledgementClosesOnlyControlRequest(_ type: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages: [AgentConversationMessage] = []
+    let main = try seedAcknowledgementMain(adapter: &adapter, messages: &messages)
+    let original = messages
+    let ack = adapter.registerRequest(
+      runID: "ack", assistantUIID: "ack-ui", messages: &messages)
+    let result = try apply(
+      ["type": type, "assistant_message_id": "ack-wire", "message": "合成控制结果"],
+      adapter: &adapter, request: ack, messages: &messages, header: "steering")
+    #expect(result == (type == "done" ? .applied : .feedback("合成控制结果", isError: true)))
+    #expect(!adapter.isRequestOpen(ack))
+    #expect(adapter.isRequestOpen(main))
+    #expect(messages == original)
+    #expect(!messages.contains { $0.id == "ack-ui" || $0.wireID == "ack-wire" })
+    try assertMainContinuesAfterAcknowledgement(
+      adapter: &adapter, main: main, messages: &messages, history: original[0])
+  }
+
+  /// pending 已有普通助手不能假冒直接 ACK，外来 steering 终态拒绝后仍可消费自有后续。
+  @Test(arguments: ["done", "error"])
+  func pendingInitialAssistantRejectsForeignSteeringTerminal(_ type: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    var messages: [AgentConversationMessage] = []
+    let parallel = try seedAcknowledgementMain(adapter: &adapter, messages: &messages)
+    var initial = localMessage()
+    initial.wireID = "own-wire"
+    initial.tools = [
+      try decode(
+        AgentConversationTool.self,
+        ["id": "owned-tool", "message": "运行工具", "tool_name": "search", "status": "running"])
+    ]
+    messages.append(initial)
+    let pending = adapter.registerRequest(
+      runID: "pending", assistantUIID: initial.id, messages: &messages)
+    let original = messages
+    let result = try apply(
+      ["type": type, "assistant_message_id": "main-wire", "message": "外来终态"],
+      adapter: &adapter, request: pending, messages: &messages, header: "steering")
+    #expect(result == .recoveryRequired)
+    #expect(messages == original)
+    #expect(adapter.isRequestOpen(pending))
+    #expect(adapter.isRequestOpen(parallel))
+    #expect(adapter.requests[pending.runID]?.channel == "pending")
+    #expect(adapter.requests[pending.runID]?.ownedAssistantIDs.isEmpty == true)
+    _ = try apply(
+      ["type": "delta", "assistant_message_id": "own-wire", "content": "继续"],
+      adapter: &adapter, request: pending, messages: &messages)
+    let owned = try #require(messages.first { $0.id == initial.id })
+    #expect(owned.content == "old继续")
+    #expect(owned.tools.count == 1)
+    #expect(owned.tools.first?.status == "running")
+    #expect(Array(messages.prefix(2)) == Array(original.prefix(2)))
+    _ = try apply(
+      ["type": "done", "assistant_message_id": "own-wire"],
+      adapter: &adapter, request: pending, messages: &messages)
+    #expect(!adapter.isRequestOpen(pending))
+    #expect(adapter.isRequestOpen(parallel))
+    #expect(messages.last?.status == "done")
+    #expect(messages.last?.tools.first?.status == "error")
+    #expect(Array(messages.prefix(2)) == Array(original.prefix(2)))
+  }
+
+  /// 普通请求即使 UI 身份相同也不能把用户行当作助手终态目标，拒绝不提交通道或归属。
+  @Test(arguments: ["done", "error"])
+  func ordinaryExplicitTerminalRequiresAssistantRole(_ type: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session")
+    let user = try decode(
+      AgentConversationMessage.self,
+      ["id": "user", "role": "user", "createdAt": 1, "content": "用户输入"])
+    var messages = [user]
+    let pending = adapter.registerRequest(
+      runID: "main", assistantUIID: user.id, messages: &messages)
+    let result = try apply(
+      ["type": type, "assistant_message_id": "user", "message": "错误目标"],
+      adapter: &adapter, request: pending, messages: &messages)
+    #expect(result == .recoveryRequired)
+    #expect(messages == [user])
+    #expect(adapter.isRequestOpen(pending))
+    #expect(adapter.requests[pending.runID]?.channel == "pending")
+    #expect(adapter.requests[pending.runID]?.ownedAssistantIDs.isEmpty == true)
+  }
+
+  /// 建立独立历史与真实主流，控制请求的任何终态都不应修改这两份消息。
+  private func seedAcknowledgementMain(
+    adapter: inout AgentConversationAdapter, messages: inout [AgentConversationMessage]
+  ) throws -> AgentConversationRunContext {
+    messages.append(
+      try decode(
+        AgentConversationMessage.self,
+        ["id": "history", "role": "assistant", "createdAt": 1, "content": "独立历史"]))
+    let main = adapter.registerRequest(
+      runID: "main", assistantUIID: "main-ui", messages: &messages)
+    _ = try apply(
+      ["type": "start", "session_id": "session", "assistant_message_id": "main-wire"],
+      adapter: &adapter, request: main, messages: &messages)
+    _ = try apply(
+      ["type": "delta", "assistant_message_id": "main-wire", "content": "主文"],
+      adapter: &adapter, request: main, messages: &messages)
+    return main
+  }
+
+  /// 验证 ACK 完成后主流仍能使用自己的精确 wire ID 继续并正常结束，历史保持原样。
+  private func assertMainContinuesAfterAcknowledgement(
+    adapter: inout AgentConversationAdapter, main: AgentConversationRunContext,
+    messages: inout [AgentConversationMessage], history: AgentConversationMessage
+  ) throws {
+    _ = try apply(
+      ["type": "delta", "assistant_message_id": "main-wire", "content": "继续"],
+      adapter: &adapter, request: main, messages: &messages)
+    #expect(messages.first { $0.id == "main-ui" }?.content == "主文继续")
+    #expect(messages[0] == history)
+    _ = try apply(
+      ["type": "done", "assistant_message_id": "main-wire"],
+      adapter: &adapter, request: main, messages: &messages)
+    #expect(!adapter.isRequestOpen(main))
+    #expect(messages.first { $0.id == "main-ui" }?.status == "done")
+    #expect(messages[0] == history)
+  }
+
+  /// 对真实生产入口投递完整对象，控制头独立于事件内容，保留归约结果供断言。
+  private func apply(
+    _ value: [String: Any], adapter: inout AgentConversationAdapter,
+    request: AgentConversationRunContext, messages: inout [AgentConversationMessage],
+    header: String? = nil
+  ) throws -> AgentConversationApplyResult {
+    try adapter.apply(
+      eventName: "message", data: JSONSerialization.data(withJSONObject: value),
+      controlHeader: header, context: request, messages: &messages)
+  }
+
   /// 创建带稳定本地身份的流占位消息。
   private func localMessage() -> AgentConversationMessage {
     AgentConversationMessage(

@@ -2982,6 +2982,86 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 显式 ACK start 和 done 仅结束补充请求，主流仍能应用补充并完成。
+  func testNativeAgentExplicitAckDoneKeepsMainOpen() async throws {
+    try await verifyExplicitAgentAck(mode: "agent-steering-ack-explicit-done")
+  }
+
+  /// 显式 ACK error 准确显示补充失败，不能误报身份恢复或终止主任务。
+  func testNativeAgentExplicitAckErrorKeepsMainOpen() async throws {
+    try await verifyExplicitAgentAck(mode: "agent-steering-ack-explicit-error")
+  }
+
+  /// 首帧直接显式 ACK done 不创建空助手，也不能因缺少 start 拒绝终态。
+  func testNativeAgentDirectExplicitAckDoneKeepsMainOpen() async throws {
+    try await verifyExplicitAgentAck(mode: "agent-steering-ack-direct-done")
+  }
+
+  /// 首帧直接显式 ACK error 只反馈当前补充错误，保持并行主流可继续。
+  func testNativeAgentDirectExplicitAckErrorKeepsMainOpen() async throws {
+    try await verifyExplicitAgentAck(mode: "agent-steering-ack-direct-error")
+  }
+
+  /// 经实际 Store、URLSession 和原生页面验证 ACK 终态及随后主流，保留省略 ID 的独立旧用例。
+  private func verifyExplicitAgentAck(mode: String) async throws {
+    let app = try await signInToNativeBusiness(mode: mode)
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    try await sendAgentFixtureText("开始任务", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["主流前段"].waitForExistence(timeout: 8))
+    let sessionsBeforeAck = try await stats()["a"]?["GET api/v1/message/agent/sessions"] ?? 0
+    try await sendAgentFixtureText("实时补充", app: app)
+    try await waitForAgentFixtureCount("agent-ack-terminal-sent")
+    try await waitForAgentFixtureCount("agent-ack-waiting")
+    // ACK 的 HTTP 尾和运输哨兵仍被扣住；只有消费显式终态后的 Store 才会重新读目录。
+    try await waitForAgentFixtureValue(
+      "GET api/v1/message/agent/sessions", equals: sessionsBeforeAck + 1)
+    let held = try await stats()
+    XCTAssertEqual(held["a"]?["agent-ack-released"] ?? 0, 0)
+    XCTAssertEqual(held["a"]?["agent-ack-timeout"] ?? 0, 0)
+    let isError = mode.hasSuffix("-error")
+    if isError {
+      XCTAssertTrue(
+        app.staticTexts["合成补充指令未被接受，主任务继续。"].waitForExistence(timeout: 8))
+    } else if mode == "agent-steering-ack-explicit-done" {
+      XCTAssertTrue(
+        app.staticTexts["已将追问补充传达给正在执行的智能助手。"].waitForExistence(timeout: 8))
+    }
+    XCTAssertTrue(app.buttons["native-agent-stop"].exists)
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-agent-message-assistant-server-2"].exists)
+    try await releaseAgentFixturePhase("ack")
+    try await releaseAgentFixturePhase("main")
+    let tail = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "主流后段"))
+      .firstMatch
+    XCTAssertTrue(tail.waitForExistence(timeout: 8))
+    let stopped = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == false"), object: app.buttons["native-agent-stop"])
+    XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 8), .completed)
+    XCTAssertFalse(app.staticTexts["会话消息已变化，请重新打开会话记录。"].exists)
+    XCTAssertFalse(app.staticTexts["智能助手连接中断，请重新打开会话记录。"].exists)
+    XCTAssertFalse(app.staticTexts["会话消息读取失败，请重新打开会话记录。"].exists)
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-agent-message-assistant-server-2"].exists)
+    if isError {
+      XCTAssertTrue(app.staticTexts["合成补充指令未被接受，主任务继续。"].exists)
+    }
+    if mode == "agent-steering-ack-explicit-done" {
+      XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "实时补充")).count, 1)
+      XCTAssertTrue(
+        app.descendants(matching: .any)["native-agent-message-assistant-continuation"].exists)
+    }
+    XCTAssertEqual(app.webViews.count, 0)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 2)
+    XCTAssertEqual(counts["a"]?["agent-ack-terminal-sent"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["agent-ack-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/sess-1/stop"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 服务端未接受排队而返回完整流时，新旧主请求均消费到底，先结束的新请求不取消旧流尾段。
   func testNativeAgentSteeringFallbackConsumesBothMainStreams() async throws {
     let app = try await signInToNativeBusiness(mode: "agent-steering-fallback")

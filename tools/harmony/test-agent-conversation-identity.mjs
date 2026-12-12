@@ -189,3 +189,117 @@ test('start绑定历史身份拒绝时不提交session或channel，后续合法s
   assert.equal(a.getSessionID(), 'accepted')
   assert.equal(a.currentMessage(request).id, 'accepted-wire')
 })
+
+// 显式 ACK 的身份属于控制协议；四条件同时成立时不得借普通历史或并行助手落盘。
+for (const route of ['start', 'direct']) {
+  for (const type of ['done', 'error']) {
+    for (const body of [false, true]) {
+      test(`显式ACK/${route}/${type}/${body ? '有正文' : '无正文'}只收口控制请求`, () => {
+        const a = adapter([message('history', 'assistant', { content: '历史保持' })])
+        const main = running(a, 'main', 'main-ui', 'main-wire')
+        const parallel = running(a, 'parallel', 'parallel')
+        a.isProcessing = true
+        const ack = a.registerRequest('ack', 'ack-ui')
+        const before = plain(a.messages)
+        if (route === 'start') {
+          assert.equal(apply(a, ack, { type: 'start', session_id: 'must-not-switch',
+            assistant_message_id: 'ack-start-wire' }, 'StEeRiNg').kind, 'applied')
+        }
+        const terminal = { type, assistant_message_id: 'history' }
+        if (type === 'error') terminal.message = body ? '补充未被接受' : ''
+        else if (body) terminal.content = '控制回执正文不得落入历史'
+        const result = apply(a, ack, terminal, 'StEeRiNg')
+        assert.equal(result.kind, type === 'done' ? 'applied' : 'feedback')
+        if (type === 'error') assert.equal(result.isError, true)
+        assert.equal(a.isRequestOpen(ack), false)
+        assert.equal(a.requests.get('ack').ownedAssistantIDs.size, 0)
+        assert.equal(a.isRequestOpen(main), true)
+        assert.equal(a.isRequestOpen(parallel), true)
+        assert.equal(a.getSessionID(), 'session')
+        assert.equal(a.isProcessing, true)
+        assert.deepEqual(plain(a.messages), before)
+        assert.equal(a.finishRequest(ack).kind, 'ignored')
+        apply(a, main, { type: 'tool', assistant_message_id: 'main-wire', tool_id: 'running', status: 'done' })
+        apply(a, main, { type: 'delta', assistant_message_id: 'main-wire', content: '-continued' })
+        apply(a, main, { type: 'done', assistant_message_id: 'main-wire' })
+        assert.equal(a.isRequestOpen(main), false)
+        assert.equal(a.currentMessage(main).content, 'retained-main-ui-continued')
+        assert.equal(a.currentMessage(main).status, 'done')
+        assert.equal(a.currentMessage(main).tools[0].status, 'done')
+        assert.deepEqual(plain(a.currentMessage(parallel)), before.find(item => item.uiId === 'parallel'))
+        assert.deepEqual(plain(a.messages[0]), before[0])
+      })
+    }
+  }
+}
+
+// ACK 豁免只处理合法事件，空白身份和字段类型错误仍须先验原子拒绝。
+for (const route of ['start', 'direct']) {
+  for (const type of ['done', 'error']) {
+    for (const invalid of ['blank-id', 'non-string-id', 'body']) {
+      test(`显式ACK坏结构/${route}/${type}/${invalid}不提交通道或关闭请求`, () => {
+        const a = adapter([message('history')]), ack = a.registerRequest('ack', 'ack-ui')
+        if (route === 'start') apply(a, ack, { type: 'start', session_id: 'session', assistant_message_id: 'ack-wire' }, 'steering')
+        const before = plain(a.messages), channel = a.requests.get('ack').channel
+        const terminal = { type, assistant_message_id: 'ack-wire' }
+        if (type === 'error') terminal.message = 'synthetic failure'
+        if (invalid === 'blank-id') terminal.assistant_message_id = ' \t '
+        else if (invalid === 'non-string-id') terminal.assistant_message_id = false
+        else terminal[type === 'done' ? 'content' : 'message'] = { invalid: true }
+        assert.throws(() => apply(a, ack, terminal, 'steering'), /Agent 会话合同/)
+        assert.equal(a.requests.get('ack').channel, channel)
+        assert.equal(a.requests.get('ack').ownedAssistantIDs.size, 0)
+        assert.equal(a.isRequestOpen(ack), true)
+        assert.deepEqual(plain(a.messages), before)
+        assert.equal(apply(a, ack, { type: 'done', assistant_message_id: 'ack-wire' }, 'steering').kind, 'applied')
+        assert.equal(a.isRequestOpen(ack), false)
+      })
+    }
+  }
+}
+
+// 请求尚未登记 owned 集合时，预存的普通助手也不能被 steering 头伪装成无助手 ACK。
+for (const type of ['done', 'error']) {
+  for (const body of [false, true]) {
+    test(`pending预存助手/${type}/${body ? '有正文' : '无正文'}拒绝外来steering终态并继续主流`, () => {
+      const a = adapter([message('history'), message('own-wire', 'assistant', {
+        content: '保留前文', status: 'streaming', thinking: true,
+        tools: [{ id: 'running', message: '查询中', status: 'running' }],
+      })])
+      const current = a.messages[1]
+      const request = a.registerRequest('main', current.uiId), before = plain(a.messages)
+      assert.equal(a.requests.get('main').ownedAssistantIDs.size, 0)
+      const terminal = { type, assistant_message_id: 'history' }
+      if (type === 'error') terminal.message = body ? '外来错误' : ''
+      else if (body) terminal.content = '外来正文'
+      assert.equal(apply(a, request, terminal, 'steering').kind, 'recoveryRequired')
+      assert.equal(a.requests.get('main').channel, 'pending')
+      assert.equal(a.requests.get('main').ownedAssistantIDs.size, 0)
+      assert.equal(a.isRequestOpen(request), true)
+      assert.deepEqual(plain(a.messages), before)
+      apply(a, request, { type: 'tool', assistant_message_id: 'own-wire', tool_id: 'running', status: 'done' })
+      apply(a, request, { type: 'delta', assistant_message_id: 'own-wire', content: '后文' })
+      apply(a, request, { type: 'done', assistant_message_id: 'own-wire' })
+      assert.equal(current.content, '保留前文后文')
+      assert.equal(current.status, 'done')
+      assert.equal(current.tools[0].status, 'done')
+      assert.equal(a.isRequestOpen(request), false)
+      assert.deepEqual(plain(a.messages[0]), before[0])
+    })
+  }
+}
+
+// 普通终态必须指向助手角色，匹配当前 UI 身份的用户行也不能获得助手终态资格。
+for (const type of ['done', 'error']) {
+  test(`普通${type}拒绝同UI身份的非助手角色且不提交main通道`, () => {
+    const a = adapter([message('user-wire', 'user', { content: '问题保留' })])
+    const request = a.registerRequest('main', a.messages[0].uiId), before = plain(a.messages)
+    const terminal = { type, assistant_message_id: 'user-wire' }
+    if (type === 'error') terminal.message = '不能写入用户行'
+    assert.equal(apply(a, request, terminal).kind, 'recoveryRequired')
+    assert.equal(a.requests.get('main').channel, 'pending')
+    assert.equal(a.requests.get('main').ownedAssistantIDs.size, 0)
+    assert.equal(a.isRequestOpen(request), true)
+    assert.deepEqual(plain(a.messages), before)
+  })
+}

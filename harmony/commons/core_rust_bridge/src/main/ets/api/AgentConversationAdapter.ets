@@ -246,10 +246,15 @@ export class AgentConversationAdapter {
       return this.result('ignored');
     }
     const validated = AgentConversationCodec.validateEvent(type, object);
-    if ((type === 'done' || type === 'error') && object['assistant_message_id'] !== undefined) {
+    // 只有尚未成为主流、从未拥有或预存普通助手的控制请求，才能按 ACK 协议消费显式终态。
+    const acknowledgement = channel === 'steering' && state.channel !== 'main' &&
+      state.ownedAssistantIDs.size === 0 && !this.messages.some((message: AgentConversationMessage) =>
+      message.role === 'assistant' && message.uiId === state.currentAssistantID);
+    if ((type === 'done' || type === 'error') && object['assistant_message_id'] !== undefined &&
+      !acknowledgement) {
       const wireID = this.identity(object['assistant_message_id']);
       const target = this.messages.find((message: AgentConversationMessage) => message.id === wireID);
-      if (wireID === undefined || !target || (target.uiId !== state.currentAssistantID &&
+      if (wireID === undefined || !target || target.role !== 'assistant' || (target.uiId !== state.currentAssistantID &&
         !state.ownedAssistantIDs.has(target.uiId))) { return this.result('recoveryRequired'); }
     }
     if (type === 'start' && channel !== 'steering') {

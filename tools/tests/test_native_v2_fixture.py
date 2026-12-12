@@ -592,6 +592,57 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(result[2]["continuation_message_id"], "assistant-continuation")
         self.assertEqual(result[-1]["assistant_message_id"], "assistant-continuation")
 
+    def test_agent_explicit_ack_variants_only_close_their_own_http_response(self):
+        """四种真实头与帧序列保持独立主连接；夹具不替客户端建立助手归属或处理 ACK。"""
+        for kind in ("explicit", "direct"):
+            for terminal in ("done", "error"):
+                with self.subTest(kind=kind, terminal=terminal):
+                    self.configure_agent_mode(f"agent-steering-ack-{kind}-{terminal}")
+                    result = []
+                    reader = threading.Thread(target=lambda: result.extend(self.agent_stream_events(
+                        {"session_id": "sess-1", "text": "开始任务"})), daemon=True)
+                    reader.start()
+                    try:
+                        self.wait_for_agent_count("agent-main-waiting")
+                        request = Request(self.base + "/a/api/v1/message/agent/stream",
+                                          data=b'{"session_id":"sess-1","text":"followup"}',
+                                          headers={"Authorization": "Bearer synthetic-native-a", "Content-Type": "application/json"})
+                        with urlopen(request, timeout=5) as response:
+                            self.assertEqual(response.headers.get("X-MoviePilot-Agent-Control"), "steering")
+                            frames = []
+                            while len(frames) < (3 if kind == "explicit" else 1):
+                                raw_line = response.readline()
+                                self.assertNotEqual(raw_line, b"", "ACK 终态前不允许提前 EOF")
+                                line = raw_line.decode().rstrip("\n")
+                                if line.startswith("data: "):
+                                    frames.append(json.loads(line.removeprefix("data: ")))
+                            self.wait_for_agent_count("agent-ack-waiting")
+                            _, held = self.request("/__native/stats")
+                            self.assertNotIn("agent-ack-released", held["a"])
+                            self.assertNotIn("agent-ack-timeout", held["a"])
+                            self.release_agent_phase("ack")
+                            self.assertIn("data: [DONE]", response.read().decode())
+                        self.assertEqual([frame["type"] for frame in frames],
+                                         ["start", "steering", terminal] if kind == "explicit" else [terminal])
+                        self.assertEqual(frames[-1]["assistant_message_id"], "assistant-server-2")
+                        if kind == "explicit":
+                            self.assertEqual(frames[0]["assistant_message_id"], "assistant-server-2")
+                        if terminal == "error":
+                            self.assertEqual(frames[-1]["message"], "合成补充指令未被接受，主任务继续。")
+                        self.assertTrue(reader.is_alive())
+                        _, counts = self.request("/__native/stats")
+                        self.assertEqual(counts["a"]["agent-ack-terminal-sent"], 1)
+                        self.assertNotIn("agent-controlled-tail-attempted", counts["a"])
+                    finally:
+                        self.release_agent_phase("ack")
+                        self.release_agent_phase("main")
+                        reader.join(timeout=2)
+                    self.assertFalse(reader.is_alive())
+                    self.assertEqual(result[-1]["type"], "done")
+                    self.assertEqual(result[-1]["assistant_message_id"],
+                                     "assistant-continuation" if kind == "explicit" and terminal == "done"
+                                     else "assistant-server-1")
+
     def test_agent_steering_fallback_keeps_two_main_responses_independent(self):
         """第二请求不带 ACK 控制头时返回完整流，第一请求仍能在它完成之后继续。"""
         self.configure_agent_mode("agent-steering-fallback")

@@ -70,7 +70,7 @@ class NativeFixture(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.agent_bootstrap_release = {name: threading.Event() for name in ("a", "b", "new", "slow")}
         self.agent_phase_release = {
-            name: {phase: threading.Event() for phase in ("callback", "main", "protected")}
+            name: {phase: threading.Event() for phase in ("callback", "main", "protected", "ack")}
             for name in ("a", "b", "new", "slow")
         }
         self.profiles = {
@@ -364,6 +364,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "agent-message-replacement", "agent-bootstrap-delayed",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
+                    "agent-steering-ack-explicit-done", "agent-steering-ack-explicit-error",
+                    "agent-steering-ack-direct-done", "agent-steering-ack-direct-error",
                     "agent-steering-fallback", "agent-protected", "agent-malformed-event",
                     "agent-foreign-done", "agent-foreign-error",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
@@ -386,7 +388,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     for event in self.server.agent_phase_release[name].values():
                         event.set()
                     self.server.agent_phase_release[name] = {
-                        phase: threading.Event() for phase in ("callback", "main", "protected")
+                        phase: threading.Event() for phase in ("callback", "main", "protected", "ack")
                     }
                     profile.pop("storage_files", None)
                     profile.pop("setting_values", None)
@@ -2830,7 +2832,7 @@ export async function get(moduleName) {
         """真实响应头与逐帧刷新覆盖 ACK、完整流回退及离页后的保护交付，不替代客户端归约。"""
         sid = payload["session_id"]
         assistant_id = f"assistant-server-{ordinal}"
-        is_ack = mode == "agent-steering-ack" and ordinal > 1
+        is_ack = mode.startswith("agent-steering-ack") and ordinal > 1
         phase = "protected" if mode == "agent-protected" else "main"
         with self.server.lock:
             release = self.server.agent_phase_release[name][phase]
@@ -2844,10 +2846,26 @@ export async function get(moduleName) {
         self.close_connection = True
         try:
             if is_ack:
-                self.write_agent_frame({"type": "start", "session_id": sid})
-                self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
-                                        "content": payload["text"]})
-                self.write_agent_frame({"type": "done"})
+                explicit = mode != "agent-steering-ack"
+                if "-direct-" not in mode:
+                    start = {"type": "start", "session_id": sid}
+                    if explicit:
+                        start["assistant_message_id"] = assistant_id
+                    self.write_agent_frame(start)
+                    self.write_agent_frame({"type": "steering", "status": "queued", "message_id": "steering-fixture",
+                                            "content": payload["text"]})
+                terminal = {"type": "error" if mode.endswith("-error") else "done"}
+                if explicit:
+                    terminal["assistant_message_id"] = assistant_id
+                if terminal["type"] == "error":
+                    terminal["message"] = "合成补充指令未被接受，主任务继续。"
+                self.write_agent_frame(terminal)
+                with self.server.lock:
+                    self.server.profiles[name]["counts"]["agent-ack-terminal-sent"] += 1
+                    ack_release = self.server.agent_phase_release[name]["ack"]
+                if explicit:
+                    # 终态后保持 HTTP 打开；页面必须先消费显式终态，不能靠 EOF 或 [DONE] 收口。
+                    self.wait_for_agent_phase(name, "ack", ack_release)
                 return
             self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": assistant_id})
             if ordinal > 1:
@@ -2892,7 +2910,7 @@ export async function get(moduleName) {
                 self.write_agent_frame({"type": "tool", "assistant_message_id": assistant_id,
                                         "tool_id": "tool-foreign-pending", "status": "done"})
                 self.write_agent_frame({"type": "delta", "assistant_message_id": assistant_id, "content": "自有终态前的后段"})
-            elif mode == "agent-steering-ack":
+            elif mode in {"agent-steering-ack", "agent-steering-ack-explicit-done"}:
                 display = {"id": "user-steering", "role": "user", "createdAt": 3000, "status": "done",
                            "content": "实时补充", "tools": [], "segments": [{"type": "text", "content": "实时补充"}],
                            "attachments": [], "choices": [], "steering_message_id": "steering-fixture"}
@@ -2972,7 +2990,7 @@ export async function get(moduleName) {
                         "buttons": [], "button_rows": [],
                     }
             # 继续使用普通真实 SSE，断言由 UI 请求计数负责，夹具不会替客户端构造正确载荷。
-        if mode in {"agent-steering-ack", "agent-steering-fallback", "agent-protected", "agent-malformed-event",
+        if mode.startswith("agent-steering-ack") or mode in {"agent-steering-fallback", "agent-protected", "agent-malformed-event",
                     "agent-foreign-done", "agent-foreign-error"}:
             self.agent_controlled_stream(name, mode, payload, ordinal)
             return
