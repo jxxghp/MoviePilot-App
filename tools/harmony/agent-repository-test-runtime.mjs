@@ -31,7 +31,7 @@ function compile(relative) {
 }
 
 /** 创建真实仓库和传输实例，HTTP 请求与响应顺序由测试控制。 */
-export function agentRepositoryRuntime({ actualController = false } = {}) {
+export function agentRepositoryRuntime({ actualController = false, applicationForeground = true } = {}) {
   const modules = new Map(), clients = [], controllers = [], storage = new Map(), timers = controlledTimers()
   const base = 'https://synthetic.invalid/instance', token = 'synthetic-session'
   const rust = {
@@ -64,6 +64,8 @@ export function agentRepositoryRuntime({ actualController = false } = {}) {
     constructor(service) { this.service = service; this.scopeID = service.agentConversationScopeID(); this.disposals = 0; controllers.push(this) }
     /** 记录撤销，供认证变更回归核对缓存回收。 */
     dispose() { this.disposals++ }
+    /** 保留正式仓库创建控制器时的前台资格注入边界。 */
+    setApplicationForeground(active) { this.applicationForeground = active }
   }
   const stubs = {
     '@kit.NetworkKit': { http }, '@kit.ArkTS': { util }, '@kit.ImageKit': {}, '@kit.CoreFileKit': { fileIo: {} },
@@ -93,5 +95,6 @@ export function agentRepositoryRuntime({ actualController = false } = {}) {
   const { MoviePilotRepository } = load(`${api}MoviePilotRepository.ets`)
   const repo = new MoviePilotRepository()
   repo.configure(base, token, 'synthetic-user', false)
+  if (applicationForeground) repo.setAgentApplicationForeground({}, true)
   return { repo, clients, controllers, base, token, timers, ...load(`${api}AgentConversationModel.ets`) }
 }

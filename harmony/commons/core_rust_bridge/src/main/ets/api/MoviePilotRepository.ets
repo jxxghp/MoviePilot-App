@@ -1893,6 +1893,7 @@ export class MoviePilotRepository {
   private nativePasskeySessionGeneration: number = 0;
   private loginAttemptGeneration: number = 0;
   private cachedAgentConversation: AgentConversationController | null = null;
+  private agentForegroundOwners: Set<Object> = new Set<Object>();
   baseUrl: string = '';
   token: string = '';
   userName: string = '';
@@ -1907,6 +1908,13 @@ export class MoviePilotRepository {
     return `harmony-agent:${this.nativePasskeySessionGeneration}`;
   }
 
+  /** 按实际 Ability 实例汇总前台窗口资格；清理只通知既有控制器，不惰性创建会话。 */
+  setAgentApplicationForeground(owner: Object, active: boolean): void {
+    if (active) { this.agentForegroundOwners.add(owner); }
+    else { this.agentForegroundOwners.delete(owner); }
+    this.cachedAgentConversation?.setApplicationForeground(this.agentForegroundOwners.size > 0);
+  }
+
   /** 同一认证代次复用唯一对话控制器，页面重入不创建第二套可写消息状态。 */
   getAgentConversationController(): AgentConversationController {
     const scope = this.agentConversationScopeID();
@@ -1917,6 +1925,7 @@ export class MoviePilotRepository {
     this.cachedAgentConversation = null;
     if (previous) { previous.dispose(); }
     const controller = new AgentConversationController(this);
+    controller.setApplicationForeground(this.agentForegroundOwners.size > 0);
     this.cachedAgentConversation = controller;
     return controller;
   }

@@ -75,6 +75,7 @@ function harness(t, catalogs = {}) {
     },
   }
   const controller = new AgentConversationController(service)
+  controller.setApplicationForeground(true)
   const uploaded = { id: 'upload', ref: 'message/agent/file/upload', name: 'upload.txt', kind: 'file',
     mimeType: 'text/plain', url: '/api/v1/message/agent/file/upload', downloadUrl: '/api/v1/message/agent/file/upload',
     sizeBytes: 3, sha256: 'a'.repeat(64) }

@@ -169,6 +169,7 @@ function createHarmonyHarness({
       if (specifier === '@moviepilot/core_rust_bridge') {
         return {
           RustCoreBridge: { parseDeepLinkJson: () => '', detectPlayableMediaKind: () => '' },
+          MoviePilotRepository: { shared: () => ({ setAgentApplicationForeground() {} }) },
           NativeHuksStore: { shared: () => huksStore },
           CloudflareAccessOAuthManager: { shared: () => ({ handleCallbackUrl() {} }) },
           PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {}, handleCallbackUrl() {} }) },

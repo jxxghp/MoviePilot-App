@@ -1092,7 +1092,7 @@ test('启动与无认证前台回调等待根页面恢复，不提前清除有�
   const h = environment(); await h.activate(); await h.service.syncAll(h.ctx, true)
   const expected = h.values.get('mp_widget_snapshot_v1')
   h.repo.token = ''
-  const Entry = methodClass(entryPath, ['onCreate', 'onForeground'], 'EntryAbility', {
+  const Entry = methodClass(entryPath, ['onCreate', 'onForeground', 'syncAgentPresentation'], 'EntryAbility', {
     AppStorage: { get() {} }, MoviePilotRepository: h.core.MoviePilotRepository,
     NativeHuksStore: h.core.NativeHuksStore,
     HarmonyWidgetSyncService: { shared: () => h.service },
@@ -1102,6 +1102,7 @@ test('启动与无认证前台回调等待根页面恢复，不提前清除有�
   })
   Entry.markAppearanceHydratedAndSync = () => {}
   const ability = new Entry()
+  h.repo.setAgentApplicationForeground = () => {}
   Object.assign(ability, { context: { ...h.ctx, config: { colorMode: 0 } }, syncSystemColorMode() {},
     registerEnvironmentColorModeListener() {}, handleIncomingWant() {} })
   ability.onCreate({}, {}); await Entry.storeInitPromise; ability.onForeground()
