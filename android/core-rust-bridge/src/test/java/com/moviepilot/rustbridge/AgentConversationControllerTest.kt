@@ -1233,6 +1233,44 @@ class AgentConversationControllerTest {
         assertEquals(1, service.callbacks.size)
     }
 
+    /** 回调已持久化的用户选择可以直接被续流引用，不能再创建一个用户气泡。 */
+    @Test fun followUpReusesConfirmedSelection() = checkFollowUp("selection", true)
+
+    /** 回调提交后已被删除的选择不再返回输入身份，续流正常展示回答。 */
+    @Test fun followUpDoesNotReviveDeletedSelection() = checkFollowUp(null, true)
+
+    /** 即使在同一会话中，未经本次回调确认的输入也不能成为续流的消息身份。 */
+    @Test fun followUpRejectsForeignSelection() = checkFollowUp("other-selection", false)
+
+    /** 先检查历史重读前的真实流式正文，避免最终 GET 掩盖客户端错拒 start 的问题。 */
+    private fun checkFollowUp(input: String?, accepted: Boolean) = scenario {
+        service.modern = true
+        controller.openSession("s")
+        val card = AgentConversationCodec.message(obj("""{"id":"a","role":"assistant","createdAt":1,"choices":[{"id":"c","buttons":[{"label":"继续","callback_data":"cb"}]}]}"""))
+        history(0).reply.complete(detail("s", "1", rows = listOf(card)))
+        until { !controller.state.value.loading }
+        assertTrue(controller.choose("c", "a", "cb"))
+        val feedback = callback(0)
+        val id = feedback.payload.getValue("client_turn_id").jsonPrimitive.content
+        val result = receipt()
+        val meta = obj("""{"version":2,"display_epoch":"$epoch","display_revision":"2","turn_receipts":[{"client_turn_id":"$id","server_turn_id":"$serverId","display_state":"committed","commit_revision":"2","message_ids":["selection"]}]}""")
+        val data = result.getValue("data").jsonObject + mapOf("history_meta" to meta, "selection_message_id" to JsonPrimitive("selection"))
+        feedback.reply.complete(JsonObject(result + ("data" to JsonObject(data))))
+        val follow = stream(0)
+        assertNotEquals(id, follow.id())
+        assertFalse(follow.payload.containsKey("selection_message_id"))
+        val turn = JsonObject(follow.turn(steeringId, input) + ("display_revision" to JsonPrimitive("2")))
+        follow.emit("""{"type":"start","session_id":"s","assistant_message_id":"reply","turn":$turn}""")
+        follow.emit("""{"type":"delta","content":"续流正文"}""")
+        follow.emit("""{"type":"done"}"""); follow.close()
+        history(1)
+        assertEquals(accepted, controller.messages.any { it.id == "reply" && it.content == "续流正文" })
+        assertEquals(!accepted, controller.state.value.noticeIsError)
+        assertFalse(controller.messages.any { it.role == "user" })
+        assertEquals(listOf(emptyList(), listOf(follow.id())), service.queries)
+        assertEquals(1, service.callbacks.size); assertEquals(1, service.streams.size)
+    }
+
     /** 主流先应用补充输入，ACK 后到；两个独立轮次保留原 UI 身份，历史提交后不重放。 */
     @Test fun appliedSteeringBeforeAckBindsToIndependentInput() = scenario {
         service.modern = true
