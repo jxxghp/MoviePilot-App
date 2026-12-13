@@ -169,15 +169,9 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertEqual(slot.webView.url, destinationURL)
     XCTAssertNil(slot.htmlFilePanel)
     XCTAssertTrue(slot.webView.htmlFileStore === store)
-    let freshDocument = try await slot.webView.callAsyncJavaScript(
-      """
-      return {
-        readyState: document.readyState,
-        markerMissing: typeof window.__poolNavigationDocument === 'undefined',
-        inputMissing: document.getElementById('pool-file-input') === null
-      };
-      """, arguments: [:], in: nil, contentWorld: .page)
-    try assertFreshDocument(freshDocument, name: "actual-main-load-document")
+    try await assertFreshDocument(
+      in: slot, navigation: navigation, marker: "__poolNavigationDocument",
+      name: "actual-main-load-document")
   }
 
   /// 同源同 URL 的旁支 iframe 导航不影响当前选择器，只有 owner 换文档才撤销它。
@@ -470,16 +464,9 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertEqual(submitted as? Bool, true)
     try await waitForNavigationAndClose(navigation, picker: picker, harness: harness)
     XCTAssertEqual(slot.webView.url, destination)
-    let replaced = try await slot.webView.callAsyncJavaScript(
-      """
-      return {
-        readyState: document.readyState,
-        markerMissing: typeof window.__poolPostDocument === 'undefined',
-        inputMissing: document.getElementById('pool-file-input') === null
-      };
-      """,
-      arguments: [:], in: nil, contentWorld: .page)
-    try assertFreshDocument(replaced, name: "actual-main-post-document")
+    try await assertFreshDocument(
+      in: slot, navigation: navigation, marker: "__poolPostDocument",
+      name: "actual-main-post-document")
     XCTAssertNil(slot.htmlFilePanel)
   }
 
@@ -1108,10 +1095,34 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     try await close.value
   }
 
-  /// 三个原始文档条件分别断言并始终附上实际值，失败时可以区分加载与文档身份。
+  /// didFinish 可能早于 DOM 完成。在原导航预算内等同一个文档就绪，超时也保留实际快照。
   private func assertFreshDocument(
-    _ value: Any?, name: String, file: StaticString = #filePath, line: UInt = #line
-  ) throws {
+    in slot: PooledPluginWebView, navigation: HTMLFilePoolNavigationObserver,
+    marker: String, name: String, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    let value = try await slot.webView.callAsyncJavaScript(
+      """
+      const initialState = document.readyState;
+      if (initialState !== 'complete' && remainingMS > 0) {
+        await new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            document.removeEventListener('readystatechange', check);
+            resolve();
+          };
+          const check = () => { if (document.readyState === 'complete') finish(); };
+          const timer = setTimeout(finish, remainingMS);
+          document.addEventListener('readystatechange', check);
+          check();
+        });
+      }
+      return {
+        initialState, readyState: document.readyState,
+        markerMissing: typeof window[marker] === 'undefined',
+        inputMissing: document.getElementById('pool-file-input') === null
+      };
+      """, arguments: ["marker": marker, "remainingMS": navigation.remaining * 1000],
+      in: nil, contentWorld: .page)
     let document = try XCTUnwrap(value as? [String: Any], file: file, line: line)
     let data = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
     let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
@@ -1187,10 +1198,13 @@ private final class HTMLFilePoolNavigationObserver {
     for event in events { reconcile(event) }
   }
 
+  /// 导航和 DOM 就绪共享从发起时计算的十秒预算。
+  var remaining: TimeInterval { max(0, 10 - Date().timeIntervalSince(startedAt ?? Date())) }
+
   /// 等待匹配 didFinish 或立即抛出匹配失败；十秒从实际发起时计算。
   func waitForFinish() async throws {
     if let result { return try result.get() }
-    let remaining = max(0, 10 - Date().timeIntervalSince(startedAt ?? Date()))
+    let remaining = self.remaining
     try await withCheckedThrowingContinuation { continuation in
       self.continuation = continuation
       timeout = Task { @MainActor [weak self] in
