@@ -2210,6 +2210,7 @@ fun PlaybackPreferencesScreen(
     repository: MoviePilotRepository? = null,
     onBack: () -> Unit,
     onOpenSubtitleFonts: () -> Unit = {},
+    onOpenPlaybackInfo: () -> Unit = {},
 ) {
     val musicFeatureEnabled = repository?.musicEnabled?.collectAsState()?.value ?: true
     val colors = LocalMoviePilotColors.current
@@ -2461,6 +2462,40 @@ fun PlaybackPreferencesScreen(
                                     !fontSummary.enabled -> "${fontSummary.count} 个自定义字体 · 已关闭，当前用系统字体"
                                     else -> "${fontSummary.count} 个自定义字体 · ${formatFontBytes(fontSummary.totalBytes)}"
                                 },
+                                color = colors.textMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "playback_info_panel") {
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenPlaybackInfo() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                "播放信息面板",
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                store.infoSummaryText,
                                 color = colors.textMuted,
                                 fontSize = 12.sp,
                             )

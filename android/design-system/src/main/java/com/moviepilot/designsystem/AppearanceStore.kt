@@ -17,6 +17,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -934,6 +935,190 @@ class PlaybackPreferencesStore(context: Context?) {
         prefs?.edit()?.putBoolean(KEY_BLURAY_DISC_ENABLED, enabled)?.apply()
     }
 
+    /** 播放信息面板宽度档位：`compact`（50%） / `standard`（60%） / `wide`（72%）。 */
+    var infoPanelSize by mutableStateOf(prefs?.getString(KEY_INFO_PANEL_SIZE, "standard") ?: "standard")
+        private set
+
+    /** 播放信息面板字号密度：`small` / `standard` / `large`。 */
+    var infoDensity by mutableStateOf(prefs?.getString(KEY_INFO_DENSITY, "standard") ?: "standard")
+        private set
+
+    /** 徽章样式：`image`（原版图形标） / `text`（文字胶囊） / `off`（不显示）。 */
+    var infoBadgeStyle by mutableStateOf(prefs?.getString(KEY_INFO_BADGE_STYLE, "image") ?: "image")
+        private set
+
+    /** 实时数值变化时高亮一段时间，便于观察丢帧、码率抖动。 */
+    var infoValueHighlight by mutableStateOf(prefs?.getBoolean(KEY_INFO_VALUE_HIGHLIGHT, true) ?: true)
+        private set
+
+    /** 数值变化高亮时长（毫秒）。 */
+    var infoHighlightMs by mutableIntStateOf(prefs?.getInt(KEY_INFO_HIGHLIGHT_MS, 1000) ?: 1000)
+        private set
+
+    /** 面板背景不透明度（0 / 25 / 50 / 75 / 100）。 */
+    var infoBackgroundOpacity by mutableIntStateOf(prefs?.getInt(KEY_INFO_BG_OPACITY, 75) ?: 75)
+        private set
+
+    /** 面板自动关闭秒数；0 表示不自动关闭。 */
+    var infoAutoHideSeconds by mutableIntStateOf(prefs?.getInt(KEY_INFO_AUTO_HIDE, 0) ?: 0)
+        private set
+
+    /** 显示分组，逗号分隔：video / hdr / audio / realtime / bluray / system / file。 */
+    var infoSections by mutableStateOf(
+        prefs?.getString(KEY_INFO_SECTIONS, DEFAULT_INFO_SECTIONS) ?: DEFAULT_INFO_SECTIONS,
+    )
+        private set
+
+    /** 是否在播放器「更多」菜单显示入口。 */
+    var infoMenuEnabled by mutableStateOf(prefs?.getBoolean(KEY_INFO_MENU_ENABLED, true) ?: true)
+        private set
+
+    /** 开播徽章（codec splash）总开关。 */
+    var infoSplashEnabled by mutableStateOf(prefs?.getBoolean(KEY_INFO_SPLASH_ENABLED, true) ?: true)
+        private set
+
+    /** 开播徽章位置：`bottom_end` / `bottom_start` / `top_end` / `top_start`。 */
+    var infoSplashPosition by mutableStateOf(
+        prefs?.getString(KEY_INFO_SPLASH_POSITION, "bottom_end") ?: "bottom_end",
+    )
+        private set
+
+    /** 开播徽章强调色：`theme`（跟随主题） / `white` / `cyan` / `gold`。 */
+    var infoSplashColor by mutableStateOf(
+        prefs?.getString(KEY_INFO_SPLASH_COLOR, "theme") ?: "theme",
+    )
+        private set
+
+    /** 开播徽章停留秒数。 */
+    var infoSplashSeconds by mutableIntStateOf(prefs?.getInt(KEY_INFO_SPLASH_SECONDS, 4) ?: 4)
+        private set
+
+    /** 更新播放信息面板宽度档位。 */
+    fun updateInfoPanelSize(size: String) {
+        val normalized = if (size in setOf("compact", "standard", "wide")) size else "standard"
+        infoPanelSize = normalized
+        prefs?.edit()?.putString(KEY_INFO_PANEL_SIZE, normalized)?.apply()
+    }
+
+    /** 更新播放信息面板字号密度。 */
+    fun updateInfoDensity(density: String) {
+        val normalized = if (density in setOf("small", "standard", "large")) density else "standard"
+        infoDensity = normalized
+        prefs?.edit()?.putString(KEY_INFO_DENSITY, normalized)?.apply()
+    }
+
+    /** 更新徽章样式。 */
+    fun updateInfoBadgeStyle(style: String) {
+        val normalized = if (style in setOf("image", "text", "off")) style else "image"
+        infoBadgeStyle = normalized
+        prefs?.edit()?.putString(KEY_INFO_BADGE_STYLE, normalized)?.apply()
+    }
+
+    /** 更新数值变化高亮开关与时长。 */
+    fun updateInfoValueHighlight(enabled: Boolean, highlightMs: Int = infoHighlightMs) {
+        infoValueHighlight = enabled
+        infoHighlightMs = highlightMs.coerceIn(300, 3000)
+        prefs?.edit()
+            ?.putBoolean(KEY_INFO_VALUE_HIGHLIGHT, enabled)
+            ?.putInt(KEY_INFO_HIGHLIGHT_MS, infoHighlightMs)
+            ?.apply()
+    }
+
+    /** 更新面板背景不透明度（0~100）。 */
+    fun updateInfoBackgroundOpacity(opacity: Int) {
+        val clamped = opacity.coerceIn(0, 100)
+        infoBackgroundOpacity = clamped
+        prefs?.edit()?.putInt(KEY_INFO_BG_OPACITY, clamped)?.apply()
+    }
+
+    /** 更新面板自动关闭秒数；0 表示不自动关闭。 */
+    fun updateInfoAutoHideSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 10)
+        infoAutoHideSeconds = clamped
+        prefs?.edit()?.putInt(KEY_INFO_AUTO_HIDE, clamped)?.apply()
+    }
+
+    /** 更新显示分组集合。 */
+    fun updateInfoSection(key: String, enabled: Boolean) {
+        val current = infoSections.split(',').map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+        if (enabled) current += key else current -= key
+        val normalized = INFO_SECTION_ORDER.filter { it in current }.joinToString(",")
+        infoSections = normalized
+        prefs?.edit()?.putString(KEY_INFO_SECTIONS, normalized)?.apply()
+    }
+
+    /** 更新「更多」菜单入口开关。 */
+    fun updateInfoMenuEnabled(enabled: Boolean) {
+        infoMenuEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_INFO_MENU_ENABLED, enabled)?.apply()
+    }
+
+    /** 更新开播徽章开关。 */
+    fun updateInfoSplashEnabled(enabled: Boolean) {
+        infoSplashEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_INFO_SPLASH_ENABLED, enabled)?.apply()
+    }
+
+    /** 更新开播徽章位置。 */
+    fun updateInfoSplashPosition(position: String) {
+        val normalized = if (position in setOf("bottom_end", "bottom_start", "top_end", "top_start")) {
+            position
+        } else {
+            "bottom_end"
+        }
+        infoSplashPosition = normalized
+        prefs?.edit()?.putString(KEY_INFO_SPLASH_POSITION, normalized)?.apply()
+    }
+
+    /** 更新开播徽章强调色。 */
+    fun updateInfoSplashColor(color: String) {
+        val normalized = if (color in setOf("theme", "white", "cyan", "gold")) color else "theme"
+        infoSplashColor = normalized
+        prefs?.edit()?.putString(KEY_INFO_SPLASH_COLOR, normalized)?.apply()
+    }
+
+    /** 更新开播徽章停留秒数。 */
+    fun updateInfoSplashSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(2, 10)
+        infoSplashSeconds = clamped
+        prefs?.edit()?.putInt(KEY_INFO_SPLASH_SECONDS, clamped)?.apply()
+    }
+
+    /** 设置页与播放器使用不同的实例，打开面板前从磁盘同步一次面板相关配置。 */
+    fun reloadInfoSettings() {
+        val p = prefs ?: return
+        infoPanelSize = p.getString(KEY_INFO_PANEL_SIZE, "standard") ?: "standard"
+        infoDensity = p.getString(KEY_INFO_DENSITY, "standard") ?: "standard"
+        infoBadgeStyle = p.getString(KEY_INFO_BADGE_STYLE, "image") ?: "image"
+        infoValueHighlight = p.getBoolean(KEY_INFO_VALUE_HIGHLIGHT, true)
+        infoHighlightMs = p.getInt(KEY_INFO_HIGHLIGHT_MS, 1000)
+        infoBackgroundOpacity = p.getInt(KEY_INFO_BG_OPACITY, 75)
+        infoAutoHideSeconds = p.getInt(KEY_INFO_AUTO_HIDE, 0)
+        infoSections = p.getString(KEY_INFO_SECTIONS, DEFAULT_INFO_SECTIONS) ?: DEFAULT_INFO_SECTIONS
+        infoMenuEnabled = p.getBoolean(KEY_INFO_MENU_ENABLED, true)
+        infoSplashEnabled = p.getBoolean(KEY_INFO_SPLASH_ENABLED, true)
+        infoSplashPosition = p.getString(KEY_INFO_SPLASH_POSITION, "bottom_end") ?: "bottom_end"
+        infoSplashColor = p.getString(KEY_INFO_SPLASH_COLOR, "theme") ?: "theme"
+        infoSplashSeconds = p.getInt(KEY_INFO_SPLASH_SECONDS, 4)
+    }
+
+    /** 播放信息面板设置摘要，用于二级页副标题。 */
+    val infoSummaryText: String
+        get() {
+            val sizeLabel = when (infoPanelSize) {
+                "compact" -> "紧凑"
+                "wide" -> "宽敞"
+                else -> "标准"
+            }
+            val badgeLabel = when (infoBadgeStyle) {
+                "text" -> "文字标"
+                "off" -> "无徽章"
+                else -> "图形标"
+            }
+            val count = infoSections.split(',').count { it.isNotBlank() }
+            return "$sizeLabel · $badgeLabel · $count 项显示"
+        }
+
     val summaryText: String
         get() {
             val engineLabel = when (videoEngine) {
@@ -968,6 +1153,21 @@ class PlaybackPreferencesStore(context: Context?) {
         const val KEY_STRM_DIRECT_PLAY = "strm_direct_play"
         const val KEY_DIRECT_PLAY = "server_direct_play"
         const val KEY_BLURAY_DISC_ENABLED = "bluray_disc_enabled"
+        const val KEY_INFO_PANEL_SIZE = "playback_info_panel_size"
+        const val KEY_INFO_DENSITY = "playback_info_density"
+        const val KEY_INFO_BADGE_STYLE = "playback_info_badge_style"
+        const val KEY_INFO_VALUE_HIGHLIGHT = "playback_info_value_highlight"
+        const val KEY_INFO_HIGHLIGHT_MS = "playback_info_highlight_ms"
+        const val KEY_INFO_BG_OPACITY = "playback_info_bg_opacity"
+        const val KEY_INFO_AUTO_HIDE = "playback_info_auto_hide"
+        const val KEY_INFO_SECTIONS = "playback_info_sections"
+        const val KEY_INFO_MENU_ENABLED = "playback_info_menu_enabled"
+        const val KEY_INFO_SPLASH_ENABLED = "playback_info_splash_enabled"
+        const val KEY_INFO_SPLASH_POSITION = "playback_info_splash_position"
+        const val KEY_INFO_SPLASH_COLOR = "playback_info_splash_color"
+        const val KEY_INFO_SPLASH_SECONDS = "playback_info_splash_seconds"
+        const val DEFAULT_INFO_SECTIONS = "video,hdr,audio,realtime,bluray,system,file"
+        val INFO_SECTION_ORDER = listOf("video", "hdr", "audio", "realtime", "bluray", "system", "file")
     }
 }
 
