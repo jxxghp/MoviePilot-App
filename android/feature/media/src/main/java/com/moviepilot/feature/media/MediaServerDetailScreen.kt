@@ -410,6 +410,7 @@ fun MediaServerDetailScreen(
     var seasons by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var selectedSeasonId by remember(screenKey) { mutableStateOf<String?>(null) }
     var selectedSeasonNum by remember(screenKey) { mutableStateOf<Int?>(null) }
+    var seasonLoadRequestSeq by remember(screenKey) { mutableIntStateOf(0) }
     var episodes by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var selectedEpisodeId by remember(screenKey) { mutableStateOf<String?>(null) }
     var prePlayState by remember(screenKey) { mutableStateOf(MediaServerPrePlayState()) }
@@ -420,6 +421,7 @@ fun MediaServerDetailScreen(
     var showPrePlaySubtitleSheet by remember { mutableStateOf(false) }
     var similarItems by remember(screenKey) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     val playbackPrefs = remember(context) { PlaybackPreferencesStore(context) }
+    val seasonsRowState = rememberLazyListState()
     val episodesRowState = rememberLazyListState()
 
     var expandOverview by remember(screenKey) { mutableStateOf(false) }
@@ -541,6 +543,7 @@ fun MediaServerDetailScreen(
     }
 
     suspend fun loadAll(clearOverrides: Boolean = false) {
+        val seasonRequestSeq = ++seasonLoadRequestSeq
         if (clearOverrides) {
             userMovieOverride = null
             userSeasonOverrides.clear()
@@ -614,31 +617,47 @@ fun MediaServerDetailScreen(
                 }
             } else if (isSeries || isSeason) {
                 launch {
+                    val requestSeq = seasonRequestSeq
                     try {
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         val seriesTargetId = if (isSeason) {
                             fetched.seriesId?.takeIf { it.isNotBlank() } ?: fetched.parentId?.takeIf { it.isNotBlank() } ?: fetched.itemId
                         } else {
                             fetched.itemId
                         }
                         val fetchedSeasons = repository.fetchMediaServerSeasons(seriesTargetId, activeSrv)
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         seasons = fetchedSeasons
-                        val chosenSeason = if (isSeason) {
+                        val requestedSeason = if (isSeason) {
                             fetchedSeasons.firstOrNull { it.itemId == fetched.itemId || it.seasonNumber == fetched.seasonNumber }
                                 ?: fetchedSeasons.firstOrNull()
                         } else {
-                            fetchedSeasons.firstOrNull { (it.seasonNumber ?: 1) > 0 } ?: fetchedSeasons.firstOrNull()
+                            null
                         }
+                        val seasonSelection = loadMediaServerSeasonSelection(
+                            seasons = if (isSeason) listOfNotNull(requestedSeason) else fetchedSeasons,
+                        ) { season ->
+                            repository.fetchMediaServerSeasonEpisodes(
+                                seriesId = seriesTargetId,
+                                server = activeSrv,
+                                seasonId = season.itemId,
+                                seasonNumber = season.seasonNumber ?: fetched.seasonNumber ?: 1,
+                            )
+                        }
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
+                        val chosenSeason = seasonSelection?.season
                         val sId = chosenSeason?.itemId ?: (if (isSeason) fetched.itemId else null)
                         val sNum = chosenSeason?.seasonNumber ?: fetched.seasonNumber ?: 1
                         selectedSeasonId = sId
                         selectedSeasonNum = sNum
 
-                        val fetchedEps = repository.fetchMediaServerSeasonEpisodes(
+                        val fetchedEps = seasonSelection?.episodes ?: repository.fetchMediaServerSeasonEpisodes(
                             seriesId = seriesTargetId,
                             server = activeSrv,
                             seasonId = sId,
                             seasonNumber = sNum,
                         )
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         episodes = fetchedEps
                         val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(fetchedEps) ?: 0
                         val firstEp = fetchedEps.getOrNull(smartIdx)
@@ -649,12 +668,12 @@ fun MediaServerDetailScreen(
                             ensureEpisodeSourcesLoaded(
                                 epItemId = firstEp?.itemId,
                                 srv = activeSrv,
-                                activate = true,
+                                activate = false,
                                 forceRefresh = true,
                             )
                         }
                     } finally {
-                        isLoadingEpisodes = false
+                        if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
                     }
                 }
             }
@@ -795,12 +814,23 @@ fun MediaServerDetailScreen(
         prePlayState = prePlayState.reapplySubtitlePreference(playbackPrefs.preferChineseSub)
     }
 
-    // 横向剧集列表初始加载后自动平滑滚向智能续播集
-    LaunchedEffect(episodes.firstOrNull()?.itemId, episodes.size, isMusicAlbum) {
-        if (!isMusicAlbum && episodes.isNotEmpty()) {
-            val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
-            if (smartIdx > 0 && smartIdx in episodes.indices) {
-                runCatching { episodesRowState.scrollToItem(smartIdx) }
+    // 初始选季后让对应季标签可见，包括季数较多的剧集。
+    LaunchedEffect(seasons, selectedSeasonId, selectedSeasonNum) {
+        val seasonIdx = seasons.indexOfFirst {
+            if (selectedSeasonId != null) it.itemId == selectedSeasonId else it.seasonNumber == selectedSeasonNum
+        }
+        if (seasonIdx >= 0) {
+            seasonsRowState.scrollToItem(seasonIdx)
+        }
+    }
+
+    // 分集加载或播放状态刷新后定位到所选集，目标为首集时也重置上一季的滚动位置。
+    LaunchedEffect(screenKey, selectedSeasonId, episodes, isLoadingEpisodes, isMusicAlbum) {
+        if (!isMusicAlbum && !isLoadingEpisodes && episodes.isNotEmpty()) {
+            val targetIdx = episodes.indexOfFirst { it.itemId == selectedEpisodeId }.takeIf { it >= 0 }
+                ?: MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
+            if (targetIdx in episodes.indices) {
+                episodesRowState.scrollToItem(targetIdx)
             }
         }
     }
@@ -1763,6 +1793,7 @@ fun MediaServerDetailScreen(
                                     )
                                     if (!isMusicAlbum && seasons.size > 1) {
                                         LazyRow(
+                                            state = seasonsRowState,
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -1779,10 +1810,11 @@ fun MediaServerDetailScreen(
                                                     selected = isPicked,
                                                     onClick = {
                                                         if (!isPicked) {
+                                                            val requestSeq = ++seasonLoadRequestSeq
                                                             selectedSeasonId = sea.itemId
                                                             selectedSeasonNum = sNum
+                                                            isLoadingEpisodes = true
                                                             scope.launch {
-                                                                isLoadingEpisodes = true
                                                                 try {
                                                                     val seriesRootId = if (d.itemType.equals("Season", true)) {
                                                                         d.seriesId ?: d.parentId ?: d.itemId
@@ -1795,6 +1827,7 @@ fun MediaServerDetailScreen(
                                                                         seasonId = sea.itemId,
                                                                         seasonNumber = sNum,
                                                                     )
+                                                                    if (requestSeq != seasonLoadRequestSeq) return@launch
                                                                     episodes = newEps
                                                                     val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
                                                                     val firstEp = newEps.getOrNull(smartIdx)
@@ -1805,11 +1838,11 @@ fun MediaServerDetailScreen(
                                                                         ensureEpisodeSourcesLoaded(
                                                                             epItemId = firstEp?.itemId,
                                                                             srv = activeServerName,
-                                                                            activate = true,
+                                                                            activate = false,
                                                                         )
                                                                     }
                                                                 } finally {
-                                                                    isLoadingEpisodes = false
+                                                                    if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
                                                                 }
                                                             }
                                                         }
