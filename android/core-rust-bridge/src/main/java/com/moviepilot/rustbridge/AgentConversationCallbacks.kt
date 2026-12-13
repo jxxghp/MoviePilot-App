@@ -38,6 +38,7 @@ data class AgentConversationCallbackReceipt(
     val success: Boolean,
     val message: String,
     val data: AgentConversationCallbackData? = null,
+    val confirmedSelectionId: String? = null,
 )
 
 /** 只有首次领取返回 followUp 与唯一效果；拒收、业务失败和反馈不产生续发。 */
@@ -46,6 +47,7 @@ data class AgentConversationCallbackOutcome(
     val effectId: String? = null,
     val payload: JsonObject? = null,
     val message: String? = null,
+    val confirmedSelectionId: String? = null,
 )
 
 /**
@@ -168,7 +170,8 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
         consumed.add(transaction.choiceId)
         transactions.remove(transaction.choiceId)
         return if (payload == null) AgentConversationCallbackOutcome("feedbackOnly") else
-            AgentConversationCallbackOutcome("followUp", effectId = transaction.id, payload = payload)
+            AgentConversationCallbackOutcome("followUp", effectId = transaction.id, payload = payload,
+                confirmedSelectionId = receipt.confirmedSelectionId)
     }
 
     /** 仅当前代次的未领取事务对界面表现为在途。 */
@@ -215,6 +218,7 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
             val data = objectValue(envelope["data"] ?: invalid())
             val normalized = data.toMutableMap()
             var next: String? = null
+            var confirmedSelectionId: String? = null
             if (boolean(data, "traditional")) {
                 onlyKeys(data, setOf("message", "traditional", "display_message", "original_message_id", "original_chat_id"))
                 normalized["already_selected"] = JsonPrimitive(false)
@@ -228,10 +232,12 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
                 if (meta.displayEpoch != epoch || AgentConversationCodec.compareRevision(meta.displayRevision, revision) < 0 ||
                     selectionId !in receipt.messageIds || data["choice_selection"] !is JsonObject ||
                     data["feedback"] !is JsonObject || string(data, "session_id").isBlank()) invalid()
+                confirmedSelectionId = selectionId
                 normalized.remove("selection_message_id")
                 next = meta.displayRevision
             }
-            return decodeEnvelope(JsonObject(envelope + ("data" to JsonObject(normalized)))) to next
+            val result = decodeEnvelope(JsonObject(envelope + ("data" to JsonObject(normalized))))
+            return result.copy(confirmedSelectionId = confirmedSelectionId) to next
         }
 
         /** 成功信封必须含完整数据，业务失败只能带省略或 null 数据。 */

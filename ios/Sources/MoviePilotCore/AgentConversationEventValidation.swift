@@ -6,15 +6,21 @@ struct AgentConversationValidatedEvent: Sendable {
   var attachment: AgentConversationAttachment?
   var choice: AgentConversationChoice?
   var steeringMessage: AgentConversationMessage?
+  var turn: AgentHistoryTurn?
 }
 
 /// 已知事件的生产边界校验；保留明确的旧协议别名，未知事件由归约器忽略。
 enum AgentConversationEventValidation {
   /// 验证合同字段并提前解码嵌套模型，坏事件不会留下半次消息修改。
-  static func validate(_ type: String, object: [String: Any]) throws
+  static func validate(_ type: String, object source: [String: Any], versioned: Bool = false) throws
     -> AgentConversationValidatedEvent
   {
     var result = AgentConversationValidatedEvent()
+    var object = source
+    if versioned && (type == "start" || type == "steering") {
+      result.turn = try AgentHistoryTurn(
+        object.removeValue(forKey: "turn"), steering: type == "steering")
+    }
     if let suppliedType = object["type"] as? String, suppliedType != type {
       throw AgentConversationError.invalidEvent
     }
@@ -110,7 +116,7 @@ enum AgentConversationEventValidation {
   }
 
   /// 校验普通/完整替换消息；segments 非数组是明确保留的后端旧快照兼容规则。
-  private static func message(_ object: [String: Any], replacement: Bool = false) throws {
+  static func message(_ object: [String: Any], replacement: Bool = false) throws {
     try onlyKeys(
       object,
       allowed: [

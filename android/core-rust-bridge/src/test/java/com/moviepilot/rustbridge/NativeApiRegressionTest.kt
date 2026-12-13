@@ -4929,7 +4929,7 @@ class NativeApiRegressionTest {
                             } else {
                                 val first = ids.size == 1
                                 assertEquals(first.toString(), body.getValue("echo_user").jsonPrimitive.content)
-                                val input = if (first) ""","input_message_id":"u"""" else ""
+                                val input = if (first) ""","input_message_id":"u"""" else ""","input_message_id":"selection""""
                                 val turn = """{"client_turn_id":"$id","server_turn_id":"$server","display_state":"accepted","message_ids":[],"commit_revision":null,"display_epoch":"$epoch","display_revision":"${ids.size - 1}","replayed":false$input}"""
                                 exchange.responseHeaders.add("Content-Type", "text/event-stream")
                                 exchange.reply(200, """data: {"type":"start","session_id":"session","assistant_message_id":"wire${ids.size}","turn":$turn}""" +
