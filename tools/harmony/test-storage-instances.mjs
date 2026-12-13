@@ -98,7 +98,8 @@ function pageHarness(source, className, names, globals, withFields = false) {
   return new exports[className]()
 }
 
-const libraryMethods = ['onMusicPolicyChanged', 'playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
+const libraryMethods = ['matchesDirectoryName', 'sortedFiles', 'resolveExtLower', 'selectedFiles', 'fileSelectionKey',
+  'onMusicPolicyChanged', 'playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
   'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
   'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
   'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'openManualTransferSession', 'ownsTransfer',
@@ -150,6 +151,28 @@ test('公开实例选项保留顺序、大小写、动态类型；旧 type-only/
   assert.equal(api.storageAllowsLinks(catalog, home, work), false)
   repo.get = async () => ({ status: 403, body: '{}' })
   assert.equal((await repo.fetchStorages()).length, 0)
+})
+
+test('完整目录匹配首屏外名称、整名通配符、类型叠加和清空恢复，进入子目录清空条件', async () => {
+  const page = library({ fetchStorageFiles: async () => [] })
+  const tail = { ...file(home, 'file', '/tail'), name: 'Z[剧]1.MKV' }
+  page.files = Array.from({ length: 205 }, (_, i) => ({ ...file(), name: 'part-' + i })).concat([tail])
+  page.fileQuery = '[剧]'
+  assert.equal(page.sortedFiles()[0], tail)
+  page.fileQuery = 'z**[剧]?.mkv'
+  assert.equal(page.sortedFiles().length, 1)
+  page.fileFilterId = 'dirs'
+  assert.equal(page.sortedFiles().length, 0)
+  page.fileFilterId = 'all'
+  page.fileQuery = '[剧]?.mkv'
+  assert.equal(page.sortedFiles().length, 0)
+  page.fileQuery = ''
+  assert.equal(page.sortedFiles().length, 206)
+  page.storageOptionsReady = true
+  page.fileQuery = 'part'
+  page.enterDirectory(file())
+  assert.equal(page.fileQuery, '')
+  await tick()
 })
 
 test('文件列表和子目录/整理请求保留完整远端 FileItem，仅覆盖已固定实例，整数不舍入', async () => {

@@ -167,6 +167,7 @@ export struct HarmonyLibraryPage {
   @State private files: MpStorageFile[] = [];
   @State private fileSortId: string = 'name_asc';
   @State private fileFilterId: string = 'all';
+  @State private fileQuery: string = '';
   @State private history: MpTransferHistoryItem[] = [];
   @State private historyQuery: string = '';
   @State private loading: boolean = true;
@@ -413,6 +414,7 @@ export struct HarmonyLibraryPage {
   private navigateUpDirectory(): void {
     const trimmed = this.currentPath.replace(/[\\/]+$/, '');
     const slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    this.fileQuery = '';
     this.currentPath = slash >= 0 ? trimmed.substring(0, slash + 1) : '/';
     this.syncBackInterceptFlag();
     this.loadData();
@@ -425,6 +427,7 @@ export struct HarmonyLibraryPage {
       const item = JSON.parse(this.initialFileRequest) as Record<string, Object>;
       this.activeStorage = typeof item['storage'] === 'string' ? String(item['storage']) : 'local';
       this.currentPath = typeof item['path'] === 'string' ? String(item['path']) : '/';
+      this.fileQuery = '';
       this.appliedFileRequest = this.initialFileRequest;
       this.files = [];
       this.notice = '';
@@ -514,6 +517,7 @@ export struct HarmonyLibraryPage {
   /** 选择相同根目录保持列表，真正切换时清除旧账号反馈后再加载。 */
   private switchStorage(reference: string): void {
     if (reference === this.activeStorage && this.currentPath === '/') { return; }
+    this.fileQuery = '';
     this.activeStorage = reference;
     this.currentPath = '/';
     this.files = [];
@@ -527,6 +531,7 @@ export struct HarmonyLibraryPage {
   private enterDirectory(file: MpStorageFile): void {
     this.directoryItems.set(JSON.stringify([this.activeStorage, file.path.replace(/[\\/]+$/, '')]), file);
     const separator = file.path.indexOf('\\') >= 0 && file.path.indexOf('/') < 0 ? '\\' : '/';
+    this.fileQuery = '';
     this.currentPath = file.path.endsWith('/') || file.path.endsWith('\\') ? file.path : file.path + separator;
     this.syncBackInterceptFlag();
     this.loadData();
@@ -1081,8 +1086,38 @@ export struct HarmonyLibraryPage {
     return '名称 ↑';
   }
 
+  /** 普通输入匹配名称子串，通配符匹配整名，只回退到最近一个星号。 */
+  private matchesDirectoryName(name: string, query: string): boolean {
+    if (query.length === 0) { return true; }
+    const text = name.toLowerCase();
+    if (!query.includes('*') && !query.includes('?')) { return text.includes(query); }
+    let i = 0;
+    let j = 0;
+    let star = -1;
+    let restart = 0;
+    while (i < text.length) {
+      if (query.charAt(j) === '*') {
+        star = j++;
+        restart = i;
+      } else if (query.charAt(j) === '?' || query.charAt(j) === text.charAt(i)) {
+        i++;
+        j++;
+      } else if (star >= 0) {
+        i = ++restart;
+        j = star + 1;
+      } else {
+        return false;
+      }
+    }
+    while (query.charAt(j) === '*') { j++; }
+    return j === query.length;
+  }
+
+  /** 在完整目录内叠加名称和条目类型条件，排序不改写原目录。 */
   private sortedFiles(): MpStorageFile[] {
+    const query = this.fileQuery.toLowerCase();
     const filtered = this.files.filter((f: MpStorageFile) => {
+      if (!this.matchesDirectoryName(f.name, query)) { return false; }
       if (this.fileFilterId === 'dirs') { return f.type === 'dir'; }
       if (this.fileFilterId === 'files') { return f.type !== 'dir'; }
       return true;
@@ -1122,6 +1157,7 @@ export struct HarmonyLibraryPage {
     });
   }
 
+  /** 根据条目类型展示扩展名、大小与修改时间。 */
   private formatFileMeta(f: MpStorageFile): string {
     if (f.type === 'dir') { return '目录'; }
     const parts: string[] = [];
@@ -2568,7 +2604,7 @@ export struct HarmonyLibraryPage {
     Column({ space: 10 }) {
       NativeBackHeader({
         title: this.activeTabIdx === 0
-          ? (this.selectMode ? `已选 ${this.selectedKeys.length} 项`
+          ? (this.selectMode ? `已选 ${this.selectedFiles().length} 项`
             : (this.loading ? '文件管理' : `文件管理 (${this.files.length})`))
           : (this.loading ? '整理历史' : `整理历史 (${this.history.length})`),
         subtitle: this.activeTabIdx === 0
@@ -2677,6 +2713,13 @@ export struct HarmonyLibraryPage {
           Text(`${this.sortedFiles().length} 项`)
             .fontSize(11).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
         }.width('100%').padding({ left: 16, right: 16 })
+        Row() {
+          HarmonyFormSearchBar({
+            value: this.fileQuery,
+            placeholder: '筛选当前目录（支持 * ?）',
+            onChange: (v: string) => { this.fileQuery = v; }
+          })
+        }.padding({ left: 16, right: 16 })
       } else {
         Row() {
           HarmonyFormSearchBar({
@@ -2712,7 +2755,7 @@ export struct HarmonyLibraryPage {
       } else if (this.activeTabIdx === 0 && this.sortedFiles().length === 0) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.folder')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text('当前目录为空').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+          Text(this.files.length === 0 ? '当前目录为空' : '无符合筛选条件的项目').fontSize(14).fontColor(mpSecondaryText(this.isDark))
         }
         .width('100%')
         .layoutWeight(1)

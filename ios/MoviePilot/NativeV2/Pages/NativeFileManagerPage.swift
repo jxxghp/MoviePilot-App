@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// 原生多存储文件浏览器：支持存储切换、目录钻取、面包屑返回、新建文件夹、长按整理/智能重命名与二次确认删除。
 @MainActor
 struct NativeFileManagerPage: View {
+  /// 仅约束项目类型，可与名称筛选叠加。
   private enum FileFilter: String, CaseIterable, Identifiable {
     case all = "全部项目"
     case directories = "仅文件夹"
@@ -15,6 +16,7 @@ struct NativeFileManagerPage: View {
     var id: String { rawValue }
   }
 
+  /// 目录与文件各自使用的展示顺序。
   private enum FileSort: String, CaseIterable, Identifiable {
     case nameAsc = "名称（A → Z）"
     case nameDesc = "名称（Z → A）"
@@ -48,6 +50,7 @@ struct NativeFileManagerPage: View {
   @State private var storageOptionsReady = false
   @State private var pathStack: [NativeFileItem]
   @State private var items: [NativeFileItem] = []
+  @State private var fileQuery = ""
   @State private var fileFilter: FileFilter = .all
   @State private var fileSort: FileSort = .nameAsc
   @State private var isLoading = true
@@ -102,6 +105,8 @@ struct NativeFileManagerPage: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           breadcrumbBar
+          directorySearchBar
+          let visibleItems = sortedItems
           if let feedback {
             feedbackBanner(feedback)
           }
@@ -110,11 +115,11 @@ struct NativeFileManagerPage: View {
               .transition(.opacity)
           } else if loadFailed && items.isEmpty {
             failureCard
-          } else if items.isEmpty {
+          } else if visibleItems.isEmpty {
             emptyCard
           } else {
             LazyVStack(spacing: 10) {
-              ForEach(sortedItems) { item in
+              ForEach(visibleItems) { item in
                 fileRow(item)
               }
             }
@@ -182,6 +187,7 @@ struct NativeFileManagerPage: View {
         }
       }
     }
+    .onChange(of: currentDirectory.id) { _ in fileQuery = "" }
     .task(id: attempt) { await loadStorages() }
     .task(id: "\(storageOptionsReady)|\(activeStorage)|\(currentDirectory.path)|\(attempt)") {
       guard storageOptionsReady else { return }
@@ -343,11 +349,13 @@ struct NativeFileManagerPage: View {
     !sortedItems.isEmpty && sortedItems.allSatisfy { selectedIDs.contains($0.id) }
   }
 
+  /// 结束多选时一并清除被筛选隐藏的选择。
   private func exitSelectionMode() {
     isSelecting = false
     selectedIDs = []
   }
 
+  /// 按完整存储身份切换选择，避免同名条目串选。
   private func toggleSelection(_ item: NativeFileItem) {
     if selectedIDs.contains(item.id) {
       selectedIDs.remove(item.id)
@@ -615,8 +623,10 @@ struct NativeFileManagerPage: View {
 
   /// 按当前筛选与排序条件整理目录与文件列表（文件夹始终置前，名称采用自然数字序对比）。
   private var sortedItems: [NativeFileItem] {
+    let names = DirectoryNameFilter(fileQuery)
     let filtered = items.filter { item in
-      switch fileFilter {
+      guard fileQuery.isEmpty || names.matches(item.displayName) else { return false }
+      return switch fileFilter {
       case .all: true
       case .directories: item.isDirectory
       case .files: !item.isDirectory
@@ -660,6 +670,32 @@ struct NativeFileManagerPage: View {
   /// 当前选中存储器的展示名称。
   private var activeStorageTitle: String {
     storages.first(where: { $0.value == activeStorage })?.title ?? activeStorage
+  }
+
+  /// 复用整目录响应，清空输入即时恢复原列表，保留当前排序和类型筛选。
+  private var directorySearchBar: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("筛选当前目录（支持 * ?）", text: $fileQuery)
+        .textFieldStyle(.plain)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .submitLabel(.search)
+        .accessibilityIdentifier("native-files-search-field")
+      if !fileQuery.isEmpty {
+        Button {
+          fileQuery = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("清空搜索")
+      }
+    }
+    .font(.subheadline)
+    .padding(.horizontal, 13)
+    .padding(.vertical, 10)
+    .background(NativeTheme.chipFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
   /// 一体化文件管理器地址栏：首项为存储器下拉切换菜单，后续拼接可点击跳转的横向滚动路径面包屑。
@@ -1051,7 +1087,7 @@ struct NativeFileManagerPage: View {
         Image(systemName: "folder")
           .font(.largeTitle)
           .foregroundStyle(.secondary)
-        Text("当前目录为空").font(.headline)
+        Text(items.isEmpty ? "当前目录为空" : "无符合筛选条件的项目").font(.headline)
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }

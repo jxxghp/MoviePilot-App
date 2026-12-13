@@ -177,6 +177,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+/** 按目录和文件分组后应用的展示顺序。 */
 private enum class FileSortMode(val label: String, val shortLabel: String) {
     NAME_ASC("名称（A → Z）", "名称 ↑"),
     NAME_DESC("名称（Z → A）", "名称 ↓"),
@@ -187,6 +188,7 @@ private enum class FileSortMode(val label: String, val shortLabel: String) {
     TIME_ASC("修改时间（最早优先）", "时间 ↑"),
 }
 
+/** 可与文件名筛选叠加的条目类型。 */
 private enum class FileFilterMode(val label: String) {
     ALL("全部项目"),
     DIRS("仅文件夹"),
@@ -361,8 +363,9 @@ fun FileManagerScreen(
     val filterMode = remember(filterModeName) {
         runCatching { FileFilterMode.valueOf(filterModeName) }.getOrDefault(FileFilterMode.ALL)
     }
-    val files = remember(rawFiles, sortMode, filterMode) {
-        sortAndFilterStorageFiles(rawFiles, sortMode, filterMode)
+    var fileQuery by rememberSaveable(activeStorage, currentPath) { mutableStateOf("") }
+    val files = remember(rawFiles, sortMode, filterMode, fileQuery) {
+        sortAndFilterStorageFiles(rawFiles, sortMode, filterMode, fileQuery)
     }
     // 方案 B：当前目录本身含 BDMV 时，才认定这是蓝光原盘，不额外探测任何子文件夹。
     val blurayDiscPresent = remember(rawFiles, blurayEnabled) {
@@ -372,6 +375,7 @@ fun FileManagerScreen(
         files.filter { it.selectionKey() in selectedKeys }
     }
 
+    /** 使用存储和文件标识切换当前选择。 */
     fun toggleFileSelection(file: StorageFileDto) {
         val key = file.selectionKey()
         selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
@@ -1571,6 +1575,13 @@ fun FileManagerScreen(
                         }
                     }
 
+                    NativeFormSearchBar(
+                        value = fileQuery,
+                        onValueChange = { fileQuery = it },
+                        placeholder = "筛选当前目录（支持 * ?）",
+                        modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
+                    )
+
                     if (blurayDiscPresent && !isLoading) {
                         BlurayDiscBanner(
                             folderName = currentDirectoryItem.name.ifBlank { "蓝光原盘" },
@@ -1645,6 +1656,8 @@ fun FileManagerScreen(
                                                 Text(
                                                     text = error ?: if (rawFiles.isEmpty()) {
                                                         "可下拉刷新或切换其他存储目录浏览。"
+                                                    } else if (fileQuery.isNotEmpty()) {
+                                                        "可修改或清空搜索内容。"
                                                     } else {
                                                         "可点击路径栏右侧的排序下拉切换筛选条件。"
                                                     },
@@ -3522,15 +3535,48 @@ private fun naturalCompareIgnoreCase(a: String, b: String): Int {
     return a.length - b.length
 }
 
+/** 普通输入匹配名称子串，通配符匹配整名，只回退到最近一个星号。 */
+internal fun matchesDirectoryName(name: String, query: String): Boolean {
+    if (query.isEmpty()) return true
+    if ('*' !in query && '?' !in query) return name.contains(query, ignoreCase = true)
+    var i = 0
+    var j = 0
+    var star = -1
+    var restart = 0
+    while (i < name.length) {
+        when {
+            query.getOrNull(j) == '*' -> {
+                star = j++
+                restart = i
+            }
+            j < query.length && (query[j] == '?' || query[j].equals(name[i], ignoreCase = true)) -> {
+                i++
+                j++
+            }
+            star >= 0 -> {
+                i = ++restart
+                j = star + 1
+            }
+            else -> return false
+        }
+    }
+    return (j until query.length).all { query[it] == '*' }
+}
+
+/** 本机 SMB 和服务端均返回完整目录，先按类型及名称过滤再进行自然排序。 */
 private fun sortAndFilterStorageFiles(
     files: List<StorageFileDto>,
     sortMode: FileSortMode,
     filterMode: FileFilterMode,
+    query: String,
 ): List<StorageFileDto> {
-    val filtered = when (filterMode) {
-        FileFilterMode.ALL -> files
-        FileFilterMode.DIRS -> files.filter { it.type == "dir" }
-        FileFilterMode.FILES -> files.filter { it.type != "dir" }
+    val filtered = files.filter { file ->
+        val matchesType = when (filterMode) {
+            FileFilterMode.ALL -> true
+            FileFilterMode.DIRS -> file.type == "dir"
+            FileFilterMode.FILES -> file.type != "dir"
+        }
+        matchesType && matchesDirectoryName(file.name, query)
     }
     return filtered.sortedWith { a, b ->
         val dirDiff = (if (a.type == "dir") 0 else 1) - (if (b.type == "dir") 0 else 1)

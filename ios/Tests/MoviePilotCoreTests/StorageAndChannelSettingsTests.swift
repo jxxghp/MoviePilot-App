@@ -5,6 +5,16 @@ import Testing
 
 /// 存储管理与新版通知渠道设置核心契约单元测试。
 struct StorageAndChannelSettingsTests {
+  /// 末尾文件、普通子串、整名通配符及清空都使用相同的完整目录。
+  @Test func directoryNameFilterIncludesEntriesBeyondFirstPage() {
+    let tail = "Z[剧]1.MKV"
+    let names = (1...205).map { "part-\($0).txt" } + [tail]
+    #expect(names.filter(DirectoryNameFilter("[剧]").matches) == [tail])
+    #expect(names.filter(DirectoryNameFilter("z**[剧]?.mkv").matches) == [tail])
+    #expect(names.filter(DirectoryNameFilter("[剧]?.mkv").matches).isEmpty)
+    #expect(names.filter(DirectoryNameFilter("").matches) == names)
+  }
+
   /// 验证存储记录完整保留 `config`，且元数据提交载荷严格不携带 `config` 字段。
   @Test func storageMetadataPayloadExcludesConfig() throws {
     let rawJSON = """
