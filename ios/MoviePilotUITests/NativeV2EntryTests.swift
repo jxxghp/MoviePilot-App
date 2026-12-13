@@ -2661,6 +2661,53 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["更换助手形象"].waitForExistence(timeout: 8))
   }
 
+  /// 新会话首帧前中断，未确认消息保持可见，显式重读后仅按提交回执收口。
+  func testNativeAgentNewHistoryReceipt() async throws {
+    try await verifyHistoryRecovery(newSession: true)
+  }
+
+  /// 已有会话断流只读查询，服务端明确提交后才以完整答复替换流式片段。
+  func testNativeAgentExistingHistoryReceipt() async throws {
+    try await verifyHistoryRecovery(newSession: false)
+  }
+
+  /// 通过页面输入和真实回环 HTTP 验证协商、会话身份与无重放约束。
+  private func verifyHistoryRecovery(newSession: Bool) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(
+      mode: newSession ? "agent-v2-new" : "agent-v2-existing")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    if newSession {
+      XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 10))
+    } else {
+      XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].waitForExistence(timeout: 10))
+    }
+    try await sendAgentFixtureText("history-test", app: app)
+    if newSession {
+      let reload = app.buttons["native-agent-reload-history"]
+      XCTAssertTrue(reload.waitForExistence(timeout: 12))
+      XCTAssertTrue(app.staticTexts["history-test"].exists)
+      let first = try await stats()
+      XCTAssertEqual(first["a"]?["agent-history-queries"], 1)
+      tap(reload, app: app)
+    }
+    XCTAssertTrue(app.staticTexts["版本回执已确认"].waitForExistence(timeout: 15))
+    XCTAssertFalse(app.staticTexts["断流前的正文"].exists)
+    XCTAssertEqual(
+      app.staticTexts.matching(NSPredicate(format: "label == %@", "history-test")).count, 1)
+    XCTAssertFalse(app.buttons["native-agent-reload-history"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/history-capabilities"], 1)
+    XCTAssertEqual(
+      counts["a"]?["POST api/v1/message/agent/sessions/prepare"] ?? 0, newSession ? 1 : 0)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-history-queries"], 2)
+    XCTAssertTrue(
+      counts["a"]?.keys.filter { $0.hasPrefix("PUT api/v1/message/agent/") }.isEmpty == true)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// P6.5：验证原生智能助手 SSE 流式回复解析、工具调用摘要与历史会话读取，零 WebView。
   func testNativeAgentChatStreamAndSessionHistory() async throws {
     let app = try await signInToNativeBusiness()

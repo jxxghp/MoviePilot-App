@@ -103,6 +103,8 @@ def main():
             'testNativeAgentLateCallbackCannotWriteNewConversation',
             'testNativeAgentSameSessionRefreshRetainsPendingCallback',
             'testNativeAgentStopClosesRunningToolsAndRejectsLateTail',
+            'testNativeAgentNewHistoryReceipt',
+            'testNativeAgentExistingHistoryReceipt',
             'testNativeAgentForeignDoneWithoutBodyKeepsCurrentRequestOpen',
             'testNativeAgentForeignErrorKeepsCurrentRequestOpen',
             'testNativeAgentMalformedKnownEventDoesNotPartiallyChangeTimeline',

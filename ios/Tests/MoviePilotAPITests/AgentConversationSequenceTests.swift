@@ -15,6 +15,67 @@ struct AgentConversationSequenceTests {
     "agent-callback-business-rejection",
   ]
 
+  /// 重复查询参数必须逐个编码，缺少服务端确认时绝不按旧服务再发一遍。
+  @Test(arguments: ["2", "1", "missing"])
+  func versionedRead(_ acknowledgement: String) async throws {
+    let client = try client()
+    defer { client.cancel() }
+    let state = AgentSequenceURLProtocol.state
+    state.reset()
+    let ids = [UUID().uuidString.lowercased(), UUID().uuidString.lowercased()]
+    let endpoint = try APIEndpoint.agentHistory(sessionID: "session:1", turnIDs: ids)
+    var headers = ["Content-Type": "application/json"]
+    if acknowledgement != "missing" { headers["X-MoviePilot-Agent-History"] = acknowledgement }
+    state.prepare(body: Data("{}".utf8), headers: headers)
+    do {
+      _ = try await client.requestPayload(endpoint)
+      #expect(acknowledgement == "2")
+    } catch APIError.invalidResponse { #expect(acknowledgement != "2") }
+    let requests = state.requests()
+    try #require(requests.count == 1)
+    let request = requests[0]
+    #expect(request.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2")
+    #expect(request.httpMethod == "GET")
+    let url = try #require(request.url)
+    #expect(url.path == "/api/v1/message/agent/sessions/session:1")
+    #expect(
+      URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        == ids.map { URLQueryItem(name: "client_turn_id", value: $0) })
+  }
+
+  /// SSE 缺失版本头时只终止本次请求，不消费正文，不自动重发。
+  @Test(arguments: [true, false])
+  func versionedSSE(_ confirmed: Bool) async throws {
+    let client = try client()
+    defer { client.cancel() }
+    let state = AgentSequenceURLProtocol.state
+    state.reset()
+    let body = try JSONEncoder().encode([
+      "session_id": "s", "expected_display_epoch": UUID().uuidString.lowercased(),
+      "client_turn_id": UUID().uuidString.lowercased(),
+    ])
+    let endpoint = try APIEndpoint(
+      path: ["message", "agent", "stream"], method: .post, body: body,
+      responseContract: .eventStream, agentHistoryV2: true)
+    var headers = ["Content-Type": "text/event-stream", "X-MoviePilot-Agent-Control": "steering"]
+    if confirmed { headers["X-MoviePilot-Agent-History"] = "2" }
+    state.prepare(body: Data("data: {\"type\":\"done\"}\n\n".utf8), headers: headers)
+    var events: [APISSEEvent] = []
+    do {
+      for try await event in client.streamEvents(
+        endpoint, extraHeaders: ["X-MoviePilot-Agent-Interaction": "1"])
+      { events.append(event) }
+      #expect(confirmed)
+    } catch APIError.invalidResponse { #expect(!confirmed) }
+    #expect(events.count == (confirmed ? 1 : 0))
+    if confirmed { #expect(events.first?.controlHeader == "steering") }
+    #expect(state.bodies() == [body])
+    let request = try #require(state.requests().first)
+    #expect(request.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2")
+    #expect(request.value(forHTTPHeaderField: "X-MoviePilot-Agent-Interaction") == "1")
+    #expect(request.httpMethod == "POST")
+  }
+
   /// 新增非身份序列必须接入此生产边界，不能因固定参数表而悄悄遗漏。
   @Test func coversEveryFullEventSequence() throws {
     let actual = try fixtures().sequences.filter { $0.phase != "identity-history" }.map(\.id)
