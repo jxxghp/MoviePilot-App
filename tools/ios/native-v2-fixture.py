@@ -13,6 +13,7 @@ import struct
 import threading
 import time
 import zlib
+import uuid
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 
@@ -401,7 +402,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed",
-                    "agent-message-replacement", "agent-bootstrap-delayed",
+                    "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
                     "agent-steering-ack-explicit-done", "agent-steering-ack-explicit-error",
@@ -451,6 +452,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     profile.pop("setting_writes", None)
                     profile.pop("workflow_writes", None)
                     profile.pop("agent_recovery_stage", None)
+                    profile.pop("agent_turn", None)
+                    profile.pop("agent_seed", None)
                 profile["mode"] = mode
                 if config.get("reset"):
                     profile["counts"].clear()
@@ -573,6 +576,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                         choice=mode.startswith("agent-callback-") or mode == "agent-processing-false-eof-callback",
                         traditional=mode in {"agent-callback-traditional", "agent-callback-traditional-null"},
                         nullable_choice=mode == "agent-callback-traditional-null")
+                    if mode == "agent-v2-new":
+                        profile["agent_sessions"] = []
                     if mode.startswith("agent-processing-"):
                         profile["agent_sessions"][0]["is_processing"] = "-true-" in mode
                         if "-stop-late-" in mode or mode.endswith("-stop-alias"):
@@ -717,6 +722,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             if endpoint == "api/v1/subscribe/fork":
                 self.subscribe_fork_endpoint(name, body)
+                return
+            if endpoint == "api/v1/message/agent/sessions/prepare":
+                self.agent_history_prepare(name, body)
                 return
             if endpoint == "api/v1/message/agent/callback":
                 self.agent_callback_endpoint(name, body)
@@ -886,6 +894,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/subscribe/popular",
             "api/v1/subscribe/shares",
             "api/v1/message/agent/commands",
+            "api/v1/message/agent/history-capabilities",
             "api/v1/message/agent/sessions",
             "api/v1/dashboard/cpu",
             "api/v1/dashboard/network",
@@ -1004,6 +1013,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "image_url": "https://images.example.test/111/poster.png",
                 "overview": "专注于影视原声与器乐编排的合成艺人。",
             }
+        elif endpoint == "api/v1/message/agent/history-capabilities":
+            if not mode.startswith("agent-v2-"):
+                self.reply(404, {"success": False, "message": "旧服务没有此接口"})
+                return
+            value = {"history_versions": [2]}
         elif endpoint == "api/v1/message/agent/commands":
             value = [
                 {"command": "/search", "description": "搜索影视资源"},
@@ -1026,6 +1040,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.reply(404, {"success": False})
                 return
             value = dict(matched)
+            if mode.startswith("agent-v2-"):
+                self.agent_history_detail(profile, value, query)
+                return
             if self.agent_processing_boundary_detail(name, mode, sid):
                 return
             if (mode.startswith("agent-processing-") or mode == "agent-malformed-event") and (
@@ -3206,6 +3223,81 @@ export async function get(moduleName) {
                           else "data: [DONE]\n\n").encode())
         self.wfile.flush()
 
+    history_header = "X-MoviePilot-Agent-History"
+    history_epoch = "00000000-0000-4000-8000-000000000001"
+    history_server = "00000000-0000-4000-8000-000000000003"
+
+    def agent_history_prepare(self, name, body):
+        """只有全新会话首发允许准备，将客户端别名替换为服务端规范身份。"""
+        profile = self.server.profiles[name]
+        profile["counts"]["POST api/v1/message/agent/sessions/prepare"] += 1
+        payload = json.loads(body)
+        if (profile["mode"] != "agent-v2-new" or self.headers.get(self.history_header) != "2"
+                or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}"
+                or set(payload) != {"session_id"} or not payload["session_id"].startswith("ios-")):
+            self.reply(400, {"success": False})
+            return
+        with self.server.lock:
+            profile["agent_seed"] = payload["session_id"]
+            row = agent_processing_history("canonical", False)
+            row["client_session_id"] = profile["agent_seed"]
+            profile["agent_sessions"] = [row]
+        self.agent_history_detail(profile, dict(row), {})
+
+    def agent_history_detail(self, profile, row, query):
+        """断线首查保留旧快照，下一次按原轮次查询才交付已提交的两条消息。"""
+        turn = profile.get("agent_turn")
+        expected = {"client_turn_id": [turn]} if turn else {}
+        if self.headers.get(self.history_header) != "2" or query != expected:
+            self.reply(400, {"success": False})
+            return
+        receipts = []
+        version = "10"
+        if turn:
+            with self.server.lock:
+                profile["counts"]["agent-history-queries"] += 1
+                count = profile["counts"]["agent-history-queries"]
+            receipt = {"client_turn_id": turn, "display_state": "accepted", "server_turn_id": self.history_server,
+                       "commit_revision": None, "message_ids": []}
+            if count == 1 and profile["mode"] == "agent-v2-new":
+                receipt = {"client_turn_id": turn, "display_state": "unknown"}
+            elif count >= 2:
+                version = "11"
+                receipt.update(display_state="committed", commit_revision=version, message_ids=["u", "a"])
+                row["messages"] = row["messages"] + [
+                    {"id": "u", "role": "user", "content": "history-test", "createdAt": 2},
+                    {"id": "a", "role": "assistant", "content": "版本回执已确认", "createdAt": 3}]
+                row["message_count"] = len(row["messages"])
+            receipts.append(receipt)
+        row["history_meta"] = {"version": 2, "display_epoch": self.history_epoch, "display_revision": version,
+                               "turn_receipts": receipts}
+        self.reply(200, {"success": True, "message": "", "data": row}, {self.history_header: "2"})
+
+    def agent_history_stream(self, profile, payload):
+        """核对协商头、规范身份及实例。新会话在首帧前断开，已有会话在正文中断开。"""
+        turn = payload.get("client_turn_id", "")
+        sid = profile["agent_sessions"][0]["session_id"] if profile["agent_sessions"] else None
+        if (self.headers.get(self.history_header) != "2" or self.headers.get("X-MoviePilot-Agent-Interaction") != "1"
+                or payload.get("session_id") != sid or payload.get("text") != "history-test"
+                or payload.get("expected_display_epoch") != self.history_epoch
+                or not re.fullmatch(r"[0-9a-f-]{36}", turn) or str(uuid.UUID(turn)) != turn):
+            self.reply(400, {"success": False})
+            return
+        with self.server.lock:
+            profile["agent_turn"] = turn
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header(self.history_header, "2")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if profile["mode"] == "agent-v2-existing":
+            self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": "a", "turn": {
+                "client_turn_id": turn, "display_state": "accepted", "server_turn_id": self.history_server,
+                "display_epoch": self.history_epoch, "display_revision": "10", "input_message_id": "u",
+                "commit_revision": None, "message_ids": [], "replayed": False}})
+            self.write_agent_frame({"type": "delta", "assistant_message_id": "a", "content": "断流前的正文"})
+        self.close_connection = True
+
     def agent_stream_endpoint(self, name, body):
         """以服务端身份发送真实事件形状，结束后由夹具自行持久化，禁止依赖客户端整段回写。"""
         with self.server.lock:
@@ -3224,6 +3316,9 @@ export async function get(moduleName) {
                 raise ValueError("invalid stream input")
         except (ValueError, TypeError, AttributeError):
             self.reply(422, {"success": False})
+            return
+        if mode.startswith("agent-v2-"):
+            self.agent_history_stream(profile, payload)
             return
         if self.agent_processing_concurrent_stream(name, mode, payload, ordinal):
             return
