@@ -323,7 +323,7 @@ test('切换到音乐订阅时按音乐范围读取站点，返回常规列表�
   })
   await repo.fetchSites(true)
   await repo.fetchSites(false)
-  assert.deepEqual(requests, [['site/rss', 'music', undefined], ['site', undefined, true]])
+  assert.deepEqual(requests, [['site/rss', 'music', false], ['site', undefined, true]])
 })
 
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
