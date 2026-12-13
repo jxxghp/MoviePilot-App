@@ -1,5 +1,6 @@
 package com.moviepilot.media.playinfo
 
+import android.util.Log
 import com.moviepilot.media.MediaPlaybackRequest
 import java.net.HttpURLConnection
 import java.net.URL
@@ -14,6 +15,16 @@ import org.json.JSONObject
  *
  * 只在面板首次打开时拉取，并按 服务器+条目+媒体源 缓存，避免每次打开都打服务器。
  */
+data class EmbyAudioStream(
+    val language: String? = null,
+    val title: String? = null,
+    val codec: String? = null,
+    val channels: Int? = null,
+    val channelLayout: String? = null,
+    val bitDepth: Int? = null,
+    val spatialFormat: String? = null,
+)
+
 data class EmbyStreamInfo(
     val container: String? = null,
     val videoRangeType: String? = null,
@@ -28,6 +39,8 @@ data class EmbyStreamInfo(
     val channelLayout: String? = null,
     val audioBitDepth: Int? = null,
     val audioSpatialFormat: String? = null,
+    /** 该媒体源的全部音轨，面板按当前播放轨匹配，多音轨时不会取错位深。 */
+    val audioStreams: List<EmbyAudioStream> = emptyList(),
 )
 
 private val embyInfoCache = ConcurrentHashMap<String, EmbyStreamInfo>()
@@ -41,6 +54,11 @@ suspend fun fetchEmbyStreamInfo(request: MediaPlaybackRequest): EmbyStreamInfo? 
     embyInfoCache[cacheKey]?.let { return it }
     return withContext(Dispatchers.IO) {
         val info = runCatching { probe(request) }.getOrNull()
+        Log.i(
+            "PlaybackInfo",
+            "probe item=${request.itemId} serverType=${request.serverType} ok=${info != null} " +
+                "audioBitDepth=${info?.audioBitDepth} audioStreams=${info?.audioStreams?.size}",
+        )
         if (info != null) embyInfoCache[cacheKey] = info
         info
     }
@@ -79,12 +97,33 @@ private fun pickSource(json: JSONObject, mediaSourceId: String): JSONObject? {
 
 private fun parseSource(source: JSONObject): EmbyStreamInfo {
     val streams = source.optJSONArray("MediaStreams") ?: return EmbyStreamInfo()
-    val video = (0 until streams.length())
-        .mapNotNull { streams.optJSONObject(it) }
-        .firstOrNull { it.optString("Type").equals("Video", ignoreCase = true) }
-    val audio = (0 until streams.length())
-        .mapNotNull { streams.optJSONObject(it) }
-        .firstOrNull { it.optString("Type").equals("Audio", ignoreCase = true) }
+    val objects = (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }
+    val video = objects.firstOrNull { it.optString("Type").equals("Video", ignoreCase = true) }
+    val audios = objects.filter { it.optString("Type").equals("Audio", ignoreCase = true) }
+    val audio = audios.firstOrNull()
+    val audioStreams = audios.map { stream ->
+        EmbyAudioStream(
+            language = stream.optString("Language").takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) },
+            title = stream.optString("DisplayTitle").takeIf { it.isNotBlank() }
+                ?: stream.optString("Title").takeIf { it.isNotBlank() },
+            codec = stream.optString("Codec").takeIf { it.isNotBlank() },
+            channels = stream.optInt("Channels", 0).takeIf { it > 0 },
+            channelLayout = stream.optString("ChannelLayout").takeIf { it.isNotBlank() },
+            bitDepth = stream.optInt("BitDepth", 0).takeIf { it > 0 },
+            spatialFormat = stream.optString("AudioSpatialFormat").takeIf {
+                it.isNotBlank() && !it.equals("None", ignoreCase = true)
+            },
+        )
+    }
+    if (audios.isNotEmpty()) {
+        Log.i(
+            "PlaybackInfo",
+            "emby audio streams=" + audioStreams.joinToString("; ") {
+                "lang=${it.language} title=${it.title} ch=${it.channels} " +
+                    "layout=${it.channelLayout} bit=${it.bitDepth} codec=${it.codec}"
+            },
+        )
+    }
     return EmbyStreamInfo(
         container = source.optString("Container").takeIf { it.isNotBlank() },
         videoRangeType = video?.optString("VideoRangeType")?.takeIf { it.isNotBlank() }
@@ -103,6 +142,7 @@ private fun parseSource(source: JSONObject): EmbyStreamInfo {
         audioSpatialFormat = audio?.optString("AudioSpatialFormat")?.takeIf {
             it.isNotBlank() && !it.equals("None", ignoreCase = true)
         },
+        audioStreams = audioStreams,
     )
 }
 
@@ -115,9 +155,14 @@ private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? 
         headers.forEach { (key, value) -> runCatching { setRequestProperty(key, value) } }
     }
     return try {
-        if (connection.responseCode !in 200..299) return null
-        val text = connection.inputStream.bufferedReader().use { it.readText() }
-        JSONObject(text)
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            Log.i("PlaybackInfo", "probe http=$code $url")
+            null
+        } else {
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(text)
+        }
     } catch (_: Exception) {
         null
     } finally {

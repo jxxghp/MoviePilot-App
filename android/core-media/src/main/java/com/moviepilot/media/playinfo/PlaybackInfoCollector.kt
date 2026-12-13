@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
+import android.util.Log
 import android.view.Display
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,6 +79,7 @@ fun rememberPlaybackInfoSnapshot(
 
     var snapshot by remember { mutableStateOf(PlaybackInfoSnapshot()) }
     var embyInfo by remember(request.itemId, request.mediaSourceId) { mutableStateOf<EmbyStreamInfo?>(null) }
+    var lastLoggedBitDepth by remember(request.url) { mutableStateOf<String?>(null) }
     LaunchedEffect(visible, request.itemId, request.mediaSourceId) {
         if (!visible || embyInfo != null) return@LaunchedEffect
         embyInfo = runCatching { fetchEmbyStreamInfo(request) }.getOrNull()
@@ -85,6 +87,7 @@ fun rememberPlaybackInfoSnapshot(
     // refreshKey 用于切轨/切内核后立即刷新，不必等下一次 500ms 轮询。
     LaunchedEffect(visible, isMpvActive, exoPlayer, mpvEngine, request.url, refreshKey) {
         if (!visible) return@LaunchedEffect
+        var sampledMpvFormat: String? = null
         while (true) {
             // 任何一次采集失败（播放器刚释放、mpv 尚未初始化）都不能终止轮询，否则数值会永久停在 “—”。
             val latest = runCatching {
@@ -93,6 +96,7 @@ fun rememberPlaybackInfoSnapshot(
                 } else {
                     emptyMap()
                 }
+                sampledMpvFormat = mpvValues["audio-params/format"]
                 collectPlaybackInfo(
                     context = context,
                     request = request,
@@ -104,7 +108,19 @@ fun rememberPlaybackInfoSnapshot(
                     embyInfo = embyInfo,
                 )
             }.getOrNull()
-            if (latest != null) snapshot = latest
+            if (latest != null) {
+                snapshot = latest
+                // 只在位深变化时记一行，便于现场定位“为什么显示 —”。
+                val bitDepth = latest.audioRows.firstOrNull { it.label == "位深" }?.value
+                if (bitDepth != lastLoggedBitDepth) {
+                    lastLoggedBitDepth = bitDepth
+                    Log.i(
+                        "PlaybackInfo",
+                        "audio bitDepth=$bitDepth mpv=$isMpvActive mpvFormat=$sampledMpvFormat " +
+                            "emby=${embyInfo?.audioBitDepth} streams=${embyInfo?.audioStreams?.size}",
+                    )
+                }
+            }
             delay(500L)
         }
     }
@@ -372,18 +388,22 @@ private fun buildAudioRows(
     } else {
         format?.bitrate?.takeIf { it > 0 }?.toLong()
     }
-    val language = if (isMpvActive) {
+    val langRaw = if (isMpvActive) {
         mpv["current-tracks/audio/lang"]
     } else {
         format?.language
-    }?.let(::languageLabel)
-    val title = if (isMpvActive) mpv["current-tracks/audio/title"] else format?.label
+    }
+    val titleRaw = if (isMpvActive) mpv["current-tracks/audio/title"] else format?.label
+    val language = langRaw?.let(::languageLabel)
+    val title = titleRaw
+    // 多音轨时按当前播放轨的语言/标题从 Emby 静态信息里挑对应流，避免取第一条的位深。
+    val embyAudio = embyInfo?.let { pickEmbyAudioStream(it, langRaw, titleRaw) }
     // 优先 Emby 的源位深；mpv 的采样格式是解码后位深，标注「解码」避免误导。
-    val bitDepth = embyInfo?.audioBitDepth?.let { "$it bit" }
+    val bitDepth = (embyAudio?.bitDepth ?: embyInfo?.audioBitDepth)?.let { "$it bit" }
         ?: if (isMpvActive) {
             mpv["audio-params/format"]?.let(::audioSampleFormatLabel)?.let { "$it (解码)" }
         } else {
-            null
+            media3PcmBitDepth(format)
         }
 
     return listOf(
@@ -411,6 +431,39 @@ private fun channelCountFromLayout(layout: String?): Int? {
     if (parts.isEmpty()) return null
     // 7.1.2 = 7 + 1 + 2；2.0 = 2。
     return parts.sum()
+}
+
+/** 按当前播放轨的语言、标题匹配 Emby 音轨；都匹配不上时取第一条带位深的音轨。 */
+private fun pickEmbyAudioStream(
+    info: EmbyStreamInfo,
+    language: String?,
+    title: String?,
+): EmbyAudioStream? {
+    val streams = info.audioStreams
+    if (streams.isEmpty()) return null
+    val lang = language?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it != "und" }
+    val titleKey = title?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+    return streams.firstOrNull { stream ->
+        lang != null && stream.language?.lowercase(Locale.US) == lang &&
+            (titleKey == null || stream.title?.lowercase(Locale.US)?.contains(titleKey) == true)
+    } ?: streams.firstOrNull { stream ->
+        titleKey != null && stream.title?.lowercase(Locale.US)?.contains(titleKey) == true
+    } ?: streams.firstOrNull { stream ->
+        lang != null && stream.language?.lowercase(Locale.US) == lang
+    } ?: streams.firstOrNull { it.bitDepth != null }
+}
+
+/** Media3 播放 PCM 时的真实位深；压缩格式拿不到，由 Emby 静态信息补。 */
+private fun media3PcmBitDepth(format: Format?): String? {
+    if (format == null || format.sampleMimeType != "audio/raw") return null
+    return when (format.pcmEncoding) {
+        C.ENCODING_PCM_8BIT -> "8 bit"
+        C.ENCODING_PCM_16BIT -> "16 bit"
+        C.ENCODING_PCM_24BIT -> "24 bit"
+        C.ENCODING_PCM_32BIT -> "32 bit"
+        C.ENCODING_PCM_FLOAT -> "32 bit (float)"
+        else -> null
+    }
 }
 
 private fun buildRealtimeRows(
@@ -557,12 +610,18 @@ private fun bitDepthFromPixelFormat(pixelFormat: String): Int? {
     }
 }
 
-private fun audioSampleFormatLabel(format: String): String? = when {
-    format.startsWith("s32") || format.startsWith("flt") -> "32 bit"
-    format.startsWith("s24") -> "24 bit"
-    format.startsWith("s16") -> "16 bit"
-    format.startsWith("u8") -> "8 bit"
-    else -> null
+private fun audioSampleFormatLabel(format: String): String? {
+    // mpv 采样格式带 p 后缀表示 planar，如 floatp / s16p，先去掉再判断。
+    val key = format.lowercase(Locale.US).removeSuffix("p")
+    return when {
+        key.startsWith("double") -> "64 bit"
+        key.startsWith("float") || key.startsWith("flt") -> "32 bit"
+        key.startsWith("s32") -> "32 bit"
+        key.startsWith("s24") -> "24 bit"
+        key.startsWith("s16") || key.startsWith("u16") -> "16 bit"
+        key.startsWith("s8") || key.startsWith("u8") -> "8 bit"
+        else -> null
+    }
 }
 
 private fun transferLabel(transfer: String): String? = when {
