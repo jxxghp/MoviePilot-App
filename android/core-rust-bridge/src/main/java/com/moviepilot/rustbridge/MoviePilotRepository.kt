@@ -3614,6 +3614,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 dlspeed = obj.str("dlspeed") ?: "0 B/s",
                 leftTime = obj.str("left_time") ?: "",
                 poster = resolveImageUrl(media?.str("poster") ?: media?.str("backdrop"), maxWidth = 360),
+                media = downloadTaskMedia(obj) { resolveImageUrl(it, maxWidth = 360) },
+                trackerHost = downloadTaskTrackerHost(obj),
             )
         }
     }

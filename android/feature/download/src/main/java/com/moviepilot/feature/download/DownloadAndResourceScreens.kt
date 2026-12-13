@@ -1358,10 +1358,10 @@ fun ResourceSearchScreen(
 }
 
 /**
- * 正在下载管理页（统一升级为 `ExpressiveTintedScaffold` + 4s 实时轮询 + 真实启停/删除/下载器筛选）：
+ * 正在下载管理页（统一升级为 `ExpressiveTintedScaffold` + 3s 实时轮询 + 真实启停/删除/下载器筛选）：
  * - 真实对接 `GET /api/v1/download/`、`GET /api/v1/download/start/{hash}`、`GET /api/v1/download/stop/{hash}` 与 `DELETE /api/v1/download/{hash}`；
  * - 展示 qBittorrent / Transmission / rTorrent 下载器品牌图标；
- * - 页面前台可见期间每 4 秒自动无感轮询进度与速度。
+ * - 页面前台可见期间每 3 秒自动无感轮询进度与速度。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -1385,6 +1385,29 @@ fun DownloadsScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var confirmDeleteTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
     var actionSheetTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
+    var settingsTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
+    // 同一下载器的 hash 才构成任务身份；忙碌状态同步写入，防止下一次重组前重复点按。
+    val pendingTaskActions = remember { mutableStateMapOf<Pair<String, String>, String>() }
+    fun taskKey(task: DownloadTaskDto) = task.downloader to task.hash
+    fun toggleTask(target: DownloadTaskDto) {
+        val key = taskKey(target)
+        if (pendingTaskActions.containsKey(key)) return
+        pendingTaskActions[key] = "toggle"
+        scope.launch {
+            val message = try {
+                val paused = target.state != "downloading"
+                val (ok, msg) = if (paused) repository.startDownload(target.hash, target.downloader)
+                    else repository.stopDownload(target.hash, target.downloader)
+                if (ok) tasks = tasks.map {
+                    if (taskKey(it) == key) it.copy(state = if (paused) "downloading" else "paused") else it
+                }
+                msg
+            } finally {
+                pendingTaskActions.remove(key)
+            }
+            snackbar?.showSnackbar(message)
+        }
+    }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -1403,7 +1426,7 @@ fun DownloadsScreen(
         reloadTasks(showSpinner = tasks.isEmpty())
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                delay(4_000L)
+                delay(3_000L)
                 tasks = repository.fetchDownloads(selectedDownloaderFilter)
             }
         }
@@ -1460,7 +1483,7 @@ fun DownloadsScreen(
                                 Text("当前没有正在下载的任务", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(
                                     if (selectedDownloaderFilter != null) "下载器「$selectedDownloaderFilter」暂无活动种子，可右上角切换为全部下载器。"
-                                    else "新添加的种子或订阅下载会实时显示在这里（每 4 秒自动刷新）。",
+                                    else "新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。",
                                     color = colors.textSecondary,
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center,
@@ -1477,12 +1500,15 @@ fun DownloadsScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(tasks, key = { "${it.downloader}-${it.hash}-${it.title}" }) { task ->
-                        val isPaused = task.state.contains("pause", ignoreCase = true) ||
-                            task.state.contains("stop", ignoreCase = true)
-                        val dlCfg = downloaders.firstOrNull { it.name.equals(task.downloader, ignoreCase = true) }
-                        CinematicPanel(
-                            padding = 14.dp,
-                            showsShadow = false,
+                        val pending = pendingTaskActions[taskKey(task)]
+                        DownloadTaskCard(
+                            task = task,
+                            onToggle = { toggleTask(task) },
+                            onSettings = { if (pending == null) settingsTask = task },
+                            onDelete = { if (pending == null) confirmDeleteTask = task },
+                            actionPending = pending != null,
+                            togglePending = pending == "toggle",
+                            deletePending = pending == "delete",
                             modifier = Modifier.combinedClickable(
                                 onClick = { actionSheetTask = task },
                                 onLongClick = {
@@ -1490,105 +1516,7 @@ fun DownloadsScreen(
                                     actionSheetTask = task
                                 },
                             ),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        NativeEntityLogo(
-                                            kind = "downloader",
-                                            value = dlCfg?.type?.ifBlank { task.downloader } ?: task.downloader,
-                                            size = 34.dp,
-                                            cornerRadius = 9.dp,
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = task.name.ifBlank { task.title },
-                                                color = colors.textPrimary,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = listOfNotNull(
-                                                    task.downloader.takeIf { it.isNotBlank() },
-                                                    task.siteName.takeIf { it.isNotBlank() },
-                                                    formatBytes(task.size),
-                                                ).joinToString(" · "),
-                                                color = colors.textSecondary,
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    Row {
-                                        IconButton(onClick = {
-                                            scope.launch {
-                                                val (ok, msg) = if (isPaused) {
-                                                    repository.startDownload(task.hash, task.downloader)
-                                                } else {
-                                                    repository.stopDownload(task.hash, task.downloader)
-                                                }
-                                                if (ok) {
-                                                    val next = if (isPaused) "downloading" else "paused"
-                                                    tasks = tasks.map { if (it.hash == task.hash) it.copy(state = next) else it }
-                                                }
-                                                snackbar?.showSnackbar(msg)
-                                            }
-                                        }) {
-                                            Icon(
-                                                if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                                contentDescription = if (isPaused) "恢复下载" else "暂停下载",
-                                                tint = colors.textPrimary,
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.chipFill),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth((task.progress / 100.0).toFloat().coerceIn(0.02f, 1f))
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isPaused) colors.warning else colors.accent),
-                                    )
-                                }
-
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = colors.success, modifier = Modifier.size(14.dp))
-                                            Text(task.dlspeed, color = colors.success, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = colors.info, modifier = Modifier.size(14.dp))
-                                            Text(task.upspeed, color = colors.info, fontSize = 12.sp)
-                                        }
-                                    }
-                                    Text(
-                                        text = "${String.format("%.1f", task.progress)}% · ${task.leftTime.ifBlank { if (isPaused) "已暂停" else "下载中" }}",
-                                        color = colors.textMuted,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -1638,9 +1566,10 @@ fun DownloadsScreen(
     }
 
     // 下载任务快捷操作底部菜单（点击或长按任务卡片呼出）
-    actionSheetTask?.let { target ->
-        val paused = target.state.contains("pause", ignoreCase = true) ||
-            target.state.contains("stop", ignoreCase = true)
+    actionSheetTask?.let { selectedTask ->
+        val target = tasks.firstOrNull { taskKey(it) == taskKey(selectedTask) } ?: selectedTask
+        val paused = target.state != "downloading"
+        val actionPending = pendingTaskActions.containsKey(taskKey(target))
         val displayTitle = target.name.ifBlank { target.title }
         NativeGlassSheet(onDismissRequest = { actionSheetTask = null }) {
             Column(
@@ -1661,20 +1590,9 @@ fun DownloadsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !actionPending) {
                                     actionSheetTask = null
-                                    scope.launch {
-                                        val (ok, msg) = if (paused) {
-                                            repository.startDownload(target.hash, target.downloader)
-                                        } else {
-                                            repository.stopDownload(target.hash, target.downloader)
-                                        }
-                                        if (ok) {
-                                            val next = if (paused) "downloading" else "paused"
-                                            tasks = tasks.map { if (it.hash == target.hash) it.copy(state = next) else it }
-                                        }
-                                        snackbar?.showSnackbar(msg)
-                                    }
+                                    toggleTask(target)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1682,6 +1600,21 @@ fun DownloadsScreen(
                         ) {
                             Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
                             Text(if (paused) "恢复下载任务" else "暂停下载任务", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
+                        HorizontalDivider(color = colors.divider)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !actionPending && target.hash.isNotEmpty()) {
+                                    actionSheetTask = null
+                                    settingsTask = target
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(DownloadTaskIcons.Settings, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                            Text("任务设置", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = colors.divider)
                         Row(
@@ -1706,7 +1639,7 @@ fun DownloadsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !actionPending) {
                                     actionSheetTask = null
                                     confirmDeleteTask = target
                                 }
@@ -1724,12 +1657,24 @@ fun DownloadsScreen(
         }
     }
 
+    settingsTask?.let { target ->
+        DownloadTaskSettingsDialog(
+            task = target,
+            repository = repository,
+            onDismiss = { settingsTask = null },
+            onSaved = {
+                settingsTask = null
+                scope.launch { reloadTasks() }
+            },
+        )
+    }
+
     // 删除下载任务二次确认弹窗
     confirmDeleteTask?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeleteTask = null },
-            title = { Text("确认移除下载任务") },
-            text = { Text("确定要从下载器「${target.downloader}」中移除任务「${target.name.ifBlank { target.title }}」吗？") },
+            title = { Text("确认删除下载任务及文件") },
+            text = { Text("确定要从下载器「${target.downloader}」中删除任务「${target.name.ifBlank { target.title }}」及其源文件吗？此操作不可撤销。") },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteTask = null }) { Text("取消") }
             },
@@ -1737,15 +1682,21 @@ fun DownloadsScreen(
                 TextButton(onClick = {
                     val deleting = target
                     confirmDeleteTask = null
+                    val key = taskKey(deleting)
+                    if (pendingTaskActions.containsKey(key)) return@TextButton
+                    pendingTaskActions[key] = "delete"
                     scope.launch {
-                        val (ok, msg) = repository.removeDownload(deleting.hash, deleting.downloader)
-                        if (ok) {
-                            tasks = tasks.filterNot { it.hash == deleting.hash }
+                        val message = try {
+                            val (ok, msg) = repository.removeDownload(deleting.hash, deleting.downloader)
+                            if (ok) tasks = tasks.filterNot { taskKey(it) == key }
+                            msg
+                        } finally {
+                            pendingTaskActions.remove(key)
                         }
-                        snackbar?.showSnackbar(msg)
+                        snackbar?.showSnackbar(message)
                     }
                 }) {
-                    Text("确认移除", color = colors.danger)
+                    Text("确认删除", color = colors.danger)
                 }
             },
         )

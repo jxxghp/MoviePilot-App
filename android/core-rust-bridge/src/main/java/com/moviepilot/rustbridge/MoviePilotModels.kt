@@ -174,6 +174,24 @@ data class DownloadTaskDto(
     val dlspeed: String = "0 B/s",
     @SerialName("left_time") val leftTime: String = "",
     val poster: String? = null,
+    /** 下载管理卡片的识别元数据；不替换既有 name / poster，避免改变其它页面。 */
+    val media: DownloadTaskMediaDto? = null,
+    /** 只保留首个可解析 Tracker 的主机名，绝不将完整地址或 passkey 传入展示层。 */
+    val trackerHost: String = "",
+)
+
+/** 下载任务中后端已识别的媒体信息；poster 已经过仓库的统一图片代理解析。 */
+@Serializable
+data class DownloadTaskMediaDto(
+    val title: String = "",
+    val type: String = "",
+    val season: String = "",
+    val episode: String = "",
+    @SerialName("site_name") val siteName: String = "",
+    val poster: String? = null,
+    /** JS 中空数字数组仍为真；单独保留，避免字符串化后丢失类型推断和 join 空位。 */
+    val seasonIsEmptyArray: Boolean = false,
+    val episodeIsEmptyArray: Boolean = false,
 )
 
 /** 整理历史记录。 */
