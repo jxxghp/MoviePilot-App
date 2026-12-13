@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -933,6 +934,8 @@ private class PlayerSessionState(
     var blurayTitleEnded by mutableStateOf(false)
     var mpvAudioTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var mpvSubtitleTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
+    /** 播放器内字幕时间差（秒）；每次播放重置，仅 MPV 内核生效。 */
+    var subtitleDelaySeconds by mutableFloatStateOf(0f)
     var positionMs by mutableLongStateOf(bestInitialResumeMs.coerceAtLeast(0L))
     var durationMs by mutableLongStateOf(1L)
     var activePreferredAudioLang by mutableStateOf(request.preferredAudioLang)
@@ -1190,6 +1193,29 @@ private class PlayerRuntimeController(
             }
         }
         return null
+    }
+
+    /** 播放器内调整字幕字号：写回全局偏好，MPV 与原生内核都实时生效。 */
+    fun setSubtitleScale(scale: Float) {
+        playbackPrefs.updateSubtitleScale(scale)
+        if (isMpvActive) session.mpvEngineHolder?.setSubtitleScale(playbackPrefs.subtitleScale)
+    }
+
+    /** 播放器内调整字幕时间差；仅 MPV 内核支持，原生内核不提供该能力。 */
+    fun setSubtitleDelay(delaySeconds: Float) {
+        if (!isMpvActive) return
+        val clamped = delaySeconds.coerceIn(-5f, 5f)
+        session.subtitleDelaySeconds = clamped
+        session.mpvEngineHolder?.setSubtitleDelay(clamped)
+    }
+
+    /** 重置本轮字幕调节：字号回 100%，时间差回 0。 */
+    fun resetSubtitleAdjustments() {
+        setSubtitleScale(1.0f)
+        if (isMpvActive) {
+            session.subtitleDelaySeconds = 0f
+            session.mpvEngineHolder?.setSubtitleDelay(0f)
+        }
     }
 
     fun dispatchVideoSync(
@@ -2445,6 +2471,8 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             deferRemoteSubtitlesToPrefetcher = true,
         )
         engine.setResizeMode(ui.resizeModeIndex)
+        // 内核热切换或重新起播后恢复本轮字幕时间差。
+        engine.setSubtitleDelay(session.subtitleDelaySeconds)
         session.mpvEngineHolder = engine
         onDispose {
             val isEngineSwitch = session.suppressStopForEngineSwitchRef.compareAndSet(true, false)
@@ -4531,7 +4559,9 @@ private fun NativeVideoPlayerStage(
             .fillMaxSize()
             .background(Color.Black)
             .then(remoteModifier)
-            .pointerInput(ui.isLocked, controller.speedIndex) {
+            .pointerInput(ui.isLocked, controller.speedIndex, ui.anySheetOpen) {
+                // 抽屉打开时手势全部让给弹层，避免穿透触发音量/亮度/快进等播放器手势。
+                if (ui.anySheetOpen) return@pointerInput
                 detectTapGestures(
                     onPress = {
                         try {
@@ -4582,7 +4612,7 @@ private fun NativeVideoPlayerStage(
                 )
             }
             .then(
-                if (!ui.isLocked) {
+                if (!ui.isLocked && !ui.anySheetOpen) {
                     Modifier.pointerInput(Unit) {
                         var startX = 0f
                         var mode = 0
@@ -4897,6 +4927,29 @@ private fun NativeVideoPlayerStage(
             controller.addLocalSubtitleFromUri(pickedUri, resumeAfterPick = resumeAfterSubtitlePick)
             resumeAfterSubtitlePick = false
         }
+        // 当前字幕类型：位图（PGS / VobSub）不能调字号，ASS 缩放会伴随定位微调。
+        val selectedSubtitleChoice = subtitleChoices.firstOrNull { it.selected }
+        val selectedSubtitleCodec = when {
+            selectedSubtitleChoice == null -> ""
+            controller.isMpvActive ->
+                session.mpvSubtitleTracks.firstOrNull { it.isSelected }?.codec.orEmpty()
+            else ->
+                selectedSubtitleChoice.group
+                    ?.getTrackFormat(selectedSubtitleChoice.trackIndex)
+                    ?.sampleMimeType.orEmpty()
+        }
+        val selectedExternalSubUrl = selectedSubtitleChoice?.externalSub?.url?.lowercase().orEmpty()
+        val bitmapSubtitle = selectedSubtitleCodec.contains("pgs", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("vobsub", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("dvd_subtitle", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("dvb_subtitle", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("dvbsubs", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("xsub", ignoreCase = true) ||
+            selectedExternalSubUrl.endsWith(".sup")
+        val assSubtitle = selectedSubtitleCodec.contains("ass", ignoreCase = true) ||
+            selectedSubtitleCodec.contains("ssa", ignoreCase = true) ||
+            selectedExternalSubUrl.endsWith(".ass") ||
+            selectedExternalSubUrl.endsWith(".ssa")
         VideoSubtitleRightDrawer(
             visible = ui.showSubtitleSheet,
             choices = subtitleChoices,
@@ -4906,6 +4959,14 @@ private fun NativeVideoPlayerStage(
             } else {
                 null
             },
+            isMpvActive = controller.isMpvActive,
+            subtitleScale = controller.playbackPrefs.subtitleScale,
+            subtitleDelaySeconds = session.subtitleDelaySeconds,
+            bitmapSubtitle = bitmapSubtitle,
+            assSubtitle = assSubtitle,
+            onScaleChange = { controller.setSubtitleScale(it) },
+            onDelayChange = { controller.setSubtitleDelay(it) },
+            onReset = { controller.resetSubtitleAdjustments() },
             onSelectChoice = { choice ->
                 val blockDiscSwitch = request.preferDiscSubtitle && bluraySessionActive &&
                     (choice.isEmbedded || choice.externalSub == null)
@@ -5104,6 +5165,8 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
         }
     } else {
         val useTexture = controller.playbackPrefs.surfaceType == "texture"
+        // 在组合作用域读取字号，播放器内调节后能立即重组并刷新字幕大小。
+        val subtitleScale = controller.playbackPrefs.subtitleScale
         AndroidView(
             factory = { ctx ->
                 val layoutId = if (useTexture) R.layout.mp_player_view_texture else R.layout.mp_player_view_surface
@@ -5117,7 +5180,7 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                     keepScreenOn = true
                     player = controller.exoPlayer
                     subtitleView?.setFractionalTextSize(
-                        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * controller.playbackPrefs.subtitleScale,
+                        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale,
                     )
                     // 原生内核字幕字体：优先使用设置里导入的第一个字体，缺字时由系统字体回退。
                     SubtitleFontStore.primaryTypeface(ctx)?.let { typeface ->
@@ -5142,7 +5205,7 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
                 if (pv.player !== controller.exoPlayer) pv.player = controller.exoPlayer
                 pv.resizeMode = VIDEO_RESIZE_MODES[ui.resizeModeIndex].first
                 pv.subtitleView?.setFractionalTextSize(
-                    SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * controller.playbackPrefs.subtitleScale,
+                    SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale,
                 )
             },
             modifier = surfaceModifier,
@@ -6162,21 +6225,42 @@ private fun VideoQueueRightDrawer(
                         .background(if (current) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
                         .remoteFocusHighlight(RoundedCornerShape(11.dp))
                         .clickable { onSelectEpisode(idx) }
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "E%02d".format(idx + 1),
-                        color = if (current) Color(0xFF4DD0E1) else Color.White.copy(alpha = 0.56f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    // 标题本身已带 E01 / S01E01，这里不再重复集号。
+                    // 分集剧照：优先取队列项的 artworkUrl，缺图时用播放占位。
+                    Box(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val thumb = ep.artworkUrl
+                        if (!thumb.isNullOrBlank()) {
+                            AsyncImage(
+                                model = thumb,
+                                contentDescription = ep.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = ep.title,
                             color = Color.White,
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -6200,18 +6284,57 @@ private fun VideoSubtitleRightDrawer(
     choices: List<ResolvedTrackChoice>,
     safePlayerInsets: WindowInsets,
     hint: String? = null,
+    isMpvActive: Boolean,
+    subtitleScale: Float,
+    subtitleDelaySeconds: Float,
+    bitmapSubtitle: Boolean,
+    assSubtitle: Boolean,
+    onScaleChange: (Float) -> Unit,
+    onDelayChange: (Float) -> Unit,
+    onReset: () -> Unit,
     onSelectChoice: (ResolvedTrackChoice) -> Unit,
     onAddSubtitle: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val disableChoice = choices.firstOrNull { it.isDisable }
     val trackChoices = choices.filterNot { it.isDisable }
+    var showSettings by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) { if (!visible) showSettings = false }
+    // 遥控器焦点：进入设置落在「返回」，返回列表落在「字幕设置」入口，避免焦点丢失。
+    val settingsEntryFocus = remember { FocusRequester() }
+    val settingsBackFocus = remember { FocusRequester() }
+    var settingsOpenedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, showSettings) {
+        if (!visible) return@LaunchedEffect
+        delay(80)
+        if (showSettings) {
+            settingsOpenedOnce = true
+            runCatching { settingsBackFocus.requestFocus() }
+        } else if (settingsOpenedOnce) {
+            runCatching { settingsEntryFocus.requestFocus() }
+        }
+    }
     VideoRightSideDrawer(
         visible = visible,
-        title = "选择字幕轨道",
+        title = if (showSettings) "字幕设置" else "选择字幕轨道",
         safePlayerInsets = safePlayerInsets,
         onDismiss = onDismiss,
+        widthOverride = 264.dp,
     ) {
+        if (showSettings) {
+            SubtitleAdjustContent(
+                isMpvActive = isMpvActive,
+                subtitleScale = subtitleScale,
+                subtitleDelaySeconds = subtitleDelaySeconds,
+                bitmapSubtitle = bitmapSubtitle,
+                assSubtitle = assSubtitle,
+                onScaleChange = onScaleChange,
+                onDelayChange = onDelayChange,
+                onReset = onReset,
+                onBack = { showSettings = false },
+                backFocusRequester = settingsBackFocus,
+            )
+        } else {
         if (hint != null) {
             Text(
                 text = hint,
@@ -6276,6 +6399,40 @@ private fun VideoSubtitleRightDrawer(
                 )
             }
         }
+        // 字幕设置入口：点击后在抽屉内切换为二级调节视图。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0x244DD0E1))
+                .border(1.dp, Color(0xFF4DD0E1).copy(alpha = 0.7f), RoundedCornerShape(11.dp))
+                .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                .focusRequester(settingsEntryFocus)
+                .clickable { showSettings = true }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.Tune,
+                contentDescription = null,
+                tint = Color(0xFF4DD0E1),
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "字幕设置",
+                color = Color(0xFF4DD0E1),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = Color(0xFF4DD0E1),
+                modifier = Modifier.size(16.dp),
+            )
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -6316,7 +6473,214 @@ private fun VideoSubtitleRightDrawer(
                 }
             }
         }
+        }
     }
+}
+
+/** 抽屉内二级视图：字幕字号与时间差调节，改动实时生效。 */
+@Composable
+private fun SubtitleAdjustContent(
+    isMpvActive: Boolean,
+    subtitleScale: Float,
+    subtitleDelaySeconds: Float,
+    bitmapSubtitle: Boolean,
+    assSubtitle: Boolean,
+    onScaleChange: (Float) -> Unit,
+    onDelayChange: (Float) -> Unit,
+    onReset: () -> Unit,
+    onBack: () -> Unit,
+    backFocusRequester: FocusRequester,
+) {
+    val accent = Color(0xFF4DD0E1)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                .focusRequester(backFocusRequester)
+                .clickable { onBack() }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("返回字幕列表", color = Color.White, fontSize = 13.5.sp)
+        }
+
+        // ASS 与位图字幕都无法改字号，直接不显示字号区块，只保留时间差。
+        if (!bitmapSubtitle && !assSubtitle) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("字幕字号", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "${(subtitleScale * 100).roundToInt()}%",
+                        color = accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SubtitleStepButton(
+                        label = "A-",
+                        enabled = subtitleScale > 0.80f,
+                        onClick = { onScaleChange(subtitleScale - 0.05f) },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(((subtitleScale - 0.80f) / 0.80f).coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(accent),
+                        )
+                    }
+                    SubtitleStepButton(
+                        label = "A+",
+                        enabled = subtitleScale < 1.60f,
+                        onClick = { onScaleChange(subtitleScale + 0.05f) },
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("字幕时间差", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = formatSubtitleDelay(subtitleDelaySeconds),
+                    color = if (isMpvActive) accent else Color.White.copy(alpha = 0.4f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SubtitleDelayChip("◀1s", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds + 1f) }
+                SubtitleDelayChip("◀0.1s", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds + 0.1f) }
+                SubtitleDelayChip(
+                    label = "归零",
+                    enabled = isMpvActive && kotlin.math.abs(subtitleDelaySeconds) > 0.04f,
+                ) { onDelayChange(0f) }
+                SubtitleDelayChip("0.1s▶", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds - 0.1f) }
+                SubtitleDelayChip("1s▶", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds - 1f) }
+            }
+            if (!isMpvActive) {
+                SubtitleAdjustHint("当前为原生内核，时间差需切换到 MPV 内核后可用", warning = true)
+            } else {
+                SubtitleAdjustHint("右侧让字幕提前、左侧让字幕延后；退出本次播放后自动归零")
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .remoteFocusHighlight(RoundedCornerShape(11.dp))
+                .clickable { onReset() }
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("重置为默认", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun SubtitleAdjustHint(text: String, warning: Boolean = false) {
+    Text(
+        text = text,
+        color = if (warning) Color(0xFFFFB74D) else Color.White.copy(alpha = 0.6f),
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+    )
+}
+
+@Composable
+private fun SubtitleStepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(width = 44.dp, height = 34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color.White.copy(alpha = if (enabled) 0.08f else 0.03f))
+            .then(
+                if (enabled) {
+                    Modifier.remoteFocusHighlight(RoundedCornerShape(9.dp)).clickable { onClick() }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) Color.White else Color.White.copy(alpha = 0.3f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun RowScope.SubtitleDelayChip(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color.White.copy(alpha = if (enabled) 0.08f else 0.03f))
+            .then(
+                if (enabled) {
+                    Modifier.remoteFocusHighlight(RoundedCornerShape(9.dp)).clickable { onClick() }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) Color.White else Color.White.copy(alpha = 0.3f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun formatSubtitleDelay(delay: Float): String = when {
+    kotlin.math.abs(delay) < 0.05f -> "同步"
+    delay > 0f -> String.format(java.util.Locale.US, "延后 %.1fs", delay)
+    else -> String.format(java.util.Locale.US, "提前 %.1fs", -delay)
 }
 
 @Composable

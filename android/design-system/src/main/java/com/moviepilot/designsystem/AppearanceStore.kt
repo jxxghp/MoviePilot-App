@@ -834,9 +834,9 @@ class PlaybackPreferencesStore(context: Context?) {
         prefs?.edit()?.putBoolean(KEY_IGNORE_ASS_STYLE, enabled)?.apply()
     }
 
-    /** 更新字幕字号倍率。 */
+    /** 更新字幕字号倍率（0.80x ~ 1.60x，播放器内可实时调节）。 */
     fun updateSubtitleScale(scale: Float) {
-        val clamped = scale.coerceIn(0.75f, 1.5f)
+        val clamped = scale.coerceIn(0.80f, 1.60f)
         subtitleScale = clamped
         prefs?.edit()?.putFloat(KEY_SUBTITLE_SCALE, clamped)?.apply()
     }

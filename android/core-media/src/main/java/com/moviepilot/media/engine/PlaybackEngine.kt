@@ -29,6 +29,8 @@ data class EngineTrackItem(
     val label: String,
     val language: String?,
     val isSelected: Boolean,
+    /** 原始 codec 标识（如 `ass`、`hdmv_pgs_subtitle`），用于判断字幕是否位图。 */
+    val codec: String = "",
 )
 
 /** Android 端统一选核入口：调用 Rust `resolvePlaybackEngine` 决定主内核与失败自动回退内核。 */

@@ -385,8 +385,9 @@ class MpvPlaybackEngine(
         val fontsDir = SubtitleFontStore.mpvFontsDir(appContext).absolutePath
         MPVLib.setOptionString("sub-fonts-dir", fontsDir)
         MPVLib.setOptionString("osd-fonts-dir", fontsDir)
+        // ASS 保持原排版，不参与字号缩放；开启「忽略特效样式」时剥离为纯文本。
         MPVLib.setOptionString("sub-ass-override", if (prefs.ignoreAssStyle) "strip" else "no")
-        MPVLib.setOptionString("sub-scale", "%.2f".format(prefs.subtitleScale.coerceIn(0.75f, 1.5f)))
+        MPVLib.setOptionString("sub-scale", "%.2f".format(prefs.subtitleScale.coerceIn(0.8f, 1.6f)))
         MPVLib.setOptionString("speed", "%.2f".format(currentSpeed))
         if (prefs.audioNightMode) {
             MPVLib.setOptionString("af", "lavfi=[acompressor=ratio=4:makeup=4]")
@@ -744,6 +745,18 @@ class MpvPlaybackEngine(
         runWithActiveMpv { MPVLib.setPropertyString("loop-file", if (loop) "inf" else "no") }
     }
 
+    /** 实时调整字幕字号（仅文本与 ASS 生效，位图字幕不受影响）。 */
+    fun setSubtitleScale(scale: Float) {
+        if (released.get()) return
+        runWithActiveMpv { MPVLib.setPropertyDouble("sub-scale", scale.coerceIn(0.8f, 1.6f).toDouble()) }
+    }
+
+    /** 实时调整字幕时间差（秒，正值字幕延后）；ASS、文本、位图字幕都生效。 */
+    fun setSubtitleDelay(delaySeconds: Float) {
+        if (released.get()) return
+        runWithActiveMpv { MPVLib.setPropertyDouble("sub-delay", delaySeconds.coerceIn(-5f, 5f).toDouble()) }
+    }
+
     /** 设置视频画面比例模式（`0` = 自适应，`1` = 铺满裁剪，`2` = 拉伸填充）。 */
     fun setResizeMode(modeIndex: Int) {
         if (released.get() || request.isAudio) return
@@ -829,8 +842,12 @@ class MpvPlaybackEngine(
             ).joinToString(" · ").ifBlank { if (type == "audio") "音轨 $id" else "字幕 $id" }
             val label = hint?.takeIf { it.isNotBlank() } ?: builtLabel
             when (type) {
-                "audio" -> audioList += EngineTrackItem(id = id, label = label, language = lang, isSelected = selected)
-                "sub" -> subList += EngineTrackItem(id = id, label = label, language = lang, isSelected = selected)
+                "audio" -> audioList += EngineTrackItem(
+                    id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
+                )
+                "sub" -> subList += EngineTrackItem(
+                    id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
+                )
             }
         }
         externalPathToTrackId.clear()
