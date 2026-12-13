@@ -766,3 +766,58 @@ test('共享真实形状回执的业务选择值独立于 callback_data，唯一
   assert.notEqual(card.selected_value, card.buttons[0].callback_data)
   assert.equal(h.isAgentButtonSelected(card, card.buttons[0]), true)
 })
+
+test('页面切回未列出的本地对话可重读，只有明确放弃且本次读取成功才移除本地行', async t => {
+  const h = harness(t), page = h.page, c = h.controller, session = c.sessionID
+  page.prompt = '待确认'
+  await page.send()
+  h.headers()
+  h.event({ type: 'delta', content: '未保存的回复' })
+  h.event({ type: 'done' })
+  h.runtime.clients[0].resolve(200)
+  await flush()
+  const rows = c.messages.slice()
+  page.createNewSession()
+  assert.deepEqual(plain(page.pendingSessionIDs), [session])
+  assert.equal(page.messages.length, 0)
+  await page.reopenPending(session)
+  assert.equal(page.messages[0].message, rows[0])
+  assert.equal(page.messages[1].message, rows[1])
+  assert.equal(page.unconfirmedStart, rows[0].uiId)
+  await page.reloadHistory(false)
+  assert.equal(c.messages.length, 2)
+  h.state.history = async () => { throw new Error('offline') }
+  await page.reloadHistory(true)
+  assert.match(page.controllerNotice, /失败/)
+  assert.equal(c.messages.length, 2)
+  const late = deferred()
+  h.state.history = () => late.promise
+  const read = page.reloadHistory(true)
+  page.aboutToDisappear()
+  page.aboutToAppear()
+  late.resolve({ session_id: session, messages: [], is_processing: false })
+  await read
+  assert.equal(c.messages.length, 2)
+  h.state.history = undefined
+  await page.reloadHistory(true)
+  assert.equal(page.messages.length, 0)
+  assert.equal(page.unconfirmedStart, '')
+  assert.equal(h.state.payloads.length, 1)
+  assert.match(source, /onTap: \(\) => this\.reloadHistory\(false\)/)
+  assert.match(source, /onTap: \(\) => this\.reloadHistory\(true\)/)
+})
+
+test('删除会话和退出账号同步释放未确认行，不能被目录重开复活', async t => {
+  const h = harness(t), c = h.controller
+  for (const action of ['delete', 'logout']) {
+    const session = c.sessionID
+    await c.send('普通消息', [])
+    h.page.createNewSession()
+    assert.deepEqual(plain(c.pendingSessions), [session])
+    if (action === 'delete') await h.page.deleteSession({ sessionId: session, title: '待删除' })
+    else c.dispose()
+    assert.deepEqual(plain(c.pendingSessions), [])
+    assert.deepEqual(plain(h.page.pendingSessionIDs), [])
+    assert.equal(c.messages.length, 0)
+  }
+})

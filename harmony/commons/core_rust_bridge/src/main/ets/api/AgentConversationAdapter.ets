@@ -79,6 +79,7 @@ export class AgentConversationAdapter {
   private protectedPresentationActive: boolean = false;
   private requests: Map<string, AgentConversationRequestState> = new Map<string, AgentConversationRequestState>();
   private steeringUsers: Map<string, string> = new Map<string, string>();
+  private unconfirmed: Set<string> = new Set<string>();
   private clock: () => number;
 
   /** 绑定认证作用域、会话及唯一规范消息数组，时钟可注入以复现事件顺序。 */
@@ -118,6 +119,7 @@ export class AgentConversationAdapter {
       scopeID: this.scopeID, runID: runID, sessionID: this.sessionID,
       assistantUIID: assistantUIID, channel: 'main', generation: this.nextRequestOrder++
     };
+    if (userUIID.length > 0) { this.unconfirmed.add(userUIID); }
     this.requests.set(runID, new AgentConversationRequestState(context, userUIID, this.protectedGeneration));
     this.activeRun = context;
     return context;
@@ -195,6 +197,7 @@ export class AgentConversationAdapter {
   invalidate(sessionID?: string): void {
     this.requests.clear();
     this.steeringUsers.clear();
+    this.unconfirmed.clear();
     this.activeRun = undefined;
     this.generation++;
     this.isProcessing = false;
@@ -343,29 +346,67 @@ export class AgentConversationAdapter {
   }
 
   /** 仅最后一次、原会话原代次的读取可恢复状态，停止和切换后迟到结果无效。 */
-  restoreHistory(history: AgentConversationHistory, context: AgentConversationHistoryContext): AgentConversationApplyResult {
+  restoreHistory(history: AgentConversationHistory, context: AgentConversationHistoryContext,
+    serverOnly: boolean = false): AgentConversationApplyResult {
     if (context.scopeID !== this.scopeID || context.sessionID !== this.sessionID ||
       context.generation !== this.generation || context.sequence !== this.historySequence) {
       return this.result('ignored');
     }
-    return this.applyHistory(history);
+    return this.applyHistory(history, serverOnly);
   }
 
-  /** 两个受身份保护的读取入口共用同一规范恢复逻辑，不维护历史消息副本。 */
-  private applyHistory(history: AgentConversationHistory): AgentConversationApplyResult {
+  /** 返回本地独有的行引用，用于会话切换时转移归属，绝不复制消息正文。 */
+  pendingRows(): AgentConversationMessage[] {
+    return this.messages.filter((row: AgentConversationMessage) => this.unconfirmed.has(row.uiId));
+  }
+
+  /** 重新打开同一认证作用域内的会话时取回未确认行。 */
+  resumePending(rows: AgentConversationMessage[]): void {
+    this.messages = rows;
+    rows.forEach((row: AgentConversationMessage) => { this.unconfirmed.add(row.uiId); });
+  }
+
+  /** 旧服务没有轮次回执。仅相同消息 ID 接受完整替换，缺席的本地行单独保留。 */
+  private applyHistory(history: AgentConversationHistory, serverOnly: boolean = false): AgentConversationApplyResult {
     if (history.session_id !== this.sessionID) { return this.result('recoveryRequired'); }
-    if (history.is_processing && history.messages.length === 0) {
+    if (!serverOnly && history.is_processing && history.messages.length === 0) {
       this.isProcessing = true;
       return this.result('applied');
     }
+    const previous = new Map<string, AgentConversationMessage>();
+    for (let i = 0; i < this.messages.length; i++) {
+      const row = this.messages[i];
+      if (previous.has(row.id)) { return this.result('recoveryRequired'); }
+      previous.set(row.id, row);
+    }
     const restored: AgentConversationMessage[] = [];
+    const seen = new Set<string>();
+    const uiIDs = new Set<string>();
     for (let i = 0; i < history.messages.length; i++) {
       const message = AgentConversationCodec.cloneMessage(history.messages[i]);
-      const existing = this.messages.find((candidate: AgentConversationMessage) => candidate.id === message.id);
-      if (existing) { message.uiId = existing.uiId; }
+      const existing = previous.get(message.id);
+      if (existing) {
+        if (existing.role !== message.role) { return this.result('recoveryRequired'); }
+        message.uiId = existing.uiId;
+      }
+      if (seen.has(message.id) || uiIDs.has(message.uiId)) { return this.result('recoveryRequired'); }
+      seen.add(message.id);
+      uiIDs.add(message.uiId);
       restored.push(message);
     }
+    const pending = new Set<string>();
+    if (!serverOnly) {
+      for (let i = 0; i < this.messages.length; i++) {
+        const local = this.messages[i];
+        if (!this.unconfirmed.has(local.uiId) || seen.has(local.id)) { continue; }
+        if (uiIDs.has(local.uiId)) { return this.result('recoveryRequired'); }
+        uiIDs.add(local.uiId);
+        pending.add(local.uiId);
+        restored.push(local);
+      }
+    }
     this.messages = restored;
+    this.unconfirmed = pending;
     this.isProcessing = history.is_processing;
     return this.result('applied');
   }
@@ -422,6 +463,7 @@ export class AgentConversationAdapter {
       const message = this.assistant(state.currentAssistantID, this.clock());
       message.id = wireID;
       this.messages.push(message);
+      this.unconfirmed.add(message.uiId);
     }
     state.ownedAssistantIDs.add(state.currentAssistantID);
     return true;
@@ -443,6 +485,7 @@ export class AgentConversationAdapter {
       return index;
     }
     this.messages.push(this.assistant(state.currentAssistantID, this.clock()));
+    this.unconfirmed.add(state.currentAssistantID);
     state.ownedAssistantIDs.add(state.currentAssistantID);
     return this.messages.length - 1;
   }
@@ -563,6 +606,8 @@ export class AgentConversationAdapter {
     if (relocated < 0) { return this.result('recoveryRequired'); }
     const timestamp = this.number(object['createdAt']) ?? this.clock();
     this.messages.splice(relocated + 1, 0, user, this.assistant(continuation, timestamp));
+    this.unconfirmed.add(user.uiId);
+    this.unconfirmed.add(continuation);
     state.currentAssistantID = continuation;
     state.ownedAssistantIDs.add(continuation);
     return this.feedback('智能助手已接收你的实时补充指令。', false);
@@ -575,6 +620,7 @@ export class AgentConversationAdapter {
       if (this.messages[existing].uiId !== userID) {
         const pending = this.messages.findIndex((message: AgentConversationMessage) => message.uiId === userID);
         if (pending >= 0) {
+          this.unconfirmed.delete(this.messages[existing].uiId);
           this.messages[existing].uiId = userID;
           this.messages.splice(pending, 1);
         }

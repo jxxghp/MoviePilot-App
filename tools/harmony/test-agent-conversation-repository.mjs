@@ -811,8 +811,10 @@ for (const stopped of [true, false, 'failure']) test(`后台确认真实Repo/sto
         messages: [{ id: 'final', role: 'assistant', createdAt: 2, content: '服务端已完成的最终答复', status: 'done' }],
       })
       await flush()
-      assert.equal(c.messages.at(-1).id, 'final')
-      assert.equal(c.messages.at(-1).content, '服务端已完成的最终答复')
+      assert.equal(c.messages[0].id, 'final')
+      assert.equal(c.messages[0].content, '服务端已完成的最终答复')
+      assert.deepEqual(plain(c.messages.slice(1)), before)
+      assert.equal(c.unconfirmedStart, before[0].uiId)
       assert.equal(c.notice, '当前没有可停止的后台任务，已同步最新记录。')
     } else if (stopped === 'failure') {
       assert.equal(c.busy, true)
@@ -862,4 +864,55 @@ for (const outcome of [true, false, 'failure']) test(`后台确认真实Repo/迟
     assert.deepEqual(plain(c.messages), before)
     assert.equal(h.clients.filter(client => client.url.endsWith('/stop')).length, 1)
   } finally { c.dispose() }
+})
+
+for (const interrupted of [true, false]) test(`旧服务非空历史保留本地轮次，断流=${interrupted}`, async t => {
+  const h = runtime({ actualController: true }), c = h.repo.getAgentConversationController()
+  c.attach(() => {})
+  t.after(() => c.dispose())
+  const saved = { id: 'saved', role: 'assistant', content: '已保存', createdAt: 1, status: 'done' }
+  const opening = c.openSession('retained')
+  respond(h, { session_id: 'retained', is_processing: false, messages: [saved] })
+  await opening
+  await c.send('重复正文', [])
+  const stream = h.clients.at(-1)
+  stream.emit('headersReceive', { 'Content-Type': 'text/event-stream' })
+  streamFrames(stream, { type: 'start', session_id: c.sessionID, assistant_message_id: 'answer' },
+    { type: 'delta', content: '流式内容' })
+  const local = c.messages.slice(1)
+  if (interrupted) stream.reject(new Error('synthetic disconnect'))
+  else { streamFrames(stream, { type: 'done' }); stream.resolve(200) }
+  await flush()
+  const read = interrupted ? undefined : c.openSession(c.sessionID)
+  assert.equal(h.clients.at(-1).options.method, 'GET')
+  respond(h, { session_id: c.sessionID, is_processing: interrupted, messages: [saved] })
+  await read
+  await flush()
+  assert.equal(c.messages.length, 3)
+  assert.equal(c.messages[1], local[0])
+  assert.equal(c.messages[2], local[1])
+  assert.equal(c.unconfirmedStart, local[0].uiId)
+  assert.equal(c.busy, interrupted)
+  const refresh = c.openSession(c.sessionID)
+  const persisted = [saved, { id: 'different', role: 'user', content: '重复正文', createdAt: 2 },
+    { ...saved, id: 'answer', content: '完整答复' }]
+  respond(h, { session_id: c.sessionID, is_processing: false, messages: persisted })
+  await refresh
+  assert.deepEqual(plain(c.messages.map(row => row.content)), ['已保存', '重复正文', '完整答复', '重复正文'])
+  assert.equal(c.messages[2].uiId, local[1].uiId)
+  assert.equal(c.messages[3], local[0])
+  const before = plain(c.messages)
+  for (const messages of [[saved, saved], [{ ...saved, id: local[0].id }]]) {
+    const invalid = c.openSession(c.sessionID, true)
+    respond(h, { session_id: c.sessionID, is_processing: false, messages })
+    await invalid
+    assert.deepEqual(plain(c.messages), before)
+    assert.match(c.notice, /身份/)
+  }
+  const only = c.openSession(c.sessionID, true)
+  respond(h, { session_id: c.sessionID, is_processing: false, messages: persisted })
+  await only
+  assert.deepEqual(plain(c.messages.map(row => row.id)), ['saved', 'different', 'answer'])
+  assert.equal(c.unconfirmedStart, '')
+  assert.equal(h.clients.filter(client => client.options.method !== 'GET').length, 1)
 })

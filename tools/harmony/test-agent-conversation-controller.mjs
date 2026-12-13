@@ -677,7 +677,9 @@ for (const stopResult of [true, false, 'reject']) {
         message('final-user', 'user', 'question'),
         message('final-answer', 'assistant', '服务端最终答复', { status: 'done' }),
       ])
-      assert.equal(c.messages.at(-1).content, '服务端最终答复')
+      assert.deepEqual(plain(c.messages.map(row => row.content)), ['question', '服务端最终答复', 'question', 'partial'])
+      assert.equal(c.messages[1].id, 'final-answer')
+      assert.equal(c.unconfirmedStart, c.messages[2].uiId)
       assert.equal(c.notice, '当前没有可停止的后台任务，已同步最新记录。')
     }
     assert.equal(c.busy, false)
