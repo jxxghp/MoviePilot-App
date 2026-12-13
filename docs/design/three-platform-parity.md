@@ -1,0 +1,67 @@
+# Web 与三端 App 功能、表单和布局对照
+
+本表对应[整改路线图](three-platform-remediation-roadmap.md)的最高优先级工作。2026-12-14 对照 App `68ecf515`、Web `98f40193`、后端 `27bf9133e` 的源码。每次交付更新对应行的证据。表格中的缺口指本次核对的入口，待核项仍需追到实际界面和回写行为。
+
+## 验收规则
+
+- 以 Web 和三个原生端已实现能力的并集为目标，后端定义可写范围、权限、字段语义和副作用。逐项补齐缺失端，保留原有增强功能。系统能力受限时记录平台版本、检测、操作结果和可用替代路径。
+- 每个功能分别核实普通菜单、快捷动作、深链、角色与开关。检查启用和禁用两种状态，不能从一张关闭功能的截图推断缺失。确认列表可找到目标、详情可执行、返回不丢进度、刷新后能读回。
+- 每种表单覆盖新建、编辑、清空和取消。列出字段类型、单位、可选值、联动、默认和未知旧值。未读成功禁止用默认值覆盖，部分成功只重试失败项，跨用户或实例撤销过期结果。验证业务失败、离线和重复点击。默认值还要检查新建时继承和单条覆盖。
+- 每个功能随同一批做端内布局核对。记录实际截图、设备、系统、角色、开关与步骤。分别记录源码、单测、CI、界面、真实服务。自动检查只能证明被执行的范围。
+
+## 首批对照表
+
+| 批次和功能 | 参考实现 | 三端差异及补齐方向 | 关键验收 |
+| --- | --- | --- | --- |
+| F01 音乐默认规则和单条编辑 | [Web 订阅页](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/pages/subscribe/index.vue#L255)和[选项](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/api/constants.ts#L149) | 三端设置均有默认入口。iOS、Android 缺四种格式和两档采样率，鸿蒙仅能调音质。Android、鸿蒙还显示音乐无效的 IMDb 开关 | 详见下表。核对订阅页管理员快捷入口、设置入口和不同订阅来源 |
+| F02 影视订阅与搜索 | Web 订阅、搜索设置及 iOS 规则编辑器 | 鸿蒙周期按六小时步进，Android 加号缺上限。核实剧集组、季零、总集、起始集、类别、关键词及识别词的入口与候选 | 跟随系统、1、7、8760 小时及越界，先存单条再切默认，验证两者独立 |
+| F03 全局搜索和订阅策略 | Web AccountSettingSubscribe、AccountSettingSearch，鸿蒙多名称开关 | 三端补查 SubscribeSearchStrategy、SUBSCRIBE_SEARCH_INTERVAL、LOCAL_EXISTS_SEARCH、DOWNLOAD_SUBTITLE。iOS 和 Android 对齐鸿蒙多名称及订阅搜索。鸿蒙非音乐范围多项一起重写 | 智能、全量、单页和洗版强制全量。修改一项只提交一项。四种站点范围互不污染 |
+| F04 账号与权限 | iOS NativeUsersPage、鸿蒙 SettingsPages、Web UserAddEditDialog | Android 用户列表只提供新增和删除，补编辑。三端核对昵称、渠道标识、功能权限与分类权限 | 只改邮箱再读回，保留未改的资料、权限、二次验证状态。确认管理员和当前用户保护 |
+| F05 下载器配置 | Web DownloaderInfoDialog、iOS NativeSettingsHubPage | Android、鸿蒙补 qBittorrent 分类、顺序、强制启动、首尾分块。三端核查未完成文件后缀、类型目录和特有字段 | 核实历史拼写 sequentail。切换类型、修改名称、默认实例、清空和部分失败。后缀会影响下载器全局设置 |
+| F06 下载任务操作 | Android DownloadTaskSettingsDialog 和 Web 同名组件 | iOS、鸿蒙补高级编辑。启停、删除独立验收 | 按下载器与 hash 定位。单独测试上下行限速、分享率、做种时长、保存位置预览、分类、标签、Tracker、逐项失败重试 |
+| F07 媒体服务器 | Web MediaServerInfoDialog、鸿蒙与 iOS 分类型表单 | Android 缺 Navidrome、MediaVault 选项，部分账号型服务仍展示 API Key。三端核对专用字段、同步库和实例周期。iOS 清空播放地址仍可能保留旧值 | 按类型切换、保留未知字段、清空与重新读取、实际同步范围和播放路由 |
+| F08 站点与站点系统配置 | Web SiteAddEditDialog、AccountSettingSite，iOS NativeSitesPage | Android、鸿蒙补超时、指定下载器、API Key 和 Token 编辑。三端核对 limit_interval、limit_count、limit_seconds、站点数据刷新、搜索页数与 CookieCloud 等设置 | 分别测合法零、空值、优先级和单字段更新。旧值只依照显式操作清除 |
+| F09 高级系统设置与来源 | iOS NativeSystemSettingsPage、鸿蒙高级设置、Web 系统设置 | Android systemSettings 落到媒体来源。iOS 有页面但普通菜单缺入口，单选来源和有序多选冲突。鸿蒙有普通入口，深链落点待跑。核查代理、DoH、来源、更新、日志、备份、模块、助手、音频与推荐 | 与 R12 共同验收。按后端目录分页比对可编辑项，区分只读、专用授权和受限配置。保留未知来源和顺序 |
+| F10 刮削策略、分类和重命名 | Web AccountSettingSystem、AccountSettingDirectory、AccountSettingClassification | iOS 与鸿蒙按布尔读 ScrapingSwitchs，Android 未找到同等编辑。补查分类树、引用保护、规则预览、影视与音乐命名模板 | 兼容旧布尔。先核实设置契约 always 与运行时及 Web 的 overwrite 差异。测试跳过、补缺、覆盖、升级及歌词默认升级 |
+| F11 渠道和通知模板 | Web AccountSettingNotification、NotificationTemplateEditorDialog 和三端渠道页 | 区分渠道连接、投递规则、交互规则、全局开关、模板编辑与预览。三端核查模板入口、缺用户回退、时间范围、修订冲突 | 模板无预览上下文也能保存。连接身份锁定，切页保留不同草稿，清空不适用规则须确认 |
+| F12 播放详情与偏好 | Android PlaybackInfoPreferencesScreen 和 NativePlayerScreen | iOS、鸿蒙补查播放中信息面板、开播徽章、展示字段、位置和持续时间。与 R17–R19 联测 | 预览、进入播放器、切源、切集、重启、无数据时隐藏相应项。核对字幕字体管理及回退 |
+| F13 AI 历史与内容 | R08、R09，三端与 Web 真实会话 | 三端已有分段显示和附件读取。Android、鸿蒙取得字节后需核对播放与导出。按 Android 补普通文本朗读，按 iOS 核对删除确认 | 慢任务、一次 503 后恢复、连续失败停止、手动重读、跨会话、工具顺序、链接、文件、保护内容隔离 |
+
+## F01 音乐规则逐项核对
+
+Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生端入口在「设置 → 订阅与搜索 → 音乐默认订阅规则」。分别核查[编辑器](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/components/dialog/SubscribeEditDialog.vue)、[iOS](../../ios/MoviePilot/NativeV2/Pages/NativeSubscribeEditorSheet.swift)、[Android](../../android/feature/subscribe/src/main/java/com/moviepilot/feature/subscribe/SubscribeScreens.kt)和[鸿蒙](../../harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets)。
+
+| 字段 | 预期与验证动作 |
+| --- | --- |
+| audio_quality | 全部、Hi-Res、无损及以上、有损，组合条件保留原表达式 |
+| audio_format | 全部、无损格式及 DSD、FLAC、ALAC、APE、WAV、AIFF、PCM、MP3、AAC、OGG、OPUS、WMA。旧自定义值可见且未改动时保留 |
+| min_bitrate、min_bit_depth、min_sample_rate | 128/192/256/320 kbps，16/24/32 bit，44.1/48/88.2/96/176.4/192 kHz。传 bps、bit、Hz，清空按 null 复读 |
+| sites、filter_groups | 站点候选按音乐 RSS 范围过滤，选择和清空规则组。全局 MusicRssSites、MusicIndexerSites 与单条 sites 各自独立。交集为空不能扩大搜索 |
+| downloader、save_path、search_interval | 候选目录、手填路径、清空与资源搜索关闭时的保留。跟随系统传 null，独立周期为 1–8760 整数小时。单独证明创建逻辑是否继承周期 |
+| best_version、show_edit_dialog | 允许音质洗版。弹出编辑框仅用于默认规则。音乐隐藏 IMDb、全集洗版和影视画质，电视剧保留相关选项 |
+| include、exclude、keyword、media_category | 默认规则与单条均支持包含、排除。关键词和自定义类别仅在单条显示。自定义识别词仅限影视单条 |
+
+默认规则读取 system/setting/public/DefaultMusicSubscribeConfig，管理员保存 system/setting/DefaultMusicSubscribeConfig。单条按 ID 读取和更新，不能污染默认值。写入后换另一端重开，再创建一条未指定值及一条显式覆盖的订阅，对照[创建逻辑](https://github.com/jxxghp/MoviePilot/blob/27bf9133e/app/chain/subscribe/create.py#L91)与最终记录。音乐关闭时隐藏并停止相关请求，重新开启后原值仍在。
+
+## 端内布局随功能验收
+
+| 范围 | 对照页面和检查动作 |
+| --- | --- |
+| iOS | 对比用户、订阅、目录和服务编辑器的导航标题、取消和确认、分组行、右侧值、删除位置及返回。菜单与直接按钮分别走真实动作。检查键盘、底栏、浮动助手、大字和横屏遮挡 |
+| Android | 同类表单对照 NativeGlassSheet、NativeFormSection 和订阅选择行。核对顶栏或底部主操作与同类页面的位置、错误反馈、禁用状态、键盘避让。分别测试触屏、遥控焦点和宽屏侧栏 |
+| HarmonyOS | 对照原生 bindSheet、HarmonySheetHeader、HarmonyFormSectionHeader、输入行、切换行与可换行选项。确认取消、保存、侧滑、滚动、折叠与平板布局。选择项沿用本端品牌标识 |
+| 各端通用 | 逐页比对加载、空、错误、部分成功、长文案、深浅色、读屏、触控目标和减少动效。业务能力一致，布局遵循本端规范。相同端内同一动作若有多个入口，都要能完成并给出同等反馈 |
+
+本轮 iPhone 17 模拟器 iOS 26.1 使用已有构建和合成数据。音乐关闭和读取失败保护两项通过。目录测试点击加号后直接找名称框失败，源码中加号为菜单，缺少选择「新增目录」步骤。保留为 R22 待修回归，实际创建尚未验证。三条无效尺寸警告需定位。截图仅覆盖关闭音乐时的订阅设置和目录列表。Android 设备按安排暂缓，鸿蒙目标离线，均无本轮画面验收。
+
+## 覆盖追踪
+
+下列为逐项走查范围，覆盖共享路由及页面内操作。每次对照新版本要同时查看 Web 新增操作、原生独有操作及后端契约。发现缺口时增补到上表并追踪到验证，不能按路由数量推算完成率。
+
+| 入口 | 需追到结果的动作 |
+| --- | --- |
+| discover、explore、dashboard、music、search、resources | 推荐模块与排序、音乐开关、榜单、全局检索、筛选、分页、资源分组、下单与返回位置 |
+| mediaDetail、personDetail、mediaServerDetail、playDirect、playMediaServerItem、playStorageFile | 人物跳转、选集、分卷、音轨字幕、投屏、后台播放和进度补偿 |
+| subscriptions、subscribeCommunity、calendar、downloads、files、history | 默认与单条、分享与订阅历史、日历切周、下载编辑、目录筛选、整理与恢复 |
+| workflows、sites、plugins、messages、agent | 画布修订与社区、站点编辑与测试、插件管理与设备桥、消息空分类、AI 断线与重开 |
+| settings、shortcuts、diagnostics、users、channelAuth、appearance、playbackSettings、systemSettings、openWebPath | 普通入口与深链、权限、身份隔离、诊断、通知授权、外观与播放偏好、更新和返回栈 |
