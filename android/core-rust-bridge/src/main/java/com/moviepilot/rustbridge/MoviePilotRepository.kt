@@ -1183,7 +1183,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             resourceCookiePrimed = false
             clearSessionCaches()
             runCatching {
-                appContext.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE).edit().clear().apply()
+                appContext.getSharedPreferences(AGENT_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
             }
             if (url != null) {
                 setSession(SessionState.NeedsLogin(url, notice))
@@ -8436,6 +8436,21 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== AI 智能助手（全量对齐 iOS `/api/v1/message/agent/*`） ====================
 
+    /** 冷启动补读用户资料前，使用同一实例签发的账号 ID，保留部署子路径大小写。 */
+    private fun agentSessionKey(snapshot: AgentConversationSessionSnapshot): String? {
+        val auth = agentConversationAuth(snapshot) ?: return null
+        val account = auth.identity.id.takeIf { it > 0 }?.toString()
+            ?: RustCoreBridge.decodeJwt(auth.token).subject?.toLongOrNull()?.takeIf { it > 0 }?.toString()
+            ?: return null
+        return "last_session_id|${auth.serverUrl}|$account"
+    }
+
+    /** 仅按当前认证读取上一次会话编号，正文始终从常驻控制器或服务端取得。 */
+    fun lastAgentSessionId(snapshot: AgentConversationSessionSnapshot): String? = synchronized(sessionLock) {
+        val key = agentSessionKey(snapshot) ?: return@synchronized null
+        appContext.getSharedPreferences(AGENT_PREFERENCES, Context.MODE_PRIVATE).getString(key, null)
+    }
+
     /** 同一认证代次共用唯一会话控制器，普通离页不会丢失仍在执行的流。 */
     fun agentConversationController(
         snapshot: AgentConversationSessionSnapshot,
@@ -8453,6 +8468,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         object : AgentConversationService {
             /** 原认证资格在同身份重登时也会失效。 */
             override fun isCurrentScope(): Boolean = isAgentConversationSessionCurrent(snapshot)
+
+            /** 在认证锁内再次确认归属，离页后返回的正式会话编号也能覆盖临时编号。 */
+            override fun rememberSession(sessionId: String?) {
+                synchronized(sessionLock) {
+                    val key = agentSessionKey(snapshot) ?: return
+                    val editor = appContext.getSharedPreferences(AGENT_PREFERENCES, Context.MODE_PRIVATE).edit()
+                    if (sessionId == null) editor.remove(key) else editor.putString(key, sessionId)
+                    editor.apply()
+                }
+            }
 
             /** 使用同一严格 codec 保留历史原始字段与服务端会话身份。 */
             override suspend fun history(sessionId: String): AgentConversationHistory {
@@ -9078,6 +9103,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     companion object {
+        private const val AGENT_PREFERENCES = "mp_agent_state_v3"
         private val sharedRepositories = java.util.WeakHashMap<Context, MoviePilotRepository>()
 
         /** Activity、桌面配置和后台 Worker 共用进程会话，禁止旁路恢复旧令牌重置全局卡片归属。 */

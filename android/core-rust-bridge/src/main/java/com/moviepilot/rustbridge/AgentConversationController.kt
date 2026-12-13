@@ -10,6 +10,8 @@ import kotlinx.serialization.json.*
 interface AgentConversationService {
     /** 判断构造时认证归属仍然有效，同身份重登也必须使旧服务失效。 */
     fun isCurrentScope(): Boolean
+    /** 记录当前账号最后建立的会话，显式新建时传 null 清除。 */
+    fun rememberSession(sessionId: String?)
     /** 返回经过规范 codec 严格解码的完整会话详情。 */
     suspend fun history(sessionId: String): AgentConversationHistory
     /** 保留完整业务回执，HTTP 成功不得替代选择事务校验。 */
@@ -64,6 +66,10 @@ class AgentConversationController(
     private val presentation = MutableStateFlow(AgentConversationPresentation(sessionId = initialSessionId))
     /** 呈现版本显式传递给 Compose 行，避免可变规范对象同引用导致跳过重绘。 */
     val state: StateFlow<AgentConversationPresentation> = presentation.asStateFlow()
+    /** 未发送文字只驻留在本次认证的内存中，离页后可继续编辑。 */
+    var draft: String = ""
+        private set
+    private var historyBehind = false
     private var disposed = false
     private var attached = false
     private var presentationEpoch = 0L
@@ -95,6 +101,11 @@ class AgentConversationController(
     /** 只判断认证及生命周期，不将旧对象重新绑定到当前实例。 */
     fun isCurrentScope(): Boolean = !disposed && service.isCurrentScope()
 
+    /** 仅允许当前可见页面更新输入，旧页面退出时无需回写。 */
+    fun updateDraft(text: String, epoch: Long) {
+        if (isPresentationCurrent(epoch)) draft = text
+    }
+
     /** 新展示先撤销旧展示资格，返回不可变 token 保护异步上传和页面退出。 */
     fun attachPresentation(): Long {
         if (!checkScope()) return presentationEpoch
@@ -103,6 +114,10 @@ class AgentConversationController(
         presentationEpoch++
         presentationOwner = presentationEpoch
         adapter.setProtectedPresentationActive(true)
+        if (historyBehind && !processingRecoveryNeeded) {
+            historyBehind = false
+            requireProcessingRecovery()
+        }
         changed()
         return presentationEpoch
     }
@@ -130,6 +145,7 @@ class AgentConversationController(
     fun dispose() {
         if (disposed) return
         disposed = true
+        draft = ""
         cancelProcessingCheck()
         processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
@@ -213,6 +229,7 @@ class AgentConversationController(
     fun newSession(id: String) {
         if (!checkScope() || id.isBlank()) return
         resetConversation(resolveSession(id))
+        service.rememberSession(null)
         changed()
     }
 
@@ -237,6 +254,8 @@ class AgentConversationController(
             setNotice("附件引用或发送内容无效，请重新选择后发送。", true); changed(); return false
         }
         adapter.messages.add(message)
+        draft = ""
+        historyBehind = false
         cancelProcessingCheck()
         sessionEstablished = true
         contentRevision++; clearNotice()
@@ -288,6 +307,7 @@ class AgentConversationController(
     /** 先撤销本地接收再请求后台停止，在途登记按会话保留，不能切走返回绕过。 */
     fun stop() {
         if (!checkScope() || pendingStops.containsKey(sessionId)) return
+        historyBehind = false
         val target = sessionId
         val marker = ++identity
         cancelProcessingCheck()
@@ -430,6 +450,8 @@ class AgentConversationController(
     /** 切会话清空旧普通状态，保留按会话记录的在途停止请求。 */
     private fun resetConversation(id: String) {
         cancelProcessingCheck()
+        draft = ""
+        historyBehind = false
         processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
         sessionEstablished = false
@@ -501,6 +523,10 @@ class AgentConversationController(
 
     /** 发布不可变呈现元信息，普通消息继续保持同一核心对象。 */
     private fun changed() {
+        val previous = presentation.value
+        if (!disposed && sessionEstablished && (!previous.sessionEstablished || previous.sessionId != sessionId)) {
+            service.rememberSession(sessionId)
+        }
         presentation.value = AgentConversationPresentation(++revision, sessionId,
             pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing || processingRecoveryNeeded,
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
@@ -511,8 +537,16 @@ class AgentConversationController(
     /** 手动与静默读取共用严格身份、别名和唯一历史提交，失败不伪装成空闲。 */
     private fun restoreHistory(
         history: AgentConversationHistory, read: AgentConversationHistoryContext, serverOnly: Boolean = false,
+        automatic: Boolean = false,
     ) {
         val canonical = resolveSession(history.sessionId)
+        // 仅用旧前缀判断是否需要再读一次。消息确认与合并仍由适配器按唯一 ID 执行。
+        val oldPrefix = automatic && !history.isProcessing && history.messages.size < messages.size &&
+            history.messages.indices.all { index ->
+                val incoming = history.messages[index]
+                val local = messages[index]
+                incoming.id == local.id && incoming.role == local.role && incoming.content == local.content
+            }
         val result = adapter.restoreHistory(history, read, serverOnly, canonical)
         if (result.kind != "ignored") unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
         if (result.kind == "recoveryRequired") setNotice("会话记录身份不匹配，请重新选择会话。", true)
@@ -521,9 +555,13 @@ class AgentConversationController(
                 ?.content?.let { rememberAlias(it, sessionId) }
             originalChatId = history.metadata["original_chat_id"]
             sessionEstablished = true
-            processingRecoveryNeeded = history.isProcessing
-            backgroundStatusPending = false
-            if (!history.isProcessing && notice == "当前没有可停止的后台任务，正在同步会话记录。") {
+            // 首次空闲但历史滞后，再等一个轮询间隔。仍未落盘则保留本地正文，下次展示再查。
+            val behind = oldPrefix && unconfirmedStart != null
+            val retryOnce = behind && !historyBehind
+            historyBehind = behind
+            processingRecoveryNeeded = history.isProcessing || retryOnce
+            backgroundStatusPending = retryOnce
+            if (!history.isProcessing && !behind && notice == "当前没有可停止的后台任务，正在同步会话记录。") {
                 setNotice("会话记录已同步，当前没有后台任务。")
             }
             contentRevision++
@@ -568,7 +606,7 @@ class AgentConversationController(
                         if (epoch != processingCheckEpoch || !accepts(expectedConversation) ||
                             expectedSession != sessionId || read.sequence != latestHistorySequence ||
                             expectedContent != contentRevision || !canCheckProcessing()) return@launch
-                        restoreHistory(history, read)
+                        restoreHistory(history, read, automatic = true)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
                         if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
