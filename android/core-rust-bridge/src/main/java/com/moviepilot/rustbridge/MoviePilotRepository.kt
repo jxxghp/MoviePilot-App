@@ -5231,6 +5231,120 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
+    // ==================== 管理员存储管理（`/api/v1/system/setting/Storages` + `/api/v1/storage/*`） ====================
+
+    /** 管理员读取完整存储配置列表（含 `config`，供整理与目录页新增/编辑存储使用）。 */
+    suspend fun fetchAdminStorages(): Result<List<AdminStorageConfigDto>> = runCatching {
+        val value = fetchEditableSettingValue("Storages").getOrThrow()
+        val arr = if (value == JsonNull) JsonArray(emptyList()) else value.asArr()
+            ?: error("存储配置格式错误")
+        arr.mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = obj.str("id").orEmpty()
+            val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: type
+            val configMap = obj["config"].asObj()?.toMap().orEmpty()
+            AdminStorageConfigDto(
+                id = id,
+                type = type,
+                name = name,
+                config = configMap,
+            )
+        }
+    }
+
+    /** 读取可新增存储类型目录，接口不可用或为空时回退内置 7 类官方存储。 */
+    suspend fun fetchStorageCatalog(): List<StorageCatalogOptionDto> {
+        val response = authedRequest(listOf("storage", "catalog")).getOrNull()
+        if (response != null && response.status in 200..299) {
+            val arr = extractArray(response.body)
+            val parsed = arr.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                StorageCatalogOptionDto(
+                    type = type,
+                    name = obj.str("name").orEmpty(),
+                    nameI18n = obj.str("name_i18n").orEmpty(),
+                    icon = obj.str("icon").orEmpty(),
+                    remote = obj.bool("remote") ?: (type != "local"),
+                )
+            }
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return DEFAULT_STORAGE_CATALOG
+    }
+
+    /**
+     * 原子保存存储实例的 `id`、`type`、`name` 与顺序（`POST /api/v1/storage/instances`）。
+     * 严禁序列化 `config` 字段，后端契约启用 `extra="forbid"`。
+     */
+    suspend fun saveStorageInstances(items: List<StorageInstancePayload>): Result<List<StorageConfigDto>> = runCatching {
+        val payload = JsonArray(
+            items.map { item ->
+                buildJsonObject {
+                    put("id", item.id)
+                    put("type", item.type)
+                    put("name", item.name)
+                }
+            },
+        ).toString()
+        val resp = authedRequest(
+            segments = listOf("storage", "instances"),
+            method = "POST",
+            body = payload,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "保存存储实例失败")
+        root["data"].asArr().orEmpty().mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            StorageConfigDto(
+                name = obj.str("name") ?: return@mapNotNull null,
+                type = obj.str("type") ?: "local",
+                id = obj.str("id"),
+            )
+        }
+    }
+
+    /** 调用存储统一管理接口（`POST /api/v1/storage/manage`），支持容量查询、配置保存、重置与扫码/OAuth 授权。 */
+    suspend fun manageStorage(
+        target: String,
+        action: String,
+        params: Map<String, JsonElement> = emptyMap(),
+    ): Result<StorageManageResultDto> = runCatching {
+        val body = buildJsonObject {
+            put("target", target)
+            put("action", action)
+            put("params", JsonObject(params))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("storage", "manage"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        if (resp.status !in 200..299) {
+            val errObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            val detail = errObj?.str("detail") ?: errObj?.str("message") ?: "存储管理操作失败（HTTP ${resp.status}）"
+            error(detail)
+        }
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            ?: error("存储管理响应格式错误")
+        StorageManageResultDto(
+            success = root.bool("success") ?: false,
+            message = root.str("message").orEmpty(),
+            data = root["data"],
+        )
+    }
+
+    /** 查询指定存储实例的总容量与可用空间，不支持或异常时返回 null。 */
+    suspend fun fetchStorageUsage(target: String): StorageUsageDto? {
+        val result = manageStorage(target, "usage").getOrNull() ?: return null
+        if (!result.success) return null
+        val obj = result.data.asObj() ?: return null
+        val total = obj.dbl("total") ?: return null
+        val available = obj.dbl("available") ?: 0.0
+        if (total <= 0.0) return null
+        return StorageUsageDto(total = total, available = available.coerceAtLeast(0.0))
+    }
+
     suspend fun fetchNotificationChannels(): List<ServiceConfigDto> {
         val arr = fetchSettingValue("Notifications").asArr() ?: return emptyList()
         return arr.mapNotNull { el ->
@@ -5282,7 +5396,563 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return saveSettingValue("Notifications", JsonArray(remaining).toString())
     }
 
-    // ==================== 渠道授权（`/api/v1/authorization` 5 分钟绑定码 + 审批/解绑） ====================
+    // ==================== 新版通知渠道设置（`/api/v1/notification/channels*` + 全局通知设置） ====================
+
+    /** 统一校验渠道/授权类响应包：HTTP 409 抛出 `ChannelApiConflictException`，其他错误提取 `detail`/`message`。 */
+    private fun parseChannelApiEnvelope(
+        resp: NativeHttpResponse,
+        defaultError: String,
+        allowFalseSuccess: Boolean = false,
+    ): JsonObject {
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val serverMsg = root?.str("detail")?.takeIf { it.isNotBlank() }
+            ?: root?.str("message")?.takeIf { it.isNotBlank() }
+        if (resp.status == 409) {
+            throw ChannelApiConflictException(serverMsg ?: "配置已被其他操作修改，请刷新后重试")
+        }
+        if (resp.status !in 200..299) {
+            error(serverMsg ?: "$defaultError（HTTP ${resp.status}）")
+        }
+        if (root == null) error("服务端返回格式无效")
+        if (!allowFalseSuccess && root["success"] == JsonPrimitive(false)) {
+            error(serverMsg ?: defaultError)
+        }
+        return root
+    }
+
+    /** 解析共享连接摘要对象。 */
+    private fun parseChannelConnectionInfo(obj: JsonObject): ChannelConnectionInfoDto =
+        ChannelConnectionInfoDto(
+            id = obj.str("id").orEmpty(),
+            name = obj.str("name").orEmpty(),
+            provider = obj.str("provider").orEmpty(),
+            mode = obj.str("mode") ?: "standard",
+            identityNamespace = obj.str("identity_namespace").orEmpty(),
+            enabled = obj.bool("enabled") ?: true,
+            revision = obj.int("revision") ?: 1,
+            credentialStatus = obj.str("credential_status") ?: "ready",
+            inboundTokenConfigured = obj.bool("inbound_token_configured") ?: false,
+            canRotateCredential = obj.bool("can_rotate_credential") ?: false,
+        )
+
+    /** 解析单条通知投递规则对象。 */
+    private fun parseNotificationRule(obj: JsonObject): NotificationRuleDto {
+        val sendTimeObj = obj["send_time"].asObj()
+        val sendTime = if (sendTimeObj != null) {
+            val start = sendTimeObj.str("start")
+            val end = sendTimeObj.str("end")
+            if (!start.isNullOrBlank() && !end.isNullOrBlank()) NotificationSendTimeDto(start, end) else null
+        } else null
+        val audiences = obj["audiences"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } }
+        return NotificationRuleDto(
+            name = obj.str("name").orEmpty(),
+            sendTime = sendTime,
+            messageTypes = obj["message_types"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            enabled = obj.bool("enabled") ?: true,
+            audience = obj.str("audience") ?: "any",
+            audiences = audiences,
+            kind = obj.str("kind") ?: "bound",
+            target = obj.str("target"),
+            threadId = obj.str("thread_id"),
+            fallbackOnly = obj.bool("fallback_only") ?: false,
+            legacyUsernames = obj["legacy_usernames"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            ownerIdentity = obj.str("owner_identity"),
+        )
+    }
+
+    /** 解析通知路由对象。 */
+    private fun parseNotificationRoute(obj: JsonObject): NotificationRouteDto =
+        NotificationRouteDto(
+            connectionId = obj.str("connection_id").orEmpty(),
+            identityNamespace = obj.str("identity_namespace").orEmpty(),
+            enabled = obj.bool("enabled") ?: true,
+            messageTypes = obj["message_types"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            rules = obj["rules"].asArr()?.mapNotNull { it.asObj()?.let(::parseNotificationRule) },
+            revision = obj.int("revision") ?: 1,
+        )
+
+    /** 解析交互策略对象。 */
+    private fun parseInteractionPolicy(obj: JsonObject): InteractionPolicyDto =
+        InteractionPolicyDto(
+            connectionId = obj.str("connection_id").orEmpty(),
+            identityNamespace = obj.str("identity_namespace").orEmpty(),
+            enabled = obj.bool("enabled") ?: false,
+            platformOptions = obj["platform_options"].asObj()?.toMap().orEmpty(),
+            admission = obj.str("admission") ?: "manual",
+            admissionRules = obj["admission_rules"].asArr().orEmpty().mapNotNull { el ->
+                val ro = el.asObj() ?: return@mapNotNull null
+                AdmissionRuleDto(
+                    name = ro.str("name").orEmpty(),
+                    kind = ro.str("kind") ?: "user",
+                    target = ro.str("target"),
+                    enabled = ro.bool("enabled") ?: true,
+                    scopes = ro["scopes"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+                )
+            },
+            autoDownload = obj.str("auto_download") ?: "off",
+            autoDownloadRules = obj["auto_download_rules"].asArr().orEmpty().mapNotNull { el ->
+                val ro = el.asObj() ?: return@mapNotNull null
+                InteractionMatchDto(
+                    name = ro.str("name").orEmpty(),
+                    kind = ro.str("kind") ?: "user",
+                    target = ro.str("target"),
+                    enabled = ro.bool("enabled") ?: true,
+                )
+            },
+            revision = obj.int("revision") ?: 1,
+        )
+
+    /** 解析平台表单能力对象。 */
+    private fun parseChannelCapabilities(obj: JsonObject): ChannelPlatformCapabilitiesDto =
+        ChannelPlatformCapabilitiesDto(
+            ruleKinds = obj["rule_kinds"].asArr().orEmpty().mapNotNull { it.asPrim()?.content },
+            targetKinds = obj["target_kinds"].asArr().orEmpty().mapNotNull { it.asPrim()?.content },
+            accountTargets = obj.bool("account_targets") ?: false,
+            legacyUsernames = obj.bool("legacy_usernames") ?: false,
+            threadId = obj.bool("thread_id") ?: false,
+            ruleLabels = obj["rule_labels"].asObj()?.mapNotNull { (k, v) -> v.asPrim()?.content?.let { k to it } }?.toMap().orEmpty(),
+            targetLabels = obj["target_labels"].asObj()?.mapNotNull { (k, v) -> v.asPrim()?.content?.let { k to it } }?.toMap().orEmpty(),
+            interactionForm = obj.str("interaction_form"),
+            inboundToken = obj.bool("inbound_token") ?: false,
+            loginManagement = obj.bool("login_management") ?: false,
+            credentialLabel = obj.str("credential_label").orEmpty(),
+            credentialAction = obj.str("credential_action").orEmpty(),
+        )
+
+    /** 将单条通知规则序列化为严格符合 `NotificationRule` 契约的 JSON 对象。 */
+    private fun serializeNotificationRule(rule: NotificationRuleDto): JsonObject = buildJsonObject {
+        put("name", rule.name.trim())
+        if (rule.sendTime != null) {
+            put(
+                "send_time",
+                buildJsonObject {
+                    put("start", rule.sendTime.start)
+                    put("end", rule.sendTime.end)
+                },
+            )
+        } else {
+            put("send_time", JsonNull)
+        }
+        put("message_types", JsonArray(rule.messageTypes.map { JsonPrimitive(it) }))
+        put("enabled", rule.enabled)
+        val effAudiences = rule.effectiveAudiences.distinct()
+        put("audience", if (effAudiences.size == 1) effAudiences.first() else "any")
+        put("audiences", JsonArray(effAudiences.map { JsonPrimitive(it) }))
+        put("kind", rule.kind)
+        val trimmedTarget = rule.target?.trim()?.takeIf { it.isNotEmpty() }
+        if (rule.kind in setOf("account", "user", "conversation") && trimmedTarget != null) {
+            put("target", trimmedTarget)
+        } else {
+            put("target", JsonNull)
+        }
+        val trimmedThread = rule.threadId?.trim()?.takeIf { it.isNotEmpty() && rule.kind == "conversation" }
+        if (trimmedThread != null) put("thread_id", trimmedThread) else put("thread_id", JsonNull)
+        put("fallback_only", rule.fallbackOnly)
+        put("legacy_usernames", JsonArray(rule.legacyUsernames.map { JsonPrimitive(it) }))
+        val owner = rule.ownerIdentity?.trim()?.takeIf { it.isNotEmpty() }
+        if (owner != null) put("owner_identity", owner) else put("owner_identity", JsonNull)
+    }
+
+    /** 读取新版聚合通知与机器人交互设置（`GET /api/v1/notification/channels`）。 */
+    suspend fun fetchChannelSettings(): Result<ChannelSettingsDto> = runCatching {
+        val resp = authedRequest(listOf("notification", "channels")).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "读取通知渠道设置失败")
+        val data = root["data"].asObj() ?: error("通知渠道设置为空")
+        ChannelSettingsDto(
+            connections = data["connections"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseChannelConnectionInfo) },
+            notifications = data["notifications"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseNotificationRoute) },
+            interactions = data["interactions"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseInteractionPolicy) },
+            notificationTargetKinds = data["notification_target_kinds"].asObj()?.mapValues { (_, v) ->
+                v.asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+            }.orEmpty(),
+            admissionModes = data["admission_modes"].asObj()?.mapValues { (_, v) ->
+                v.asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+            }.orEmpty(),
+            ruleKinds = data["rule_kinds"].asObj()?.mapValues { (_, v) ->
+                v.asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+            }.orEmpty(),
+            orders = data["orders"].asObj()?.mapValues { (_, v) ->
+                v.asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+            }.orEmpty(),
+            providers = data["providers"].asObj()?.mapNotNull { (k, v) ->
+                v.asPrim()?.content?.let { k to it }
+            }?.toMap().orEmpty(),
+            capabilities = data["capabilities"].asObj()?.mapNotNull { (k, v) ->
+                v.asObj()?.let { k to parseChannelCapabilities(it) }
+            }?.toMap().orEmpty(),
+            canEditProviderConfig = data.bool("can_edit_provider_config") ?: true,
+            canDeleteConnections = data.bool("can_delete_connections") ?: true,
+        )
+    }
+
+    /** 读取投递规则可选本地账号目录（`GET /api/v1/notification/channels/notification-accounts`）。 */
+    suspend fun fetchNotificationRuleAccounts(): Result<List<NotificationRuleAccountDto>> = runCatching {
+        val resp = authedRequest(listOf("notification", "channels", "notification-accounts")).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "读取本地账号列表失败")
+        root["data"].asArr().orEmpty().mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val identity = obj.str("identity")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NotificationRuleAccountDto(
+                identity = identity,
+                name = obj.str("name").orEmpty().ifBlank { identity },
+            )
+        }
+    }
+
+    /** 创建新的共享渠道连接（`POST /api/v1/notification/channels/connections`）。 */
+    suspend fun createChannelConnection(
+        name: String,
+        provider: String,
+        providerConfig: Map<String, JsonElement>,
+    ): Result<ChannelConnectionInfoDto> = runCatching {
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("provider", provider.trim())
+            put("provider_config", JsonObject(providerConfig))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", "connections"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "创建渠道连接失败")
+        val data = root["data"].asObj() ?: error("创建连接返回数据为空")
+        parseChannelConnectionInfo(data)
+    }
+
+    /** 读取共享连接的可编辑表单字段与当前版本（`GET /api/v1/notification/channels/{id}/connection`）。 */
+    suspend fun fetchChannelConnectionForm(connectionId: String): Result<ChannelConnectionFormDto> = runCatching {
+        val resp = authedRequest(listOf("notification", "channels", connectionId, "connection")).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "读取连接表单失败")
+        val data = root["data"].asObj() ?: error("连接表单为空")
+        ChannelConnectionFormDto(
+            revision = data.int("revision") ?: 1,
+            values = data["values"].asObj()?.toMap().orEmpty(),
+            editableFields = data["editable_fields"].asArr().orEmpty().mapNotNull { it.asPrim()?.content },
+        )
+    }
+
+    /** 更新共享连接（`PUT /api/v1/notification/channels/{id}/connection`），仅提交允许编辑的字段。 */
+    suspend fun updateChannelConnection(
+        connectionId: String,
+        name: String,
+        enabled: Boolean,
+        expectedRevision: Int,
+        providerConfig: Map<String, JsonElement>? = null,
+        inboundToken: String? = null,
+    ): Result<ChannelConnectionInfoDto> = runCatching {
+        val body = buildJsonObject {
+            put("name", name.trim())
+            put("enabled", enabled)
+            if (providerConfig != null) put("provider_config", JsonObject(providerConfig))
+            if (!inboundToken.isNullOrBlank()) put("inbound_token", inboundToken.trim())
+            put("expected_revision", expectedRevision)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", connectionId, "connection"),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "更新渠道连接失败")
+        val data = root["data"].asObj() ?: error("更新连接返回数据为空")
+        parseChannelConnectionInfo(data)
+    }
+
+    /** 核验并轮换共享连接凭据（`PUT /api/v1/notification/channels/{id}/credential`）。 */
+    suspend fun rotateChannelCredential(
+        connectionId: String,
+        secret: String,
+        expectedRevision: Int,
+    ): Result<ChannelConnectionInfoDto> = runCatching {
+        val body = buildJsonObject {
+            put("secret", secret.trim())
+            put("expected_revision", expectedRevision)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", connectionId, "credential"),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "轮换连接凭据失败", allowFalseSuccess = true)
+        val data = root["data"].asObj()
+        if (root["success"] == JsonPrimitive(false)) {
+            val msg = root.str("message")?.takeIf { it.isNotBlank() } ?: "平台身份待核验，连接已暂停"
+            error(msg)
+        }
+        parseChannelConnectionInfo(data ?: error("轮换凭据返回数据为空"))
+    }
+
+    /** 读取共享连接删除前的成员与任务关联计数（`GET /api/v1/notification/channels/{id}/references`）。 */
+    suspend fun fetchChannelConnectionReferences(connectionId: String): Result<ChannelConnectionReferencesDto> = runCatching {
+        val resp = authedRequest(listOf("notification", "channels", connectionId, "references")).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "读取连接引用信息失败")
+        val data = root["data"].asObj() ?: error("引用信息为空")
+        ChannelConnectionReferencesDto(
+            memberCount = data.int("member_count") ?: 0,
+            taskCount = data.int("task_count") ?: 0,
+        )
+    }
+
+    /** 删除共享连接（`DELETE /api/v1/notification/channels/{id}/connection`），携带确认版本。 */
+    suspend fun deleteChannelConnection(
+        connectionId: String,
+        expectedRevision: Int,
+        notificationRevision: Int?,
+        interactionRevision: Int?,
+    ): Result<ChannelConnectionInfoDto> = runCatching {
+        val body = buildJsonObject {
+            put("expected_revision", expectedRevision)
+            if (notificationRevision != null) put("notification_revision", notificationRevision) else put("notification_revision", JsonNull)
+            if (interactionRevision != null) put("interaction_revision", interactionRevision) else put("interaction_revision", JsonNull)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", connectionId, "connection"),
+            method = "DELETE",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "删除渠道连接失败")
+        val data = root["data"].asObj() ?: error("删除连接返回数据为空")
+        parseChannelConnectionInfo(data)
+    }
+
+    /** 保存渠道事件通知路由（`PUT /api/v1/notification/channels/{id}/notification`）。 */
+    suspend fun updateNotificationRoute(
+        connectionId: String,
+        enabled: Boolean,
+        expectedRevision: Int,
+        messageTypes: List<String>? = null,
+        rules: List<NotificationRuleDto>? = null,
+    ): Result<NotificationRouteDto> = runCatching {
+        val body = buildJsonObject {
+            put("enabled", enabled)
+            if (rules != null) {
+                put("rules", JsonArray(rules.map(::serializeNotificationRule)))
+            } else if (messageTypes != null) {
+                put("message_types", JsonArray(messageTypes.map { JsonPrimitive(it) }))
+            }
+            put("expected_revision", expectedRevision)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", connectionId, "notification"),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "保存通知路由失败")
+        val data = root["data"].asObj() ?: error("保存通知路由返回数据为空")
+        parseNotificationRoute(data)
+    }
+
+    /** 保存渠道机器人交互策略（`PUT /api/v1/notification/channels/{id}/interaction`）。 */
+    suspend fun updateInteractionPolicy(
+        connectionId: String,
+        enabled: Boolean,
+        expectedRevision: Int,
+        platformOptions: Map<String, JsonElement>? = null,
+        admission: String? = null,
+        admissionRules: List<AdmissionRuleDto>? = null,
+        autoDownload: String? = null,
+        autoDownloadRules: List<InteractionMatchDto>? = null,
+    ): Result<InteractionPolicyDto> = runCatching {
+        val body = buildJsonObject {
+            put("enabled", enabled)
+            if (platformOptions != null) put("platform_options", JsonObject(platformOptions))
+            if (admission != null) put("admission", admission)
+            if (admissionRules != null) {
+                put(
+                    "admission_rules",
+                    JsonArray(
+                        admissionRules.map { rule ->
+                            buildJsonObject {
+                                put("name", rule.name.trim())
+                                put("kind", rule.kind)
+                                val target = rule.target?.trim()?.takeIf { it.isNotEmpty() && rule.kind != "private" }
+                                if (target != null) put("target", target) else put("target", JsonNull)
+                                put("enabled", rule.enabled)
+                                put("scopes", JsonArray(rule.scopes.distinct().map { JsonPrimitive(it) }))
+                            }
+                        },
+                    ),
+                )
+            }
+            if (autoDownload != null) put("auto_download", autoDownload)
+            if (autoDownloadRules != null) {
+                put(
+                    "auto_download_rules",
+                    JsonArray(
+                        autoDownloadRules.map { rule ->
+                            buildJsonObject {
+                                put("name", rule.name.trim())
+                                put("kind", rule.kind)
+                                val target = rule.target?.trim()?.takeIf { it.isNotEmpty() && rule.kind != "private" }
+                                if (target != null) put("target", target) else put("target", JsonNull)
+                                put("enabled", rule.enabled)
+                            }
+                        },
+                    ),
+                )
+            }
+            put("expected_revision", expectedRevision)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", connectionId, "interaction"),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "保存机器人交互策略失败")
+        val data = root["data"].asObj() ?: error("保存交互策略返回数据为空")
+        parseInteractionPolicy(data)
+    }
+
+    /** 保存渠道卡片排序（`PUT /api/v1/notification/channels/order/{feature}`）。 */
+    suspend fun reorderChannelCards(
+        feature: String = "notification",
+        order: List<String>,
+        expectedOrder: List<String>,
+    ): Result<List<String>> = runCatching {
+        val body = buildJsonObject {
+            put("order", JsonArray(order.map { JsonPrimitive(it) }))
+            put("expected_order", JsonArray(expectedOrder.map { JsonPrimitive(it) }))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "channels", "order", feature),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "保存渠道排序失败")
+        root["data"].asArr().orEmpty().mapNotNull { it.asPrim()?.content }
+    }
+
+    /** 调用通知渠道统一管理接口（`POST /api/v1/notification/manage`，如微信客服二维码登录/退出）。 */
+    suspend fun manageNotificationChannel(
+        target: String,
+        action: String,
+        params: Map<String, JsonElement> = emptyMap(),
+    ): Result<ChannelManageResultDto> = runCatching {
+        val body = buildJsonObject {
+            put("target", target)
+            put("action", action)
+            put("params", JsonObject(params))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "manage"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        if (resp.status !in 200..299) {
+            val errObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            val detail = errObj?.str("detail") ?: errObj?.str("message") ?: "渠道管理操作失败（HTTP ${resp.status}）"
+            error(detail)
+        }
+        val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+            ?: error("渠道管理响应格式无效")
+        ChannelManageResultDto(
+            success = root.bool("success") ?: false,
+            message = root.str("message").orEmpty(),
+            data = root["data"],
+        )
+    }
+
+    /** 轮换 AppPush 实例发送凭据（`POST /api/v1/notification/app/instance`）。 */
+    suspend fun rotateAppPushInstance(source: String): Result<String> = runCatching {
+        val body = buildJsonObject { put("source", source) }.toString()
+        val resp = authedRequest(
+            segments = listOf("notification", "app", "instance"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "轮换 AppPush 实例凭据失败")
+        root.str("message")?.takeIf { it.isNotBlank() } ?: "AppPush 实例凭据已轮换"
+    }
+
+    /** 读取全局通知消息开关（`GET /api/v1/system/setting/NotificationSwitchs`），自动补齐 9 类默认消息类型。 */
+    suspend fun fetchNotificationSwitches(): Result<List<NotificationSwitchConfigDto>> = runCatching {
+        val value = fetchEditableSettingValue("NotificationSwitchs").getOrThrow()
+        val saved = if (value == JsonNull) emptyList() else value.asArr().orEmpty().mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NotificationSwitchConfigDto(
+                type = type,
+                action = obj.str("action") ?: "admin",
+                missingUser = obj.str("missing_user") ?: "admin",
+            )
+        }
+        if (saved.isEmpty()) return@runCatching DEFAULT_NOTIFICATION_SWITCHES
+        val result = saved.toMutableList()
+        DEFAULT_NOTIFICATION_SWITCHES.forEach { def ->
+            if (result.none { it.type == def.type }) result.add(def)
+        }
+        result
+    }
+
+    /** 保存全局通知消息开关（`POST /api/v1/system/setting/NotificationSwitchs`）。 */
+    suspend fun saveNotificationSwitches(items: List<NotificationSwitchConfigDto>): Result<Boolean> = runCatching {
+        val payload = JsonArray(
+            items.map { item ->
+                buildJsonObject {
+                    put("type", item.type)
+                    put("action", item.action)
+                    put("missing_user", item.missingUser)
+                }
+            },
+        ).toString()
+        saveSettingValue("NotificationSwitchs", payload)
+    }
+
+    /** 读取全局通知发送时间段（`GET /api/v1/system/setting/NotificationSendTime`）。 */
+    suspend fun fetchNotificationTime(): Result<NotificationTimeConfigDto> = runCatching {
+        val value = fetchEditableSettingValue("NotificationSendTime").getOrThrow()
+        val obj = value.asObj()
+        NotificationTimeConfigDto(
+            start = obj?.str("start")?.takeIf { it.isNotBlank() } ?: "00:00",
+            end = obj?.str("end")?.takeIf { it.isNotBlank() } ?: "23:59",
+        )
+    }
+
+    /** 保存全局通知发送时间段（`POST /api/v1/system/setting/NotificationSendTime`）。 */
+    suspend fun saveNotificationTime(time: NotificationTimeConfigDto): Result<Boolean> = runCatching {
+        val payload = buildJsonObject {
+            put("start", time.start.trim())
+            put("end", time.end.trim())
+        }.toString()
+        saveSettingValue("NotificationSendTime", payload)
+    }
+
+    // ==================== 渠道授权（`/api/v1/authorization` 5 分钟绑定码 + 审批/解绑/创建/批量管理） ====================
+
+    /** 解析单条渠道授权成员对象，兼容数值 Unix 秒和字符串时间戳。 */
+    private fun parseChannelMemberObject(obj: JsonObject): ChannelAuthRecordDto {
+        val rawCreated = obj["created_at"].asPrim()
+        val createdText = when {
+            rawCreated == null || rawCreated.content == "null" -> ""
+            rawCreated.isString -> rawCreated.content
+            else -> {
+                val secs = rawCreated.doubleOrNull
+                if (secs != null && secs > 0.0) {
+                    runCatching {
+                        java.time.Instant.ofEpochSecond(secs.toLong())
+                            .atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    }.getOrDefault("")
+                } else ""
+            }
+        }
+        return ChannelAuthRecordDto(
+            id = obj.str("id").orEmpty(),
+            channel = obj.str("channel").orEmpty(),
+            channelUserId = obj.str("sender_id").orEmpty(),
+            channelUsername = obj.str("display_name").orEmpty(),
+            boundUsername = obj.str("linked_username").orEmpty(),
+            status = obj.str("status").orEmpty(),
+            createdAt = createdText,
+            notificationId = obj.str("notification_id").orEmpty(),
+            source = obj.str("source").orEmpty(),
+            role = obj.str("role") ?: "member",
+            scopes = obj["scopes"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            origin = obj.str("origin").orEmpty(),
+            updatedAt = obj.dbl("updated_at") ?: 0.0,
+            channelEnabled = obj.bool("channel_enabled") ?: true,
+        )
+    }
 
     /** 读取当前后端成员列表，尾斜杠避免被禁止跟随的 307 重定向。 */
     private suspend fun channelAuthorizationMembers(expectedSession: SessionState.Authenticated? = null): List<JsonObject> {
@@ -5292,16 +5962,25 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 展示真实成员身份和全部审批状态，不把停用或拒绝记录显示为已授权。 */
-    suspend fun fetchChannelAuthorizations(): List<ChannelAuthRecordDto> = channelAuthorizationMembers().map { obj ->
-        ChannelAuthRecordDto(
-            id = obj.str("id").orEmpty(),
-            channel = obj.str("channel").orEmpty(),
-            channelUserId = obj.str("sender_id").orEmpty(),
-            channelUsername = obj.str("display_name").orEmpty(),
-            boundUsername = obj.str("linked_username").orEmpty(),
-            status = obj.str("status").orEmpty(),
-            createdAt = obj.str("created_at").orEmpty(),
-        )
+    suspend fun fetchChannelAuthorizations(): List<ChannelAuthRecordDto> =
+        channelAuthorizationMembers().map(::parseChannelMemberObject)
+
+    /** 读取完整渠道授权快照（成员记录 + 可选交互实例列表）。 */
+    suspend fun fetchChannelAuthorizationSnapshot(): Result<ChannelAuthorizationSnapshotDto> = runCatching {
+        val resp = authedRequest(listOf("authorization"), trailingSlash = true).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "加载渠道授权失败")
+        val data = root["data"].asObj() ?: error("渠道授权数据为空")
+        val members = data["members"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseChannelMemberObject) }
+        val channels = data["channels"].asArr().orEmpty().mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            AuthorizationChannelDto(
+                id = obj.str("id").orEmpty(),
+                name = obj.str("name").orEmpty(),
+                channel = obj.str("channel").orEmpty(),
+                enabled = obj.bool("enabled") ?: true,
+            )
+        }
+        ChannelAuthorizationSnapshotDto(members = members, channels = channels)
     }
 
     /** 从 `/authorization/binding` 读取关联码及绝对到期时间，不调用直接授权成员接口。 */
@@ -5315,7 +5994,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         ChannelBindingCodeDto(
             code = code,
             expiresInSeconds = ((expires * 1000 - now) / 1000).toInt().coerceAtLeast(0),
-            commandHint = "/bind $code",
+            commandHint = "绑定账号 $code",
             createdAtEpochMs = now,
         )
     }
@@ -5345,6 +6024,113 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 后端保留不可变成员身份；撤销对应停用而不是删除资源。 */
     suspend fun deleteChannelAuthorization(id: String): Pair<Boolean, String> =
         updateChannelAuthorizationStatus(id, "disabled")
+
+    /** 管理员直接创建并授权指定渠道成员（`POST /api/v1/authorization/`）。 */
+    suspend fun createChannelAuthorization(
+        notificationId: String,
+        senderId: String,
+        displayName: String = "",
+        role: String = "member",
+        scopes: List<String> = listOf("search", "subscribe", "download"),
+        status: String = "approved",
+    ): Result<ChannelAuthRecordDto> = runCatching {
+        val body = buildJsonObject {
+            put("notification_id", notificationId.trim())
+            put("sender_id", senderId.trim())
+            put("display_name", displayName.trim())
+            put("status", status)
+            put("role", role)
+            put("scopes", JsonArray(scopes.distinct().map { JsonPrimitive(it) }))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("authorization"),
+            method = "POST",
+            body = body,
+            trailingSlash = true,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "添加渠道授权失败")
+        val data = root["data"].asObj() ?: error("返回授权记录为空")
+        parseChannelMemberObject(data)
+    }
+
+    /** 审批或修改指定渠道成员的状态、角色与权限范围（`PUT /api/v1/authorization/{id}`）。 */
+    suspend fun updateChannelAuthorization(
+        id: String,
+        status: String,
+        role: String,
+        scopes: List<String>,
+    ): Result<ChannelAuthRecordDto> = runCatching {
+        val body = buildJsonObject {
+            put("status", status)
+            put("role", role)
+            put("scopes", JsonArray(scopes.distinct().map { JsonPrimitive(it) }))
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("authorization", id),
+            method = "PUT",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "更新渠道授权失败")
+        val data = root["data"].asObj() ?: error("返回授权记录为空")
+        parseChannelMemberObject(data)
+    }
+
+    /** 按版本永久删除渠道申请或授权记录（`DELETE /api/v1/authorization/{id}`）。 */
+    suspend fun hardDeleteChannelAuthorization(
+        id: String,
+        expectedUpdatedAt: Double,
+        confirmApproved: Boolean = false,
+    ): Result<Unit> = runCatching {
+        val body = buildJsonObject {
+            put("expected_updated_at", expectedUpdatedAt)
+            put("confirm_approved", confirmApproved)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("authorization", id),
+            method = "DELETE",
+            body = body,
+        ).getOrThrow()
+        parseChannelApiEnvelope(resp, "删除渠道授权记录失败")
+        Unit
+    }
+
+    /** 事务化批量审批、拒绝、停用或删除渠道成员（`POST /api/v1/authorization/batch`）。 */
+    suspend fun batchChannelAuthorizations(
+        action: String,
+        targets: List<Pair<String, Double>>,
+        scopes: List<String>? = null,
+        confirmApproved: Boolean = false,
+    ): Result<ChannelMemberBatchResultDto> = runCatching {
+        val body = buildJsonObject {
+            put("action", action)
+            put(
+                "members",
+                JsonArray(
+                    targets.map { (memberId, updatedAt) ->
+                        buildJsonObject {
+                            put("id", memberId)
+                            put("expected_updated_at", updatedAt)
+                        }
+                    },
+                ),
+            )
+            if (!scopes.isNullOrEmpty()) {
+                put("scopes", JsonArray(scopes.distinct().map { JsonPrimitive(it) }))
+            }
+            put("confirm_approved", confirmApproved)
+        }.toString()
+        val resp = authedRequest(
+            segments = listOf("authorization", "batch"),
+            method = "POST",
+            body = body,
+        ).getOrThrow()
+        val root = parseChannelApiEnvelope(resp, "批量更新渠道授权失败")
+        val data = root["data"].asObj() ?: error("批量更新返回数据为空")
+        ChannelMemberBatchResultDto(
+            members = data["members"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseChannelMemberObject) },
+            deletedIds = data["deleted_ids"].asArr().orEmpty().mapNotNull { it.asPrim()?.content },
+        )
+    }
 
     /** 成功读取媒体来源才返回选择；错误不能冒充默认 TheMovieDb。 */
     suspend fun fetchSearchSources(): Result<Set<String>> {
@@ -8541,6 +9327,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
             return aliases[trimmed.lowercase()] ?: raw
         }
+
+        /** 内置 7 类官方存储类型目录兜底（接口不可用或旧后端时使用）。 */
+        val DEFAULT_STORAGE_CATALOG: List<StorageCatalogOptionDto> = listOf(
+            StorageCatalogOptionDto("local", "本地", "本地", "mdi-folder-multiple-outline", remote = false),
+            StorageCatalogOptionDto("alipan", "阿里云盘", "阿里云盘", "mdi-cloud-outline", remote = true),
+            StorageCatalogOptionDto("u115", "115网盘", "115网盘", "mdi-cloud-outline", remote = true),
+            StorageCatalogOptionDto("rclone", "RClone", "RClone", "mdi-server-network-outline", remote = true),
+            StorageCatalogOptionDto("alist", "OpenList", "OpenList", "mdi-server-network-outline", remote = true),
+            StorageCatalogOptionDto("alistgo", "AList", "AList", "mdi-server-network-outline", remote = true),
+            StorageCatalogOptionDto("smb", "SMB网络共享", "SMB网络共享", "mdi-folder-network-outline", remote = true),
+        )
+
+        /** 全局通知消息类型默认开关（完整包含全部 9 类，含「智能体」）。 */
+        val DEFAULT_NOTIFICATION_SWITCHES: List<NotificationSwitchConfigDto> = listOf(
+            NotificationSwitchConfigDto("资源下载", "all", "admin"),
+            NotificationSwitchConfigDto("整理入库", "all", "admin"),
+            NotificationSwitchConfigDto("订阅", "all", "admin"),
+            NotificationSwitchConfigDto("站点", "admin", "admin"),
+            NotificationSwitchConfigDto("媒体服务器", "admin", "admin"),
+            NotificationSwitchConfigDto("手动处理", "admin", "admin"),
+            NotificationSwitchConfigDto("插件", "admin", "admin"),
+            NotificationSwitchConfigDto("智能体", "admin", "admin"),
+            NotificationSwitchConfigDto("其它", "admin", "admin"),
+        )
 
         internal val PLUGIN_ICON_FILENAME_REGEX = Regex(
             "^[A-Za-z0-9_][A-Za-z0-9._+\\-]*\\.(?:png|jpe?g|webp|svg|gif|ico)$",

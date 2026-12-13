@@ -2200,7 +2200,11 @@ fun MoviePilotRootShell(
                                                                     AppRoute.MediaServersSettings -> MediaServersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServerAccountBindings -> MediaServerAccountBindingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.DirectoriesSettings -> DirectoriesStorageSettingsScreen(repository, onBack = ::popRoute)
-                                                                    AppRoute.NotificationsSettings -> NotificationsSettingsScreen(repository, onBack = ::popRoute)
+                                                                    AppRoute.NotificationsSettings -> NotificationsSettingsScreen(
+                                                                        repository = repository,
+                                                                        onBack = ::popRoute,
+                                                                        onOpenAuthorization = { pushRoute(AppRoute.ChannelAuthorization) },
+                                                                    )
                                                                     AppRoute.ChannelAuthorization -> ChannelAuthorizationScreen(
                                                                         repository = repository,
                                                                         isAdmin = s.permissions.admin,

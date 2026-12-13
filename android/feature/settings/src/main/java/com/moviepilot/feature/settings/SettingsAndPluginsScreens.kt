@@ -287,7 +287,13 @@ fun SettingsHubScreen(
                 val sitesDef = if (allowSites) async { repository.fetchSites().count { it.isActive } } else null
                 val usersDef = async { repository.fetchUsers().size.coerceAtLeast(1) }
                 val serversDef = async { repository.fetchMediaServers().count { it.enabled } }
-                val notifDef = async { repository.fetchNotificationChannels().count { it.enabled } }
+                val notifDef = async {
+                    repository.fetchChannelSettings()
+                        .getOrNull()
+                        ?.connections
+                        ?.count { it.enabled }
+                        ?: repository.fetchNotificationChannels().count { it.enabled }
+                }
                 val authDef = async { runCatching { repository.fetchChannelAuthorizations().size }.getOrDefault(0) }
                 stats = statsDef.await()
                 if (sitesDef != null) {

@@ -66,10 +66,12 @@ struct NativeSystemModulesPage: View {
   @State private var originalSubscribeSites: Set<Int> = []
   @State private var isSavingSiteScope = false
   @State private var directories: [NativeDirectoryConfig] = []
-  @State private var storages: [NativeStorageConfig] = []
+  @State private var storages: [StorageInstanceRecord] = []
+  @State private var storageCatalog: [StorageCatalogItem] = StorageCatalogItem.builtInFallback
+  @State private var storageUsages: [String: StorageUsageInfo] = [:]
   @State private var downloaders: [NativeServiceConfig] = []
   @State private var mediaservers: [NativeServiceConfig] = []
-  @State private var notifications: [NativeNotificationConfig] = []
+  @State private var channelSettings = ChannelSettingsSnapshot()
   @State private var ruleGroups: [NativeFilterRuleGroup] = []
   @State private var customIdentifiers: [String] = []
   @State private var scrapingSwitches: [String: Bool] = [:]
@@ -81,12 +83,34 @@ struct NativeSystemModulesPage: View {
   @State private var isTestingAllNet = false
   @State private var feedback: String?
   @State private var feedbackIsError = false
-  @State private var editingNotificationIndex: Int?
-  @State private var showsNotificationCreate = false
-  @State private var pendingDeleteNotificationIndex: Int?
+  @State private var editingChannelTarget: ChannelEditorTarget?
+  @State private var showsChannelCreate = false
+  @State private var showsGlobalNotificationSettings = false
+  @State private var pendingDeleteChannel: ChannelDeleteTarget?
+  @State private var showsStorageCreate = false
+  @State private var configuringStorage: StorageInstanceRecord?
+  @State private var renamingStorage: StorageInstanceRecord?
+  @State private var pendingDeleteStorage: StorageInstanceRecord?
+  @State private var pendingResetStorage: StorageInstanceRecord?
   @State private var editingDirectoryIndex: Int?
   @State private var showsDirectoryCreate = false
   @State private var pendingDeleteDirectoryIndex: Int?
+
+  /// 打开统一渠道编辑弹窗的目标连接与初始分段。
+  private struct ChannelEditorTarget: Identifiable {
+    let connectionID: String
+    let tab: NativeChannelEditorTab
+    var id: String { "\(connectionID)|\(tab.rawValue)" }
+  }
+
+  /// 待确认移除的渠道连接及其引用计数。
+  private struct ChannelDeleteTarget: Identifiable {
+    let connection: ChannelConnectionInfoRecord
+    let notificationRevision: Int?
+    let interactionRevision: Int?
+    let references: ChannelConnectionReferencesSnapshot?
+    var id: String { connection.id }
+  }
 
   /// 指定初始进入的设置分区。
   init(session: NativeSession, initialDomain: Domain = .directories) {
@@ -102,26 +126,61 @@ struct NativeSystemModulesPage: View {
 
   private var mainWithModals: some View {
     basePage
-      .sheet(isPresented: $showsNotificationCreate) {
-        NativeNotificationEditorSheet(initial: nil) { created in
-          Task { await saveNotification(created, replaceAt: nil) }
+      .sheet(isPresented: $showsChannelCreate) {
+        NativeChannelCreateSheet(
+          session: session,
+          serverProviders: channelSettings.providers
+        ) { created in
+          feedbackIsError = false
+          feedback = "已创建渠道连接「\(created.name)」。"
+          Task { await reloadChannelSettings() }
         }
       }
-      .sheet(
-        isPresented: Binding(
-          get: { editingNotificationIndex != nil },
-          set: { if !$0 { editingNotificationIndex = nil } })
-      ) {
-        if let idx = editingNotificationIndex, notifications.indices.contains(idx) {
-          NativeNotificationEditorSheet(
-            initial: notifications[idx],
-            onDelete: {
-              editingNotificationIndex = nil
-              pendingDeleteNotificationIndex = idx
-            }
-          ) { updated in
-            Task { await saveNotification(updated, replaceAt: idx) }
+      .sheet(item: $editingChannelTarget) { target in
+        NativeChannelEditorSheet(
+          session: session,
+          connectionID: target.connectionID,
+          initialSnapshot: channelSettings,
+          initialTab: target.tab
+        ) { message, _ in
+          if let message {
+            feedbackIsError = false
+            feedback = message
           }
+          Task { await reloadChannelSettings() }
+        }
+      }
+      .sheet(isPresented: $showsGlobalNotificationSettings) {
+        NativeGlobalNotificationSettingsSheet(session: session) { message in
+          feedbackIsError = false
+          feedback = message
+        }
+      }
+      .sheet(isPresented: $showsStorageCreate) {
+        NativeStorageAddSheet(
+          catalog: storageCatalog,
+          existingStorages: storages
+        ) { created, shouldOpenConfig in
+          await addStorageInstance(created, openConfigAfterCreate: shouldOpenConfig)
+        }
+      }
+      .sheet(item: $configuringStorage) { storage in
+        NativeStorageConfigSheet(
+          session: session,
+          storage: storage,
+          onRename: { newName in
+            await renameStorageInstance(storage, to: newName)
+          },
+          onCompleted: { message in
+            feedbackIsError = false
+            feedback = message
+            Task { await reloadStoragesAndUsages() }
+          }
+        )
+      }
+      .sheet(item: $renamingStorage) { storage in
+        NativeStorageRenameSheet(storage: storage) { newName in
+          await renameStorageInstance(storage, to: newName)
         }
       }
       .sheet(isPresented: $showsDirectoryCreate) {
@@ -148,19 +207,57 @@ struct NativeSystemModulesPage: View {
         }
       }
       .alert(
-        "删除通知渠道",
+        "移除通知渠道连接",
         isPresented: Binding(
-          get: { pendingDeleteNotificationIndex != nil },
-          set: { if !$0 { pendingDeleteNotificationIndex = nil } })
+          get: { pendingDeleteChannel != nil },
+          set: { if !$0 { pendingDeleteChannel = nil } })
       ) {
-        Button("删除", role: .destructive) {
-          if let idx = pendingDeleteNotificationIndex, notifications.indices.contains(idx) {
-            Task { await deleteNotification(at: idx) }
+        Button("移除", role: .destructive) {
+          if let target = pendingDeleteChannel {
+            Task { await deleteChannelConnection(target) }
           }
         }
         Button("取消", role: .cancel) {}
       } message: {
-        Text("确认删除该服务端通知渠道吗？")
+        if let target = pendingDeleteChannel {
+          if let refs = target.references {
+            Text(
+              "移除「\(target.connection.name)」会删除连接、通知和交互设置。此连接关联 \(refs.memberCount) 条授权成员记录和 \(refs.taskCount) 个定时任务（历史记录将保留但停止生效）。"
+            )
+          } else {
+            Text("确认移除通知渠道连接「\(target.connection.name)」吗？")
+          }
+        }
+      }
+      .alert(
+        "删除存储实例",
+        isPresented: Binding(
+          get: { pendingDeleteStorage != nil },
+          set: { if !$0 { pendingDeleteStorage = nil } })
+      ) {
+        Button("删除", role: .destructive) {
+          if let target = pendingDeleteStorage {
+            Task { await deleteStorageInstance(target) }
+          }
+        }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text("确认删除存储「\(pendingDeleteStorage?.name ?? "")」吗？关联该存储的整理目录需重新检查。")
+      }
+      .alert(
+        "重置存储配置",
+        isPresented: Binding(
+          get: { pendingResetStorage != nil },
+          set: { if !$0 { pendingResetStorage = nil } })
+      ) {
+        Button("重置", role: .destructive) {
+          if let target = pendingResetStorage {
+            Task { await resetStorageConfig(target) }
+          }
+        }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text("确认清除存储「\(pendingResetStorage?.name ?? "")」已保存的连接参数或授权信息吗？")
       }
       .alert(
         "删除整理目录",
@@ -262,20 +359,39 @@ struct NativeSystemModulesPage: View {
             .disabled(isTestingAllNet || netTargets.isEmpty)
             .accessibilityIdentifier("native-sysmod-nettest-all")
           } else if domain == .notifications {
-            Button {
-              showsNotificationCreate = true
-            } label: {
-              Image(systemName: "plus")
+            HStack(spacing: 14) {
+              Button {
+                showsGlobalNotificationSettings = true
+              } label: {
+                Image(systemName: "slider.horizontal.3")
+              }
+              .accessibilityLabel("全局通知设置")
+              .accessibilityIdentifier("native-sysmod-notification-global")
+
+              Button {
+                showsChannelCreate = true
+              } label: {
+                Image(systemName: "plus")
+              }
+              .accessibilityLabel("新建渠道连接")
+              .accessibilityIdentifier("native-sysmod-notification-add")
             }
-            .accessibilityLabel("新增通知渠道")
-            .accessibilityIdentifier("native-sysmod-notification-add")
           } else if domain == .directories {
-            Button {
-              showsDirectoryCreate = true
+            Menu {
+              Button {
+                showsDirectoryCreate = true
+              } label: {
+                Label("新增目录", systemImage: "folder.badge.plus")
+              }
+              Button {
+                showsStorageCreate = true
+              } label: {
+                Label("新增存储", systemImage: "externaldrive.badge.plus")
+              }
             } label: {
               Image(systemName: "plus")
             }
-            .accessibilityLabel("新增整理目录")
+            .accessibilityLabel("新增目录或存储")
             .accessibilityIdentifier("native-sysmod-directory-add")
           }
         }
@@ -727,7 +843,7 @@ struct NativeSystemModulesPage: View {
                     HStack(spacing: 8) {
                       NativeBrandIcon(
                         kind: .storage,
-                        type: NativeStorageConfig.resolve(dir.storage ?? "local", in: storages)?
+                        type: StorageInstanceRecord.resolve(dir.storage ?? "local", in: storages)?
                           .type
                           ?? dir.storage ?? "local", size: 22, cornerRadius: 6)
                       Text(src)
@@ -741,7 +857,7 @@ struct NativeSystemModulesPage: View {
                     HStack(spacing: 8) {
                       NativeBrandIcon(
                         kind: .storage,
-                        type: NativeStorageConfig.resolve(
+                        type: StorageInstanceRecord.resolve(
                           dir.libraryStorage ?? "local", in: storages)?.type
                           ?? dir.libraryStorage ?? "local", size: 22,
                         cornerRadius: 6)
@@ -811,25 +927,33 @@ struct NativeSystemModulesPage: View {
         }
       }
 
-      sectionHeader("已挂载存储", count: storages.count)
+      HStack {
+        Text("存储管理")
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.secondary)
+          .accessibilityAddTraits(.isHeader)
+        Text("\(storages.count) 项")
+          .font(.caption2)
+          .foregroundStyle(.secondary.opacity(0.85))
+        Spacer()
+        Button {
+          showsStorageCreate = true
+        } label: {
+          Label("新增存储", systemImage: "plus.circle.fill")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(NativeTheme.brand)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-sysmod-storage-add-inline")
+      }
+      .padding(.horizontal, 2)
+
       if storages.isEmpty {
-        emptyCard("暂无存储配置")
+        emptyCard("暂无已挂载存储，点击「新增存储」挂载本地或远程网盘。")
       } else {
-        CinematicPanel(padding: 0) {
-          VStack(spacing: 0) {
-            ForEach(Array(storages.enumerated()), id: \.element.id) { idx, storage in
-              if idx > 0 { CinematicFormDivider() }
-              HStack(spacing: 13) {
-                NativeBrandIcon(kind: .storage, type: storage.type, size: 38, cornerRadius: 10)
-                VStack(alignment: .leading, spacing: 3) {
-                  Text(storage.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                  Text(storage.type).font(.caption.monospaced()).foregroundStyle(.secondary)
-                }
-                Spacer()
-                statusTag("已挂载", active: true)
-              }
-              .padding(.horizontal, 16).padding(.vertical, 13)
-            }
+        VStack(spacing: 12) {
+          ForEach(Array(storages.enumerated()), id: \.element.reference) { idx, storage in
+            storageCard(storage, index: idx)
           }
         }
       }
@@ -885,82 +1009,279 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 通知渠道视图（支持点击编辑、长按启停/排序/删除及右上角「+」新增渠道）。
+  /// 单张存储管理卡片：展示品牌图标、名称、提供方类型、配置状态标签及可用空间进度条。
+  private func storageCard(_ storage: StorageInstanceRecord, index: Int) -> some View {
+    let usage = storageUsages[storage.reference]
+    let isLocal = storage.type.lowercased() == "local"
+    let statusTitle = isLocal ? "本地" : (storage.isConfigured ? "已配置" : "未配置")
+    return Button {
+      configuringStorage = storage
+    } label: {
+      CinematicPanel(padding: 15) {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 13) {
+            NativeBrandIcon(kind: .storage, type: storage.type, size: 40, cornerRadius: 11)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(storage.name)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Text("\(storage.displayTypeLabel) · \(storage.type)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            statusTag(statusTitle, active: storage.isConfigured)
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary.opacity(0.55))
+          }
+
+          if let usage, usage.total > 0 {
+            let ratio = usage.usedRatio
+            let barTint: Color =
+              usage.usagePercent > 90
+              ? NativeTheme.danger
+              : (usage.usagePercent > 70 ? NativeTheme.warning : NativeTheme.success)
+            VStack(alignment: .leading, spacing: 6) {
+              GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let fillWidth = max(width * min(max(ratio, 0.02), 1.0), 6)
+                ZStack(alignment: .leading) {
+                  Capsule().fill(NativeTheme.chipFill)
+                  Capsule().fill(barTint).frame(width: fillWidth)
+                }
+              }
+              .frame(height: 6)
+              HStack {
+                Text(
+                  "\(NativeStorageManageAPI.formatBytes(usage.used)) / \(NativeStorageManageAPI.formatBytes(usage.total))"
+                )
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                Spacer()
+                Text(String(format: "%.1f%%", usage.usagePercent))
+                  .font(.caption2.monospacedDigit().weight(.semibold))
+                  .foregroundStyle(barTint)
+              }
+            }
+          }
+        }
+      }
+    }
+    .buttonStyle(.plain)
+    .contextMenu {
+      Button {
+        configuringStorage = storage
+      } label: {
+        Label(isLocal ? "查看与重命名" : "配置 / 授权", systemImage: "gearshape")
+      }
+      Button {
+        renamingStorage = storage
+      } label: {
+        Label("重命名", systemImage: "pencil")
+      }
+      if index > 0 {
+        Button {
+          Task { await moveStorage(from: index, to: index - 1) }
+        } label: {
+          Label("上移", systemImage: "arrow.up")
+        }
+      }
+      if index < storages.count - 1 {
+        Button {
+          Task { await moveStorage(from: index, to: index + 1) }
+        } label: {
+          Label("下移", systemImage: "arrow.down")
+        }
+      }
+      if !isLocal {
+        Button(role: .destructive) {
+          pendingResetStorage = storage
+        } label: {
+          Label("重置配置", systemImage: "arrow.counterclockwise")
+        }
+      }
+      Divider()
+      Button(role: .destructive) {
+        pendingDeleteStorage = storage
+      } label: {
+        Label("删除存储", systemImage: "trash")
+      }
+    }
+  }
+
+  /// 新版通知渠道设置视图（消费 `/api/v1/notification/channels*`，提供全局通知设置、渠道授权快捷入口及连接/通知/交互统一编辑）。
   private var notificationsContent: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      sectionHeader("通知渠道", count: notifications.count)
-      if notifications.isEmpty {
-        emptyCard("暂无已配置通知渠道，点击右上角「+」新增推送渠道。")
+    let orderedConnections = channelSettings.orderedConnections
+    return VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 10) {
+        Button {
+          showsGlobalNotificationSettings = true
+        } label: {
+          CinematicPanel(padding: 12) {
+            HStack(spacing: 8) {
+              Image(systemName: "bell.and.waves.left.and.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NativeTheme.brand)
+              VStack(alignment: .leading, spacing: 2) {
+                Text("全局通知设置")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.primary)
+                Text("消息范围与时段")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer(minLength: 0)
+            }
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-sysmod-notification-global-card")
+
+        NavigationLink {
+          NativeChannelAuthorizationPage(
+            session: session, isSuperuser: session.user.isSuperuser)
+        } label: {
+          CinematicPanel(padding: 12) {
+            HStack(spacing: 8) {
+              Image(systemName: "person.badge.key")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NativeTheme.brand)
+              VStack(alignment: .leading, spacing: 2) {
+                Text("渠道授权")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.primary)
+                Text("审批与账号绑定")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer(minLength: 0)
+            }
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-sysmod-notification-auth-card")
+      }
+
+      sectionHeader("消息渠道连接", count: orderedConnections.count)
+      if orderedConnections.isEmpty {
+        emptyCard("暂无共享消息渠道连接，点击右上角「+」新建连接。")
       } else {
-        ForEach(Array(notifications.enumerated()), id: \.offset) { idx, item in
-          Button {
-            editingNotificationIndex = idx
-          } label: {
-            CinematicPanel(padding: 15) {
-              VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 13) {
-                  NativeBrandIcon(
-                    kind: .notification, type: item.type, size: 42, cornerRadius: 11)
-                  VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text("\(NativeNotificationConfig.displayTypeName(item.type)) · \(item.type)")
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                      .lineLimit(1)
-                  }
-                  Spacer()
-                  statusTag(item.enabled ? "已启用" : "已停用", active: item.enabled)
-                  Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary.opacity(0.55))
-                }
-                if !item.switchs.isEmpty {
-                  ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                      ForEach(item.switchs.prefix(8), id: \.self) { scene in
-                        miniChip(scene)
-                      }
-                    }
-                  }
-                }
+        ForEach(Array(orderedConnections.enumerated()), id: \.element.id) { idx, conn in
+          channelConnectionCard(conn, index: idx, totalCount: orderedConnections.count)
+        }
+      }
+    }
+  }
+
+  /// 单张共享消息渠道连接卡片：展示品牌 Logo、名称、总开关、待核验警告与通知/交互状态摘要。
+  private func channelConnectionCard(
+    _ conn: ChannelConnectionInfoRecord,
+    index: Int,
+    totalCount: Int
+  ) -> some View {
+    let route = channelSettings.notificationRoute(for: conn.id)
+    let policy = channelSettings.interactionPolicy(for: conn.id)
+    let providerLabel = ChannelSettingsHelper.displayProviderName(
+      conn.provider, serverProviders: channelSettings.providers)
+    let notifySummary: String = {
+      guard let route else { return "通知：未配置" }
+      if !route.enabled { return "通知：已停用" }
+      if let rules = route.rules {
+        return "通知：\(rules.count) 条规则"
+      }
+      return "通知：\(route.messageTypes.count) 类消息"
+    }()
+    let interactionSummary: String? = policy.map { item in
+      if !item.enabled { return "交互：已停用" }
+      return "交互：\(ChannelSettingsHelper.admissionModeLabel(item.admission))"
+    }
+
+    return Button {
+      editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .connection)
+    } label: {
+      CinematicPanel(padding: 15) {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 13) {
+            NativeBrandIcon(
+              kind: .notification, type: conn.provider, size: 42, cornerRadius: 11)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(conn.name)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+              Text("\(providerLabel) · \(conn.provider)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if conn.requiresVerification {
+              Text("待核验")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(NativeTheme.warning)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(NativeTheme.warning.opacity(0.14), in: Capsule())
+            }
+            statusTag(conn.enabled ? "已启用" : "已停用", active: conn.enabled)
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary.opacity(0.55))
+          }
+
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+              miniChip(notifySummary)
+              if let interactionSummary {
+                miniChip(interactionSummary)
               }
             }
           }
-          .buttonStyle(.plain)
-          .contextMenu {
-            Button {
-              editingNotificationIndex = idx
-            } label: {
-              Label("编辑配置", systemImage: "pencil")
-            }
-            Button {
-              Task { await toggleNotificationEnabled(at: idx) }
-            } label: {
-              Label(
-                item.enabled ? "停用渠道" : "启用渠道",
-                systemImage: item.enabled ? "pause.circle" : "play.circle")
-            }
-            if idx > 0 {
-              Button {
-                Task { await moveNotification(from: idx, to: idx - 1) }
-              } label: {
-                Label("上移", systemImage: "arrow.up")
-              }
-            }
-            if idx < notifications.count - 1 {
-              Button {
-                Task { await moveNotification(from: idx, to: idx + 1) }
-              } label: {
-                Label("下移", systemImage: "arrow.down")
-              }
-            }
-            Divider()
-            Button(role: .destructive) {
-              pendingDeleteNotificationIndex = idx
-            } label: {
-              Label("删除渠道", systemImage: "trash")
-            }
-          }
+        }
+      }
+    }
+    .buttonStyle(.plain)
+    .contextMenu {
+      Button {
+        editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .connection)
+      } label: {
+        Label("连接配置", systemImage: "link")
+      }
+      Button {
+        editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .notification)
+      } label: {
+        Label("通知管理", systemImage: "bell")
+      }
+      if policy != nil {
+        Button {
+          editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .interaction)
+        } label: {
+          Label("交互管理", systemImage: "bubble.left.and.bubble.right")
+        }
+      }
+      if index > 0 {
+        Button {
+          Task { await moveChannelConnection(from: index, to: index - 1) }
+        } label: {
+          Label("上移", systemImage: "arrow.up")
+        }
+      }
+      if index < totalCount - 1 {
+        Button {
+          Task { await moveChannelConnection(from: index, to: index + 1) }
+        } label: {
+          Label("下移", systemImage: "arrow.down")
+        }
+      }
+      if channelSettings.canDeleteConnections {
+        Divider()
+        Button(role: .destructive) {
+          Task { await requestDeleteChannel(conn) }
+        } label: {
+          Label("移除连接", systemImage: "trash")
         }
       }
     }
@@ -1182,12 +1503,19 @@ struct NativeSystemModulesPage: View {
         originalSubscribeSites = rss
       case .directories:
         async let dirsTask: [NativeDirectoryConfig]? = readSetting("Directories")
-        async let storTask: [NativeStorageConfig]? = readSetting("Storages")
-        let (loadedDirectories, loadedStorages) = try await (dirsTask, storTask)
+        async let storTask: [StorageInstanceRecord]? = readSetting("Storages")
+        async let catalogTask: [StorageCatalogItem] = NativeStorageManageAPI.fetchCatalog(
+          session: session)
+        let (loadedDirectories, loadedStorages, loadedCatalog) = try await (
+          dirsTask, storTask, catalogTask
+        )
         try Task.checkCancellation()
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
         directories = loadedDirectories ?? []
         storages = loadedStorages ?? []
+        storageCatalog = loadedCatalog
+        let snapshotStorages = storages
+        Task { await refreshStorageUsages(for: snapshotStorages, generation: generation) }
       case .services:
         let allowDownloaderFetch = policyStore.isResourceSearchEnabled
         async let dlTask: [NativeServiceConfig]? =
@@ -1199,11 +1527,10 @@ struct NativeSystemModulesPage: View {
         downloaders = loadedDownloaders ?? []
         mediaservers = loadedMediaServers ?? []
       case .notifications:
-        let loadedNotifications: [NativeNotificationConfig] =
-          try await readSetting("Notifications") ?? []
+        let loadedChannels = try await NativeChannelSettingsAPI.fetchSettings(session: session)
         try Task.checkCancellation()
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
-        notifications = loadedNotifications
+        channelSettings = loadedChannels
       case .rules:
         async let grpTask: [NativeFilterRuleGroup]? = readSetting("UserFilterRuleGroups")
         async let idTask: [String]? = readSetting("CustomIdentifiers")
@@ -1292,61 +1619,230 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  // MARK: - 通知渠道 CRUD 持久化
+  // MARK: - 存储管理 CRUD 与容量刷新
 
-  private func saveNotification(_ item: NativeNotificationConfig, replaceAt index: Int?) async {
-    var next = notifications
-    if let index, next.indices.contains(index) {
-      next[index] = item
-    } else {
-      next.append(item)
+  /// 静默并发查询各已配置存储的容量统计，失败或未配置项忽略不报错。
+  private func refreshStorageUsages(
+    for items: [StorageInstanceRecord], generation: UUID
+  ) async {
+    var updated: [String: StorageUsageInfo] = [:]
+    for item in items where item.isConfigured {
+      guard !Task.isCancelled, isCurrentLoad(for: .directories, generation: generation) else {
+        return
+      }
+      if let usage = await NativeStorageManageAPI.fetchUsage(
+        target: item.reference, session: session)
+      {
+        updated[item.reference] = usage
+      }
     }
-    await persistNotifications(
-      next,
-      successMessage: index == nil ? "已新增通知渠道「\(item.name)」。" : "已保存通知渠道「\(item.name)」。")
-  }
-
-  private func toggleNotificationEnabled(at index: Int) async {
-    guard notifications.indices.contains(index) else { return }
-    var next = notifications
-    next[index].enabled.toggle()
-    let stateLabel = next[index].enabled ? "已启用" : "已停用"
-    await persistNotifications(next, successMessage: "\(stateLabel)通知渠道「\(next[index].name)」。")
-  }
-
-  private func moveNotification(from source: Int, to destination: Int) async {
-    guard notifications.indices.contains(source), notifications.indices.contains(destination) else {
+    guard !Task.isCancelled, isCurrentLoad(for: .directories, generation: generation) else {
       return
     }
-    var next = notifications
+    storageUsages = updated
+  }
+
+  /// 仅刷新存储列表与容量数据，不闪烁整体骨架屏。
+  private func reloadStoragesAndUsages() async {
+    let generation = loadGeneration
+    do {
+      let loaded: [StorageInstanceRecord] = try await readSetting("Storages") ?? []
+      guard !Task.isCancelled, isCurrentLoad(for: .directories, generation: generation) else {
+        return
+      }
+      storages = loaded
+      await refreshStorageUsages(for: loaded, generation: generation)
+    } catch {
+      return
+    }
+  }
+
+  /// 新增存储实例并立即调用 `POST /api/v1/storage/instances` 持久化，按需自动打开配置/授权弹窗。
+  private func addStorageInstance(
+    _ record: StorageInstanceRecord, openConfigAfterCreate: Bool
+  ) async -> String? {
+    guard loadedDomain == .directories, !isLoading, !loadFailed else {
+      return "当前列表尚未加载完成，请稍后重试。"
+    }
+    var next = storages
+    next.append(record)
+    do {
+      try await NativeStorageManageAPI.saveInstances(next, session: session)
+      await reloadStoragesAndUsages()
+      feedbackIsError = false
+      feedback = "已新增存储「\(record.name)」。"
+      if openConfigAfterCreate {
+        let resolved = storages.first(where: { $0.reference == record.reference }) ?? record
+        configuringStorage = resolved
+      }
+      return nil
+    } catch {
+      return "保存新增存储失败，请检查名称与类型后重试。"
+    }
+  }
+
+  /// 重命名指定存储实例并持久化元数据（绝不提交 `config`）。
+  private func renameStorageInstance(_ target: StorageInstanceRecord, to newName: String) async
+    -> String?
+  {
+    guard let idx = storages.firstIndex(where: { $0.reference == target.reference }) else {
+      return "目标存储不存在，请下拉刷新。"
+    }
+    var next = storages
+    next[idx].name = newName
+    do {
+      try await NativeStorageManageAPI.saveInstances(next, session: session)
+      storages = next
+      feedbackIsError = false
+      feedback = "已将存储重命名为「\(newName)」。"
+      return nil
+    } catch {
+      return "重命名存储失败，请稍后重试。"
+    }
+  }
+
+  /// 上移或下移存储实例顺序并持久化。
+  private func moveStorage(from source: Int, to destination: Int) async {
+    guard storages.indices.contains(source), storages.indices.contains(destination) else { return }
+    var next = storages
     let item = next.remove(at: source)
     next.insert(item, at: destination)
-    await persistNotifications(next, successMessage: "已调整通知渠道顺序。")
-  }
-
-  private func deleteNotification(at index: Int) async {
-    guard notifications.indices.contains(index) else { return }
-    var next = notifications
-    let removed = next.remove(at: index)
-    await persistNotifications(next, successMessage: "已删除通知渠道「\(removed.name)」。")
-  }
-
-  /// 完整渠道列表读取成功后才允许全量提交，防止新增覆盖未知配置。
-  private func persistNotifications(
-    _ next: [NativeNotificationConfig], successMessage: String
-  ) async {
-    guard loadedDomain == .notifications, !isLoading, !loadFailed else { return }
     do {
-      let body = try JSONEncoder().encode(next)
-      let ep = try APIEndpoint(
-        path: ["system", "setting", "Notifications"], method: .post, body: body)
-      try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
-      notifications = next
+      try await NativeStorageManageAPI.saveInstances(next, session: session)
+      storages = next
       feedbackIsError = false
-      feedback = successMessage
+      feedback = "已调整存储顺序。"
     } catch {
       feedbackIsError = true
-      feedback = "保存通知渠道配置失败，请稍后重试。"
+      feedback = "调整存储顺序失败，请稍后重试。"
+    }
+  }
+
+  /// 重置非本地存储的连接配置与授权状态。
+  private func resetStorageConfig(_ target: StorageInstanceRecord) async {
+    do {
+      let res = try await NativeStorageManageAPI.manage(
+        target: target.reference,
+        action: "reset_config",
+        as: JSONValue.self,
+        session: session
+      )
+      if res.success {
+        storageUsages.removeValue(forKey: target.reference)
+        await reloadStoragesAndUsages()
+        feedbackIsError = false
+        feedback = "已重置存储「\(target.name)」配置。"
+      } else {
+        feedbackIsError = true
+        feedback = res.message.isEmpty ? "重置存储配置失败。" : res.message
+      }
+    } catch {
+      feedbackIsError = true
+      feedback = "重置存储配置失败，请稍后重试。"
+    }
+  }
+
+  /// 删除指定存储实例并持久化剩余元数据列表。
+  private func deleteStorageInstance(_ target: StorageInstanceRecord) async {
+    let next = storages.filter { $0.reference != target.reference }
+    do {
+      try await NativeStorageManageAPI.saveInstances(next, session: session)
+      storages = next
+      storageUsages.removeValue(forKey: target.reference)
+      feedbackIsError = false
+      feedback = "已删除存储「\(target.name)」。"
+    } catch {
+      feedbackIsError = true
+      feedback = "删除存储失败，请稍后重试。"
+    }
+  }
+
+  // MARK: - 新版通知渠道 CRUD 持久化
+
+  /// 静默刷新渠道设置总快照。
+  private func reloadChannelSettings() async {
+    let generation = loadGeneration
+    do {
+      let latest = try await NativeChannelSettingsAPI.fetchSettings(session: session)
+      guard !Task.isCancelled, isCurrentLoad(for: .notifications, generation: generation) else {
+        return
+      }
+      channelSettings = latest
+    } catch {
+      return
+    }
+  }
+
+  /// 调整通知渠道卡片顺序，冲突（HTTP 409）时自动提示并重新读取最新列表。
+  private func moveChannelConnection(from source: Int, to destination: Int) async {
+    let current = channelSettings.orderedConnections.map(\.id)
+    guard current.indices.contains(source), current.indices.contains(destination) else { return }
+    var nextOrder = current
+    let moved = nextOrder.remove(at: source)
+    nextOrder.insert(moved, at: destination)
+    let expectedOrder = channelSettings.orders["notification"] ?? current
+    do {
+      try await NativeChannelSettingsAPI.reorderNotifications(
+        payload: ChannelCardOrderPayload(order: nextOrder, expectedOrder: expectedOrder),
+        session: session
+      )
+      await reloadChannelSettings()
+      feedbackIsError = false
+      feedback = "已调整通知渠道顺序。"
+    } catch {
+      if NativeChannelSettingsAPI.isConflict(error) {
+        feedbackIsError = true
+        feedback = "其他页面已调整通知渠道顺序，已自动刷新。"
+        await reloadChannelSettings()
+      } else {
+        feedbackIsError = true
+        feedback = "调整通知渠道顺序失败，请稍后重试。"
+      }
+    }
+  }
+
+  /// 删除连接前先读取成员与任务引用数量并弹出确认对话框。
+  private func requestDeleteChannel(_ conn: ChannelConnectionInfoRecord) async {
+    let refs = try? await NativeChannelSettingsAPI.fetchReferences(
+      connectionID: conn.id, session: session)
+    pendingDeleteChannel = ChannelDeleteTarget(
+      connection: conn,
+      notificationRevision: channelSettings.notificationRoute(for: conn.id)?.revision,
+      interactionRevision: channelSettings.interactionPolicy(for: conn.id)?.revision,
+      references: refs
+    )
+  }
+
+  /// 执行共享连接删除，遇 409 版本冲突自动刷新最新配置。
+  private func deleteChannelConnection(_ target: ChannelDeleteTarget) async {
+    let payload = ChannelConnectionDeletePayload(
+      expectedRevision: target.connection.revision,
+      notificationRevision: target.notificationRevision,
+      interactionRevision: target.interactionRevision
+    )
+    do {
+      let res = try await NativeChannelSettingsAPI.deleteConnection(
+        connectionID: target.connection.id,
+        payload: payload,
+        session: session
+      )
+      if res.success {
+        await reloadChannelSettings()
+        feedbackIsError = false
+        feedback = "已移除渠道连接「\(target.connection.name)」。"
+      } else {
+        feedbackIsError = true
+        feedback = res.message.isEmpty ? "移除渠道连接失败。" : res.message
+      }
+    } catch {
+      if NativeChannelSettingsAPI.isConflict(error) {
+        feedbackIsError = true
+        feedback = "该连接配置已在其他页面更新，已自动重新读取，请确认后再移除。"
+        await reloadChannelSettings()
+      } else {
+        feedbackIsError = true
+        feedback = "移除渠道连接失败，请稍后重试。"
+      }
     }
   }
 
@@ -1561,32 +2057,6 @@ private struct NativeDirectoryConfig: Codable, Sendable, Identifiable {
   }
 }
 
-/// 原生设置只消费公开存储身份与展示字段，不保存连接凭据。
-private struct NativeStorageConfig: Decodable, Sendable, Identifiable {
-  let name: String
-  let type: String
-  let id: String
-
-  /// 新配置使用不可变 ID，旧配置保留类型引用。
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "存储"
-    type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? "local"
-    let instance = try? c.decodeIfPresent(String.self, forKey: .id)
-    id = instance?.isEmpty == false ? instance! : type
-  }
-
-  /// 精确身份优先，旧类型选择首项；未知引用留给调用方保留。
-  static func resolve(_ reference: String, in storages: [NativeStorageConfig])
-    -> NativeStorageConfig?
-  {
-    storages.first(where: { $0.id == reference }) ?? storages.first(where: { $0.type == reference })
-  }
-
-  /// 只解码当前页面需要的身份信息。
-  private enum CodingKeys: String, CodingKey { case id, name, type }
-}
-
 private struct NativeServiceConfig: Decodable, Sendable, Identifiable {
   let name: String
   let type: String
@@ -1606,69 +2076,6 @@ private struct NativeServiceConfig: Decodable, Sendable, Identifiable {
     case name, type, enabled
     case isDefault = "default"
   }
-}
-
-private struct NativeNotificationConfig: Codable, Sendable, Identifiable {
-  var id: String
-  var name: String
-  var type: String
-  var enabled: Bool
-  var switchs: [String]
-  var config: [String: JSONValue]
-
-  func configString(_ key: String) -> String {
-    if case .string(let s) = config[key] { return s }
-    if case .number(let n) = config[key] {
-      return n.rounded() == n ? String(Int64(n)) : String(n)
-    }
-    return ""
-  }
-
-  static func displayTypeName(_ type: String) -> String {
-    switch type.lowercased() {
-    case "wechat": "企业微信"
-    case "wechatclawbot": "微信客服"
-    case "telegram": "Telegram"
-    case "feishu": "飞书"
-    case "qqbot": "QQ 机器人"
-    case "slack": "Slack"
-    case "discord": "Discord"
-    case "dingtalk": "钉钉"
-    case "vocechat": "VoceChat"
-    case "synologychat": "Synology Chat"
-    case "webpush": "WebPush"
-    case "apppush": "AppPush"
-    default: type.isEmpty ? "自定义" : type
-    }
-  }
-
-  init(
-    id: String = UUID().uuidString,
-    name: String,
-    type: String,
-    enabled: Bool,
-    switchs: [String],
-    config: [String: JSONValue]
-  ) {
-    self.id = id
-    self.name = name
-    self.type = type
-    self.enabled = enabled
-    self.switchs = switchs
-    self.config = config
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "通知渠道"
-    type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? ""
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
-    switchs = (try? c.decodeIfPresent([String].self, forKey: .switchs)) ?? []
-    config = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .config)) ?? [:]
-  }
-
-  private enum CodingKeys: String, CodingKey { case id, name, type, enabled, switchs, config }
 }
 
 private struct NativeFilterRuleGroup: Decodable, Sendable, Identifiable {
@@ -1727,469 +2134,6 @@ private struct NativeSiteScopeOption: Decodable, Sendable, Identifiable {
   }
 }
 
-// MARK: - 通知渠道新增/编辑弹窗
-
-@MainActor
-private struct NativeNotificationEditorSheet: View {
-  let initial: NativeNotificationConfig?
-  var onDelete: (() -> Void)? = nil
-  let onSave: (NativeNotificationConfig) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @ObservedObject private var appearance = NativeAppearanceStore.shared
-
-  @State private var name: String
-  @State private var type: String
-  @State private var enabled: Bool
-  @State private var selectedScenes: Set<String>
-  @State private var configValues: [String: String]
-  @State private var baseConfig: [String: JSONValue]
-
-  private struct FieldSpec: Identifiable {
-    let key: String
-    let label: String
-    let placeholder: String
-    var isSecret: Bool = false
-    var isNumber: Bool = false
-    var id: String { key }
-  }
-
-  private static let allScenes: [String] = [
-    "资源下载", "整理入库", "订阅", "站点", "媒体服务器", "手动处理", "插件", "智能体", "其它",
-  ]
-
-  private static let channelChoices: [NativeBrandChoiceItem] = [
-    .init(id: "wechat", title: "企业微信"),
-    .init(id: "wechatclawbot", title: "微信客服"),
-    .init(id: "telegram", title: "Telegram"),
-    .init(id: "feishu", title: "飞书"),
-    .init(id: "qqbot", title: "QQ 机器人"),
-    .init(id: "slack", title: "Slack"),
-    .init(id: "discord", title: "Discord"),
-    .init(id: "dingtalk", title: "钉钉"),
-    .init(id: "vocechat", title: "VoceChat"),
-    .init(id: "synologychat", title: "Synology"),
-    .init(id: "apppush", title: "AppPush"),
-    .init(id: "webpush", title: "WebPush"),
-  ]
-
-  init(
-    initial: NativeNotificationConfig?,
-    onDelete: (() -> Void)? = nil,
-    onSave: @escaping (NativeNotificationConfig) -> Void
-  ) {
-    self.initial = initial
-    self.onDelete = onDelete
-    self.onSave = onSave
-    let startType = initial?.type.isEmpty == false ? initial!.type : "wechat"
-    _name = State(initialValue: initial?.name ?? "")
-    _type = State(initialValue: startType)
-    _enabled = State(initialValue: initial?.enabled ?? true)
-    _selectedScenes = State(initialValue: Set(initial?.switchs ?? Self.allScenes))
-    var values: [String: String] = [:]
-    if let cfg = initial?.config {
-      for (k, v) in cfg {
-        switch v {
-        case .string(let s): values[k] = s
-        case .number(let n):
-          values[k] = n.rounded() == n ? String(Int64(n)) : String(n)
-        default: break
-        }
-      }
-    }
-    if startType == "wechat" && (values["WECHAT_MODE"] ?? "").isEmpty {
-      values["WECHAT_MODE"] = "app"
-    }
-    _configValues = State(initialValue: values)
-    _baseConfig = State(initialValue: initial?.config ?? [:])
-  }
-
-  private var wechatMode: String {
-    let raw = (configValues["WECHAT_MODE"] ?? "app").lowercased()
-    return raw == "bot" ? "bot" : "app"
-  }
-
-  private var activeFields: [FieldSpec] {
-    switch type.lowercased() {
-    case "wechat":
-      if wechatMode == "bot" {
-        return [
-          .init(key: "WECHAT_BOT_ID", label: "机器人 ID", placeholder: "WECHAT_BOT_ID"),
-          .init(
-            key: "WECHAT_BOT_SECRET", label: "机器人密钥", placeholder: "WECHAT_BOT_SECRET",
-            isSecret: true),
-          .init(key: "WECHAT_BOT_CHAT_ID", label: "默认会话 ID", placeholder: "可选，单聊/群聊 ID"),
-          .init(
-            key: "WECHAT_BOT_WS_URL", label: "WebSocket 地址",
-            placeholder: "wss://openws.work.weixin.qq.com"),
-        ]
-      }
-      return [
-        .init(key: "WECHAT_CORPID", label: "企业 ID", placeholder: "WECHAT_CORPID"),
-        .init(key: "WECHAT_APP_ID", label: "应用 AgentId", placeholder: "WECHAT_APP_ID"),
-        .init(
-          key: "WECHAT_APP_SECRET", label: "应用 Secret", placeholder: "WECHAT_APP_SECRET",
-          isSecret: true),
-        .init(key: "WECHAT_PROXY", label: "代理地址", placeholder: "默认 https://qyapi.weixin.qq.com"),
-        .init(key: "WECHAT_TOKEN", label: "回调 Token", placeholder: "可选"),
-        .init(
-          key: "WECHAT_ENCODING_AESKEY", label: "EncodingAESKey", placeholder: "可选", isSecret: true),
-      ]
-    case "wechatclawbot":
-      return [
-        .init(
-          key: "WECHATCLAWBOT_BASE_URL", label: "服务地址", placeholder: "https://ilinkai.weixin.qq.com"
-        ),
-        .init(key: "WECHATCLAWBOT_DEFAULT_TARGET", label: "默认接收目标", placeholder: "可选"),
-        .init(
-          key: "WECHATCLAWBOT_POLL_TIMEOUT", label: "轮询超时 (秒)", placeholder: "25", isNumber: true),
-      ]
-    case "telegram":
-      return [
-        .init(
-          key: "TELEGRAM_TOKEN", label: "Bot Token", placeholder: "123456:ABC-DEF...",
-          isSecret: true),
-        .init(key: "TELEGRAM_CHAT_ID", label: "Chat ID", placeholder: "接收用户或群组 ID"),
-        .init(key: "TELEGRAM_TOPIC_ID", label: "Topic ID", placeholder: "可选，超级群主题 ID"),
-        .init(key: "API_URL", label: "自定义 API 地址", placeholder: "默认 https://api.telegram.org"),
-      ]
-    case "feishu":
-      return [
-        .init(key: "FEISHU_APP_ID", label: "App ID", placeholder: "cli_xxx"),
-        .init(key: "FEISHU_APP_SECRET", label: "App Secret", placeholder: "应用密钥", isSecret: true),
-        .init(key: "FEISHU_OPEN_ID", label: "用户 Open ID", placeholder: "可选"),
-        .init(key: "FEISHU_CHAT_ID", label: "群组 Chat ID", placeholder: "可选"),
-        .init(key: "FEISHU_VERIFICATION_TOKEN", label: "Verification Token", placeholder: "可选"),
-        .init(key: "FEISHU_ENCRYPT_KEY", label: "Encrypt Key", placeholder: "可选", isSecret: true),
-      ]
-    case "slack":
-      return [
-        .init(
-          key: "SLACK_OAUTH_TOKEN", label: "Bot OAuth Token", placeholder: "xoxb-...",
-          isSecret: true),
-        .init(
-          key: "SLACK_APP_TOKEN", label: "App-Level Token", placeholder: "xapp-...", isSecret: true),
-        .init(key: "SLACK_CHANNEL", label: "频道名称", placeholder: "如 全体 / general"),
-      ]
-    case "discord":
-      return [
-        .init(
-          key: "DISCORD_BOT_TOKEN", label: "Bot Token", placeholder: "Discord 机器人令牌", isSecret: true
-        ),
-        .init(key: "DISCORD_GUILD_ID", label: "服务器 Guild ID", placeholder: "可选"),
-        .init(key: "DISCORD_CHANNEL_ID", label: "频道 Channel ID", placeholder: "目标频道 ID"),
-      ]
-    case "dingtalk":
-      return [
-        .init(
-          key: "DINGTALK_WEBHOOK", label: "Webhook 地址",
-          placeholder: "https://oapi.dingtalk.com/robot/send?..."),
-        .init(key: "DINGTALK_SECRET", label: "加签密钥", placeholder: "SEC...", isSecret: true),
-      ]
-    case "vocechat":
-      return [
-        .init(key: "VOCECHAT_HOST", label: "服务器地址", placeholder: "https://chat.example.com"),
-        .init(key: "VOCECHAT_API_KEY", label: "API Key", placeholder: "机器人密钥", isSecret: true),
-        .init(key: "VOCECHAT_CHANNEL_ID", label: "频道 ID", placeholder: "数字频道 ID"),
-      ]
-    case "synologychat":
-      return [
-        .init(
-          key: "SYNOLOGYCHAT_WEBHOOK", label: "Webhook 地址", placeholder: "群晖 Chat Incoming Webhook"),
-        .init(key: "SYNOLOGYCHAT_TOKEN", label: "Token", placeholder: "可选", isSecret: true),
-      ]
-    case "qqbot":
-      return [
-        .init(key: "QQ_APP_ID", label: "App ID", placeholder: "QQ 开放平台 AppID"),
-        .init(key: "QQ_APP_SECRET", label: "App Secret", placeholder: "QQ 开放平台密钥", isSecret: true),
-        .init(key: "QQ_OPENID", label: "单聊 OpenID", placeholder: "可选"),
-        .init(key: "QQ_GROUP_OPENID", label: "群聊 Group OpenID", placeholder: "可选"),
-      ]
-    case "apppush":
-      return [
-        .init(key: "PUSH_SERVER_URL", label: "推送中继地址", placeholder: "https://..."),
-        .init(key: "PUSH_RELAY_KEY", label: "中继密钥", placeholder: "Relay Key", isSecret: true),
-      ]
-    case "webpush":
-      return [
-        .init(key: "WEBPUSH_USERNAME", label: "目标用户名", placeholder: "留空则向所有已订阅浏览器推送")
-      ]
-    default:
-      return []
-    }
-  }
-
-  private var canSubmit: Bool {
-    !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !type.isEmpty
-  }
-
-  var body: some View {
-    NavigationStack {
-      ZStack {
-        CinematicBackground()
-        ScrollView {
-          VStack(alignment: .leading, spacing: 20) {
-            channelTypeSection
-            basicInfoSection
-            configFieldsSection
-            sceneSwitchesSection
-            if let onDelete {
-              Button(role: .destructive) {
-                dismiss()
-                onDelete()
-              } label: {
-                Label("删除该通知渠道", systemImage: "trash")
-                  .font(.body.weight(.semibold))
-                  .foregroundStyle(NativeTheme.danger)
-                  .frame(maxWidth: .infinity, minHeight: 50)
-                  .background(
-                    NativeTheme.danger.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-              }
-              .buttonStyle(.plain)
-            }
-          }
-          .padding(.horizontal, CinematicStyle.margin)
-          .padding(.vertical, 16)
-        }
-        .scrollIndicators(.hidden)
-      }
-      .navigationTitle(initial == nil ? "新增通知渠道" : "编辑通知渠道")
-      .navigationBarTitleDisplayMode(.inline)
-      .nativeTopNavigationBar()
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("取消") { dismiss() }
-            .tint(.primary)
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("保存") { commitSave() }
-            .fontWeight(.semibold)
-            .tint(.primary)
-            .disabled(!canSubmit)
-        }
-      }
-    }
-    .nativeGlassSheet()
-  }
-
-  private var channelTypeSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("渠道类型")
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-      NativeBrandOptionGrid(
-        kind: .notification,
-        items: Self.channelChoices,
-        selection: $type,
-        columns: 3
-      )
-      .onChange(of: type) { next in
-        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          name = NativeNotificationConfig.displayTypeName(next)
-        }
-        if next == "wechat" && (configValues["WECHAT_MODE"] ?? "").isEmpty {
-          configValues["WECHAT_MODE"] = "app"
-        }
-      }
-    }
-  }
-
-  private var basicInfoSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("基本设置")
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-      CinematicPanel(padding: 0) {
-        VStack(spacing: 0) {
-          HStack(spacing: 12) {
-            Text("渠道名称")
-              .font(.body)
-              .foregroundStyle(.primary)
-            TextField("例如：家庭 Telegram", text: $name)
-              .multilineTextAlignment(.trailing)
-              .font(.body)
-          }
-          .padding(.horizontal, 16)
-          .frame(minHeight: 54)
-          CinematicFormDivider()
-          Toggle("启用此渠道", isOn: $enabled)
-            .font(.body)
-            .tint(appearance.accentColor)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 54)
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var configFieldsSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("连接参数")
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-      CinematicPanel(padding: 0) {
-        VStack(spacing: 0) {
-          if type.lowercased() == "wechat" {
-            HStack {
-              Text("接入方式")
-                .font(.body)
-                .foregroundStyle(.primary)
-              Spacer()
-              Picker(
-                "接入方式",
-                selection: Binding(
-                  get: { wechatMode },
-                  set: { configValues["WECHAT_MODE"] = $0 }
-                )
-              ) {
-                Text("自建应用").tag("app")
-                Text("智能机器人").tag("bot")
-              }
-              .pickerStyle(.segmented)
-              .frame(maxWidth: 190)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 54)
-            CinematicFormDivider()
-          }
-          if activeFields.isEmpty {
-            Text("该渠道无需额外连接参数，或保留原配置不变。")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(16)
-          } else {
-            ForEach(Array(activeFields.enumerated()), id: \.element.id) { idx, spec in
-              if idx > 0 { CinematicFormDivider() }
-              VStack(alignment: .leading, spacing: 6) {
-                Text(spec.label)
-                  .font(.footnote.weight(.medium))
-                  .foregroundStyle(.secondary)
-                if spec.isSecret {
-                  SecureField(
-                    spec.placeholder,
-                    text: Binding(
-                      get: { configValues[spec.key] ?? "" },
-                      set: { configValues[spec.key] = $0 }
-                    )
-                  )
-                  .textInputAutocapitalization(.never)
-                  .autocorrectionDisabled()
-                  .font(.body)
-                } else {
-                  TextField(
-                    spec.placeholder,
-                    text: Binding(
-                      get: { configValues[spec.key] ?? "" },
-                      set: { configValues[spec.key] = $0 }
-                    )
-                  )
-                  .textInputAutocapitalization(.never)
-                  .autocorrectionDisabled()
-                  .keyboardType(spec.isNumber ? .numberPad : .default)
-                  .font(.body)
-                }
-              }
-              .padding(.horizontal, 16)
-              .padding(.vertical, 12)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private var sceneSwitchesSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text("推送场景")
-          .font(.footnote.weight(.medium))
-          .foregroundStyle(.secondary)
-        Spacer()
-        Button(selectedScenes.count == Self.allScenes.count ? "清空" : "全选") {
-          if selectedScenes.count == Self.allScenes.count {
-            selectedScenes.removeAll()
-          } else {
-            selectedScenes = Set(Self.allScenes)
-          }
-        }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(appearance.accentColor)
-      }
-      .padding(.horizontal, 4)
-
-      CinematicPanel(padding: 14) {
-        let cols = [GridItem(.adaptive(minimum: 92), spacing: 8)]
-        LazyVGrid(columns: cols, spacing: 8) {
-          ForEach(Self.allScenes, id: \.self) { scene in
-            let active = selectedScenes.contains(scene)
-            Button {
-              if active {
-                selectedScenes.remove(scene)
-              } else {
-                selectedScenes.insert(scene)
-              }
-            } label: {
-              Text(scene)
-                .font(.footnote.weight(active ? .semibold : .regular))
-                .foregroundStyle(active ? appearance.accentColor : .secondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .padding(.horizontal, 8)
-                .background {
-                  RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? appearance.accentColor.opacity(0.15) : NativeTheme.chipFill)
-                    .overlay {
-                      RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                          active ? appearance.accentColor.opacity(0.6) : NativeTheme.chipBorder,
-                          lineWidth: active ? 1.1 : 0.6)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-    }
-  }
-
-  private func commitSave() {
-    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedName.isEmpty else { return }
-    var mergedConfig = baseConfig
-    if type.lowercased() == "wechat" {
-      mergedConfig["WECHAT_MODE"] = .string(wechatMode)
-    }
-    for spec in activeFields {
-      let val = (configValues[spec.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if val.isEmpty {
-        mergedConfig.removeValue(forKey: spec.key)
-      } else if spec.isNumber, let num = Double(val) {
-        mergedConfig[spec.key] = .number(num)
-      } else {
-        mergedConfig[spec.key] = .string(val)
-      }
-    }
-    let orderedScenes = Self.allScenes.filter { selectedScenes.contains($0) }
-    let record = NativeNotificationConfig(
-      id: initial?.id ?? UUID().uuidString,
-      name: trimmedName,
-      type: type,
-      enabled: enabled,
-      switchs: orderedScenes,
-      config: mergedConfig
-    )
-    onSave(record)
-    dismiss()
-  }
-}
-
 // MARK: - 整理目录新增/编辑弹窗
 
 /// 目录编辑保持实例身份与品牌分离，显式保存时才固定旧类型首项。
@@ -2197,7 +2141,7 @@ private struct NativeNotificationEditorSheet: View {
 private struct NativeDirectoryEditorSheet: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let initial: NativeDirectoryConfig?
-  let storages: [NativeStorageConfig]
+  let storages: [StorageInstanceRecord]
   var onDelete: (() -> Void)? = nil
   let onSave: (NativeDirectoryConfig) -> Void
 
@@ -2226,7 +2170,7 @@ private struct NativeDirectoryEditorSheet: View {
   /// 以配置首项解析旧目录，不在打开编辑器时发起任何保存。
   init(
     initial: NativeDirectoryConfig?,
-    storages: [NativeStorageConfig],
+    storages: [StorageInstanceRecord],
     onDelete: (() -> Void)? = nil,
     onSave: @escaping (NativeDirectoryConfig) -> Void
   ) {
@@ -2236,7 +2180,8 @@ private struct NativeDirectoryEditorSheet: View {
     self.onSave = onSave
     _name = State(initialValue: initial?.name ?? "")
     let source = initial?.storage ?? "local"
-    _storage = State(initialValue: NativeStorageConfig.resolve(source, in: storages)?.id ?? source)
+    _storage = State(
+      initialValue: StorageInstanceRecord.resolve(source, in: storages)?.reference ?? source)
     _downloadPath = State(initialValue: initial?.downloadPath ?? "")
     _mediaType = State(initialValue: initial?.mediaType ?? "")
     _mediaCategory = State(initialValue: initial?.mediaCategory ?? "")
@@ -2248,7 +2193,7 @@ private struct NativeDirectoryEditorSheet: View {
     _overwriteMode = State(initialValue: initial?.overwriteMode ?? "size")
     let target = initial?.libraryStorage ?? "local"
     _libraryStorage = State(
-      initialValue: NativeStorageConfig.resolve(target, in: storages)?.id ?? target)
+      initialValue: StorageInstanceRecord.resolve(target, in: storages)?.reference ?? target)
     _libraryPath = State(initialValue: initial?.libraryPath ?? "")
     _libraryTypeFolder = State(initialValue: initial?.libraryTypeFolder ?? false)
     _libraryCategoryFolder = State(initialValue: initial?.libraryCategoryFolder ?? false)
@@ -2263,14 +2208,15 @@ private struct NativeDirectoryEditorSheet: View {
       choices = [
         .init(id: "local", title: "本地存储"),
         .init(id: "alipan", title: "阿里云盘"),
-        .init(id: "u115", title: "115 网盘"),
-        .init(id: "rclone", title: "Rclone"),
-        .init(id: "alist", title: "Alist"),
+        .init(id: "u115", title: "115网盘"),
+        .init(id: "rclone", title: "RClone"),
+        .init(id: "alist", title: "OpenList"),
+        .init(id: "alistgo", title: "AList"),
         .init(id: "smb", title: "SMB"),
       ]
     } else {
       choices = storages.map {
-        NativeBrandChoiceItem(id: $0.id, title: $0.name, iconType: $0.type)
+        NativeBrandChoiceItem(id: $0.reference, title: $0.name, iconType: $0.type)
       }
     }
     for reference in [storage, libraryStorage]

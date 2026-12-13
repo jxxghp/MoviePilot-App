@@ -259,6 +259,7 @@ export interface MpWorkflowShareItem {
   rawJson: string;
 }
 
+/** 渠道授权成员记录（兼容旧摘要字段并补全 V3 角色、权限与版本时间戳）。 */
 export interface MpAuthorizationItem {
   id: string;
   channel: string;
@@ -267,12 +268,289 @@ export interface MpAuthorizationItem {
   createdAt: string;
   expiresAt: string;
   approved: boolean;
+  notificationId?: string;
+  source?: string;
+  senderId?: string;
+  displayName?: string;
+  role?: string;
+  scopes?: string[];
+  linkedUsername?: string;
+  origin?: string;
+  updatedAt?: number;
+  channelEnabled?: boolean;
+}
+
+/** 渠道授权可选通知实例摘要。 */
+export interface MpAuthorizationChannel {
+  id: string;
+  name: string;
+  channel: string;
+  enabled: boolean;
+}
+
+/** 渠道授权完整快照（成员列表 + 可选通知实例）。 */
+export interface MpAuthorizationSnapshot {
+  members: MpAuthorizationItem[];
+  channels: MpAuthorizationChannel[];
+}
+
+/** 批量渠道授权操作目标项。 */
+export interface MpAuthorizationBatchTarget {
+  id: string;
+  expectedUpdatedAt: number;
+}
+
+/** 批量渠道授权操作结果。 */
+export interface MpAuthorizationBatchResult {
+  members: MpAuthorizationItem[];
+  deletedIds: string[];
 }
 
 export interface MpAuthorizationCode {
   code: string;
   expiresIn: number;
   message: string;
+}
+
+/** 带 HTTP 状态码的接口请求错误，用于明确识别 409 版本冲突等服务端状态。 */
+export class MpApiError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(message: string, status: number = 0, detail: string = '') {
+    super(message);
+    this.name = 'MpApiError';
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+/** 判断错误是否为服务端 409 版本冲突。 */
+export function isMpConflictError(error: Object | null | undefined): boolean {
+  return error instanceof MpApiError && error.status === 409;
+}
+
+/** 管理员存储实例完整配置（含连接配置对象与原始 JSON）。 */
+export interface MpAdminStorageConfig {
+  id: string;
+  type: string;
+  name: string;
+  config: Record<string, Object>;
+  rawConfigJson: string;
+}
+
+/** 判断管理员存储实例是否已完成配置（本地存储默认视为已配置）。 */
+export function isStorageConfigured(item: MpAdminStorageConfig): boolean {
+  return item.type === 'local' || Object.keys(item.config).length > 0;
+}
+
+/** 获取管理员存储实例的稳定引用标识。 */
+export function adminStorageReference(item: MpAdminStorageConfig): string {
+  return item.id.length > 0 ? item.id : item.type;
+}
+
+/** 可新增存储类型目录项（对应 `/api/v1/storage/catalog`）。 */
+export interface MpStorageCatalogOption {
+  type: string;
+  name: string;
+  nameI18n: string;
+  icon: string;
+  remote: boolean;
+}
+
+/** 存储实例元数据保存载荷（仅允许 id、type、name，严禁携带 config）。 */
+export interface MpStorageInstancePayload {
+  id: string;
+  type: string;
+  name: string;
+}
+
+/** 存储统一管理响应（对应 `/api/v1/storage/manage`）。 */
+export interface MpStorageManageResult {
+  success: boolean;
+  message: string;
+  data: Record<string, Object> | null;
+}
+
+/** 存储空间容量统计。 */
+export interface MpStorageUsage {
+  total: number;
+  available: number;
+}
+
+/** 共享渠道连接摘要（对应 V3 `/api/v1/notification/channels`）。 */
+export interface MpChannelConnectionInfo {
+  id: string;
+  name: string;
+  provider: string;
+  mode: string;
+  identityNamespace: string;
+  enabled: boolean;
+  revision: number;
+  credentialStatus: string;
+  inboundTokenConfigured: boolean;
+  canRotateCredential: boolean;
+}
+
+/** 通知发送时间窗口（24 小时制 `HH:MM`）。 */
+export interface MpNotificationSendTime {
+  start: string;
+  end: string;
+}
+
+/** 通知渠道单条投递规则。 */
+export interface MpNotificationRule {
+  name: string;
+  sendTime: MpNotificationSendTime | null;
+  messageTypes: string[];
+  enabled: boolean;
+  audience: string;
+  audiences: string[];
+  kind: string;
+  target: string | null;
+  threadId: string | null;
+  fallbackOnly: boolean;
+  legacyUsernames: string[];
+  ownerIdentity: string | null;
+}
+
+/** 共享连接关联的通知投递路由。 */
+export interface MpNotificationRoute {
+  connectionId: string;
+  identityNamespace: string;
+  enabled: boolean;
+  messageTypes: string[];
+  rules: MpNotificationRule[] | null;
+  revision: number;
+}
+
+/** 交互策略匹配规则（自动下载规则基类）。 */
+export interface MpInteractionMatch {
+  name: string;
+  kind: string;
+  target: string | null;
+  enabled: boolean;
+}
+
+/** 机器人交互准入规则（含授予的业务权限范围）。 */
+export interface MpAdmissionRule {
+  name: string;
+  kind: string;
+  target: string | null;
+  enabled: boolean;
+  scopes: string[];
+}
+
+/** 共享连接关联的机器人交互策略。 */
+export interface MpInteractionPolicy {
+  connectionId: string;
+  identityNamespace: string;
+  enabled: boolean;
+  platformOptions: Record<string, Object>;
+  admission: string;
+  admissionRules: MpAdmissionRule[];
+  autoDownload: string;
+  autoDownloadRules: MpInteractionMatch[];
+  revision: number;
+}
+
+/** 渠道平台能力声明。 */
+export interface MpChannelPlatformCapabilities {
+  ruleKinds: string[];
+  targetKinds: string[];
+  accountTargets: boolean;
+  legacyUsernames: boolean;
+  threadId: boolean;
+  ruleLabels: Record<string, string>;
+  targetLabels: Record<string, string>;
+  interactionForm: string | null;
+  inboundToken: boolean;
+  loginManagement: boolean;
+  credentialLabel: string;
+  credentialAction: string;
+}
+
+/** 新版通知与机器人交互渠道设置聚合视图。 */
+export interface MpChannelSettings {
+  connections: MpChannelConnectionInfo[];
+  notifications: MpNotificationRoute[];
+  interactions: MpInteractionPolicy[];
+  notificationTargetKinds: Record<string, string[]>;
+  admissionModes: Record<string, string[]>;
+  ruleKinds: Record<string, string[]>;
+  orders: Record<string, string[]>;
+  providers: Record<string, string>;
+  capabilities: Record<string, MpChannelPlatformCapabilities>;
+  canEditProviderConfig: boolean;
+  canDeleteConnections: boolean;
+}
+
+/** 投递规则可选本地账号项。 */
+export interface MpNotificationRuleAccount {
+  identity: string;
+  name: string;
+}
+
+/** 连接表单读取快照（含版本、非敏感字段回显与可编辑字段白名单）。 */
+export interface MpChannelConnectionForm {
+  revision: number;
+  values: Record<string, Object>;
+  editableFields: string[];
+}
+
+/** 更新共享连接请求载荷。 */
+export interface MpChannelConnectionEditPayload {
+  name: string;
+  enabled: boolean;
+  providerConfig?: Record<string, Object>;
+  inboundToken?: string;
+  expectedRevision: number;
+}
+
+/** 删除共享连接前的关联成员与任务引用统计。 */
+export interface MpChannelConnectionReferences {
+  memberCount: number;
+  taskCount: number;
+}
+
+/** 更新通知投递路由请求载荷。 */
+export interface MpNotificationRouteEditPayload {
+  enabled: boolean;
+  messageTypes?: string[];
+  rules?: MpNotificationRule[];
+  expectedRevision: number;
+}
+
+/** 更新机器人交互策略请求载荷。 */
+export interface MpInteractionPolicyEditPayload {
+  enabled: boolean;
+  platformOptions?: Record<string, Object>;
+  admission?: string;
+  admissionRules?: MpAdmissionRule[];
+  autoDownload?: string;
+  autoDownloadRules?: MpInteractionMatch[];
+  expectedRevision: number;
+}
+
+/** 凭据核验与轮换结果。 */
+export interface MpChannelCredentialRotateResult {
+  success: boolean;
+  message: string;
+  connection: MpChannelConnectionInfo | null;
+}
+
+/** 通知渠道统一管理响应（用于微信客服登录态与 AppPush 轮换等）。 */
+export interface MpChannelManageResult {
+  success: boolean;
+  message: string;
+  data: Record<string, Object> | null;
+}
+
+/** 全局通知消息类型范围开关项（对应 `NotificationSwitchs`）。 */
+export interface MpNotificationSwitchItem {
+  type: string;
+  action: string;
+  missingUser: string;
 }
 
 /** 订阅列表及文件详情共用条目，保留媒体来源与逐集信息以定位首个缺集。 */
@@ -9758,6 +10036,69 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('Notifications', next);
   }
 
+  /** 读取当前后端完整授权数据（成员与可选通知实例），尾斜杠避免认证请求重定向。 */
+  async fetchAuthorizationSnapshot(): Promise<MpAuthorizationSnapshot> {
+    const resp = await this.get(['authorization'], {}, true);
+    if (resp.status !== 200) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `加载渠道授权失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const root = unwrapObject(parseJsonSafe(resp.body));
+    const rawMembers = root ? asArr(root['members']) : [];
+    const rawChannels = root ? asArr(root['channels']) : [];
+    const members: MpAuthorizationItem[] = [];
+    for (let i = 0; i < rawMembers.length; i++) {
+      const r = asRec(rawMembers[i]);
+      if (r) { members.push(this.parseAuthorizationMember(r)); }
+    }
+    const channels: MpAuthorizationChannel[] = [];
+    for (let i = 0; i < rawChannels.length; i++) {
+      const c = asRec(rawChannels[i]);
+      if (!c) { continue; }
+      const id = strVal(c, 'id');
+      if (id.length === 0) { continue; }
+      channels.push({
+        id: id,
+        name: strVal(c, 'name') || id,
+        channel: strVal(c, 'channel'),
+        enabled: boolVal(c, 'enabled', false)
+      });
+    }
+    return { members: members, channels: channels };
+  }
+
+  /** 将后端 `ChannelMember` 字典解析为统一的授权成员结构。 */
+  private parseAuthorizationMember(r: Record<string, Object>): MpAuthorizationItem {
+    const st = strVal(r, 'status');
+    const createdTs = numVal(r, 'created_at', 0);
+    const updatedTs = numVal(r, 'updated_at', createdTs);
+    const rawScopes = asArr(r['scopes']);
+    const scopes: string[] = [];
+    for (let i = 0; i < rawScopes.length; i++) {
+      if (typeof rawScopes[i] === 'string') { scopes.push(rawScopes[i] as string); }
+    }
+    const displayName = strVal(r, 'display_name');
+    const senderId = strVal(r, 'sender_id');
+    return {
+      id: strVal(r, 'id'),
+      channel: strVal(r, 'channel'),
+      name: displayName || senderId,
+      status: st,
+      createdAt: createdTs > 0 ? new Date(createdTs * 1000).toISOString() : '',
+      expiresAt: '',
+      approved: st === 'approved',
+      notificationId: strVal(r, 'notification_id'),
+      source: strVal(r, 'source'),
+      senderId: senderId,
+      displayName: displayName,
+      role: strVal(r, 'role', 'member'),
+      scopes: scopes,
+      linkedUsername: strVal(r, 'linked_username'),
+      origin: strVal(r, 'origin'),
+      updatedAt: updatedTs,
+      channelEnabled: boolVal(r, 'channel_enabled', true)
+    };
+  }
+
   /** 读取当前后端 `data.members`，尾斜杠避免认证请求重定向。 */
   private async authorizationMembers(): Promise<Object[]> {
     const resp = await this.get(['authorization'], {}, true);
@@ -9768,23 +10109,8 @@ export class MoviePilotRepository {
 
   /** 展示渠道真实发送者和审批状态，不将拒绝或停用记录归为已授权。 */
   async fetchAuthorizations(): Promise<MpAuthorizationItem[]> {
-    const arr = await this.authorizationMembers();
-    const out: MpAuthorizationItem[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
-      if (!r) { continue; }
-      const st = strVal(r, 'status');
-      out.push({
-        id: strVal(r, 'id'),
-        channel: strVal(r, 'channel'),
-        name: strVal(r, 'display_name') || strVal(r, 'sender_id'),
-        status: st,
-        createdAt: new Date(numVal(r, 'created_at') * 1000).toISOString(),
-        expiresAt: '',
-        approved: st === 'approved'
-      });
-    }
-    return out;
+    const snapshot = await this.fetchAuthorizationSnapshot();
+    return snapshot.members;
   }
 
   /** 从一次性关联码接口读取绝对到期时间，保留失败状态供界面展示。 */
@@ -9793,13 +10119,107 @@ export class MoviePilotRepository {
     const root = unwrapObject(parseJsonSafe(resp.body));
     const code = strVal(root, 'code');
     if (resp.status < 200 || resp.status >= 300 || code.length === 0) {
-      throw new Error(`生成渠道关联码失败（HTTP ${resp.status}）`);
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `生成渠道关联码失败（HTTP ${resp.status}）`), resp.status);
     }
     return {
       code: code,
       expiresIn: Math.max(0, Math.floor(numVal(root, 'expires_at') - Date.now() / 1000)),
-      message: '请在本人渠道私聊中发送 /bind ' + code
+      message: '请在本人渠道私聊中发送：绑定账号 ' + code
     };
+  }
+
+  /** 直接创建并授权指定渠道成员（`POST /api/v1/authorization/`）。 */
+  async createAuthorization(
+    notificationId: string,
+    senderId: string,
+    displayName: string,
+    status: string,
+    role: string,
+    scopes: string[]
+  ): Promise<MpAuthorizationItem> {
+    const payload: Record<string, Object> = {};
+    payload['notification_id'] = notificationId.trim();
+    payload['sender_id'] = senderId.trim();
+    payload['display_name'] = displayName.trim();
+    payload['status'] = status;
+    payload['role'] = role;
+    payload['scopes'] = scopes.slice();
+    const resp = await this.postJson(['authorization'], JSON.stringify(payload), true);
+    const data = this.requireApiDataObject(resp, '添加渠道授权失败');
+    return this.parseAuthorizationMember(data);
+  }
+
+  /** 更新指定渠道成员的审批状态、角色与能力范围（`PUT /api/v1/authorization/{id}`）。 */
+  async updateAuthorization(
+    memberId: string,
+    status: string,
+    role: string,
+    scopes: string[]
+  ): Promise<MpAuthorizationItem> {
+    const payload: Record<string, Object> = {};
+    payload['status'] = status;
+    payload['role'] = role;
+    payload['scopes'] = scopes.slice();
+    const resp = await this.putJson(['authorization', memberId], JSON.stringify(payload));
+    const data = this.requireApiDataObject(resp, '更新渠道授权失败');
+    return this.parseAuthorizationMember(data);
+  }
+
+  /** 物理删除渠道申请或授权记录（`DELETE /api/v1/authorization/{id}`，携带版本时间戳与二次确认标志）。 */
+  async hardDeleteAuthorization(
+    memberId: string,
+    expectedUpdatedAt: number,
+    confirmApproved: boolean = false
+  ): Promise<boolean> {
+    const payload: Record<string, Object> = {};
+    payload['expected_updated_at'] = expectedUpdatedAt;
+    payload['confirm_approved'] = confirmApproved;
+    const resp = await this.deleteReq(['authorization', memberId], {}, false, JSON.stringify(payload));
+    if (resp.status === 409) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '授权状态已变更，请刷新后重试'), 409);
+    }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (resp.status < 200 || resp.status >= 300 || !root || root['success'] !== true) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `删除渠道授权失败（HTTP ${resp.status}）`), resp.status);
+    }
+    return true;
+  }
+
+  /** 批量审批、拒绝、停用或删除渠道授权记录（`POST /api/v1/authorization/batch`）。 */
+  async batchAuthorizations(
+    action: string,
+    members: MpAuthorizationBatchTarget[],
+    scopes?: string[],
+    confirmApproved: boolean = false
+  ): Promise<MpAuthorizationBatchResult> {
+    const targetList: Record<string, Object>[] = [];
+    for (let i = 0; i < members.length; i++) {
+      const entry: Record<string, Object> = {};
+      entry['id'] = members[i].id;
+      entry['expected_updated_at'] = members[i].expectedUpdatedAt;
+      targetList.push(entry);
+    }
+    const payload: Record<string, Object> = {};
+    payload['action'] = action;
+    payload['members'] = targetList;
+    if (scopes && scopes.length > 0) {
+      payload['scopes'] = scopes.slice();
+    }
+    payload['confirm_approved'] = confirmApproved;
+    const resp = await this.postJson(['authorization', 'batch'], JSON.stringify(payload));
+    const data = this.requireApiDataObject(resp, '批量处理渠道授权失败');
+    const updatedRaw = asArr(data['members']);
+    const updated: MpAuthorizationItem[] = [];
+    for (let i = 0; i < updatedRaw.length; i++) {
+      const r = asRec(updatedRaw[i]);
+      if (r) { updated.push(this.parseAuthorizationMember(r)); }
+    }
+    const deletedRaw = asArr(data['deleted_ids']);
+    const deletedIds: string[] = [];
+    for (let i = 0; i < deletedRaw.length; i++) {
+      if (typeof deletedRaw[i] === 'string') { deletedIds.push(deletedRaw[i] as string); }
+    }
+    return { members: updated, deletedIds: deletedIds };
   }
 
   /** 仅更新成员状态，保留原角色与能力，避免审批或停用时重置授权。 */
@@ -10268,5 +10688,719 @@ export class MoviePilotRepository {
       throw new Error(this.extractDanmakuError(resp.body, '解除弹幕绑定失败'));
     }
     return true;
+  }
+
+  // ==================== 管理员存储配置与统一管理（V3） ====================
+
+  /** 提取后端错误提示（优先 `detail`，次选 `message`）。 */
+  private extractApiErrorMessage(body: string, fallback: string): string {
+    const obj = asRec(parseJsonSafe(body));
+    if (obj) {
+      const detail = obj['detail'];
+      if (typeof detail === 'string' && detail.trim().length > 0) { return detail.trim(); }
+      const msg = obj['message'];
+      if (typeof msg === 'string' && msg.trim().length > 0) { return msg.trim(); }
+    }
+    return fallback;
+  }
+
+  /** 校验 V3 响应封套并提取 `data` 对象，409 冲突与其他非 2xx 均抛出 `MpApiError`。 */
+  private requireApiDataObject(resp: NativeHttpResponse, fallback: string): Record<string, Object> {
+    if (resp.status === 409) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '配置已被其他端修改，请刷新后重试'), 409);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `${fallback}（HTTP ${resp.status}）`), resp.status);
+    }
+    const parsed = parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    if (!envelope || envelope['success'] !== true) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, fallback), resp.status);
+    }
+    const data = asRec(envelope['data']);
+    if (!data) {
+      throw new MpApiError(fallback, resp.status);
+    }
+    return data;
+  }
+
+  /** 管理员读取完整存储配置列表（`GET /api/v1/system/setting/Storages`），与普通用户 `fetchStorages()` 隔离。 */
+  async fetchAdminStorages(): Promise<MpAdminStorageConfig[]> {
+    const raw = await this.fetchRawSettingArray('Storages');
+    const out: MpAdminStorageConfig[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const r = raw[i];
+      const t = strVal(r, 'type');
+      if (t.length === 0) { continue; }
+      const id = strVal(r, 'id') || t;
+      const name = strVal(r, 'name') || t;
+      const cfgRec = asRec(r['config']) ?? {};
+      out.push({
+        id: id,
+        type: t,
+        name: name,
+        config: cfgRec,
+        rawConfigJson: JSON.stringify(cfgRec)
+      });
+    }
+    return out;
+  }
+
+  /** 读取可新增存储类型目录（`GET /api/v1/storage/catalog`），接口不可用时回退内置 7 类目录。 */
+  async fetchStorageCatalog(): Promise<MpStorageCatalogOption[]> {
+    const fallback: MpStorageCatalogOption[] = [
+      { type: 'local', name: '本地', nameI18n: '本地存储', icon: 'mdi-folder-multiple-outline', remote: false },
+      { type: 'alipan', name: '阿里云盘', nameI18n: '阿里云盘', icon: 'mdi-cloud-outline', remote: true },
+      { type: 'u115', name: '115网盘', nameI18n: '115网盘', icon: 'mdi-cloud-outline', remote: true },
+      { type: 'rclone', name: 'RClone', nameI18n: 'RClone', icon: 'mdi-server-network-outline', remote: true },
+      { type: 'alist', name: 'OpenList', nameI18n: 'OpenList', icon: 'mdi-server-network-outline', remote: true },
+      { type: 'alistgo', name: 'AList', nameI18n: 'AList', icon: 'mdi-server-network-outline', remote: true },
+      { type: 'smb', name: 'SMB网络共享', nameI18n: 'SMB网络共享', icon: 'mdi-folder-network-outline', remote: true }
+    ];
+    try {
+      const resp = await this.get(['storage', 'catalog']);
+      if (resp.status !== 200) { return fallback; }
+      const arr = unwrapArray(parseJsonSafe(resp.body));
+      const out: MpStorageCatalogOption[] = [];
+      for (let i = 0; i < arr.length; i++) {
+        const rec = asRec(arr[i]);
+        const t = strVal(rec, 'type');
+        if (t.length === 0) { continue; }
+        const name = strVal(rec, 'name') || t;
+        out.push({
+          type: t,
+          name: name,
+          nameI18n: strVal(rec, 'name_i18n') || name,
+          icon: strVal(rec, 'icon', 'mdi-cloud-outline'),
+          remote: boolVal(rec, 'remote', t !== 'local')
+        });
+      }
+      return out.length > 0 ? out : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** 原子保存存储实例元数据（`POST /api/v1/storage/instances`），严格只序列化 `id`、`type`、`name`，严禁发送 `config`。 */
+  async saveStorageInstances(items: MpStorageInstancePayload[]): Promise<MpStorageConfig[]> {
+    const cleanItems: Record<string, Object>[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry: Record<string, Object> = {};
+      entry['id'] = items[i].id.trim();
+      entry['type'] = items[i].type.trim();
+      entry['name'] = items[i].name.trim();
+      cleanItems.push(entry);
+    }
+    const resp = await this.postJson(['storage', 'instances'], JSON.stringify(cleanItems));
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `保存存储列表失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const parsed = parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    if (!envelope || envelope['success'] !== true) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '保存存储列表失败'), resp.status);
+    }
+    const raw = asArr(envelope['data']);
+    const out: MpStorageConfig[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const rec = asRec(raw[i]);
+      const t = strVal(rec, 'type');
+      if (t.length === 0) { continue; }
+      out.push({
+        id: strVal(rec, 'id') || undefined,
+        type: t,
+        name: strVal(rec, 'name') || t
+      });
+    }
+    return out;
+  }
+
+  /** 调用网盘存储统一管理入口（`POST /api/v1/storage/manage`）。 */
+  async manageStorage(
+    target: string,
+    action: string,
+    params?: Record<string, Object>
+  ): Promise<MpStorageManageResult> {
+    const emptyParams: Record<string, Object> = {};
+    const bodyObj: Record<string, Object> = {};
+    bodyObj['target'] = target;
+    bodyObj['action'] = action;
+    bodyObj['params'] = params ?? emptyParams;
+    const resp = await this.postJson(['storage', 'manage'], JSON.stringify(bodyObj));
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `存储操作失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) {
+      throw new MpApiError('存储操作响应格式无效', resp.status);
+    }
+    return {
+      success: root['success'] === true,
+      message: strVal(root, 'message'),
+      data: asRec(root['data'])
+    };
+  }
+
+  /** 查询单个存储实例的容量使用情况。 */
+  async fetchStorageUsage(target: string): Promise<MpStorageUsage | null> {
+    try {
+      const res = await this.manageStorage(target, 'usage');
+      if (!res.success || !res.data) { return null; }
+      const total = numVal(res.data, 'total', 0);
+      const available = numVal(res.data, 'available', 0);
+      if (total <= 0) { return null; }
+      return { total: total, available: Math.max(0, available) };
+    } catch {
+      return null;
+    }
+  }
+
+  // ==================== 新版通知渠道、交互策略与全局通知设置（V3） ====================
+
+  private parseStringList(v: Object | null | undefined): string[] {
+    const arr = asArr(v);
+    const out: string[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      if (typeof arr[i] === 'string') { out.push(arr[i] as string); }
+    }
+    return out;
+  }
+
+  private parseStringRecord(v: Object | null | undefined): Record<string, string> {
+    const rec = asRec(v);
+    const out: Record<string, string> = {};
+    if (!rec) { return out; }
+    const keys = Object.keys(rec);
+    for (let i = 0; i < keys.length; i++) {
+      const val = rec[keys[i]];
+      if (val !== undefined && val !== null) {
+        out[keys[i]] = String(val);
+      }
+    }
+    return out;
+  }
+
+  private parseStringListRecord(v: Object | null | undefined): Record<string, string[]> {
+    const rec = asRec(v);
+    const out: Record<string, string[]> = {};
+    if (!rec) { return out; }
+    const keys = Object.keys(rec);
+    for (let i = 0; i < keys.length; i++) {
+      out[keys[i]] = this.parseStringList(rec[keys[i]]);
+    }
+    return out;
+  }
+
+  private parseChannelConnectionInfo(r: Record<string, Object>): MpChannelConnectionInfo {
+    return {
+      id: strVal(r, 'id'),
+      name: strVal(r, 'name'),
+      provider: strVal(r, 'provider'),
+      mode: strVal(r, 'mode', 'standard'),
+      identityNamespace: strVal(r, 'identity_namespace'),
+      enabled: boolVal(r, 'enabled', false),
+      revision: Math.max(1, Math.round(numVal(r, 'revision', 1))),
+      credentialStatus: strVal(r, 'credential_status', 'ready'),
+      inboundTokenConfigured: boolVal(r, 'inbound_token_configured', false),
+      canRotateCredential: boolVal(r, 'can_rotate_credential', false)
+    };
+  }
+
+  private parseNotificationRule(r: Record<string, Object>): MpNotificationRule {
+    const sendTimeRec = asRec(r['send_time']);
+    const sendTime: MpNotificationSendTime | null = sendTimeRec
+      ? { start: strVal(sendTimeRec, 'start', '00:00'), end: strVal(sendTimeRec, 'end', '23:59') }
+      : null;
+    const rawAud = r['audiences'];
+    const audience = strVal(r, 'audience', 'any');
+    let audiences: string[] = [];
+    if (Array.isArray(rawAud)) {
+      audiences = this.parseStringList(rawAud);
+    } else if (audience !== 'any' && audience.length > 0) {
+      audiences = [audience];
+    }
+    const targetStr = strVal(r, 'target');
+    const threadStr = strVal(r, 'thread_id');
+    const ownerStr = strVal(r, 'owner_identity');
+    return {
+      name: strVal(r, 'name'),
+      sendTime: sendTime,
+      messageTypes: this.parseStringList(r['message_types']),
+      enabled: boolVal(r, 'enabled', true),
+      audience: audience,
+      audiences: audiences,
+      kind: strVal(r, 'kind', 'bound'),
+      target: targetStr.length > 0 ? targetStr : null,
+      threadId: threadStr.length > 0 ? threadStr : null,
+      fallbackOnly: boolVal(r, 'fallback_only', false),
+      legacyUsernames: this.parseStringList(r['legacy_usernames']),
+      ownerIdentity: ownerStr.length > 0 ? ownerStr : null
+    };
+  }
+
+  private serializeNotificationRule(rule: MpNotificationRule): Record<string, Object | null> {
+    const out: Record<string, Object | null> = {};
+    out['name'] = rule.name.trim();
+    if (rule.sendTime !== null) {
+      const st: Record<string, Object> = {};
+      st['start'] = rule.sendTime.start;
+      st['end'] = rule.sendTime.end;
+      out['send_time'] = st;
+    } else {
+      out['send_time'] = null;
+    }
+    out['message_types'] = rule.messageTypes.slice();
+    out['enabled'] = rule.enabled;
+    const audiences = rule.audiences.slice();
+    out['audiences'] = audiences;
+    out['audience'] = audiences.length === 1 ? audiences[0] : 'any';
+    out['kind'] = rule.kind;
+    out['target'] = rule.target !== null && rule.target.trim().length > 0 ? rule.target.trim() : null;
+    out['thread_id'] = rule.threadId !== null && rule.threadId.trim().length > 0 ? rule.threadId.trim() : null;
+    out['fallback_only'] = rule.fallbackOnly;
+    out['legacy_usernames'] = rule.legacyUsernames.slice();
+    out['owner_identity'] = rule.ownerIdentity !== null && rule.ownerIdentity.trim().length > 0 ? rule.ownerIdentity.trim() : null;
+    return out;
+  }
+
+  private parseNotificationRoute(r: Record<string, Object>): MpNotificationRoute {
+    let rules: MpNotificationRule[] | null = null;
+    if (r['rules'] !== undefined && r['rules'] !== null && Array.isArray(r['rules'])) {
+      rules = [];
+      const arr = asArr(r['rules']);
+      for (let i = 0; i < arr.length; i++) {
+        const item = asRec(arr[i]);
+        if (item) { rules.push(this.parseNotificationRule(item)); }
+      }
+    }
+    return {
+      connectionId: strVal(r, 'connection_id'),
+      identityNamespace: strVal(r, 'identity_namespace'),
+      enabled: boolVal(r, 'enabled', false),
+      messageTypes: this.parseStringList(r['message_types']),
+      rules: rules,
+      revision: Math.max(1, Math.round(numVal(r, 'revision', 1)))
+    };
+  }
+
+  private parseInteractionMatch(r: Record<string, Object>): MpInteractionMatch {
+    const targetStr = strVal(r, 'target');
+    return {
+      name: strVal(r, 'name'),
+      kind: strVal(r, 'kind', 'user'),
+      target: targetStr.length > 0 ? targetStr : null,
+      enabled: boolVal(r, 'enabled', true)
+    };
+  }
+
+  private parseAdmissionRule(r: Record<string, Object>): MpAdmissionRule {
+    const targetStr = strVal(r, 'target');
+    return {
+      name: strVal(r, 'name'),
+      kind: strVal(r, 'kind', 'user'),
+      target: targetStr.length > 0 ? targetStr : null,
+      enabled: boolVal(r, 'enabled', true),
+      scopes: this.parseStringList(r['scopes'])
+    };
+  }
+
+  private parseInteractionPolicy(r: Record<string, Object>): MpInteractionPolicy {
+    const admRaw = asArr(r['admission_rules']);
+    const admissionRules: MpAdmissionRule[] = [];
+    for (let i = 0; i < admRaw.length; i++) {
+      const item = asRec(admRaw[i]);
+      if (item) { admissionRules.push(this.parseAdmissionRule(item)); }
+    }
+    const dlRaw = asArr(r['auto_download_rules']);
+    const autoDownloadRules: MpInteractionMatch[] = [];
+    for (let i = 0; i < dlRaw.length; i++) {
+      const item = asRec(dlRaw[i]);
+      if (item) { autoDownloadRules.push(this.parseInteractionMatch(item)); }
+    }
+    return {
+      connectionId: strVal(r, 'connection_id'),
+      identityNamespace: strVal(r, 'identity_namespace'),
+      enabled: boolVal(r, 'enabled', false),
+      platformOptions: asRec(r['platform_options']) ?? {},
+      admission: strVal(r, 'admission', 'manual'),
+      admissionRules: admissionRules,
+      autoDownload: strVal(r, 'auto_download', 'off'),
+      autoDownloadRules: autoDownloadRules,
+      revision: Math.max(1, Math.round(numVal(r, 'revision', 1)))
+    };
+  }
+
+  private parseChannelCapabilities(r: Record<string, Object>): MpChannelPlatformCapabilities {
+    const form = strVal(r, 'interaction_form');
+    return {
+      ruleKinds: this.parseStringList(r['rule_kinds']),
+      targetKinds: this.parseStringList(r['target_kinds']),
+      accountTargets: boolVal(r, 'account_targets', false),
+      legacyUsernames: boolVal(r, 'legacy_usernames', false),
+      threadId: boolVal(r, 'thread_id', false),
+      ruleLabels: this.parseStringRecord(r['rule_labels']),
+      targetLabels: this.parseStringRecord(r['target_labels']),
+      interactionForm: form.length > 0 ? form : null,
+      inboundToken: boolVal(r, 'inbound_token', false),
+      loginManagement: boolVal(r, 'login_management', false),
+      credentialLabel: strVal(r, 'credential_label', 'channelSettings.newCredential'),
+      credentialAction: strVal(r, 'credential_action', 'channelSettings.rotateCredential')
+    };
+  }
+
+  /** 读取新版通知与机器人交互渠道设置聚合视图（`GET /api/v1/notification/channels`）。 */
+  async fetchChannelSettings(): Promise<MpChannelSettings> {
+    const resp = await this.get(['notification', 'channels']);
+    const data = this.requireApiDataObject(resp, '读取通知渠道设置失败');
+    const connRaw = asArr(data['connections']);
+    const connections: MpChannelConnectionInfo[] = [];
+    for (let i = 0; i < connRaw.length; i++) {
+      const rec = asRec(connRaw[i]);
+      if (rec) { connections.push(this.parseChannelConnectionInfo(rec)); }
+    }
+    const notifRaw = asArr(data['notifications']);
+    const notifications: MpNotificationRoute[] = [];
+    for (let i = 0; i < notifRaw.length; i++) {
+      const rec = asRec(notifRaw[i]);
+      if (rec) { notifications.push(this.parseNotificationRoute(rec)); }
+    }
+    const interRaw = asArr(data['interactions']);
+    const interactions: MpInteractionPolicy[] = [];
+    for (let i = 0; i < interRaw.length; i++) {
+      const rec = asRec(interRaw[i]);
+      if (rec) { interactions.push(this.parseInteractionPolicy(rec)); }
+    }
+    const capRec = asRec(data['capabilities']) ?? {};
+    const capabilities: Record<string, MpChannelPlatformCapabilities> = {};
+    const capKeys = Object.keys(capRec);
+    for (let i = 0; i < capKeys.length; i++) {
+      const item = asRec(capRec[capKeys[i]]);
+      if (item) { capabilities[capKeys[i]] = this.parseChannelCapabilities(item); }
+    }
+    return {
+      connections: connections,
+      notifications: notifications,
+      interactions: interactions,
+      notificationTargetKinds: this.parseStringListRecord(data['notification_target_kinds']),
+      admissionModes: this.parseStringListRecord(data['admission_modes']),
+      ruleKinds: this.parseStringListRecord(data['rule_kinds']),
+      orders: this.parseStringListRecord(data['orders']),
+      providers: this.parseStringRecord(data['providers']),
+      capabilities: capabilities,
+      canEditProviderConfig: boolVal(data, 'can_edit_provider_config', true),
+      canDeleteConnections: boolVal(data, 'can_delete_connections', true)
+    };
+  }
+
+  /** 读取投递规则可选本地账号列表（`GET /api/v1/notification/channels/notification-accounts`）。 */
+  async fetchNotificationRuleAccounts(): Promise<MpNotificationRuleAccount[]> {
+    const resp = await this.get(['notification', 'channels', 'notification-accounts']);
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `读取可选账号失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const parsed = parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    const raw = envelope && Array.isArray(envelope['data']) ? asArr(envelope['data']) : unwrapArray(parsed);
+    const out: MpNotificationRuleAccount[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const rec = asRec(raw[i]);
+      if (!rec) { continue; }
+      const identity = strVal(rec, 'identity');
+      if (identity.length === 0) { continue; }
+      out.push({ identity: identity, name: strVal(rec, 'name') || identity });
+    }
+    return out;
+  }
+
+  /** 创建新的共享渠道连接（`POST /api/v1/notification/channels/connections`）。 */
+  async createChannelConnection(
+    name: string,
+    provider: string,
+    providerConfig: Record<string, Object>
+  ): Promise<MpChannelConnectionInfo> {
+    const payload: Record<string, Object> = {};
+    payload['name'] = name.trim();
+    payload['provider'] = provider.trim();
+    payload['provider_config'] = providerConfig;
+    const resp = await this.postJson(['notification', 'channels', 'connections'], JSON.stringify(payload));
+    const data = this.requireApiDataObject(resp, '创建通知渠道连接失败');
+    return this.parseChannelConnectionInfo(data);
+  }
+
+  /** 读取已有连接的非敏感表单值与可编辑字段白名单（`GET /api/v1/notification/channels/{id}/connection`）。 */
+  async fetchChannelConnectionForm(connectionId: string): Promise<MpChannelConnectionForm> {
+    const resp = await this.get(['notification', 'channels', connectionId, 'connection']);
+    const data = this.requireApiDataObject(resp, '读取连接配置表单失败');
+    return {
+      revision: Math.max(1, Math.round(numVal(data, 'revision', 1))),
+      values: asRec(data['values']) ?? {},
+      editableFields: this.parseStringList(data['editable_fields'])
+    };
+  }
+
+  /** 更新共享渠道连接名称、总开关及允许修改的平台配置（`PUT /api/v1/notification/channels/{id}/connection`）。 */
+  async updateChannelConnection(
+    connectionId: string,
+    payload: MpChannelConnectionEditPayload
+  ): Promise<MpChannelConnectionInfo> {
+    const body: Record<string, Object> = {};
+    body['name'] = payload.name.trim();
+    body['enabled'] = payload.enabled;
+    body['expected_revision'] = payload.expectedRevision;
+    if (payload.providerConfig !== undefined) {
+      body['provider_config'] = payload.providerConfig;
+    }
+    if (payload.inboundToken !== undefined && payload.inboundToken.trim().length > 0) {
+      body['inbound_token'] = payload.inboundToken.trim();
+    }
+    const resp = await this.putJson(['notification', 'channels', connectionId, 'connection'], JSON.stringify(body));
+    const data = this.requireApiDataObject(resp, '更新连接配置失败');
+    return this.parseChannelConnectionInfo(data);
+  }
+
+  /** 核验并轮换共享连接凭据（`PUT /api/v1/notification/channels/{id}/credential`），保留 `verification_required` 状态。 */
+  async rotateChannelCredential(
+    connectionId: string,
+    secret: string,
+    expectedRevision: number
+  ): Promise<MpChannelCredentialRotateResult> {
+    const body: Record<string, Object> = {};
+    body['secret'] = secret.trim();
+    body['expected_revision'] = expectedRevision;
+    const resp = await this.putJson(['notification', 'channels', connectionId, 'credential'], JSON.stringify(body));
+    if (resp.status === 409) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '连接配置已被修改，请刷新后重试'), 409);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `凭据轮换失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) {
+      throw new MpApiError('凭据轮换响应格式无效', resp.status);
+    }
+    const dataRec = asRec(root['data']);
+    return {
+      success: root['success'] === true,
+      message: strVal(root, 'message'),
+      connection: dataRec ? this.parseChannelConnectionInfo(dataRec) : null
+    };
+  }
+
+  /** 读取删除共享连接前的成员与任务引用数量（`GET /api/v1/notification/channels/{id}/references`）。 */
+  async fetchChannelConnectionReferences(connectionId: string): Promise<MpChannelConnectionReferences> {
+    const resp = await this.get(['notification', 'channels', connectionId, 'references']);
+    const data = this.requireApiDataObject(resp, '读取连接引用信息失败');
+    return {
+      memberCount: Math.max(0, Math.round(numVal(data, 'member_count', 0))),
+      taskCount: Math.max(0, Math.round(numVal(data, 'task_count', 0)))
+    };
+  }
+
+  /** 按三资源版本删除共享连接（`DELETE /api/v1/notification/channels/{id}/connection`）。 */
+  async deleteChannelConnection(
+    connectionId: string,
+    expectedRevision: number,
+    notificationRevision: number | null,
+    interactionRevision: number | null
+  ): Promise<MpChannelConnectionInfo | null> {
+    const body: Record<string, Object | null> = {};
+    body['expected_revision'] = expectedRevision;
+    body['notification_revision'] = notificationRevision;
+    body['interaction_revision'] = interactionRevision;
+    const resp = await this.deleteReq(['notification', 'channels', connectionId, 'connection'], {}, false, JSON.stringify(body));
+    const data = this.requireApiDataObject(resp, '删除通知渠道连接失败');
+    return this.parseChannelConnectionInfo(data);
+  }
+
+  /** 更新通知投递路由设置（`PUT /api/v1/notification/channels/{id}/notification`）。 */
+  async updateNotificationRoute(
+    connectionId: string,
+    payload: MpNotificationRouteEditPayload
+  ): Promise<MpNotificationRoute> {
+    const body: Record<string, Object> = {};
+    body['enabled'] = payload.enabled;
+    body['expected_revision'] = payload.expectedRevision;
+    if (payload.rules !== undefined) {
+      const serialized: Record<string, Object | null>[] = [];
+      for (let i = 0; i < payload.rules.length; i++) {
+        serialized.push(this.serializeNotificationRule(payload.rules[i]));
+      }
+      body['rules'] = serialized;
+    } else if (payload.messageTypes !== undefined) {
+      body['message_types'] = payload.messageTypes.slice();
+    }
+    const resp = await this.putJson(['notification', 'channels', connectionId, 'notification'], JSON.stringify(body));
+    const data = this.requireApiDataObject(resp, '保存通知投递设置失败');
+    return this.parseNotificationRoute(data);
+  }
+
+  /** 更新机器人交互策略设置（`PUT /api/v1/notification/channels/{id}/interaction`）。 */
+  async updateInteractionPolicy(
+    connectionId: string,
+    payload: MpInteractionPolicyEditPayload
+  ): Promise<MpInteractionPolicy> {
+    const body: Record<string, Object> = {};
+    body['enabled'] = payload.enabled;
+    body['expected_revision'] = payload.expectedRevision;
+    if (payload.platformOptions !== undefined) {
+      body['platform_options'] = payload.platformOptions;
+    }
+    if (payload.admission !== undefined) {
+      body['admission'] = payload.admission;
+    }
+    if (payload.admissionRules !== undefined) {
+      const serializedAdm: Record<string, Object | null>[] = [];
+      for (let i = 0; i < payload.admissionRules.length; i++) {
+        const r = payload.admissionRules[i];
+        const entry: Record<string, Object | null> = {};
+        entry['name'] = r.name.trim();
+        entry['kind'] = r.kind;
+        entry['target'] = r.kind === 'private' ? null : (r.target !== null && r.target.trim().length > 0 ? r.target.trim() : null);
+        entry['enabled'] = r.enabled;
+        entry['scopes'] = r.scopes.slice();
+        serializedAdm.push(entry);
+      }
+      body['admission_rules'] = serializedAdm;
+    }
+    if (payload.autoDownload !== undefined) {
+      body['auto_download'] = payload.autoDownload;
+    }
+    if (payload.autoDownloadRules !== undefined) {
+      const serializedDl: Record<string, Object | null>[] = [];
+      for (let i = 0; i < payload.autoDownloadRules.length; i++) {
+        const r = payload.autoDownloadRules[i];
+        const entry: Record<string, Object | null> = {};
+        entry['name'] = r.name.trim();
+        entry['kind'] = r.kind;
+        entry['target'] = r.kind === 'private' ? null : (r.target !== null && r.target.trim().length > 0 ? r.target.trim() : null);
+        entry['enabled'] = r.enabled;
+        serializedDl.push(entry);
+      }
+      body['auto_download_rules'] = serializedDl;
+    }
+    const resp = await this.putJson(['notification', 'channels', connectionId, 'interaction'], JSON.stringify(body));
+    const data = this.requireApiDataObject(resp, '保存交互管理设置失败');
+    return this.parseInteractionPolicy(data);
+  }
+
+  /** 保存渠道卡片排序（`PUT /api/v1/notification/channels/order/{feature}`）。 */
+  async reorderChannelCards(feature: string, order: string[], expectedOrder: string[]): Promise<string[]> {
+    const body: Record<string, Object> = {};
+    body['order'] = order.slice();
+    body['expected_order'] = expectedOrder.slice();
+    const resp = await this.putJson(['notification', 'channels', 'order', feature], JSON.stringify(body));
+    if (resp.status === 409) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '排序已被其他端修改，请刷新后重试'), 409);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `保存排序失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const parsed = parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    if (!envelope || envelope['success'] !== true) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, '保存排序失败'), resp.status);
+    }
+    return this.parseStringList(envelope['data']);
+  }
+
+  /** 调用通知渠道统一管理入口（`POST /api/v1/notification/manage`，如微信客服二维码登录管理）。 */
+  async manageNotificationChannel(
+    target: string,
+    action: string,
+    params?: Record<string, Object>
+  ): Promise<MpChannelManageResult> {
+    const emptyParams: Record<string, Object> = {};
+    const body: Record<string, Object> = {};
+    body['target'] = target;
+    body['action'] = action;
+    body['params'] = params ?? emptyParams;
+    const resp = await this.postJson(['notification', 'manage'], JSON.stringify(body));
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `渠道管理操作失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) {
+      throw new MpApiError('渠道管理响应格式无效', resp.status);
+    }
+    return {
+      success: root['success'] === true,
+      message: strVal(root, 'message'),
+      data: asRec(root['data'])
+    };
+  }
+
+  /** 轮换 AppPush 通知实例凭据（`POST /api/v1/notification/app/instance`）。 */
+  async rotateAppPushInstance(source: string): Promise<MpChannelManageResult> {
+    const body: Record<string, Object> = {};
+    body['source'] = source;
+    const resp = await this.postJson(['notification', 'app', 'instance'], JSON.stringify(body));
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new MpApiError(this.extractApiErrorMessage(resp.body, `轮换实例凭据失败（HTTP ${resp.status}）`), resp.status);
+    }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root) {
+      throw new MpApiError('轮换实例凭据响应格式无效', resp.status);
+    }
+    return {
+      success: root['success'] === true,
+      message: strVal(root, 'message'),
+      data: asRec(root['data'])
+    };
+  }
+
+  /** 读取全局通知消息范围开关（`GET /api/v1/system/setting/NotificationSwitchs`）。 */
+  async fetchNotificationSwitches(): Promise<MpNotificationSwitchItem[]> {
+    const value = await this.fetchSystemSettingValue('NotificationSwitchs');
+    if (value === null) { return []; }
+    if (!Array.isArray(value)) { throw new Error('NotificationSwitchs 配置不是数组'); }
+    const arr = asArr(value);
+    const out: MpNotificationSwitchItem[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const rec = asRec(arr[i]);
+      if (!rec) { continue; }
+      const t = strVal(rec, 'type');
+      if (t.length === 0) { continue; }
+      out.push({
+        type: t,
+        action: strVal(rec, 'action', 'admin'),
+        missingUser: strVal(rec, 'missing_user', 'admin')
+      });
+    }
+    return out;
+  }
+
+  /** 保存全局通知消息范围开关（`POST /api/v1/system/setting/NotificationSwitchs`）。 */
+  async saveNotificationSwitches(items: MpNotificationSwitchItem[]): Promise<boolean> {
+    const payload: Record<string, Object>[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry: Record<string, Object> = {};
+      entry['type'] = items[i].type;
+      entry['action'] = items[i].action;
+      entry['missing_user'] = items[i].missingUser || 'admin';
+      payload.push(entry);
+    }
+    const resp = await this.postJson(['system', 'setting', 'NotificationSwitchs'], JSON.stringify(payload));
+    return this.settingsWriteSucceeded(resp);
+  }
+
+  /** 读取全局通知发送时间窗口（`GET /api/v1/system/setting/NotificationSendTime`）。 */
+  async fetchNotificationTime(): Promise<MpNotificationSendTime> {
+    const value = await this.fetchSystemSettingValue('NotificationSendTime');
+    if (value === null) { return { start: '00:00', end: '23:59' }; }
+    const rec = asRec(value);
+    if (!rec) { throw new Error('NotificationSendTime 配置格式无效'); }
+    return {
+      start: strVal(rec, 'start', '00:00'),
+      end: strVal(rec, 'end', '23:59')
+    };
+  }
+
+  /** 保存全局通知发送时间窗口（`POST /api/v1/system/setting/NotificationSendTime`）。 */
+  async saveNotificationTime(time: MpNotificationSendTime): Promise<boolean> {
+    const payload: Record<string, Object> = {};
+    payload['start'] = time.start.trim() || '00:00';
+    payload['end'] = time.end.trim() || '23:59';
+    const resp = await this.postJson(['system', 'setting', 'NotificationSendTime'], JSON.stringify(payload));
+    return this.settingsWriteSucceeded(resp);
   }
 }

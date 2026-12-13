@@ -27,6 +27,7 @@
 		1C92A256F9DF407CB0D39639 /* NativeSettingsHubPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */; };
 		21666CAD1184959714A12971 /* DanmakuEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 365E2792CA694B9640677A70 /* DanmakuEngine.swift */; };
 		23E731081F1C8B9393CDE436 /* MoviePilotWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A53F32D403882DC68D3CE17 /* MoviePilotWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		25C18208297B62DF3E0522C1 /* NativeChannelSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA55C5DBA34709C2C112810C /* NativeChannelSettingsViews.swift */; };
 		26EA21BAF0EB0F9D663FE97F /* MoviePilotWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E9D58111CB3F6D0CC5F8EB /* MoviePilotWidgets.swift */; };
 		27FEBC717A28BE0BC2FB8DD2 /* PluginScanCameraDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311A535F262B1DB61D293513 /* PluginScanCameraDriver.swift */; };
 		29D3DF44DA14967EB9C79979 /* NativeSystemSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */; };
@@ -36,6 +37,7 @@
 		2ECCFA5FCDCC8BEB234D0B0D /* NativeDashboardPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76B2E764B2FD72F7288DDD30 /* NativeDashboardPage.swift */; };
 		31DD46221D3AA358E7045054 /* NativeAgentChatPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7076717937113403C755586 /* NativeAgentChatPage.swift */; };
 		3B7D26D9189BEB1B9C008546 /* NativeSubscribeCommunityPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5CA3958D36BFB5E17CA6E7E /* NativeSubscribeCommunityPage.swift */; };
+		3BEF27237384AD5C9DF6A141 /* NativeStorageManagementSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B4DBE0109BEFD6AF7362B5F /* NativeStorageManagementSheets.swift */; };
 		3C9C4AF98C14ECF412DD19A5 /* NativeUsersPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92FC46BA3B51393FE1CBD566 /* NativeUsersPage.swift */; };
 		3CBB675738DCDAD4D0C9ADB9 /* NativeWorkflowsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E76B95589CF91ADA4DD7FA6 /* NativeWorkflowsPage.swift */; };
 		3D424A853E324626526E7C32 /* NativePluginCronEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956812F9BDCA0C80A21A1D4D /* NativePluginCronEditor.swift */; };
@@ -230,6 +232,7 @@
 		64E08B040825C4BB1B965C7E /* NativeDiscoverPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverPage.swift; sourceTree = "<group>"; };
 		68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSystemSettingsPage.swift; sourceTree = "<group>"; };
 		6B019370E7C96C25F376ED46 /* PluginHTMLFilePanelCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHTMLFilePanelCoordinator.swift; sourceTree = "<group>"; };
+		6B4DBE0109BEFD6AF7362B5F /* NativeStorageManagementSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStorageManagementSheets.swift; sourceTree = "<group>"; };
 		6FA5AFA5548F3E007A5709E9 /* NativePluginComboboxEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginComboboxEditor.swift; sourceTree = "<group>"; };
 		7566D9064F4C7139A064B5BD /* NativeSubscribeEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSubscribeEditorSheet.swift; sourceTree = "<group>"; };
 		75AA6BAD2AB90671F8FF5FD1 /* GeneratedTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedTokens.swift; sourceTree = "<group>"; };
@@ -263,6 +266,7 @@
 		B49D224903D83A20EF07FF85 /* CommunityMedals */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CommunityMedals; path = MoviePilot/Resources/CommunityMedals; sourceTree = SOURCE_ROOT; };
 		B6459B12BBE68089FA81AC88 /* NativeMessagesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMessagesPage.swift; sourceTree = "<group>"; };
 		B8610FEB4EE38230CD0D07A1 /* NativeV2EntryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeV2EntryTests.swift; sourceTree = "<group>"; };
+		BA55C5DBA34709C2C112810C /* NativeChannelSettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChannelSettingsViews.swift; sourceTree = "<group>"; };
 		BB1834F0D7F89687DE06AF91 /* ExternalPlayerLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalPlayerLauncher.swift; sourceTree = "<group>"; };
 		BDEA5C38B21EC1C887096B9D /* CinematicForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinematicForms.swift; sourceTree = "<group>"; };
 		BFCBFC58ED64133835C72B4E /* NativeSystemRouteHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSystemRouteHub.swift; sourceTree = "<group>"; };
@@ -407,6 +411,7 @@
 				A7076717937113403C755586 /* NativeAgentChatPage.swift */,
 				F3EF638076E3852573384373 /* NativeAppearanceSettingsPage.swift */,
 				311A8C9F7207218D1D1F8D15 /* NativeCalendarPage.swift */,
+				BA55C5DBA34709C2C112810C /* NativeChannelSettingsViews.swift */,
 				76B2E764B2FD72F7288DDD30 /* NativeDashboardPage.swift */,
 				D7D48CE7A268E8BCABB4E802 /* NativeDiagnosticsToolsPage.swift */,
 				CCE7B8D4C7A31F109890ABCF /* NativeDiscoverModulesSheet.swift */,
@@ -425,6 +430,7 @@
 				3E0B3A43D3BA4AA717CEB29B /* NativeResourceSearchPage.swift */,
 				4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */,
 				5F33A2CBF14E52CA99816FE7 /* NativeSitesPage.swift */,
+				6B4DBE0109BEFD6AF7362B5F /* NativeStorageManagementSheets.swift */,
 				F5CA3958D36BFB5E17CA6E7E /* NativeSubscribeCommunityPage.swift */,
 				7566D9064F4C7139A064B5BD /* NativeSubscribeEditorSheet.swift */,
 				0A58B21E3ADBBEB0DA68B282 /* NativeSubscribeFilesSheet.swift */,
@@ -844,6 +850,7 @@
 				41EAC1FFF43BBB88B9E028CD /* NativeAppearanceSettingsPage.swift in Sources */,
 				04729F76AADB6E784C8E9C39 /* NativeAppearanceStore.swift in Sources */,
 				FC9C91C4309FD599B60E191E /* NativeCalendarPage.swift in Sources */,
+				25C18208297B62DF3E0522C1 /* NativeChannelSettingsViews.swift in Sources */,
 				713D9E91E655AFBD94513CE8 /* NativeCommunityMedal3D.swift in Sources */,
 				F944EE34CDE90324D357B2C9 /* NativeCommunityMedalsView.swift in Sources */,
 				2ECCFA5FCDCC8BEB234D0B0D /* NativeDashboardPage.swift in Sources */,
@@ -874,6 +881,7 @@
 				84F5B4F5B036CE1992EE9C26 /* NativeResourceSearchPage.swift in Sources */,
 				1C92A256F9DF407CB0D39639 /* NativeSettingsHubPage.swift in Sources */,
 				1643E5D3ACDFDECB97B3BD54 /* NativeSitesPage.swift in Sources */,
+				3BEF27237384AD5C9DF6A141 /* NativeStorageManagementSheets.swift in Sources */,
 				3B7D26D9189BEB1B9C008546 /* NativeSubscribeCommunityPage.swift in Sources */,
 				5D3E6E5DA1BB440CBDF5E6FA /* NativeSubscribeEditorSheet.swift in Sources */,
 				C5315286AFDA4CCAD1E92407 /* NativeSubscribeFilesSheet.swift in Sources */,

@@ -379,7 +379,7 @@ struct NativeSettingsHubPage: View {
       ) { onNavigate(.mediaServersManage) }
       settingsRowDivider
       navRow(
-        title: t("整理与目录"), subtitle: t("目录映射与刮削"), symbol: "folder.badge.gearshape",
+        title: t("整理与目录"), subtitle: t("目录、存储与刮削"), symbol: "folder.badge.gearshape",
         id: "native-settings-hub-directories"
       ) { onNavigate(.systemModule(.directories)) }
       settingsRowDivider
@@ -434,7 +434,7 @@ struct NativeSettingsHubPage: View {
       if snapshot.user.isSuperuser {
         settingsRowDivider
         navRow(
-          title: t("服务端通知渠道"), subtitle: t("消息推送配置"), symbol: "bell.badge",
+          title: t("服务端通知渠道"), subtitle: t("连接、通知与交互"), symbol: "bell.badge",
           id: "native-settings-hub-notifications"
         ) { onNavigate(.systemModule(.notifications)) }
       }
@@ -798,6 +798,11 @@ struct NativeChannelAuthorizationPage: View {
   @State private var isGeneratingCode = false
   @State private var showsCreateSheet = false
   @State private var editingMember: NativeChannelMember?
+  @State private var pendingDeleteMember: NativeChannelMember?
+  @State private var isBatchMode = false
+  @State private var selectedMemberIDs: Set<String> = []
+  @State private var isBatchRunning = false
+  @State private var pendingBatchAction: String?
   @State private var feedback: (isError: Bool, text: String)?
 
   var body: some View {
@@ -841,15 +846,26 @@ struct NativeChannelAuthorizationPage: View {
     .toolbar {
       if isSuperuser {
         ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            showsCreateSheet = true
-          } label: {
-            Image(systemName: "plus")
+          HStack(spacing: 14) {
+            if !members.isEmpty {
+              Button(isBatchMode ? "完成" : "批量") {
+                isBatchMode.toggle()
+                if !isBatchMode { selectedMemberIDs.removeAll() }
+              }
+              .font(.subheadline.weight(.medium))
+              .tint(.primary)
+              .accessibilityIdentifier("native-auth-batch-toggle")
+            }
+            Button {
+              showsCreateSheet = true
+            } label: {
+              Image(systemName: "plus")
+            }
+            .tint(.primary)
+            .disabled(channels.isEmpty)
+            .accessibilityLabel("新增渠道授权")
+            .accessibilityIdentifier("native-auth-add")
           }
-          .tint(.primary)
-          .disabled(channels.isEmpty)
-          .accessibilityLabel("新增渠道授权")
-          .accessibilityIdentifier("native-auth-add")
         }
       }
     }
@@ -860,13 +876,97 @@ struct NativeChannelAuthorizationPage: View {
       }
     }
     .sheet(item: $editingMember) { member in
-      NativeChannelAuthEditSheet(session: session, member: member) { msg in
-        feedback = (false, msg)
-        Task { await loadAuthorizations() }
+      NativeChannelAuthEditSheet(
+        session: session,
+        member: member,
+        onSaved: { msg in
+          feedback = (false, msg)
+          Task { await loadAuthorizations() }
+        },
+        onDeleted: { msg in
+          feedback = (false, msg)
+          Task { await loadAuthorizations() }
+        }
+      )
+    }
+    .alert(
+      pendingDeleteMember?.status == "approved" ? "再次确认删除已授权成员" : "删除授权记录",
+      isPresented: Binding(
+        get: { pendingDeleteMember != nil },
+        set: { if !$0 { pendingDeleteMember = nil } })
+    ) {
+      Button("确认删除", role: .destructive) {
+        if let target = pendingDeleteMember {
+          Task { await deleteMember(target) }
+        }
       }
+      Button("取消", role: .cancel) {}
+    } message: {
+      if let target = pendingDeleteMember {
+        if target.status == "approved" {
+          Text(
+            "「\(target.displayName.isEmpty ? target.senderID : target.displayName)」当前处于已授权状态。删除后该成员将立即失去渠道交互权限，历史业务记录保留。确认删除吗？"
+          )
+        } else {
+          Text(
+            "确认永久删除「\(target.displayName.isEmpty ? target.senderID : target.displayName)」的申请或授权记录吗？"
+          )
+        }
+      }
+    }
+    .alert(
+      batchConfirmTitle,
+      isPresented: Binding(
+        get: { pendingBatchAction != nil },
+        set: { if !$0 { pendingBatchAction = nil } })
+    ) {
+      Button("确认执行", role: pendingBatchAction == "delete" ? .destructive : nil) {
+        if let action = pendingBatchAction {
+          Task { await executeBatchAction(action) }
+        }
+      }
+      Button("取消", role: .cancel) {}
+    } message: {
+      Text(batchConfirmMessage)
     }
     .task {
       if isSuperuser { await loadAuthorizations() }
+    }
+  }
+
+  private var selectedBatchMembers: [NativeChannelMember] {
+    filteredMembers.filter { selectedMemberIDs.contains($0.id) }
+  }
+
+  private var batchConfirmTitle: String {
+    switch pendingBatchAction {
+    case "approve": return "批量批准授权"
+    case "reject": return "批量拒绝申请"
+    case "disable": return "批量停用成员"
+    case "delete":
+      let hasApproved = selectedBatchMembers.contains { $0.status == "approved" }
+      return hasApproved ? "再次确认批量删除（含已授权成员）" : "批量删除授权记录"
+    default: return "确认批量操作"
+    }
+  }
+
+  private var batchConfirmMessage: String {
+    let count = selectedBatchMembers.count
+    switch pendingBatchAction {
+    case "approve":
+      return "确认批量批准所选 \(count) 位成员为普通成员角色吗？"
+    case "reject":
+      return "确认批量拒绝所选 \(count) 条申请吗？"
+    case "disable":
+      return "确认批量停用所选 \(count) 位成员的渠道交互权限吗？"
+    case "delete":
+      let approvedCount = selectedBatchMembers.filter { $0.status == "approved" }.count
+      if approvedCount > 0 {
+        return "所选 \(count) 条记录中包含 \(approvedCount) 位已授权成员，删除后将立即撤销其权限，确认继续吗？"
+      }
+      return "确认永久删除所选 \(count) 条授权记录吗？"
+    default:
+      return ""
     }
   }
 
@@ -878,21 +978,30 @@ struct NativeChannelAuthorizationPage: View {
         .padding(.horizontal, 6)
       CinematicPanel(padding: 15) {
         VStack(alignment: .leading, spacing: 10) {
-          Text("在 Telegram、企业微信等机器人会话中发送绑定码，将渠道身份与当前 MoviePilot 账号安全关联。")
+          Text("在 Telegram、企业微信等机器人私聊中发送完整绑定指令，将渠道身份与当前 MoviePilot 账号安全关联（请勿发至群聊，5 分钟内有效）。")
             .font(.caption)
             .foregroundStyle(.secondary)
           if let code = bindingCode {
+            let command = ChannelSettingsHelper.bindingCommand(code: code)
             HStack(spacing: 10) {
-              Text(code)
-                .font(.title3.monospaced().weight(.bold))
-                .foregroundStyle(appearance.accentColor)
-                .textSelection(.enabled)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(command)
+                  .font(.subheadline.monospaced().weight(.bold))
+                  .foregroundStyle(appearance.accentColor)
+                  .textSelection(.enabled)
+                if let expiresAt = bindingExpiresAt {
+                  let remaining = max(0, Int((expiresAt - Date().timeIntervalSince1970).rounded()))
+                  Text(remaining > 0 ? "约 \(remaining) 秒后过期" : "绑定码已过期，请重新生成")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+              }
               Spacer()
               Button {
-                UIPasteboard.general.string = code
-                feedback = (false, "已复制绑定码，5 分钟内有效。")
+                UIPasteboard.general.string = command
+                feedback = (false, "已复制绑定指令「\(command)」，5 分钟内有效。")
               } label: {
-                Label("复制", systemImage: "doc.on.doc")
+                Label("复制指令", systemImage: "doc.on.doc")
                   .font(.caption.weight(.semibold))
                   .foregroundStyle(.white)
                   .padding(.horizontal, 12)
@@ -951,6 +1060,7 @@ struct NativeChannelAuthorizationPage: View {
           }.count
           Button {
             filter = option
+            selectedMemberIDs.removeAll()
           } label: {
             NativeAdaptivePill(
               count > 0 ? "\(option.rawValue) \(count)" : option.rawValue,
@@ -960,6 +1070,36 @@ struct NativeChannelAuthorizationPage: View {
           .buttonStyle(.plain)
         }
         Spacer()
+      }
+
+      if isBatchMode && !filteredMembers.isEmpty {
+        CinematicPanel(padding: 12) {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack {
+              Text("已选 \(selectedBatchMembers.count) / \(filteredMembers.count) 项")
+                .font(.caption.weight(.semibold))
+              Spacer()
+              Button(
+                selectedBatchMembers.count == filteredMembers.count ? "取消全选" : "全选当前"
+              ) {
+                if selectedBatchMembers.count == filteredMembers.count {
+                  selectedMemberIDs.removeAll()
+                } else {
+                  selectedMemberIDs = Set(filteredMembers.map(\.id))
+                }
+              }
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(appearance.accentColor)
+              .buttonStyle(.plain)
+            }
+            HStack(spacing: 8) {
+              batchButton("批准", action: "approve", tint: NativeTheme.success)
+              batchButton("拒绝", action: "reject", tint: NativeTheme.warning)
+              batchButton("停用", action: "disable", tint: .secondary)
+              batchButton("删除", action: "delete", tint: NativeTheme.danger)
+            }
+          }
+        }
       }
 
       if isLoading && members.isEmpty {
@@ -977,10 +1117,25 @@ struct NativeChannelAuthorizationPage: View {
           VStack(spacing: 0) {
             ForEach(Array(filteredMembers.enumerated()), id: \.element.id) { idx, member in
               if idx > 0 { CinematicFormDivider() }
+              let isSelected = selectedMemberIDs.contains(member.id)
               Button {
-                editingMember = member
+                if isBatchMode {
+                  if isSelected {
+                    selectedMemberIDs.remove(member.id)
+                  } else {
+                    selectedMemberIDs.insert(member.id)
+                  }
+                } else {
+                  editingMember = member
+                }
               } label: {
                 HStack(spacing: 13) {
+                  if isBatchMode {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                      .font(.system(size: 20, weight: .medium))
+                      .foregroundStyle(
+                        isSelected ? appearance.accentColor : Color.secondary.opacity(0.5))
+                  }
                   NativeBrandIcon(
                     kind: .notification, type: member.channel, size: 38, cornerRadius: 10)
                   VStack(alignment: .leading, spacing: 4) {
@@ -1006,18 +1161,102 @@ struct NativeChannelAuthorizationPage: View {
                     }
                   }
                   Spacer()
-                  Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary.opacity(0.55))
+                  if !isBatchMode {
+                    Image(systemName: "chevron.right")
+                      .font(.footnote.weight(.semibold))
+                      .foregroundStyle(.secondary.opacity(0.55))
+                  }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .contextMenu {
+                Button {
+                  editingMember = member
+                } label: {
+                  Label("审批与编辑权限", systemImage: "pencil")
+                }
+                Divider()
+                Button(role: .destructive) {
+                  pendingDeleteMember = member
+                } label: {
+                  Label("删除记录", systemImage: "trash")
+                }
+              }
             }
           }
         }
+      }
+    }
+  }
+
+  private func batchButton(_ title: String, action: String, tint: Color) -> some View {
+    Button {
+      pendingBatchAction = action
+    } label: {
+      Text(title)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity, minHeight: 34)
+        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .disabled(isBatchRunning || selectedBatchMembers.isEmpty)
+  }
+
+  private func deleteMember(_ member: NativeChannelMember) async {
+    let payload = ChannelMemberDeletePayload(
+      expectedUpdatedAt: member.updatedAt,
+      confirmApproved: member.status == "approved"
+    )
+    do {
+      let body = try JSONEncoder().encode(payload)
+      let ep = try APIEndpoint(path: ["authorization", member.id], method: .delete, body: body)
+      try await session.perform(ep, requiring: .init(category: .admin))
+      feedback = (false, "已删除渠道授权记录。")
+      await loadAuthorizations()
+    } catch {
+      if (error as? APIError) == .httpStatus(409) {
+        feedback = (true, "该成员授权状态已变化，已刷新最新列表。")
+        await loadAuthorizations()
+      } else {
+        feedback = (true, "删除渠道授权记录失败，请稍后重试。")
+      }
+    }
+  }
+
+  private func executeBatchAction(_ action: String) async {
+    let targets = selectedBatchMembers
+    guard !targets.isEmpty else { return }
+    isBatchRunning = true
+    defer { isBatchRunning = false }
+    let defaultScopes =
+      policyStore.isResourceSearchEnabled
+      ? ["search", "subscribe", "download"] : ["subscribe", "download"]
+    let payload = ChannelMemberBatchPayload(
+      action: action,
+      members: targets.map {
+        ChannelMemberBatchTargetPayload(id: $0.id, expectedUpdatedAt: $0.updatedAt)
+      },
+      scopes: defaultScopes,
+      confirmApproved: action == "delete" && targets.contains { $0.status == "approved" }
+    )
+    do {
+      let body = try JSONEncoder().encode(payload)
+      let ep = try APIEndpoint(path: ["authorization", "batch"], method: .post, body: body)
+      try await session.perform(ep, requiring: .init(category: .admin))
+      selectedMemberIDs.removeAll()
+      isBatchMode = false
+      feedback = (false, "已完成对 \(targets.count) 条授权记录的批量操作。")
+      await loadAuthorizations()
+    } catch {
+      if (error as? APIError) == .httpStatus(409) {
+        feedback = (true, "部分成员状态已在别处变更，批量操作已中止并自动刷新列表。")
+        await loadAuthorizations()
+      } else {
+        feedback = (true, "批量操作失败，请稍后重试。")
       }
     }
   }
@@ -1230,6 +1469,7 @@ private struct NativeChannelAuthEditSheet: View {
   let session: NativeSession
   let member: NativeChannelMember
   let onSaved: (String) -> Void
+  let onDeleted: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
@@ -1239,12 +1479,19 @@ private struct NativeChannelAuthEditSheet: View {
   @State private var scopes: Set<String>
   @State private var isSubmitting = false
   @State private var showsAdminConfirm = false
+  @State private var showsDeleteConfirm = false
   @State private var errorMsg: String?
 
-  init(session: NativeSession, member: NativeChannelMember, onSaved: @escaping (String) -> Void) {
+  init(
+    session: NativeSession,
+    member: NativeChannelMember,
+    onSaved: @escaping (String) -> Void,
+    onDeleted: @escaping (String) -> Void
+  ) {
     self.session = session
     self.member = member
     self.onSaved = onSaved
+    self.onDeleted = onDeleted
     _status = State(initialValue: member.status == "pending" ? "approved" : member.status)
     _role = State(initialValue: member.role)
     _scopes = State(initialValue: Set(member.scopes))
@@ -1363,6 +1610,20 @@ private struct NativeChannelAuthEditSheet: View {
                 }
               }
             }
+
+            Button(role: .destructive) {
+              showsDeleteConfirm = true
+            } label: {
+              Label("删除该授权记录", systemImage: "trash")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(NativeTheme.danger)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(
+                  NativeTheme.danger.opacity(0.12),
+                  in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSubmitting)
           }
           .padding(.horizontal, CinematicStyle.margin)
           .padding(.vertical, 14)
@@ -1399,6 +1660,19 @@ private struct NativeChannelAuthEditSheet: View {
             : "授予管理员角色后，该渠道成员将拥有订阅、下载与定时任务的全部权限。"
         )
       }
+      .alert(
+        member.status == "approved" ? "再次确认删除已授权成员" : "删除授权记录",
+        isPresented: $showsDeleteConfirm
+      ) {
+        Button("确认删除", role: .destructive) { Task { await deleteRecord() } }
+        Button("取消", role: .cancel) {}
+      } message: {
+        Text(
+          member.status == "approved"
+            ? "该成员当前已授权，删除后将立即撤销渠道交互权限，确认永久删除吗？"
+            : "确认永久删除该渠道申请或授权记录吗？"
+        )
+      }
     }
     .nativeGlassSheet()
   }
@@ -1431,6 +1705,29 @@ private struct NativeChannelAuthEditSheet: View {
       dismiss()
     } catch {
       errorMsg = "更新授权失败，请稍后重试。"
+    }
+  }
+
+  private func deleteRecord() async {
+    isSubmitting = true
+    errorMsg = nil
+    defer { isSubmitting = false }
+    let payload = ChannelMemberDeletePayload(
+      expectedUpdatedAt: member.updatedAt,
+      confirmApproved: member.status == "approved"
+    )
+    do {
+      let body = try JSONEncoder().encode(payload)
+      let ep = try APIEndpoint(path: ["authorization", member.id], method: .delete, body: body)
+      try await session.perform(ep, requiring: .init(category: .admin))
+      onDeleted("已删除渠道授权记录。")
+      dismiss()
+    } catch {
+      if (error as? APIError) == .httpStatus(409) {
+        errorMsg = "该成员授权状态已在别处更新，请关闭刷新后重试。"
+      } else {
+        errorMsg = "删除授权记录失败，请稍后重试。"
+      }
     }
   }
 }
@@ -4047,13 +4344,18 @@ private struct NativeChannelMember: Decodable, Sendable, Identifiable {
   let role: String
   let scopes: [String]
   let linkedUsername: String?
+  let origin: String
+  let updatedAt: Double
+  let channelEnabled: Bool
 
   private enum CodingKeys: String, CodingKey {
-    case id, channel, source, status, role, scopes
+    case id, channel, source, status, role, scopes, origin
     case notificationID = "notification_id"
     case senderID = "sender_id"
     case displayName = "display_name"
     case linkedUsername = "linked_username"
+    case updatedAt = "updated_at"
+    case channelEnabled = "channel_enabled"
   }
 
   init(from decoder: Decoder) throws {
@@ -4068,6 +4370,9 @@ private struct NativeChannelMember: Decodable, Sendable, Identifiable {
     role = (try? c.decodeIfPresent(String.self, forKey: .role)) ?? "member"
     scopes = (try? c.decodeIfPresent([String].self, forKey: .scopes)) ?? []
     linkedUsername = try? c.decodeIfPresent(String.self, forKey: .linkedUsername)
+    origin = (try? c.decodeIfPresent(String.self, forKey: .origin)) ?? "manual"
+    updatedAt = (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? 0
+    channelEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .channelEnabled)) ?? true
   }
 }
 

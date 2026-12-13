@@ -40,10 +40,10 @@ export function resolveEntityLogoAsset(kind: string, value: string): string {
   }
 
   if (k === 'notification') {
+    if (v.includes('clawbot') || v.includes('openclaw')) { return 'logo_clawbot.png'; }
     if (v.includes('wechat') || v.includes('wecom') || v.includes('微信') || v.includes('企业微信')) {
       return 'logo_wechat.png';
     }
-    if (v.includes('clawbot') || v.includes('openclaw')) { return 'logo_clawbot.png'; }
     if (v.includes('feishu') || v.includes('lark') || v.includes('飞书')) { return 'logo_feishu.png'; }
     if (v.includes('telegram') || v === 'tg') { return 'logo_telegram.png'; }
     if (v.includes('qq') || v.includes('napcat')) { return 'logo_qq.png'; }
@@ -61,6 +61,8 @@ export function resolveEntityLogoAsset(kind: string, value: string): string {
     if (v.includes('alipan') || v.includes('aliyun') || v.includes('阿里')) { return 'logo_alipan.png'; }
     if (v.includes('rclone')) { return 'logo_rclone.png'; }
     if (v.includes('smb') || v.includes('cifs')) { return 'logo_smb.png'; }
+    if (v === 'alistgo' || v.includes('alistgo')) { return 'logo_storage.png'; }
+    if (v === 'alist' || v.includes('openlist')) { return 'logo_storage.png'; }
     return 'logo_storage.png';
   }
 
@@ -180,6 +182,20 @@ export struct HarmonyEntityLogo {
     return clean.length > 0 ? clean.substring(0, 1).toUpperCase() : 'M';
   }
 
+  private brandedStorageMonogram(): string[] | null {
+    if ((this.kind ?? '').trim().toLowerCase() !== 'storage') {
+      return null;
+    }
+    const v = (this.value ?? '').trim().toLowerCase();
+    if (v === 'alistgo' || v.includes('alistgo')) {
+      return ['AL', '#18A058'];
+    }
+    if (v === 'alist' || v.includes('openlist')) {
+      return ['OL', '#2B7FFF'];
+    }
+    return null;
+  }
+
   build() {
     if (this.dataUri.startsWith('data:image/')) {
       Image(this.dataUri)
@@ -187,6 +203,17 @@ export struct HarmonyEntityLogo {
         .height(this.logoSize)
         .borderRadius(this.cornerRadius)
         .objectFit(ImageFit.Contain)
+    } else if (this.brandedStorageMonogram() !== null) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(this.brandedStorageMonogram()![0])
+          .fontSize(Math.max(8, Math.round(this.logoSize * 0.42)))
+          .fontWeight(FontWeight.Bolder)
+          .fontColor(Color.White)
+      }
+      .width(this.logoSize)
+      .height(this.logoSize)
+      .borderRadius(this.cornerRadius)
+      .backgroundColor(this.brandedStorageMonogram()![1])
     } else if (this.pm) {
       Image(this.pm)
         .width(this.logoSize)

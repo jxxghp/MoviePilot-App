@@ -1,0 +1,253 @@
+/** 校验鸿蒙端新版 V3 通知渠道设置、全局通知设置与渠道授权升级的仓储契约、409 处理与辅助逻辑。 */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import test from 'node:test'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const require = createRequire(import.meta.url)
+const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
+  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
+    path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'openharmony/ets/build-tools/ets-loader/node_modules/typescript'),
+    path.join(sdk, 'ets/build-tools/ets-loader/node_modules/typescript'),
+  ]).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
+assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
+const ts = require(compiler)
+
+function read(relative) {
+  return fs.readFileSync(path.join(root, relative), 'utf8')
+}
+
+function compile(source) {
+  const result = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+    reportDiagnostics: true,
+  })
+  assert.equal(result.diagnostics?.length ?? 0, 0)
+  return result.outputText
+}
+
+const repoSource = read('harmony/commons/core_rust_bridge/src/main/ets/api/MoviePilotRepository.ets')
+const helperSource = read('harmony/features/settings/src/main/ets/ChannelSettingsHelper.ets')
+const channelSheetSource = read('harmony/features/settings/src/main/ets/ChannelSettingsSheet.ets')
+const authSheetSource = read('harmony/features/settings/src/main/ets/ChannelAuthorizationSheet.ets')
+const settingsSource = read('harmony/features/settings/src/main/ets/SettingsPages.ets')
+
+const compiledRepo = compile(repoSource)
+const compiledHelper = compile(helperSource)
+
+function createHarness() {
+  const repoExports = {}
+  vm.runInNewContext(compiledRepo, {
+    exports: repoExports,
+    require: module => module === '@kit.ArkTS' ? { JSON } : {}
+  })
+  const helperExports = {}
+  vm.runInNewContext(compiledHelper, {
+    exports: helperExports,
+    require: module => module === '@moviepilot/core_rust_bridge' ? repoExports : {}
+  })
+  const repo = Object.create(repoExports.MoviePilotRepository.prototype)
+  return { repo, api: repoExports, helper: helperExports }
+}
+
+test('新版渠道聚合读取、排序、连接/通知/交互 CRUD、凭据轮换与 409 冲突识别', async () => {
+  const { repo, api, helper } = createHarness()
+  const viewPayload = {
+    connections: [
+      { id: 'c2', name: 'Telegram', provider: 'telegram', mode: 'standard', identity_namespace: 'tg:2', enabled: true, revision: 2, credential_status: 'ready', inbound_token_configured: false, can_rotate_credential: true },
+      { id: 'c1', name: '企业微信', provider: 'wechat', mode: 'app', identity_namespace: 'wc:1', enabled: true, revision: 3, credential_status: 'verification_required', inbound_token_configured: true, can_rotate_credential: true },
+    ],
+    notifications: [
+      { connection_id: 'c2', identity_namespace: 'tg:2', enabled: true, message_types: ['资源下载'], rules: [{ name: '默认', send_time: { start: '08:00', end: '22:00' }, message_types: ['智能体'], enabled: true, audience: 'admin', audiences: ['admin'], kind: 'bound', target: null, thread_id: null, fallback_only: false, legacy_usernames: [], owner_identity: null }], revision: 5 },
+    ],
+    interactions: [
+      { connection_id: 'c2', identity_namespace: 'tg:2', enabled: true, platform_options: { command_guild_id: '123' }, admission: 'manual_rules', admission_rules: [{ name: '群组', kind: 'group', target: '-1001', enabled: true, scopes: ['search', 'subscribe'] }], auto_download: 'specified', auto_download_rules: [{ name: '私聊', kind: 'private', target: null, enabled: true }], revision: 4 },
+    ],
+    notification_target_kinds: { c2: ['bound', 'user', 'conversation'] },
+    admission_modes: { c2: ['manual', 'manual_rules', 'rules', 'open'] },
+    rule_kinds: { c2: ['user', 'group', 'private'] },
+    orders: { notification: ['c1', 'c2'] },
+    providers: { telegram: 'Telegram', wechat: '企业微信' },
+    capabilities: { c2: { rule_kinds: ['user', 'group', 'private'], target_kinds: ['bound', 'user', 'conversation'], account_targets: false, legacy_usernames: false, thread_id: true, rule_labels: {}, target_labels: {}, interaction_form: 'discord-command', inbound_token: true, login_management: false, credential_label: 'x', credential_action: 'y' } },
+    can_edit_provider_config: true,
+    can_delete_connections: true,
+  }
+  repo.get = async segments => {
+    const p = segments.join('/')
+    if (p === 'notification/channels') {
+      return { status: 200, body: JSON.stringify({ success: true, data: viewPayload }) }
+    }
+    if (p === 'notification/channels/c2/connection') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { revision: 2, values: { API_URL: 'https://tg.proxy' }, editable_fields: ['API_URL'] } }) }
+    }
+    if (p === 'notification/channels/c2/references') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { member_count: 3, task_count: 7 } }) }
+    }
+    if (p === 'notification/channels/notification-accounts') {
+      return { status: 200, body: JSON.stringify({ success: true, data: [{ identity: 'uid-1', name: 'admin' }] }) }
+    }
+    return { status: 404, body: '{}' }
+  }
+
+  const settings = await repo.fetchChannelSettings()
+  assert.equal(settings.connections.length, 2)
+  const ordered = helper.orderedChannelConnections(settings)
+  assert.deepEqual(Array.from(ordered, c => c.id), ['c1', 'c2'])
+  assert.equal(settings.notifications[0].rules[0].messageTypes[0], '智能体')
+  assert.equal(settings.interactions[0].platformOptions.command_guild_id, '123')
+
+  const form = await repo.fetchChannelConnectionForm('c2')
+  assert.equal(form.revision, 2)
+  assert.deepEqual(Array.from(form.editableFields), ['API_URL'])
+  const editableOnly = helper.buildEditableProviderConfig('telegram', { TELEGRAM_TOKEN: 'secret', API_URL: ' https://new.tg ' }, form.editableFields)
+  assert.deepEqual(Object.keys(editableOnly), ['API_URL'])
+  assert.equal(editableOnly.API_URL, 'https://new.tg')
+
+  const refs = await repo.fetchChannelConnectionReferences('c2')
+  assert.deepEqual({ memberCount: refs.memberCount, taskCount: refs.taskCount }, { memberCount: 3, taskCount: 7 })
+  const accounts = await repo.fetchNotificationRuleAccounts()
+  assert.deepEqual(JSON.parse(JSON.stringify(accounts)), [{ identity: 'uid-1', name: 'admin' }])
+
+  // DELETE 携带三版本号 JSON body
+  let deleteCall = null
+  repo.deleteReq = async (segments, _q, _slash, body) => {
+    deleteCall = { path: segments.join('/'), body: JSON.parse(body) }
+    return { status: 200, body: JSON.stringify({ success: true, data: viewPayload.connections[0] }) }
+  }
+  await repo.deleteChannelConnection('c2', 2, 5, 4)
+  assert.equal(deleteCall.path, 'notification/channels/c2/connection')
+  assert.deepEqual(deleteCall.body, { expected_revision: 2, notification_revision: 5, interaction_revision: 4 })
+
+  // 凭据轮换返回 verification_required 时保留结果而非吞掉
+  repo.putJson = async segments => {
+    assert.equal(segments.join('/'), 'notification/channels/c1/credential')
+    return { status: 200, body: JSON.stringify({ success: false, message: '平台身份待核验', data: viewPayload.connections[1] }) }
+  }
+  const rotated = await repo.rotateChannelCredential('c1', 'new-secret', 3)
+  assert.equal(rotated.success, false)
+  assert.equal(rotated.connection.credentialStatus, 'verification_required')
+
+  // 409 Conflict 检测
+  repo.putJson = async () => ({ status: 409, body: JSON.stringify({ detail: '版本已过期' }) })
+  await assert.rejects(
+    () => repo.updateNotificationRoute('c2', { enabled: true, rules: [], expectedRevision: 5 }),
+    err => api.isMpConflictError(err) && err.message.includes('版本已过期')
+  )
+})
+
+test('全局通知开关、NotificationSendTime、微信客服管理与 AppPush 轮换契约', async () => {
+  const { repo, helper } = createHarness()
+  const writes = []
+  repo.get = async segments => {
+    const k = segments.at(-1)
+    if (k === 'NotificationSwitchs') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { value: [{ type: '资源下载', action: 'user,admin', missing_user: 'skip' }] } }) }
+    }
+    if (k === 'NotificationSendTime') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { value: { start: '07:30', end: '23:00' } } }) }
+    }
+    return { status: 404, body: '{}' }
+  }
+  repo.postJson = async (segments, body) => {
+    writes.push({ path: segments.join('/'), body: JSON.parse(body) })
+    return { status: 200, body: JSON.stringify({ success: true, data: { connected: false, qrcode: 'qr-abc' } }) }
+  }
+
+  const switches = await repo.fetchNotificationSwitches()
+  const merged = helper.mergeGlobalNotificationSwitches(switches)
+  assert.equal(merged.length, 9)
+  assert.equal(merged.some(item => item.type === '智能体'), true)
+  assert.equal(merged[0].missingUser, 'skip')
+  assert.equal(helper.globalSwitchHasPersonalScope('user,admin'), true)
+  assert.equal(helper.globalSwitchHasPersonalScope('admin'), false)
+
+  const time = await repo.fetchNotificationTime()
+  assert.deepEqual({ start: time.start, end: time.end }, { start: '07:30', end: '23:00' })
+
+  assert.equal(await repo.saveNotificationSwitches(merged), true)
+  assert.equal(await repo.saveNotificationTime({ start: '08:00', end: '22:30' }), true)
+  assert.equal(writes[0].path, 'system/setting/NotificationSwitchs')
+  assert.equal(writes[0].body[0].missing_user, 'skip')
+  assert.equal(writes[1].path, 'system/setting/NotificationSendTime')
+  assert.deepEqual(writes[1].body, { start: '08:00', end: '22:30' })
+
+  const manageRes = await repo.manageNotificationChannel('WechatClawBot', 'status', { source: 'c9', saved_connection: true })
+  assert.equal(writes[2].path, 'notification/manage')
+  assert.match(helper.resolveClawBotQrContent(manageRes.data), /qrcode=qr-abc/)
+
+  await repo.rotateAppPushInstance('MyAppPush')
+  assert.equal(writes[3].path, 'notification/app/instance')
+  assert.deepEqual(writes[3].body, { source: 'MyAppPush' })
+})
+
+test('渠道授权升级：绑定账号 <code> 提示、直建、编辑、物理删除与批量操作', async () => {
+  const { repo, api, helper } = createHarness()
+  const calls = []
+  repo.postJson = async (segments, body, trailingSlash) => {
+    const parsed = JSON.parse(body)
+    calls.push({ method: 'POST', path: segments.join('/'), trailingSlash, body: parsed })
+    if (segments.join('/') === 'authorization/binding') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { code: 'MP9988', expires_at: Math.floor(Date.now() / 1000) + 300 } }) }
+    }
+    if (segments.join('/') === 'authorization') {
+      return { status: 200, body: JSON.stringify({ success: true, data: { id: 'm1', notification_id: 'c1', channel: 'telegram', source: 'TG', sender_id: '1001', display_name: 'Alice', status: 'approved', role: 'member', scopes: ['search'], created_at: 100, updated_at: 101, channel_enabled: true } }) }
+    }
+    return { status: 200, body: JSON.stringify({ success: true, data: { members: [], deleted_ids: ['m1'] } }) }
+  }
+  repo.putJson = async (segments, body) => {
+    const parsed = JSON.parse(body)
+    calls.push({ method: 'PUT', path: segments.join('/'), body: parsed })
+    return { status: 200, body: JSON.stringify({ success: true, data: { id: 'm1', channel: 'telegram', sender_id: '1001', display_name: 'Alice', status: 'approved', role: 'admin', scopes: ['search', 'schedule'], created_at: 100, updated_at: 102 } }) }
+  }
+  repo.deleteReq = async (segments, _q, _s, body) => {
+    calls.push({ method: 'DELETE', path: segments.join('/'), body: JSON.parse(body) })
+    return { status: 200, body: JSON.stringify({ success: true }) }
+  }
+
+  const code = await repo.generateAuthorizationCode()
+  assert.equal(code.message, '请在本人渠道私聊中发送：绑定账号 MP9988')
+  assert.equal(helper.formatBindingCommand(code.code), '绑定账号 MP9988')
+
+  const created = await repo.createAuthorization('c1', '1001', 'Alice', 'approved', 'member', ['search'])
+  assert.equal(created.id, 'm1')
+  assert.equal(calls[1].path, 'authorization')
+  assert.equal(calls[1].trailingSlash, true)
+
+  const updated = await repo.updateAuthorization('m1', 'approved', 'admin', ['search', 'schedule'])
+  assert.equal(updated.role, 'admin')
+  assert.equal(calls[2].path, 'authorization/m1')
+
+  assert.equal(await repo.hardDeleteAuthorization('m1', 102, true), true)
+  assert.equal(calls[3].path, 'authorization/m1')
+  assert.deepEqual(calls[3].body, { expected_updated_at: 102, confirm_approved: true })
+
+  const batch = await repo.batchAuthorizations('delete', [{ id: 'm1', expectedUpdatedAt: 102 }], undefined, true)
+  assert.deepEqual(Array.from(batch.deletedIds), ['m1'])
+  assert.equal(calls[4].path, 'authorization/batch')
+  assert.deepEqual(calls[4].body, { action: 'delete', members: [{ id: 'm1', expected_updated_at: 102 }], confirm_approved: true })
+
+  // 409 on hardDeleteAuthorization
+  repo.deleteReq = async () => ({ status: 409, body: JSON.stringify({ detail: '授权状态已变动' }) })
+  await assert.rejects(() => repo.hardDeleteAuthorization('m1', 100, false), err => api.isMpConflictError(err))
+})
+
+test('渠道辅助规则校验与页面接线检查（12 渠道字段、丢弃规则统计、设置页替换旧 Notifications 读取）', () => {
+  const { helper } = createHarness()
+  assert.equal(helper.providerConnectionFields('wechat', 'app').some(f => f.key === 'WECHAT_CORPID'), true)
+  assert.equal(helper.providerConnectionFields('wechat', 'bot').some(f => f.key === 'WECHAT_BOT_ID'), true)
+  assert.equal(helper.providerConnectionFields('synologychat').find(f => f.key === 'SYNOLOGYCHAT_DETAIL_LINK')?.isBoolean, true)
+  assert.equal(helper.countDiscardedInteractionRules('manual', [{ name: 'a', kind: 'user', target: '1', enabled: true, scopes: ['search'] }], 'off', [{ name: 'b', kind: 'private', target: null, enabled: true }]), 2)
+  assert.equal(helper.countDiscardedInteractionRules('manual_rules', [{ name: 'a', kind: 'user', target: '1', enabled: true, scopes: ['search'] }], 'specified', [{ name: 'b', kind: 'private', target: null, enabled: true }]), 0)
+
+  // SettingsPages 概览改用 fetchChannelSettings()，不再在 loadSettingsSummary 中拉取旧 Notifications
+  assert.match(settingsSource, /repo\.fetchChannelSettings\(\)/)
+  assert.match(settingsSource, /ChannelSettingsSheet/)
+  assert.match(settingsSource, /ChannelAuthorizationSheet/)
+  assert.match(channelSheetSource, /全局通知设置/)
+  assert.match(authSheetSource, /formatBindingCommand/)
+})

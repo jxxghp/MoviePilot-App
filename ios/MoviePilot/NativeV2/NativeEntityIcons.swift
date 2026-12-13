@@ -26,12 +26,54 @@ struct NativeBrandIcon: View {
   var cornerRadius: CGFloat = 11
 
   var body: some View {
-    Image(assetName)
-      .resizable()
-      .scaledToFit()
-      .frame(width: size, height: size)
-      .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-      .accessibilityHidden(true)
+    Group {
+      if let badge = customStorageBadge {
+        ZStack {
+          LinearGradient(
+            colors: badge.colors,
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+          Text(badge.monogram)
+            .font(.system(size: max(10, size * 0.34), weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .minimumScaleFactor(0.6)
+        }
+      } else {
+        Image(assetName)
+          .resizable()
+          .scaledToFit()
+      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    .accessibilityHidden(true)
+  }
+
+  /// OpenList（`alist`）与 AList（`alistgo`）专用品牌徽章，便于在无独立位图资产时清晰区分。
+  private var customStorageBadge: (monogram: String, colors: [Color])? {
+    guard kind == .storage else { return nil }
+    let key = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch key {
+    case "alist", "openlist":
+      return (
+        "OL",
+        [
+          Color(red: 0.14, green: 0.54, blue: 0.90),
+          Color(red: 0.08, green: 0.72, blue: 0.76),
+        ]
+      )
+    case "alistgo":
+      return (
+        "AL",
+        [
+          Color(red: 0.25, green: 0.44, blue: 0.92),
+          Color(red: 0.48, green: 0.36, blue: 0.88),
+        ]
+      )
+    default:
+      return nil
+    }
   }
 
   /// 将后端配置类型映射至内嵌真实品牌图标资源名。

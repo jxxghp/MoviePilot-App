@@ -1,4 +1,13 @@
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
+import { StorageEditorSheet } from './StorageEditorSheet';
+import { ChannelSettingsSheet } from './ChannelSettingsSheet';
+import { ChannelAuthorizationSheet } from './ChannelAuthorizationSheet';
+import {
+  buildStorageInstancesPayload,
+  reorderStorageItems,
+  storageTypeDisplayName
+} from './StorageManagementHelper';
+import { orderedChannelConnections } from './ChannelSettingsHelper';
 import {
   PluginMarketFacetOption,
   PluginMarketFacetSelection,
@@ -31,6 +40,12 @@ import {
   MpServiceConfig,
   MpDirectoryConfig,
   MpStorageConfig,
+  MpAdminStorageConfig,
+  MpStorageCatalogOption,
+  MpStorageUsage,
+  MpChannelSettings,
+  adminStorageReference,
+  isStorageConfigured,
   storageReference,
   findStorage,
   resolveStorage,
@@ -2247,7 +2262,18 @@ export struct HarmonySettingsHubPage {
   @State private mediaServers: MpServiceConfig[] = [];
   @State private directories: MpDirectoryConfig[] = [];
   @State private storages: MpStorageConfig[] = [];
+  @State private adminStorages: MpAdminStorageConfig[] = [];
+  @State private storageCatalog: MpStorageCatalogOption[] = [];
+  @State private storageUsages: Record<string, MpStorageUsage> = {};
+  @State private loadingAdminStorages: boolean = false;
+  @State private storageNotice: string = '';
+  @State private showStorageEditorSheet: boolean = false;
+  @State private storageEditorMode: string = 'add';
+  @State private storageEditorTarget: MpAdminStorageConfig | null = null;
+  private adminStoragesLoadSeq: number = 0;
   @State private notifications: MpSimpleSettingItem[] = [];
+  @State private channelSettings: MpChannelSettings | null = null;
+  @State private channelCount: number = 0;
   @State private authorizations: MpAuthorizationItem[] = [];
   @State private community: MpCommunityState = { githubLogin: 'MoviePilot', earnedCount: 0, totalCount: 7, medals: [] };
   @State private loadingSummary: boolean = true;
@@ -2530,7 +2556,7 @@ export struct HarmonySettingsHubPage {
           repo.fetchMediaServers(),
           repo.fetchDirectories(),
           repo.fetchStorages(),
-          repo.fetchSystemSettingList('Notifications'),
+          repo.fetchChannelSettings().catch(() => this.channelSettings),
           repo.fetchAuthorizations().catch(() => this.authorizations),
           repo.fetchMediaServerAccountBindings().catch(() => this.mediaServerBindings)
         ]);
@@ -2543,7 +2569,8 @@ export struct HarmonySettingsHubPage {
         this.mediaServers = res[5];
         this.directories = res[6];
         this.storages = res[7];
-        this.notifications = res[8];
+        this.channelSettings = res[8];
+        this.channelCount = res[8] ? res[8].connections.length : 0;
         this.authorizations = res[9];
         this.mediaServerBindings = res[10];
         repo.fetchMediaSearchSources().then((srcs: MpMediaSearchSource[]) => {
@@ -2602,10 +2629,160 @@ export struct HarmonySettingsHubPage {
   }
 
   private primaryNotificationType(): string {
+    const ordered = orderedChannelConnections(this.channelSettings);
+    if (ordered.length > 0) {
+      return ordered[0].provider || ordered[0].name;
+    }
     if (this.notifications.length > 0) {
       return this.notifications[0].type || this.notifications[0].name;
     }
     return 'notification';
+  }
+
+  /** 读取管理员存储实例、存储目录与各实例容量使用情况（不干扰普通用户 `fetchStorages()`）。 */
+  private async loadAdminStoragesAndUsages(): Promise<void> {
+    if (!this.isSuperuser) { return; }
+    const seq = ++this.adminStoragesLoadSeq;
+    this.loadingAdminStorages = true;
+    const repo = MoviePilotRepository.shared();
+    try {
+      const res = await Promise.all([
+        repo.fetchAdminStorages(),
+        repo.fetchStorageCatalog(),
+        repo.fetchStorages().catch(() => this.storages)
+      ]);
+      if (seq !== this.adminStoragesLoadSeq) { return; }
+      this.adminStorages = res[0];
+      this.storageCatalog = res[1];
+      this.storages = res[2];
+      this.loadingAdminStorages = false;
+      this.fetchUsagesForAdminStorages(seq, res[0]);
+    } catch (error) {
+      if (seq !== this.adminStoragesLoadSeq) { return; }
+      this.loadingAdminStorages = false;
+      this.storageNotice = (error as Error).message || '读取存储列表失败';
+    }
+  }
+
+  /** 异步查询已配置存储实例的容量使用率，按序列号防乱序覆盖。 */
+  private fetchUsagesForAdminStorages(seq: number, items: MpAdminStorageConfig[]): void {
+    const repo = MoviePilotRepository.shared();
+    for (let i = 0; i < items.length; i++) {
+      const st = items[i];
+      if (!isStorageConfigured(st)) { continue; }
+      const ref = adminStorageReference(st);
+      repo.fetchStorageUsage(ref).then((usage: MpStorageUsage | null) => {
+        if (seq !== this.adminStoragesLoadSeq || usage === null) { return; }
+        const next: Record<string, MpStorageUsage> = {};
+        const keys = Object.keys(this.storageUsages);
+        for (let k = 0; k < keys.length; k++) {
+          next[keys[k]] = this.storageUsages[keys[k]];
+        }
+        next[ref] = usage;
+        this.storageUsages = next;
+      }).catch(() => {});
+    }
+  }
+
+  /** 打开存储新增/重命名/配置半模态，先关闭父级目录半模态避免鸿蒙嵌套冲突。 */
+  private openStorageEditor(mode: string, target: MpAdminStorageConfig | null): void {
+    this.storageEditorMode = mode;
+    this.storageEditorTarget = target;
+    this.showDirectoriesSheet = false;
+    this.showStorageEditorSheet = true;
+  }
+
+  /** 调整存储顺序并通过 `/api/v1/storage/instances` 持久化（仅发送 id/type/name）。 */
+  private async moveAdminStorage(index: number, delta: number): Promise<void> {
+    const next = reorderStorageItems(this.adminStorages, index, delta);
+    try {
+      await MoviePilotRepository.shared().saveStorageInstances(buildStorageInstancesPayload(next));
+      this.adminStorages = next;
+      this.storageNotice = '已更新存储顺序';
+      await this.loadAdminStoragesAndUsages();
+    } catch (error) {
+      this.storageNotice = (error as Error).message || '调整存储顺序失败';
+    }
+  }
+
+  /** 二次确认后重置远程存储配置（`reset_config`）。 */
+  private confirmResetAdminStorage(item: MpAdminStorageConfig): void {
+    const ref = adminStorageReference(item);
+    this.getUIContext().showAlertDialog({
+      title: '重置存储配置',
+      message: `确定重置「${item.name}」的连接配置与登录状态吗？`,
+      autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '确认重置',
+        fontColor: '#E84855',
+        action: () => {
+          MoviePilotRepository.shared().manageStorage(ref, 'reset_config', {}).then(async (res) => {
+            this.storageNotice = res.success ? `已重置「${item.name}」配置` : (res.message || '重置失败');
+            await this.loadAdminStoragesAndUsages();
+          }).catch((error: Error) => {
+            this.storageNotice = error.message || '重置失败';
+          });
+        }
+      }
+    });
+  }
+
+  /** 二次确认后删除存储实例（调用 `/api/v1/storage/instances`，不携带 config）。 */
+  private confirmDeleteAdminStorage(item: MpAdminStorageConfig): void {
+    const ref = adminStorageReference(item);
+    this.getUIContext().showAlertDialog({
+      title: '删除存储',
+      message: `确定删除存储「${item.name}」吗？相关目录映射若仍引用此存储需手动更新。`,
+      autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '确认删除',
+        fontColor: '#E84855',
+        action: () => {
+          const remaining = this.adminStorages.filter((s: MpAdminStorageConfig) => adminStorageReference(s) !== ref);
+          MoviePilotRepository.shared().saveStorageInstances(buildStorageInstancesPayload(remaining)).then(async () => {
+            this.storageNotice = `已删除存储「${item.name}」`;
+            await this.loadAdminStoragesAndUsages();
+            await this.loadSettingsSummary();
+          }).catch((error: Error) => {
+            this.storageNotice = error.message || '删除存储失败';
+          });
+        }
+      }
+    });
+  }
+
+  private storageUsagePercent(usage: MpStorageUsage): number {
+    if (usage.total <= 0) { return 0; }
+    const used = Math.max(0, usage.total - usage.available);
+    return Math.min(100, Math.round((used / usage.total) * 100));
+  }
+
+  private storageUsageText(usage: MpStorageUsage): string {
+    const used = Math.max(0, usage.total - usage.available);
+    return `${formatByteSize(used)} / ${formatByteSize(usage.total)}`;
+  }
+
+  @Builder
+  private storageEditorSheetBuilder() {
+    StorageEditorSheet({
+      initialMode: this.storageEditorMode,
+      initialStorage: this.storageEditorTarget,
+      existingStorages: this.adminStorages,
+      catalog: this.storageCatalog,
+      onClose: () => {
+        this.showStorageEditorSheet = false;
+        this.showDirectoriesSheet = true;
+        this.loadAdminStoragesAndUsages();
+      },
+      onChanged: (msg: string) => {
+        this.storageNotice = msg;
+        this.notice = msg;
+        this.loadAdminStoragesAndUsages();
+        this.loadSettingsSummary();
+      }
+    })
   }
 
   /** 打开下载器设置半模态弹窗；后端禁用资源搜索时拦截入口。 */
@@ -3346,144 +3523,11 @@ export struct HarmonySettingsHubPage {
 
   @Builder
   authorizationSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: !this.isSuperuser
-          ? '渠道授权与绑定'
-          : (((this.loadingSummary || this.loadingAuth) && this.authorizations.length === 0)
-              ? '渠道授权'
-              : `渠道授权 (${this.authorizations.length})`),
-        cancelText: '关闭',
-        actionText: this.isSuperuser ? (this.loadingAuth ? '加载中' : '刷新') : '',
-        actionEnabled: this.isSuperuser && !this.loadingAuth,
-        onCancel: () => { this.showAuthorizationSheet = false; },
-        onAction: async () => {
-          await this.reloadAuthorizations();
-        }
-      })
-
-      Scroll() {
-        Column({ space: 12 }) {
-          CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
-            Column({ space: 10 }) {
-              Text('外部机器人 / 渠道会话绑定')
-                .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
-              Text('生成 5 分钟有效绑定码后，在 Telegram / 微信 / 飞书等机器人对话中发送绑定命令即可关联当前账号身份。')
-                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).lineHeight(18).width('100%')
-
-              if (this.authCode.length > 0) {
-                Row({ space: 10 }) {
-                  Text(this.authCode)
-                    .fontSize(22)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.accentHex)
-                    .letterSpacing(2)
-                    .layoutWeight(1)
-                  Button('复制')
-                    .height(34).padding({ left: 14, right: 14 }).borderRadius(17)
-                    .fontSize(12.5).fontWeight(FontWeight.Bold)
-                    .backgroundColor(this.accentHex).fontColor(Color.White)
-                    .onClick(() => this.copyTextToClipboard(this.authCode))
-                }
-                .width('100%')
-                .padding(12)
-                .borderRadius(14)
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              }
-
-              if (this.authCodeHint.length > 0) {
-                Text(this.authCodeHint).fontSize(11.5).fontColor('#34C759').width('100%')
-              }
-
-              Button(this.authGenerating ? '正在生成绑定码…' : '生成 5 分钟绑定码')
-                .width('100%').height(42).borderRadius(21)
-                .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2C' : '18'))
-                .fontColor(this.accentHex).fontWeight(FontWeight.Bold)
-                .enabled(!this.authGenerating)
-                .onClick(async () => {
-                  await this.generateBindingCode();
-                })
-            }
-          }
-
-          if (this.isSuperuser) {
-            Text('授权会话与待审批请求').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            if ((this.loadingSummary || this.loadingAuth) && this.authorizations.length === 0) {
-              HarmonyCardGridSkeleton({
-                variant: 'service',
-                singleColumn: true,
-                count: 3,
-                horizontalPadding: 0,
-                bottomPadding: 8
-              })
-            } else if (this.authorizations.length === 0) {
-              CinematicPanel({ panelPadding: 20, cornerRadius: 16 }) {
-                Text('当前没有外部渠道授权会话或待审批请求')
-                  .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').textAlign(TextAlign.Center)
-              }
-            } else {
-              ForEach(this.authorizations, (auth: MpAuthorizationItem) => {
-                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                  Row({ space: 10 }) {
-                    HarmonyEntityLogo({
-                      kind: 'notification',
-                      value: auth.channel,
-                      logoSize: 32,
-                      cornerRadius: 8
-                    })
-                    Column({ space: 3 }) {
-                      Row({ space: 6 }) {
-                        Text(auth.name).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-                        NativeAdaptiveBadge({
-                          text: auth.status === 'pending' ? '待审批' : (auth.status === 'approved' ? '已授权' : (auth.status === 'disabled' ? '已停用' : '已拒绝')),
-                          tintHex: auth.approved ? '#34C759' : '#F29B38'
-                        })
-                      }
-                      Text(`${auth.channel}${auth.createdAt ? ' · ' + auth.createdAt : ''}`)
-                        .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                    }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-
-                    if (!auth.approved) {
-                      Button('批准')
-                        .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
-                        .fontSize(12).fontWeight(FontWeight.Bold)
-                        .backgroundColor('#34C759').fontColor(Color.White)
-                        .onClick(async () => {
-                          const ok = await MoviePilotRepository.shared().approveAuthorization(auth.id).catch(() => false);
-                          this.authCodeHint = ok ? `已批准「${auth.name}」` : '审批失败';
-                          await this.reloadAuthorizations();
-                        })
-                    }
-                    Button('撤销')
-                      .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
-                      .fontSize(12).fontColor('#E84855')
-                      .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                      .onClick(() => {
-                        this.getUIContext().showAlertDialog({
-                          title: '撤销渠道授权',
-                          message: `确定撤销「${auth.name}」的访问授权吗？`,
-                          autoCancel: true,
-                          primaryButton: { value: '取消', action: () => {} },
-                          secondaryButton: {
-                            value: '确认撤销',
-                            fontColor: '#E84855',
-                            action: () => {
-                              MoviePilotRepository.shared().revokeAuthorization(auth.id).then(async (ok: boolean) => {
-                                this.authCodeHint = ok ? `已撤销「${auth.name}」` : '撤销失败';
-                                await this.reloadAuthorizations();
-                              }).catch(() => { this.authCodeHint = '撤销失败'; });
-                            }
-                          }
-                        });
-                      })
-                  }.width('100%')
-                }
-              }, (auth: MpAuthorizationItem) => `${auth.id}_${auth.approved}`)
-            }
-          }
-        }.padding({ bottom: 24 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
-    }.padding(20).width('100%').height('100%')
+    ChannelAuthorizationSheet({
+      isSuperuser: this.isSuperuser,
+      onClose: () => { this.showAuthorizationSheet = false; },
+      onUpdated: (items: MpAuthorizationItem[]) => { this.authorizations = items; }
+    })
   }
 
   @Builder
@@ -4283,19 +4327,122 @@ export struct HarmonySettingsHubPage {
             }.width('100%')
           }
 
-          if (this.storages.length > 0) {
-            Text(`已挂载存储 (${this.storages.length})`).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
-              Column({ space: 10 }) {
-                ForEach(this.storages, (st: MpStorageConfig) => {
-                  Row({ space: 10 }) {
-                    HarmonyEntityLogo({ kind: 'storage', value: st.type, logoSize: 24, cornerRadius: 6 })
-                    Text(st.name).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                    NativeAdaptiveBadge({ text: st.type, tintHex: '#34C759' })
-                  }.width('100%')
-                }, (st: MpStorageConfig) => storageReference(st))
-              }
+          Row({ space: 8 }) {
+            HarmonyFormSectionHeader({ title: `存储管理 (${this.adminStorages.length})` })
+            Blank()
+            Button('+ 新增存储')
+              .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
+              .fontSize(12).fontWeight(FontWeight.Medium)
+              .backgroundColor(this.accentHex).fontColor(Color.White)
+              .onClick(() => { this.openStorageEditor('add', null); })
+          }.width('100%').margin({ top: 4 })
+
+          if (this.storageNotice.length > 0) {
+            Text(this.storageNotice).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          }
+
+          if (this.loadingAdminStorages && this.adminStorages.length === 0) {
+            HarmonyCardGridSkeleton({
+              variant: 'service',
+              singleColumn: true,
+              count: 2,
+              horizontalPadding: 0,
+              bottomPadding: 4
+            })
+          } else if (this.adminStorages.length === 0) {
+            CinematicPanel({ panelPadding: 16, cornerRadius: 16 }) {
+              Text('暂无已配置存储，点击右上角「+ 新增存储」添加本地或网盘存储')
+                .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%').textAlign(TextAlign.Center)
             }
+          } else {
+            Column({ space: 10 }) {
+              ForEach(this.adminStorages, (st: MpAdminStorageConfig, stIdx: number) => {
+                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                  Column({ space: 8 }) {
+                    Row({ space: 10 }) {
+                      HarmonyEntityLogo({ kind: 'storage', value: st.type, logoSize: 28, cornerRadius: 7 })
+                      Column({ space: 2 }) {
+                        Row({ space: 6 }) {
+                          Text(st.name).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+                          NativeAdaptiveBadge({
+                            text: st.type === 'local' ? '本地' : (isStorageConfigured(st) ? '已配置' : '未配置'),
+                            tintHex: st.type === 'local' ? '#5AC8FA' : (isStorageConfigured(st) ? '#34C759' : '#F29B38')
+                          })
+                        }
+                        Text(storageTypeDisplayName(st.type, this.storageCatalog))
+                          .fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+                      .onClick(() => { this.openStorageEditor('config', st); })
+
+                      SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+                        .onClick(() => { this.openStorageEditor('config', st); })
+                    }.width('100%')
+
+                    if (this.storageUsages[adminStorageReference(st)] !== undefined) {
+                      Column({ space: 4 }) {
+                        Row() {
+                          Text(this.storageUsageText(this.storageUsages[adminStorageReference(st)]))
+                            .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+                          Text(`${this.storageUsagePercent(this.storageUsages[adminStorageReference(st)])}%`)
+                            .fontSize(11.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
+                        }.width('100%')
+                        Progress({
+                          value: this.storageUsagePercent(this.storageUsages[adminStorageReference(st)]),
+                          total: 100,
+                          type: ProgressType.Linear
+                        })
+                          .width('100%')
+                          .height(5)
+                          .color(this.storageUsagePercent(this.storageUsages[adminStorageReference(st)]) > 90
+                            ? '#E84855'
+                            : (this.storageUsagePercent(this.storageUsages[adminStorageReference(st)]) > 70 ? '#F29B38' : '#34C759'))
+                          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                      }.width('100%')
+                    }
+
+                    Row({ space: 6 }) {
+                      Button('配置')
+                        .height(28).padding({ left: 10, right: 10 }).borderRadius(14).fontSize(12)
+                        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
+                        .fontColor(this.accentHex)
+                        .onClick(() => { this.openStorageEditor('config', st); })
+                      Button('重命名')
+                        .height(28).padding({ left: 10, right: 10 }).borderRadius(14).fontSize(12)
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
+                        .onClick(() => { this.openStorageEditor('rename', st); })
+                      if (st.type !== 'local' && isStorageConfigured(st)) {
+                        Button('重置')
+                          .height(28).padding({ left: 10, right: 10 }).borderRadius(14).fontSize(12)
+                          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor('#F29B38')
+                          .onClick(() => { this.confirmResetAdminStorage(st); })
+                      }
+                      Blank()
+                      if (stIdx > 0) {
+                        Button({ type: ButtonType.Circle }) {
+                          SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(13).fontColor([mpPrimaryText(this.isDark)])
+                        }
+                        .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .onClick(() => { this.moveAdminStorage(stIdx, -1); })
+                      }
+                      if (stIdx < this.adminStorages.length - 1) {
+                        Button({ type: ButtonType.Circle }) {
+                          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([mpPrimaryText(this.isDark)])
+                        }
+                        .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .onClick(() => { this.moveAdminStorage(stIdx, 1); })
+                      }
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.trash')).fontSize(13).fontColor(['#E84855'])
+                      }
+                      .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                      .onClick(() => { this.confirmDeleteAdminStorage(st); })
+                    }.width('100%')
+                  }.width('100%')
+                }
+              }, (st: MpAdminStorageConfig, stIdx: number) => `adm_st_${stIdx}_${adminStorageReference(st)}_${st.name}_${st.rawConfigJson.length}`)
+            }.width('100%')
           }
         }.padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
@@ -4781,65 +4928,18 @@ export struct HarmonySettingsHubPage {
 
   @Builder
   notificationsSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: (this.loadingSummary && this.notifications.length === 0)
-          ? '通知渠道'
-          : `通知渠道 (${this.notifications.length})`,
-        cancelText: '关闭',
-        actionText: '新增',
-        onCancel: () => { this.showNotificationsSheet = false; },
-        onAction: () => {
-          this.showNotificationsSheet = false;
-          this.openNotifEditor(null);
-        }
-      })
-      Scroll() {
-        Column({ space: 10 }) {
-          if (this.loadingSummary && this.notifications.length === 0) {
-            HarmonyCardGridSkeleton({
-              variant: 'service',
-              singleColumn: true,
-              count: 3,
-              horizontalPadding: 0,
-              bottomPadding: 8
-            })
-          } else if (this.notifications.length === 0) {
-            Text('当前未配置消息通知渠道，点击右上角「新增」添加').fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
-          } else {
-            ForEach(this.notifications, (it: MpSimpleSettingItem, idx: number) => {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Row({ space: 10 }) {
-                  HarmonyEntityLogo({
-                    kind: 'notification',
-                    value: it.type || it.name,
-                    logoSize: 32,
-                    cornerRadius: 8
-                  })
-                  Column({ space: 3 }) {
-                    Text(it.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text(it.detail || it.type).fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  .onClick(() => {
-                    this.showNotificationsSheet = false;
-                    this.openNotifEditor(it);
-                  })
-                  NativeAdaptiveBadge({ text: it.enabled ? '已启用' : '未启用', tintHex: it.enabled ? '#34C759' : '#F29B38' })
-                  Button({ type: ButtonType.Circle }) {
-                    SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
-                  }
-                  .width(30).height(30)
-                  .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                  .onClick(() => this.confirmDeleteNotif(it.name))
-                }.width('100%')
-              }
-            }, (it: MpSimpleSettingItem, idx: number) => `nf_${idx}_${it.name}_${it.enabled}`)
-          }
-        }
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
-    }.padding(20).width('100%').height('100%')
+    ChannelSettingsSheet({
+      resourceSearchEnable: this.resourceSearchEnable,
+      onClose: () => { this.showNotificationsSheet = false; },
+      onOpenAuthorization: () => {
+        this.showNotificationsSheet = false;
+        this.showAuthorizationSheet = true;
+      },
+      onChanged: (next: MpChannelSettings) => {
+        this.channelSettings = next;
+        this.channelCount = next.connections.length;
+      }
+    })
   }
 
   @Builder
@@ -7257,7 +7357,11 @@ export struct HarmonySettingsHubPage {
                     loadingSub: this.loadingSummary,
                     logoKind: 'storage',
                     logoValue: this.primaryStorageType(),
-                    onTap: () => { this.showDirectoriesSheet = true; this.loadScrapingSettings(); }
+                    onTap: () => {
+                      this.showDirectoriesSheet = true;
+                      this.loadScrapingSettings();
+                      this.loadAdminStoragesAndUsages();
+                    }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
@@ -7290,7 +7394,7 @@ export struct HarmonySettingsHubPage {
                 if (this.isSuperuser) {
                   HarmonySettingsRow({
                     title: '通知渠道',
-                    sub: `${this.notifications.length} 个渠道`,
+                    sub: `${this.channelCount} 个渠道`,
                     loadingSub: this.loadingSummary,
                     logoKind: 'notification',
                     logoValue: this.primaryNotificationType(),
@@ -7481,6 +7585,14 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showDirectoriesSheet, this.directoriesSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showStorageEditorSheet, this.storageEditorSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

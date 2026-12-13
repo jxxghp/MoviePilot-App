@@ -56,6 +56,51 @@ public struct AmbientNormalizedPoint: Equatable, Sendable {
   }
 }
 
+/// 可暂停的流光动画连续相位时钟：
+/// - 前台活跃时按真实经过时间连续推进，退后台/低电量/关闭动态开关时立即冻结当前相位；
+/// - 再次回到前台时从冻结相位无缝衔接，避免退后台重回前台时画面归零或向前跳变。
+public struct CinematicAmbientPhaseClock: Equatable, Sendable {
+  /// 已累计的有效活跃相位（秒）。
+  public private(set) var accumulatedPhase: TimeInterval
+  /// 当前连续运行的起始时刻；`nil` 表示处于暂停冻结状态。
+  public private(set) var activeSince: Date?
+
+  /// 当前时钟是否处于推进状态。
+  public var isRunning: Bool {
+    activeSince != nil
+  }
+
+  /// 初始化流光相位时钟。
+  public init(initialPhase: TimeInterval = 0, runningSince: Date? = nil) {
+    self.accumulatedPhase = initialPhase.isFinite ? max(0, initialPhase) : 0
+    self.activeSince = runningSince
+  }
+
+  /// 在指定时刻查询当前连续相位（秒）；暂停态返回冻结相位，运行态在冻结相位上叠加单调非负增量。
+  public func phase(at date: Date) -> TimeInterval {
+    guard let activeSince else {
+      return accumulatedPhase
+    }
+    let delta = date.timeIntervalSince(activeSince)
+    guard delta.isFinite, delta > 0 else {
+      return accumulatedPhase
+    }
+    return accumulatedPhase + delta
+  }
+
+  /// 切换运行/暂停状态：暂停时冻结当前相位，恢复时从冻结相位无缝续播。
+  public mutating func setRunning(_ running: Bool, at date: Date) {
+    if running {
+      if activeSince == nil {
+        activeSince = date
+      }
+    } else if activeSince != nil {
+      accumulatedPhase = phase(at: date)
+      activeSince = nil
+    }
+  }
+}
+
 /// iOS 动态流光壁纸的纯数学运动与同色系谐波引擎：
 /// - 驱动 3×3 网格控制点以有机非共轭频率大范围平滑漂移，确保四角锚定、内部不折叠；
 /// - 基于用户当前所选色板推导同色系「暗流 / 柔光波峰」闭合谐波环，使默认极简石墨、浅色模式与自定义三色均可呈现清晰柔和的流动光感；
@@ -63,6 +108,9 @@ public struct AmbientNormalizedPoint: Equatable, Sendable {
 public enum CinematicAmbientMotion: Sendable {
   /// 动态背景推荐帧率（24fps 兼顾丝滑流动与低 GPU 功耗）。
   public static let preferredFramesPerSecond: Double = 24.0
+
+  /// 全局流光时间缩放系数（相对早期版本放慢至 0.35 倍，使控制点与色环周期处于约 40～52 秒的舒缓呼吸节奏）。
+  public static let motionSpeedScale: Double = 0.35
 
   /// 3×3 网格各顶点在闭合谐波环上的空间初相位，静止态（`phase == 0`）即呈现自然对角光影层次。
   private static let vertexSpatialOffsets: [Double] = [
@@ -86,7 +134,7 @@ public enum CinematicAmbientMotion: Sendable {
   /// 计算 3×3 `MeshGradient` 在给定相位（秒）下的 9 个归一化控制点坐标：
   /// 四角固定于边界，四条边中点与中心点在 `[0.18, 0.82]` 内按有机周期缓慢游走。
   public static func meshPoints(at phase: TimeInterval) -> [AmbientNormalizedPoint] {
-    let t = sanitizePhase(phase)
+    let t = scaledPhase(phase)
     let topX = clampInterior(0.50 + 0.30 * sin(t * 0.43 + 0.20))
     let leftY = clampInterior(0.50 + 0.28 * cos(t * 0.37 + 0.90))
     let centerX = clampInterior(0.50 + 0.26 * sin(t * 0.41 + 1.70) + 0.05 * cos(t * 0.67))
@@ -180,8 +228,8 @@ public enum CinematicAmbientMotion: Sendable {
     phase: TimeInterval
   ) -> [AmbientRGBColor] {
     let ring = harmonicRing(palette: palette, accent: accent, isLight: isLight)
-    let t = sanitizePhase(phase)
-    // 每约 18 秒完成一次完整谐波流转，1.5～2 秒内即可清晰感知柔和流动。
+    let t = scaledPhase(phase)
+    // 经 motionSpeedScale 舒缓缩放后约 52 秒完成一次完整谐波流转，柔和流动不喧宾夺主。
     let drift = t * 0.055
 
     return vertexSpatialOffsets.enumerated().map { index, baseOffset in
@@ -198,7 +246,7 @@ public enum CinematicAmbientMotion: Sendable {
     phase: TimeInterval
   ) -> [AmbientRGBColor] {
     let ring = harmonicRing(palette: palette, accent: accent, isLight: isLight)
-    let t = sanitizePhase(phase)
+    let t = scaledPhase(phase)
     let drift = t * 0.055
     let offsets: [Double] = [0.06, 0.36, 0.64, 0.92]
     return offsets.enumerated().map { index, baseOffset in
@@ -211,7 +259,7 @@ public enum CinematicAmbientMotion: Sendable {
   public static func linearEndpoints(at phase: TimeInterval) -> (
     start: AmbientNormalizedPoint, end: AmbientNormalizedPoint
   ) {
-    let t = sanitizePhase(phase)
+    let t = scaledPhase(phase)
     let startX = 0.14 + 0.24 * sin(t * 0.37)
     let startY = 0.08 + 0.16 * cos(t * 0.29 + 0.4)
     let endX = 0.86 + 0.20 * cos(t * 0.33 + 1.1)
@@ -237,10 +285,14 @@ public enum CinematicAmbientMotion: Sendable {
     return ring[lowerIndex].blended(with: ring[upperIndex], ratio: smooth)
   }
 
+  private static func scaledPhase(_ phase: TimeInterval) -> Double {
+    sanitizePhase(phase) * motionSpeedScale
+  }
+
   private static func sanitizePhase(_ phase: TimeInterval) -> Double {
     guard phase.isFinite else { return 0 }
-    // 对大时间戳按足够长的公倍周期折返，保留绝对高精度同时无可见跳变。
-    let wrapPeriod = 86_400.0
+    // 对极大相位值按极长周期安全限幅，防止长期运行后三角函数精度退化。
+    let wrapPeriod = 86_400.0 / motionSpeedScale
     return phase.truncatingRemainder(dividingBy: wrapPeriod)
   }
 

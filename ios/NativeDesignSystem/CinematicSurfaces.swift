@@ -562,11 +562,36 @@ private final class CinematicAmbientLifecycle: ObservableObject {
   @Published private(set) var isForegroundActive: Bool
   @Published private(set) var isLowPowerModeEnabled: Bool
 
+  /// 所有流光背景实例共享的连续相位时钟，保证退后台冻结、回前台无缝衔接且多页面相位一致。
+  private var phaseClock: CinematicAmbientPhaseClock
   private var cancellables: Set<AnyCancellable> = []
 
+  /// 当前共享相位时钟是否处于运行推进状态。
+  var isClockRunning: Bool {
+    phaseClock.isRunning
+  }
+
+  /// 当前冻结相位（暂停态用于静态渲染，避免归零跳变）。
+  var frozenPhase: TimeInterval {
+    phaseClock.accumulatedPhase
+  }
+
+  /// 查询指定时间点对应的连续动画相位（秒）。
+  func phase(at date: Date) -> TimeInterval {
+    phaseClock.phase(at: date)
+  }
+
   private init() {
-    isForegroundActive = Self.detectForegroundActive(excluding: nil)
-    isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let active = Self.detectForegroundActive(excluding: nil)
+    let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let animateEnabled = NativeAppearanceStore.shared.animateBackground
+    isForegroundActive = active
+    isLowPowerModeEnabled = lowPower
+    let shouldRun = active && !lowPower && animateEnabled
+    phaseClock = CinematicAmbientPhaseClock(
+      initialPhase: 0,
+      runningSince: shouldRun ? Date() : nil
+    )
     let center = NotificationCenter.default
 
     center.publisher(for: UIScene.didActivateNotification)
@@ -619,18 +644,28 @@ private final class CinematicAmbientLifecycle: ObservableObject {
         self?.refreshPowerState()
       }
       .store(in: &cancellables)
+
+    NativeAppearanceStore.shared.$animateBackground
+      .receive(on: RunLoop.main)
+      .sink { [weak self] enabled in
+        self?.syncClock(animateEnabled: enabled)
+      }
+      .store(in: &cancellables)
   }
 
   /// 视图挂载时核对一次前台与低电量状态，兜底冷启动早期尚未收到激活通知的窗口。
   func refresh() {
     setForegroundActive(Self.detectForegroundActive(excluding: nil))
     refreshPowerState()
+    syncClock()
   }
 
   private func setForegroundActive(_ active: Bool) {
-    if isForegroundActive != active {
+    let changed = isForegroundActive != active
+    if changed {
       isForegroundActive = active
     }
+    syncClock()
   }
 
   private func refreshPowerState() {
@@ -638,6 +673,13 @@ private final class CinematicAmbientLifecycle: ObservableObject {
     if isLowPowerModeEnabled != lowPower {
       isLowPowerModeEnabled = lowPower
     }
+    syncClock()
+  }
+
+  private func syncClock(animateEnabled: Bool? = nil) {
+    let enabled = animateEnabled ?? NativeAppearanceStore.shared.animateBackground
+    let shouldRun = isForegroundActive && !isLowPowerModeEnabled && enabled
+    phaseClock.setRunning(shouldRun, at: Date())
   }
 
   private static func detectForegroundActive(excluding scene: UIScene?) -> Bool {
@@ -659,6 +701,7 @@ struct CinematicAmbientGradient: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var lifecycle = CinematicAmbientLifecycle.shared
+  @State private var localFrozenPhase: TimeInterval?
 
   /// 仅在前台活跃、启用动态背景、未开启减弱动态、非纯黑模式与非低电量模式下缓慢流动。
   private var isPaused: Bool {
@@ -676,18 +719,32 @@ struct CinematicAmbientGradient: View {
       if colorScheme == .dark && appearance.pureBlackDark {
         Color.black
       } else if isPaused {
-        // 静态状态不创建动画时钟，避免隐藏的帧调度仍阻止界面进入空闲。
-        gradientView(at: 0)
+        // 静态状态不创建动画时钟，并保留停驻前的连续相位，避免退后台或切换开关时跳回起点。
+        let staticPhase =
+          lifecycle.isClockRunning
+          ? (localFrozenPhase ?? lifecycle.frozenPhase)
+          : lifecycle.frozenPhase
+        gradientView(at: staticPhase)
       } else {
         TimelineView(
           .animation(minimumInterval: 1.0 / CinematicAmbientMotion.preferredFramesPerSecond)
         ) { timeline in
-          gradientView(at: timeline.date.timeIntervalSinceReferenceDate)
+          gradientView(at: lifecycle.phase(at: timeline.date))
         }
       }
     }
     .onAppear {
       lifecycle.refresh()
+      if isPaused && lifecycle.isClockRunning {
+        localFrozenPhase = lifecycle.phase(at: Date())
+      }
+    }
+    .onChange(of: isPaused) { paused in
+      if paused {
+        localFrozenPhase = lifecycle.phase(at: Date())
+      } else {
+        localFrozenPhase = nil
+      }
     }
   }
 

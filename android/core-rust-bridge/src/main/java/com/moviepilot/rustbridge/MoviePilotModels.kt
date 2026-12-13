@@ -390,6 +390,72 @@ data class StorageConfigDto(
     val reference: String get() = id?.takeIf { it.isNotBlank() } ?: type
 }
 
+/** 管理员视角的完整存储配置（对应 `GET /api/v1/system/setting/Storages`）。 */
+@Serializable
+data class AdminStorageConfigDto(
+    val id: String = "",
+    val type: String = "local",
+    val name: String = "",
+    val config: Map<String, JsonElement> = emptyMap(),
+) {
+    /** 实例唯一引用标识：优先稳定 ID，旧数据回退类型。 */
+    val reference: String get() = id.ifBlank { type }
+
+    /** 本地存储始终视为已配置；远程存储以 config 非空为准。 */
+    val isConfigured: Boolean get() = type == "local" || config.isNotEmpty()
+
+    /** 转换为脱敏存储选项供目录选择与身份解析复用。 */
+    fun toStorageOption(): StorageConfigDto = StorageConfigDto(
+        name = name.ifBlank { type },
+        type = type,
+        id = id.ifBlank { null },
+    )
+}
+
+/** 可新增存储类型目录项（对应 `GET /api/v1/storage/catalog`）。 */
+@Serializable
+data class StorageCatalogOptionDto(
+    val type: String = "",
+    val name: String = "",
+    @SerialName("name_i18n") val nameI18n: String = "",
+    val icon: String = "",
+    val remote: Boolean = true,
+) {
+    /** 优先展示后端按语言返回的本地化名称。 */
+    val displayName: String get() = nameI18n.ifBlank { name }.ifBlank { type }
+}
+
+/**
+ * 存储实例元信息保存载荷（对应 `POST /api/v1/storage/instances`）。
+ * 严禁包含 `config` 字段，后端严格启用 `extra="forbid"`。
+ */
+@Serializable
+data class StorageInstancePayload(
+    val id: String,
+    val type: String,
+    val name: String,
+)
+
+/** 存储空间容量统计快照（对应 `POST /api/v1/storage/manage` `action="usage"`）。 */
+@Serializable
+data class StorageUsageDto(
+    val total: Double = 0.0,
+    val available: Double = 0.0,
+) {
+    /** 已用空间字节数。 */
+    val used: Double get() = (total - available).coerceAtLeast(0.0)
+
+    /** 已用比例（0f..1f）。 */
+    val usedRatio: Float get() = if (total > 0.0) (used / total).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+/** 存储统一管理接口通用回执（对应 `POST /api/v1/storage/manage`）。 */
+data class StorageManageResultDto(
+    val success: Boolean = false,
+    val message: String = "",
+    val data: JsonElement? = null,
+)
+
 /** 原生消费者共享的实例引用规则：精确 ID 优先，旧类型只匹配配置中的首项。 */
 object StorageIdentity {
     /** 查找展示元数据；未知明确引用不回落到本地或其他账号。 */
@@ -1507,8 +1573,226 @@ data class ChannelAuthRecordDto(
     val channelUserId: String = "",
     val channelUsername: String = "",
     val boundUsername: String = "",
-    val status: String = "approved", // "pending" | "approved"
+    val status: String = "approved", // "pending" | "approved" | "disabled" | "rejected"
     val createdAt: String = "",
+    val notificationId: String = "",
+    val source: String = "",
+    val role: String = "member",
+    val scopes: List<String> = emptyList(),
+    val origin: String = "",
+    val updatedAt: Double = 0.0,
+    val channelEnabled: Boolean = true,
+)
+
+/** 渠道授权可选通知实例摘要（对应 `/api/v1/authorization/` 中 `channels` 项）。 */
+@Serializable
+data class AuthorizationChannelDto(
+    val id: String = "",
+    val name: String = "",
+    val channel: String = "",
+    val enabled: Boolean = true,
+)
+
+/** 渠道授权完整快照（成员列表与可用交互实例目录）。 */
+@Serializable
+data class ChannelAuthorizationSnapshotDto(
+    val members: List<ChannelAuthRecordDto> = emptyList(),
+    val channels: List<AuthorizationChannelDto> = emptyList(),
+)
+
+/** 渠道授权批量操作回执（对应 `POST /api/v1/authorization/batch`）。 */
+@Serializable
+data class ChannelMemberBatchResultDto(
+    val members: List<ChannelAuthRecordDto> = emptyList(),
+    val deletedIds: List<String> = emptyList(),
+)
+
+/** 渠道或授权资源乐观锁冲突异常（HTTP 409 Conflict）。 */
+class ChannelApiConflictException(message: String) : IllegalStateException(message)
+
+/** 共享渠道连接摘要（对应 `/api/v1/notification/channels` 中 `connections` 项）。 */
+@Serializable
+data class ChannelConnectionInfoDto(
+    val id: String = "",
+    val name: String = "",
+    val provider: String = "",
+    val mode: String = "standard",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = true,
+    val revision: Int = 1,
+    @SerialName("credential_status") val credentialStatus: String = "ready",
+    @SerialName("inbound_token_configured") val inboundTokenConfigured: Boolean = false,
+    @SerialName("can_rotate_credential") val canRotateCredential: Boolean = false,
+) {
+    /** 当前连接凭据是否处于待核验暂停状态。 */
+    val requiresVerification: Boolean get() = credentialStatus == "verification_required"
+}
+
+/** 渠道连接可编辑表单（对应 `GET /api/v1/notification/channels/{id}/connection`）。 */
+@Serializable
+data class ChannelConnectionFormDto(
+    val revision: Int = 1,
+    val values: Map<String, JsonElement> = emptyMap(),
+    @SerialName("editable_fields") val editableFields: List<String> = emptyList(),
+)
+
+/** 删除渠道连接前的关联引用计数（对应 `GET /api/v1/notification/channels/{id}/references`）。 */
+@Serializable
+data class ChannelConnectionReferencesDto(
+    @SerialName("member_count") val memberCount: Int = 0,
+    @SerialName("task_count") val taskCount: Int = 0,
+)
+
+/** 平台模块公开的表单能力描述（对应 `ChannelSettingsView.capabilities` 项）。 */
+@Serializable
+data class ChannelPlatformCapabilitiesDto(
+    @SerialName("rule_kinds") val ruleKinds: List<String> = emptyList(),
+    @SerialName("target_kinds") val targetKinds: List<String> = emptyList(),
+    @SerialName("account_targets") val accountTargets: Boolean = false,
+    @SerialName("legacy_usernames") val legacyUsernames: Boolean = false,
+    @SerialName("thread_id") val threadId: Boolean = false,
+    @SerialName("rule_labels") val ruleLabels: Map<String, String> = emptyMap(),
+    @SerialName("target_labels") val targetLabels: Map<String, String> = emptyMap(),
+    @SerialName("interaction_form") val interactionForm: String? = null,
+    @SerialName("inbound_token") val inboundToken: Boolean = false,
+    @SerialName("login_management") val loginManagement: Boolean = false,
+    @SerialName("credential_label") val credentialLabel: String = "",
+    @SerialName("credential_action") val credentialAction: String = "",
+)
+
+/** 通知投递规则或全局通知的发送时间窗口（24 小时制 `HH:MM`，支持跨午夜）。 */
+@Serializable
+data class NotificationSendTimeDto(
+    val start: String = "00:00",
+    val end: String = "23:59",
+)
+
+/** 单条通知事件投递规则（对应 `NotificationRule`）。 */
+@Serializable
+data class NotificationRuleDto(
+    val name: String = "",
+    @SerialName("send_time") val sendTime: NotificationSendTimeDto? = null,
+    @SerialName("message_types") val messageTypes: List<String> = emptyList(),
+    val enabled: Boolean = true,
+    val audience: String = "any",
+    val audiences: List<String>? = null,
+    val kind: String = "bound",
+    val target: String? = null,
+    @SerialName("thread_id") val threadId: String? = null,
+    @SerialName("fallback_only") val fallbackOnly: Boolean = false,
+    @SerialName("legacy_usernames") val legacyUsernames: List<String> = emptyList(),
+    @SerialName("owner_identity") val ownerIdentity: String? = null,
+) {
+    /** 解析生效的多选通知范围；空列表表示沿用全局设置。 */
+    val effectiveAudiences: List<String>
+        get() = audiences ?: if (audience == "any" || audience.isBlank()) emptyList() else listOf(audience)
+}
+
+/** 渠道通知投递路由配置（对应 `NotificationRoute`）。 */
+@Serializable
+data class NotificationRouteDto(
+    @SerialName("connection_id") val connectionId: String = "",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = true,
+    @SerialName("message_types") val messageTypes: List<String> = emptyList(),
+    val rules: List<NotificationRuleDto>? = null,
+    val revision: Int = 1,
+)
+
+/** 投递规则可选本地账号（对应 `GET /api/v1/notification/channels/notification-accounts`）。 */
+@Serializable
+data class NotificationRuleAccountDto(
+    val identity: String = "",
+    val name: String = "",
+)
+
+/** 交互匹配条件（用于自动下载规则，对应 `InteractionMatch`）。 */
+@Serializable
+data class InteractionMatchDto(
+    val name: String = "",
+    val kind: String = "user",
+    val target: String? = null,
+    val enabled: Boolean = true,
+)
+
+/** 交互准入规则（对应 `AdmissionRule`）。 */
+@Serializable
+data class AdmissionRuleDto(
+    val name: String = "",
+    val kind: String = "user",
+    val target: String? = null,
+    val enabled: Boolean = true,
+    val scopes: List<String> = listOf("search"),
+)
+
+/** 渠道机器人交互策略（对应 `InteractionPolicy`）。 */
+@Serializable
+data class InteractionPolicyDto(
+    @SerialName("connection_id") val connectionId: String = "",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = false,
+    @SerialName("platform_options") val platformOptions: Map<String, JsonElement> = emptyMap(),
+    val admission: String = "manual",
+    @SerialName("admission_rules") val admissionRules: List<AdmissionRuleDto> = emptyList(),
+    @SerialName("auto_download") val autoDownload: String = "off",
+    @SerialName("auto_download_rules") val autoDownloadRules: List<InteractionMatchDto> = emptyList(),
+    val revision: Int = 1,
+)
+
+/** 通知与机器人交互聚合设置快照（对应 `GET /api/v1/notification/channels`）。 */
+@Serializable
+data class ChannelSettingsDto(
+    val connections: List<ChannelConnectionInfoDto> = emptyList(),
+    val notifications: List<NotificationRouteDto> = emptyList(),
+    val interactions: List<InteractionPolicyDto> = emptyList(),
+    @SerialName("notification_target_kinds") val notificationTargetKinds: Map<String, List<String>> = emptyMap(),
+    @SerialName("admission_modes") val admissionModes: Map<String, List<String>> = emptyMap(),
+    @SerialName("rule_kinds") val ruleKinds: Map<String, List<String>> = emptyMap(),
+    val orders: Map<String, List<String>> = emptyMap(),
+    val providers: Map<String, String> = emptyMap(),
+    val capabilities: Map<String, ChannelPlatformCapabilitiesDto> = emptyMap(),
+    @SerialName("can_edit_provider_config") val canEditProviderConfig: Boolean = true,
+    @SerialName("can_delete_connections") val canDeleteConnections: Boolean = true,
+) {
+    /** 按指定功能视图顺序排列共享连接，未出现在顺序表中的连接追加在末尾。 */
+    fun orderedConnections(feature: String = "notification"): List<ChannelConnectionInfoDto> {
+        val order = orders[feature].orEmpty()
+        if (order.isEmpty()) return connections
+        val byId = connections.associateBy { it.id }
+        val ordered = order.mapNotNull { byId[it] }
+        val seen = ordered.map { it.id }.toSet()
+        return ordered + connections.filter { it.id !in seen }
+    }
+
+    /** 查找指定连接的通知路由。 */
+    fun notificationFor(connectionId: String): NotificationRouteDto? =
+        notifications.firstOrNull { it.connectionId == connectionId }
+
+    /** 查找指定连接的机器人交互策略（不支持交互的平台返回 null）。 */
+    fun interactionFor(connectionId: String): InteractionPolicyDto? =
+        interactions.firstOrNull { it.connectionId == connectionId }
+}
+
+/** 全局通知消息类型开关配置（对应 `system/setting/NotificationSwitchs` 项）。 */
+@Serializable
+data class NotificationSwitchConfigDto(
+    val type: String = "",
+    val action: String = "admin",
+    @SerialName("missing_user") val missingUser: String = "admin",
+)
+
+/** 全局通知发送时段配置（对应 `system/setting/NotificationSendTime`）。 */
+@Serializable
+data class NotificationTimeConfigDto(
+    val start: String = "00:00",
+    val end: String = "23:59",
+)
+
+/** 通知渠道统一管理接口回执（对应 `POST /api/v1/notification/manage`）。 */
+data class ChannelManageResultDto(
+    val success: Boolean = false,
+    val message: String = "",
+    val data: JsonElement? = null,
 )
 
 /** 媒体库入库、订阅与可直放状态快照（对应 `POST /api/v1/media/status` 及媒体服务器匹配）。 */

@@ -760,8 +760,8 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
     }
 
     fun matchNotification(): String = when {
-        v.contains("wechat") || v.contains("wecom") || v.contains("微信") || v.contains("企业微信") -> "logo_wechat"
         v.contains("clawbot") || v.contains("claw") -> "logo_clawbot"
+        v.contains("wechat") || v.contains("wecom") || v.contains("微信") || v.contains("企业微信") -> "logo_wechat"
         v.contains("feishu") || v.contains("lark") || v.contains("飞书") -> "logo_feishu"
         v.contains("telegram") || v == "tg" -> "logo_telegram"
         v.contains("qq") || v.contains("napcat") -> "logo_qq"
@@ -771,6 +771,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
         v.contains("discord") -> "logo_discord"
         v.contains("dingtalk") || v.contains("dingding") || v.contains("钉钉") -> "logo_dingtalk"
         v.contains("webpush") || v.contains("chrome") || v.contains("browser") || v.contains("浏览器") -> "logo_chrome"
+        v.contains("apppush") || v == "app" -> "logo_notification"
         else -> "logo_notification"
     }
 
@@ -778,6 +779,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
         v.contains("u115") || v.contains("115") -> "logo_u115"
         v.contains("alipan") || v.contains("aliyun") || v.contains("阿里") -> "logo_alipan"
         v.contains("rclone") -> "logo_rclone"
+        v.contains("alistgo") || v.contains("alist") || v.contains("openlist") -> "logo_storage"
         v.contains("smb") || v.contains("cifs") || v.contains("samba") -> "logo_smb"
         else -> "logo_storage"
     }
@@ -796,8 +798,8 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
             v.contains("tmdb") || v.contains("themoviedb") || v.contains("douban") || v.contains("bangumi") || v.contains("musicbrainz") -> matchDatasource()
             v.contains("qbittorrent") || v.contains("transmission") || v.contains("rtorrent") -> matchDownloader()
             v.contains("emby") || v.contains("jellyfin") || v.contains("plex") || v.contains("trim") || v.contains("ugreen") || v.contains("zspace") || v.contains("vyo") -> matchMediaServer()
-            v.contains("wechat") || v.contains("telegram") || v.contains("slack") || v.contains("vocechat") || v.contains("synology") || v.contains("feishu") || v.contains("dingtalk") || v.contains("discord") || v.contains("clawbot") || v == "qq" || v.contains("webpush") -> matchNotification()
-            v.contains("u115") || v.contains("115") || v.contains("alipan") || v.contains("rclone") || v.contains("smb") || v == "local" -> matchStorage()
+            v.contains("clawbot") || v.contains("wechat") || v.contains("telegram") || v.contains("slack") || v.contains("vocechat") || v.contains("synology") || v.contains("feishu") || v.contains("dingtalk") || v.contains("discord") || v == "qq" || v.contains("qqbot") || v.contains("webpush") || v.contains("apppush") -> matchNotification()
+            v.contains("u115") || v.contains("115") || v.contains("alipan") || v.contains("rclone") || v.contains("alist") || v.contains("openlist") || v.contains("smb") || v == "local" -> matchStorage()
             else -> "brandmark"
         }
     }
