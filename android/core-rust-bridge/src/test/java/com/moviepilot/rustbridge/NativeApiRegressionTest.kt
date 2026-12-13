@@ -4643,7 +4643,8 @@ class NativeApiRegressionTest {
                     reconciliation.reply(false, "后台已完成的最终答复")
                     awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
                     withContext(dispatcher) {
-                        assertEquals("后台已完成的最终答复", controller.messages.single().content)
+                        assertEquals(listOf("后台已完成的最终答复", "main", "断流前正文"), controller.messages.map { it.content })
+                        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
                         assertEquals("会话记录已同步，当前没有后台任务。", controller.state.value.notice)
                     }
                     val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
@@ -4711,7 +4712,8 @@ class NativeApiRegressionTest {
                     api.history().reply(false, "后台完成结果")
                     awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
                     withContext(dispatcher) {
-                        assertEquals("后台完成结果", controller.messages.single().content)
+                        assertEquals(listOf("后台完成结果", "main", "断线前正文"), controller.messages.map { it.content })
+                        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
                         assertTrue(controller.state.value.noticeIsError)
                     }
                     val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }

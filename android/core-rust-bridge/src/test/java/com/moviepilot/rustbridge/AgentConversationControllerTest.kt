@@ -32,7 +32,8 @@ class AgentConversationControllerTest {
         assertEquals("部分", controller.messages.single { it.role == "assistant" }.content)
         later.reply.complete(historyValue("s", "后台最终结果"))
         until { !controller.state.value.busy }
-        assertEquals("后台最终结果", controller.messages.single().content)
+        assertEquals(listOf("后台最终结果", "问题", "部分"), controller.messages.map { it.content })
+        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
         assertEquals(notice, controller.state.value.notice)
     }
 
@@ -111,7 +112,8 @@ class AgentConversationControllerTest {
             assertEquals("部分", partial.content)
             history(readIndex + 2).reply.complete(historyValue("s", "最终落盘"))
             until { !controller.state.value.busy }
-            assertEquals("最终落盘", controller.messages.single().content)
+            assertEquals(listOf("最终落盘", "问题", "部分"), controller.messages.map { it.content })
+            assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
             assertEquals(notice, controller.state.value.notice)
             assertEquals(1, service.streams.size); assertTrue(service.stops.isEmpty())
         }
@@ -156,7 +158,8 @@ class AgentConversationControllerTest {
         fresh.emit("""{"type":"done"}"""); fresh.close()
         history(1).reply.complete(historyValue("s", "新落盘"))
         until { !controller.state.value.busy }
-        assertEquals("新落盘", controller.messages.single().content)
+        assertEquals(listOf("新落盘", "一", "二", "新正文"), controller.messages.map { it.content })
+        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
     }
 
     /** 回调期间暂停恢复，旧详情不得替换卡片；真实续流完成后再确认。 */
@@ -191,7 +194,8 @@ class AgentConversationControllerTest {
         assertTrue(controller.state.value.loading)
         manual.reply.complete(historyValue("s", "手动最终历史"))
         until { !controller.state.value.loading && !controller.state.value.busy }
-        assertEquals("手动最终历史", controller.messages.single().content)
+        assertEquals(listOf("手动最终历史", "问题"), controller.messages.map { it.content })
+        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
         assertEquals(2, service.histories.size)
     }
 
@@ -221,7 +225,13 @@ class AgentConversationControllerTest {
             if (result == "error") old.reply.completeExceptionally(IllegalStateException("old"))
             else old.reply.complete(AgentConversationHistory("s", mutableListOf(), result == "true"))
             repeat(10) { yield() }
-            assertTrue(controller.messages.isEmpty())
+            if (change == "session") {
+                assertEquals(listOf("问题"), controller.messages.map { it.content })
+                assertEquals(controller.messages.single().uiId, controller.state.value.unconfirmedStart)
+            } else {
+                assertTrue(controller.messages.isEmpty())
+                assertNull(controller.state.value.unconfirmedStart)
+            }
             assertFalse(controller.state.value.busy)
             assertEquals("", controller.state.value.notice)
             assertEquals(1, service.histories.size)
@@ -650,7 +660,8 @@ class AgentConversationControllerTest {
         authoritative.reply.complete(historyValue("s", "后台已完成的最终答复"))
         until { !controller.state.value.busy }
         assertFalse(controller.state.value.noticeIsError)
-        assertEquals("后台已完成的最终答复", controller.messages.single().content)
+        assertEquals(listOf("后台已完成的最终答复", "问题", "断流前正文"), controller.messages.map { it.content })
+        assertEquals(controller.messages[1].uiId, controller.state.value.unconfirmedStart)
         assertEquals("会话记录已同步，当前没有后台任务。", controller.state.value.notice)
         assertEquals(1, service.streams.size)
         assertEquals(1, service.stops.size)
@@ -938,6 +949,202 @@ class AgentConversationControllerTest {
         assertTrue(controller.send(payload("问题")))
         assertTrue(controller.state.value.sessionEstablished)
         stream(0)
+    }
+
+    /** 旧服务历史滞后时保留未确认行、不按正文合并、拒绝坏身份，只有明确放弃且成功读取才移除。 */
+    @Test fun legacyLaggingHistoryRetainsUnconfirmedAndExplicitDiscardRequiresCurrentRead() {
+        for (interrupted in listOf(true, false)) scenario {
+            val saved = AgentConversationMessage("saved", role = "assistant", createdAt = 1.0, content = "已保存")
+            controller.openSession("s")
+            history(0).reply.complete(AgentConversationHistory("s", mutableListOf(saved), false))
+            until { !controller.state.value.loading }
+            assertTrue(controller.send(payload("重复正文")))
+            val main = stream(0)
+            main.emit("""{"type":"start","session_id":"s","assistant_message_id":"answer"}""")
+            main.emit("""{"type":"delta","content":"流式内容"}""")
+            until { controller.messages.any { it.content == "流式内容" } }
+            val localUser = controller.messages[1]
+            val localAssistant = controller.messages[2]
+            if (interrupted) main.close(IllegalStateException("synthetic disconnect"))
+            else { main.emit("""{"type":"done"}"""); main.close() }
+            if (interrupted) {
+                val quiet = history(1)
+                quiet.reply.complete(AgentConversationHistory("s", mutableListOf(AgentConversationCodec.cloneMessage(saved)), true))
+                nextProcessingCheck()
+                assertTrue(controller.state.value.busy)
+                assertEquals(3, controller.messages.size)
+                assertSame(localUser, controller.messages[1])
+                assertSame(localAssistant, controller.messages[2])
+                assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+                // 静默重试返回部分确认，仅相同 ID 替换，同正文不同 ID 绝不合并。
+                val persisted = mutableListOf(
+                    AgentConversationCodec.cloneMessage(saved),
+                    AgentConversationMessage("different", role = "user", createdAt = 2.0, content = "重复正文"),
+                    AgentConversationMessage("answer", role = "assistant", createdAt = 3.0, content = "完整答复"),
+                )
+                history(2).reply.complete(AgentConversationHistory("s", persisted, false))
+                until { !controller.state.value.busy }
+            } else {
+                until { !controller.state.value.busy }
+                controller.openSession("s")
+                history(1).reply.complete(AgentConversationHistory("s", mutableListOf(AgentConversationCodec.cloneMessage(saved)), false))
+                until { !controller.state.value.loading }
+                assertEquals(3, controller.messages.size)
+                assertSame(localUser, controller.messages[1])
+                assertSame(localAssistant, controller.messages[2])
+                assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+                controller.openSession("s")
+                val persisted = mutableListOf(
+                    AgentConversationCodec.cloneMessage(saved),
+                    AgentConversationMessage("different", role = "user", createdAt = 2.0, content = "重复正文"),
+                    AgentConversationMessage("answer", role = "assistant", createdAt = 3.0, content = "完整答复"),
+                )
+                history(2).reply.complete(AgentConversationHistory("s", persisted, false))
+                until { !controller.state.value.loading }
+            }
+            assertEquals(listOf("已保存", "重复正文", "完整答复", "重复正文"), controller.messages.map { it.content })
+            assertEquals(localAssistant.uiId, controller.messages[2].uiId)
+            assertSame(localUser, controller.messages[3])
+            assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+            // 重复消息 ID 与角色冲突整次原子拒绝，保留现有列表。
+            val snapshot = AgentConversationCodec.encodeMessages(controller.messages)
+            for (bad in listOf(
+                mutableListOf(AgentConversationCodec.cloneMessage(saved), AgentConversationCodec.cloneMessage(saved)),
+                mutableListOf(AgentConversationMessage(localUser.id, role = "assistant", createdAt = 4.0, content = "冲突")),
+            )) {
+                val nextIndex = service.histories.size
+                controller.showServerHistory()
+                history(nextIndex).reply.complete(AgentConversationHistory("s", bad, false))
+                until { !controller.state.value.loading }
+                assertEquals(snapshot, AgentConversationCodec.encodeMessages(controller.messages))
+                assertTrue(controller.state.value.noticeIsError)
+                assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+            }
+            // 网络失败与离页重回均不能放弃本地未确认行。
+            val failIndex = service.histories.size
+            controller.showServerHistory()
+            history(failIndex).reply.completeExceptionally(IllegalStateException("offline"))
+            until { !controller.state.value.loading }
+            assertEquals(snapshot, AgentConversationCodec.encodeMessages(controller.messages))
+            assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+            val detachIndex = service.histories.size
+            controller.showServerHistory()
+            val late = history(detachIndex)
+            controller.detachPresentation(owner)
+            owner = controller.attachPresentation()
+            late.reply.complete(AgentConversationHistory("s", mutableListOf(), false))
+            repeat(10) { yield() }
+            assertEquals(snapshot, AgentConversationCodec.encodeMessages(controller.messages))
+            assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+            // 只有当前可见且本次读取成功才清除本地未确认内容。
+            val discardIndex = service.histories.size
+            controller.showServerHistory()
+            history(discardIndex).reply.complete(AgentConversationHistory("s", mutableListOf(
+                AgentConversationCodec.cloneMessage(saved),
+                AgentConversationMessage("different", role = "user", createdAt = 2.0, content = "重复正文"),
+                AgentConversationMessage("answer", role = "assistant", createdAt = 3.0, content = "完整答复"),
+            ), false))
+            until { !controller.state.value.loading }
+            assertEquals(listOf("saved", "different", "answer"), controller.messages.map { it.id })
+            assertNull(controller.state.value.unconfirmedStart)
+            assertEquals(1, service.streams.size)
+        }
+    }
+
+    /** 临时会话名切换为正式 ID 前必须通过完整历史校验，校验失败不改身份也不丢本地行。 */
+    @Test fun aliasNormalizationSwitchesSessionOnlyAfterFullHistoryValidation() = scenario {
+        controller.newSession("local-temp")
+        assertTrue(controller.send(payload("待确认草稿")))
+        val main = stream(0)
+        main.emit("""{"type":"delta","content":"本地回复"}""")
+        main.emit("""{"type":"done"}"""); main.close()
+        until { !controller.state.value.busy }
+        val localUser = controller.messages[0]
+        val localAssistant = controller.messages[1]
+        val aliasMeta = obj("""{"client_session_id":"local-temp"}""")
+        val duplicate = AgentConversationMessage("dup", role = "assistant", createdAt = 1.0, content = "重复")
+        // 重复 ID 和角色冲突都必须拒绝切换 canonical 会话 ID。
+        for (bad in listOf(
+            mutableListOf(duplicate, AgentConversationCodec.cloneMessage(duplicate)),
+            mutableListOf(AgentConversationMessage(localUser.id, role = "assistant", createdAt = 2.0, content = "角色冲突")),
+        )) {
+            val idx = service.histories.size
+            controller.openSession("local-temp")
+            history(idx).reply.complete(AgentConversationHistory("canonical-srv", bad, false, aliasMeta))
+            until { !controller.state.value.loading }
+            assertEquals("local-temp", controller.sessionId)
+            assertEquals(listOf("待确认草稿", "本地回复"), controller.messages.map { it.content })
+            assertSame(localUser, controller.messages[0])
+            assertSame(localAssistant, controller.messages[1])
+            assertTrue(controller.state.value.noticeIsError)
+        }
+        // 合法历史通过后才正式切换 canonical ID，并继续保留未确认的本地行。
+        val validIdx = service.histories.size
+        controller.openSession("local-temp")
+        history(validIdx).reply.complete(AgentConversationHistory(
+            "canonical-srv",
+            mutableListOf(AgentConversationMessage("srv-1", role = "assistant", createdAt = 1.0, content = "服务端历史")),
+            false,
+            aliasMeta,
+        ))
+        until { !controller.state.value.loading }
+        assertEquals("canonical-srv", controller.sessionId)
+        assertEquals(listOf("服务端历史", "待确认草稿", "本地回复"), controller.messages.map { it.content })
+        assertEquals(localUser.uiId, controller.state.value.unconfirmedStart)
+        // 别名已记录，再次以临时名读取直接解析到正式会话。
+        val aliasIdx = service.histories.size
+        controller.openSession("local-temp")
+        assertEquals("canonical-srv", history(aliasIdx).sessionId)
+    }
+
+    /** 切换会话在内存暂存未确认分支，删除会话与退出账号同步释放，不复活旧内容。 */
+    @Test fun switchingSessionsParksResumesForgetsAndClearsUnconfirmed() = scenario {
+        assertTrue(controller.send(payload("分支消息")))
+        val main = stream(0)
+        main.emit("""{"type":"delta","content":"分支回复"}""")
+        main.emit("""{"type":"done"}"""); main.close()
+        until { !controller.state.value.busy }
+        val rows = controller.messages.toList()
+        controller.newSession("other")
+        assertTrue(controller.messages.isEmpty())
+        assertNull(controller.state.value.unconfirmedStart)
+        assertEquals(listOf("s"), controller.state.value.pendingSessions)
+        // 切回暂存会话立即恢复本地行，即使服务端返回空历史也保留。
+        controller.openSession("s")
+        assertSame(rows[0], controller.messages[0])
+        assertSame(rows[1], controller.messages[1])
+        assertEquals(rows[0].uiId, controller.state.value.unconfirmedStart)
+        assertTrue(controller.state.value.pendingSessions.isEmpty())
+        history(0).reply.complete(AgentConversationHistory("s", mutableListOf(), false))
+        until { !controller.state.value.loading }
+        assertEquals(2, controller.messages.size)
+        assertEquals(rows[0].uiId, controller.state.value.unconfirmedStart)
+        // 删除后台暂存会话后不能再出现。
+        controller.newSession("other")
+        assertEquals(listOf("s"), controller.state.value.pendingSessions)
+        controller.forgetDeletedSession("s")
+        assertTrue(controller.state.value.pendingSessions.isEmpty())
+        controller.newSession("s")
+        assertTrue(controller.messages.isEmpty())
+        // 删除当前活动会话再新建时不会把已删行重新暂存。
+        assertTrue(controller.send(payload("将删")))
+        stream(1).apply { emit("""{"type":"done"}"""); close() }
+        until { !controller.state.value.busy }
+        controller.forgetDeletedSession("s")
+        controller.newSession("fresh")
+        assertTrue(controller.state.value.pendingSessions.isEmpty())
+        // 退出账号（认证失效）同步清空暂存和当前未确认消息。
+        assertTrue(controller.send(payload("登出前")))
+        stream(2).apply { emit("""{"type":"done"}"""); close() }
+        until { !controller.state.value.busy }
+        controller.newSession("another")
+        assertEquals(listOf("fresh"), controller.state.value.pendingSessions)
+        service.current = false
+        controller.revokeScope()
+        until { controller.state.value.disposed }
+        assertTrue(controller.messages.isEmpty())
+        assertTrue(controller.state.value.pendingSessions.isEmpty())
+        assertNull(controller.state.value.unconfirmedStart)
     }
 
     /** 场景只注入串行调度器和网络效果，核心模型及事件归约均用生产实现。 */

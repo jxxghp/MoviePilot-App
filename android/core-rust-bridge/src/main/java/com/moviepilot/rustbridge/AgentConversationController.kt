@@ -28,6 +28,7 @@ data class AgentConversationPresentation(
     val attached: Boolean = false, val disposed: Boolean = false,
     val conversationEpoch: Long = 0, val sessionEstablished: Boolean = false,
     val backgroundStatusPending: Boolean = false,
+    val unconfirmedStart: String? = null, val pendingSessions: List<String> = emptyList(),
 )
 
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
@@ -87,6 +88,8 @@ class AgentConversationController(
     private val live = mutableMapOf<String, AgentConversationLiveRequest>()
     private val choices = mutableMapOf<String, Pair<AgentConversationCallbackTransaction, Job?>>()
     private val pendingStops = mutableMapOf<String, MutableSet<Long>>()
+    private val parked = mutableMapOf<String, List<AgentConversationMessage>>()
+    private var unconfirmedStart: String? = null
     private val sessionAliases = mutableMapOf<String, String>()
 
     /** 只判断认证及生命周期，不将旧对象重新绑定到当前实例。 */
@@ -136,6 +139,7 @@ class AgentConversationController(
         adapter.messages.clear()
         pendingStops.clear()
         sessionAliases.clear()
+        parked.clear(); unconfirmedStart = null
         loading = false
         notice = ""; noticeIsError = false
         revokePresentation()
@@ -144,7 +148,30 @@ class AgentConversationController(
     }
 
     /** 同会话历史读取独立于 SSE，较早详情不得覆盖新消息或新读取。 */
-    fun openSession(requestedId: String) {
+    fun openSession(requestedId: String) = readSession(requestedId, false)
+
+    /** 用户明确选择只看服务器，离页、读取失败或身份冲突都不丢弃本地消息。 */
+    fun showServerHistory() {
+        if (!attached || loading || live.isNotEmpty() || choices.isNotEmpty() || unconfirmedStart == null) return
+        readSession(sessionId, true)
+    }
+
+    /** 成功删除后清理对应的本地分支，防止下次切换时重新出现。 */
+    fun forgetDeletedSession(id: String) {
+        if (!checkScope()) return
+        val target = resolveSession(id)
+        parked.remove(id)
+        parked.remove(target)
+        if (target == sessionId) {
+            adapter.resumePending(emptyList())
+            unconfirmedStart = null
+        }
+        changed()
+    }
+
+    /** 普通详情和明确放弃均通过同一套序号、归属及会话内容校验。 */
+    private fun readSession(requestedId: String, serverOnly: Boolean) {
+        val expectedPresentation = presentationEpoch
         if (!checkScope() || requestedId.isBlank()) return
         val id = resolveSession(requestedId)
         if (id == sessionId && rejectDuringStop()) return
@@ -160,16 +187,20 @@ class AgentConversationController(
             try {
                 val history = service.history(id)
                 if (!accepts(expectedConversation) || read.sequence != latestHistorySequence) return@launch
+                if (serverOnly && !isPresentationCurrent(expectedPresentation)) return@launch
                 if (adapter.hasOpenRequests) {
                     setNotice("会话仍在更新，已保留当前消息。")
                 } else if (expectedContent != contentRevision) {
                     if (notice.isEmpty()) setNotice("已保留当前会话的新消息。")
                 } else {
-                    restoreHistory(history, read)
+                    restoreHistory(history, read, serverOnly)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                if (accepts(expectedConversation) && read.sequence == latestHistorySequence) setNotice("会话记录加载失败，请重试。", true)
+                if (accepts(expectedConversation) && read.sequence == latestHistorySequence) {
+                    unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
+                    setNotice("会话记录加载失败，请重试。", true)
+                }
             } finally {
                 if (accepts(expectedConversation) && read.sequence == latestHistorySequence) {
                     loading = false; changed()
@@ -387,6 +418,13 @@ class AgentConversationController(
         sessionAliases[alias] = target
         val markers = pendingStops.remove(alias)
         if (markers != null) pendingStops.getOrPut(target) { mutableSetOf() }.addAll(markers)
+        val pending = parked.remove(alias)
+        if (pending != null && target != sessionId) {
+            val merged = parked[target].orEmpty().toMutableList()
+            val seen = merged.mapTo(mutableSetOf()) { it.uiId }
+            pending.filter { seen.add(it.uiId) }.forEach(merged::add)
+            parked[target] = merged
+        }
     }
 
     /** 切会话清空旧普通状态，保留按会话记录的在途停止请求。 */
@@ -396,7 +434,10 @@ class AgentConversationController(
         conversation++
         sessionEstablished = false
         cancelLocal(); historyJob?.cancel(); historyJob = null
-        adapter.invalidate(id); adapter.messages.clear()
+        adapter.pendingRows().takeIf { it.isNotEmpty() }?.let { parked[sessionId] = it }
+        adapter.invalidate(id)
+        adapter.resumePending(parked.remove(id).orEmpty())
+        unconfirmedStart = adapter.messages.firstOrNull()?.uiId
         originalChatId = null; loading = false; clearNotice(); contentRevision++
         // 页面本身若仍可见则保留 owner，但旧上传与录音 epoch 必须失效。
         val wasAttached = attached
@@ -463,19 +504,17 @@ class AgentConversationController(
         presentation.value = AgentConversationPresentation(++revision, sessionId,
             pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing || processingRecoveryNeeded,
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
-            conversation, sessionEstablished, backgroundStatusPending)
+            conversation, sessionEstablished, backgroundStatusPending, unconfirmedStart, parked.keys.toList())
         scheduleProcessingRecovery()
     }
 
     /** 手动与静默读取共用严格身份、别名和唯一历史提交，失败不伪装成空闲。 */
-    private fun restoreHistory(history: AgentConversationHistory, read: AgentConversationHistoryContext) {
-        val restoreContext = if (history.sessionId != read.sessionId &&
-            history.metadata["client_session_id"] == JsonPrimitive(read.sessionId)) {
-            rememberAlias(read.sessionId, history.sessionId)
-            adapter.invalidate(resolveSession(history.sessionId))
-            adapter.beginHistoryRead()
-        } else read
-        val result = adapter.restoreHistory(history, restoreContext)
+    private fun restoreHistory(
+        history: AgentConversationHistory, read: AgentConversationHistoryContext, serverOnly: Boolean = false,
+    ) {
+        val canonical = resolveSession(history.sessionId)
+        val result = adapter.restoreHistory(history, read, serverOnly, canonical)
+        if (result.kind != "ignored") unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
         if (result.kind == "recoveryRequired") setNotice("会话记录身份不匹配，请重新选择会话。", true)
         else if (result.kind != "ignored") {
             (history.metadata["client_session_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }

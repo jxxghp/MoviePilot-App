@@ -651,6 +651,13 @@ fun AgentChatScreen(
                 Text("后台状态待确认", color = colors.textSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = margin, vertical = 4.dp))
             }
+            if (presentation.unconfirmedStart != null && !presentation.loading && !presentation.busy) {
+                FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { controller.openSession(activeSessionId) }) { Text("重新读取") }
+                    TextButton(onClick = { controller.showServerHistory() }) { Text("放弃未确认内容，仅看服务器记录") }
+                }
+            }
             if ((isInitialLoading || presentation.loading) && messages.isEmpty()) {
                 NativeCardListSkeleton(style = SkeletonCardStyle.ChatBubbles, count = 4,
                     contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), modifier = Modifier.weight(1f))
@@ -661,6 +668,9 @@ fun AgentChatScreen(
                         AgentWelcomeContent(resourceSearchEnabled, onSend = ::sendPrompt)
                     }
                     items(messages, key = { it.uiId }) { message ->
+                        if (message.uiId == presentation.unconfirmedStart) {
+                            Text("以下消息尚未确认保存", color = colors.textSecondary, fontSize = 12.sp)
+                        }
                         AgentConversationMessageRow(message, presentation.revision,
                             presentation.pendingChoiceIds, repository,
                             onImageClick = { if (captureOperation().isCurrent(repository)) previewImageUrl = it },
@@ -892,14 +902,15 @@ fun AgentChatScreen(
                     Text(error, color = colors.danger, fontSize = 13.sp)
                     TextButton(onClick = { scope.launch { refreshSessions() } }) { Text("重试") }
                 }
-                if (isLoadingSessions && sessions.isEmpty()) {
+                val pendingOnly = presentation.pendingSessions.filterNot { id -> sessions.any { it.sessionId == id } }
+                if (isLoadingSessions && sessions.isEmpty() && pendingOnly.isEmpty()) {
                     NativeCardListSkeleton(
                         style = SkeletonCardStyle.IconRow,
                         count = 4,
                         contentPadding = PaddingValues(0.dp),
                         scrollable = false,
                     )
-                } else if (sessions.isEmpty() && sessionsError == null) {
+                } else if (sessions.isEmpty() && sessionsError == null && pendingOnly.isEmpty()) {
                     CinematicPanel(padding = 20.dp, showsShadow = false) {
                         Text("暂无历史对话记录，发送首条消息后会自动保存会话。", color = colors.textSecondary, fontSize = 13.5.sp)
                     }
@@ -908,6 +919,11 @@ fun AgentChatScreen(
                         modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        items(pendingOnly.size) { index ->
+                            TextButton(onClick = { showHistorySheet = false; openSession(pendingOnly[index]) }) {
+                                Text("未确认对话 ${index + 1}")
+                            }
+                        }
                         items(sessions, key = { it.sessionId }) { sess ->
                             val isActive = sess.sessionId == activeSessionId
                             CinematicPanel(
@@ -948,6 +964,7 @@ fun AgentChatScreen(
                                                     if (operation.isCurrent(repository)) {
                                                         if (ok) {
                                                             sessions = sessions.filterNot { it.sessionId == sess.sessionId }
+                                                            controller.forgetDeletedSession(sess.sessionId)
                                                             if (controller.sessionId == sess.sessionId) startNewSession()
                                                         } else feedbackBanner = true to "删除会话失败，请重试。"
                                                     }

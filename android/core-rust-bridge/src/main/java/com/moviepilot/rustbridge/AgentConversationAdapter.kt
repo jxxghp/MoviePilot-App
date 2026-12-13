@@ -62,6 +62,7 @@ class AgentConversationAdapter(
     private var protectedGeneration = 0L
     private var protectedPresentationActive = false
     private val requests = mutableMapOf<String, AgentConversationRequestState>()
+    private val unconfirmed = mutableSetOf<String>()
     private val steeringUsers = mutableMapOf<String, String>()
 
     /** 明确替换旧运行；先校验身份，不能借清空登记抢占仍开放的助手。 */
@@ -79,6 +80,7 @@ class AgentConversationAdapter(
         val context = AgentConversationRunContext(
             scopeId, runId, sessionId, assistantUiId, generation = nextRequestOrder++,
         )
+        if (userUiId.isNotEmpty()) unconfirmed.add(userUiId)
         requests[runId] = AgentConversationRequestState(context, userUiId, protectedGeneration)
         activeRun = context
         return context
@@ -135,6 +137,7 @@ class AgentConversationAdapter(
     fun invalidate(sessionId: String? = null) {
         requests.clear()
         steeringUsers.clear()
+        unconfirmed.clear()
         activeRun = null
         generation++
         isProcessing = false
@@ -263,26 +266,70 @@ class AgentConversationAdapter(
     fun beginHistoryRead(): AgentConversationHistoryContext =
         AgentConversationHistoryContext(scopeId, sessionId, generation, ++historySequence)
 
-    /** 只有最后一次且仍属原会话、原撤销代次的历史读取可恢复状态。 */
-    fun restoreHistory(history: AgentConversationHistory, context: AgentConversationHistoryContext): AgentConversationApplyResult =
-        if (context.scopeId == scopeId && context.sessionId == sessionId &&
-            context.generation == generation && context.sequence == historySequence) applyHistory(history)
-        else result("ignored")
+    /** 只转移未确认行的引用，切换会话不创建额外的正文副本。 */
+    fun pendingRows(): List<AgentConversationMessage> = messages.filter { it.uiId in unconfirmed }
 
-    /** 两种受身份保护的历史读取共用同一消息集合，不维护另一份历史投影。 */
-    private fun applyHistory(history: AgentConversationHistory): AgentConversationApplyResult {
-        if (history.sessionId != sessionId) return result("recoveryRequired")
-        if (history.isProcessing && history.messages.isEmpty()) {
+    /** 恢复同一认证范围内暂存的会话，同时保留只读视图的底层列表身份。 */
+    fun resumePending(rows: List<AgentConversationMessage>) {
+        messages.clear()
+        messages.addAll(rows)
+        unconfirmed.clear()
+        rows.mapTo(unconfirmed) { it.uiId }
+    }
+
+    /** 只有最后一次且仍属原会话、原撤销代次的历史读取可恢复状态。 */
+    fun restoreHistory(
+        history: AgentConversationHistory, context: AgentConversationHistoryContext,
+        serverOnly: Boolean = false, canonical: String = sessionId,
+    ): AgentConversationApplyResult {
+        if (context.scopeId != scopeId || context.sessionId != sessionId ||
+            context.generation != generation || context.sequence != historySequence) return result("ignored")
+        if (canonical != sessionId && history.metadata["client_session_id"] != JsonPrimitive(sessionId)) {
+            return result("recoveryRequired")
+        }
+        val outcome = applyHistory(history, serverOnly, canonical)
+        if (outcome.kind == "applied" && canonical != sessionId) {
+            sessionId = canonical
+            generation++
+            requests.clear()
+            activeRun = null
+            steeringUsers.clear()
+            protectedItems.clear()
+            protectedGeneration++
+        }
+        return outcome
+    }
+
+    /** 按唯一消息身份整行替换。旧服务没有轮次回执，缺席的本地行独立保留，绝不按文本去重。 */
+    private fun applyHistory(
+        history: AgentConversationHistory, serverOnly: Boolean = false, canonical: String = sessionId,
+    ): AgentConversationApplyResult {
+        if (history.sessionId != canonical) return result("recoveryRequired")
+        if (!serverOnly && history.isProcessing && history.messages.isEmpty()) {
             isProcessing = true
             return result("applied")
         }
+        val previous = messages.associateBy { it.id }
+        if (previous.size != messages.size) return result("recoveryRequired")
+        val seen = mutableSetOf<String>()
+        val uiIds = mutableSetOf<String>()
         val restored = history.messages.map { incoming ->
-            AgentConversationCodec.cloneMessage(incoming).also { message ->
-                messages.find { it.id == message.id }?.let { message.uiId = it.uiId }
+            if (!seen.add(incoming.id)) return result("recoveryRequired")
+            val message = AgentConversationCodec.cloneMessage(incoming)
+            previous[message.id]?.let {
+                if (it.role != message.role) return result("recoveryRequired")
+                message.uiId = it.uiId
             }
+            if (!uiIds.add(message.uiId)) return result("recoveryRequired")
+            message
         }
+        val local = if (serverOnly) emptyList() else pendingRows().filter { it.id !in seen }
+        if (local.any { !uiIds.add(it.uiId) }) return result("recoveryRequired")
         messages.clear()
         messages.addAll(restored)
+        messages.addAll(local)
+        unconfirmed.clear()
+        local.mapTo(unconfirmed) { it.uiId }
         isProcessing = history.isProcessing
         return result("applied")
     }
@@ -333,7 +380,10 @@ class AgentConversationAdapter(
         if (current >= 0) {
             if (messages[current].role != "assistant") return false
             messages[current].id = wireId
-        } else messages.add(assistant(state.currentAssistantId, clock()).also { it.id = wireId })
+        } else {
+            messages.add(assistant(state.currentAssistantId, clock()).also { it.id = wireId })
+            unconfirmed.add(state.currentAssistantId)
+        }
         state.ownedAssistantIds.add(state.currentAssistantId)
         return true
     }
@@ -355,6 +405,7 @@ class AgentConversationAdapter(
             return index
         }
         messages.add(assistant(state.currentAssistantId, clock()))
+        unconfirmed.add(state.currentAssistantId)
         state.ownedAssistantIds.add(state.currentAssistantId)
         return messages.lastIndex
     }
@@ -450,6 +501,8 @@ class AgentConversationAdapter(
         if (relocated < 0) return result("recoveryRequired")
         val timestamp = number(value["createdAt"]) ?: clock()
         messages.addAll(relocated + 1, listOf(user, assistant(continuation, timestamp)))
+        unconfirmed.add(user.uiId)
+        unconfirmed.add(continuation)
         state.currentAssistantId = continuation
         state.ownedAssistantIds.add(continuation)
         return feedback("智能助手已接收你的实时补充指令。", false)
@@ -462,6 +515,7 @@ class AgentConversationAdapter(
             if (messages[existing].uiId != userId) {
                 val pending = messages.indexOfFirst { it.uiId == userId }
                 if (pending >= 0) {
+                    unconfirmed.remove(messages[existing].uiId)
                     messages[existing].uiId = userId
                     messages.removeAt(pending)
                 }
