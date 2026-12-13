@@ -533,3 +533,11 @@ HTTP 的 prepare、同行 GET/指定回执及 PUT CAS 使用严格模型、明�
 Android 基于 [#198](https://github.com/jxxghp/MoviePilot-App/pull/198) 的 `d38deec0` 接入显式协商。提交 `e2b56862` 仅在新建会话首发前准备实例，已有会话通过 GET 查询。普通消息、补充指令、选择反馈及其续流分别绑定轮次。断线后仅查询回执，保留未知和已准入的本地消息，以提交映射恢复界面身份。旧服务继续保留离页草稿和未确认内容。版本或身份冲突保留原分支，不自动重发业务请求或 PUT 历史。
 
 主机验证覆盖 11 组共享恢复序列、59 个接收端合同样例、回环 HTTP 和 Rust SSE 分帧。桥接层 573 项与 Agent 页面 18 项通过，零跳过。SSOT 同步与共享合同校验通过。证据索引为外置 `moviepilot-remediation-r08/android-history-v2-20261213/verification.json`。使用本地 NDK 27.2 覆盖运行 JVM 回归，项目 NDK 版本未改。远端 CI 单独核对。Android 设备验收按既有安排暂缓，尚未验证真实 3001、iOS 和鸿蒙版本 2 链路。R08b、B01 与原审计 39 组继续开放。
+
+### R08b iOS 版本 2 历史恢复（2026-12-14）
+
+Android [#200](https://github.com/jxxghp/MoviePilot-App/pull/200) 已合入 `f266ff93`。头提交 `fb304fcc` 的 [push](https://github.com/jxxghp/MoviePilot-App/actions/runs/49135890927) 和 [PR](https://github.com/jxxghp/MoviePilot-App/actions/runs/49136063817) 各四项作业均已通过，包含失败作业重跑。后端核对至 `645c0f9d6`，已有会话 GET 按归属打开历史保护，不创建缺失会话，生产能力仍关闭。
+
+iOS `df369528` 接入新会话首发准备、版本确认、普通消息、补充指令、选择回调及独立续流。只有已确认的选择消息可用作续流输入。流提前中断后按轮次读取历史，保留未确认消息和界面身份，不重发业务请求或整段回写。冲突保留本地分支，等待用户重新读取或明确放弃。
+
+本地通过 643 项 Swift Testing、34 项 XCTest，覆盖共享 11 组恢复序列和 59 个接收端样例。严格格式、共享合同、资源同步和模拟器构建通过。iOS 26.1 模拟器回环 HTTP 验证新会话首帧前断开、已有会话正文中断、旧版发送与历史、后台状态确认、双击选择共 5 项。首次双击选择用例在登录动画等待超时，原样单独复测通过。证据在外置 `moviepilot-remediation-r08/ios-history-v2-20261214/verification.json`。真实 3001 健康检查超时，尚无真实账号或设备验收。R08b、B01 和三端审计继续开放。

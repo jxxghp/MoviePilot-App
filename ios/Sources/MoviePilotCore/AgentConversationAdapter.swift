@@ -250,6 +250,8 @@ public struct AgentConversationMessage: Codable, Equatable, Sendable, Identifiab
   public var thinkingStartedAt: Double?
   public var thinkingElapsedMs: Double?
   public var isProtected: Bool
+  /// 仅用于内存恢复，服务端消息和持久化快照不携带客户端轮次。
+  var localTurnID: String?
   public var isUser: Bool { role == "user" }
   public var hasVisibleContent: Bool {
     !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !tools.isEmpty
@@ -331,7 +333,7 @@ public struct AgentConversationMessage: Codable, Equatable, Sendable, Identifiab
   }
 
   /// 同会话历史恢复沿用已经展示的行身份，不把 wire 身份重新当作 UI 身份。
-  fileprivate mutating func retainUIIdentity(_ id: String) {
+  mutating func retainUIIdentity(_ id: String) {
     self.id = id
   }
 
@@ -363,6 +365,20 @@ public struct AgentConversationHistory: Codable, Equatable, Sendable {
     case messages
     case isProcessing = "is_processing"
   }
+
+  /// 未协商的旧服务详情不能接收版本字段，避免绕过回执与展示水位校验。
+  public init(from decoder: Decoder) throws {
+    let markers = try decoder.container(keyedBy: HistoryMarker.self)
+    guard !markers.contains(.metadata) else { throw AgentConversationError.invalidEvent }
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    sessionID = try c.decode(String.self, forKey: .sessionID)
+    clientSessionID = try c.decodeIfPresent(String.self, forKey: .clientSessionID)
+    messages = try c.decode([AgentConversationMessage].self, forKey: .messages)
+    isProcessing = try c.decode(Bool.self, forKey: .isProcessing)
+  }
+
+  /// 只用于识别版本边界，不参与旧协议编码。
+  private enum HistoryMarker: String, CodingKey { case metadata = "history_meta" }
 }
 
 /// 一次主流请求的不可变归属，取消或切换后不能借新会话身份写入。
@@ -413,8 +429,11 @@ public struct AgentConversationAdapter: Sendable {
   private let clock: @Sendable () -> Double
   private var protectedGeneration = UUID()
   private var protectedPresentationActive = false
-  private var steeringUsers: [String: String] = [:]
+  var steeringUsers: [String: String] = [:]
   private var unconfirmed: Set<String> = []
+  var histories: [String: AgentHistoryState] = [:]
+  /// 供页面明确区分回执缺失、旧服务与会话冲突。
+  public private(set) var historyFeedback: AgentHistoryFeedback?
 
   /// 一条 HTTP 请求的归属和生命周期；不保存第二份消息投影。
   struct RequestState: Sendable {
@@ -427,6 +446,10 @@ public struct AgentConversationAdapter: Sendable {
     var ownedAssistantIDs: Set<String> = []
     var toolOwners: [String: String] = [:]
     var failed = false
+    var clientID: String?
+    var controlCandidate = false
+    var started = false
+    var confirmedSelectionID: String?
   }
 
   /// 绑定认证作用域和当前会话。
@@ -510,7 +533,7 @@ public struct AgentConversationAdapter: Sendable {
     activeRun = nil
     protectedDeliveries = []
     protectedGeneration = UUID()
-    if let sessionID { self.sessionID = sessionID }
+    if let sessionID { self.sessionID = sessionID } else { histories.removeAll() }
   }
 
   /// 页面退出后清除秘密并撤销现有流的秘密接收资格，普通流仍然有效。
@@ -581,6 +604,7 @@ public struct AgentConversationAdapter: Sendable {
     }
     let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     if raw == "[DONE]" {
+      guard state.clientID == nil || state.started else { return .recoveryRequired }
       // 旧协议的运输哨兵也是明确终态，但不伪造消息或正文。
       commitRequestState = true
       close(&state, messages: &messages, failed: false)
@@ -602,7 +626,19 @@ public struct AgentConversationAdapter: Sendable {
       "done", "error", "interaction-protected",
     ]
     guard known.contains(type) else { return .ignored }
-    let validated = try AgentConversationEventValidation.validate(type, object: object)
+    let candidate =
+      state.controlCandidate && type == "start" && object["turn"] == nil
+      && (state.channel == "steering" || controlHeader?.lowercased() == "secret-confirmation")
+    if state.clientID != nil {
+      guard state.started || ["start", "error", "interaction-protected"].contains(type) else {
+        return .recoveryRequired
+      }
+      if type == "start", state.started || object["session_id"] as? String != sessionID {
+        return .recoveryRequired
+      }
+    }
+    let validated = try AgentConversationEventValidation.validate(
+      type, object: object, versioned: state.clientID != nil && !candidate)
     // 未拥有普通助手的真实 ACK 可直接结束；已有助手不能借 steering 头跳过归属检查。
     let acknowledgement =
       state.channel == "steering" && priorChannel != "main" && state.ownedAssistantIDs.isEmpty
@@ -625,6 +661,22 @@ public struct AgentConversationAdapter: Sendable {
     {
       return .recoveryRequired
     }
+    if let turn = validated.turn {
+      guard
+        bindEvent(
+          turn, object: object, state: state, steering: validated.steeringMessage,
+          messages: &messages)
+      else { return .recoveryRequired }
+    }
+    if candidate, let id = state.clientID {
+      finishHistoryTurn(id)
+      if let user = state.userUIID {
+        messages.removeAll { $0.id == user }
+        unconfirmed.remove(user)
+      }
+      state.clientID = nil
+    }
+    if type == "start" { state.started = true }
     commitRequestState = true
     if type == "interaction-protected" {
       if protectedPresentationActive && state.protectedGeneration == protectedGeneration,
@@ -688,7 +740,8 @@ public struct AgentConversationAdapter: Sendable {
       return .applied
     case "steering":
       guard object["status"] as? String == "applied" else { return .ignored }
-      guard let user = validated.steeringMessage else { throw AgentConversationError.invalidEvent }
+      guard var user = validated.steeringMessage else { throw AgentConversationError.invalidEvent }
+      user.localTurnID = validated.turn?.receipt.clientID
       return applySteering(object, user: user, state: &state, messages: &messages)
     case "done":
       let content = Self.string(object["message"]) ?? Self.string(object["content"])
@@ -747,6 +800,52 @@ public struct AgentConversationAdapter: Sendable {
     unconfirmed = Set(rows.map(\.id))
   }
 
+  /// 仅在整份快照通过核验后一次提交版本、消息、会话归属及本地分支。
+  public mutating func restoreSnapshot(
+    _ snapshot: AgentHistorySnapshot, requestedSessionID: String, serverOnly: Bool = false,
+    messages: inout [AgentConversationMessage]
+  ) -> AgentConversationApplyResult {
+    historyFeedback = nil
+    let detail = snapshot.detail
+    guard let metadata = snapshot.metadata else {
+      let result = restoreHistory(
+        detail, requestedSessionID: requestedSessionID, serverOnly: serverOnly, messages: &messages)
+      if result == .applied && !unconfirmed.isEmpty { historyFeedback = .legacy }
+      return result
+    }
+    guard sessionID == requestedSessionID, detail.resolves(requestedSessionID: sessionID),
+      sessionID == detail.sessionID
+        || (histories[sessionID] == nil && histories[detail.sessionID] == nil)
+    else { return .recoveryRequired }
+    var state =
+      histories[detail.sessionID]
+      ?? AgentHistoryState(epoch: metadata.epoch, revision: metadata.revision)
+    let same = state.epoch == metadata.epoch
+    if !same {
+      guard serverOnly else {
+        historyFeedback = .epochConflict
+        return .recoveryRequired
+      }
+      state = AgentHistoryState(epoch: metadata.epoch, revision: metadata.revision)
+    }
+    if AgentHistoryProtocol.older(metadata.revision, than: state.revision) { return .ignored }
+    if state.conflicts(with: detail.messages, revision: metadata.revision) {
+      historyFeedback = .revisionConflict
+      return .recoveryRequired
+    }
+    guard
+      let restored = state.merge(
+        detail.messages, metadata: metadata, previous: same ? messages : [],
+        local: serverOnly ? [] : pendingRows(in: messages), serverOnly: serverOnly)
+    else { return .recoveryRequired }
+    if snapshot.hasUnknownReceipt && !serverOnly { historyFeedback = .unknown }
+    histories[detail.sessionID] = state
+    sessionID = detail.sessionID
+    messages = restored.rows
+    unconfirmed = restored.pending
+    return .applied
+  }
+
   /// 原子恢复服务端历史：仅按精确消息 ID 整行替换，缺席的本地未确认行单独保留；重复 ID、角色冲突或非法别名整次拒绝。
   public mutating func restoreHistory(
     _ history: AgentConversationHistory,
@@ -757,7 +856,10 @@ public struct AgentConversationAdapter: Sendable {
     guard sessionID == requestedSessionID,
       history.resolves(requestedSessionID: requestedSessionID)
     else { return .recoveryRequired }
-    if !serverOnly && history.isProcessing && history.messages.isEmpty {
+    guard histories[sessionID] == nil, histories[history.sessionID] == nil else {
+      return .recoveryRequired
+    }
+    if !serverOnly && (history.isProcessing || !unconfirmed.isEmpty) && history.messages.isEmpty {
       sessionID = history.sessionID
       return .applied
     }
@@ -834,9 +936,11 @@ public struct AgentConversationAdapter: Sendable {
     }
     if let current = messages.firstIndex(where: { $0.id == state.currentAssistantID }) {
       messages[current].wireID = wireID
+      messages[current].localTurnID = state.clientID
     } else {
       var message = Self.assistant(id: state.currentAssistantID, createdAt: clock())
       message.wireID = wireID
+      message.localTurnID = state.clientID
       messages.append(message)
       unconfirmed.insert(state.currentAssistantID)
     }
@@ -860,7 +964,9 @@ public struct AgentConversationAdapter: Sendable {
       state.ownedAssistantIDs.insert(messages[index].id)
       return index
     }
-    messages.append(Self.assistant(id: state.currentAssistantID, createdAt: clock()))
+    var assistant = Self.assistant(id: state.currentAssistantID, createdAt: clock())
+    assistant.localTurnID = state.clientID
+    messages.append(assistant)
     unconfirmed.insert(state.currentAssistantID)
     state.ownedAssistantIDs.insert(state.currentAssistantID)
     return messages.count - 1
@@ -970,7 +1076,9 @@ public struct AgentConversationAdapter: Sendable {
     messages[old].status = messages[old].status == "error" ? "error" : "done"
     var user = incomingUser
     user.steeringMessageID = steeringID
-    let pendingID = steeringUsers[steeringID]
+    let pendingID =
+      user.localTurnID.flatMap { id in messages.first { $0.localTurnID == id && $0.isUser }?.id }
+      ?? steeringUsers[steeringID]
     if let pendingID, let local = messages.firstIndex(where: { $0.id == pendingID }) {
       user.retainUIIdentity(messages[local].id)
       messages.remove(at: local)
@@ -981,7 +1089,9 @@ public struct AgentConversationAdapter: Sendable {
     }
     messages.insert(user, at: relocated + 1)
     let timestamp = (object["createdAt"] as? Double) ?? clock()
-    messages.insert(Self.assistant(id: continuation, createdAt: timestamp), at: relocated + 2)
+    var next = Self.assistant(id: continuation, createdAt: timestamp)
+    next.localTurnID = user.localTurnID
+    messages.insert(next, at: relocated + 2)
     unconfirmed.insert(user.id)
     unconfirmed.insert(continuation)
     state.currentAssistantID = continuation
