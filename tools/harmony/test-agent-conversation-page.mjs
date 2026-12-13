@@ -58,6 +58,7 @@ function harness(t, catalogs = {}) {
     photo: undefined, document: undefined, recorder: undefined,
   }
   const service = {
+    supportsAgentHistory: async () => false,
     agentConversationScopeID: () => state.scope,
     fetchAgentSessionDetail: async id => {
       state.historyReads.push(id)

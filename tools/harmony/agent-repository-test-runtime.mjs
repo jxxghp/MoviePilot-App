@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
-import { controlledTimers, root } from './agent-conversation-test-runtime.mjs'
+import { controlledTimers, root, historyUtil, cryptoFramework } from './agent-conversation-test-runtime.mjs'
 
 const require = createRequire(import.meta.url)
 const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
@@ -57,7 +57,7 @@ export function agentRepositoryRuntime({ actualController = false, applicationFo
   const util = { TextDecoder: { create() {
     const decoder = new TextDecoder()
     return { decodeToString: (bytes, options) => decoder.decode(bytes, options) }
-  } }, TextEncoder }
+  } }, ...historyUtil }
   /** 仅记录构造和撤销次数；需要组合行为时改为加载真实 Controller。 */
   class Controller {
     /** 保存真实仓库边界及构造时的认证归属。 */
@@ -68,19 +68,21 @@ export function agentRepositoryRuntime({ actualController = false, applicationFo
     setApplicationForeground(active) { this.applicationForeground = active }
   }
   const stubs = {
+    '@kit.CryptoArchitectureKit': { cryptoFramework },
     '@kit.NetworkKit': { http }, '@kit.ArkTS': { util }, '@kit.ImageKit': {}, '@kit.CoreFileKit': { fileIo: {} },
     '../bridge/RustCoreBridge': { RustCoreBridge: rust },
     '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ invalidateAuthWrites() {} }) } },
     './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => ({ hydrateOrigin: async () => {} }) } },
   }
   if (!actualController) stubs['./AgentConversationController'] = { AgentConversationController: Controller }
-  const actual = new Set(['AgentConversationModel', 'AgentConversationAdapter', 'AgentConversationCallbacks',
+  const actual = new Set(['AgentHistoryProtocol', 'AgentHistoryRecovery', 'AgentConversationModel', 'AgentConversationAdapter', 'AgentConversationCallbacks',
     'AgentConversationController', 'NativeRcpTransport', 'NativeSseParser'])
   /** 仅实际模块白名单执行递归导入，其余不参与此边界的系统依赖为空。 */
   function load(relative) {
     if (modules.has(relative)) return modules.get(relative)
     const exports = {}; modules.set(relative, exports)
     vm.runInNewContext(compile(relative), { exports, Uint8Array, ArrayBuffer,
+      canIUse: name => name === 'SystemCapability.Security.CryptoFramework.MessageDigest',
       setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
       require(name) {

@@ -75,7 +75,7 @@ class AgentHistoryRecoveryTest(private val name: String, private val sequence: J
         fun cases(): List<Array<Any>> {
             val input = AgentHistoryRecoveryTest::class.java.classLoader!!.getResourceAsStream("contracts/agent-conversation-v2.json")!!
             val sequences = input.bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject.getValue("sequences").jsonArray }
-            check(sequences.size >= 11)
+            check(sequences.size >= 12)
             return sequences.map { arrayOf(it.jsonObject.getValue("id").jsonPrimitive.content, it.jsonObject) }
         }
     }

@@ -21,7 +21,7 @@ function deferred() { let resolve; const promise = new Promise(done => { resolve
 
 /** 只加载仓库新增的纯会话依赖，其它未声明导入仍然失败。 */
 const agentPureImports = new Set(['./AgentConversationModel', './AgentConversationAdapter',
-  './AgentConversationCallbacks', './AgentConversationController'])
+  './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery'])
 
 /** 只替换系统边界；生产方法与白名单内纯依赖由 SDK 编译后递归执行。 */
 function compile(code, mocks = {}, globals = {}, pureModules = new Map()) {
@@ -82,7 +82,7 @@ function repositoryHarness(store, execute = async url => ({ status: 200, body: u
   }
   const storage = new Map()
   const { MoviePilotRepository } = compile(source(api + 'api/MoviePilotRepository.ets'), {
-    '@kit.ImageKit': {}, '@kit.ArkTS': { util: {} },
+    '@kit.ImageKit': {}, '@kit.ArkTS': { util: {} }, '@kit.CryptoArchitectureKit': {},
     './NativePasskeyAuthenticator': { NativePasskeyAuthenticator: { errorMessage: () => 'failed' } },
     './NativePasskeyProtocol': { NativePasskeyProtocol: { parse: async () => ({ optionsJson: '{}' }) } },
     '../bridge/RustCoreBridge': { RustCoreBridge: {

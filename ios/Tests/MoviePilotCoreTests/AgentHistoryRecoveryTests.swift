@@ -60,10 +60,11 @@ struct AgentHistoryRecoveryTests {
     "pending-nonempty-true", "pending-nonempty-false", "done-before-commit", "stale-revision",
     "same-revision-conflict", "epoch-conflict", "unknown-receipt", "same-text-distinct-turns",
     "committed-then-deleted", "full-empty-replacement", "legacy-unconfirmed",
+    "choice-follow-up-receipts",
   ])
   func sharedRecovery(_ scenario: String) throws {
     let sequences = try fixtures("sequences")
-    #expect(sequences.count == 11)
+    #expect(sequences.count == 12)
     let sequence = try #require(sequences.first { $0["id"] as? String == "agent-v2-" + scenario })
     let initial = try #require(sequence["initial"] as? Object)
     let revision = try #require(initial["display_revision"] as? String)
@@ -108,10 +109,13 @@ struct AgentHistoryRecoveryTests {
       } else {
         let query = try #require(step["requested_client_turn_ids"] as? [String])
         let outstanding = adapter.nextHistoryQuery()
-        if scenario == "committed-then-deleted" {
+        if scenario == "committed-then-deleted" || scenario == "choice-follow-up-receipts" {
           // 主动复查已经完成的轮次时，客户端待查队列为空。
           #expect(outstanding.isEmpty)
-          #expect(query == [client])
+          #expect(
+            query
+              == (scenario == "committed-then-deleted"
+                ? [client] : [client, "00000000-0000-4000-8000-000000000004"]))
         } else {
           #expect(outstanding == query)
         }
@@ -175,7 +179,7 @@ struct AgentHistoryRecoveryTests {
     }
   }
 
-  /// 与 Android 相同的 59 条接收端样例，涵盖缺失、非法版本、身份重用及私有字段。
+  /// 三端共享的接收端样例，涵盖缺失、非法版本、身份重用及私有字段。
   @Test func sharedWireCases() throws {
     var count = 0
     for fixture in try fixtures("cases") {
@@ -220,7 +224,7 @@ struct AgentHistoryRecoveryTests {
       count += 1
       #expect(valid == fixture["valid"] as? Bool, "\(name)")
     }
-    #expect(count == 59)
+    #expect(count == 60)
   }
 
   /// 回调反馈和续流各自使用独立轮次，只有已确认的选择消息可复用，清空后也不复活它。

@@ -123,7 +123,12 @@ function harness(t, { foreground = true, mounted = true } = {}) {
 
 /** 启动真实 Repository POST SSE，并通过实际 HTTP ABI确认响应类型。 */
 async function start(h, text = 'synthetic ordinary request') {
-  assert.equal(await h.controller.send(text, []), true)
+  const sending = h.controller.send(text, [])
+  const request = h.clients.at(-1)
+  if (request.url.endsWith('/history-capabilities')) {
+    request.resolve({ responseCode: 404, result: '', header: {} })
+  }
+  assert.equal(await sending, true)
   const client = h.clients.at(-1)
   assert.equal(client.options.method, 'POST')
   assert.ok(client.url.endsWith('/message/agent/stream'))

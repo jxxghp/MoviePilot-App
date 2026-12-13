@@ -1,3 +1,4 @@
+import { AgentHistoryProtocol } from './AgentHistoryProtocol';
 import { AgentConversationAdapter } from './AgentConversationAdapter';
 import {
   AgentConversationCodec, AgentConversationChoice, AgentConversationSelection
@@ -37,12 +38,15 @@ export interface AgentConversationCallbackReceipt {
   success: boolean;
   message: string;
   data?: AgentConversationCallbackData;
+  revision?: string;
+  confirmedSelectionID?: string;
 }
 
 /** 仅首次成功领取产生续发效果；调用方不能把重放或拒收当成再次执行指令。 */
 export interface AgentConversationCallbackOutcome {
   kind: string;
   effectID?: string;
+  confirmedSelectionID?: string;
   payload?: Record<string, Object>;
   message?: string;
 }
@@ -115,9 +119,12 @@ export class AgentConversationCallbacks {
   }
 
   /** 先验证完整回执和归属，再原子推进卡片及最多一次续流效果。 */
-  applyEnvelope(raw: Object, transaction: AgentConversationCallbackTransaction): AgentConversationCallbackOutcome {
+  applyEnvelope(raw: Object, transaction: AgentConversationCallbackTransaction, clientID: string = ''): AgentConversationCallbackOutcome {
     if (!this.isCurrent(transaction)) { return { kind: 'rejected' }; }
-    const receipt = AgentConversationCallbacks.decodeEnvelope(raw);
+    const state = this.adapter.history;
+    if (clientID && !state) throw new Error('选择会话实例缺失');
+    const receipt = clientID && state ? AgentConversationCallbacks.decodeVersioned(raw, clientID, state.epoch, state.revision) :
+      AgentConversationCallbacks.decodeEnvelope(raw);
     if (!receipt.success) {
       this.cancel(transaction);
       return { kind: 'businessFailure', message: receipt.message };
@@ -184,10 +191,45 @@ export class AgentConversationCallbacks {
       if (selection) { followUp['choice_selection'] = selection; }
       payload = followUp;
     }
+    if (receipt.revision) state?.observe(receipt.revision);
     message.choices[cardIndex] = choice;
     this.consumed.add(transaction.choiceID);
     this.transactions.delete(transaction.choiceID);
-    return payload ? { kind: 'followUp', effectID: transaction.id, payload: payload } : { kind: 'feedbackOnly' };
+    if (!payload) return { kind: 'feedbackOnly' };
+    const outcome: AgentConversationCallbackOutcome = { kind: 'followUp', effectID: transaction.id, payload: payload };
+    if (receipt.confirmedSelectionID) outcome.confirmedSelectionID = receipt.confirmedSelectionID;
+    return outcome;
+  }
+
+  /** 只有同会话已提交的选择才可授权对应续流，传统按钮只转换文本。 */
+  static decodeVersioned(raw: Object, clientID: string, epoch: string, revision: string): AgentConversationCallbackReceipt {
+    const envelope = AgentConversationCallbacks.object(raw);
+    if (envelope['success'] === false) {
+      if (envelope['data'] !== null || !envelope['message']) throw new Error('选择失败回执无效');
+      return AgentConversationCallbacks.decodeEnvelope(raw);
+    }
+    const data = AgentConversationCallbacks.object(envelope['data']);
+    const normalized = AgentHistoryProtocol.without(envelope, ['data']);
+    const fields = AgentHistoryProtocol.without(data, ['history_meta', 'selection_message_id']);
+    normalized['data'] = fields;
+    if (data['traditional'] === true) {
+      AgentConversationCallbacks.keys(data, ['traditional', 'message', 'display_message', 'original_message_id', 'original_chat_id']);
+      fields['already_selected'] = false;
+      fields['display_message'] = data['display_message'] ?? '';
+      return AgentConversationCallbacks.decodeEnvelope(normalized);
+    }
+    const meta = AgentHistoryProtocol.metadata(data['history_meta'], [clientID]);
+    const receipt = meta.receipts[0];
+    const id = data['selection_message_id'] as string;
+    if (meta.epoch !== epoch || AgentHistoryProtocol.older(meta.revision, revision) || !receipt.commitRevision ||
+      !receipt.messageIDs.includes(id) || !fields['choice_selection'] || !fields['feedback'] ||
+      typeof fields['session_id'] !== 'string' || !(fields['session_id'] as string).trim()) {
+      throw new Error('选择回执归属不符');
+    }
+    const result = AgentConversationCallbacks.decodeEnvelope(normalized);
+    result.revision = meta.revision;
+    result.confirmedSelectionID = id;
+    return result;
   }
 
   /** 严格区分业务失败、畸形信封和有效回执，不以 HTTP 2xx 推进选择。 */
