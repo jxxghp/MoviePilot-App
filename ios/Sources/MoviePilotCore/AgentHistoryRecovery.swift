@@ -147,7 +147,14 @@ extension AgentConversationAdapter {
   public var hasPendingTurns: Bool { histories[sessionID]?.pending.isEmpty == false }
 
   /// 删除仅限指定会话，切换会话时保留待确认身份。
-  public mutating func forgetHistory(_ id: String) { histories.removeValue(forKey: id) }
+  public mutating func forgetHistory(_ id: String) {
+    histories.removeValue(forKey: id)
+    interruptedChoices.removeValue(forKey: id)
+    if id == sessionID {
+      readyChoices.removeAll()
+      for key in Array(requests.keys) { requests[key]?.choice = nil }
+    }
+  }
 
   /// 查询只读回执，保留创建顺序。
   public mutating func nextHistoryQuery() -> [String] { histories[sessionID]?.nextQuery() ?? [] }
@@ -155,14 +162,26 @@ extension AgentConversationAdapter {
   /// 为选择或流式请求创建一次性输入身份及匹配的展示实例前置条件。
   public mutating func beginHistoryTurn(
     _ payload: [String: JSONValue], context: AgentConversationRunContext? = nil,
-    messages: inout [AgentConversationMessage], clientID: String = UUID().uuidString.lowercased()
+    messages: inout [AgentConversationMessage],
+    clientID suppliedID: String = UUID().uuidString.lowercased()
   ) throws -> [String: JSONValue] {
-    guard var history = histories[sessionID], !history.pending.contains(clientID),
+    let prior = context.flatMap { requests[$0.runID]?.choice?.turnID }
+    let clientID = prior ?? suppliedID
+    guard var history = histories[sessionID],
+      prior == nil ? !history.pending.contains(clientID) : isUnboundChoiceTurn(clientID),
       AgentHistoryProtocol.isUUID(clientID)
     else { throw AgentConversationError.invalidEvent }
     if let context {
       guard isRequestOpen(context), var request = requests[context.runID], request.clientID == nil
       else { throw AgentConversationError.invalidEvent }
+      if var command = request.choice {
+        guard command.epoch == history.epoch, command.transaction.sessionID == sessionID,
+          request.userUIID == nil, command.payload == payload
+        else { throw AgentConversationError.invalidEvent }
+        command.turnID = clientID
+        request.choice = command
+        request.confirmedSelectionID = command.selectionID
+      }
       if let userID = request.userUIID {
         guard let index = messages.firstIndex(where: { $0.id == userID && $0.isUser }) else {
           throw AgentConversationError.invalidEvent
@@ -172,17 +191,19 @@ extension AgentConversationAdapter {
       if request.userUIID == nil, case .object(let selection) = payload["choice_selection"],
         case .string(let choiceID) = selection["choice_id"]
       {
-        request.confirmedSelectionID = history.selections.removeValue(forKey: choiceID)
+        let confirmed = history.selections.removeValue(forKey: choiceID)
+        if request.choice == nil { request.confirmedSelectionID = confirmed }
       }
       request.clientID = clientID
       request.controlCandidate =
-        (payload["text"] == .string("确认") || payload["text"] == .string("取消"))
+        request.choice == nil
+        && (payload["text"] == .string("确认") || payload["text"] == .string("取消"))
         && ["images", "audio_refs", "files"].allSatisfy {
           payload[$0] == nil || payload[$0] == .array([])
         }
       requests[context.runID] = request
     }
-    history.pending.append(clientID)
+    if prior == nil { history.pending.append(clientID) }
     histories[sessionID] = history
     var result = payload
     result["session_id"] = .string(sessionID)
@@ -290,7 +311,8 @@ extension AgentConversationAdapter {
     }
     let data = try JSONDecoder().decode(
       AgentConversationCallbackData.self, from: JSONSerialization.data(withJSONObject: fields))
-    let result = try applyCallback(data, transaction: transaction, messages: &messages)
+    let result = try applyCallback(
+      data, transaction: transaction, messages: &messages, selectionID: selectionID)
     if case .rejected = result { return result }
     if let version { histories[sessionID]?.observe(version) }
     if case .followUp = result, let selectionID {

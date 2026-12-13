@@ -404,6 +404,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "music-disabled-refreshed",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
+                    "agent-callback-resume", "agent-callback-claimed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
                     "agent-steering-ack-explicit-done", "agent-steering-ack-explicit-error",
                     "agent-steering-ack-direct-done", "agent-steering-ack-direct-error",
@@ -3002,6 +3003,15 @@ export async function get(moduleName) {
             "original_chat_id": "traditional-chat-fixture" if traditional else None,
             "choice_selection": None if traditional else selection, "feedback": None if traditional else feedback,
         }
+        if mode in {"agent-callback-resume", "agent-callback-claimed"}:
+            with self.server.lock:
+                # 选择反馈已落库，客户端重新读取时收到不再包含按钮的原卡片。
+                card = profile["agent_sessions"][0]["messages"][1]["choices"][0]
+                card.update({key: value for key, value in feedback.items() if key != "request_id"})
+                card["status"] = "selected"
+                if profile["counts"]["POST api/v1/message/agent/callback"] > 1:
+                    data["already_selected"] = mode == "agent-callback-claimed"
+                    profile["counts"]["agent-rechecked"] += 1
         if mode == "agent-callback-traditional-null":
             # 传统来源可显式清空，不能被客户端缺省来源和旧卡片展示值补回。
             data.update({
@@ -3347,6 +3357,13 @@ export async function get(moduleName) {
                         "selected_label": None, "selected_value": None, "selected_description": None,
                         "buttons": [], "button_rows": [],
                     }
+            if mode in {"agent-callback-resume", "agent-callback-claimed"} and ordinal == 1:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                return
             # 继续使用普通真实 SSE，断言由 UI 请求计数负责，夹具不会替客户端构造正确载荷。
         if mode.startswith("agent-steering-ack") or mode in {"agent-steering-fallback", "agent-protected", "agent-malformed-event",
                     "agent-foreign-done", "agent-foreign-error"}:

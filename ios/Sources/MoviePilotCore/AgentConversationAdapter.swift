@@ -425,6 +425,8 @@ public struct AgentConversationAdapter: Sendable {
   var requests: [String: RequestState] = [:]
   var callbackTransactions: [String: AgentConversationCallbackTransaction] = [:]
   var consumedChoices: Set<String> = []
+  var readyChoices: [String: AgentConversationFollowUp] = [:]
+  var interruptedChoices: [String: [String: AgentConversationFollowUp]] = [:]
   private var nextOrder = 0
   private let clock: @Sendable () -> Double
   private var protectedGeneration = UUID()
@@ -450,6 +452,7 @@ public struct AgentConversationAdapter: Sendable {
     var controlCandidate = false
     var started = false
     var confirmedSelectionID: String?
+    var choice: AgentConversationFollowUp?
   }
 
   /// 绑定认证作用域和当前会话。
@@ -503,15 +506,17 @@ public struct AgentConversationAdapter: Sendable {
       requests[runID] = state
     }
     callbackTransactions = [:]
+    readyChoices.removeAll()
     protectedDeliveries = []
     protectedGeneration = UUID()
   }
 
   /// 请求取消或被替换时仅终止其拥有的活动项，正文、历史及既有成功和失败结果保持原样。
-  private func retire(
+  private mutating func retire(
     _ state: inout RequestState, messages: inout [AgentConversationMessage]
   ) {
     guard state.open else { return }
+    finishChoice(&state, interrupted: true)
     state.open = false
     for index in messages.indices where state.ownedAssistantIDs.contains(messages[index].id) {
       if messages[index].status == "streaming" { messages[index].status = "cancelled" }
@@ -528,6 +533,8 @@ public struct AgentConversationAdapter: Sendable {
     requests = [:]
     callbackTransactions = [:]
     consumedChoices = []
+    readyChoices.removeAll()
+    if sessionID == nil { interruptedChoices.removeAll() }
     steeringUsers = [:]
     unconfirmed = []
     activeRun = nil
@@ -700,9 +707,11 @@ public struct AgentConversationAdapter: Sendable {
         }
         return .ignored
       case "done":
+        finishChoice(&state, interrupted: false)
         state.open = false
         return .applied
       case "error":
+        finishChoice(&state, interrupted: true)
         state.open = false
         return .feedback(Self.errorText(object), isError: true)
       default: return .ignored
@@ -841,6 +850,14 @@ public struct AgentConversationAdapter: Sendable {
     if snapshot.hasUnknownReceipt && !serverOnly { historyFeedback = .unknown }
     histories[detail.sessionID] = state
     sessionID = detail.sessionID
+    if serverOnly {
+      interruptedChoices.removeValue(forKey: sessionID)
+    } else {
+      let committed = Set(metadata.receipts.filter { $0.commitRevision != nil }.map(\.clientID))
+      interruptedChoices[sessionID] = interruptedChoices[sessionID]?.filter { _, command in
+        command.turnID.map { !committed.contains($0) } ?? true
+      }
+    }
     messages = restored.rows
     unconfirmed = restored.pending
     return .applied
@@ -891,6 +908,7 @@ public struct AgentConversationAdapter: Sendable {
       guard seenUIIDs.insert(row.id).inserted else { return .recoveryRequired }
     }
     sessionID = history.sessionID
+    if serverOnly { interruptedChoices.removeValue(forKey: sessionID) }
     messages = restored + local
     unconfirmed = Set(local.map(\.id))
     return .applied
@@ -1118,9 +1136,10 @@ public struct AgentConversationAdapter: Sendable {
   }
 
   /// 终态只修改本次请求的助手，保留已结束工具和其他请求状态。
-  private func close(
+  private mutating func close(
     _ state: inout RequestState, messages: inout [AgentConversationMessage], failed: Bool
   ) {
+    finishChoice(&state, interrupted: failed)
     state.open = false
     state.failed = failed
     for index in messages.indices where state.ownedAssistantIDs.contains(messages[index].id) {

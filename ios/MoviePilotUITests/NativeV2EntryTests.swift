@@ -2859,6 +2859,51 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 首帧前断开，原卡片去除按钮后仍可主动核对未领取选择。
+  func testNativeAgentInterruptedChoiceResumesOnce() async throws {
+    try await verifyInterruptedChoice(claimed: false)
+  }
+
+  /// 已领取的执行只恢复记录，不能第二次提交同一命令。
+  func testNativeAgentClaimedChoiceDoesNotResume() async throws {
+    try await verifyInterruptedChoice(claimed: true)
+  }
+
+  /// 通过实际选择按钮和复查入口核对两次回调与每次续流的完整载荷。
+  private func verifyInterruptedChoice(claimed: Bool) async throws {
+    let app = try await signInToNativeBusiness(
+      mode: claimed ? "agent-callback-claimed" : "agent-callback-resume")
+    defer { app.terminate() }
+    let choice = try await openAgentFixtureChoice(app)
+    choice.tap()
+    let recovery = app.buttons["native-agent-recover-agent-choice-fixture"]
+    XCTAssertTrue(recovery.waitForExistence(timeout: 10))
+    XCTAssertTrue(recovery.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    XCTAssertTrue(app.staticTexts["已选择：合成选项"].exists)
+    let initial = try await stats()
+    XCTAssertEqual(initial["a"]?["POST api/v1/message/agent/callback"], 1)
+    XCTAssertEqual(initial["a"]?["POST api/v1/message/agent/stream"], 1)
+    recovery.doubleTap()
+    try await waitForAgentFixtureCount("agent-rechecked")
+    XCTAssertTrue(recovery.waitForNonExistence(timeout: 8))
+    if !claimed {
+      XCTAssertTrue(
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已收到「合成后续命令」"))
+          .firstMatch.waitForExistence(timeout: 10))
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/callback"], 2)
+    XCTAssertEqual(counts["a"]?["agent-rechecked"], 1)
+    for key in [
+      "POST api/v1/message/agent/stream", "agent-followup-selection-complete",
+      "agent-followup-echo-false", "agent-followup-original-m2", "agent-followup-session-sess-1",
+    ] {
+      XCTAssertEqual(counts["a"]?[key], claimed ? 1 : 2)
+    }
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 传统回调保留回执返回的原聊天字段；不代表当前页面已从真实历史取得该来源。
   func testNativeAgentTraditionalCallbackKeepsOriginalChat() async throws {
     let app = try await signInToNativeBusiness(mode: "agent-callback-traditional")

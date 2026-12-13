@@ -6,6 +6,61 @@ import Testing
 /// 严格服务端回执、过期事务和单次续发效果的生产边界回归。
 @Suite("Agent 选择回调事务")
 struct AgentConversationCallbackTests {
+  /// 回调明确清空按钮后，只有选值和文案仍匹配的原卡片可复查，已领取时不再续发。
+  @Test(arguments: ["resume", "claimed", "changed", "missing", "different-label"])
+  func interruptedChoiceWithClearedButtons(_ variant: String) throws {
+    var adapter = makeAdapter()
+    var messages = try initialMessages()
+    let pending = adapter.beginCallback(
+      choiceID: "c", messageUIID: "wire", callbackData: "select-a")
+    var value = valid()
+    var fields = feedback()
+    fields["buttons"] = .array([])
+    fields["button_rows"] = .array([])
+    value["feedback"] = .object(fields)
+    let outcome = try adapter.applyCallback(
+      callback(value), transaction: #require(pending), messages: &messages)
+    guard case .followUp(let command) = outcome else {
+      Issue.record("没有领取选择续流")
+      return
+    }
+    let request = adapter.registerFollowUp(command, assistantUIID: "reply", messages: &messages)
+    let context = try #require(request)
+    let duplicate = adapter.registerFollowUp(
+      command, assistantUIID: "duplicate", messages: &messages)
+    #expect(duplicate == nil)
+    _ = adapter.finishRequest(context: context, messages: &messages)
+    #expect(messages[0].choices[0].buttons.isEmpty)
+    if variant == "changed" { messages[0].choices[0].selectedValue = "another" }
+    if variant == "missing" { messages[0].choices[0].selectedValue = nil }
+    if variant == "different-label" { messages[0].choices[0].selectedLabel = "B" }
+    let action = adapter.choiceRecovery(choiceID: "c", messageUIID: "wire", messages: messages)
+    let check = adapter.beginChoiceRecheck(choiceID: "c", messageUIID: "wire", messages: messages)
+    if variant != "resume" && variant != "claimed" {
+      #expect(action == .readOnly)
+      #expect(check == nil)
+      return
+    }
+    #expect(action == .recheck)
+    let transaction = try #require(check)
+    #expect(transaction.callbackData == "select-a")
+    #expect(transaction.id != command.effectID)
+    let doubleTap = adapter.beginChoiceRecheck(
+      choiceID: "c", messageUIID: "wire", messages: messages)
+    #expect(doubleTap == nil)
+    value["already_selected"] = .bool(variant == "claimed")
+    let result = try adapter.applyCallback(
+      callback(value), transaction: transaction, messages: &messages)
+    if variant == "claimed" {
+      #expect(result == .feedbackOnly)
+    } else if case .followUp(let resumed) = result {
+      #expect(resumed.payload == command.payload)
+    } else {
+      Issue.record("未领取的选择无法继续")
+    }
+    #expect(!adapter.hasRecoverableChoice)
+  }
+
   /// 完整反馈保存到选择卡，续发使用 false echo 和原 wire 来源。
   @Test func selectedReceiptAndFollowUpConsumedOnce() throws {
     var adapter = makeAdapter()
