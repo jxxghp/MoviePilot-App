@@ -113,16 +113,31 @@ export class AgentConversationCallbacks {
     return transaction;
   }
 
+  /** 复查前后都核对原卡片。服务端清空按钮后，必须用明确的已选状态、选值与文字共同确认。 */
+  matches(delivery: AgentChoiceDelivery, messageUIID: string): boolean {
+    const original = delivery.transaction;
+    if (original.scopeID !== this.adapter.getScopeID() || original.sessionID !== this.adapter.getSessionID() ||
+      delivery.epoch !== this.adapter.history?.epoch) return false;
+    const message = this.adapter.messages.find(item => item.uiId === messageUIID &&
+      item.id === delivery.messageID && item.role === 'assistant');
+    const cards = message?.choices.filter(item => item.id === original.choiceID);
+    if (!cards || cards.length !== 1) return false;
+    const card = cards[0];
+    const hasOriginal = AgentConversationCallbacks.hasButton(card, original.callbackData);
+    if (delivery.traditional) return hasOriginal;
+    if ((card.selected_value != null && card.selected_value !== delivery.value) ||
+      (card.selected_label != null && card.selected_label !== delivery.label)) return false;
+    return hasOriginal || (card.buttons.length === 0 && card.button_rows.every(row => row.length === 0) &&
+      card.status === 'selected' && !!card.selected_value && !!card.selected_label);
+  }
+
   /** 只允许原会话原消息的首次按钮复查。已消费标志始终保留，普通点击不能改选。 */
   beginRecovery(delivery: AgentChoiceDelivery): AgentConversationCallbackTransaction | undefined {
     this.synchronize();
     const original = delivery.transaction;
-    if (delivery.traditional || original.scopeID !== this.scopeID || original.sessionID !== this.sessionID ||
-      delivery.epoch !== this.adapter.history?.epoch || this.transactions.has(original.choiceID)) return undefined;
+    if (delivery.traditional || this.transactions.has(original.choiceID)) return undefined;
     const message = this.adapter.messages.find(item => item.id === delivery.messageID && item.role === 'assistant');
-    const card = message?.choices.find(item => item.id === original.choiceID);
-    if (!message || !card || !AgentConversationCallbacks.hasButton(card, original.callbackData) ||
-      (card.selected_value != null && card.selected_value !== delivery.value)) return undefined;
+    if (!message || !this.matches(delivery, message.uiId)) return undefined;
     const transaction: AgentConversationCallbackTransaction = {
       id: 'callback_' + this.nextID++, choiceID: original.choiceID, messageUIID: message.uiId,
       callbackData: original.callbackData, scopeID: this.scopeID, sessionID: this.sessionID,
@@ -171,7 +186,9 @@ export class AgentConversationCallbacks {
     if (index < 0) { throw new Error('AGENT_CALLBACK_INVALID'); }
     const message = this.adapter.messages[index];
     const cardIndex = message.choices.findIndex(item => item.id === transaction.choiceID);
-    if (cardIndex < 0 || !AgentConversationCallbacks.hasButton(message.choices[cardIndex], transaction.callbackData)) {
+    const prior = transaction.recovery;
+    if (cardIndex < 0 || (prior ? !this.matches(prior, transaction.messageUIID) :
+      !AgentConversationCallbacks.hasButton(message.choices[cardIndex], transaction.callbackData))) {
       throw new Error('AGENT_CALLBACK_INVALID');
     }
     const feedback = data.feedback;
@@ -192,7 +209,6 @@ export class AgentConversationCallbacks {
         }
       }
     }
-    const prior = transaction.recovery;
     if (prior && (data.traditional || prior.messageID !== message.id || prior.epoch !== state?.epoch ||
       prior.selectionID !== receipt.confirmedSelectionID || prior.value !== selection?.selected_value ||
       prior.label !== selection?.selected_label || (!data.already_selected && prior.text !== data.message))) {

@@ -460,7 +460,9 @@ for (const mode of ['unknown', 'accepted', 'committed', 'busy', 'changed', 'epoc
   })
 }
 
-for (const mode of ['unknown', 'accepted', 'claimed', 'changed', 'committed']) {
+const changedCards = ['missingStatus', 'differentLabel', 'differentValue', 'emptyValue', 'differentRow', 'originalWithNewLabel']
+for (const mode of ['unknown', 'accepted', 'claimed', 'changed', 'committed', 'cleared', 'clearedClaimed',
+  'replacedDuringCheck', ...changedCards]) {
   test('现代选择复查用新回调，只有未领取的未知续流能沿用原请求 ' + mode, async t => {
     const h = session(t), { c } = h, opening = c.openSession('s')
     await enable(h)
@@ -482,7 +484,32 @@ for (const mode of ['unknown', 'accepted', 'claimed', 'changed', 'committed']) {
     await flush()
     const path = 'sessions/s?client_turn_id=' + id
     const pending = mode === 'accepted' ? accepted(id) : { client_turn_id: id, display_state: 'unknown' }
+    if (changedCards.includes(mode) || ['cleared', 'clearedClaimed', 'replacedDuringCheck'].includes(mode)) {
+      const restored = { id: choice, status: 'selected', selected_label: '保留', selected_value: 'keep',
+        buttons: [], button_rows: [] }
+      if (mode === 'missingStatus') delete restored.status
+      if (mode === 'differentLabel') restored.selected_label = '已更改'
+      if (mode === 'differentValue') restored.selected_value = 'different'
+      if (mode === 'emptyValue') restored.selected_value = null
+      if (mode === 'differentRow') restored.button_rows = [[{ label: '其他', callback_data: 'different' }]]
+      if (mode === 'originalWithNewLabel') {
+        restored.buttons = card.choices[0].buttons
+        restored.selected_label = '已更改'
+      }
+      card.choices = [restored]
+    }
     await answer(request(h, 'GET', path), detail('2', [card, echo], [pending]))
+    await c.choose('a', choice, 'keep')
+    assert.equal(h.clients.length, 5)
+    if (changedCards.includes(mode)) {
+      assert.equal(c.choiceRecovery('a', choice), 'readOnly')
+      const reading = c.recoverChoice('a', choice)
+      await flush()
+      await answer(request(h, 'GET', path), detail('2', [card, echo], [pending]))
+      await reading
+      assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 2)
+      return
+    }
     if (mode === 'accepted') {
       await c.recoverChoice('a', choice)
       assert.equal(h.clients.length, 5)
@@ -494,18 +521,22 @@ for (const mode of ['unknown', 'accepted', 'claimed', 'changed', 'committed']) {
     const check = request(h, 'POST', 'callback'), fresh = input(check)
     assert.notEqual(fresh, callbackID)
     assert.notEqual(fresh, id)
-    data.already_selected = mode === 'claimed'
+    if (mode === 'replacedDuringCheck') c.messages.find(row => row.id === 'a').choices[0].selected_value = 'other'
+    data.already_selected = mode === 'claimed' || mode === 'clearedClaimed'
     if (mode === 'changed') data.original_chat_id = 'another'
     data.history_meta = metadata('3', [committed(fresh, [selection], '3', other)])
     await answer(check, data)
     await checking
-    if (mode === 'claimed' || mode === 'changed') {
+    if (data.already_selected || mode === 'changed' || mode === 'replacedDuringCheck') {
       assert.equal(h.clients.filter(client => client.url.endsWith('/stream')).length, 1)
-      assert.equal(c.choiceRecovery('a', choice), mode === 'claimed' ? '' : 'modern')
+      assert.equal(c.choiceRecovery('a', choice), data.already_selected ? '' : mode === 'changed' ? 'modern' : 'readOnly')
+      if (data.already_selected) request(h, 'GET', path)
       assert.equal(c.pendingReceipts, true)
       return
     }
     const retry = request(h, 'POST', 'stream')
+    assert.equal(h.clients.filter(client => client.url.endsWith('/stream')).length, 2)
+    assert.equal(h.clients.filter(client => client.url.endsWith('/callback')).length, 2)
     assert.equal(retry.options.extraData, stream.options.extraData)
     if (mode === 'committed') {
       headers(retry)

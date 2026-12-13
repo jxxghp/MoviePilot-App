@@ -382,6 +382,7 @@ export class AgentConversationController {
     if (!delivery || !this.isCurrentScope() || delivery.epoch !== this.adapter.history?.epoch ||
       !this.adapter.messages.some(row => row.uiId === messageUIID && row.id === delivery.messageID &&
         row.role === 'assistant' && row.choices.some(card => card.id === choiceID))) return '';
+    if (!this.callbacks.matches(delivery, messageUIID)) return 'readOnly';
     if (!delivery.traditional) {
       return delivery.turnID && !this.adapter.history?.isUnbound(delivery.turnID) ? 'readOnly' : 'modern';
     }
@@ -448,9 +449,8 @@ export class AgentConversationController {
         return;
       }
       const row = this.messages.find(item => item.id === delivery.messageID && item.role === 'assistant');
-      const card = row?.choices.find(item => item.id === choice);
-      if (history.is_processing || !card || !this.adapter.history?.isUnbound(delivery.turnID) ||
-        !AgentConversationCallbacks.hasButton(card, delivery.transaction.callbackData)) {
+      if (history.is_processing || !row || !this.adapter.history?.isUnbound(delivery.turnID) ||
+        !this.callbacks.matches(delivery, row.uiId)) {
         this.feedback = '暂时无法恢复，请核对会话记录。';
         return;
       }
