@@ -1,3 +1,5 @@
+import { AgentHistoryRecovery } from './AgentHistoryRecovery';
+import { AgentHistoryProtocol, AgentHistoryTurn } from './AgentHistoryProtocol';
 import {
   AgentConversationCodec,
   AgentConversationAttachment,
@@ -23,6 +25,7 @@ export interface AgentConversationApplyResult {
   kind: string;
   message?: string;
   isError?: boolean;
+  historyFeedback?: string;
 }
 
 /** 只在当前展示周期中保留的秘密正文；不属于普通消息或历史快照。 */
@@ -45,6 +48,10 @@ class AgentConversationRequestState {
   userUIID: string;
   protectedGeneration: number;
   channel: string = 'pending';
+  clientID: string = '';
+  selectionID: string = '';
+  controlCandidate: boolean = false;
+  started: boolean = false;
   open: boolean = true;
   cancelled: boolean = false;
   currentAssistantID: string;
@@ -75,6 +82,7 @@ export class AgentConversationAdapter {
   private nextRequestOrder: number = 0;
   private nextLocalIdentity: number = 0;
   private historySequence: number = 0;
+  private histories: Map<string, AgentHistoryRecovery> = new Map<string, AgentHistoryRecovery>();
   private protectedGeneration: number = 0;
   private protectedPresentationActive: boolean = false;
   private requests: Map<string, AgentConversationRequestState> = new Map<string, AgentConversationRequestState>();
@@ -203,7 +211,7 @@ export class AgentConversationAdapter {
     this.isProcessing = false;
     this.protectedDeliveries = [];
     this.protectedGeneration++;
-    if (sessionID !== undefined) { this.sessionID = sessionID; }
+    if (sessionID !== undefined) { this.sessionID = sessionID; } else { this.histories.clear(); }
   }
 
   /** 展示资格改变时换代；离页或后台清秘密，隐藏期登记的请求也不能借重新开放取得资格。 */
@@ -227,6 +235,7 @@ export class AgentConversationAdapter {
       (state.channel === 'pending' ? 'main' : state.channel);
     const raw = data.trim();
     if (raw === '[DONE]') {
+      if (state.clientID && !state.started) return this.result('recoveryRequired');
       state.channel = channel;
       this.close(state, false);
       return this.result('ignored');
@@ -248,7 +257,22 @@ export class AgentConversationAdapter {
       'steering', 'done', 'error', 'interaction-protected'].includes(type)) {
       return this.result('ignored');
     }
-    const validated = AgentConversationCodec.validateEvent(type, object);
+    const control = state.controlCandidate && type === 'start' && object['turn'] === undefined &&
+      (channel === 'steering' || controlHeader?.toLowerCase() === 'secret-confirmation');
+    if (state.clientID && ((!state.started && !['start', 'error', 'interaction-protected'].includes(type)) ||
+      (type === 'start' && (state.started || object['session_id'] !== this.sessionID)))) return this.result('recoveryRequired');
+    const validated = AgentConversationCodec.validateEvent(type, object, state.clientID.length > 0 && !control);
+    if (validated.turn && !this.bindEvent(validated.turn, state, channel, object, validated.steeringMessage)) {
+      return this.result('recoveryRequired');
+    }
+    if (control && state.clientID) {
+      this.history?.finish(state.clientID);
+      const index = this.messages.findIndex(row => row.uiId === state.userUIID);
+      if (index >= 0) this.messages.splice(index, 1);
+      this.unconfirmed.delete(state.userUIID);
+      state.clientID = '';
+    }
+    if (type === 'start') state.started = true;
     // 只有尚未成为主流、从未拥有或预存普通助手的控制请求，才能按 ACK 协议消费显式终态。
     const acknowledgement = channel === 'steering' && state.channel !== 'main' &&
       state.ownedAssistantIDs.size === 0 && !this.messages.some((message: AgentConversationMessage) =>
@@ -355,6 +379,67 @@ export class AgentConversationAdapter {
     return this.applyHistory(history, serverOnly);
   }
 
+  /** 当前认证下只暴露已校验实例的回执状态。 */
+  get history(): AgentHistoryRecovery | undefined { return this.histories.get(this.sessionID); }
+
+  /** 即使尚无气泡，未确认的选择反馈也需要保留可切回的会话。 */
+  pendingSessions(): string[] {
+    const sessions: string[] = [];
+    this.histories.forEach((state: AgentHistoryRecovery, id: string): void => {
+      if (state.hasPending && id !== this.sessionID) sessions.push(id);
+    });
+    return sessions;
+  }
+
+  /** 删除会话时移除版本与待查身份。 */
+  forgetHistory(id: string): void { this.histories.delete(id); }
+
+  /** 只在完整校验后采用服务端证明的别名，保留已登记首发归属。 */
+  prepareHistory(history: AgentConversationHistory): boolean {
+    if (this.history || !history.historyMeta || history.historyMeta.receipts.length !== 0) return false;
+    return this.applyHistory(history).kind === 'applied';
+  }
+
+  /** 同一个请求只绑定一次，选择续流不另造用户气泡。 */
+  beginTurn(context: AgentConversationRunContext, id: string, control: boolean, selection: string = ''): void {
+    const state = this.requests.get(context.runID);
+    const history = this.history;
+    if (!history || !state || !this.isRequestOpen(context) || state.clientID) throw new Error('轮次归属无效');
+    const user = this.messages.find((row: AgentConversationMessage): boolean => row.uiId === state.userUIID && row.role === 'user');
+    if (state.userUIID && (!user || selection)) throw new Error('用户输入归属无效');
+    history.begin(id);
+    if (user) user.localTurnID = id;
+    state.clientID = id;
+    state.controlCandidate = control;
+    state.selectionID = selection;
+  }
+
+  /** 完整快照原子替换，未知、已准入或版本冲突时保留原分支。 */
+  private restoreVersioned(history: AgentConversationHistory, serverOnly: boolean): AgentConversationApplyResult {
+    const meta = history.historyMeta;
+    const session = history.session_id;
+    if (!meta || (session !== this.sessionID && (history.client_session_id !== this.sessionID || this.history ||
+      this.histories.has(session)))) return this.result('recoveryRequired');
+    let state = this.histories.get(session) ?? new AgentHistoryRecovery(meta);
+    const same = meta.epoch === state.epoch;
+    if (!same) {
+      if (!serverOnly) return { kind: 'recoveryRequired', historyFeedback: 'epoch_conflict' };
+      state = new AgentHistoryRecovery(meta);
+    }
+    if (AgentHistoryProtocol.older(meta.revision, state.revision)) return this.result('ignored');
+    const digest = state.fingerprint(history.messages);
+    if (state.conflicts(meta.revision, digest)) return { kind: 'recoveryRequired', historyFeedback: 'revision_conflict' };
+    const projection = state.merge(meta, history.messages, same ? this.messages : [], this.pendingRows(), serverOnly, digest);
+    if (!projection) return this.result('recoveryRequired');
+    this.messages = projection.messages;
+    this.unconfirmed = projection.pending;
+    this.isProcessing = history.is_processing;
+    this.sessionID = session;
+    this.histories.set(session, state);
+    if (!serverOnly && meta.receipts.some(item => !item.serverID)) return { kind: 'applied', historyFeedback: 'receipt_unknown' };
+    return this.result('applied');
+  }
+
   /** 返回本地独有的行引用，用于会话切换时转移归属，绝不复制消息正文。 */
   pendingRows(): AgentConversationMessage[] {
     return this.messages.filter((row: AgentConversationMessage) => this.unconfirmed.has(row.uiId));
@@ -368,9 +453,10 @@ export class AgentConversationAdapter {
 
   /** 旧服务没有轮次回执。仅相同消息 ID 接受完整替换，缺席的本地行单独保留。 */
   private applyHistory(history: AgentConversationHistory, serverOnly: boolean = false): AgentConversationApplyResult {
-    if (history.session_id !== this.sessionID) { return this.result('recoveryRequired'); }
-    if (!serverOnly && history.is_processing && history.messages.length === 0) {
-      this.isProcessing = true;
+    if (history.historyMeta) return this.restoreVersioned(history, serverOnly);
+    if (this.history || history.session_id !== this.sessionID) { return this.result('recoveryRequired'); }
+    if (!serverOnly && (history.is_processing || this.unconfirmed.size > 0) && history.messages.length === 0) {
+      this.isProcessing = history.is_processing;
       return this.result('applied');
     }
     const previous = new Map<string, AgentConversationMessage>();
@@ -408,6 +494,7 @@ export class AgentConversationAdapter {
     this.messages = restored;
     this.unconfirmed = pending;
     this.isProcessing = history.is_processing;
+    if (pending.size > 0) return { kind: 'applied', historyFeedback: 'legacy_confirmation_unavailable' };
     return this.result('applied');
   }
 
@@ -447,6 +534,38 @@ export class AgentConversationAdapter {
     }
   }
 
+  /** 首帧按请求绑定，主流中的补充消息另按输入身份绑定，允许应用点先于 ACK。 */
+  private bindEvent(turn: AgentHistoryTurn, state: AgentConversationRequestState, channel: string,
+    value: Record<string, Object>, steering?: AgentConversationMessage): boolean {
+    const id = turn.receipt.clientID;
+    const history = this.history;
+    const applied = value['status'] === 'applied';
+    if (!history || history.epoch !== turn.epoch || (applied ? state.clientID === id : state.clientID !== id)) return false;
+    const user = this.messages.find(row => row.localTurnID === id && row.role === 'user');
+    const key = this.identity(value['message_id']);
+    if (key && (!user || applied === (channel === 'steering') ||
+      (this.steeringUsers.has(key) && this.steeringUsers.get(key) !== user.uiId) ||
+      (user.steering_message_id && user.steering_message_id !== key))) return false;
+    const input = turn.inputID;
+    const assistant = this.identity(value['assistant_message_id']);
+    if (input) {
+      if (assistant === input) return false;
+      if (user) {
+        if (this.messages.some(row => row.id === input && row !== user)) return false;
+      } else if (applied || input !== state.selectionID || this.messages.some(row => row.id === input && row.role !== 'user')) return false;
+    }
+    if (applied) {
+      const next = this.identity(value['continuation_message_id']);
+      if (!user || !steering || !next || next === steering.id || this.messages.some(row => row.id === next || row.uiId === next ||
+        (row.id === steering.id && row !== user)) || (assistant && !this.messages.some(row =>
+        row.id === assistant && row.uiId === state.currentAssistantID && row.role === 'assistant'))) return false;
+    } else if (assistant && this.messages.some(row => row.id === assistant && row.uiId !== state.currentAssistantID)) return false;
+    if (!history.bind(turn.receipt, turn.revision)) return false;
+    if (steering && applied) steering.localTurnID = id;
+    if (!applied && input && user) user.id = input;
+    return true;
+  }
+
   /** start 只绑定本请求助手，不能抢占历史或另一条主流已经拥有的气泡。 */
   private bindAssistant(wireID: string, state: AgentConversationRequestState): boolean {
     const existing = this.messages.findIndex((message: AgentConversationMessage) => message.id === wireID);
@@ -459,9 +578,11 @@ export class AgentConversationAdapter {
     const current = this.messages.findIndex((message: AgentConversationMessage) => message.uiId === state.currentAssistantID);
     if (current >= 0) {
       this.messages[current].id = wireID;
+      if (state.clientID) this.messages[current].localTurnID = state.clientID;
     } else {
       const message = this.assistant(state.currentAssistantID, this.clock());
       message.id = wireID;
+      if (state.clientID) message.localTurnID = state.clientID;
       this.messages.push(message);
       this.unconfirmed.add(message.uiId);
     }
@@ -484,7 +605,9 @@ export class AgentConversationAdapter {
       state.ownedAssistantIDs.add(this.messages[index].uiId);
       return index;
     }
-    this.messages.push(this.assistant(state.currentAssistantID, this.clock()));
+    const message = this.assistant(state.currentAssistantID, this.clock());
+    if (state.clientID) message.localTurnID = state.clientID;
+    this.messages.push(message);
     this.unconfirmed.add(state.currentAssistantID);
     state.ownedAssistantIDs.add(state.currentAssistantID);
     return this.messages.length - 1;
@@ -593,7 +716,8 @@ export class AgentConversationAdapter {
     const oldID = this.messages[old].uiId;
     if (this.messages[old].status !== 'error') { this.messages[old].status = 'done'; }
     user.steering_message_id = steeringID;
-    const pendingID = this.steeringUsers.get(steeringID);
+    const pendingID = user.localTurnID ? this.messages.find(row => row.localTurnID === user.localTurnID && row.role === 'user')?.uiId :
+      this.steeringUsers.get(steeringID);
     if (pendingID !== undefined) {
       const local = this.messages.findIndex((message: AgentConversationMessage) => message.uiId === pendingID);
       if (local >= 0) {
@@ -605,7 +729,9 @@ export class AgentConversationAdapter {
     const relocated = this.messages.findIndex((message: AgentConversationMessage) => message.uiId === oldID);
     if (relocated < 0) { return this.result('recoveryRequired'); }
     const timestamp = this.number(object['createdAt']) ?? this.clock();
-    this.messages.splice(relocated + 1, 0, user, this.assistant(continuation, timestamp));
+    const next = this.assistant(continuation, timestamp);
+    if (user.localTurnID) next.localTurnID = user.localTurnID;
+    this.messages.splice(relocated + 1, 0, user, next);
     this.unconfirmed.add(user.uiId);
     this.unconfirmed.add(continuation);
     state.currentAssistantID = continuation;

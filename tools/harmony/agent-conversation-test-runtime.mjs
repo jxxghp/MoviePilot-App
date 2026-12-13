@@ -1,5 +1,6 @@
 /** 共享测试运行器只替换系统 ABI；所有消息、校验、回调和 SSE 逻辑来自实际 ArkTS。 */
 import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
@@ -17,6 +18,22 @@ const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
 assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compiler)
 const compiled = new Map()
+
+/** 仅适配 SDK 的字节编码、随机 UUID 和 SHA-256 系统接口。 */
+export const historyUtil = { generateRandomUUID: randomUUID, TextEncoder: class {
+  /** 按 ArkTS 的单参数接口返回完整 UTF-8 数组。 */
+  encodeInto(text) { return new TextEncoder().encode(text) }
+} }
+
+/** 计算真实 SHA-256，协议摘要输入由生产模块决定。 */
+export const cryptoFramework = {
+  /** 每次生成独立摘要计算器。 */
+  createMd(algorithm) {
+    assert.equal(algorithm, 'SHA256')
+    const hash = createHash('sha256')
+    return { updateSync: ({ data }) => hash.update(data), digestSync: () => ({ data: hash.digest() }) }
+  },
+}
 
 /** 保留真实回调的单次时钟；测试显式放行下一轮，不以零间隔循环或真实睡眠推测请求顺序。 */
 export function controlledTimers() {
@@ -55,7 +72,7 @@ function compile(file) {
 }
 
 /** 每个测试有独立模块与原生网络状态，避免单例或全局会话污染。 */
-export function conversationRuntime() {
+export function conversationRuntime({ digestAvailable = true, digestApi = cryptoFramework } = {}) {
   const modules = new Map(), clients = [], timers = controlledTimers()
   const http = { RequestMethod: { POST: 'POST' }, createHttp() {
     let resolve, reject
@@ -72,7 +89,7 @@ export function conversationRuntime() {
     clients.push(client)
     return client
   } }
-  const util = { TextDecoder: { create() {
+  const util = { ...historyUtil, TextDecoder: { create() {
     const decoder = new TextDecoder()
     return { decodeToString: (bytes, options) => decoder.decode(bytes, options) }
   } } }
@@ -89,10 +106,12 @@ export function conversationRuntime() {
     const exports = {}
     modules.set(file, exports)
     vm.runInNewContext(compile(file), { exports, Uint8Array, ArrayBuffer, console,
+      canIUse: name => name === 'SystemCapability.Security.CryptoFramework.MessageDigest' && digestAvailable,
       setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       require(name) {
         if (name === '@kit.NetworkKit') return { http }
         if (name === '@kit.CoreFileKit') return { fileIo: {} }
+        if (name === '@kit.CryptoArchitectureKit') return { cryptoFramework: digestApi }
         if (name === '@kit.ArkTS') return { util }
         if (name === '../bridge/RustCoreBridge') return { RustCoreBridge: rust }
         assert.ok(name.startsWith('.'), `未声明的测试替身 ${name}`)
@@ -105,6 +124,7 @@ export function conversationRuntime() {
   }
   const api = 'harmony/commons/core_rust_bridge/src/main/ets/api/'
   return { load, clients, timers,
+    ...load(`${api}AgentHistoryProtocol.ets`),
     ...load(`${api}AgentConversationModel.ets`),
     ...load(`${api}AgentConversationAdapter.ets`),
     ...load(`${api}AgentConversationCallbacks.ets`),

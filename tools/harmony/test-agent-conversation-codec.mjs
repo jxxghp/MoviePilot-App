@@ -1,31 +1,11 @@
 /** 转译并运行真实 ArkTS 会话 codec；不替代 Harmony 静态门禁和设备验收。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import vm from 'node:vm'
+import { root, conversationRuntime } from './agent-conversation-test-runtime.mjs'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const require = createRequire(import.meta.url)
-const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
-  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
-  'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript',
-  'openharmony/ets/build-tools/ets-loader/node_modules/typescript',
-  'ets/build-tools/ets-loader/node_modules/typescript',
-].map(relative => path.join(sdk, relative))).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
-assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
-const ts = require(compiler)
-const source = fs.readFileSync(path.join(root,
-  'harmony/commons/core_rust_bridge/src/main/ets/api/AgentConversationModel.ets'), 'utf8')
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
-})
-assert.equal(compiled.diagnostics?.length ?? 0, 0)
-const exports = {}
-vm.runInNewContext(compiled.outputText, { exports })
-const { AgentConversationCodec: Codec } = exports
+const { AgentConversationCodec: Codec } = conversationRuntime()
 const fixture = JSON.parse(fs.readFileSync(path.join(root, 'shared/fixtures/contracts/agent-conversation.json'), 'utf8'))
 
 /** VM 值转成当前 realm 的 JSON 值供独立断言使用。 */

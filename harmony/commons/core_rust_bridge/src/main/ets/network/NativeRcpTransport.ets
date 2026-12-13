@@ -939,6 +939,10 @@ export class NativeRcpTransport {
         this.captureSetCookies(session, url, headers);
         const mime = NativeRcpTransport.sseHeader(headers, 'content-type').split(';')[0].trim().toLowerCase();
         isSse = mime === 'text/event-stream';
+        // 在释放任何缓冲首帧前验证响应，不允许缺少确认头的旧服务冒充版本 2。
+        if (isSse && extraHeaders['X-MoviePilot-Agent-History'] === '2' &&
+          (Object.keys(headers).filter((key: string): boolean => key.toLowerCase() === 'x-moviepilot-agent-history').length !== 1 ||
+          NativeRcpTransport.sseHeader(headers, 'x-moviepilot-agent-history') !== '2')) throw new Error('SSE_HISTORY_INVALID');
         controlHeader = NativeRcpTransport.sseHeader(headers, 'x-moviepilot-agent-control');
         headerSeen = true;
       } catch {

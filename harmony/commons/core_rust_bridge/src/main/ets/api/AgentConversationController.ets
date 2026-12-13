@@ -1,3 +1,4 @@
+import { util } from '@kit.ArkTS';
 import { AgentConversationAdapter, AgentConversationApplyResult, AgentConversationRunContext,
   AgentConversationProtectedDelivery, AgentConversationHistoryContext } from './AgentConversationAdapter';
 import { AgentConversationAttachment, AgentConversationCodec, AgentConversationHistory,
@@ -9,14 +10,18 @@ import { NativeSsePostRequest, SseEventChunk } from '../network/NativeRcpTranspo
 export interface AgentConversationService {
   /** 返回仅包含认证代次的归属标识。 */
   agentConversationScopeID(): string;
+  /** 只在当前登录实例协商生产支持的协议。 */
+  supportsAgentHistory(): Promise<boolean>;
+  /** 已有会话只读，新会话在首发前准备一次。 */
+  readAgentHistory(id: string, ids: string[], prepare?: boolean): Promise<AgentConversationHistory>;
   /** 返回严格解码后的完整详情，业务失败必须拒绝。 */
   fetchAgentSessionDetail(sessionID: string): Promise<AgentConversationHistory>;
   /** 保留完整回执供选择事务原子消费。 */
-  triggerAgentCallback(payloadJSON: string): Promise<Object>;
+  triggerAgentCallback(payloadJSON: string, versioned?: boolean): Promise<Object>;
   /** 明确区分确实停止与当前没有活动任务。 */
   stopAgentSession(sessionID: string): Promise<boolean>;
   /** 复用既有 POST SSE 传输及每请求取消句柄。 */
-  startAgentChatPayload(payloadJSON: string, onEvent: (event: SseEventChunk) => void): NativeSsePostRequest;
+  startAgentChatPayload(payloadJSON: string, onEvent: (event: SseEventChunk) => void, versioned?: boolean): NativeSsePostRequest;
 }
 
 /** 单个网络效果的归属，先登记再启动，兼容同步到达的首帧。 */
@@ -52,6 +57,12 @@ export class AgentConversationController {
   private revision: number = 0;
   private sequence: number = 0;
   private reading: boolean = false;
+  private preparing: boolean = false;
+  private negotiation?: Promise<boolean>;
+  private versioned?: boolean;
+  private newConversation: boolean = true;
+  private receiptAttempts: number = 0;
+  private aliases: Map<string, string> = new Map<string, string>();
   private latestHistorySequence: number = 0;
   private processingRecoveryNeeded: boolean = false;
   private processingCheckFailed: boolean = false;
@@ -100,17 +111,27 @@ export class AgentConversationController {
   /** 返回需要与服务器记录分开展示的首条本地消息，正常流式输入不显示提示。 */
   get unconfirmedStart(): string { return this.recoveryStart; }
 
+  /** 回调或续流等待回执时可能尚未产生任何普通气泡。 */
+  get pendingReceipts(): boolean { return this.adapter.history?.hasPending === true; }
+
   /** 尚未进入服务器目录的本地会话也必须可再次打开。 */
   get pendingSessions(): string[] {
-    const result: string[] = [];
-    this.parked.forEach((_rows: AgentConversationMessage[], session: string) => { result.push(session); });
+    const result = this.adapter.pendingSessions();
+    this.parked.forEach((_rows: AgentConversationMessage[], session: string) => {
+      if (!result.includes(session)) result.push(session);
+    });
     return result;
   }
 
   /** 仅在用户成功删除指定会话后移除对应本地分支。 */
   forgetDeletedSession(session: string): void {
     if (!this.checkScope()) { return; }
+    session = this.aliases.get(session) ?? session;
     this.parked.delete(session);
+    this.adapter.forgetHistory(session);
+    this.aliases.forEach((canonical: string, alias: string): void => {
+      if (canonical === session) this.aliases.delete(alias);
+    });
     if (this.sessionID === session) {
       this.resetConversation(this.newIdentity('session'), false);
     }
@@ -127,6 +148,10 @@ export class AgentConversationController {
     if (!this.checkScope()) { return; }
     this.listener = listener;
     this.attached = true;
+    if (this.pendingReceipts) {
+      this.processingRecoveryNeeded = true;
+      this.receiptAttempts = 0;
+    }
     this.adapter.setProtectedPresentationActive(this.applicationForeground);
     this.changed();
     this.scheduleProcessingCheck();
@@ -163,6 +188,7 @@ export class AgentConversationController {
     this.processingCheckFailed = false;
     this.pendingStops.clear();
     this.parked.clear();
+    this.aliases.clear();
     this.recoveryStart = '';
     this.reading = false;
     this.feedback = '';
@@ -173,9 +199,10 @@ export class AgentConversationController {
 
   /** 同会话读取不撤销 callback；切会话先撤销所有旧归属，详情失败显示错误。 */
   async openSession(sessionID: string, serverOnly: boolean = false): Promise<void> {
-    if (serverOnly && (!this.attached || sessionID !== this.sessionID || this.recoveryStart.length === 0 ||
+    sessionID = this.aliases.get(sessionID) ?? sessionID;
+    if (serverOnly && (!this.attached || sessionID !== this.sessionID || (!this.recoveryStart && !this.pendingReceipts) ||
       this.reading || this.pendingChoices.size > 0 || this.live.size > 0)) { return; }
-    if (!this.checkScope() || sessionID.length === 0) { return; }
+    if (!this.checkScope() || sessionID.length === 0 || (this.preparing && sessionID === this.sessionID)) { return; }
     if (sessionID === this.sessionID && this.rejectDuringStop()) { return; }
     if (sessionID !== this.sessionID) {
       this.resetConversation(sessionID);
@@ -184,16 +211,20 @@ export class AgentConversationController {
     const conversation = this.conversation;
     const presentation = this.presentation;
     const revision = this.revision;
+    this.newConversation = false;
+    this.receiptAttempts = 0;
     const read = this.adapter.beginHistoryRead();
     this.latestHistorySequence = read.sequence;
     this.reading = true;
     this.feedback = '';
     this.changed();
     try {
-      const history = await this.service.fetchAgentSessionDetail(sessionID);
+      if (this.versioned === undefined) await this.negotiate();
+      if (!this.accepts(conversation) || read.sequence !== this.latestHistorySequence) return;
+      const history = await this.loadHistory(sessionID);
       if (!this.accepts(conversation) || read.sequence !== this.latestHistorySequence) { return; }
       if (serverOnly && (!this.attached || this.presentation !== presentation)) { return; }
-      if (this.adapter.hasOpenRequests) {
+      if (this.adapter.hasOpenRequests || (this.versioned && this.pendingChoices.size > 0)) {
         this.feedback = '会话仍在更新，已保留当前消息。';
         return;
       }
@@ -202,7 +233,7 @@ export class AgentConversationController {
         return;
       }
       const result = this.restoreHistory(history, read, serverOnly);
-      if (result.kind === 'recoveryRequired') {
+      if (result.kind === 'recoveryRequired' && !history.historyMeta) {
         this.feedback = '会话记录身份不匹配，请重新选择会话。';
       }
     } catch {
@@ -224,6 +255,76 @@ export class AgentConversationController {
     if (!this.checkScope()) { return; }
     this.resetConversation(this.newIdentity('session'));
     this.changed();
+  }
+
+  /** 同一认证代次只缓存明确的能力结果，网络错误后允许重新协商。 */
+  private async negotiate(): Promise<void> {
+    const current = this.negotiation ?? this.service.supportsAgentHistory();
+    this.negotiation = current;
+    try {
+      const enabled = await current;
+      if (this.isCurrentScope()) this.versioned = enabled;
+    } finally {
+      if (this.negotiation === current) this.negotiation = undefined;
+    }
+  }
+
+  /** 恢复只执行 GET，不会因会话已删除而创建新会话。 */
+  private loadHistory(session: string): Promise<AgentConversationHistory> {
+    return this.versioned ? this.service.readAgentHistory(session, this.adapter.history?.query() ?? []) :
+      this.service.fetchAgentSessionDetail(session);
+  }
+
+  /** 保留由有效快照证明的别名，不能挪用另一待确认会话的本地输入。 */
+  private rememberAlias(history: AgentConversationHistory): void {
+    const alias = history.client_session_id;
+    if (alias && alias.trim().length > 0 && alias !== this.sessionID && !this.parked.has(alias) && !this.aliases.has(alias) &&
+      !this.adapter.pendingSessions().includes(alias)) this.aliases.set(alias, this.sessionID);
+  }
+
+  /** 首发前完成只读协商及显式准备。用户切换会话、离页或停止后，迟到结果不得触发发送。 */
+  private async prepareSend(): Promise<boolean> {
+    const conversation = this.conversation;
+    const presentation = this.presentation;
+    const seed = this.sessionID;
+    this.preparing = true;
+    this.reading = true;
+    this.revokeProcessingCheck();
+    this.changed();
+    try {
+      if (this.versioned === undefined) await this.negotiate();
+      if (!this.accepts(conversation) || presentation !== this.presentation || seed !== this.sessionID) return false;
+      if (!this.versioned || this.adapter.history) return true;
+      const history = await this.service.readAgentHistory(seed, [], this.newConversation);
+      if (!this.accepts(conversation) || presentation !== this.presentation || seed !== this.sessionID) return false;
+      if (this.aliases.has(history.session_id) || this.parked.has(history.session_id) || !this.adapter.prepareHistory(history)) {
+        throw new Error('准备会话身份不匹配');
+      }
+      this.rememberAlias(history);
+      this.newConversation = false;
+      this.originalChatID = history.original_chat_id;
+      return true;
+    } catch {
+      if (this.accepts(conversation)) this.feedback = '会话准备失败，消息尚未发送。';
+      return false;
+    } finally {
+      if (this.accepts(conversation)) {
+        this.preparing = false;
+        this.reading = false;
+        this.changed();
+      }
+    }
+  }
+
+  /** 版本化的回调、续流和普通输入各自使用一个独立身份。 */
+  private identify(payload: Record<string, Object>): string {
+    const history = this.adapter.history;
+    if (!history) throw new Error('缺少会话实例');
+    const id = util.generateRandomUUID().toLowerCase();
+    payload['session_id'] = this.sessionID;
+    payload['client_turn_id'] = id;
+    payload['expected_display_epoch'] = history.epoch;
+    return id;
   }
 
   /** 输入可在忙碌时作为独立请求发送，由服务端真实控制头决定是否为 ACK。 */
@@ -250,6 +351,12 @@ export class AgentConversationController {
       this.changed();
       return false;
     }
+    if (this.versioned === undefined || (this.versioned && !this.adapter.history)) {
+      const conversation = this.conversation;
+      const presentation = this.presentation;
+      if (!await this.prepareSend() || !this.accepts(conversation) || presentation !== this.presentation) return false;
+    }
+    this.receiptAttempts = 0;
     message.uiId = userID;
     this.revokeProcessingCheck();
     this.adapter.messages.push(message);
@@ -277,13 +384,19 @@ export class AgentConversationController {
     this.feedback = '';
     this.changed();
     try {
-      const receipt = await this.service.triggerAgentCallback(JSON.stringify(payload));
+      const id = this.versioned ? this.identify(payload) : '';
+      if (id) {
+        this.receiptAttempts = 0;
+        this.adapter.history?.begin(id);
+      }
+      const receipt = await this.service.triggerAgentCallback(JSON.stringify(payload), this.versioned);
       if (!this.accepts(conversation) || !this.attached || presentation !== this.presentation ||
         this.pendingChoices.get(choiceID) !== transaction) { return; }
-      const outcome = this.callbacks.applyEnvelope(receipt, transaction);
+      const outcome = this.callbacks.applyEnvelope(receipt, transaction, id);
+      if (id && outcome.kind !== 'rejected') this.adapter.history?.finish(id);
       if (outcome.kind === 'followUp' && outcome.payload) {
         this.revision++;
-        this.launch(outcome.payload, '');
+        this.launch(outcome.payload, '', outcome.confirmedSelectionID);
       } else if (outcome.kind === 'feedbackOnly') {
         this.revision++;
         this.feedback = '该选择已经处理。';
@@ -293,7 +406,8 @@ export class AgentConversationController {
     } catch {
       if (this.accepts(conversation) && this.pendingChoices.get(choiceID) === transaction) {
         this.callbacks.cancel(transaction);
-        this.feedback = '选择提交失败，请重试。';
+        if (this.pendingReceipts) this.processingRecoveryNeeded = true;
+        this.feedback = this.pendingReceipts ? '选择结果尚未确认，请重新读取会话记录。' : '选择提交失败，请重试。';
       }
     } finally {
       if (this.pendingChoices.get(choiceID) === transaction) {
@@ -329,7 +443,7 @@ export class AgentConversationController {
       this.processingCheckFailed = false;
       if (stopped) {
         this.adapter.isProcessing = false;
-        this.processingRecoveryNeeded = false;
+        this.processingRecoveryNeeded = this.pendingReceipts;
         this.feedback = '已停止后台任务。';
       } else {
         // false 只说明当前没有可取消 worker，最终消息仍须由新的会话详情确认。
@@ -391,15 +505,20 @@ export class AgentConversationController {
   }
 
   /** 每个请求独立登记，ACK 无主流内容时不会预建助手气泡。 */
-  private launch(payload: Record<string, Object>, userUIID: string): void {
+  private launch(payload: Record<string, Object>, userUIID: string, selectionID: string = ''): void {
     this.revokeProcessingCheck();
     const context = this.adapter.registerRequest(this.newIdentity('run'), this.newIdentity('assistant'), userUIID);
     const request = new AgentConversationLiveRequest(context, this.conversation);
     this.live.set(context.runID, request);
     try {
+      if (this.versioned) {
+        const control = (payload['text'] === '确认' || payload['text'] === '取消') && userUIID.length > 0 &&
+          ['images', 'audio_refs', 'files'].every((key: string): boolean => (payload[key] as Object[]).length === 0);
+        this.adapter.beginTurn(context, this.identify(payload), control, selectionID);
+      }
       const handle = this.service.startAgentChatPayload(JSON.stringify(payload), (frame: SseEventChunk) => {
         this.receive(frame, request);
-      });
+      }, this.versioned);
       request.handle = handle;
       handle.completion.then((status: number): void => {
         if (!this.acceptsRequest(request)) { return; }
@@ -425,7 +544,13 @@ export class AgentConversationController {
         this.revision++;
         this.changed();
       }).finally((): void => {
-        if (this.live.get(context.runID) === request) { this.live.delete(context.runID); }
+        if (this.live.get(context.runID) === request) {
+          this.live.delete(context.runID);
+          if (this.pendingReceipts) {
+            this.processingRecoveryNeeded = true;
+            this.changed();
+          }
+        }
         this.scheduleProcessingCheck();
       });
     } catch {
@@ -443,6 +568,7 @@ export class AgentConversationController {
     try {
       const result = this.adapter.apply(frame.event, frame.data, frame.controlHeader, request.context);
       if (result.kind === 'recoveryRequired') {
+        if (this.versioned) throw new Error('历史归属无效');
         this.feedback = '会话内容身份发生变化，请重新打开会话记录。';
         this.changed();
         return;
@@ -480,6 +606,8 @@ export class AgentConversationController {
     const pending = this.adapter.pendingRows();
     if (keepPending && pending.length > 0) { this.parked.set(this.sessionID, pending); }
     this.adapter.invalidate(sessionID);
+    this.receiptAttempts = 0;
+    this.newConversation = true;
     this.adapter.resumePending(this.parked.get(sessionID) ?? []);
     this.parked.delete(sessionID);
     this.updateRecoveryStart();
@@ -491,6 +619,7 @@ export class AgentConversationController {
 
   /** 先撤销归约归属再取消传输，避免取消 Promise 反向写入新会话。 */
   private cancelLocal(): void {
+    this.preparing = false;
     this.revokeProcessingCheck();
     this.adapter.cancelRequests();
     this.pendingChoices.forEach((transaction: AgentConversationCallbackTransaction) => this.callbacks.cancel(transaction));
@@ -508,11 +637,28 @@ export class AgentConversationController {
   /** 手动和静默读取共用规范恢复，只在身份及内容版本门禁通过后更新后台快照。 */
   private restoreHistory(history: AgentConversationHistory, read: AgentConversationHistoryContext,
     serverOnly: boolean = false): AgentConversationApplyResult {
+    if (history.historyMeta && history.session_id !== this.sessionID &&
+      (this.parked.has(history.session_id) || this.aliases.has(history.session_id))) {
+      this.feedback = '会话记录身份不匹配，已保留本地消息。';
+      return { kind: 'recoveryRequired' };
+    }
     const result = this.adapter.restoreHistory(history, read, serverOnly);
     this.updateRecoveryStart();
+    if (history.historyMeta && (result.kind === 'recoveryRequired' || (result.kind === 'ignored' && ++this.receiptAttempts >= 4))) {
+      this.processingRecoveryNeeded = false;
+      this.adapter.isProcessing = false;
+      this.feedback = result.historyFeedback === 'epoch_conflict' ? '会话实例已变化，已保留本地消息。' :
+        '服务器记录与当前会话不一致，已保留本地消息。';
+    }
     if (result.kind !== 'ignored' && result.kind !== 'recoveryRequired') {
+      if (history.historyMeta) this.rememberAlias(history);
       this.originalChatID = history.original_chat_id;
       this.processingRecoveryNeeded = history.is_processing;
+      if (this.pendingReceipts && !history.is_processing) {
+        if (result.historyFeedback === 'receipt_unknown' || ++this.receiptAttempts >= 4) {
+          this.feedback = '本轮输入尚未确认保存，请重新读取会话记录。';
+        } else this.processingRecoveryNeeded = true;
+      }
       this.processingCheckFailed = false;
       this.revision++;
     }
@@ -556,11 +702,11 @@ export class AgentConversationController {
     this.processingCheckFailed = false;
     let delayed = false;
     try {
-      const history = await this.service.fetchAgentSessionDetail(session);
+      const history = await this.loadHistory(session);
       if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
       const result = this.restoreHistory(history, read);
       if (result.kind === 'ignored' || result.kind === 'recoveryRequired') { this.processingCheckFailed = true; }
-      else if (!history.is_processing && this.feedback === '当前没有可停止的后台任务，正在确认最新记录。') {
+      else if (!history.is_processing && !this.pendingReceipts && this.feedback === '当前没有可停止的后台任务，正在确认最新记录。') {
         // 只有详情已安全提交后才把 stop=false 的过渡反馈改成完成状态。
         this.feedback = '当前没有可停止的后台任务，已同步最新记录。';
       }
@@ -569,6 +715,12 @@ export class AgentConversationController {
     } catch {
       if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
       this.processingCheckFailed = true;
+      if (this.pendingReceipts && ++this.receiptAttempts >= 4) {
+        this.processingRecoveryNeeded = false;
+        this.adapter.isProcessing = false;
+        this.feedback = '无法确认本轮保存状态，请重新读取会话记录。';
+        this.updateRecoveryStart();
+      }
       delayed = true;
       this.changed();
     } finally {
