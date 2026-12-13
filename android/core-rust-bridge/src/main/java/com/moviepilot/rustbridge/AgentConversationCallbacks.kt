@@ -113,9 +113,16 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
             delivery.epoch != adapter.historyEpoch) return false
         val row = adapter.messages.singleOrNull { it.id == delivery.messageId && it.uiId == messageUiId && it.role == "assistant" }
         val card = row?.choices?.singleOrNull { it.id == original.choiceId } ?: return false
-        val selection = delivery.payload["choice_selection"] as? JsonObject
-        return hasButton(card, original.callbackData) && (card.selectedValue == null ||
-            delivery.traditional || JsonPrimitive(card.selectedValue) == selection?.get("selected_value"))
+        val hasOriginal = hasButton(card, original.callbackData)
+        if (delivery.traditional) return hasOriginal
+        val selection = delivery.payload["choice_selection"] as? JsonObject ?: return false
+        val value = card.selectedValue
+        val label = card.selectedLabel
+        if (value != null && JsonPrimitive(value) != selection["selected_value"] ||
+            label != null && JsonPrimitive(label) != selection["selected_label"]) return false
+        // 服务端可移除全部按钮。此时必须由已选状态、选值和文字共同确认原选择。
+        return hasOriginal || (card.buttons.isEmpty() && card.buttonRows.all { it.isEmpty() } &&
+            card.status == "selected" && !value.isNullOrEmpty() && !label.isNullOrEmpty())
     }
 
     /** 仅允许复查首次现代选择，普通点击仍受消费标记约束。 */
@@ -165,7 +172,10 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
         val cardIndex = message.choices.indexOfFirst { it.id == transaction.choiceId }
         if (cardIndex < 0) invalid()
         val old = message.choices[cardIndex]
-        if (!hasButton(old, transaction.callbackData)) invalid()
+        val prior = transaction.recovery
+        if (prior == null) {
+            if (!hasButton(old, transaction.callbackData)) invalid()
+        } else if (!matches(prior, transaction.messageUiId)) invalid()
         val feedback = data.feedback
         val selection = data.choiceSelection
         if ((data.sessionId != null && data.sessionId != sessionId) ||
@@ -205,10 +215,9 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
                 selected?.let { put("choice_selection", it) }
             },
         )
-        val prior = transaction.recovery
         if (prior != null) {
             val previous = prior.payload["choice_selection"] as? JsonObject ?: invalid()
-            if (!matches(prior, transaction.messageUiId) || data.traditional ||
+            if (data.traditional ||
                 prior.selectionId != receipt.confirmedSelectionId || selected == null ||
                 listOf("selected_value", "selected_label").any { previous[it] != selected[it] } ||
                 (payload != null && (payload != prior.payload || prior.turnId?.let { !adapter.isUnbound(it) } == true))) invalid()

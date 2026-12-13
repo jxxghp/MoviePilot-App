@@ -1517,6 +1517,68 @@ class AgentConversationControllerTest {
         assertEquals(1, service.streams.size)
     }
 
+    /** 历史清空全部按钮后仍能复查原选择，沿用首次续流的完整请求。 */
+    @Test fun clearedSelectedCardResumesOnce() = scenario {
+        val first = interruptedChoice(restored = clearedChoiceCard())
+        assertFalse(controller.choose("c", "a", "cb"))
+        assertTrue(controller.recoverChoice("c", "a"))
+        assertFalse(controller.recoverChoice("c", "a"))
+        callback(1).completeChoice("3")
+        assertEquals(first.payload, stream(1).payload)
+        assertEquals(2, service.callbacks.size)
+        assertEquals(2, service.streams.size)
+    }
+
+    /** 已领取的选择即使已清空按钮也只读取历史，不执行第二次。 */
+    @Test fun clearedClaimedCardOnlyRefreshesHistory() = scenario {
+        val first = interruptedChoice(restored = clearedChoiceCard())
+        assertTrue(controller.recoverChoice("c", "a"))
+        callback(1).completeChoice("3", claimed = true)
+        history(2).reply.complete(detail("s", "3", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(clearedChoiceCard())))
+        until { !controller.state.value.busy }
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertEquals(2, service.callbacks.size)
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 缺少明确选择、文字或选值变化以及二维按钮被替换均不能继续执行。 */
+    @Test fun changedSelectedCardOnlyAllowsHistory() {
+        for (variant in listOf("status", "label", "value", "empty", "row", "original")) scenario {
+            val row = clearedChoiceCard()
+            val card = row.choices.single()
+            when (variant) {
+                "status" -> row.choices[0] = AgentConversationCodec.choice(
+                    JsonObject(AgentConversationCodec.encodeChoice(card) - "status"),
+                )
+                "label" -> card.selectedLabel = "已更改"
+                "value" -> card.selectedValue = "other"
+                "empty" -> card.selectedValue = null
+                "row" -> card.buttonRows.add(mutableListOf(AgentConversationChoiceButton("改选", "other")))
+                "original" -> {
+                    card.buttons.add(AgentConversationChoiceButton("继续", "cb"))
+                    card.selectedLabel = "已更改"
+                }
+            }
+            interruptedChoice(restored = row, expected = AgentChoiceRecovery.READ_ONLY)
+            assertTrue(controller.recoverChoice("c", "a"))
+            history(2)
+            assertEquals(1, service.callbacks.size)
+            assertEquals(1, service.streams.size)
+        }
+    }
+
+    /** 复查在途期间选值发生变化，迟到的成功回执也不能授权续流。 */
+    @Test fun replacedCardDuringRecheckRejectsLateFeedback() = scenario {
+        interruptedChoice(restored = clearedChoiceCard())
+        assertTrue(controller.recoverChoice("c", "a"))
+        val check = callback(1)
+        controller.messages.first { it.id == "a" }.choices.single().selectedValue = "other"
+        check.completeChoice("3")
+        history(2)
+        assertEquals(AgentChoiceRecovery.READ_ONLY, controller.choiceRecovery("c", "a"))
+        assertEquals(1, service.streams.size)
+    }
+
     /** 清理凭据后原选择和恢复目录都必须释放，迟到回调不得再次执行。 */
     @Test fun revokedChoiceRecheckCannotSend() = scenario {
         interruptedChoice()
@@ -1531,7 +1593,10 @@ class AgentConversationControllerTest {
     }
 
     /** 在真实控制器中建立版本 2 选择并模拟首帧之前断流和未知回执。 */
-    private suspend fun Environment.interruptedChoice(traditional: Boolean = false): Stream {
+    private suspend fun Environment.interruptedChoice(
+        traditional: Boolean = false, restored: AgentConversationMessage = choiceCard(),
+        expected: AgentChoiceRecovery = AgentChoiceRecovery.RECHECK,
+    ): Stream {
         service.modern = true
         controller.openSession("s")
         history(0).reply.complete(detail("s", "1", rows = listOf(choiceCard())))
@@ -1541,12 +1606,15 @@ class AgentConversationControllerTest {
         else callback(0).completeChoice("2")
         val first = stream(0)
         first.close(IllegalStateException("EOF"))
-        history(1).reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(choiceCard())))
+        history(1).reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(restored)))
         until { !controller.state.value.busy }
         assertTrue(controller.state.value.pendingReceipts)
-        assertEquals(AgentChoiceRecovery.RECHECK, controller.choiceRecovery("c", "a"))
+        assertEquals(expected, controller.choiceRecovery("c", "a"))
         return first
     }
+
+    /** 从服务端历史格式解码已经移除普通与分行按钮的选择。 */
+    private fun clearedChoiceCard() = AgentConversationCodec.message(obj("""{"id":"a","role":"assistant","createdAt":1,"choices":[{"id":"c","status":"selected","selected_label":"继续","selected_value":"value","buttons":[],"button_rows":[]}]}"""))
 
     /** 用本次回调的真实输入身份生成独立提交，覆盖已领取和来源变化。 */
     private fun Callback.completeChoice(revision: String, claimed: Boolean = false, changed: Boolean = false) {
