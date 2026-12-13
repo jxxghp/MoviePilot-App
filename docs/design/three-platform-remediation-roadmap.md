@@ -459,7 +459,7 @@ R07b 已接入事件归约、choice/attachment/message_update、保护交付、�
 | 子项 | 实施合同 | 当前证据与边界 |
 | --- | --- | --- |
 | R08a 目录失败保真 | sessions/commands 的 HTTP、JSON、业务拒绝和坏条目明确失败；合法空成功可清目录；初始化两类结果独立提交。失败保旧值，历史 sheet 内有准确提示和重试，离页/换身份撤销迟到结果 | 本地代码/主机回归/HAP 通过，实际 ArkUI/3001 待验；生产 Repository→系统 HTTP ABI→页面组合链已运行，不冒充真实 socket 或设备 |
-| R08b 非空旧历史恢复 | 用可信轮次关联与展示版本/水位区分落库确认；同 ID 权威替换，未确认本地轮次保留，重复身份原子拒绝；兼容旧服务而不自动重发业务或 PUT 整段历史 | 实施中。鸿蒙旧服务的两项防丢回归已通过，Web 恢复和传统命令断线保存已推送。完整 v2 发送、三端恢复与设备验收待完成 |
+| R08b 非空旧历史恢复 | 用可信轮次关联与展示版本/水位区分落库确认；同 ID 权威替换，未确认本地轮次保留，重复身份原子拒绝；兼容旧服务而不自动重发业务或 PUT 整段历史 | 实施中。鸿蒙旧服务的两项防丢回归已通过，Web 恢复和传统命令断线保存已推送。后端 v2 stream/callback 已合入，Android 已完成本地主机验证，iOS、鸿蒙、跨端联调和设备验收待完成 |
 | R08c 已选后续流效果恢复 | 现代 choice 复查正式执行领取回执后显式恢复，已领取不重发；传统 callback 另补幂等/状态合同；未知结果不能清 consumed 自动重试 | 待开始；当前 callback 成功后 start 失败可留下已选但未交付效果 |
 | R08d 保护与设备闭环 | Ability 后台/窗口销毁撤销独立秘密及迟到交付；保留普通会话，覆盖真实 ArkUI 历史、选择与恢复 | 生命周期代码、主机回归与 HAP 通过；真实 Home/ArkUI/系统选择器/3001 链待验。主机执行生产 Ability 方法，不代替系统通知及屏幕验收 |
 
@@ -524,3 +524,12 @@ HTTP 的 prepare、同行 GET/指定回执及 PUT CAS 使用严格模型、明�
 | 回归 | Harmony：原两项丢消息用例由 0/2 转为 2/2，最终 SSOT、941/941 主机测试、Rust NAPI、ArkTS、未签名 HAP 构建及包校验通过，仍有 231 条 ArkTS 警告。Android：新增滞后保留/拒绝坏身份/显式放弃、别名校验后切换、切会话暂存/删除/退出清理回归，并同步 8 处旧 `single()` 断言；`:core-rust-bridge:testDebugUnitTest`（39 suites / 551 项）与 `:feature:agent:testDebugUnitTest`（3 suites / 17 项）及 `:feature:agent:compileDebugKotlin` 全部通过，失败/错误/跳过均零（使用本机 NDK 27.2 JVM 测试覆盖，不含项目 NDK 27.0 APK 或设备验收）。iOS：新增滞后保留/同正文不合并/显式放弃、别名坏历史原子拒绝、切会话暂存恢复回归；改动文件 `swift-format lint --strict` 零诊断，SwiftPM 全量 30 项 XCTest 与 637 项 Swift Testing（85 suites）全通过，`xcodebuild build-for-testing`（App + WidgetKit + 测试包）通过且改动文件零警告（不含真实 3001 或实体设备 UI 验收）。 |
 
 证据在外置 `moviepilot-remediation-r08/` 下的 `backend-traditional-owner/current-mainline/`、`frontend-history-final/browser/`、`harmony-legacy-recovery/`、`android-legacy-recovery/` 和 `ios-legacy-recovery/`。本次 HDC 目标离线，3001 健康请求超时，未安装或验收真实 ArkUI/iOS 设备交互；Android 设备按用户选择暂缓。下一步推进后端及全端 v2 stream/callback 生产恢复接线，服务继续声明 `history_versions: []`。R08b、B01 和 39 组总目标保持开放。
+
+
+### R08b Android 版本 2 历史恢复（2026-12-14）
+
+后端 v3 已合入流式发送与选择回调，并包含 [#7864](https://github.com/jxxghp/MoviePilot/pull/7864)、[#7872](https://github.com/jxxghp/MoviePilot/pull/7872) 和 [#7870](https://github.com/jxxghp/MoviePilot/pull/7870) 的后续修正。核对至 `2ee6976b7`，生产能力仍为 `history_versions: []`。
+
+Android 基于 [#198](https://github.com/jxxghp/MoviePilot-App/pull/198) 的 `d38deec0` 接入显式协商。提交 `e2b56862` 仅在新建会话首发前准备实例，已有会话通过 GET 查询。普通消息、补充指令、选择反馈及其续流分别绑定轮次。断线后仅查询回执，保留未知和已准入的本地消息，以提交映射恢复界面身份。旧服务继续保留离页草稿和未确认内容。版本或身份冲突保留原分支，不自动重发业务请求或 PUT 历史。
+
+主机验证覆盖 11 组共享恢复序列、59 个接收端合同样例、回环 HTTP 和 Rust SSE 分帧。桥接层 573 项与 Agent 页面 18 项通过，零跳过。SSOT 同步与共享合同校验通过。证据索引为外置 `moviepilot-remediation-r08/android-history-v2-20261213/verification.json`。使用本地 NDK 27.2 覆盖运行 JVM 回归，项目 NDK 版本未改。远端 CI 单独核对。Android 设备验收按既有安排暂缓，尚未验证真实 3001、iOS 和鸿蒙版本 2 链路。R08b、B01 与原审计 39 组继续开放。
