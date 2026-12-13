@@ -3,7 +3,7 @@ import { AgentConversationAdapter, AgentConversationApplyResult, AgentConversati
   AgentConversationProtectedDelivery, AgentConversationHistoryContext } from './AgentConversationAdapter';
 import { AgentConversationAttachment, AgentConversationCodec, AgentConversationHistory,
   AgentConversationMessage } from './AgentConversationModel';
-import { AgentConversationCallbacks, AgentConversationCallbackTransaction } from './AgentConversationCallbacks';
+import { AgentChoiceDelivery, AgentConversationCallbacks, AgentConversationCallbackTransaction } from './AgentConversationCallbacks';
 import { NativeSsePostRequest, SseEventChunk } from '../network/NativeRcpTransport';
 
 /** Repository 提供既有认证网络边界；控制器不持有 Token，也不复制 HTTP 实现。 */
@@ -31,6 +31,7 @@ class AgentConversationLiveRequest {
   handle: NativeSsePostRequest | undefined = undefined;
   channel: string = 'main';
   failure: boolean = false;
+  delivery?: AgentChoiceDelivery;
 
   /** 请求对象只引用规范归约上下文，不保存第二份正文或工具。 */
   constructor(context: AgentConversationRunContext, conversation: number) {
@@ -77,6 +78,7 @@ export class AgentConversationController {
   private live: Map<string, AgentConversationLiveRequest> = new Map<string, AgentConversationLiveRequest>();
   private pendingChoices: Map<string, AgentConversationCallbackTransaction> =
     new Map<string, AgentConversationCallbackTransaction>();
+  private deliveries: Map<string, Map<string, AgentChoiceDelivery>> = new Map<string, Map<string, AgentChoiceDelivery>>();
 
   /** 只读取当前认证代次，不在构造期间启动网络或获取 Repository 缓存。 */
   constructor(service: AgentConversationService) {
@@ -120,6 +122,9 @@ export class AgentConversationController {
     this.parked.forEach((_rows: AgentConversationMessage[], session: string) => {
       if (!result.includes(session)) result.push(session);
     });
+    this.deliveries.forEach((items: Map<string, AgentChoiceDelivery>, session: string): void => {
+      if (items.size > 0 && session !== this.sessionID && !result.includes(session)) result.push(session);
+    });
     return result;
   }
 
@@ -128,6 +133,7 @@ export class AgentConversationController {
     if (!this.checkScope()) { return; }
     session = this.aliases.get(session) ?? session;
     this.parked.delete(session);
+    this.deliveries.delete(session);
     this.adapter.forgetHistory(session);
     this.aliases.forEach((canonical: string, alias: string): void => {
       if (canonical === session) this.aliases.delete(alias);
@@ -181,13 +187,14 @@ export class AgentConversationController {
     if (this.disposed) { return; }
     this.disposed = true;
     this.conversation++;
-    this.cancelLocal();
+    this.cancelLocal(false);
     this.adapter.invalidate();
     this.adapter.messages = [];
     this.processingRecoveryNeeded = false;
     this.processingCheckFailed = false;
     this.pendingStops.clear();
     this.parked.clear();
+    this.deliveries.clear();
     this.aliases.clear();
     this.recoveryStart = '';
     this.reading = false;
@@ -369,12 +376,115 @@ export class AgentConversationController {
   /** 页面读取在途态以禁用同一选择按钮，不能用显示标题当选择身份。 */
   isCallbackPending(choiceID: string): boolean { return this.pendingChoices.has(choiceID); }
 
+  /** 恢复入口只属于当前实例、原助手消息与原卡片，旧服务的传统回调只能读取历史。 */
+  choiceRecovery(messageUIID: string, choiceID: string): string {
+    const delivery = this.deliveries.get(this.sessionID)?.get(choiceID);
+    if (!delivery || !this.isCurrentScope() || delivery.epoch !== this.adapter.history?.epoch ||
+      !this.adapter.messages.some(row => row.uiId === messageUIID && row.id === delivery.messageID &&
+        row.role === 'assistant' && row.choices.some(card => card.id === choiceID))) return '';
+    if (!delivery.traditional) {
+      return delivery.turnID && !this.adapter.history?.isUnbound(delivery.turnID) ? 'readOnly' : 'modern';
+    }
+    return delivery.turnID && delivery.streamBody ? 'traditional' : 'readOnly';
+  }
+
+  /** 只登记启动失败、错误帧或无业务终态的选择。网络失败不能直接授权再次执行。 */
+  private rememberInterruptedChoice(request: AgentConversationLiveRequest): void {
+    const delivery = request.delivery;
+    if (!delivery || delivery.transaction.sessionID !== this.sessionID || delivery.epoch !== this.adapter.history?.epoch) return;
+    const items = this.deliveries.get(this.sessionID) ?? new Map<string, AgentChoiceDelivery>();
+    items.set(delivery.transaction.choiceID, delivery);
+    this.deliveries.set(this.sessionID, items);
+    this.feedback = delivery.traditional ? '操作结果待确认，请核对会话记录。' : '选择已保存，执行状态待确认。';
+  }
+
+  /** 用户主动复查，现代按钮使用新反馈轮次读取首次选择的执行领取状态。 */
+  async recoverChoice(messageUIID: string, choiceID: string): Promise<void> {
+    if (!this.checkScope() || !this.attached || this.reading || this.busy || this.live.size || this.pendingChoices.size) return;
+    const kind = this.choiceRecovery(messageUIID, choiceID);
+    const delivery = this.deliveries.get(this.sessionID)?.get(choiceID);
+    if (!kind || !delivery) return;
+    if (kind === 'readOnly') {
+      await this.openSession(this.sessionID);
+      return;
+    }
+    if (kind === 'traditional') {
+      await this.recoverTraditional(delivery);
+      return;
+    }
+    const transaction = this.callbacks.beginRecovery(delivery);
+    if (transaction) await this.submitChoice(transaction);
+    else {
+      this.feedback = '原选择已变化，请重新读取会话记录。';
+      this.changed();
+    }
+  }
+
+  /** 版本 2 传统命令仅在同一实例的原轮次仍未知时按原文恢复，服务端以轮次和内容摘要去重。 */
+  private async recoverTraditional(delivery: AgentChoiceDelivery): Promise<void> {
+    const session = this.sessionID;
+    const choice = delivery.transaction.choiceID;
+    const conversation = this.conversation;
+    const presentation = this.presentation;
+    const revision = this.revision;
+    this.revokeProcessingCheck();
+    const read = this.adapter.beginHistoryRead();
+    this.latestHistorySequence = read.sequence;
+    this.reading = true;
+    this.feedback = '';
+    this.changed();
+    try {
+      const history = await this.service.readAgentHistory(session, [delivery.turnID]);
+      if (!this.accepts(conversation) || this.latestHistorySequence !== read.sequence || !this.attached ||
+        presentation !== this.presentation || revision !== this.revision || this.busy ||
+        this.deliveries.get(session)?.get(choice) !== delivery) return;
+      const meta = history.historyMeta;
+      if (!meta || session !== history.session_id || meta.epoch !== delivery.epoch || meta.receipts.length !== 1 ||
+        meta.receipts[0].clientID !== delivery.turnID || this.restoreHistory(history, read).kind !== 'applied') {
+        throw new Error('原操作回执不匹配');
+      }
+      if (meta.receipts[0].serverID) {
+        this.feedback = meta.receipts[0].commitRevision ? '已同步操作记录。' : '服务器已接收，正在确认结果。';
+        return;
+      }
+      const row = this.messages.find(item => item.id === delivery.messageID && item.role === 'assistant');
+      const card = row?.choices.find(item => item.id === choice);
+      if (history.is_processing || !card || !this.adapter.history?.isUnbound(delivery.turnID) ||
+        !AgentConversationCallbacks.hasButton(card, delivery.transaction.callbackData)) {
+        this.feedback = '暂时无法恢复，请核对会话记录。';
+        return;
+      }
+      const payload = JSON.parse(delivery.streamBody) as Record<string, Object>;
+      if (payload['client_turn_id'] !== delivery.turnID || payload['expected_display_epoch'] !== meta.epoch ||
+        payload['session_id'] !== session || payload['text'] !== delivery.text) throw new Error('原操作身份无效');
+      this.feedback = '';
+      this.receiptAttempts = 0;
+      this.deliveries.get(session)?.delete(choice);
+      this.launch(payload, '', delivery);
+    } catch {
+      if (this.accepts(conversation) && this.latestHistorySequence === read.sequence && presentation === this.presentation) {
+        this.feedback = '无法确认执行状态，未再次发送。';
+      }
+    } finally {
+      if (this.accepts(conversation) && this.latestHistorySequence === read.sequence) {
+        this.reading = false;
+        this.changed();
+        this.scheduleProcessingCheck();
+      }
+    }
+  }
+
   /** HTTP 与业务回执分别验证，只有原始事务第一次领取的效果可以续发。 */
   async choose(messageUIID: string, choiceID: string, callbackData: string): Promise<void> {
     if (!this.checkScope() || !this.attached || this.reading) { return; }
-    if (this.rejectDuringStop()) { return; }
+    if (this.rejectDuringStop() || this.deliveries.get(this.sessionID)?.has(choiceID)) { return; }
     const transaction = this.callbacks.begin(choiceID, messageUIID, callbackData, undefined, this.originalChatID);
-    if (!transaction) { return; }
+    if (transaction) await this.submitChoice(transaction);
+  }
+
+  /** 首次选择与显式复查共用归属和回执校验，迟到的回调绝不发起新流。 */
+  private async submitChoice(transaction: AgentConversationCallbackTransaction): Promise<void> {
+    const choiceID = transaction.choiceID;
     const payload = this.callbacks.requestPayload(transaction);
     if (!payload) { return; }
     this.revokeProcessingCheck();
@@ -396,9 +506,12 @@ export class AgentConversationController {
       if (id && outcome.kind !== 'rejected') this.adapter.history?.finish(id);
       if (outcome.kind === 'followUp' && outcome.payload) {
         this.revision++;
-        this.launch(outcome.payload, '', outcome.confirmedSelectionID);
+        this.deliveries.get(this.sessionID)?.delete(choiceID);
+        this.launch(outcome.payload, '', outcome.delivery);
       } else if (outcome.kind === 'feedbackOnly') {
         this.revision++;
+        this.deliveries.get(this.sessionID)?.delete(choiceID);
+        if (transaction.recovery) this.processingRecoveryNeeded = true;
         this.feedback = '该选择已经处理。';
       } else if (outcome.kind === 'businessFailure') {
         this.feedback = outcome.message || '选择未被接受，请重试。';
@@ -407,7 +520,8 @@ export class AgentConversationController {
       if (this.accepts(conversation) && this.pendingChoices.get(choiceID) === transaction) {
         this.callbacks.cancel(transaction);
         if (this.pendingReceipts) this.processingRecoveryNeeded = true;
-        this.feedback = this.pendingReceipts ? '选择结果尚未确认，请重新读取会话记录。' : '选择提交失败，请重试。';
+        this.feedback = transaction.recovery ? '暂时无法确认执行状态，请稍后再检查。' :
+          (this.pendingReceipts ? '选择结果尚未确认，请重新读取会话记录。' : '选择提交失败，请重试。');
       }
     } finally {
       if (this.pendingChoices.get(choiceID) === transaction) {
@@ -429,7 +543,7 @@ export class AgentConversationController {
     const conversation = this.conversation;
     this.pendingStops.set(session, conversation);
     const lastProcessing = this.adapter.isProcessing;
-    this.cancelLocal();
+    this.cancelLocal(true);
     // 本地接收的撤销不证明服务端后台已经结束；失败时仍保留最近的权威值。
     this.adapter.isProcessing = lastProcessing;
     this.reading = false;
@@ -505,18 +619,24 @@ export class AgentConversationController {
   }
 
   /** 每个请求独立登记，ACK 无主流内容时不会预建助手气泡。 */
-  private launch(payload: Record<string, Object>, userUIID: string, selectionID: string = ''): void {
+  private launch(payload: Record<string, Object>, userUIID: string, delivery?: AgentChoiceDelivery): void {
     this.revokeProcessingCheck();
     const context = this.adapter.registerRequest(this.newIdentity('run'), this.newIdentity('assistant'), userUIID);
     const request = new AgentConversationLiveRequest(context, this.conversation);
+    request.delivery = delivery;
     this.live.set(context.runID, request);
     try {
       if (this.versioned) {
         const control = (payload['text'] === '确认' || payload['text'] === '取消') && userUIID.length > 0 &&
           ['images', 'audio_refs', 'files'].every((key: string): boolean => (payload[key] as Object[]).length === 0);
-        this.adapter.beginTurn(context, this.identify(payload), control, selectionID);
+        const retryID = delivery?.turnID ?? '';
+        const id = retryID || this.identify(payload);
+        this.adapter.beginTurn(context, id, control, delivery?.selectionID, !!retryID);
+        if (delivery) delivery.turnID = id;
       }
-      const handle = this.service.startAgentChatPayload(JSON.stringify(payload), (frame: SseEventChunk) => {
+      const body = JSON.stringify(payload);
+      if (delivery?.turnID) delivery.streamBody = body;
+      const handle = this.service.startAgentChatPayload(body, (frame: SseEventChunk) => {
         this.receive(frame, request);
       }, this.versioned);
       request.handle = handle;
@@ -530,6 +650,7 @@ export class AgentConversationController {
         } else {
           this.showResult(this.adapter.finishRequest(context));
         }
+        if (unfinished) this.rememberInterruptedChoice(request);
         this.revision++;
         this.changed();
       }).catch((): void => {
@@ -537,10 +658,12 @@ export class AgentConversationController {
         if (this.adapter.isRequestOpen(context) && request.channel !== 'steering') {
           this.processingRecoveryNeeded = true;
         }
+        const unfinished = this.adapter.isRequestOpen(context);
         if (!request.failure) {
           this.feedback = '智能助手请求中断，请检查网络或服务端状态。';
           this.adapter.failRequest(this.feedback, context);
         }
+        if (unfinished) this.rememberInterruptedChoice(request);
         this.revision++;
         this.changed();
       }).finally((): void => {
@@ -556,6 +679,7 @@ export class AgentConversationController {
     } catch {
       this.processingRecoveryNeeded = true;
       this.showResult(this.adapter.failRequest('智能助手请求未能启动，请重试。', context));
+      this.rememberInterruptedChoice(request);
       this.live.delete(context.runID);
       this.scheduleProcessingCheck();
     }
@@ -575,7 +699,10 @@ export class AgentConversationController {
       }
       request.channel = frame.controlHeader?.toLowerCase() === 'steering' ? 'steering' : request.channel;
       this.showResult(result);
-      if (result.isError) { request.failure = true; }
+      if (result.isError) {
+        request.failure = true;
+        this.rememberInterruptedChoice(request);
+      }
       if (!this.adapter.isRequestOpen(request.context) && request.channel !== 'steering') {
         this.adapter.isProcessing = false;
       }
@@ -589,6 +716,7 @@ export class AgentConversationController {
       if (!request.failure) {
         request.failure = true;
         this.showResult(this.adapter.failRequest('智能助手响应格式无效，已停止接收本次回复。', request.context));
+        this.rememberInterruptedChoice(request);
       }
       this.revision++;
       this.changed();
@@ -602,7 +730,7 @@ export class AgentConversationController {
     this.processingRecoveryNeeded = false;
     this.processingCheckFailed = false;
     this.conversation++;
-    this.cancelLocal();
+    this.cancelLocal(keepPending);
     const pending = this.adapter.pendingRows();
     if (keepPending && pending.length > 0) { this.parked.set(this.sessionID, pending); }
     this.adapter.invalidate(sessionID);
@@ -617,10 +745,15 @@ export class AgentConversationController {
     this.revision++;
   }
 
-  /** 先撤销归约归属再取消传输，避免取消 Promise 反向写入新会话。 */
-  private cancelLocal(): void {
+  /** 切会话与停止时保留未终结的选择，删除或退出不保留。先撤销归属再取消传输。 */
+  private cancelLocal(keepPending: boolean): void {
     this.preparing = false;
     this.revokeProcessingCheck();
+    if (keepPending) {
+      this.live.forEach((request: AgentConversationLiveRequest): void => {
+        if (this.adapter.isRequestOpen(request.context)) this.rememberInterruptedChoice(request);
+      });
+    }
     this.adapter.cancelRequests();
     this.pendingChoices.forEach((transaction: AgentConversationCallbackTransaction) => this.callbacks.cancel(transaction));
     this.pendingChoices.clear();
@@ -651,6 +784,16 @@ export class AgentConversationController {
         '服务器记录与当前会话不一致，已保留本地消息。';
     }
     if (result.kind !== 'ignored' && result.kind !== 'recoveryRequired') {
+      if (serverOnly) this.deliveries.delete(this.sessionID);
+      const deliveries = this.deliveries.get(this.sessionID);
+      if (deliveries && history.historyMeta) {
+        history.historyMeta.receipts.forEach(receipt => {
+          if (!receipt.commitRevision) return;
+          deliveries.forEach((item: AgentChoiceDelivery, id: string): void => {
+            if (item.turnID === receipt.clientID) deliveries.delete(id);
+          });
+        });
+      }
       if (history.historyMeta) this.rememberAlias(history);
       this.originalChatID = history.original_chat_id;
       this.processingRecoveryNeeded = history.is_processing;

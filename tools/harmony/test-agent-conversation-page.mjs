@@ -822,3 +822,32 @@ test('删除会话和退出账号同步释放未确认行，不能被目录重�
     assert.equal(c.messages.length, 0)
   }
 })
+
+test('旧版传统按钮中断后从页面只读取历史，不重新翻译或执行命令', async t => {
+  const h = harness(t)
+  const row = { id: 'm', role: 'assistant', createdAt: 0, status: 'done', content: '操作',
+    choices: [{ id: 'c', buttons: [{ label: '确认', callback_data: 'plugin:ok' }] }] }
+  h.state.history = async id => h.runtime.AgentConversationCodec.history({ session_id: id, messages: [row], is_processing: false })
+  await h.page.switchSession({ sessionId: 's', title: '会话' })
+  let callbacks = 0
+  h.state.callback = async () => {
+    callbacks++
+    return { success: true, message: '', data: { message: 'CALLBACK:plugin:ok', display_message: 'plugin:ok',
+      traditional: true, original_message_id: 'm', original_chat_id: null, already_selected: false,
+      session_id: null, choice_selection: null, feedback: null } }
+  }
+  await h.page.choose('m', 'c', 'plugin:ok')
+  assert.equal(h.state.payloads.length, 1)
+  h.runtime.clients.at(-1).reject(new Error('EOF'))
+  await flush()
+  await flush()
+  assert.equal(h.controller.choiceRecovery('m', 'c'), 'readOnly')
+  const before = h.state.historyReads.length
+  await h.page.choose('m', 'c', 'plugin:ok')
+  await h.page.recoverChoice('m', 'c')
+  assert.equal(h.state.historyReads.length, before + 1)
+  assert.equal(callbacks, 1)
+  assert.equal(h.state.payloads.length, 1)
+  assert.match(source, /this[.]onRecoverChoice[(]this[.]msg[.]uiId, card[.]id[)]/)
+  assert.match(source, /'readOnly' [?] '查看最新记录' : '核对并继续'/)
+})

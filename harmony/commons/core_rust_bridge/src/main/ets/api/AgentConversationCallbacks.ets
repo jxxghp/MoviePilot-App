@@ -10,6 +10,7 @@ export type AgentConversationOriginID = string | number | null;
 /** 单次选择提交的不可变归属；实例、会话和取消代次共同拒绝迟到回执。 */
 export interface AgentConversationCallbackTransaction {
   readonly id: string;
+  readonly recovery?: AgentChoiceDelivery;
   readonly choiceID: string;
   readonly messageUIID: string;
   readonly callbackData: string;
@@ -18,6 +19,20 @@ export interface AgentConversationCallbackTransaction {
   readonly generation: number;
   readonly originalMessageID: AgentConversationOriginID;
   readonly originalChatID?: AgentConversationOriginID;
+}
+
+/** 仅保留续流核对需要的首次选择和原始来源，不另存卡片或会话正文。 */
+export interface AgentChoiceDelivery {
+  readonly transaction: AgentConversationCallbackTransaction;
+  readonly messageID: string;
+  readonly epoch?: string;
+  readonly selectionID?: string;
+  readonly value?: string | null;
+  readonly label?: string | null;
+  readonly text: string;
+  readonly traditional: boolean;
+  turnID: string;
+  streamBody: string;
 }
 
 /** 已严格预检的回调数据；feedback 原字段仅用于构造受校验的选择投影。 */
@@ -46,6 +61,7 @@ export interface AgentConversationCallbackReceipt {
 export interface AgentConversationCallbackOutcome {
   kind: string;
   effectID?: string;
+  delivery?: AgentChoiceDelivery;
   confirmedSelectionID?: string;
   payload?: Record<string, Object>;
   message?: string;
@@ -82,7 +98,7 @@ export class AgentConversationCallbacks {
       this.consumed.has(choiceID)) { return undefined; }
     const message = this.adapter.messages.find(item => item.uiId === messageUIID);
     const choice = message?.choices.find(item => item.id === choiceID);
-    if (!message || !choice || choice.status === 'selected' || !this.hasButton(choice, callbackData)) {
+    if (!message || !choice || choice.status === 'selected' || !AgentConversationCallbacks.hasButton(choice, callbackData)) {
       return undefined;
     }
     AgentConversationCallbacks.origin(originalMessageID);
@@ -94,6 +110,26 @@ export class AgentConversationCallbacks {
       originalChatID: originalChatID
     };
     this.transactions.set(choiceID, transaction);
+    return transaction;
+  }
+
+  /** 只允许原会话原消息的首次按钮复查。已消费标志始终保留，普通点击不能改选。 */
+  beginRecovery(delivery: AgentChoiceDelivery): AgentConversationCallbackTransaction | undefined {
+    this.synchronize();
+    const original = delivery.transaction;
+    if (delivery.traditional || original.scopeID !== this.scopeID || original.sessionID !== this.sessionID ||
+      delivery.epoch !== this.adapter.history?.epoch || this.transactions.has(original.choiceID)) return undefined;
+    const message = this.adapter.messages.find(item => item.id === delivery.messageID && item.role === 'assistant');
+    const card = message?.choices.find(item => item.id === original.choiceID);
+    if (!message || !card || !AgentConversationCallbacks.hasButton(card, original.callbackData) ||
+      (card.selected_value != null && card.selected_value !== delivery.value)) return undefined;
+    const transaction: AgentConversationCallbackTransaction = {
+      id: 'callback_' + this.nextID++, choiceID: original.choiceID, messageUIID: message.uiId,
+      callbackData: original.callbackData, scopeID: this.scopeID, sessionID: this.sessionID,
+      generation: this.generation, originalMessageID: original.originalMessageID, originalChatID: original.originalChatID,
+      recovery: delivery
+    };
+    this.transactions.set(transaction.choiceID, transaction);
     return transaction;
   }
 
@@ -135,7 +171,7 @@ export class AgentConversationCallbacks {
     if (index < 0) { throw new Error('AGENT_CALLBACK_INVALID'); }
     const message = this.adapter.messages[index];
     const cardIndex = message.choices.findIndex(item => item.id === transaction.choiceID);
-    if (cardIndex < 0 || !this.hasButton(message.choices[cardIndex], transaction.callbackData)) {
+    if (cardIndex < 0 || !AgentConversationCallbacks.hasButton(message.choices[cardIndex], transaction.callbackData)) {
       throw new Error('AGENT_CALLBACK_INVALID');
     }
     const feedback = data.feedback;
@@ -155,6 +191,12 @@ export class AgentConversationCallbacks {
           throw new Error('AGENT_CALLBACK_INVALID');
         }
       }
+    }
+    const prior = transaction.recovery;
+    if (prior && (data.traditional || prior.messageID !== message.id || prior.epoch !== state?.epoch ||
+      prior.selectionID !== receipt.confirmedSelectionID || prior.value !== selection?.selected_value ||
+      prior.label !== selection?.selected_label || (!data.already_selected && prior.text !== data.message))) {
+      throw new Error('复查回执与首次选择不符');
     }
     const old = message.choices[cardIndex];
     const updated = AgentConversationCallbacks.object(JSON.parse(JSON.stringify(old)) as Object);
@@ -189,6 +231,13 @@ export class AgentConversationCallbacks {
       const originalChatID = data.original_chat_id !== undefined ? data.original_chat_id : transaction.originalChatID;
       if (originalChatID !== undefined) { followUp['original_chat_id'] = AgentConversationCallbacks.wireValue(originalChatID); }
       if (selection) { followUp['choice_selection'] = selection; }
+      if (prior?.turnID) {
+        // 复查使用新回调轮次。只有原续流尚未准入且完整执行参数不变时，才能沿用原请求。
+        if (!state?.isUnbound(prior.turnID)) throw new Error('原续流已接收，请重新读取会话记录');
+        followUp['client_turn_id'] = prior.turnID;
+        followUp['expected_display_epoch'] = state.epoch;
+        if (JSON.stringify(followUp) !== prior.streamBody) throw new Error('原续流参数已变化');
+      }
       payload = followUp;
     }
     if (receipt.revision) state?.observe(receipt.revision);
@@ -198,6 +247,11 @@ export class AgentConversationCallbacks {
     if (!payload) return { kind: 'feedbackOnly' };
     const outcome: AgentConversationCallbackOutcome = { kind: 'followUp', effectID: transaction.id, payload: payload };
     if (receipt.confirmedSelectionID) outcome.confirmedSelectionID = receipt.confirmedSelectionID;
+    outcome.delivery = {
+      transaction: prior?.transaction ?? transaction, messageID: message.id, epoch: state?.epoch,
+      selectionID: receipt.confirmedSelectionID, value: selection?.selected_value, label: selection?.selected_label,
+      text: data.message, traditional: data.traditional, turnID: prior?.turnID ?? '', streamBody: prior?.streamBody ?? ''
+    };
     return outcome;
   }
 
@@ -306,11 +360,11 @@ export class AgentConversationCallbacks {
     this.synchronize();
     return transaction.scopeID === this.scopeID && transaction.sessionID === this.sessionID &&
       transaction.generation === this.generation && this.transactions.get(transaction.choiceID) === transaction &&
-      !this.consumed.has(transaction.choiceID);
+      (transaction.recovery !== undefined || !this.consumed.has(transaction.choiceID));
   }
 
   /** 按钮可来自平铺列表或原始行布局，不能依赖标题或显示文本猜测身份。 */
-  private hasButton(choice: AgentConversationChoice, data: string): boolean {
+  static hasButton(choice: AgentConversationChoice, data: string): boolean {
     return choice.buttons.some(button => button.callback_data === data) ||
       choice.button_rows.some(row => row.some(button => button.callback_data === data));
   }

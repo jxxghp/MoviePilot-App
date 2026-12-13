@@ -401,13 +401,16 @@ export class AgentConversationAdapter {
   }
 
   /** 同一个请求只绑定一次，选择续流不另造用户气泡。 */
-  beginTurn(context: AgentConversationRunContext, id: string, control: boolean, selection: string = ''): void {
+  beginTurn(context: AgentConversationRunContext, id: string, control: boolean, selection: string = '',
+    resumeChoice: boolean = false): void {
     const state = this.requests.get(context.runID);
     const history = this.history;
     if (!history || !state || !this.isRequestOpen(context) || state.clientID) throw new Error('轮次归属无效');
     const user = this.messages.find((row: AgentConversationMessage): boolean => row.uiId === state.userUIID && row.role === 'user');
     if (state.userUIID && (!user || selection)) throw new Error('用户输入归属无效');
-    history.begin(id);
+    if (resumeChoice) {
+      if (control || state.userUIID || !history.isUnbound(id)) throw new Error('无法恢复该按钮操作');
+    } else history.begin(id);
     if (user) user.localTurnID = id;
     state.clientID = id;
     state.controlCandidate = control;
