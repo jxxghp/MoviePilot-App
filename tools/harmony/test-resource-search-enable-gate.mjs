@@ -18,6 +18,7 @@ const compilerPath = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
 assert.ok(compilerPath, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compilerPath)
 
+/** 读取当前仓库中用于验证开关行为的源码。 */
 function read(relative) {
   return fs.readFileSync(path.join(root, relative), 'utf8')
 }
@@ -314,6 +315,17 @@ test('hydrateSession：只把有效 user/current 权限解析为 resolved，错�
   assert.equal(repo.permissionState.status, 'error')
 })
 
+test('切换到音乐订阅时按音乐范围读取站点，返回常规列表后恢复完整目录', async () => {
+  const requests = []
+  const { repo } = createRepoHarness(async (segments, query, trailingSlash) => {
+    if (segments[1] !== 'userdata') requests.push([segments.join('/'), query?.media_type, trailingSlash])
+    return { status: 200, body: JSON.stringify({ success: true, data: [] }) }
+  })
+  await repo.fetchSites(true)
+  await repo.fetchSites(false)
+  assert.deepEqual(requests, [['site/rss', 'music', undefined], ['site', undefined, true]])
+})
+
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
   const navSrc = read('harmony/commons/design_system/src/main/ets/components/CinematicSurfaces.ets')
@@ -371,7 +383,8 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(subscribeSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(subscribeSrc, /if \(!this\.resourceSearchEnable \|\| this\.searchingSubId !== -1\)/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*MenuItem\(\{\s*content:\s*'立即搜索'\s*\}\)/)
-  assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allSites\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allSites\)\s*:\s*repo\.fetchSites\(\)/)
+  assert.match(subscribeSrc, /!this\.resourceSearchEnable\s*\?\s*Promise\.resolve\(this\.allSites\)\s*:\s*repo\.fetchSites\(sub\.type === '音乐'\)/)
+  assert.match(subscribeSrc, /this\.editingSub = sub;\s*this\.allSites = \[\];/)
   assert.match(subscribeSrc, /\(!this\.resourceSearchEnable \|\| this\.allDownloaders\.length > 0\)\s*\?\s*Promise\.resolve\(this\.allDownloaders\)\s*:\s*repo\.fetchDownloaders\(\)/)
   assert.match(subscribeSrc, /this\.resourceSearchEnable \? '搜索与集数范围' : '集数范围'/)
   assert.match(subscribeSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyFormSectionHeader\(\{\s*title:\s*'下载与保存'\s*\}\)[\s\S]*?Text\('下载器'\)[\s\S]*?kind:\s*'downloader'[\s\S]*?HarmonyFormInputRow\(\{[\s\S]*?label:\s*'保存路径'/)
