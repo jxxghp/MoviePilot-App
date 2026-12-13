@@ -98,6 +98,8 @@ def main():
             'testNativeAgentCallbackBusinessFailureDoesNotContinue',
             'testNativeAgentMalformedCallbackDoesNotSelectOrContinue',
             'testNativeAgentCallbackDoubleTapContinuesOnceWithCompletePayload',
+            'testNativeAgentInterruptedChoiceResumesOnce',
+            'testNativeAgentClaimedChoiceDoesNotResume',
             'testNativeAgentTraditionalCallbackKeepsOriginalChat',
             'testNativeAgentTraditionalCallbackNullClearsOldCardAndContinuesOnce',
             'testNativeAgentLateCallbackCannotWriteNewConversation',

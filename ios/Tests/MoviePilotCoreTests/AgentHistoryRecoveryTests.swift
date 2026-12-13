@@ -179,6 +179,153 @@ struct AgentHistoryRecoveryTests {
     }
   }
 
+  /// 用实际回调和流请求登记制造首次发送中断，保留可逐字段核对的原请求。
+  private func interrupted(_ kind: String) throws -> (
+    AgentConversationAdapter, [AgentConversationMessage], [String: JSONValue], Object
+  ) {
+    let cases = try fixtures("cases")
+    let response = try #require(
+      cases.first {
+        $0["id"] as? String == "agent-v2-callback-" + kind + "-response"
+      }?["instance"] as? Object)
+    var (adapter, rows, result) = try callback(response)
+    guard case .followUp(let effect) = result else { throw AgentConversationError.invalidCallback }
+    let registered = adapter.registerFollowUp(effect, assistantUIID: "first", messages: &rows)
+    let context = try #require(registered)
+    let body = try adapter.beginHistoryTurn(effect.payload, context: context, messages: &rows)
+    _ = adapter.finishRequest(context: context, messages: &rows)
+    return (adapter, rows, body, response)
+  }
+
+  /// 同一选择复查必须另建反馈轮次，续流则只允许沿用首次请求完整内容与轮次。
+  @Test(arguments: ["resume", "claimed", "altered", "otherSelection", "signOut", "cancelled"])
+  func recheckModern(_ variant: String) throws {
+    var (adapter, rows, body, response) = try interrupted("modern")
+    let choice = "choice-fixture"
+    let originalQuery = adapter.nextHistoryQuery()
+    #expect(originalQuery.count == 1)
+    let check = adapter.beginChoiceRecheck(choiceID: choice, messageUIID: "wire", messages: rows)
+    let transaction = try #require(check)
+    let clientID = UUID().uuidString.lowercased()
+    _ = try adapter.beginHistoryTurn(
+      ["callback_data": .string("cb")], messages: &rows, clientID: clientID)
+    #expect(originalQuery != [clientID])
+    let selection = variant == "otherSelection" ? "other" : "choice-selection-choice-fixture"
+    var fields = try #require(response["data"] as? Object)
+    fields["selection_message_id"] = selection
+    fields["already_selected"] = variant == "claimed"
+    if variant == "altered" { fields["display_message"] = "changed" }
+    let receipt: Object = [
+      "client_turn_id": clientID, "display_state": "committed",
+      "server_turn_id": UUID().uuidString.lowercased(), "message_ids": [selection],
+      "commit_revision": "13",
+    ]
+    fields["history_meta"] =
+      [
+        "version": 2, "display_epoch": epoch, "display_revision": "13",
+        "turn_receipts": [receipt],
+      ] as Object
+    let data = try envelope(fields)
+    if variant == "signOut" { adapter.invalidate() }
+    if variant == "cancelled" { adapter.cancelCallback(transaction: transaction) }
+    let previous = rows
+    if variant == "altered" || variant == "otherSelection" {
+      #expect(throws: AgentConversationError.invalidCallback) {
+        _ = try adapter.applyVersionedCallback(
+          data, clientID: clientID, transaction: transaction, messages: &rows)
+      }
+      #expect(rows == previous)
+      #expect(adapter.hasRecoverableChoice)
+      return
+    }
+    let result = try adapter.applyVersionedCallback(
+      data, clientID: clientID, transaction: transaction, messages: &rows)
+    if variant == "signOut" || variant == "cancelled" {
+      #expect(result == .rejected)
+      #expect(rows == previous)
+      #expect(adapter.hasRecoverableChoice == (variant == "cancelled"))
+      return
+    }
+    if variant == "claimed" {
+      #expect(result == .feedbackOnly)
+      #expect(!adapter.hasRecoverableChoice)
+    } else {
+      guard case .followUp(let command) = result else {
+        throw AgentConversationError.invalidCallback
+      }
+      let next = adapter.registerFollowUp(command, assistantUIID: "next", messages: &rows)
+      let repeated = try adapter.beginHistoryTurn(
+        command.payload, context: #require(next), messages: &rows)
+      #expect(repeated == body)
+    }
+    let pending = adapter.nextHistoryQuery()
+    #expect(pending == originalQuery)
+  }
+
+  /// 传统命令不重复翻译，只有读到原轮次仍未知、未忙且卡片未变化时才能继续。
+  @Test(arguments: ["unknown", "accepted", "committed", "busy", "stale", "replaced", "deleted"])
+  func verifyTraditionalTurn(_ variant: String) throws {
+    var (adapter, rows, body, _) = try interrupted("traditional")
+    let query = adapter.nextHistoryQuery()
+    let turn = try #require(query.first)
+    let choice = "choice-fixture"
+    #expect(
+      adapter.choiceRecovery(choiceID: choice, messageUIID: "wire", messages: rows)
+        == .verifyTurn(turn))
+    var receipt: Object = ["client_turn_id": turn, "display_state": "unknown"]
+    if variant == "accepted" || variant == "committed" {
+      receipt["display_state"] = variant
+      receipt["server_turn_id"] = UUID().uuidString.lowercased()
+      receipt["message_ids"] = variant == "accepted" ? [] : ["answer"]
+      receipt["commit_revision"] = variant == "accepted" ? NSNull() as Any : "11"
+    }
+    var incoming = try #require(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [Object])
+    if variant == "replaced" {
+      incoming[0]["choices"] = [
+        ["id": choice, "buttons": [["label": "改选", "callback_data": "other"]]] as Object
+      ]
+    }
+    if variant == "deleted" { incoming = [] }
+    if variant == "committed" {
+      incoming.append(["id": "answer", "role": "assistant", "createdAt": 2, "content": "ok"])
+    }
+    let snapshot = try AgentHistorySnapshot(
+      response: envelope([
+        "session_id": session, "messages": incoming, "is_processing": variant == "busy",
+        "history_meta": [
+          "version": 2, "display_revision": variant == "stale" ? "9" : "11",
+          "display_epoch": epoch, "turn_receipts": [receipt],
+        ] as Object,
+      ]), requested: query)
+    let outcome = adapter.restoreSnapshot(snapshot, requestedSessionID: session, messages: &rows)
+    #expect(outcome == (variant == "stale" ? .ignored : .applied))
+    let resumed = adapter.resumeTraditionalChoice(
+      choiceID: choice, turnID: turn, snapshot: snapshot, messages: rows)
+    guard variant == "unknown" else {
+      #expect(resumed == nil)
+      if variant == "accepted" {
+        #expect(
+          adapter.choiceRecovery(choiceID: choice, messageUIID: "wire", messages: rows) == .readOnly
+        )
+      }
+      if variant == "committed" {
+        #expect(!adapter.hasRecoverableChoice && !adapter.hasPendingTurns)
+      }
+      return
+    }
+    let effect = try #require(resumed)
+    let duplicate = adapter.resumeTraditionalChoice(
+      choiceID: choice, turnID: turn, snapshot: snapshot, messages: rows)
+    #expect(duplicate == nil)
+    let next = adapter.registerFollowUp(effect, assistantUIID: "next", messages: &rows)
+    let repeated = try adapter.beginHistoryTurn(
+      effect.payload, context: #require(next), messages: &rows)
+    #expect(repeated == body)
+    let pending = adapter.nextHistoryQuery()
+    #expect(pending == [turn])
+  }
+
   /// 三端共享的接收端样例，涵盖缺失、非法版本、身份重用及私有字段。
   @Test func sharedWireCases() throws {
     var count = 0

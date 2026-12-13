@@ -202,12 +202,26 @@ public struct AgentConversationCallbackTransaction: Equatable, Sendable {
   public let messageUIID: String
   public let callbackData: String
   let scopeID: String
+  var recoveryID: String?
 }
 
 /// 已领取的续发命令；字段由真实回执与原选择来源构造。
 public struct AgentConversationFollowUp: Equatable, Sendable {
   public let effectID: String
   public let payload: [String: JSONValue]
+  let transaction: AgentConversationCallbackTransaction
+  let wireID: String
+  let epoch: String?
+  let traditional: Bool
+  let selectionID: String?
+  var turnID: String?
+}
+
+/// 卡片只允许用户主动核对。传统命令须先读取原轮次，已经准入的命令只能查记录。
+public enum AgentChoiceRecovery: Sendable, Equatable {
+  case recheck
+  case verifyTurn(String)
+  case readOnly
 }
 
 /// 只领取网络效果，Store 不再根据多个布尔分支重建选择状态。
@@ -217,12 +231,126 @@ public enum AgentConversationCallbackOutcome: Equatable, Sendable {
 }
 
 extension AgentConversationAdapter {
+  /// 结束本次请求的选择归属，只有未获成功终态的操作才留在本账号内存中。
+  mutating func finishChoice(_ state: inout RequestState, interrupted: Bool) {
+    guard let command = state.choice else { return }
+    state.choice = nil
+    guard interrupted, command.transaction.sessionID == sessionID,
+      command.transaction.scopeID == scopeID, command.epoch == displayEpoch
+    else { return }
+    interruptedChoices[sessionID, default: [:]][command.transaction.choiceID] = command
+  }
+
+  /// 离开会话前也计入尚未取得轮次的请求，使旧服务的中断选择仍有返回入口。
+  public var hasRecoverableChoice: Bool {
+    interruptedChoices[sessionID]?.isEmpty == false
+      || requests.values.contains { $0.open && $0.choice != nil }
+  }
+
+  /// 只有当前实例中仍未绑定服务端身份的已登记轮次可复查。
+  func isUnboundChoiceTurn(_ id: String) -> Bool {
+    guard let history = histories[sessionID] else { return false }
+    return history.pending.contains(id) && history.servers[id] == nil
+  }
+
+  /// 核对服务端消息身份及当前卡片，防止旧按钮在被替换的消息上续发。
+  public func choiceRecovery(
+    choiceID: String, messageUIID: String, messages: [AgentConversationMessage]
+  ) -> AgentChoiceRecovery? {
+    guard let command = interruptedChoices[sessionID]?[choiceID], command.epoch == displayEpoch,
+      command.transaction.scopeID == scopeID, command.transaction.sessionID == sessionID,
+      let row = messages.first(where: {
+        $0.id == messageUIID && $0.wireID == command.wireID && $0.role == "assistant"
+      }),
+      let card = row.choices.first(where: { $0.id == choiceID })
+    else { return nil }
+    let buttons = card.buttons + card.buttonRows.flatMap { $0 }
+    let hasOriginal = buttons.contains { $0.callbackData == command.transaction.callbackData }
+    guard row.choices.filter({ $0.id == choiceID }).count == 1,
+      command.turnID.map(isUnboundChoiceTurn) ?? true
+    else { return .readOnly }
+    if command.traditional {
+      guard hasOriginal else { return .readOnly }
+      return command.turnID.map(AgentChoiceRecovery.verifyTurn) ?? .readOnly
+    }
+    guard case .object(let selection) = command.payload["choice_selection"],
+      card.selectedValue == nil
+        || card.selectedValue.map(JSONValue.string) == selection["selected_value"],
+      card.selectedLabel == nil
+        || card.selectedLabel.map(JSONValue.string) == selection["selected_label"]
+    else { return .readOnly }
+    // 回执可以移除全部按钮。仅在原选值和文案仍明确匹配时复查已保存的选择。
+    if !hasOriginal {
+      guard buttons.isEmpty, card.status == "selected", card.selectedValue?.isEmpty == false,
+        card.selectedLabel?.isEmpty == false
+      else { return .readOnly }
+    }
+    return .recheck
+  }
+
+  /// 现代选择只复查原回调，新事务不解除普通按钮的消费标记。
+  public mutating func beginChoiceRecheck(
+    choiceID: String, messageUIID: String, messages: [AgentConversationMessage]
+  ) -> AgentConversationCallbackTransaction? {
+    guard callbackTransactions[choiceID] == nil,
+      choiceRecovery(choiceID: choiceID, messageUIID: messageUIID, messages: messages) == .recheck,
+      let command = interruptedChoices[sessionID]?[choiceID]
+    else { return nil }
+    let transaction = AgentConversationCallbackTransaction(
+      id: UUID().uuidString, sessionID: sessionID,
+      choiceID: choiceID, messageUIID: messageUIID, callbackData: command.transaction.callbackData,
+      scopeID: scopeID, recoveryID: command.effectID)
+    callbackTransactions[choiceID] = transaction
+    return transaction
+  }
+
+  /// 将已核准的续发效果绑定至唯一请求，防止并发任务重用同一效果。
+  public mutating func registerFollowUp(
+    _ command: AgentConversationFollowUp, assistantUIID: String,
+    messages: inout [AgentConversationMessage]
+  ) -> AgentConversationRunContext? {
+    guard readyChoices[command.effectID] == command, command.transaction.sessionID == sessionID,
+      command.transaction.scopeID == scopeID, command.epoch == displayEpoch,
+      command.turnID.map(isUnboundChoiceTurn) ?? true
+    else { return nil }
+    readyChoices.removeValue(forKey: command.effectID)
+    let context = registerRequest(assistantUIID: assistantUIID, messages: &messages)
+    requests[context.runID]?.choice = command
+    return context
+  }
+
+  /// 只接受刚完成合并、只查询原轮次的空闲快照。传统命令不再通过回调翻译。
+  public mutating func resumeTraditionalChoice(
+    choiceID: String, turnID: String, snapshot: AgentHistorySnapshot,
+    messages: [AgentConversationMessage]
+  ) -> AgentConversationFollowUp? {
+    guard let original = interruptedChoices[sessionID]?[choiceID], original.traditional,
+      let metadata = snapshot.metadata, metadata.epoch == displayEpoch,
+      metadata.revision == displayRevision, metadata.receipts.count == 1,
+      metadata.receipts.first?.clientID == turnID, snapshot.hasUnknownReceipt,
+      snapshot.detail.sessionID == sessionID, !snapshot.detail.isProcessing,
+      let row = snapshot.detail.messages.first(where: { $0.wireID == original.wireID }),
+      let current = messages.first(where: { $0.wireID == original.wireID }),
+      current.choices == row.choices, !hasOpenRequests, callbackTransactions.isEmpty,
+      choiceRecovery(choiceID: choiceID, messageUIID: current.id, messages: messages)
+        == .verifyTurn(turnID)
+    else { return nil }
+    let command = AgentConversationFollowUp(
+      effectID: UUID().uuidString, payload: original.payload,
+      transaction: original.transaction, wireID: original.wireID, epoch: original.epoch,
+      traditional: true, selectionID: nil, turnID: turnID)
+    interruptedChoices[sessionID]?.removeValue(forKey: choiceID)
+    readyChoices[command.effectID] = command
+    return command
+  }
+
   /// 同一会话同一选择只允许一个在途或已消费事务，避免双击重复执行。
   public mutating func beginCallback(
     choiceID: String, messageUIID: String, callbackData: String
   ) -> AgentConversationCallbackTransaction? {
     guard !choiceID.isEmpty, !callbackData.isEmpty,
-      callbackTransactions[choiceID] == nil, !consumedChoices.contains(choiceID)
+      callbackTransactions[choiceID] == nil, !consumedChoices.contains(choiceID),
+      interruptedChoices[sessionID]?[choiceID] == nil
     else { return nil }
     let transaction = AgentConversationCallbackTransaction(
       id: UUID().uuidString, sessionID: sessionID, choiceID: choiceID,
@@ -241,17 +369,20 @@ extension AgentConversationAdapter {
   /// 验证回执归属后一次性推进卡片状态及续发效果；旧会话或重复结果不修改消息。
   public mutating func applyCallback(
     _ data: AgentConversationCallbackData, transaction: AgentConversationCallbackTransaction,
-    messages: inout [AgentConversationMessage]
+    messages: inout [AgentConversationMessage], selectionID: String? = nil
   ) throws -> AgentConversationCallbackOutcome {
+    let prior = interruptedChoices[sessionID]?[transaction.choiceID]
     guard callbackTransactions[transaction.choiceID] == transaction,
       transaction.scopeID == scopeID, transaction.sessionID == sessionID,
-      !consumedChoices.contains(transaction.choiceID)
+      transaction.recoveryID == prior?.effectID,
+      prior != nil || !consumedChoices.contains(transaction.choiceID)
     else { return .rejected }
     guard let message = messages.firstIndex(where: { $0.id == transaction.messageUIID }),
       let choice = messages[message].choices.firstIndex(where: { $0.id == transaction.choiceID }),
-      messages[message].choices[choice].buttons.contains(where: {
-        $0.callbackData == transaction.callbackData
-      })
+      prior != nil
+        || messages[message].choices[choice].buttons.contains(where: {
+          $0.callbackData == transaction.callbackData
+        })
         || messages[message].choices[choice].buttonRows.flatMap({ $0 }).contains(where: {
           $0.callbackData == transaction.callbackData
         })
@@ -318,11 +449,29 @@ extension AgentConversationAdapter {
     if let selection = data.choiceSelection {
       payload["choice_selection"] = .object(selection.fields)
     }
+    if let prior {
+      guard !data.traditional, prior.selectionID == selectionID,
+        choiceRecovery(
+          choiceID: transaction.choiceID, messageUIID: transaction.messageUIID, messages: messages)
+          == .recheck,
+        case .object(let previous) = prior.payload["choice_selection"],
+        let selection = data.choiceSelection,
+        previous["selected_value"] == selection.fields["selected_value"],
+        previous["selected_label"] == selection.fields["selected_label"],
+        data.alreadySelected || prior.payload == payload
+      else { throw AgentConversationError.invalidCallback }
+    }
     // 所有可能失败的解码和最终卡片构造都已完成，再一次性提交状态及效果资格。
     messages[message].choices[choice] = proposedChoice
     consumedChoices.insert(transaction.choiceID)
     callbackTransactions.removeValue(forKey: transaction.choiceID)
+    interruptedChoices[sessionID]?.removeValue(forKey: transaction.choiceID)
     if data.alreadySelected { return .feedbackOnly }
-    return .followUp(.init(effectID: transaction.id, payload: payload))
+    let command = AgentConversationFollowUp(
+      effectID: transaction.id, payload: payload,
+      transaction: transaction, wireID: messages[message].wireID, epoch: displayEpoch,
+      traditional: data.traditional, selectionID: selectionID, turnID: prior?.turnID)
+    readyChoices[command.effectID] = command
+    return .followUp(command)
   }
 }

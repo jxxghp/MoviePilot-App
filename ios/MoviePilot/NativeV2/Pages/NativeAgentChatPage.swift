@@ -177,7 +177,9 @@ final class NativeAgentChatStore: ObservableObject {
   /// 切换会话前将当前未确认行暂存到同账号内存，避免滞后历史导致本地轮次丢失。
   private func parkCurrentPendingRows() {
     let rows = conversation.pendingRows(in: messages)
-    guard !rows.isEmpty || conversation.hasPendingTurns else { return }
+    guard !rows.isEmpty || conversation.hasPendingTurns || conversation.hasRecoverableChoice else {
+      return
+    }
     parkedPendingRows[activeSessionID] = rows
     if !parkedOrder.contains(activeSessionID) { parkedOrder.append(activeSessionID) }
     pendingSessionIDs = parkedOrder
@@ -308,7 +310,9 @@ final class NativeAgentChatStore: ObservableObject {
   }
 
   /// 已有会话只做 GET。缺失、已删除或不属于当前账号的会话绝不通过准备接口重建。
-  private func readHistory(_ id: String) async throws -> AgentHistorySnapshot {
+  private func readHistory(_ id: String, checking turnID: String? = nil) async throws
+    -> AgentHistorySnapshot
+  {
     let generation = conversationGeneration
     let modern = try await usesVersionedHistory()
     try session.checkActive()
@@ -317,12 +321,13 @@ final class NativeAgentChatStore: ObservableObject {
     }
     let path = ["message", "agent", "sessions", id]
     if !modern {
+      guard turnID == nil else { throw APIError.invalidResponse }
       let detail = try await session.request(
         APIEndpoint(path: path), as: AgentConversationHistory.self
       ).value
       return AgentHistorySnapshot(legacy: detail)
     }
-    let ids = conversation.nextHistoryQuery()
+    let ids = turnID.map { [$0] } ?? conversation.nextHistoryQuery()
     let endpoint = try APIEndpoint.agentHistory(sessionID: id, turnIDs: ids)
     let response = try await session.requestPayload(endpoint)
     return try AgentHistorySnapshot(response: response.value, requested: ids)
@@ -384,7 +389,8 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 读取规范历史模型；并发切换时只接受最后一次请求的响应，明确放弃时仅在当前可见且成功时清除本地未确认行。
   func openSession(
-    _ requestedSessionID: String, silentOnFailure: Bool = false, serverOnly: Bool = false
+    _ requestedSessionID: String, silentOnFailure: Bool = false, serverOnly: Bool = false,
+    traditional: (choiceID: String, turnID: String)? = nil
   ) async {
     let sessionID = canonicalSession(requestedSessionID)
     if serverOnly {
@@ -433,12 +439,16 @@ final class NativeAgentChatStore: ObservableObject {
       }
     }
     do {
-      let snapshot = try await readHistory(sessionID)
+      let snapshot = try await readHistory(sessionID, checking: traditional?.turnID)
       let detail = snapshot.detail
       guard historyRequestID == requestID, conversationGeneration == generation,
         contentRevision == revision, activeSessionID == sessionID, !Task.isCancelled
       else { return }
-      if serverOnly, !presentationActive || presentationEpoch != expectedPresentation { return }
+      if serverOnly || traditional != nil,
+        !presentationActive || presentationEpoch != expectedPresentation
+      {
+        return
+      }
       guard detail.resolves(requestedSessionID: sessionID) else { throw APIError.invalidResponse }
       guard sendTasks.isEmpty, !conversation.hasOpenRequests, pendingCallbacks.isEmpty,
         !isStoppingCurrentSession
@@ -446,6 +456,17 @@ final class NativeAgentChatStore: ObservableObject {
       feedback = nil
       if !acceptHistory(snapshot, requestedSessionID: sessionID, serverOnly: serverOnly) {
         feedback = NativeAgentFeedback(isError: true, message: "会话记录身份不匹配，请重新选择会话。")
+      } else if let traditional, snapshot.hasUnknownReceipt, !detail.isProcessing {
+        guard
+          let command = conversation.resumeTraditionalChoice(
+            choiceID: traditional.choiceID,
+            turnID: traditional.turnID, snapshot: snapshot, messages: messages)
+        else {
+          feedback = NativeAgentFeedback(isError: true, message: "选择已变化，请核对会话记录。")
+          return
+        }
+        feedback = nil
+        launchAgentRequest(payload: command.payload, choice: command)
       }
     } catch {
       guard historyRequestID == requestID, conversationGeneration == generation,
@@ -751,14 +772,26 @@ final class NativeAgentChatStore: ObservableObject {
   }
 
   /// 所有请求都先登记归属；响应头决定 ACK 或完整主流，不依赖发送时的忙碌状态。
-  private func launchAgentRequest(payload: [String: JSONValue], userUIID: String? = nil) {
+  private func launchAgentRequest(
+    payload: [String: JSONValue], userUIID: String? = nil,
+    choice: AgentConversationFollowUp? = nil
+  ) {
+    let context: AgentConversationRunContext
+    if let choice {
+      guard
+        let run = conversation.registerFollowUp(
+          choice, assistantUIID: UUID().uuidString, messages: &messages)
+      else { return }
+      context = run
+    } else {
+      context = conversation.registerRequest(
+        assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
+    }
     revokeProcessingPoll()
     historyRequestID = UUID()
     manualHistoryOwner = nil
     isLoadingHistory = false
     contentRevision &+= 1
-    let context = conversation.registerRequest(
-      assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
     refreshActivity()
     sendTasks[context.runID] = Task { [weak self] in
       await self?.consumeAgentStream(payload: payload, context: context)
@@ -883,6 +916,29 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
+  /// 只为原选择提供复查入口，已准入的操作仅显示查看记录。
+  fileprivate func choiceRecovery(_ id: String, messageID: String) -> AgentChoiceRecovery? {
+    conversation.choiceRecovery(choiceID: id, messageUIID: messageID, messages: messages)
+  }
+
+  /// 复查只能由用户主动发起，读取或回调尚在进行时拒绝第二次点击。
+  fileprivate func recoverChoice(_ id: String, messageID: String) async {
+    guard presentationActive, !isSending, sendTasks.isEmpty, pendingCallbacks.isEmpty,
+      manualHistoryOwner == nil, !isStoppingCurrentSession,
+      let action = choiceRecovery(id, messageID: messageID)
+    else { return }
+    switch action {
+    case .readOnly: await openSession(activeSessionID)
+    case .verifyTurn(let turn): await openSession(activeSessionID, traditional: (id, turn))
+    case .recheck:
+      guard
+        let transaction = conversation.beginChoiceRecheck(
+          choiceID: id, messageUIID: messageID, messages: messages)
+      else { return }
+      await submitChoice(transaction)
+    }
+  }
+
   /// 选择回执由严格合同及本地事务领取单次效果，迟到响应不能写入新会话。
   fileprivate func triggerChoiceCallback(
     card: NativeAgentChoiceCard, button: NativeAgentChoiceButton, messageID: String
@@ -895,6 +951,12 @@ final class NativeAgentChatStore: ObservableObject {
       let transaction = conversation.beginCallback(
         choiceID: card.id, messageUIID: messageID, callbackData: button.callbackData)
     else { return }
+    await submitChoice(transaction)
+  }
+
+  /// 首次点击与复查使用独立回调身份，只有校验通过后才可发出续流。
+  private func submitChoice(_ transaction: AgentConversationCallbackTransaction) async {
+    let messageID = transaction.messageUIID
     revokeProcessingPoll()
     historyRequestID = UUID()
     contentRevision &+= 1
@@ -920,7 +982,8 @@ final class NativeAgentChatStore: ObservableObject {
         presentationEpoch == callbackPresentation, presentationActive, !Task.isCancelled
       else { return }
       var body: [String: JSONValue] = [
-        "session_id": .string(callbackSessionID), "callback_data": .string(button.callbackData),
+        "session_id": .string(callbackSessionID),
+        "callback_data": .string(transaction.callbackData),
         "original_message_id": .string(wireMessageID),
       ]
       if modern {
@@ -949,8 +1012,10 @@ final class NativeAgentChatStore: ObservableObject {
           result, transaction: transaction, messages: &messages)
       }
       switch outcome {
-      case .followUp(let command): launchAgentRequest(payload: command.payload)
-      case .feedbackOnly: if modern { requireProcessingConfirmation() }
+      case .followUp(let command):
+        feedback = nil
+        launchAgentRequest(payload: command.payload, choice: command)
+      case .feedbackOnly: requireProcessingConfirmation()
       case .rejected:
         if activeSessionID == callbackSessionID {
           requireProcessingConfirmation()
@@ -1537,7 +1602,8 @@ struct NativeAgentChatPage: View {
 
   /// 交互选择卡片（点击按钮触发 `POST /api/v1/message/agent/callback` 并派发续对话）。
   private func choiceCardView(_ card: NativeAgentChoiceCard, messageID: String) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+    let recovery = store.choiceRecovery(card.id, messageID: messageID)
+    return VStack(alignment: .leading, spacing: 8) {
       if let title = card.title, !title.isEmpty {
         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
       }
@@ -1552,7 +1618,14 @@ struct NativeAgentChatPage: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(NativeTheme.success.opacity(0.12), in: Capsule())
-      } else {
+      }
+      if let recovery {
+        Button(recovery == .readOnly ? "查看最新记录" : "核对并继续") {
+          Task { await store.recoverChoice(card.id, messageID: messageID) }
+        }
+        .disabled(store.isSending || store.isLoadingHistory)
+        .accessibilityIdentifier("native-agent-recover-\(card.id)")
+      } else if (card.selectedLabel ?? "").isEmpty && card.status != "selected" {
         let rows: [[NativeAgentChoiceButton]] =
           card.buttonRows.isEmpty ? card.buttons.map { [$0] } : card.buttonRows
         VStack(alignment: .leading, spacing: 6) {
