@@ -110,13 +110,17 @@ export class AgentHistoryProtocol {
     if (row['version'] !== 2 || !Array.isArray(raw) || raw.length !== requested.length) throw new Error('版本或回执数量不符');
     const receipts: AgentHistoryReceipt[] = [];
     const servers = new Set<string>();
+    // 选择反馈和续流可以在不同提交中引用同一条回显。
     const seen = new Set<string>();
     for (let i = 0; i < raw.length; i++) {
       const item = AgentHistoryProtocol.receipt(raw[i], revision);
-      if (item.clientID !== requested[i] || (item.serverID && servers.has(item.serverID)) ||
-        item.messageIDs.some((id: string): boolean => seen.has(id))) throw new Error('回执归属冲突');
+      if (item.clientID !== requested[i] || (item.serverID && servers.has(item.serverID))) throw new Error('回执归属冲突');
       if (item.serverID) servers.add(item.serverID);
-      item.messageIDs.forEach((id: string): void => { seen.add(id); });
+      for (const id of item.messageIDs) {
+        const key = item.commitRevision + ':' + id;
+        if (seen.has(key)) throw new Error('回执归属冲突');
+        seen.add(key);
+      }
       receipts.push(item);
     }
     return { epoch: AgentHistoryProtocol.uuid(row['display_epoch']), revision: revision, receipts: receipts };

@@ -52,11 +52,11 @@ REQUIRED_SEQUENCES["agent-history-v2"] = {
     "agent-v2-pending-nonempty-true", "agent-v2-pending-nonempty-false",
     "agent-v2-done-before-commit", "agent-v2-stale-revision", "agent-v2-same-revision-conflict",
     "agent-v2-epoch-conflict", "agent-v2-unknown-receipt", "agent-v2-same-text-distinct-turns",
-    "agent-v2-committed-then-deleted", "agent-v2-full-empty-replacement", "agent-v2-legacy-unconfirmed",
+    "agent-v2-choice-follow-up-receipts", "agent-v2-committed-then-deleted", "agent-v2-full-empty-replacement", "agent-v2-legacy-unconfirmed",
 }
 # 关键反例必须独立保留，不能删掉困难样本后靠其它域正例继续过门禁。
 REQUIRED_HISTORY_CASES = {
-    "receipt-unknown", "receipt-accepted", "receipt-committed", "unknown-with-server-id",
+    "history-same-revision-duplicate-owner", "receipt-unknown", "receipt-accepted", "receipt-committed", "unknown-with-server-id",
     "accepted-with-ids", "accepted-with-revision", "committed-with-empty-ids",
     "committed-with-null-revision", "committed-with-duplicate-id", "receipt-private-digest",
     "receipt-secret", "capability-disabled", "capability-complete-shape", "negotiated-header",
@@ -218,6 +218,7 @@ def history_semantic_errors(value: object) -> list[str]:
                 errors.append("展示合同版本必须是原生整数2")
             clients: set[str] = set()
             servers: set[str] = set()
+            assignments: set[tuple[str, str]] = set()
             for receipt in value["turn_receipts"]:
                 client = receipt["client_turn_id"]
                 server = receipt.get("server_turn_id")
@@ -226,8 +227,14 @@ def history_semantic_errors(value: object) -> list[str]:
                 clients.add(client)
                 if server is not None:
                     servers.add(server)
-                if receipt["display_state"] == "committed" and revision_order(receipt["commit_revision"]) > revision_order(value["display_revision"]):
-                    errors.append("提交回执晚于展示快照")
+                if receipt["display_state"] == "committed":
+                    revision = receipt["commit_revision"]
+                    if revision_order(revision) > revision_order(value["display_revision"]):
+                        errors.append("提交回执晚于展示快照")
+                    for identity in receipt["message_ids"]:
+                        if (revision, identity) in assignments:
+                            errors.append("同一提交内消息归属重复")
+                        assignments.add((revision, identity))
         if {"display_state", "display_revision", "commit_revision"} <= value.keys():
             if value["display_state"] == "committed" and revision_order(value["commit_revision"]) > revision_order(value["display_revision"]):
                 errors.append("提交回执晚于展示快照")
@@ -242,8 +249,8 @@ def history_semantic_errors(value: object) -> list[str]:
             if not any(value["selection_message_id"] in item["message_ids"] for item in committed):
                 errors.append("选择反馈缺少同快照提交回执")
         if {"query", "response"} <= value.keys() and "history_meta" in value["response"].get("data", {}):
-            requested = set(value["query"].get("client_turn_id", []))
-            returned = {item["client_turn_id"] for item in value["response"]["data"]["history_meta"]["turn_receipts"]}
+            requested = value["query"].get("client_turn_id", [])
+            returned = [item["client_turn_id"] for item in value["response"]["data"]["history_meta"]["turn_receipts"]]
             if requested != returned:
                 errors.append("指定回执必须完整覆盖请求集合")
         for child in value.values():
@@ -282,7 +289,7 @@ def check_recovery_sequence(sequence: dict) -> None:
         else:
             meta = value["history_meta"]
             receipts = {item["client_turn_id"]: item for item in meta["turn_receipts"]}
-            if set(receipts) != set(action["requested_client_turn_ids"]):
+            if list(receipts) != action["requested_client_turn_ids"]:
                 raise ValueError("指定回执必须完整覆盖请求集合")
             if meta["display_epoch"] != before["display_epoch"]:
                 preserve = True

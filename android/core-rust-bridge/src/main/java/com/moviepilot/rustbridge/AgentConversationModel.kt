@@ -511,7 +511,8 @@ object AgentConversationCodec {
         if (rawReceipts.size != requestedTurnIds.size) invalid("历史回执数量不匹配")
         val clients = mutableSetOf<String>()
         val servers = mutableSetOf<String>()
-        val assigned = mutableSetOf<String>()
+        // 选择反馈和续流可在不同版本引用同一行，同一提交中归属必须唯一。
+        val assigned = mutableSetOf<Pair<String, String>>()
         val receipts = rawReceipts.mapIndexed { index, raw ->
             val receipt = objectValue(raw)
             val state = string(receipt, "display_state", required = true, nonempty = true)!!
@@ -542,7 +543,7 @@ object AgentConversationCodec {
                     }
                     val committedRevision = string(receipt, "commit_revision", required = true, nonempty = true)!!
                     if (!isHistoryUuid(server) || !servers.add(server) || ids.isEmpty() ||
-                        ids.any { !assigned.add(it) } || !isHistoryRevision(committedRevision) ||
+                        ids.any { !assigned.add(committedRevision to it) } || !isHistoryRevision(committedRevision) ||
                         compareRevision(committedRevision, revision) > 0) invalid("历史提交回执无效")
                     AgentHistoryTurnReceipt.Committed(client, server, ids, committedRevision)
                 }

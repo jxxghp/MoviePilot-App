@@ -64,10 +64,18 @@ struct AgentHistoryMetadata: Sendable, Equatable {
     self.revision = revision
     receipts = try raw.map { try AgentHistoryReceipt($0, revision: revision) }
     let servers = receipts.compactMap(\.serverID)
-    let messages = receipts.flatMap(\.messageIDs)
-    guard receipts.map(\.clientID) == requested, Set(servers).count == servers.count,
-      Set(messages).count == messages.count
+    guard receipts.map(\.clientID) == requested, Set(servers).count == servers.count
     else { throw AgentConversationError.invalidEvent }
+    // 选择反馈和续流分开提交，可以引用同一条回显。同一次提交内的归属必须唯一。
+    var assigned: [String: Set<String>] = [:]
+    for receipt in receipts {
+      guard let commit = receipt.commitRevision else { continue }
+      for id in receipt.messageIDs {
+        guard assigned[commit, default: []].insert(id).inserted else {
+          throw AgentConversationError.invalidEvent
+        }
+      }
+    }
   }
 }
 

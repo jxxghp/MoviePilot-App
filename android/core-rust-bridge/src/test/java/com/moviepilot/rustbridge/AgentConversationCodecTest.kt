@@ -172,7 +172,7 @@ class AgentConversationCodecTest {
                 row.getValue("valid").jsonPrimitive.boolean, success.isSuccess)
             count++
         }
-        assertEquals(59, count)
+        assertEquals(60, count)
     }
 
     /** typed 变更覆盖旧 raw 值，清空原有可空字段写 null，而非恢复旧值。 */
