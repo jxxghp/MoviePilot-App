@@ -2047,7 +2047,7 @@ class NativeApiRegressionTest {
     @Test fun subscribeSearchRuleGroupsRoundTripIndependently() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
                 "SubscribeFilterRuleGroups" to "[\"已有规则\"]", "BestVersionFilterRuleGroups" to "null",
                 "SearchFilterRuleGroups" to "[\"搜索规则\"]",
             )
@@ -2100,7 +2100,7 @@ class NativeApiRegressionTest {
     @Test fun subscribeSearchSettingsKeepUnknownFieldsAndPartialSaveDrafts() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
                 "SubscribeFilterRuleGroups" to "[]", "BestVersionFilterRuleGroups" to "[]", "SearchFilterRuleGroups" to "[]",
             )
             val writes = mutableListOf<String>()
@@ -2128,7 +2128,7 @@ class NativeApiRegressionTest {
                     failedKey = key; malformed = invalidBody
                     val unknown = repo.fetchSubscribeSearchSettings()
                     assertFalse(unknown.loadedValues.containsKey(key))
-                    val forgedDraft = unknown.copy(musicIndexerSiteIds = listOf(42), rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
+                    val forgedDraft = unknown.copy(musicRssSiteIds = listOf(12), musicIndexerSiteIds = listOf(42), rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
                         subscribeRuleGroups = listOf("new"), bestVersionRuleGroups = listOf("new"), searchRuleGroups = listOf("new"))
                     assertFalse(forgedDraft.changedValues().containsKey(key))
                 }
@@ -2137,6 +2137,9 @@ class NativeApiRegressionTest {
             val partial = repo.fetchSubscribeSearchSettings().copy(indexerSiteIds = listOf(19))
             failedKey = null
             val merged = partial.mergeUnread(repo.fetchSubscribeSearchSettings())
+            assertEquals(listOf(11), merged.musicRssSiteIds)
+            val musicSubscription = merged.copy(indexerSiteIds = listOf(9), musicRssSiteIds = emptyList())
+            assertEquals(mapOf("MusicRssSites" to "[]"), musicSubscription.changedValues())
             assertEquals(listOf(7), merged.musicIndexerSiteIds)
             val musicDraft = merged.copy(indexerSiteIds = listOf(9), musicIndexerSiteIds = emptyList())
             assertEquals(mapOf("MusicIndexerSites" to "[]"), musicDraft.changedValues())

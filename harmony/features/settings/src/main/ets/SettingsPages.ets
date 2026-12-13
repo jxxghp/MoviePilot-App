@@ -2399,6 +2399,9 @@ export struct HarmonySettingsHubPage {
   @State private rssSiteIds: number[] = [];
   @State private indexerSiteIds: number[] = [];
   @State private musicIndexerSiteIds: number[] = [];
+  @State private musicRssSiteIds: number[] = [];
+  @State private musicRssLoaded: boolean = false;
+  private musicRssBaseline: string = '';
   @State private musicSiteOptions: MpSiteItem[] = [];
   @State private musicScopeLoaded: boolean = false;
   private musicScopeBaseline: string = '';
@@ -3321,6 +3324,7 @@ export struct HarmonySettingsHubPage {
     this.loadingSubRules = true;
     this.subRulesLoaded = false;
     this.musicScopeLoaded = false;
+    this.musicRssLoaded = false;
     this.subRulesNotice = '';
     this.rulePickerTarget = '';
     try {
@@ -3333,8 +3337,9 @@ export struct HarmonySettingsHubPage {
         repo.fetchSystemSettingString('SUBSCRIBE_MODE', 'spider'),
         repo.fetchSystemSettingBool('SUBSCRIBE_SEARCH', false),
         repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true),
-        this.musicEnabled ? Promise.all([repo.fetchMusicSiteIds(), repo.fetchSystemSettingNumberArray('MusicIndexerSites')])
-          .catch((): number[][] => []) : Promise.resolve<number[][]>([])
+        this.musicEnabled ? repo.fetchMusicSiteIds().catch((): null => null) : Promise.resolve(null),
+        this.musicEnabled ? repo.fetchSystemSettingNumberArray('MusicIndexerSites').catch((): null => null) : Promise.resolve(null),
+        this.musicEnabled ? repo.fetchSystemSettingNumberArray('MusicRssSites').catch((): null => null) : Promise.resolve(null)
       ]);
       if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
       const rules = loaded[0];
@@ -3345,11 +3350,20 @@ export struct HarmonySettingsHubPage {
       this.subscribeSearchNow = loaded[5];
       this.searchMultipleName = loaded[6];
       const music = loaded[7];
-      if (this.musicEnabled && music.length === 2) {
-        this.musicSiteOptions = this.allSitesList.filter((site: MpSiteItem) => site.isActive && music[0].includes(site.id));
-        this.musicIndexerSiteIds = music[1];
-        this.musicScopeBaseline = JSON.stringify(music[1]);
-        this.musicScopeLoaded = true;
+      if (this.musicEnabled && music !== null) {
+        this.musicSiteOptions = this.allSitesList.filter((site: MpSiteItem) => site.isActive && music.includes(site.id));
+        const search = loaded[8];
+        const subscribe = loaded[9];
+        if (search !== null) {
+          this.musicIndexerSiteIds = search;
+          this.musicScopeBaseline = JSON.stringify(search);
+          this.musicScopeLoaded = true;
+        }
+        if (subscribe !== null) {
+          this.musicRssSiteIds = subscribe;
+          this.musicRssBaseline = JSON.stringify(subscribe);
+          this.musicRssLoaded = true;
+        }
       }
       if (rules) {
         this.allRuleGroups = rules.options;
@@ -3402,6 +3416,9 @@ export struct HarmonySettingsHubPage {
       tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
       if (this.musicEnabled && this.musicScopeLoaded && this.musicScopeBaseline !== JSON.stringify(this.musicIndexerSiteIds)) {
         tasks.push(repo.saveSystemSettingNumberArray('MusicIndexerSites', this.musicIndexerSiteIds));
+      }
+      if (this.musicEnabled && this.musicRssLoaded && this.musicRssBaseline !== JSON.stringify(this.musicRssSiteIds)) {
+        tasks.push(repo.saveSystemSettingNumberArray('MusicRssSites', this.musicRssSiteIds));
       }
       const res = await Promise.all(tasks);
       const ok = res.every((saved: boolean) => saved);
@@ -3844,6 +3861,32 @@ export struct HarmonySettingsHubPage {
                       }
                     })
                   }, (site: MpSiteItem) => `music_site_${site.id}`)
+                }.width('100%')
+              }
+            }
+            if (this.musicEnabled && this.musicRssLoaded) {
+              HarmonyFormSectionHeader({ title: '音乐订阅站点' })
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                  NativeAdaptivePill({
+                    title: '全部音乐站点',
+                    selected: this.musicRssSiteIds.length === 0,
+                    onTap: () => { this.musicRssSiteIds = []; }
+                  })
+                  ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
+                    HarmonyEntityLogoPill({
+                      kind: 'site',
+                      value: site.name,
+                      dataUri: site.iconDataUri,
+                      title: site.name,
+                      selected: this.musicRssSiteIds.includes(site.id),
+                      onTap: () => {
+                        this.musicRssSiteIds = this.musicRssSiteIds.includes(site.id)
+                          ? this.musicRssSiteIds.filter((id: number) => id !== site.id)
+                          : [...this.musicRssSiteIds, site.id];
+                      }
+                    })
+                  }, (site: MpSiteItem) => `music_rss_site_${site.id}`)
                 }.width('100%')
               }
             }

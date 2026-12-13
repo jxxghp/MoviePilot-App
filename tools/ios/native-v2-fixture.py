@@ -1972,6 +1972,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
             "IndexerSites": [3],
             "MusicIndexerSites": [],
+            "MusicRssSites": [],
             "RssSites": [3],
             "SubscribeFilterRuleGroups": ["4K 优先"],
             "BestVersionFilterRuleGroups": ["4K 优先"],

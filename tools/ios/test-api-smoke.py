@@ -79,6 +79,7 @@ def main():
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",
                              "testNativeMusicSearchSiteScope",
+                             "testNativeMusicSubscriptionSiteScope",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",

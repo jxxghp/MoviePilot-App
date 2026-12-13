@@ -143,11 +143,13 @@ test('订阅搜索任一可写字段读取失败均零写入，规则成功不�
 })
 
 test('音乐范围只显示可用站点，清空单独写回，读取失败或关闭时不写音乐配置', async () => {
-  for (const mode of ['enabled', 'failed', 'disabled']) {
+  for (const mode of ['enabled', 'failed', 'disabled', 'legacy']) {
     const { repo, writes, values } = repository()
     values.MusicIndexerSites = [11]
+    values.MusicRssSites = [11]
     const original = repo.get
     repo.get = async segments => {
+      if (mode === 'legacy' && segments.at(-1) === 'MusicRssSites') return { status: 404, body: '{}' }
       if (segments.join('/') === 'site/media/music') {
         return mode === 'failed' ? { status: 503, body: '[]' } : response([{ id: 11 }, { id: 12, is_active: false }])
       }
@@ -158,15 +160,21 @@ test('音乐范围只显示可用站点，清空单独写回，读取失败或�
     view.allSitesList = [9, 11, 12].map(id => ({ id, isActive: true }))
     await view.openSubscribeSearchSettings()
     assert.equal(view.subRulesLoaded, true)
-    assert.equal(view.musicScopeLoaded, mode === 'enabled')
+    assert.equal(view.musicScopeLoaded, mode === 'enabled' || mode === 'legacy')
+    assert.equal(view.musicRssLoaded, mode === 'enabled')
     if (mode === 'enabled') {
       assert.deepEqual(view.musicSiteOptions.map(item => item.id), [11])
       assert.deepEqual(Array.from(view.musicIndexerSiteIds), [11])
+      assert.deepEqual(Array.from(view.musicRssSiteIds), [11])
     }
-    view.musicIndexerSiteIds = []
+    if (mode === 'legacy') view.musicIndexerSiteIds = []
+    view.musicRssSiteIds = []
     await view.saveSubscribeSearchSettings()
     assert.deepEqual(writes.filter(item => item.key === 'MusicIndexerSites'),
-      mode === 'enabled' ? [{ key: 'MusicIndexerSites', value: [] }] : [])
+      mode === 'legacy' ? [{ key: 'MusicIndexerSites', value: [] }] : [])
+    assert.deepEqual(writes.filter(item => item.key === 'MusicRssSites'),
+      mode === 'enabled' ? [{ key: 'MusicRssSites', value: [] }] : [])
+    assert.deepEqual(writes.find(item => item.key === 'RssSites').value, [7])
     assert.deepEqual(writes.find(item => item.key === 'IndexerSites').value, [9])
   }
 })

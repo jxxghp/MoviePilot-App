@@ -4408,6 +4408,22 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(snapshot.values["MusicIndexerSites"] as? [Int], [3])
   }
 
+  /// 音乐订阅选站只提交订阅键，保留音乐搜索与常规订阅配置。
+  func testNativeMusicSubscriptionSiteScope() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-subscribe-search"], app: app)
+    tap(app.buttons["native-settings-music-rss-sites"], app: app)
+    tap(app.buttons["native-settings-site-3"], app: app)
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(app.buttons["native-settings-subscribe-save"], app: app)
+    XCTAssertTrue(app.staticTexts["已保存订阅与搜索设置。"].waitForExistence(timeout: 10))
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["MusicRssSites"])
+    XCTAssertEqual(snapshot.values["MusicRssSites"] as? [Int], [3])
+  }
+
   /// 读取失败或损坏响应均不可保存默认值，重试成功后也只写用户明确修改的字段。
   func testNativeSettingsReadFailureNeverWritesDefaults() async throws {
     continueAfterFailure = false

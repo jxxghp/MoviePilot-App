@@ -1737,23 +1737,35 @@ private struct NativeChannelAuthEditSheet: View {
 /// 两个设置入口共用同一音乐范围，旧服务端或读取失败时不产生可写草稿。
 struct NativeMusicSiteScope: Sendable {
   let available: Set<Int>
-  let selected: Set<Int>
+  let search: Set<Int>?
+  let subscribe: Set<Int>?
 
-  /// 读取支持音乐的启用站点和服务器已保存的独立偏好。
+  /// 分别读取两类音乐站点，旧版本缺少订阅配置时仍可维护搜索范围。
+  @MainActor private static func selection(_ key: String, session: NativeSession) async -> Set<Int>?
+  {
+    do {
+      let endpoint = try APIEndpoint(path: ["system", "setting", key])
+      let value = try await session.request(
+        endpoint, as: NativeSettingValue<[Int]>.self, requiring: .init(category: .admin)
+      ).value.value
+      return Set(value ?? [])
+    } catch {
+      return nil
+    }
+  }
+
+  /// 两种范围共享同一份音乐站点目录，读取失败时不开放写入。
   @MainActor static func load(session: NativeSession, enabled: Bool) async -> Self? {
     guard enabled else { return nil }
     do {
-      let setting = try APIEndpoint(path: ["system", "setting", "MusicIndexerSites"])
       let catalog = try APIEndpoint(path: ["site", "media", "music"])
-      async let ids = session.request(
-        setting, as: NativeSettingValue<[Int]>.self, requiring: .init(category: .admin)
-      ).value.value
-      async let sites = session.request(
+      async let search = selection("MusicIndexerSites", session: session)
+      async let subscribe = selection("MusicRssSites", session: session)
+      let sites = try await session.request(
         catalog, as: [NativeSimpleSiteOption].self, requiring: .init(category: .admin)
       ).value
-      let (options, selection) = try await (sites, ids)
-      return Self(
-        available: Set(options.filter(\.isActive).map(\.id)), selected: Set(selection ?? []))
+      return await Self(
+        available: Set(sites.filter(\.isActive).map(\.id)), search: search, subscribe: subscribe)
     } catch {
       return nil
     }
@@ -1773,6 +1785,9 @@ struct NativeSubscribeSearchSettingsPage: View {
   @State private var indexerSites: Set<Int> = []
   @State private var musicSiteIDs: Set<Int>?
   @State private var musicIndexerSites: Set<Int> = []
+  @State private var musicRssSites: Set<Int> = []
+  @State private var musicRssLoaded = false
+  @State private var musicSearchLoaded = false
   @State private var subscribeRuleGroups: Set<String> = []
   @State private var bestVersionRuleGroups: Set<String> = []
   @State private var searchRuleGroups: Set<String> = []
@@ -1838,7 +1853,7 @@ struct NativeSubscribeSearchSettingsPage: View {
                   }
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-settings-indexer-sites")
-                  if policyStore.isMusicEnabled, let musicSiteIDs {
+                  if policyStore.isMusicEnabled, musicSearchLoaded, let musicSiteIDs {
                     CinematicFormDivider()
                     NavigationLink {
                       NativeSiteScopePickerView(
@@ -1853,6 +1868,22 @@ struct NativeSubscribeSearchSettingsPage: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("native-settings-music-indexer-sites")
+                  }
+                  if policyStore.isMusicEnabled, musicRssLoaded, let musicSiteIDs {
+                    CinematicFormDivider()
+                    NavigationLink {
+                      NativeSiteScopePickerView(
+                        session: session, title: "音乐订阅站点",
+                        sites: allSites.filter { musicSiteIDs.contains($0.id) },
+                        selection: $musicRssSites)
+                    } label: {
+                      pickerRow(
+                        "音乐订阅站点",
+                        value: musicRssSites.isEmpty
+                          ? "全部音乐站点" : "已选 \(musicRssSites.count) 站")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("native-settings-music-rss-sites")
                   }
                 }
               }
@@ -2062,7 +2093,10 @@ struct NativeSubscribeSearchSettingsPage: View {
       "SearchFilterRuleGroups": .array(searchRuleGroups.sorted().map(JSONValue.string)),
       "SUBSCRIBE_MODE": .string(subscribeMode),
     ]
-    if policyStore.isMusicEnabled, musicSiteIDs != nil {
+    if policyStore.isMusicEnabled, musicRssLoaded {
+      values["MusicRssSites"] = .array(musicRssSites.sorted().map { .number(Double($0)) })
+    }
+    if policyStore.isMusicEnabled, musicSearchLoaded {
       values["MusicIndexerSites"] = .array(musicIndexerSites.sorted().map { .number(Double($0)) })
     }
     return values
@@ -2107,7 +2141,10 @@ struct NativeSubscribeSearchSettingsPage: View {
       let music = await musicTask
       try Task.checkCancellation()
       musicSiteIDs = music?.available
-      musicIndexerSites = music?.selected ?? []
+      musicSearchLoaded = music?.search != nil
+      musicRssLoaded = music?.subscribe != nil
+      musicIndexerSites = music?.search ?? []
+      musicRssSites = music?.subscribe ?? []
       allSites = sites.filter(\.isActive)
       allRuleGroups = groups
       rssSites = Set(rss ?? [])
@@ -2144,7 +2181,8 @@ struct NativeSubscribeSearchSettingsPage: View {
     var savedCount = 0
     do {
       for key in [
-        "RssSites", "IndexerSites", "MusicIndexerSites", "SubscribeFilterRuleGroups",
+        "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
+        "SubscribeFilterRuleGroups",
         "BestVersionFilterRuleGroups",
         "SearchFilterRuleGroups", "SUBSCRIBE_MODE",
       ] {

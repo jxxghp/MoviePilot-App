@@ -5258,9 +5258,10 @@ export class MoviePilotRepository {
     return '';
   }
 
-  async fetchSites(): Promise<MpSiteItem[]> {
+  /** 订阅音乐时按服务端返回的可用范围展示站点，常规列表保持原有目录。 */
+  async fetchSites(musicSubscription: boolean = false): Promise<MpSiteItem[]> {
     const resps = await Promise.all([
-      this.get(['site'], {}, true),
+      musicSubscription ? this.get(['site', 'rss'], { media_type: 'music' }) : this.get(['site'], {}, true),
       this.get(['site', 'userdata', 'latest'])
     ]);
     const sitesArr = unwrapArray(parseJsonSafe(resps[0].body));

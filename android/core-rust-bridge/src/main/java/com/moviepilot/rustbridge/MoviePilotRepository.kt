@@ -4746,8 +4746,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 站点管理 + 实时流量聚合 + 单站历史趋势 + 图标 ====================
 
-    suspend fun fetchSites(): List<SiteItemDto> {
-        val siteResp = authedRequest(listOf("site"), trailingSlash = true).getOrNull()
+    /** 音乐订阅编辑使用服务端过滤的启用站点，保留站点管理页的完整目录。 */
+    suspend fun fetchSites(musicSubscription: Boolean = false): List<SiteItemDto> {
+        val siteResp = if (musicSubscription) {
+            authedRequest(listOf("site", "rss"), query = listOf("media_type" to "music")).getOrNull()
+        } else {
+            authedRequest(listOf("site"), trailingSlash = true).getOrNull()
+        }
         val udResp = authedRequest(listOf("site", "userdata", "latest")).getOrNull()
         val udMap = mutableMapOf<String, SiteUserDataPointDto>()
         extractArray(udResp?.body).forEach { el ->
@@ -6175,6 +6180,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         val rss = siteIds("RssSites")
         val indexer = siteIds("IndexerSites")
+        val musicRss = if (musicEnabled.value) siteIds("MusicRssSites") else emptyList()
         val musicIndexer = if (musicEnabled.value) siteIds("MusicIndexerSites") else emptyList()
         val modeValue = fetchEditableSettingValue("SUBSCRIBE_MODE").getOrNull()
         val mode = if (modeValue == JsonNull) "spider" else modeValue.asPrim()?.takeIf { it.isString }?.content
@@ -6196,7 +6202,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val best = selection("BestVersionFilterRuleGroups")
         val search = selection("SearchFilterRuleGroups")
         return SubscribeSearchSettingsDto(
-            rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer, subscribeMode = mode ?: "spider", filterRuleGroups = groups,
+            rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer,
+            musicRssSiteIds = musicRss, subscribeMode = mode ?: "spider", filterRuleGroups = groups,
             subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
             ruleGroupsLoaded = catalogValid && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
         )
@@ -6207,7 +6214,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val saved = settings.loadedValues.toMutableMap()
         val failed = mutableSetOf<String>()
         settings.changedValues().forEach { (key, value) ->
-            if (key == "MusicIndexerSites" && !musicEnabled.value) return@forEach
+            if ((key == "MusicIndexerSites" || key == "MusicRssSites") && !musicEnabled.value) return@forEach
             if (saveSettingValue(key, value)) saved[key] = value else failed += key
         }
         return SubscribeSearchSettingsSaveResult(settings.copy(loadedValues = saved), failed)
