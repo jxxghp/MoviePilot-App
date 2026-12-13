@@ -18,9 +18,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness)
     let context = try localContext()
-    let slot = pool.acquire(context: context)
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "production-pool-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: context, description: "production-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let originalWebView = slot.webView
     let originalStore = originalWebView.htmlFileStore
@@ -53,9 +52,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     pool.resetForSessionChange()
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness)
-    let slot = pool.acquire(context: try localContext())
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "terminated-pool-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: try localContext(), description: "terminated-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     assertSharedLeaseBusy()
@@ -78,9 +76,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     pool.resetForSessionChange()
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness)
-    let slot = pool.acquire(context: try localContext())
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "scene-background-pool-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: try localContext(), description: "scene-background-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     let binding = try XCTUnwrap(slot.htmlFilePanel)
@@ -112,9 +109,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     pool.resetForSessionChange()
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness)
-    let slot = pool.acquire(context: try localContext())
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "navigation-pool-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: try localContext(), description: "navigation-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     let picker = try await openDocumentPicker(in: slot, harness: harness)
     let binding = try XCTUnwrap(slot.htmlFilePanel)
@@ -524,9 +520,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     pool.resetForSessionChange()
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness)
-    let slot = pool.acquire(context: try localContext())
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "additional-html-pool-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: try localContext(), description: "additional-html-pool-shell-ready")
     XCTAssertTrue(slot.isShellReady)
     return (slot, harness)
   }
@@ -561,9 +556,8 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     pool.resetForSessionChange()
     let harness = try HTMLFilePoolWindow()
     registerCleanup(for: harness, file: file, line: line)
-    let slot = pool.acquire(context: try localContext())
-    harness.host(slot)
-    try await waitForProductionShellReady(slot, description: "iframe-owner-production-shell-ready")
+    let slot = try await acquireReadyShell(
+      in: harness, context: try localContext(), description: "iframe-owner-production-shell-ready")
     XCTAssertTrue(slot.isShellReady, file: file, line: line)
     try await installSiblingIframes(in: slot)
     let ownerPicker = try await openDocumentPicker(
@@ -922,7 +916,28 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     XCTAssertEqual(serviceB.activePluginName, "Renamed B")
   }
 
-  /// 单独等待正式包内壳准备，记录系统冷启动状态；失败立即抛出，不能继续执行业务断言。
+  /// 仅在全新、未绑定插件的包内壳停滞于初始加载阶段时换槽一次，业务动作一律不重试。
+  private func acquireReadyShell(
+    in harness: HTMLFilePoolWindow, context: PluginShellSchemeHandler.SessionContext,
+    description: String, file: StaticString = #filePath, line: UInt = #line
+  ) async throws -> PooledPluginWebView {
+    let pool = PluginWebViewPool.shared
+    let slot = pool.acquire(context: context)
+    harness.host(slot)
+    do {
+      try await waitForProductionShellReady(slot, description: description, file: file, line: line)
+      return slot
+    } catch HTMLFilePoolFailure.initialLoadStalled {
+      try harness.discardUnpreparedSlot(slot)
+      let replacement = pool.acquire(context: context)
+      harness.host(replacement)
+      try await waitForProductionShellReady(
+        replacement, description: description + "-fresh-slot", file: file, line: line)
+      return replacement
+    }
+  }
+
+  /// 单独等待正式包内壳准备，记录系统冷启动状态，失败时禁止继续执行业务断言。
   private func waitForProductionShellReady(
     _ slot: PooledPluginWebView, description: String,
     file: StaticString = #filePath, line: UInt = #line
@@ -962,7 +977,16 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     let prepared =
       result == .completed && observedReady && !observedTermination
       && slot.isShellReady && slot.state != .disposed && slot.sessionContext != nil
+    // 仅限尚未收到壳就绪信号、仍在加载首个本地文档的活动槽。加载完成后桥接失败必须报错。
+    let stalled =
+      result == .timedOut && !observedReady && !observedTermination
+      && !slot.isShellReady && slot.state == .active && slot.sessionContext != nil
+      && PluginWebViewPool.shared.currentActiveSlot === slot && slot.activePluginID.isEmpty
+      && slot.webView.window != nil && slot.webView.isLoading
+      && slot.webView.estimatedProgress <= 0.1
+      && slot.webView.url == PluginShellSchemeHandler.entryURL
     let diagnostics: [String: Any] = [
+      "initialLoadStalled": stalled,
       "phase": "production-shell-preparation",
       "description": description,
       "elapsedSeconds": ProcessInfo.processInfo.systemUptime - started,
@@ -991,6 +1015,7 @@ final class PluginHTMLFilePoolTests: XCTestCase {
     add(attachment)
     guard prepared else {
       let diagnosticText = String(decoding: data, as: UTF8.self)
+      if stalled { throw HTMLFilePoolFailure.initialLoadStalled(diagnosticText) }
       throw HTMLFilePoolFailure.shellPreparationFailed(diagnosticText)
     }
   }
@@ -1149,6 +1174,7 @@ private enum HTMLFilePoolFailure: Error {
   case closeTimedOut
   case navigationTimedOut
   case navigationFailed(String)
+  case initialLoadStalled(String)
   case shellPreparationFailed(String)
 }
 
@@ -1339,6 +1365,16 @@ private final class HTMLFilePoolWindow {
     slot.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     presenter.view.addSubview(slot.webView)
     presenter.view.layoutIfNeeded()
+  }
+
+  /// 只释放本窗口尚未开始交互的冷启动槽，移出清理列表以免重复归还。
+  func discardUnpreparedSlot(_ slot: PooledPluginWebView) throws {
+    let index = try XCTUnwrap(ownedSlots.firstIndex { $0 === slot })
+    guard slot.webView.window === window, !slot.isShellReady, slot.activePluginID.isEmpty,
+      presenter.allPresentationsClosed, presenter.presentedViewController == nil
+    else { throw HTMLFilePoolFailure.shellPreparationFailed("原槽不再处于初始加载阶段") }
+    PluginWebViewPool.shared.release(slot, forceDispose: true)
+    ownedSlots.remove(at: index)
   }
 
   /// 先撤销自有槽，实际转场、控制器关联与租约均结束后才拆窗口；超时只记失败，不伪造 ACK。
