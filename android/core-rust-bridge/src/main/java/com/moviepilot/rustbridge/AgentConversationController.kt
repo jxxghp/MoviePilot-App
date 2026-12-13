@@ -51,6 +51,7 @@ data class AgentConversationPresentation(
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
 private class AgentConversationLiveRequest(
     val context: AgentConversationRunContext, val conversation: Long,
+    val confirmedSelectionId: String?,
 ) {
     var job: Job? = null
     var channel: String = "main"
@@ -298,7 +299,7 @@ class AgentConversationController(
             val id = UUID.randomUUID().toString()
             val control = payload["text"]?.jsonPrimitive?.content in setOf("确认", "取消") &&
                 listOf("images", "audio_refs", "files").all { (payload[it] as? JsonArray).isNullOrEmpty() }
-            adapter.bindVersionedTurn(request.context, id, control)
+            adapter.bindVersionedTurn(request.context, id, control, request.confirmedSelectionId)
             request.versioned = true
             contentRevision++
             changed()
@@ -379,7 +380,7 @@ class AgentConversationController(
                 when (outcome.kind) {
                     "followUp" -> {
                         contentRevision++
-                        outcome.payload?.let { launch(it, "") }
+                        outcome.payload?.let { launch(it, "", outcome.confirmedSelectionId) }
                     }
                     "feedbackOnly" -> {
                         contentRevision++
@@ -466,9 +467,9 @@ class AgentConversationController(
     }
 
     /** 每个 HTTP 请求独立登记，ACK 尚未确认主流时不预建空助手气泡。 */
-    private fun launch(payload: JsonObject, userUiId: String) {
+    private fun launch(payload: JsonObject, userUiId: String, confirmedSelectionId: String? = null) {
         val context = adapter.registerRequest(nextIdentity("run"), nextIdentity("assistant"), userUiId)
-        val request = AgentConversationLiveRequest(context, conversation)
+        val request = AgentConversationLiveRequest(context, conversation, confirmedSelectionId)
         live[context.runId] = request
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {

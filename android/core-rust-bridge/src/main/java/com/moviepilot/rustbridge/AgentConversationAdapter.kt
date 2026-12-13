@@ -36,6 +36,7 @@ private class AgentConversationRequestState(
     val ownedAssistantIds: MutableSet<String> = mutableSetOf()
     val toolOwners: MutableMap<String, String> = mutableMapOf()
     var historyClientTurnId: String? = null
+    var confirmedSelectionId: String? = null
     var controlCandidate = false
     var started = false
 }
@@ -153,11 +154,16 @@ class AgentConversationAdapter(
     }
 
     /** 为用户输入和无用户回显的续流各登记一次身份，禁止在同一实例重发。 */
-    fun bindVersionedTurn(context: AgentConversationRunContext, clientTurnId: String, controlCandidate: Boolean = false) {
+    fun bindVersionedTurn(
+        context: AgentConversationRunContext, clientTurnId: String, controlCandidate: Boolean = false,
+        confirmedSelectionId: String? = null,
+    ) {
         val history = checkNotNull(histories[sessionId])
         val state = checkNotNull(requests[context.runId])
         check(isRequestOpen(context) && state.historyClientTurnId == null && clientTurnId !in history.pending)
         require(AgentConversationCodec.isHistoryUuid(clientTurnId))
+        require(confirmedSelectionId == null || (state.userUiId.isEmpty() && confirmedSelectionId.isNotEmpty()))
+        state.confirmedSelectionId = confirmedSelectionId
         if (state.userUiId.isNotEmpty()) {
             messages.single { it.uiId == state.userUiId && it.role == "user" }.localTurnId = clientTurnId
         }
@@ -290,9 +296,17 @@ class AgentConversationAdapter(
             val steering = identity(value["message_id"])
             if ((applied && user == null) || (steering != null &&
                 (steeringUsers[steering]?.let { it != user?.uiId } == true ||
-                    user?.steeringMessageId?.let { it != steering } == true)) ||
-                (input != null && (user == null || messages.any { it.id == input && it !== user } ||
-                    input == identity(value["assistant_message_id"])))) return result("recoveryRequired")
+                    user?.steeringMessageId?.let { it != steering } == true))) return result("recoveryRequired")
+            if (input != null) {
+                if (input == identity(value["assistant_message_id"])) return result("recoveryRequired")
+                if (user != null) {
+                    if (messages.any { it.id == input && it !== user }) return result("recoveryRequired")
+                } else {
+                    // 续流可以引用回调已提交的选择，无本地回显时不得借用其他轮次或助手消息。
+                    if (type != "start" || input != state.confirmedSelectionId ||
+                        messages.any { it.id == input && it.role != "user" }) return result("recoveryRequired")
+                }
+            }
             if (type == "start" && identity(value["assistant_message_id"])?.let { wire ->
                     messages.any { it.id == wire && it.uiId != state.currentAssistantId }
                 } == true) return result("recoveryRequired")
