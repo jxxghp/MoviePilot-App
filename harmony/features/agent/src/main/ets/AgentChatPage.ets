@@ -469,6 +469,7 @@ export struct HarmonyAgentChatPage {
   @State private controllerNotice: string = '';
   @State private processingNotice: string = '';
   @State private unconfirmedStart: string = '';
+  @State private pendingReceipts: boolean = false;
   @State private pendingSessionIDs: string[] = [];
   @State private pendingAttachments: MpAgentAttachment[] = [];
   @State private prompt: string = '';
@@ -577,6 +578,7 @@ export struct HarmonyAgentChatPage {
       this.controllerNotice = '';
       this.processingNotice = '';
       this.unconfirmedStart = '';
+      this.pendingReceipts = false;
       this.pendingSessionIDs = [];
       this.sessions = [];
       this.commands = [];
@@ -606,6 +608,7 @@ export struct HarmonyAgentChatPage {
     this.controllerNotice = controller.notice;
     this.processingNotice = controller.processingNotice;
     this.unconfirmedStart = controller.unconfirmedStart;
+    this.pendingReceipts = controller.pendingReceipts;
     this.pendingSessionIDs = controller.pendingSessions;
     const summary = this.sessions.find((item: MpAgentSessionSummary) => item.sessionId === controller.sessionID);
     if (summary) { this.activeSessionTitle = summary.title; }
@@ -679,7 +682,7 @@ export struct HarmonyAgentChatPage {
   /** 重新读取仅发起详情 GET，用户明确放弃时也须等待有效的同会话结果。 */
   private async reloadHistory(serverOnly: boolean): Promise<void> {
     const ticket = this.pageTicket();
-    if (!ticket || ticket.controller.loading || !ticket.controller.unconfirmedStart) { return; }
+    if (!ticket || ticket.controller.loading || (!ticket.controller.unconfirmedStart && !ticket.controller.pendingReceipts)) { return; }
     this.notice = '';
     await ticket.controller.openSession(ticket.sessionID, serverOnly);
   }
@@ -1198,7 +1201,7 @@ export struct HarmonyAgentChatPage {
           .constraintSize({ maxWidth: 780 })
       }
 
-      if (this.unconfirmedStart.length > 0 && !this.loadingMessages && !this.sending) {
+      if ((this.unconfirmedStart.length > 0 || this.pendingReceipts) && !this.loadingMessages && !this.sending) {
         Column({ space: 4 }) {
           Text('服务器未确认部分消息，已保留本地内容。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,

@@ -28,11 +28,22 @@ function streamFrames(client, ...events) {
   client.emit('dataReceive', new TextEncoder().encode(wire).buffer)
 }
 
+/** 显式走一次真实能力查询，既有服务只声明旧协议。 */
+async function legacyCapability(h) {
+  const probe = h.clients.at(-1)
+  assert.ok(probe.url.endsWith('/message/agent/history-capabilities'))
+  assert.equal(probe.options.method, 'GET')
+  respond(h, { history_versions: [] })
+  await flush()
+  assert.equal(probe.destroys, 1)
+}
+
 /** 通过正式历史 HTTP 和两条实际 POST 流建立历史、当前与并行三种消息归属。 */
 async function activeConversation() {
   const h = runtime({ actualController: true }), controller = h.repo.getAgentConversationController()
   controller.attach(() => {})
   const opening = controller.openSession('synthetic-terminal-session')
+  await legacyCapability(h)
   respond(h, { session_id: 'synthetic-terminal-session', is_processing: false,
     messages: [{ id: 'historical-wire', role: 'assistant', createdAt: 1000,
       content: '历史正文保持', status: 'done' }] })
@@ -356,6 +367,7 @@ test('真实Repo缓存Controller经正式HTTP历史和callback仅产生一次续
   history.is_processing = false
   history.original_chat_id = 'synthetic-origin-chat'
   const opening = controller.openSession(history.session_id)
+  await legacyCapability(h)
   respond(h, history)
   await opening
   assert.equal(controller.notice, '')
@@ -397,7 +409,7 @@ test('真实Repo缓存Controller经正式HTTP历史和callback仅产生一次续
   assert.equal(response.status, 'done')
   assert.equal(controller.busy, false)
   assert.equal(controller.notice, '')
-  assert.equal(h.clients.length, 3) // GET 历史、POST callback、POST 续流，没有 PUT。
+  assert.equal(h.clients.length, 4) // 协商、GET 历史、POST callback、POST 续流，没有 PUT。
   assert.ok(updates > 1)
 })
 
@@ -451,6 +463,7 @@ for (const terminal of [
     assert.equal(h.parallel.destroys, 1)
     assert.equal(h.parallel.listeners.size, 0)
     assert.deepEqual(h.clients.map(item => [item.options.method, item.url]), [
+      ['GET', `${h.base}/api/v1/message/agent/history-capabilities`],
       ['GET', `${h.base}/api/v1/message/agent/sessions/synthetic-terminal-session`],
       ['POST', `${h.base}/api/v1/message/agent/stream`],
       ['POST', `${h.base}/api/v1/message/agent/stream`],
@@ -484,7 +497,7 @@ for (const ending of ['error', 'EOF']) {
     await flush()
     assert.equal(h.current.destroys, 1)
     assert.equal(h.parallel.destroys, 1)
-    assert.equal(h.clients.length, 3)
+    assert.equal(h.clients.length, 4)
   })
 }
 
@@ -521,14 +534,16 @@ for (const invalid of [
     messages: h.AgentConversationCodec.encodeMessages(c.messages) })
   await flush()
   assert.equal(c.busy, false)
-  assert.equal(h.clients.length, 4)
+  assert.equal(h.clients.length, 5)
 })
 
 test('真实Repo缓存的Controller在认证变更后清消息并拒绝旧对象发送', async () => {
   const h = runtime({ actualController: true }), first = h.repo.getAgentConversationController()
   const scope = first.scopeID
   first.attach(() => {})
-  assert.equal(await first.send('合成提问', []), true)
+  const sending = first.send('合成提问', [])
+  await legacyCapability(h)
+  assert.equal(await sending, true)
   const stream = h.clients.at(-1)
   assert.equal(first.messages.length, 1)
   h.repo.setAuthToken(h.token) // 即使令牌文本相同也属于新认证代次。
@@ -536,7 +551,7 @@ test('真实Repo缓存的Controller在认证变更后清消息并拒绝旧对象
   assert.equal(first.isCurrentScope(), false)
   assert.equal(await first.send('迟到提问', []), false)
   assert.equal(stream.destroys, 1)
-  assert.equal(h.clients.length, 1)
+  assert.equal(h.clients.length, 2)
   const second = h.repo.getAgentConversationController()
   assert.notEqual(second, first)
   assert.notEqual(second.scopeID, scope)
@@ -582,6 +597,7 @@ async function recoveryRepository(initial = false) {
   const h = runtime({ actualController: true }), c = h.repo.getAgentConversationController()
   c.attach(() => {})
   const opening = c.openSession('recovery-session')
+  await legacyCapability(h)
   answerOwnedProcessing(h, ownedProcessingClient(h, c), {
     session_id: c.sessionID, is_processing: initial, messages: [],
   })
@@ -638,8 +654,9 @@ for (const initial of [false, true]) for (const failure of ['eof', 'network', 'j
       assert.equal(c.messages[0].content, '权威完成')
       assert.equal(h.timers.size, 0)
       assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 1)
-      assert.equal(h.clients.filter(client => client.options.method === 'GET').length, initial ? 4 : 3)
-      assert.equal(h.clients.every(client => client.url === `${h.base}/api/v1/message/agent/stream` ||
+      assert.equal(h.clients.filter(client => client.url.endsWith('/history-capabilities')).length, 1)
+      assert.equal(h.clients.filter(client => client.options.method === 'GET').length, initial ? 5 : 4)
+      assert.equal(h.clients.every(client => client.url.endsWith('/history-capabilities') || client.url === `${h.base}/api/v1/message/agent/stream` ||
         client.url === `${h.base}/api/v1/message/agent/sessions/${c.sessionID}`), true)
       assert.equal(h.clients.some(client => client.url.endsWith('/stop') || client.url.endsWith('/display')), false)
     } finally { c.dispose(); assert.equal(h.timers.size, 0) }
@@ -696,6 +713,7 @@ test('后台确认真实Repo/认证变更后旧GET与Cookie不能污染新Contro
     fresh.attach(() => {})
     const freshCursor = h.clients.length
     const reading = fresh.openSession(old.sessionID)
+    await legacyCapability(h)
     answerOwnedProcessing(h, old, { session_id: old.sessionID, is_processing: true,
       messages: [{ id: 'stale', role: 'assistant', createdAt: 1, content: '旧认证' }] },
       { headers: { 'Set-Cookie': 'CF_Authorization=synthetic-old; Path=/' } })
@@ -872,6 +890,7 @@ for (const interrupted of [true, false]) test(`旧服务非空历史保留本地
   t.after(() => c.dispose())
   const saved = { id: 'saved', role: 'assistant', content: '已保存', createdAt: 1, status: 'done' }
   const opening = c.openSession('retained')
+  await legacyCapability(h)
   respond(h, { session_id: 'retained', is_processing: false, messages: [saved] })
   await opening
   await c.send('重复正文', [])

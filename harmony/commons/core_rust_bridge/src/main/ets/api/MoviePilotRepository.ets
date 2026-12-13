@@ -12,6 +12,7 @@ import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
 import { HarmonyPermissionState, parseHarmonyPermissions } from './HarmonyPermissions';
 import { AgentConversationCodec, AgentConversationHistory } from './AgentConversationModel';
+import { AgentHistoryProtocol } from './AgentHistoryProtocol';
 import { AgentConversationCallbacks } from './AgentConversationCallbacks';
 import { AgentConversationController } from './AgentConversationController';
 
@@ -9596,6 +9597,38 @@ export class MoviePilotRepository {
     return value as number;
   }
 
+  /** 缺少能力接口的服务继续使用旧协议，其余失败不允许降级发送。 */
+  async supportsAgentHistory(): Promise<boolean> {
+    const response = await this.get(['message', 'agent', 'history-capabilities']);
+    if (response.status === 404) return false;
+    AgentHistoryProtocol.checkVersionTokens(response.body);
+    const envelope = this.agentResponseEnvelope(response);
+    if (envelope['success'] !== true) throw new Error('无法读取会话能力');
+    return AgentHistoryProtocol.supports(envelope['data']);
+  }
+
+  /** JSON 请求需要服务端明确确认版本，头名称不区分大小写。 */
+  private verifyAgentHistory(response: NativeHttpResponse): void {
+    const headers: Record<string, string> = response.headers ?? {};
+    const keys = Object.keys(headers).filter((key: string): boolean => key.toLowerCase() === 'x-moviepilot-agent-history');
+    if (keys.length !== 1 || headers[keys[0]] !== '2') throw new Error('服务未确认会话版本');
+    AgentHistoryProtocol.checkVersionTokens(response.body);
+  }
+
+  /** 新会话首发前才显式准备，已有会话只查询同名重复参数，不重建缺失行。 */
+  async readAgentHistory(id: string, ids: string[], prepare: boolean = false): Promise<AgentConversationHistory> {
+    AgentHistoryProtocol.checkQuery(ids);
+    if (!id.trim() || (prepare && ids.length > 0)) throw new Error('会话查询无效');
+    const headers: Record<string, string> = { 'X-MoviePilot-Agent-History': '2' };
+    const payload: Record<string, string> = { 'session_id': id };
+    const response = prepare ? await this.postJson(['message', 'agent', 'sessions', 'prepare'], JSON.stringify(payload), false, headers) :
+      await this.getMultiQuery(['message', 'agent', 'sessions', id], ids.map((key: string): string[] => ['client_turn_id', key]), false, headers);
+    this.verifyAgentHistory(response);
+    const envelope = this.agentResponseEnvelope(response);
+    if (envelope['success'] !== true) throw new Error('无法读取会话记录');
+    return AgentConversationCodec.history(envelope['data'], ids);
+  }
+
   /** 严格读取正式详情信封及完整规范历史，失败不能伪装成合法空消息。 */
   async fetchAgentSessionDetail(sessionId: string): Promise<AgentConversationHistory> {
     const resp = await this.get(['message', 'agent', 'sessions', sessionId]);
@@ -9672,10 +9705,13 @@ export class MoviePilotRepository {
   }
 
   /** 返回完整且严格预检的选择信封，业务失败由规范回调事务展示且不触发续流。 */
-  async triggerAgentCallback(payloadJson: string): Promise<Object> {
-    const resp = await this.postJson(['message', 'agent', 'callback'], payloadJson);
+  async triggerAgentCallback(payloadJson: string, versioned: boolean = false): Promise<Object> {
+    const headers: Record<string, string> = {};
+    if (versioned) headers['X-MoviePilot-Agent-History'] = '2';
+    const resp = await this.postJson(['message', 'agent', 'callback'], payloadJson, false, headers);
+    if (versioned) this.verifyAgentHistory(resp);
     const envelope = this.agentResponseEnvelope(resp);
-    AgentConversationCallbacks.decodeEnvelope(envelope);
+    if (!versioned) AgentConversationCallbacks.decodeEnvelope(envelope);
     return envelope;
   }
 
@@ -9704,13 +9740,15 @@ export class MoviePilotRepository {
   }
 
   /** 发起可显式取消的 Agent POST 流，业务归约由调用方消费保真事件完成。 */
-  startAgentChatPayload(payloadJson: string, onEvent: (ev: SseEventChunk) => void): NativeSsePostRequest {
+  startAgentChatPayload(payloadJson: string, onEvent: (ev: SseEventChunk) => void, versioned: boolean = false): NativeSsePostRequest {
+    const headers: Record<string, string> = { 'X-MoviePilot-Agent-Interaction': '1' };
+    if (versioned) headers['X-MoviePilot-Agent-History'] = '2';
     const url = RustCoreBridge.buildV3EndpointUrl(this.baseUrl, ['message', 'agent', 'stream']);
     return this.transport.startSsePost(
       url,
       this.token,
       payloadJson,
-      { 'X-MoviePilot-Agent-Interaction': '1' },
+      headers,
       onEvent
     );
   }

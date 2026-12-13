@@ -1,3 +1,5 @@
+import { AgentHistoryProtocol, AgentHistoryMetadata, AgentHistoryTurn } from './AgentHistoryProtocol';
+
 /** 会话工具条目；structured 只用于本地渲染，不属于服务端展示合同。 */
 export interface AgentConversationTool {
   id: string;
@@ -64,6 +66,7 @@ export interface AgentConversationSelection {
 export interface AgentConversationMessage {
   id: string;
   uiId: string;
+  localTurnID?: string;
   role: string;
   createdAt: number;
   content: string;
@@ -81,6 +84,7 @@ export interface AgentConversationMessage {
 
 /** 已解码的裸会话详情，HTTP 与业务响应外层由仓库层处理。 */
 export interface AgentConversationHistory {
+  historyMeta?: AgentHistoryMetadata;
   session_id: string;
   messages: AgentConversationMessage[];
   is_processing: boolean;
@@ -104,6 +108,7 @@ export interface AgentConversationValidatedEvent {
   attachment?: AgentConversationAttachment;
   choice?: AgentConversationChoice;
   steeringMessage?: AgentConversationMessage;
+  turn?: AgentHistoryTurn;
 }
 
 /** 无网络与界面依赖的会话合同边界，坏类型不会被缺省值静默吞掉。 */
@@ -122,8 +127,9 @@ export class AgentConversationCodec {
   }
 
   /** 严格读取裸详情，缺少 processing 标记不能被当成空闲会话。 */
-  static history(value: Object): AgentConversationHistory {
-    const row = AgentConversationCodec.object(value);
+  static history(value: Object, requested?: string[]): AgentConversationHistory {
+    const source = AgentConversationCodec.object(value);
+    const row = requested === undefined ? source : AgentHistoryProtocol.without(source, ['history_meta']);
     AgentConversationCodec.onlyKeys(row, ['id', 'session_id', 'client_session_id', 'title', 'preview',
       'channel', 'source', 'user_id', 'username', 'original_chat_id', 'message_count', 'created_at',
       'updated_at', 'messages', 'is_processing']);
@@ -139,6 +145,12 @@ export class AgentConversationCodec {
     const result: AgentConversationHistory = {
       session_id: row['session_id'] as string, messages: messages, is_processing: row['is_processing'] as boolean
     };
+    if (requested !== undefined) {
+      if (new Set<string>(messages.map((m: AgentConversationMessage): string => m.id)).size !== messages.length) {
+        throw new Error('历史消息身份无效');
+      }
+      result.historyMeta = AgentHistoryProtocol.metadata(source['history_meta'], requested);
+    }
     if (row['id'] !== undefined) result.id = row['id'] as number | null;
     if (row['client_session_id'] !== undefined) result.client_session_id = row['client_session_id'] as string | null;
     if (row['title'] !== undefined) result.title = row['title'] as string | null;
@@ -238,6 +250,7 @@ export class AgentConversationCodec {
   static cloneMessage(message: AgentConversationMessage): AgentConversationMessage {
     const result = AgentConversationCodec.message(AgentConversationCodec.encodeMessage(message));
     result.uiId = message.uiId;
+    if (message.localTurnID !== undefined) result.localTurnID = message.localTurnID;
     message.tools.forEach((tool: AgentConversationTool, index: number): void => {
       if (tool.structured !== undefined) result.tools[index].structured = tool.structured;
     });
@@ -266,8 +279,13 @@ export class AgentConversationCodec {
   }
 
   /** 严格校验已知事件并预解码附件、选择和插入消息，未知事件由归约器忽略。 */
-  static validateEvent(type: string, object: Record<string, Object>): AgentConversationValidatedEvent {
+  static validateEvent(type: string, source: Record<string, Object>, versioned: boolean = false): AgentConversationValidatedEvent {
     const result: AgentConversationValidatedEvent = { type: type };
+    let object = source;
+    if (versioned && (type === 'start' || type === 'steering')) {
+      result.turn = AgentHistoryProtocol.turn(source['turn'], type === 'steering');
+      object = AgentHistoryProtocol.without(source, ['turn']);
+    }
     const known: string[] = ['start', 'delta', 'tool', 'thinking', 'attachment', 'choice',
       'message_update', 'steering', 'done', 'error', 'interaction-protected'];
     if (!known.includes(type)) return result;
@@ -321,6 +339,9 @@ export class AgentConversationCodec {
         AgentConversationCodec.identity(object, 'continuation_message_id');
         AgentConversationCodec.number(object, 'createdAt');
         if (object['display_message'] !== undefined) result.steeringMessage = AgentConversationCodec.message(object['display_message']);
+        if (result.turn?.inputID && result.steeringMessage && result.turn.inputID !== result.steeringMessage.id) {
+          throw new Error('补充指令身份不匹配');
+        }
         if (object['status'] === 'applied' && (result.steeringMessage?.role !== 'user' || object['continuation_message_id'] === undefined)) {
           throw new Error('Agent 会话合同：缺少已应用补充消息或续答身份');
         }

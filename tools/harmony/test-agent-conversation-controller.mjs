@@ -27,6 +27,7 @@ function harness() {
   const histories = [], callbacks = [], stops = [], streams = []
   let currentScope = initialScope, updates = 0
   const service = {
+    supportsAgentHistory: async () => false,
     /** 只向控制器提供非秘密的合成认证代次。 */
     agentConversationScopeID() { return currentScope },
     /** 历史 seam 保留每个请求独立的返回顺序和完整模型。 */
@@ -550,6 +551,7 @@ test('认证作用域变化后旧控制器拒绝发送并清除私有状态与�
 test('历史回执乱序由独立读取代次筛选，不创建 SSE 或假助手', async () => {
   const h = harness(), c = h.controller
   const old = c.openSession('session')
+  await flush() // 先完成能力查询，确保旧 GET 已实际发出。
   const fresh = c.openSession('session')
   await flush()
   assert.equal(h.histories.length, 2)
@@ -566,6 +568,7 @@ test('历史回执乱序由独立读取代次筛选，不创建 SSE 或假助手
 test('旧历史失败不覆盖新会话，当前历史失败显示明确可重试反馈', async () => {
   const h = harness(), c = h.controller
   const old = c.openSession('old')
+  await flush() // 先完成能力查询，确保旧 GET 已实际发出。
   await open(h, 'fresh', [message('fresh', 'user', 'fresh')])
   h.histories[0].reject(new Error('synthetic old failure'))
   await old
