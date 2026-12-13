@@ -122,6 +122,20 @@ class ContractGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "指定回执必须完整覆盖请求集合"):
             CHECK.check_contracts(self.root)
 
+    def test_history_shared_selection_requires_distinct_commits(self):
+        """复用选择回显必须来自不同版本的提交。"""
+        self.mutate_history_sequence("agent-v2-choice-follow-up-receipts",
+                                     lambda seq: seq["actions"][0]["value"]["history_meta"]["turn_receipts"][0].update(commit_revision="14"))
+        with self.assertRaisesRegex(ValueError, "同一提交内消息归属重复"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_reordered_receipts_rejected(self):
+        """完整但顺序错误的选择和续流回执不能互换。"""
+        self.mutate_history_sequence("agent-v2-choice-follow-up-receipts",
+                                     lambda seq: seq["actions"][0]["value"]["history_meta"]["turn_receipts"].reverse())
+        with self.assertRaisesRegex(ValueError, "指定回执必须完整覆盖请求集合"):
+            CHECK.check_contracts(self.root)
+
     def test_history_future_commit_is_not_a_consistent_snapshot(self):
         """形状正确的回执也不能来自比消息更晚的事务版本。"""
         self.mutate_history_sequence("agent-v2-done-before-commit",

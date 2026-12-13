@@ -2062,6 +2062,38 @@
       },
       "valid": true,
       "purpose": "turn提交版本也允许超长串并按长度比较"
+    },
+    {
+      "id": "agent-v2-history-same-revision-duplicate-owner",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "14",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [
+              "choice-selection-choice-fixture"
+            ],
+            "commit_revision": "14"
+          },
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000004",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000005",
+            "message_ids": [
+              "choice-selection-choice-fixture",
+              "answer"
+            ],
+            "commit_revision": "14"
+          }
+        ]
+      },
+      "valid": false,
+      "purpose": "同一提交不可把同一消息归给不同输入"
     }
   ],
   "sequences": [
@@ -4022,6 +4054,198 @@
             ],
             "outcome": "legacy_unconfirmed",
             "feedback_code": "legacy_confirmation_unavailable",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-choice-follow-up-receipts",
+      "domain": "agent-history-v2",
+      "purpose": "复查选择反馈及独立续流，两个版本复用首次回显且保留原有界面身份",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "choice-selection-choice-fixture",
+              "role": "user",
+              "content": "保留",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": [],
+              "choice_selection": {
+                "choice_id": "choice-fixture",
+                "selected_label": "保留",
+                "selected_value": "keep"
+              }
+            }
+          }
+        ],
+        "pending_turns": []
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000004"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "choice-selection-choice-fixture",
+                "role": "user",
+                "content": "保留",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": [],
+                "choice_selection": {
+                  "choice_id": "choice-fixture",
+                  "selected_label": "保留",
+                  "selected_value": "keep"
+                }
+              },
+              {
+                "id": "answer",
+                "role": "assistant",
+                "content": "已保留",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "14",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [
+                    "choice-selection-choice-fixture"
+                  ],
+                  "commit_revision": "12"
+                },
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000004",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000005",
+                  "message_ids": [
+                    "choice-selection-choice-fixture",
+                    "answer"
+                  ],
+                  "commit_revision": "14"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "14",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "choice-selection-choice-fixture",
+                  "role": "user",
+                  "content": "保留",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": [],
+                  "choice_selection": {
+                    "choice_id": "choice-fixture",
+                    "selected_label": "保留",
+                    "selected_value": "keep"
+                  }
+                }
+              },
+              {
+                "ui_id": "answer",
+                "message": {
+                  "id": "answer",
+                  "role": "assistant",
+                  "content": "已保留",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [],
+            "outcome": "applied",
+            "feedback_code": "none",
             "automatic_post_count": 0,
             "automatic_put_count": 0
           }

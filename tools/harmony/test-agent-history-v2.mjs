@@ -32,8 +32,8 @@ const types = ['HistoryQuery', 'Capabilities', 'TurnReceipt', 'HistoryMeta', 'Se
   'CommittedTurn', 'Event', 'SSEFrame', 'CallbackResponse']
 const cases = fixture.cases.filter(row => types.includes(row.schema.split('/').at(-1)))
 test('历史协议覆盖全部接收端样例与恢复序列', () => {
-  assert.equal(cases.length, 59)
-  assert.equal(fixture.sequences.length, 11)
+  assert.equal(cases.length, 60)
+  assert.equal(fixture.sequences.length, 12)
 })
 for (const row of cases) test('历史协议 ' + row.id, () => {
   const value = row.instance, key = row.schema.split('/').at(-1), modern = row.schema.startsWith('agent-conversation-v2')

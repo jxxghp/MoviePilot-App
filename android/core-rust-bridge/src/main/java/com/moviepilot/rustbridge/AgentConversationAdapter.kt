@@ -492,7 +492,7 @@ class AgentConversationAdapter(
         if (groups.values.any { rows -> rows.count { it.role == "user" } > 1 }) return result("recoveryRequired")
         val retired = mutableSetOf<String>()
         val mapped = mutableMapOf<String, AgentConversationMessage>()
-        val claimed = mutableSetOf<String>()
+        val claimed = mutableSetOf<Pair<String, String>>()
         if (meta != null && sameEpoch && !serverOnly) for (receipt in meta.turnReceipts) {
             val id = receipt.clientTurnId
             if (id !in bindings && receipt !is AgentHistoryTurnReceipt.Committed) return result("recoveryRequired")
@@ -504,7 +504,7 @@ class AgentConversationAdapter(
             }
             if (receipt !is AgentHistoryTurnReceipt.Committed) continue
             // 提交当版必须能看到映射；之后显式编辑、清空允许删除已经提交的行。
-            if (receipt.messageIds.any { !claimed.add(it) } ||
+            if (receipt.messageIds.any { !claimed.add(receipt.commitRevision to it) } ||
                 (receipt.commitRevision == meta.displayRevision && receipt.messageIds.any { it !in incoming })) {
                 return result("recoveryRequired")
             }
