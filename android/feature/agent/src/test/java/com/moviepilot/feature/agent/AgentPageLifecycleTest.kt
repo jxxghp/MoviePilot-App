@@ -100,13 +100,48 @@ class AgentPageLifecycleTest {
     }
 
     /** 首次随机草稿既不读取不存在的历史，也不提前覆盖已保存会话偏好。 */
-    @Test fun freshRandomDraftIsNeitherRestoredNorPersisted() {
+    @Test fun freshRandomDraftIsNeitherRestoredNorPersisted() = scenario {
         val startup = AgentPageSessionStartup(null) { "random-uncreated" }
         val state = AgentConversationPresentation(sessionId = startup.initialSessionId, attached = true)
         assertNull(startup.sessionToRestore(state, messagesEmpty = true, initialPromptBlank = true))
-        assertNull(agentSessionIdToPersist(state))
-        assertEquals("random-uncreated", agentSessionIdToPersist(state.copy(sessionEstablished = true)))
-        assertNull(agentSessionIdToPersist(state.copy(sessionEstablished = true, disposed = true)))
+        assertTrue(service.remembered.isEmpty())
+        controller.newSession(startup.initialSessionId)
+        assertEquals(listOf<String?>(null), service.remembered)
+        assertTrue(controller.send(buildJsonObject { put("text", "问题") }))
+        assertEquals("random-uncreated", service.remembered.last())
+    }
+
+    /** 页面销毁后才收到 start，重开仍展示这次提问、后台回复和未发送的追问。 */
+    @Test fun newPageResumesCanonicalSessionWithoutReplayingTheQuestion() = scenario {
+        assertTrue(controller.send(buildJsonObject { put("text", "问题") }))
+        controller.updateDraft("还想问", owner)
+        controller.detachPresentation(owner)
+        gate.dispose()
+        service.frames.send(NativeAgentSseFrame(SseEventFfi("message",
+            """{"type":"start","session_id":"canonical","assistant_message_id":"wire"}""", null, false), null))
+        service.frames.send(NativeAgentSseFrame(SseEventFfi("message",
+            """{"type":"delta","content":"正在回答"}""", null, false), null))
+        withTimeout(1_000) { while (controller.messages.last().content != "正在回答") yield() }
+        assertEquals(listOf("s", "canonical"), service.remembered)
+        val nextPage = AgentPageSessionStartup(service.remembered.last()) { error("不应新建") }
+        val previousOwner = owner
+        owner = controller.attachPresentation()
+        controller.updateDraft("旧页面", previousOwner)
+        assertEquals("还想问", controller.draft)
+        assertNull(nextPage.sessionToRestore(controller.state.value, controller.messages.isEmpty(), true))
+        assertEquals(listOf("问题", "正在回答"), controller.messages.map { it.content })
+        assertTrue(controller.state.value.busy)
+        service.frames.send(NativeAgentSseFrame(SseEventFfi("message",
+            """{"type":"done","assistant_message_id":"wire"}""", null, false), null))
+        withTimeout(1_000) { while (controller.state.value.busy) yield() }
+        assertEquals("还想问", controller.draft)
+        assertTrue(controller.send(buildJsonObject { put("text", controller.draft) }))
+        assertEquals("", controller.draft)
+        controller.updateDraft("新问题", owner)
+        controller.newSession("fresh")
+        assertEquals("", controller.draft)
+        assertTrue(controller.messages.isEmpty())
+        assertNull(service.remembered.last())
     }
 
     /** 恢复来源在写偏好之前捕获；已缓存、用户切换或正在加载均不重复打开旧历史。 */
@@ -163,6 +198,9 @@ class AgentPageLifecycleTest {
     /** 生命周期与别名回归仅控制 FFI 事件，意外读取历史或提交回调应直接失败。 */
     private class Service : AgentConversationService {
         var current = true
+        val remembered = mutableListOf<String?>()
+        /** 记录控制器实际写入的会话偏好。 */
+        override fun rememberSession(sessionId: String?) { remembered.add(sessionId) }
         val frames = Channel<NativeAgentSseFrame>(Channel.UNLIMITED)
         /** 认证替身仅控制固定作用域是否仍有效。 */
         override fun isCurrentScope(): Boolean = current

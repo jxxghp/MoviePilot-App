@@ -41,10 +41,6 @@ internal class AgentPageSessionStartup(savedSessionId: String?, newSessionId: ()
         }
 }
 
-/** 仅已读取成功或已接受发送的会话可持久化，未创建的随机草稿不覆盖偏好。 */
-internal fun agentSessionIdToPersist(state: AgentConversationPresentation): String? =
-    state.sessionId.takeIf { state.sessionEstablished && !state.disposed }
-
 /** 清理以当前归属执行一次，延迟重组不得误取消刚在新可见周期开始的上传。 */
 internal class AgentPageVisibleOperationCleanup {
     private var identity: Pair<Long, Long>? = null

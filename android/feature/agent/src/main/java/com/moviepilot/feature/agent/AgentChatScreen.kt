@@ -128,8 +128,6 @@ import com.moviepilot.rustbridge.AgentCommandDto
 import com.moviepilot.rustbridge.AgentSessionSummaryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -243,18 +241,10 @@ fun AgentChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val prefs = remember(context) { context.getSharedPreferences("mp_agent_state_v3", Context.MODE_PRIVATE) }
-    val authState = repository.session.collectAsState().value as? com.moviepilot.rustbridge.SessionState.Authenticated
     val snapshot = repository.agentConversationSession.collectAsState().value
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
-    val accountScopeKey = remember(authState?.serverUrl, authState?.identity?.id, authState?.identity?.name) {
-        val srv = authState?.serverUrl?.trim()?.lowercase().orEmpty()
-        val uid = authState?.identity?.id?.takeIf { it > 0 }?.toString()
-            ?: authState?.identity?.name?.trim()?.lowercase().orEmpty()
-        if (srv.isNotEmpty() && uid.isNotEmpty()) "last_session_id|$srv|$uid" else null
-    }
-    val startup = remember(snapshot) {
-        AgentPageSessionStartup(accountScopeKey?.let { key -> prefs.getString(key, null) }) {
+    val startup = remember(repository, snapshot) {
+        AgentPageSessionStartup(snapshot?.let(repository::lastAgentSessionId)) {
             "android-${UUID.randomUUID().toString().take(12)}"
         }
     }
@@ -270,7 +260,9 @@ fun AgentChatScreen(
     val presentation by controller.state.collectAsState()
     val activeSessionId = presentation.sessionId
     val conversationEpoch = presentation.conversationEpoch
-    val messages = controller.messages
+    // LazyColumn 按版本捕获行顺序，避免复用同一可变列表时仍沿用旧行数。正文仍由控制器持有。
+    val revision = presentation.revision
+    val messages = remember(controller, revision) { controller.messages.toList() }
     var sessions by remember(controller) { mutableStateOf<List<AgentSessionSummaryDto>>(emptyList()) }
     var commands by remember(controller) { mutableStateOf<List<AgentCommandDto>>(emptyList()) }
     var isInitialLoading by remember(controller) { mutableStateOf(true) }
@@ -282,7 +274,7 @@ fun AgentChatScreen(
     val activityReturnGate = remember(controller) { AgentPageActivityReturnGate(controller) }
     val operationCleanup = remember(controller) { AgentPageVisibleOperationCleanup() }
     val operationJobs = remember(controller) { java.util.concurrent.ConcurrentHashMap.newKeySet<Job>() }
-    var input by remember(controller) { mutableStateOf(initialPrompt) }
+    var input by remember(controller) { mutableStateOf(initialPrompt.ifBlank { controller.draft }) }
     var feedbackBanner by remember(controller, conversationEpoch) { mutableStateOf<Pair<Boolean, String>?>(null) }
     var dismissedNotice by remember(controller, conversationEpoch) { mutableStateOf<String?>(null) }
     var showHistorySheet by remember(controller) { mutableStateOf(false) }
@@ -382,20 +374,13 @@ fun AgentChatScreen(
     LaunchedEffect(controller, activeSessionId, presentation.presentationEpoch, presentation.conversationEpoch) {
         synchronizeVisibleOperations()
     }
-    LaunchedEffect(controller, activeSessionId, presentation.sessionEstablished) {
-        if (repository.isAgentConversationSessionCurrent(snapshot)) {
-            agentSessionIdToPersist(controller.state.value)?.let { id ->
-                accountScopeKey?.let { key -> prefs.edit().putString(key, id).apply() }
-            }
-        }
-    }
     LaunchedEffect(isRecording) {
         if (isRecording) {
             recordingSeconds = 0
             while (isRecording) { delay(1000); recordingSeconds += 1 }
         }
     }
-    LaunchedEffect(presentation.revision) {
+    LaunchedEffect(controller, revision) {
         if (messages.isNotEmpty()) runCatching { listState.animateScrollToItem(messages.lastIndex) }
     }
 
@@ -443,6 +428,7 @@ fun AgentChatScreen(
         if (!captureOperation().isCurrent(repository)) return
         pendingUploads.clear()
         input = ""
+        controller.updateDraft("", controller.state.value.presentationEpoch)
         feedbackBanner = null
         controller.openSession(id)
     }
@@ -451,24 +437,18 @@ fun AgentChatScreen(
         if (!captureOperation().isCurrent(repository)) return
         val id = "android-${UUID.randomUUID().toString().take(12)}"
         controller.newSession(id)
-        if (controller.sessionId == id && repository.isAgentConversationSessionCurrent(snapshot)) {
-            accountScopeKey?.let { key -> prefs.edit().remove(key).apply() }
-        }
         pendingUploads.clear()
         input = ""
         feedbackBanner = null
     }
+    // 目录只提供标题和快捷命令，恢复正文无需等待它们返回。
+    LaunchedEffect(controller) { refreshCommands() }
+    LaunchedEffect(controller) { refreshSessions() }
     LaunchedEffect(controller) {
         val operation = captureOperation()
         try {
-            coroutineScope {
-                val cmd = async { refreshCommands() }
-                val history = async { refreshSessions() }
-                cmd.await(); history.await()
-            }
             val epoch = operation.page.awaitPresentation(operation.conversationEpoch) ?: return@LaunchedEffect
-            if (operation.isConversationCurrent(repository) && controller.isPresentationCurrent(epoch) && controller.messages.isEmpty() && !controller.state.value.busy && initialPrompt.isBlank()) {
-                // 只恢复明确保存的会话，不把历史列表第一项冒充用户选择。
+            if (operation.isConversationCurrent(repository) && controller.isPresentationCurrent(epoch)) {
                 startup.sessionToRestore(controller.state.value, controller.messages.isEmpty(), initialPrompt.isBlank())
                     ?.let(controller::openSession)
             }
@@ -658,7 +638,7 @@ fun AgentChatScreen(
                     TextButton(onClick = { controller.showServerHistory() }) { Text("放弃未确认内容，仅看服务器记录") }
                 }
             }
-            if ((isInitialLoading || presentation.loading) && messages.isEmpty()) {
+            if ((isInitialLoading || presentation.loading || presentation.busy) && messages.isEmpty()) {
                 NativeCardListSkeleton(style = SkeletonCardStyle.ChatBubbles, count = 4,
                     contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), modifier = Modifier.weight(1f))
             } else {
@@ -671,7 +651,7 @@ fun AgentChatScreen(
                         if (message.uiId == presentation.unconfirmedStart) {
                             Text("以下消息尚未确认保存", color = colors.textSecondary, fontSize = 12.sp)
                         }
-                        AgentConversationMessageRow(message, presentation.revision,
+                        AgentConversationMessageRow(message, revision,
                             presentation.pendingChoiceIds, repository,
                             onImageClick = { if (captureOperation().isCurrent(repository)) previewImageUrl = it },
                             onDownload = ::downloadAttachment,
@@ -803,7 +783,10 @@ fun AgentChatScreen(
                         if (input.isEmpty()) Text("输入消息、/ 命令或添加附件...", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         BasicTextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = {
+                                input = it
+                                controller.updateDraft(it, presentation.presentationEpoch)
+                            },
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
                             cursorBrush = SolidColor(colors.accent),
                             modifier = Modifier.fillMaxWidth(),

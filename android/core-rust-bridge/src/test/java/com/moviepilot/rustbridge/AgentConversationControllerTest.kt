@@ -12,6 +12,44 @@ import org.junit.Test
 
 /** 控制真实规范归约器的异步效果顺序，网络字节与 Rust 分帧另由传输组合回归证明。 */
 class AgentConversationControllerTest {
+    /** 离页时断流，服务端暂时只返回上一轮或空记录，回来后仍能看到本轮并接收最终答复。 */
+    @Test fun returningAfterDisconnectKeepsTurnUntilHistoryCatchesUp() = scenario {
+        loadCard()
+        controller.send(payload("接着问"))
+        val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s","assistant_message_id":"reply"}""")
+        main.emit("""{"type":"delta","content":"回复开头"}""")
+        until { controller.messages.last().content == "回复开头" }
+        val before = controller.messages.map { it.uiId to it.content }
+        controller.detachPresentation(owner)
+        main.close()
+        until { controller.state.value.backgroundStatusPending }
+        owner = controller.attachPresentation()
+        history(1).reply.complete(AgentConversationHistory("s", mutableListOf(controller.messages.first()), true))
+        nextProcessingCheck()
+        assertEquals(before, controller.messages.map { it.uiId to it.content })
+        history(2).reply.complete(AgentConversationHistory("s", mutableListOf(), false))
+        nextProcessingCheck()
+        assertEquals(before, controller.messages.map { it.uiId to it.content })
+        history(3).reply.complete(AgentConversationHistory("s", mutableListOf(controller.messages.first()), false))
+        until { !controller.state.value.busy }
+        assertEquals(before, controller.messages.map { it.uiId to it.content })
+        controller.detachPresentation(owner)
+        owner = controller.attachPresentation()
+        val final = AgentConversationMessage("reply", content = "回复开头和结尾")
+        history(4).reply.complete(AgentConversationHistory("s", mutableListOf(
+            controller.messages.first(), AgentConversationCodec.cloneMessage(controller.messages[1]), final,
+        ), false))
+        until { controller.messages.last().content == final.content }
+        assertNull(controller.state.value.unconfirmedStart)
+        assertEquals(listOf("s"), service.remembered)
+        assertEquals(before.last().first, controller.messages.last().uiId)
+        assertEquals(3, controller.messages.size)
+        assertEquals(1, service.streams.size)
+        assertTrue(controller.send(payload("继续")))
+        assertEquals(JsonPrimitive("s"), stream(1).payload["session_id"])
+    }
+
     /** 初始空闲快照不能证明断流后的后台空闲，必须重新读取 true 并等到权威 false。 */
     @Test fun processingRecoveryRechecksInitialFalseAfterEof() = scenario {
         controller.send(payload("问题")); val main = stream(0)
@@ -1218,6 +1256,9 @@ class AgentConversationControllerTest {
         val histories = mutableListOf<History>()
         val callbacks = mutableListOf<Callback>()
         val stops = mutableListOf<Stop>()
+        val remembered = mutableListOf<String?>()
+        /** 记录写入时机，验证离页后仍能更新规范编号。 */
+        override fun rememberSession(sessionId: String?) { remembered.add(sessionId) }
         /** 模拟仓库不可变认证快照有效性。 */
         override fun isCurrentScope(): Boolean = current
         /** 记录一次历史效果并等待外部给出结果。 */

@@ -305,8 +305,9 @@ class AgentConversationAdapter(
         history: AgentConversationHistory, serverOnly: Boolean = false, canonical: String = sessionId,
     ): AgentConversationApplyResult {
         if (history.sessionId != canonical) return result("recoveryRequired")
-        if (!serverOnly && history.isProcessing && history.messages.isEmpty()) {
-            isProcessing = true
+        // 断流后服务端可能先返回空闲、稍后才写入历史。保留未确认轮次之前的上下文。
+        if (!serverOnly && history.messages.isEmpty() && (history.isProcessing || unconfirmed.isNotEmpty())) {
+            isProcessing = history.isProcessing
             return result("applied")
         }
         val previous = messages.associateBy { it.id }

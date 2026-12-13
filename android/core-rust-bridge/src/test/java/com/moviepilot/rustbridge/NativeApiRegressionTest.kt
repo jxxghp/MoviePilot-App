@@ -4609,6 +4609,49 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 发完马上退出，后台 SSE 改名后重进仍复用原对话，主动新建才清除编号。 */
+    @Test fun agentReentryKeepsBackgroundReplyAndScopedSessionId() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            AgentControllerSseFixture().use { api ->
+                val repo = repository()
+                val url = repo.connectServer("${api.base}/a").getOrThrow()
+                check(repo.login(url, "synthetic-member", "synthetic-password") is LoginOutcome.Success)
+                val snapshot = repo.agentConversationSession.value!!
+                val controller = repo.agentConversationController(snapshot, "session", dispatcher)!!
+                try {
+                    withContext(dispatcher) {
+                        val owner = controller.attachPresentation()
+                        assertNull(repo.lastAgentSessionId(snapshot))
+                        assertTrue(controller.send(buildJsonObject { put("text", "main") }))
+                        controller.detachPresentation(owner)
+                        assertEquals("session", repo.lastAgentSessionId(snapshot))
+                    }
+                    val stream = api.stream("main")
+                    stream.write("""{"type":"start","session_id":"canonical","assistant_message_id":"wire"}""",
+                        """{"type":"delta","content":"前段"}""")
+                    awaitAgentControllerState(controller, dispatcher) { controller.messages.last().content == "前段" }
+                    withContext(dispatcher) {
+                        val saved = requireNotNull(repo.lastAgentSessionId(snapshot))
+                        assertEquals("canonical", saved)
+                        val reopened = repo.agentConversationController(snapshot, saved, dispatcher)!!
+                        assertSame(controller, reopened)
+                        reopened.attachPresentation()
+                        assertEquals(listOf("main", "前段"), reopened.messages.map { it.content })
+                    }
+                    stream.write("""{"type":"delta","content":"后段"}""", """{"type":"done"}""")
+                    stream.finish()
+                    awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
+                    withContext(dispatcher) {
+                        assertEquals(listOf("main", "前段后段"), controller.messages.map { it.content })
+                        assertEquals(1, api.requests.count { it.second.contains("/message/agent/") })
+                        controller.newSession("fresh")
+                        assertNull(repo.lastAgentSessionId(snapshot))
+                    }
+                } finally { withContext(dispatcher) { controller.dispose() } }
+            }
+        }
+    }
+
     /** 真实 Repository 与 HTTP 断流后必须自动 GET，true 继续等待，false 恢复落盘结果。 */
     @Test fun agentProcessingRecoveryUsesRealHistoryAfterEof() = runBlocking {
         assertAgentProcessingRecoveryOverHttp(initial = false, malformed = false)
