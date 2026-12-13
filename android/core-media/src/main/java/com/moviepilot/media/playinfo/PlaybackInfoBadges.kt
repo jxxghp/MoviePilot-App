@@ -217,37 +217,33 @@ fun badgeLabel(@DrawableRes resId: Int): String = when (resId) {
     else -> ""
 }
 
-/** 设置页预览用的示例快照：杜比视界 + TrueHD Atmos 7.1.2 + 蓝光。 */
+/** 设置页预览用的示例快照：Emby 直连播放 + 杜比视界 + TrueHD Atmos 5.1。 */
 fun demoPlaybackInfoSnapshot(): PlaybackInfoSnapshot = PlaybackInfoSnapshot(
-    headerSubtitle = "MoviePilot · 蓝光原盘 · MPV 内核",
+    headerSubtitle = "服务器1 · EMBY · MPV 内核 · v2.1.3",
     fileName = "Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.HDR.TrueHD.7.1.Atmos.mkv",
     hdrType = PlaybackHdrType.DOLBY_VISION,
+    // 行列与真实面板保持一致：视频 / 音频 / 实时 / 蓝光 / 设备。
     videoRows = listOf(
-        InfoRow("显示模式", "MATROSKA"),
+        InfoRow("显示模式", "1120×2436 · 60Hz · HDR"),
+        InfoRow("容器", "MATROSKA"),
         InfoRow("分辨率", "3840×2160"),
         InfoRow("编码", "HEVC"),
-        InfoRow("像素格式", "yuv420p10"),
-        InfoRow("位深度", "10 bit"),
+        InfoRow("像素格式", "yuv420p10 · 10 bit"),
         InfoRow("帧率", "23.976 fps"),
         InfoRow("码率", "68.42 Mbps"),
-        InfoRow("宽高比", "16:9"),
         InfoRow("色彩", "BT.2020 / PQ"),
-        InfoRow("母版亮度", "1000 / 0.005"),
-        InfoRow("MaxCLL/FALL", "1000 / 400"),
-        InfoRow("解码器", "mediacodec"),
-        InfoRow("播放时间", "00:42:13 / 02:46:02"),
+        InfoRow("DV Profile", "Profile 7"),
+        InfoRow("DV Level", "6"),
     ),
     hdrBadges = listOfNotNull(hdrBadgeRes(PlaybackHdrType.DOLBY_VISION)),
     audioRows = listOf(
-        InfoRow("编码", "truehd"),
+        InfoRow("编码", "TrueHD"),
         InfoRow("声道", "5.1 (6 ch)"),
-        InfoRow("对象", "Atmos"),
         InfoRow("采样率", "48 kHz"),
         InfoRow("位深", "24 bit"),
         InfoRow("码率", "3.28 Mbps"),
         InfoRow("语言", "中文"),
         InfoRow("标题", "TrueHD Atmos 5.1"),
-        InfoRow("字幕", "2 条"),
     ),
     audioBadges = listOfNotNull(audioBadgeRes("truehd", atmos = true)),
     channelCount = 6,
@@ -256,15 +252,10 @@ fun demoPlaybackInfoSnapshot(): PlaybackInfoSnapshot = PlaybackInfoSnapshot(
         InfoRow("丢帧", "0"),
         InfoRow("缓冲", "12.4 s"),
         InfoRow("实时码率", "71.05 Mbps"),
+        InfoRow("硬解", "mediacodec"),
     ),
-    blurayRows = listOf(
-        InfoRow("主标题", "00800.mpls"),
-        InfoRow("章节", "16 个"),
-        InfoRow("音轨", "3 条"),
-    ),
+    blurayRows = emptyList(),
     systemRows = listOf(
-        InfoRow("热状态", "正常"),
-        InfoRow("内存", "412 MB"),
-        InfoRow("设备 HDR", "HDR10 / HLG / DV"),
+        InfoRow("设备 HDR", "DV / HDR10 / HLG / HDR10+"),
     ),
 )

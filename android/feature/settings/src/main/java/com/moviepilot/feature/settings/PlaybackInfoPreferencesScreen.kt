@@ -160,11 +160,12 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (previewTab == 0) {
                                     // 模拟播放画面上的面板卡片：宽度/背景不透明度跟随设置。
+                                    // 高度与播放器横屏面板保持一致（0.86），预览与真面板同比例。
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.Center)
                                             .fillMaxWidth(panelFraction)
-                                            .fillMaxHeight(0.90f)
+                                            .fillMaxHeight(0.86f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(Color(0xFF15161A).copy(alpha = store.infoBackgroundOpacity / 100f))
                                             .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
@@ -229,7 +230,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             OptionRow(
                                 title = "面板尺寸",
-                                options = listOf("compact" to "紧凑 50%", "standard" to "标准 60%", "wide" to "宽敞 72%"),
+                                options = listOf("compact" to "紧凑 60%", "standard" to "标准 84%", "wide" to "宽敞 90%"),
                                 selected = store.infoPanelSize,
                                 colors = colors,
                                 onSelect = { store.updateInfoPanelSize(it) },
@@ -297,7 +298,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                             )
                             SectionToggle(
                                 title = "HDR 深度",
-                                subtitle = "HDR 徽章、色彩空间、母版亮度、MaxCLL/FALL",
+                                subtitle = "HDR 徽章与色彩空间",
                                 checked = "hdr" in enabledSections,
                                 colors = colors,
                                 onCheckedChange = { store.updateInfoSection("hdr", it) },
