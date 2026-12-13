@@ -18,7 +18,23 @@ data class AgentConversationCallbackTransaction(
     val generation: Long,
     val originalMessageId: JsonElement?,
     val originalChatId: JsonElement?,
+    val recovery: AgentChoiceDelivery? = null,
 )
+
+/** 仅在本次认证内保留首次选择和不可变的续流参数，客户端轮次在发送前登记。 */
+class AgentChoiceDelivery internal constructor(
+    internal val original: AgentConversationCallbackTransaction,
+    internal val messageId: String,
+    internal val epoch: String?,
+    internal val selectionId: String?,
+    internal val payload: JsonObject,
+    internal val traditional: Boolean,
+) {
+    internal var turnId: String? = null
+}
+
+/** 卡片允许的恢复操作由控制器决定，界面不得直接重发按钮命令。 */
+enum class AgentChoiceRecovery { RECHECK, READ_ONLY }
 
 /** 已校验回调数据；Kotlin null 表示省略，JsonNull 来源身份仍表示明确空值。 */
 data class AgentConversationCallbackData(
@@ -48,6 +64,7 @@ data class AgentConversationCallbackOutcome(
     val payload: JsonObject? = null,
     val message: String? = null,
     val confirmedSelectionId: String? = null,
+    val delivery: AgentChoiceDelivery? = null,
 )
 
 /**
@@ -89,6 +106,36 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
         return transaction
     }
 
+    /** 校验原消息、按钮和账号归属，不能在替换后的其他卡片上继续。 */
+    internal fun matches(delivery: AgentChoiceDelivery, messageUiId: String): Boolean {
+        val original = delivery.original
+        if (original.sessionId != adapter.sessionId || original.scopeId != adapter.scopeId ||
+            delivery.epoch != adapter.historyEpoch) return false
+        val row = adapter.messages.singleOrNull { it.id == delivery.messageId && it.uiId == messageUiId && it.role == "assistant" }
+        val card = row?.choices?.singleOrNull { it.id == original.choiceId } ?: return false
+        val hasOriginal = hasButton(card, original.callbackData)
+        if (delivery.traditional) return hasOriginal
+        val selection = delivery.payload["choice_selection"] as? JsonObject ?: return false
+        val value = card.selectedValue
+        val label = card.selectedLabel
+        if (value != null && JsonPrimitive(value) != selection["selected_value"] ||
+            label != null && JsonPrimitive(label) != selection["selected_label"]) return false
+        // 服务端可移除全部按钮。此时必须由已选状态、选值和文字共同确认原选择。
+        return hasOriginal || (card.buttons.isEmpty() && card.buttonRows.all { it.isEmpty() } &&
+            card.status == "selected" && !value.isNullOrEmpty() && !label.isNullOrEmpty())
+    }
+
+    /** 仅允许复查首次现代选择，普通点击仍受消费标记约束。 */
+    internal fun beginRecovery(delivery: AgentChoiceDelivery, messageUiId: String): AgentConversationCallbackTransaction? {
+        synchronize()
+        val original = delivery.original
+        if (delivery.traditional || original.choiceId in transactions || !matches(delivery, messageUiId)) return null
+        val transaction = original.copy(id = "callback_${nextId++}", messageUiId = messageUiId,
+            generation = generation, recovery = delivery)
+        transactions[original.choiceId] = transaction
+        return transaction
+    }
+
     /** 只释放原事务对象，旧取消或同值副本不能取消更新的提交。 */
     fun cancel(transaction: AgentConversationCallbackTransaction) {
         synchronize()
@@ -125,7 +172,10 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
         val cardIndex = message.choices.indexOfFirst { it.id == transaction.choiceId }
         if (cardIndex < 0) invalid()
         val old = message.choices[cardIndex]
-        if (!hasButton(old, transaction.callbackData)) invalid()
+        val prior = transaction.recovery
+        if (prior == null) {
+            if (!hasButton(old, transaction.callbackData)) invalid()
+        } else if (!matches(prior, transaction.messageUiId)) invalid()
         val feedback = data.feedback
         val selection = data.choiceSelection
         if ((data.sessionId != null && data.sessionId != sessionId) ||
@@ -165,13 +215,22 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
                 selected?.let { put("choice_selection", it) }
             },
         )
+        if (prior != null) {
+            val previous = prior.payload["choice_selection"] as? JsonObject ?: invalid()
+            if (data.traditional ||
+                prior.selectionId != receipt.confirmedSelectionId || selected == null ||
+                listOf("selected_value", "selected_label").any { previous[it] != selected[it] } ||
+                (payload != null && (payload != prior.payload || prior.turnId?.let { !adapter.isUnbound(it) } == true))) invalid()
+        }
         revision?.let(adapter::observeCallback)
         message.choices[cardIndex] = choice
         consumed.add(transaction.choiceId)
         transactions.remove(transaction.choiceId)
         return if (payload == null) AgentConversationCallbackOutcome("feedbackOnly") else
             AgentConversationCallbackOutcome("followUp", effectId = transaction.id, payload = payload,
-                confirmedSelectionId = receipt.confirmedSelectionId)
+                confirmedSelectionId = receipt.confirmedSelectionId,
+                delivery = prior ?: AgentChoiceDelivery(transaction, message.id, adapter.historyEpoch,
+                    receipt.confirmedSelectionId, payload, data.traditional))
     }
 
     /** 仅当前代次的未领取事务对界面表现为在途。 */
@@ -196,7 +255,7 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
         synchronize()
         return transaction.scopeId == scopeId && transaction.sessionId == sessionId &&
             transaction.generation == generation && transactions[transaction.choiceId] === transaction &&
-            !consumed.contains(transaction.choiceId)
+            (transaction.recovery != null || !consumed.contains(transaction.choiceId))
     }
 
     /** 同时识别平铺按钮与行布局，绝不按标题猜测可执行身份。 */
