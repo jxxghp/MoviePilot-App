@@ -135,6 +135,7 @@ import com.moviepilot.feature.settings.MediaServersSettingsScreen
 import com.moviepilot.feature.settings.MediaSourcesSettingsScreen
 import com.moviepilot.feature.settings.NotificationsSettingsScreen
 import com.moviepilot.feature.settings.PlaybackPreferencesScreen
+import com.moviepilot.feature.settings.PlaybackInfoPreferencesScreen
 import com.moviepilot.feature.settings.SubtitleFontsScreen
 import com.moviepilot.feature.settings.PluginDetailScreen
 import com.moviepilot.feature.settings.PluginsCenterScreen
@@ -263,6 +264,7 @@ sealed interface AppRoute {
     data object NotificationsSettings : AppRoute
     data object ChannelAuthorization : AppRoute
     data object PlaybackSettings : AppRoute
+    data object PlaybackInfoSettings : AppRoute
     data object SubtitleFonts : AppRoute
     data object ServerUpdate : AppRoute
     data class Plugins(val installedOnly: Boolean = true) : AppRoute
@@ -2216,7 +2218,11 @@ fun MoviePilotRootShell(
                                                                         onOpenSubtitleFonts = {
                                                                             pushRoute(AppRoute.SubtitleFonts)
                                                                         },
+                                                                        onOpenPlaybackInfo = {
+                                                                            pushRoute(AppRoute.PlaybackInfoSettings)
+                                                                        },
                                                                     )
+                                                                    AppRoute.PlaybackInfoSettings -> PlaybackInfoPreferencesScreen(onBack = ::popRoute)
                                                                     AppRoute.SubtitleFonts -> SubtitleFontsScreen(onBack = ::popRoute)
                                                                     AppRoute.ServerUpdate -> ServerUpdateScreen(
                                                                         repository = repository,

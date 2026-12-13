@@ -799,6 +799,18 @@ class MpvPlaybackEngine(
         refreshTracksNow()
     }
 
+    /**
+     * 播放信息面板用：批量读取 mpv 属性。
+     *
+     * 打包的 libmpv 版本不一定支持全部属性，不存在时返回 null，由面板隐藏对应行；
+     * 未初始化或已释放时返回空表。
+     */
+    fun readInfoProperties(keys: List<String>): Map<String, String?> = withActiveMpv(emptyMap()) {
+        keys.associateWith { key ->
+            runCatching { MPVLib.getPropertyString(key) }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+    }
+
     /** 主动刷新轨道列表。 */
     fun refreshTracksNow() {
         if (released.get()) return

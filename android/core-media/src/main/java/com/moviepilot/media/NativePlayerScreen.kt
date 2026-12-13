@@ -90,6 +90,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -248,6 +249,13 @@ import com.moviepilot.media.bluray.BlurayPlaybackSessions
 import com.moviepilot.media.engine.EngineTrackItem
 import com.moviepilot.media.engine.MpvPlaybackEngine
 import com.moviepilot.media.engine.ResolvedAndroidEngine
+import com.moviepilot.media.playinfo.PlaybackBadgeStyle
+import com.moviepilot.media.playinfo.PlaybackCodecSplash
+import com.moviepilot.media.playinfo.PlaybackInfoOverlay
+import com.moviepilot.media.playinfo.applyingSections
+import com.moviepilot.media.playinfo.rememberPlaybackInfoSnapshot
+import com.moviepilot.media.playinfo.splashAccent
+import com.moviepilot.media.playinfo.splashAlignment
 import com.moviepilot.rustbridge.DanmakuEpisodeCandidateDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativeSecretStore
@@ -866,6 +874,7 @@ private class PlayerUiPersistentState(
     var showEngineSheet by mutableStateOf(false)
     var showCastSheet by mutableStateOf(false)
     var showTopMoreMenu by mutableStateOf(false)
+    var showPlaybackInfo by mutableStateOf(false)
     var showChapterSheet by mutableStateOf(false)
     var showBlurayRemote by mutableStateOf(false)
     var showDanmakuSettingsSheet by mutableStateOf(false)
@@ -883,8 +892,8 @@ private class PlayerUiPersistentState(
     val anySheetOpen: Boolean
         get() = showQueueSheet || showSubtitleSheet || showAudioTrackSheet ||
             showSpeedSheet || showEngineSheet || showCastSheet || showTopMoreMenu ||
-            showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet || showBlurayRemote
-
+            showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet ||
+            showBlurayRemote || showPlaybackInfo
     /** 更新交互时间，菜单或拖动期间延后自动隐藏控制栏。 */
     fun bumpInteraction() {
         lastInteractionTick = System.currentTimeMillis()
@@ -903,6 +912,7 @@ private class PlayerUiPersistentState(
         showDanmakuSettingsSheet = false
         showDanmakuMatchSheet = false
         showBlurayRemote = false
+        showPlaybackInfo = false
     }
 }
 
@@ -4143,6 +4153,22 @@ private fun NativeVideoPlayerStage(
     val request = controller.request
     val ui = controller.ui
     val session = controller.session
+    // 换集或换源时收起信息面板，避免停留在上一集的静态信息上。
+    LaunchedEffect(request.url) { ui.showPlaybackInfo = false }
+    // 播放信息打开时收起全部播放控件；关闭后恢复，避免面板后面还露着一排可点按钮。
+    var playbackInfoEverOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.showPlaybackInfo) {
+        if (ui.showPlaybackInfo) {
+            // 设置页写的是另一个 store 实例，打开前先同步磁盘上的最新配置。
+            controller.playbackPrefs.reloadInfoSettings()
+            playbackInfoEverOpened = true
+            ui.controlsVisible = false
+        } else if (playbackInfoEverOpened) {
+            playbackInfoEverOpened = false
+            ui.controlsVisible = true
+            ui.bumpInteraction()
+        }
+    }
     val blurayMenuSession = remember(request.blurayMenuSessionId) {
         BlurayPlaybackSessions.get(request.blurayMenuSessionId)
     }
@@ -5063,6 +5089,83 @@ private fun NativeVideoPlayerStage(
                 .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Horizontal))
                 .padding(end = 16.dp),
         )
+        val playbackPrefs = controller.playbackPrefs
+        var codecSplashVisible by remember(request.url) { mutableStateOf(false) }
+        LaunchedEffect(
+            request.url,
+            request.isAudio,
+            request.blurayMenuMode,
+            playbackPrefs.infoSplashEnabled,
+            playbackPrefs.infoSplashSeconds,
+        ) {
+            codecSplashVisible = false
+            if (request.isAudio || request.blurayMenuMode || !playbackPrefs.infoSplashEnabled) {
+                return@LaunchedEffect
+            }
+            delay(1_000L)
+            codecSplashVisible = true
+            delay(playbackPrefs.infoSplashSeconds * 1_000L)
+            codecSplashVisible = false
+        }
+        val playbackInfoSnapshot = rememberPlaybackInfoSnapshot(
+            request = request,
+            exoPlayer = controller.exoPlayer,
+            mpvEngine = session.mpvEngineHolder,
+            isMpvActive = controller.isMpvActive,
+            visible = ui.showPlaybackInfo || codecSplashVisible,
+            refreshKey = ui.tracksVersion,
+        )
+        val enabledInfoSections = remember(playbackPrefs.infoSections) {
+            playbackPrefs.infoSections.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        }
+        val visibleInfoSnapshot = remember(playbackInfoSnapshot, enabledInfoSections) {
+            playbackInfoSnapshot.applyingSections(enabledInfoSections)
+        }
+        val infoBadgeStyle = when (playbackPrefs.infoBadgeStyle) {
+            "text" -> PlaybackBadgeStyle.TEXT
+            "off" -> PlaybackBadgeStyle.OFF
+            else -> PlaybackBadgeStyle.IMAGE
+        }
+        val infoAccent = splashAccent(playbackPrefs.infoSplashColor, colors.accent)
+        PlaybackCodecSplash(
+            visible = codecSplashVisible && !ui.anySheetOpen,
+            snapshot = visibleInfoSnapshot,
+            accent = infoAccent,
+            badgeStyle = infoBadgeStyle,
+            modifier = Modifier
+                .align(splashAlignment(playbackPrefs.infoSplashPosition))
+                .windowInsetsPadding(safePlayerInsets.only(WindowInsetsSides.Horizontal))
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = if (playbackPrefs.infoSplashPosition.startsWith("top")) 92.dp else 0.dp,
+                    bottom = if (playbackPrefs.infoSplashPosition.startsWith("bottom")) 92.dp else 0.dp,
+                ),
+        )
+        val infoWidthFraction = when (playbackPrefs.infoPanelSize) {
+            "compact" -> 0.60f
+            "wide" -> 0.90f
+            else -> 0.84f
+        }.let { if (isLandscape) it else maxOf(it, 0.92f) }
+        PlaybackInfoOverlay(
+            visible = ui.showPlaybackInfo,
+            snapshot = visibleInfoSnapshot,
+            accent = colors.accent,
+            widthFraction = infoWidthFraction,
+            heightFraction = if (isLandscape) 0.86f else 0.88f,
+            backgroundColor = Color(0xFF15161A).copy(alpha = playbackPrefs.infoBackgroundOpacity / 100f),
+            badgeStyle = infoBadgeStyle,
+            highlightValues = playbackPrefs.infoValueHighlight,
+            highlightMs = playbackPrefs.infoHighlightMs,
+            autoHideSeconds = playbackPrefs.infoAutoHideSeconds,
+            contentScale = when (playbackPrefs.infoDensity) {
+                "small" -> 0.92f
+                "large" -> 1.08f
+                else -> 1f
+            },
+            landscape = isLandscape,
+            onDismiss = { ui.showPlaybackInfo = false; ui.bumpInteraction() },
+        )
     }
 
     CastOptionsBottomSheet(
@@ -5651,6 +5754,11 @@ private fun VideoTopBarOverlay(
                     if (request.chapters.isNotEmpty()) {
                         VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) {
                             ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
+                        }
+                    }
+                    if (controller.playbackPrefs.infoMenuEnabled) {
+                        VideoMoreItem("播放信息", Icons.Outlined.Info) {
+                            ui.showTopMoreMenu = false; ui.showPlaybackInfo = true; ui.bumpInteraction()
                         }
                     }
                     if (request.blurayMenuSessionId.isNotBlank() && !isTelevision) {
