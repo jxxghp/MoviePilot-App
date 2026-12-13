@@ -76,6 +76,7 @@ build_variant_apk() {
       :feature:auth:testDebugUnitTest
       :feature:agent:testDebugUnitTest
       :feature:discover:testDebugUnitTest
+      :feature:download:testDebugUnitTest
       :feature:settings:testDebugUnitTest
       :core-plugin-host:testDebugUnitTest
       :widget:testDebugUnitTest
