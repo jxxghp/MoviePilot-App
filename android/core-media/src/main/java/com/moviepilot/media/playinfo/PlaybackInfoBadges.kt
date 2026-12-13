@@ -36,6 +36,7 @@ private fun normalizeCodec(codec: String?): String =
     codec.orEmpty().lowercase().filter { it.isLetterOrDigit() }
 
 /** 按编码名与空间音频信息选择音频徽章。 */
+/** 音频编码 / 对象音频映射到徽章资源；无法映射时返回 null。 */
 @DrawableRes
 fun audioBadgeRes(
     codec: String?,
@@ -76,6 +77,7 @@ fun audioBadgeRes(
 
 /** 按 HDR 类型选择视频徽章；IMAX 片源换用带 IMAX 的组合标。 */
 @DrawableRes
+/** HDR 类型映射到徽章资源，IMAX 变体优先。 */
 fun hdrBadgeRes(type: PlaybackHdrType, imax: Boolean = false): Int? = when (type) {
     PlaybackHdrType.DOLBY_VISION -> if (imax) R.drawable.dolby_vision_imax else R.drawable.dolby_vision
     PlaybackHdrType.HDR10_PLUS -> if (imax) R.drawable.hdr10plus_imax else R.drawable.hdr10plus
@@ -91,6 +93,7 @@ fun hdrBadgeRes(type: PlaybackHdrType, imax: Boolean = false): Int? = when (type
  * 只有 8 声道这种 7.1 / 5.1.2 都可能的档位，才用布局字符串区分。
  */
 @DrawableRes
+/** 声道布局映射到声道图资源；优先按布局字符串，其次按声道数。 */
 fun channelLayoutRes(channels: Int?, layout: String?): Int? {
     val key = layout.orEmpty().lowercase()
     when (channels) {

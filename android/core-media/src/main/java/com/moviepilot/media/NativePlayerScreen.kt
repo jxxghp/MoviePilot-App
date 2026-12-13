@@ -6311,14 +6311,15 @@ private fun VideoChapterRightDrawer(
 }
 
 /** 选集行展示信息：S01E01 标签 + 去掉剧名后的分集名。 */
-private data class EpisodeRowMeta(val label: String?, val name: String)
+internal data class EpisodeRowMeta(val label: String?, val name: String)
 
 private val EPISODE_TITLE_PATTERN = Regex(
     """^\s*(.*?)\s*(S\d{1,2}\s*E\d{1,3}|E\d{1,3})\s*(?:[·•\-–—:|｜]\s*)?(.*)$""",
     RegexOption.IGNORE_CASE,
 )
 
-private fun episodeRowMeta(request: MediaPlaybackRequest): EpisodeRowMeta {
+/** 解析标题里的剧名 / 季集号 / 集名；供选集行与播放器标题复用。 */
+internal fun episodeRowMeta(request: MediaPlaybackRequest): EpisodeRowMeta {
     val matched = EPISODE_TITLE_PATTERN.find(request.title)
     val label = when {
         request.seasonNumber != null && request.episodeNumber != null ->
@@ -6333,7 +6334,7 @@ private fun episodeRowMeta(request: MediaPlaybackRequest): EpisodeRowMeta {
 }
 
 /** 播放器左上角标题：剧名 + S01E01 + 集名，剧名缺失时用标题里的前缀兜底。 */
-private fun playerHeaderTitle(request: MediaPlaybackRequest): String {
+internal fun playerHeaderTitle(request: MediaPlaybackRequest): String {
     val meta = episodeRowMeta(request)
     val label = meta.label ?: return request.title
     val matched = EPISODE_TITLE_PATTERN.find(request.title)

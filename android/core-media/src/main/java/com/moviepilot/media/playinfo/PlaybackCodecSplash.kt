@@ -118,6 +118,7 @@ fun PlaybackCodecSplash(
     }
 }
 
+/** 开播徽章里的一排图形标；文字胶囊模式由调用方自行渲染。 */
 @Composable
 private fun BadgeStrip(
     badges: List<Int>,

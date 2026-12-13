@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.C
@@ -80,12 +81,15 @@ fun rememberPlaybackInfoSnapshot(
     var snapshot by remember { mutableStateOf(PlaybackInfoSnapshot()) }
     var embyInfo by remember(request.itemId, request.mediaSourceId) { mutableStateOf<EmbyStreamInfo?>(null) }
     var lastLoggedBitDepth by remember(request.url) { mutableStateOf<String?>(null) }
+    // 探测是异步完成的：轮询每帧读取最新值，避免长驻协程捕获首次的 null。
+    val latestEmbyInfo = rememberUpdatedState(embyInfo)
     LaunchedEffect(visible, request.itemId, request.mediaSourceId) {
         if (!visible || embyInfo != null) return@LaunchedEffect
         embyInfo = runCatching { fetchEmbyStreamInfo(request) }.getOrNull()
     }
     // refreshKey 用于切轨/切内核后立即刷新，不必等下一次 500ms 轮询。
-    LaunchedEffect(visible, isMpvActive, exoPlayer, mpvEngine, request.url, refreshKey) {
+    // embyInfo 进键：探测返回后重启采样，DV / HDR10+ / 容器 / 位深立即补进快照。
+    LaunchedEffect(visible, isMpvActive, exoPlayer, mpvEngine, request.url, refreshKey, embyInfo) {
         if (!visible) return@LaunchedEffect
         var sampledMpvFormat: String? = null
         while (true) {
@@ -97,16 +101,18 @@ fun rememberPlaybackInfoSnapshot(
                     emptyMap()
                 }
                 sampledMpvFormat = mpvValues["audio-params/format"]
-                collectPlaybackInfo(
-                    context = context,
-                    request = request,
-                    exoPlayer = exoPlayer,
-                    mpvValues = mpvValues,
-                    isMpvActive = isMpvActive,
-                    metrics = metrics,
-                    mpvEngine = mpvEngine,
-                    embyInfo = embyInfo,
-                )
+                samplePlaybackInfoTick(embyInfoProvider = { latestEmbyInfo.value }) { info ->
+                    collectPlaybackInfo(
+                        context = context,
+                        request = request,
+                        exoPlayer = exoPlayer,
+                        mpvValues = mpvValues,
+                        isMpvActive = isMpvActive,
+                        metrics = metrics,
+                        mpvEngine = mpvEngine,
+                        embyInfo = info,
+                    )
+                }
             }.getOrNull()
             if (latest != null) {
                 snapshot = latest
@@ -117,7 +123,8 @@ fun rememberPlaybackInfoSnapshot(
                     Log.i(
                         "PlaybackInfo",
                         "audio bitDepth=$bitDepth mpv=$isMpvActive mpvFormat=$sampledMpvFormat " +
-                            "emby=${embyInfo?.audioBitDepth} streams=${embyInfo?.audioStreams?.size}",
+                            "emby=${latestEmbyInfo.value?.audioBitDepth} " +
+                            "streams=${latestEmbyInfo.value?.audioStreams?.size}",
                     )
                 }
             }
@@ -126,6 +133,12 @@ fun rememberPlaybackInfoSnapshot(
     }
     return snapshot
 }
+
+/** 采样一次面板快照；Emby 静态信息由 provider 每次实时读取，供轮询与回归测试复用。 */
+internal fun samplePlaybackInfoTick(
+    embyInfoProvider: () -> EmbyStreamInfo?,
+    collect: (EmbyStreamInfo?) -> PlaybackInfoSnapshot,
+): PlaybackInfoSnapshot = collect(embyInfoProvider())
 
 /** 汇总一次快照；所有字段缺失时保留该行并渲染占位符。 */
 fun collectPlaybackInfo(
@@ -226,7 +239,8 @@ private val MPV_KEYS = listOf(
     "target-prim",
 )
 
-private fun selectedFormat(player: ExoPlayer?, trackType: Int): Format? {
+/** 取 Media3 当前选中的轨道格式；播放器未就绪或未选轨时返回 null。 */
+internal fun selectedFormat(player: ExoPlayer?, trackType: Int): Format? {
     val tracks = runCatching { player?.currentTracks }.getOrNull() ?: return null
     tracks.groups.forEach { group ->
         if (group.type != trackType) return@forEach
@@ -237,7 +251,8 @@ private fun selectedFormat(player: ExoPlayer?, trackType: Int): Format? {
     return null
 }
 
-private fun resolveHdrType(
+/** 判定片源 HDR 类型：优先内核实时参数，再用 Emby 静态信息向上修正 DV / HDR10+。 */
+internal fun resolveHdrType(
     isMpvActive: Boolean,
     mpv: Map<String, String?>,
     videoFormat: Format?,
@@ -273,7 +288,8 @@ private fun resolveHdrType(
     }
 }
 
-private fun buildVideoRows(
+/** 组装视频分组行：分辨率、编码、像素格式/位深、帧率、码率、色彩，DV 时追加 Profile / Level。 */
+internal fun buildVideoRows(
     request: MediaPlaybackRequest,
     format: Format?,
     mpv: Map<String, String?>,
@@ -335,7 +351,9 @@ private fun buildVideoRows(
     return rows
 }
 
-private fun playbackClock(    exoPlayer: ExoPlayer?,
+/** 计算当前播放进度文案；时长未知时只显示已播时间。 */
+private fun playbackClock(
+    exoPlayer: ExoPlayer?,
     mpvEngine: MpvPlaybackEngine?,
     isMpvActive: Boolean,
 ): String? {
@@ -349,6 +367,7 @@ private fun playbackClock(    exoPlayer: ExoPlayer?,
     return if (duration != null) "${formatClock(position)} / ${formatClock(duration)}" else formatClock(position)
 }
 
+/** 毫秒转 mm:ss，超过一小时转 h:mm:ss。 */
 private fun formatClock(ms: Long): String {
     val totalSeconds = ms / 1000
     val hours = totalSeconds / 3600
@@ -361,7 +380,8 @@ private fun formatClock(ms: Long): String {
     }
 }
 
-private fun buildAudioRows(
+/** 组装音频分组行：编码、声道、采样率、位深、码率、语言、标题。 */
+internal fun buildAudioRows(
     format: Format?,
     mpv: Map<String, String?>,
     isMpvActive: Boolean,
@@ -466,6 +486,7 @@ private fun media3PcmBitDepth(format: Format?): String? {
     }
 }
 
+/** 组装实时分组行：mpv 取丢帧/缓冲/实时码率/硬解，Media3 取丢帧/缓冲/解码器名。 */
 private fun buildRealtimeRows(
     exoPlayer: ExoPlayer?,
     mpv: Map<String, String?>,
@@ -493,6 +514,7 @@ private fun buildRealtimeRows(
     )
 }
 
+/** 蓝光原盘专属行：播放列表、章节、音轨与字幕数量；普通视频返回空。 */
 private fun buildBlurayRows(request: MediaPlaybackRequest): List<InfoRow> {
     if (!request.isBlurayDisc) return emptyList()
     val playlist = request.fileName?.takeIf { it.isNotBlank() }
@@ -505,12 +527,14 @@ private fun buildBlurayRows(request: MediaPlaybackRequest): List<InfoRow> {
     )
 }
 
+/** 设备能力行；目前只有屏幕支持的 HDR 类型。 */
 private fun buildSystemRows(context: Context): List<InfoRow> {
     return listOf(
         InfoRow("设备 HDR", deviceHdrLabel(context)),
     )
 }
 
+/** 面板标题副文案：来源（服务器 / 蓝光 / 本地）+ 内核 + 应用版本。 */
 private fun buildHeaderSubtitle(
     context: Context,
     request: MediaPlaybackRequest,
@@ -538,6 +562,7 @@ private fun Map<String, String?>.truthy(key: String): Boolean {
     return value == "yes" || value == "true" || value == "1"
 }
 
+/** 码率格式化：≥1 Mbps 保留两位小数，否则按 kbps 取整。 */
 private fun formatBitrate(bps: Long?): String? {
     if (bps == null || bps <= 0L) return null
     return if (bps >= 1_000_000L) {
@@ -547,6 +572,7 @@ private fun formatBitrate(bps: Long?): String? {
     }
 }
 
+/** 帧率保留三位小数，整数帧率去掉多余的 .000。 */
 private fun formatFps(fps: Double): String = "%.3f fps".format(Locale.US, fps).replace(".000 ", " ")
 
 /** 视频编码名统一成常见写法（hevc -> HEVC、h264 -> H.264）。 */
@@ -595,6 +621,7 @@ private fun aspectRatio(width: Int?, height: Int?): String? {
     }
     return "${w / a}:${h / a}"
 }
+/** 视频像素格式反推位深；nv12/nv21 名字里的 12 不代表位深，单独处理。 */
 private fun bitDepthFromPixelFormat(pixelFormat: String): Int? {
     val key = pixelFormat.lowercase(Locale.US)
     // nv12 / nv21 是 8 bit 4:2:0，别把名字里的 12 当成位深。
@@ -610,6 +637,7 @@ private fun bitDepthFromPixelFormat(pixelFormat: String): Int? {
     }
 }
 
+/** mpv 解码采样格式转位深文案；带 p 后缀的 planar 格式先归一。 */
 private fun audioSampleFormatLabel(format: String): String? {
     // mpv 采样格式带 p 后缀表示 planar，如 floatp / s16p，先去掉再判断。
     val key = format.lowercase(Locale.US).removeSuffix("p")
@@ -624,6 +652,7 @@ private fun audioSampleFormatLabel(format: String): String? {
     }
 }
 
+/** 传输特性短名（mpv 的字符串写法）。 */
 private fun transferLabel(transfer: String): String? = when {
     transfer.contains("pq", true) || transfer.contains("2084", true) -> "PQ"
     transfer.contains("hlg", true) -> "HLG"
@@ -631,6 +660,7 @@ private fun transferLabel(transfer: String): String? = when {
     else -> null
 }
 
+/** 传输特性短名（Media3 的颜色常量）。 */
 private fun transferLabel(transfer: Int): String? = when (transfer) {
     C.COLOR_TRANSFER_ST2084 -> "PQ"
     C.COLOR_TRANSFER_HLG -> "HLG"
@@ -639,6 +669,7 @@ private fun transferLabel(transfer: Int): String? = when (transfer) {
     else -> null
 }
 
+/** 色彩原色短名（mpv 的字符串写法）。 */
 private fun primariesLabel(raw: String): String? = when {
     raw.contains("2020", true) -> "BT.2020"
     raw.contains("709", true) -> "BT.709"
@@ -648,6 +679,7 @@ private fun primariesLabel(raw: String): String? = when {
     else -> null
 }
 
+/** 色彩原色短名（Media3 的颜色常量）。 */
 private fun primariesLabel(space: Int): String? = when (space) {
     C.COLOR_SPACE_BT2020 -> "BT.2020"
     C.COLOR_SPACE_BT709 -> "BT.709"
@@ -655,6 +687,7 @@ private fun primariesLabel(space: Int): String? = when (space) {
     else -> null
 }
 
+/** Media3 轨道 MIME 转常见编码短名。 */
 private fun codecLabel(mimeType: String?): String? = when (mimeType) {
     null -> null
     "video/avc" -> "H.264"
@@ -675,6 +708,7 @@ private fun codecLabel(mimeType: String?): String? = when (mimeType) {
     else -> mimeType.substringAfter('/').uppercase(Locale.US)
 }
 
+/** 容器名：蓝光原盘优先，其次 mpv、Emby、Media3 MIME，最后按 URL 后缀兜底。 */
 private fun containerLabel(
     request: MediaPlaybackRequest,
     format: Format?,
@@ -719,6 +753,7 @@ private fun normalizeContainer(raw: String?): String? {
     }
 }
 
+/** 声道数转常见布局名；无法映射时返回 null 由调用方退回声道数。 */
 private fun channelLayoutLabel(channels: Int): String? = when (channels) {
     1 -> "1.0"
     2 -> "2.0"
@@ -732,6 +767,7 @@ private fun channelLayoutLabel(channels: Int): String? = when (channels) {
     else -> null
 }
 
+/** 语言代码转中文名；未知代码原样大写。 */
 private fun languageLabel(code: String): String? {
     val normalized = code.lowercase(Locale.US)
     if (normalized.isBlank() || normalized == "und") return null
@@ -748,6 +784,7 @@ private fun languageLabel(code: String): String? {
     }
 }
 
+/** 从编码、标题、声道布局里识别对象音频（Atmos / DTS:X / Auro-3D）。 */
 private fun spatialAudioLabel(
     codec: String?,
     title: String?,

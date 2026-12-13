@@ -15,6 +15,7 @@ import org.json.JSONObject
  *
  * 只在面板首次打开时拉取，并按 服务器+条目+媒体源 缓存，避免每次打开都打服务器。
  */
+/** 单个音轨的静态信息，用于多音轨时按当前播放轨匹配位深。 */
 data class EmbyAudioStream(
     val language: String? = null,
     val title: String? = null,
@@ -25,6 +26,7 @@ data class EmbyAudioStream(
     val spatialFormat: String? = null,
 )
 
+/** 媒体源静态流信息汇总：原生内核缺失的 HDR / 容器 / 位深等字段。 */
 data class EmbyStreamInfo(
     val container: String? = null,
     val videoRangeType: String? = null,
@@ -64,6 +66,7 @@ suspend fun fetchEmbyStreamInfo(request: MediaPlaybackRequest): EmbyStreamInfo? 
     }
 }
 
+/** 依次尝试直连、`/emby` 前缀与反向代理根路径读取 PlaybackInfo。 */
 private fun probe(request: MediaPlaybackRequest): EmbyStreamInfo? {
     val uri = runCatching { java.net.URI(request.url) }.getOrNull() ?: return null
     val origin = buildString {
@@ -88,6 +91,7 @@ private fun probe(request: MediaPlaybackRequest): EmbyStreamInfo? {
     return null
 }
 
+/** 按 mediaSourceId 选中媒体源；缺失时退回第一条。 */
 private fun pickSource(json: JSONObject, mediaSourceId: String): JSONObject? {
     val sources = json.optJSONArray("MediaSources") ?: return null
     val items = (0 until sources.length()).mapNotNull { sources.optJSONObject(it) }
@@ -95,6 +99,7 @@ private fun pickSource(json: JSONObject, mediaSourceId: String): JSONObject? {
     return items.firstOrNull { it.optString("Id") == mediaSourceId } ?: items.first()
 }
 
+/** 解析媒体源：视频取第一条，音频保留全部供按当前播放轨匹配。 */
 private fun parseSource(source: JSONObject): EmbyStreamInfo {
     val streams = source.optJSONArray("MediaStreams") ?: return EmbyStreamInfo()
     val objects = (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }
@@ -146,6 +151,7 @@ private fun parseSource(source: JSONObject): EmbyStreamInfo {
     )
 }
 
+/** GET JSON；非 2xx 或网络异常返回 null，鉴权头由调用方透传。 */
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
     val connection = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
