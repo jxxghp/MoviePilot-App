@@ -1333,6 +1333,236 @@ class AgentConversationControllerTest {
         assertTrue(service.queries.isEmpty())
     }
 
+    /** 复查回调使用新轮次，最终续流沿用首次请求并在提交后清除核对入口。 */
+    @Test fun modernChoiceRechecksWithFreshCallbackAndResumesExactInput() = scenario {
+        val first = interruptedChoice()
+        assertFalse(controller.choose("c", "a", "cb"))
+        assertFalse(controller.recoverChoice("c", "other"))
+        assertTrue(controller.recoverChoice("c", "a"))
+        assertFalse(controller.recoverChoice("c", "a"))
+        val check = callback(1)
+        val id = check.payload.getValue("client_turn_id")
+        assertNotEquals(callback(0).payload["client_turn_id"], id)
+        assertNotEquals(first.payload["client_turn_id"], id)
+        check.completeChoice("3")
+        val follow = stream(1)
+        assertEquals(first.payload, follow.payload)
+        val turn = JsonObject(follow.turn(steeringId, "selection") + ("display_revision" to JsonPrimitive("3")))
+        follow.emit("""{"type":"start","session_id":"s","assistant_message_id":"reply","turn":$turn}""")
+        follow.emit("""{"type":"delta","content":"已保留"}""")
+        follow.emit("""{"type":"done"}"""); follow.close()
+        history(2)
+        assertEquals("已保留", controller.messages.last().content)
+        assertEquals(listOf(first.id()), service.queries.last())
+        val result = AgentHistoryTurnReceipt.Committed(first.id(), steeringId, listOf("selection", "reply"), "4")
+        history(2).reply.complete(detail("s", "4", listOf(result),
+            listOf(choiceCard(), AgentConversationMessage("selection", role = "user"), AgentConversationMessage("reply", content = "已保留"))))
+        until { !controller.state.value.busy }
+        assertFalse(controller.state.value.pendingReceipts)
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertEquals(listOf("a", "selection", "reply"), controller.messages.map { it.id })
+    }
+
+    /** 首次选择已经领取只读取最新历史，不能把领取当作原续流已提交。 */
+    @Test fun claimedChoiceOnlyReadsAndRetainsUnknownReceipt() = scenario {
+        val first = interruptedChoice()
+        assertTrue(controller.recoverChoice("c", "a"))
+        callback(1).completeChoice("3", claimed = true)
+        history(2).reply.complete(detail("s", "3", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(choiceCard())))
+        until { !controller.state.value.busy }
+        assertTrue(controller.state.value.pendingReceipts)
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertFalse(controller.choose("c", "a", "cb"))
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 回执改变执行参数时拒绝重发，仍保留原操作等待复查。 */
+    @Test fun changedChoiceReceiptCannotAuthorizeDifferentStream() = scenario {
+        interruptedChoice()
+        assertTrue(controller.recoverChoice("c", "a"))
+        callback(1).completeChoice("3", changed = true)
+        history(2)
+        assertEquals(1, service.streams.size)
+        assertEquals(AgentChoiceRecovery.RECHECK, controller.choiceRecovery("c", "a"))
+        assertFalse(controller.choose("c", "a", "cb"))
+    }
+
+    /** 准入后不再发起反馈或执行，历史提交时只撤销对应入口。 */
+    @Test fun acceptedChoiceCannotStartAnotherCallbackOrStream() = scenario {
+        val first = interruptedChoice()
+        controller.openSession("s")
+        history(2).reply.complete(detail("s", "3", listOf(AgentHistoryTurnReceipt.Accepted(first.id(), steeringId)), listOf(choiceCard())))
+        history(3)
+        assertEquals(AgentChoiceRecovery.READ_ONLY, controller.choiceRecovery("c", "a"))
+        assertFalse(controller.recoverChoice("c", "a"))
+        val result = AgentHistoryTurnReceipt.Committed(first.id(), steeringId, listOf("reply"), "4")
+        history(3).reply.complete(detail("s", "4", listOf(result), listOf(choiceCard(), AgentConversationMessage("reply"))))
+        until { !controller.state.value.busy }
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertEquals(1, service.callbacks.size); assertEquals(1, service.streams.size)
+    }
+
+    /** 传统命令先查原回执，仍未知时使用完整原请求，不再翻译按钮。 */
+    @Test fun traditionalUnknownResumesOnlyAfterExplicitSameTurnRead() = scenario {
+        val first = interruptedChoice(traditional = true)
+        assertTrue(controller.recoverChoice("c", "a"))
+        assertFalse(controller.recoverChoice("c", "a"))
+        val check = history(2)
+        assertEquals(1, service.streams.size)
+        assertEquals(listOf(first.id()), service.queries.last())
+        check.reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(choiceCard())))
+        assertEquals(first.payload, stream(1).payload)
+        assertEquals(1, service.callbacks.size)
+    }
+
+    /** 传统命令复查收到已提交回执时不再发流。 */
+    @Test fun traditionalCommitPreventsReplay() = scenario {
+        val first = interruptedChoice(traditional = true)
+        assertTrue(controller.recoverChoice("c", "a"))
+        val result = AgentHistoryTurnReceipt.Committed(first.id(), steeringId, listOf("a"), "3")
+        history(2).reply.complete(detail("s", "3", listOf(result), listOf(choiceCard())))
+        until { !controller.state.value.loading }
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertFalse(controller.state.value.pendingReceipts)
+        assertEquals(1, service.callbacks.size); assertEquals(1, service.streams.size)
+    }
+
+    /** 离页时使传统命令核对失效，迟到的未知回执不再发送任何内容。 */
+    @Test fun detachedTraditionalCheckCannotSendLateResult() = scenario {
+        val first = interruptedChoice(traditional = true)
+        controller.recoverChoice("c", "a")
+        val check = history(2)
+        controller.detachPresentation(owner)
+        check.reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(choiceCard())))
+        until { !controller.state.value.loading }
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 旧协议的传统命令只能重新读取，不能再提交翻译或执行。 */
+    @Test fun legacyTraditionalButtonOnlyReadsHistory() = scenario {
+        loadCard()
+        controller.choose("c", "a", "cb")
+        callback(0).reply.complete(obj("""{"success":true,"message":"","data":{"traditional":true,"message":"CALLBACK:cb","display_message":"继续","already_selected":false}}"""))
+        stream(0).close()
+        confirmBackendIdle(1)
+        assertEquals(AgentChoiceRecovery.READ_ONLY, controller.choiceRecovery("c", "a"))
+        assertTrue(controller.recoverChoice("c", "a"))
+        history(2)
+        assertEquals(1, service.callbacks.size); assertEquals(1, service.streams.size)
+    }
+
+    /** 切走时保存原选择，回到原消息仍可复查，删除时释放。 */
+    @Test fun interruptedChoiceSurvivesSwitchUntilDeletion() = scenario {
+        loadCard()
+        controller.choose("c", "a", "cb")
+        callback(0).reply.complete(receipt())
+        stream(0)
+        controller.newSession("other")
+        assertTrue("s" in controller.state.value.pendingSessions)
+        assertNull(controller.choiceRecovery("c", "a"))
+        controller.openSession("s")
+        history(1).reply.complete(AgentConversationHistory("s", mutableListOf(choiceCard()), false))
+        until { !controller.state.value.loading }
+        assertEquals(AgentChoiceRecovery.RECHECK, controller.choiceRecovery("c", "a"))
+        assertFalse(controller.choose("c", "a", "cb"))
+        assertTrue(controller.recoverChoice("c", "a"))
+        callback(1).reply.complete(receipt())
+        assertEquals(stream(0).payload, stream(1).payload)
+        controller.forgetDeletedSession("s")
+        controller.newSession("another")
+        assertFalse("s" in controller.state.value.pendingSessions)
+    }
+
+    /** 业务已完成后传输失败仍报告网络错误，但不会开放任何再次执行的路径。 */
+    @Test fun completedChoiceWithLateFailureCannotResume() = scenario {
+        loadCard()
+        assertTrue(controller.choose("c", "a", "cb"))
+        callback(0).reply.complete(receipt())
+        val follow = stream(0)
+        follow.emit("""{"type":"done","message":"已完成"}""")
+        until { controller.messages.any { it.content == "已完成" } }
+        follow.close(IllegalStateException("late EOF"))
+        until { controller.state.value.noticeIsError }
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertFalse(controller.recoverChoice("c", "a"))
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 停止未结束的选择仍保留原操作，不能在后台停止等待期间继续。 */
+    @Test fun stoppedChoiceCanRecheckOnlyAfterStopSettles() = scenario {
+        loadCard()
+        assertTrue(controller.choose("c", "a", "cb"))
+        callback(0).reply.complete(receipt())
+        stream(0)
+        controller.stop()
+        assertFalse(controller.recoverChoice("c", "a"))
+        stop(0).reply.complete(true)
+        until { !controller.state.value.busy }
+        assertTrue(controller.recoverChoice("c", "a"))
+        callback(1).reply.complete(receipt(alreadySelected = true))
+        confirmBackendIdle(1)
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 返回历史中按钮已被替换，即使轮次未知也不能执行旧命令。 */
+    @Test fun replacedTraditionalCardOnlyAllowsHistory() = scenario {
+        val first = interruptedChoice(traditional = true)
+        assertTrue(controller.recoverChoice("c", "a"))
+        val changed = choiceCard().also { it.choices.single().buttons.single().callbackData = "different" }
+        history(2).reply.complete(detail("s", "3", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(changed)))
+        until { !controller.state.value.loading }
+        assertEquals(AgentChoiceRecovery.READ_ONLY, controller.choiceRecovery("c", "a"))
+        assertFalse(controller.choose("c", "a", "different"))
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 清理凭据后原选择和恢复目录都必须释放，迟到回调不得再次执行。 */
+    @Test fun revokedChoiceRecheckCannotSend() = scenario {
+        interruptedChoice()
+        assertTrue(controller.recoverChoice("c", "a"))
+        val check = callback(1)
+        service.current = false
+        check.completeChoice("3")
+        until { controller.state.value.disposed }
+        assertNull(controller.choiceRecovery("c", "a"))
+        assertTrue(controller.state.value.pendingSessions.isEmpty())
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 在真实控制器中建立版本 2 选择并模拟首帧之前断流和未知回执。 */
+    private suspend fun Environment.interruptedChoice(traditional: Boolean = false): Stream {
+        service.modern = true
+        controller.openSession("s")
+        history(0).reply.complete(detail("s", "1", rows = listOf(choiceCard())))
+        until { !controller.state.value.loading }
+        assertTrue(controller.choose("c", "a", "cb"))
+        if (traditional) callback(0).reply.complete(obj("""{"success":true,"message":"","data":{"traditional":true,"message":"CALLBACK:cb"}}"""))
+        else callback(0).completeChoice("2")
+        val first = stream(0)
+        first.close(IllegalStateException("EOF"))
+        history(1).reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(first.id())), listOf(choiceCard())))
+        until { !controller.state.value.busy }
+        assertTrue(controller.state.value.pendingReceipts)
+        assertEquals(AgentChoiceRecovery.RECHECK, controller.choiceRecovery("c", "a"))
+        return first
+    }
+
+    /** 用本次回调的真实输入身份生成独立提交，覆盖已领取和来源变化。 */
+    private fun Callback.completeChoice(revision: String, claimed: Boolean = false, changed: Boolean = false) {
+        val id = payload.getValue("client_turn_id").jsonPrimitive.content
+        val result = receipt(claimed)
+        val meta = obj("""{"version":2,"display_epoch":"$epoch","display_revision":"$revision","turn_receipts":[{"client_turn_id":"$id","server_turn_id":"$serverId","display_state":"committed","commit_revision":"$revision","message_ids":["selection"]}]}""")
+        val data = result.getValue("data").jsonObject.toMutableMap()
+        data["history_meta"] = meta
+        data["selection_message_id"] = JsonPrimitive("selection")
+        if (changed) data["original_chat_id"] = JsonPrimitive("other")
+        reply.complete(JsonObject(result + ("data" to JsonObject(data))))
+    }
+
+    /** 每次读取都生成独立的服务端卡片对象，避免共享本地可变状态。 */
+    private fun choiceCard() = AgentConversationCodec.message(obj("""{"id":"a","role":"assistant","createdAt":1,"choices":[{"id":"c","buttons":[{"label":"继续","callback_data":"cb"}]}]}"""))
+
     /** 场景只注入串行调度器和网络效果，核心模型及事件归约均用生产实现。 */
     private fun scenario(test: suspend Environment.() -> Unit) = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->

@@ -153,14 +153,22 @@ class AgentConversationAdapter(
         return true
     }
 
-    /** 为用户输入和无用户回显的续流各登记一次身份，禁止在同一实例重发。 */
+    /** 仅原实例已登记且从未绑定服务端轮次的输入可进入选择恢复核对。 */
+    internal fun isUnbound(id: String): Boolean {
+        val pending = histories[sessionId]?.pending ?: return false
+        return id in pending && pending[id] == null
+    }
+
+    /** 普通输入只登记一次，选择恢复仅能复用经过核对的原续流身份。 */
     fun bindVersionedTurn(
         context: AgentConversationRunContext, clientTurnId: String, controlCandidate: Boolean = false,
-        confirmedSelectionId: String? = null,
+        confirmedSelectionId: String? = null, resumeChoice: Boolean = false,
     ) {
         val history = checkNotNull(histories[sessionId])
         val state = checkNotNull(requests[context.runId])
-        check(isRequestOpen(context) && state.historyClientTurnId == null && clientTurnId !in history.pending)
+        check(isRequestOpen(context) && state.historyClientTurnId == null)
+        if (resumeChoice) check(!controlCandidate && state.userUiId.isEmpty() && isUnbound(clientTurnId))
+        else check(clientTurnId !in history.pending)
         require(AgentConversationCodec.isHistoryUuid(clientTurnId))
         require(confirmedSelectionId == null || (state.userUiId.isEmpty() && confirmedSelectionId.isNotEmpty()))
         state.confirmedSelectionId = confirmedSelectionId

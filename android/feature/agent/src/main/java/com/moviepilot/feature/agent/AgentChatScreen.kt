@@ -121,6 +121,7 @@ import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.rustbridge.AgentAttachmentDto
 import com.moviepilot.rustbridge.AgentConversationAttachment
 import com.moviepilot.rustbridge.AgentConversationChoice
+import com.moviepilot.rustbridge.AgentChoiceRecovery
 import com.moviepilot.rustbridge.AgentConversationChoiceButton
 import com.moviepilot.rustbridge.AgentConversationMessage
 import com.moviepilot.rustbridge.AgentConversationTool
@@ -653,6 +654,8 @@ fun AgentChatScreen(
                         }
                         AgentConversationMessageRow(message, revision,
                             presentation.pendingChoiceIds, repository,
+                            recovery = { controller.choiceRecovery(it.id, message.uiId) },
+                            onRecover = { controller.recoverChoice(it.id, message.uiId) },
                             onImageClick = { if (captureOperation().isCurrent(repository)) previewImageUrl = it },
                             onDownload = ::downloadAttachment,
                             onSpeak = { if (captureOperation().isCurrent(repository)) tts.speak(message.content, TextToSpeech.QUEUE_FLUSH, null, message.uiId) },
@@ -1108,6 +1111,8 @@ private fun AgentConversationMessageRow(
     revision: Long,
     pendingChoiceIds: Set<String>,
     repository: MoviePilotRepository,
+    recovery: (AgentConversationChoice) -> AgentChoiceRecovery?,
+    onRecover: (AgentConversationChoice) -> Unit,
     onImageClick: (String) -> Unit,
     onDownload: (AgentAttachmentDto) -> Unit,
     onSpeak: () -> Unit,
@@ -1158,7 +1163,8 @@ private fun AgentConversationMessageRow(
                 }
                 if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, onImageClick, onDownload)
                 message.choices.forEach { card ->
-                    AgentConversationChoiceCard(card, revision, card.id in pendingChoiceIds) { onChoose(card, it) }
+                    AgentConversationChoiceCard(card, revision, card.id in pendingChoiceIds,
+                        recovery(card), { onRecover(card) }) { onChoose(card, it) }
                 }
                 when (message.status) {
                     "cancelled" -> Text("已停止", color = colors.textMuted, fontSize = 12.sp)
@@ -1175,11 +1181,13 @@ private fun AgentConversationChoiceCard(
     card: AgentConversationChoice,
     revision: Long,
     pending: Boolean,
+    recovery: AgentChoiceRecovery?,
+    onRecover: () -> Unit,
     onChoose: (AgentConversationChoiceButton) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     val rows = remember(card, revision) { agentChoiceRows(card) }
-    val enabled = !pending && card.status != "selected"
+    val enabled = !pending && recovery == null && card.status != "selected"
     Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.chipFill).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         card.title?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) }
@@ -1201,6 +1209,10 @@ private fun AgentConversationChoiceCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CircularProgressIndicator(color = colors.accent, strokeWidth = 1.8.dp, modifier = Modifier.size(13.dp))
                 Text("正在提交选择...", color = colors.textSecondary, fontSize = 12.sp)
+            }
+        } else if (recovery != null) {
+            TextButton(onClick = onRecover) {
+                Text(if (recovery == AgentChoiceRecovery.READ_ONLY) "查看最新记录" else "核对并继续")
             }
         }
         if (card.status == "selected") {

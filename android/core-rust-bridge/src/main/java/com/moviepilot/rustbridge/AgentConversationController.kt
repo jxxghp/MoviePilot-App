@@ -51,7 +51,7 @@ data class AgentConversationPresentation(
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
 private class AgentConversationLiveRequest(
     val context: AgentConversationRunContext, val conversation: Long,
-    val confirmedSelectionId: String?,
+    val delivery: AgentChoiceDelivery?,
 ) {
     var job: Job? = null
     var channel: String = "main"
@@ -116,6 +116,7 @@ class AgentConversationController(
     private var originalChatId: JsonElement? = null
     private val live = mutableMapOf<String, AgentConversationLiveRequest>()
     private val choices = mutableMapOf<String, Pair<AgentConversationCallbackTransaction, Job?>>()
+    private val interrupted = mutableMapOf<Pair<String, String>, AgentChoiceDelivery>()
     private val pendingStops = mutableMapOf<String, MutableSet<Long>>()
     private val parked = mutableMapOf<String, List<AgentConversationMessage>>()
     private var unconfirmedStart: String? = null
@@ -173,7 +174,8 @@ class AgentConversationController(
         cancelProcessingCheck()
         processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
-        cancelLocal()
+        cancelLocal(keepChoices = false)
+        interrupted.clear()
         historyJob?.cancel(); historyJob = null
         adapter.invalidate()
         adapter.messages.clear()
@@ -203,8 +205,15 @@ class AgentConversationController(
         val target = resolveSession(id)
         parked.remove(id)
         parked.remove(target)
+        interrupted.keys.removeAll { it.first == target }
         adapter.forgetHistory(target)
         if (target == sessionId) {
+            conversation++
+            cancelProcessingCheck()
+            processingRecoveryNeeded = false
+            backgroundStatusPending = false
+            cancelLocal(keepChoices = false)
+            historyJob?.cancel(); historyJob = null; loading = false
             adapter.resumePending(emptyList())
             unconfirmedStart = null
         }
@@ -212,7 +221,7 @@ class AgentConversationController(
     }
 
     /** 普通详情和明确放弃均通过同一套序号、归属及会话内容校验。 */
-    private fun readSession(requestedId: String, serverOnly: Boolean) {
+    private fun readSession(requestedId: String, serverOnly: Boolean, traditional: AgentChoiceDelivery? = null) {
         val expectedPresentation = presentationEpoch
         if (!checkScope() || requestedId.isBlank()) return
         val id = resolveSession(requestedId)
@@ -229,13 +238,16 @@ class AgentConversationController(
         loading = true; clearNotice(); changed()
         historyJob = scope.launch {
             try {
-                val history = loadHistory(id)
+                val history = if (traditional == null) loadHistory(id) else
+                    service.version2History(id, listOf(checkNotNull(traditional.turnId)))
                 if (!accepts(expectedConversation) || read.sequence != latestHistorySequence) return@launch
-                if (serverOnly && !isPresentationCurrent(expectedPresentation)) return@launch
+                if ((serverOnly || traditional != null) && !isPresentationCurrent(expectedPresentation)) return@launch
                 if (adapter.hasOpenRequests) {
                     setNotice("会话仍在更新，已保留当前消息。")
                 } else if (expectedContent != contentRevision) {
                     if (notice.isEmpty()) setNotice("已保留当前会话的新消息。")
+                } else if (traditional != null) {
+                    checkTraditional(traditional, history, read)
                 } else {
                     restoreHistory(history, read, serverOnly)
                 }
@@ -296,10 +308,13 @@ class AgentConversationController(
                 originalChatId = detail.metadata["original_chat_id"]
                 newConversation = false
             }
-            val id = UUID.randomUUID().toString()
-            val control = payload["text"]?.jsonPrimitive?.content in setOf("确认", "取消") &&
+            val retry = request.delivery?.turnId
+            val id = retry ?: UUID.randomUUID().toString()
+            val control = request.delivery == null && payload["text"]?.jsonPrimitive?.content in setOf("确认", "取消") &&
                 listOf("images", "audio_refs", "files").all { (payload[it] as? JsonArray).isNullOrEmpty() }
-            adapter.bindVersionedTurn(request.context, id, control, request.confirmedSelectionId)
+            request.delivery?.let { check(it.epoch == adapter.historyEpoch && it.original.sessionId == sessionId && it.payload == payload) }
+            adapter.bindVersionedTurn(request.context, id, control, request.delivery?.selectionId, retry != null)
+            request.delivery?.turnId = id
             request.versioned = true
             contentRevision++
             changed()
@@ -350,14 +365,77 @@ class AgentConversationController(
         return true
     }
 
+    /** 只记录未收到业务终态的选择。已保存反馈不会因断流退回普通按钮。 */
+    private fun rememberChoice(request: AgentConversationLiveRequest) {
+        val delivery = request.delivery ?: return
+        if (delivery.original.sessionId == sessionId && delivery.epoch == adapter.historyEpoch) {
+            interrupted[sessionId to delivery.original.choiceId] = delivery
+        }
+    }
+
+    /** 只有原会话原卡片能显示恢复入口。已准入或缺少幂等身份的传统命令只能查看记录。 */
+    fun choiceRecovery(choiceId: String, messageUiId: String): AgentChoiceRecovery? {
+        val delivery = interrupted[sessionId to choiceId] ?: return null
+        if (!isCurrentScope() || delivery.epoch != adapter.historyEpoch || messages.none { row ->
+                row.id == delivery.messageId && row.uiId == messageUiId && row.role == "assistant" &&
+                    row.choices.any { it.id == choiceId }
+            }) return null
+        if (!callbacks.matches(delivery, messageUiId) || delivery.turnId?.let { !adapter.isUnbound(it) } == true ||
+            (delivery.traditional && delivery.turnId == null)) return AgentChoiceRecovery.READ_ONLY
+        return AgentChoiceRecovery.RECHECK
+    }
+
+    /** 由用户显式发起复查，现代按钮使用新回调身份，传统命令先核对原轮次。 */
+    fun recoverChoice(choiceId: String, messageUiId: String): Boolean {
+        if (!checkScope() || !attached || loading || state.value.busy || live.isNotEmpty() || choices.isNotEmpty()) return false
+        val delivery = interrupted[sessionId to choiceId] ?: return false
+        when (choiceRecovery(choiceId, messageUiId)) {
+            null -> return false
+            AgentChoiceRecovery.READ_ONLY -> openSession(sessionId)
+            AgentChoiceRecovery.RECHECK -> if (delivery.traditional) readSession(sessionId, false, delivery)
+                else return submitChoice(callbacks.beginRecovery(delivery, messageUiId) ?: return false)
+        }
+        return true
+    }
+
+    /** 传统回调只翻译一次，核对成功且原轮次仍未知时，才按原参数和身份继续。 */
+    private fun checkTraditional(delivery: AgentChoiceDelivery, history: AgentConversationHistory, read: AgentConversationHistoryContext) {
+        val key = sessionId to delivery.original.choiceId
+        val meta = checkNotNull(history.historyMetadata)
+        val receipt = meta.turnReceipts.single()
+        check(history.sessionId == sessionId && meta.displayEpoch == delivery.epoch &&
+            receipt.clientTurnId == delivery.turnId && interrupted[key] === delivery)
+        if (!restoreHistory(history, read)) {
+            setNotice("会话记录暂时无法核对，未再次发送。", true)
+            return
+        }
+        if (receipt !is AgentHistoryTurnReceipt.Unknown) return
+        val row = messages.singleOrNull { it.id == delivery.messageId }
+        if (history.isProcessing || row == null || !callbacks.matches(delivery, row.uiId) ||
+            !adapter.isUnbound(receipt.clientTurnId)) {
+            setNotice("暂时无法恢复，请核对会话记录。", true)
+            return
+        }
+        clearNotice()
+        interrupted.remove(key)
+        launch(delivery.payload, "", delivery)
+    }
+
     /** 只有当前展示的真实按钮可提交，只有首次成功效果会触发唯一续流。 */
     fun choose(
         choiceId: String, messageUiId: String, callbackData: String,
         originalMessageId: JsonElement? = null, originalChatId: JsonElement? = null,
     ): Boolean {
         if (!checkScope() || !attached || loading || rejectDuringStop()) return false
+        if ((sessionId to choiceId) in interrupted) return false
         val transaction = try { callbacks.begin(choiceId, messageUiId, callbackData,
             originalMessageId, originalChatId ?: this.originalChatId) } catch (_: Exception) { null } ?: return false
+        return submitChoice(transaction)
+    }
+
+    /** 首次选择和复查共用完整回执校验，离页或换会话后不续发。 */
+    private fun submitChoice(transaction: AgentConversationCallbackTransaction): Boolean {
+        val choiceId = transaction.choiceId
         val payload = callbacks.requestPayload(transaction) ?: return false
         cancelProcessingCheck()
         val expectedConversation = conversation
@@ -380,11 +458,14 @@ class AgentConversationController(
                 when (outcome.kind) {
                     "followUp" -> {
                         contentRevision++
-                        outcome.payload?.let { launch(it, "", outcome.confirmedSelectionId) }
+                        val delivery = checkNotNull(outcome.delivery)
+                        interrupted.remove(sessionId to choiceId)
+                        launch(delivery.payload, "", delivery)
                     }
                     "feedbackOnly" -> {
                         contentRevision++
-                        if (id != null) processingRecoveryNeeded = true
+                        interrupted.remove(sessionId to choiceId)
+                        if (id != null || transaction.recovery != null) processingRecoveryNeeded = true
                         setNotice("该选择已经处理。")
                     }
                     "businessFailure" -> setNotice(outcome.message?.takeIf { it.isNotEmpty() } ?: "选择未被接受，请重试。", true)
@@ -467,20 +548,22 @@ class AgentConversationController(
     }
 
     /** 每个 HTTP 请求独立登记，ACK 尚未确认主流时不预建空助手气泡。 */
-    private fun launch(payload: JsonObject, userUiId: String, confirmedSelectionId: String? = null) {
+    private fun launch(payload: JsonObject, userUiId: String, delivery: AgentChoiceDelivery? = null) {
         val context = adapter.registerRequest(nextIdentity("run"), nextIdentity("assistant"), userUiId)
-        val request = AgentConversationLiveRequest(context, conversation, confirmedSelectionId)
+        val request = AgentConversationLiveRequest(context, conversation, delivery)
         live[context.runId] = request
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 streamRequest(request, payload).collect { frame -> receive(frame, request) }
                 if (acceptsRequest(request)) {
+                    if (adapter.isRequestOpen(context)) rememberChoice(request)
                     if (request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
                     showResult(adapter.finishRequest(context)); contentRevision++; changed()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (acceptsRequest(request) && !request.failed) {
+                    if (adapter.isRequestOpen(context)) rememberChoice(request)
                     val sent = historyVersion2 == false || request.versioned
                     if (sent && request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
                     if (!sent) unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
@@ -523,7 +606,10 @@ class AgentConversationController(
             }
             if (frame.controlHeader?.equals("steering", ignoreCase = true) == true) request.channel = "steering"
             showResult(result)
-            if (result.isError) request.failed = true
+            if (result.isError) {
+                request.failed = true
+                rememberChoice(request)
+            }
             if (!adapter.isRequestOpen(request.context) && request.channel != "steering") adapter.isProcessing = false
             contentRevision++; changed()
         } catch (failure: Exception) {
@@ -532,6 +618,7 @@ class AgentConversationController(
             }
             if (!request.failed) {
                 request.failed = true
+                if (adapter.isRequestOpen(request.context)) rememberChoice(request)
                 showResult(adapter.failRequest("智能助手响应格式无效，已停止接收本次回复。", request.context))
             }
             contentRevision++; changed()
@@ -586,7 +673,8 @@ class AgentConversationController(
     }
 
     /** 撤销核心归属后取消每个传输，避免取消回程重新写入会话。 */
-    private fun cancelLocal() {
+    private fun cancelLocal(keepChoices: Boolean = true) {
+        if (keepChoices) live.values.filter { adapter.isRequestOpen(it.context) }.forEach(::rememberChoice)
         adapter.cancelRequests()
         cancelChoices()
         live.values.toList().forEach { it.job?.cancel() }
@@ -648,7 +736,8 @@ class AgentConversationController(
             pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing || processingRecoveryNeeded,
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
             conversation, sessionEstablished, backgroundStatusPending, unconfirmedStart,
-            (parked.keys + adapter.otherPendingSessions()).toList(), adapter.hasPendingTurns)
+            (parked.keys + adapter.otherPendingSessions() + interrupted.keys.map { it.first }.filter { it != sessionId }).toList(),
+            adapter.hasPendingTurns)
         scheduleProcessingRecovery()
     }
 
@@ -656,7 +745,7 @@ class AgentConversationController(
     private fun restoreHistory(
         history: AgentConversationHistory, read: AgentConversationHistoryContext, serverOnly: Boolean = false,
         automatic: Boolean = false,
-    ) {
+    ): Boolean {
         val canonical = resolveSession(history.sessionId)
         // 仅用旧前缀判断是否需要再读一次。消息确认与合并仍由适配器按唯一 ID 执行。
         val oldPrefix = history.historyMetadata == null && automatic && !history.isProcessing && history.messages.size < messages.size &&
@@ -678,6 +767,10 @@ class AgentConversationController(
                 else -> setNotice("会话记录身份不匹配，请重新选择会话。", true)
             }
         } else if (result.kind != "ignored") {
+            val committed = history.historyMetadata?.turnReceipts.orEmpty().filterIsInstance<AgentHistoryTurnReceipt.Committed>()
+            interrupted.entries.removeAll { (key, delivery) ->
+                key.first == sessionId && (serverOnly || committed.any { it.clientTurnId == delivery.turnId })
+            }
             (history.metadata["client_session_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }
                 ?.content?.let { alias ->
                     if (alias !in parked && alias !in adapter.otherPendingSessions() && resolveSession(alias) == alias) {
@@ -704,6 +797,7 @@ class AgentConversationController(
             }
             contentRevision++
         }
+        return result.kind == "applied"
     }
 
     /** 无法继续证明保存状态时结束自动读取，保留用户手动重读和明确放弃入口。 */
