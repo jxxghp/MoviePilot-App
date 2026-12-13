@@ -529,6 +529,7 @@ data class FilterRuleGroupDto(
 data class SubscribeSearchSettingsDto(
     val rssSiteIds: List<Int> = emptyList(),
     val indexerSiteIds: List<Int> = emptyList(),
+    val musicIndexerSiteIds: List<Int> = emptyList(),
     val subscribeMode: String = "spider",
     val filterRuleGroups: List<FilterRuleGroupDto> = emptyList(),
     val subscribeRuleGroups: List<String> = emptyList(),
@@ -540,6 +541,7 @@ data class SubscribeSearchSettingsDto(
     /** 当前草稿的字段值；只与成功读取的原值比较，未知字段不可写回。 */
     fun editableValues(): Map<String, String> = mapOf(
         "RssSites" to kotlinx.serialization.json.JsonArray(rssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "MusicIndexerSites" to kotlinx.serialization.json.JsonArray(musicIndexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "IndexerSites" to kotlinx.serialization.json.JsonArray(indexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "SUBSCRIBE_MODE" to kotlinx.serialization.json.JsonPrimitive(subscribeMode).toString(),
         "SubscribeFilterRuleGroups" to kotlinx.serialization.json.JsonArray(subscribeRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
@@ -553,6 +555,7 @@ data class SubscribeSearchSettingsDto(
     /** 重试只补齐未知字段，保留已加载字段的原值和用户草稿。 */
     fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = copy(
         rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
+        musicIndexerSiteIds = if ("MusicIndexerSites" in loadedValues) musicIndexerSiteIds else reloaded.musicIndexerSiteIds,
         indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
         subscribeMode = if ("SUBSCRIBE_MODE" in loadedValues) subscribeMode else reloaded.subscribeMode,
         subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,

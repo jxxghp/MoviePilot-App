@@ -9975,6 +9975,26 @@ export class MoviePilotRepository {
     return this.settingsWriteSucceeded(resp);
   }
 
+  /** 只读取音乐能力目录中的启用站点，失败时不为设置页提供空的可写基线。 */
+  async fetchMusicSiteIds(): Promise<number[]> {
+    const resp = await this.get(['site', 'media', 'music']);
+    const payload = parseJsonSafe(resp.body);
+    const root = asRec(payload);
+    if (resp.status < 200 || resp.status >= 300 ||
+      (!Array.isArray(payload) && (!root || root['success'] !== true || !Array.isArray(root['data'])))) {
+      throw new Error('音乐站点读取失败');
+    }
+    const ids: number[] = [];
+    for (const item of unwrapArray(payload)) {
+      const site = asRec(item);
+      if (!site) { throw new Error('音乐站点信息无效'); }
+      const id = numVal(site, 'id');
+      if (!Number.isSafeInteger(id) || id <= 0) { throw new Error('音乐站点编号无效'); }
+      if (boolVal(site, 'is_active', true)) { ids.push(id); }
+    }
+    return ids;
+  }
+
   /** 读取整数数组型系统设置（如 `RssSites`、`IndexerSites`）。 */
   async fetchSystemSettingNumberArray(key: string): Promise<number[]> {
     const value = await this.fetchSystemSettingValue(key);

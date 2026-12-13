@@ -39,12 +39,19 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 站点范围切换：搜索站点（`IndexerSites`）与订阅站点（`RssSites`）。
+  /// 站点范围分开维护，枚举原值直接作为保存配置键。
   private enum SiteScopeKind: String, CaseIterable, Identifiable {
-    case search = "搜索站点"
-    case subscribe = "订阅站点"
+    case search = "IndexerSites"
+    case music = "MusicIndexerSites"
+    case subscribe = "RssSites"
     var id: String { rawValue }
-    var settingKey: String { self == .search ? "IndexerSites" : "RssSites" }
+    var title: String {
+      switch self {
+      case .search: "搜索站点"
+      case .music: "音乐搜索站点"
+      case .subscribe: "订阅站点"
+      }
+    }
   }
 
   let session: NativeSession
@@ -60,10 +67,9 @@ struct NativeSystemModulesPage: View {
 
   @State private var allSites: [NativeSiteScopeOption] = []
   @State private var siteScopeKind: SiteScopeKind = .search
-  @State private var selectedSearchSites: Set<Int> = []
-  @State private var originalSearchSites: Set<Int> = []
-  @State private var selectedSubscribeSites: Set<Int> = []
-  @State private var originalSubscribeSites: Set<Int> = []
+  @State private var selectedSites: [SiteScopeKind: Set<Int>] = [:]
+  @State private var originalSites: [SiteScopeKind: Set<Int>] = [:]
+  @State private var musicSiteIDs: Set<Int>?
   @State private var isSavingSiteScope = false
   @State private var directories: [NativeDirectoryConfig] = []
   @State private var storages: [StorageInstanceRecord] = []
@@ -631,62 +637,54 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 订阅和搜索站点范围是否有未保存变更。
+  /// 旧后端未提供音乐配置或关闭音乐时只展示原有两类范围。
+  private var visibleSiteScopes: [SiteScopeKind] {
+    SiteScopeKind.allCases.filter {
+      $0 != .music || (policyStore.isMusicEnabled && musicSiteIDs != nil)
+    }
+  }
+
+  /// 只提交用户当前可见且改动过的范围。
   private var isSiteScopeDirty: Bool {
-    selectedSearchSites != originalSearchSites || selectedSubscribeSites != originalSubscribeSites
+    visibleSiteScopes.contains { selectedSites[$0] != originalSites[$0] }
   }
 
-  /// 当前编辑模式对应的已选站点集合。
-  private var activeSiteScopeSelection: Set<Int> {
-    siteScopeKind == .search ? selectedSearchSites : selectedSubscribeSites
-  }
-
-  /// 订阅与搜索站点范围可视化选择视图（`IndexerSites` + `RssSites`）。
+  /// 音乐范围仅展示音乐站和支持音乐分类的综合站。
   private var siteScopeContent: some View {
-    let activeSites = allSites.filter(\.isActive)
-    let selected = activeSiteScopeSelection
+    let scope = visibleSiteScopes.contains(siteScopeKind) ? siteScopeKind : .search
+    let activeSites = allSites.filter {
+      $0.isActive && (scope != .music || musicSiteIDs?.contains($0.id) == true)
+    }
+    let selected = selectedSites[scope] ?? []
     return VStack(alignment: .leading, spacing: 14) {
-      HStack(spacing: 8) {
-        ForEach(SiteScopeKind.allCases) { kind in
-          let isCurrent = siteScopeKind == kind
-          let count =
-            kind == .search ? selectedSearchSites.count : selectedSubscribeSites.count
-          Button {
-            siteScopeKind = kind
-          } label: {
-            Text("\(kind.rawValue) (\(count))")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(isCurrent ? Color.white : NativeTheme.chipText)
-              .padding(.horizontal, 14)
-              .padding(.vertical, 8)
-              .background {
-                Capsule()
-                  .fill(
-                    isCurrent
-                      ? Color(red: 0.56, green: 0.40, blue: 0.88).opacity(0.80)
-                      : NativeTheme.chipFill
-                  )
-                  .overlay {
-                    Capsule().strokeBorder(
-                      .white.opacity(isCurrent ? 0.30 : 0.14), lineWidth: 0.6)
-                  }
-              }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(visibleSiteScopes) { kind in
+            Button {
+              siteScopeKind = kind
+            } label: {
+              Text("\(kind.title) (\(selectedSites[kind]?.count ?? 0))")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(scope == kind ? Color.white : NativeTheme.chipText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(scope == kind ? NativeTheme.brand : NativeTheme.chipFill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-sysmod-sitescope-\(kind.title)")
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-sysmod-sitescope-\(kind.rawValue)")
         }
-        Spacer(minLength: 0)
       }
 
       CinematicPanel(padding: 12) {
         HStack(spacing: 10) {
           VStack(alignment: .leading, spacing: 3) {
-            Text(siteScopeKind == .search ? "搜索站点范围" : "订阅站点范围")
+            Text("\(scope.title)范围")
               .font(.subheadline.weight(.semibold))
               .foregroundStyle(.primary)
             Text(
               selected.isEmpty
-                ? "未勾选特定站点时默认覆盖全部已启用站点"
+                ? (scope == .music ? "不选时搜索全部音乐站点" : "未勾选特定站点时默认覆盖全部已启用站点")
                 : "已选择 \(selected.count) / \(activeSites.count) 个已启用站点"
             )
             .font(.caption)
@@ -694,12 +692,7 @@ struct NativeSystemModulesPage: View {
           }
           Spacer(minLength: 6)
           Button("全选") {
-            let allIDs = Set(activeSites.map(\.id))
-            if siteScopeKind == .search {
-              selectedSearchSites = allIDs
-            } else {
-              selectedSubscribeSites = allIDs
-            }
+            selectedSites[scope] = Set(activeSites.map(\.id))
           }
           .font(.caption.weight(.semibold))
           .foregroundStyle(NativeTheme.brand)
@@ -707,11 +700,7 @@ struct NativeSystemModulesPage: View {
           .accessibilityIdentifier("native-sysmod-sitescope-all")
 
           Button("清空") {
-            if siteScopeKind == .search {
-              selectedSearchSites.removeAll()
-            } else {
-              selectedSubscribeSites.removeAll()
-            }
+            selectedSites[scope] = []
           }
           .font(.caption.weight(.semibold))
           .foregroundStyle(.primary.opacity(0.72))
@@ -727,24 +716,12 @@ struct NativeSystemModulesPage: View {
           VStack(spacing: 0) {
             ForEach(Array(activeSites.enumerated()), id: \.element.id) { index, site in
               let isOn = Binding<Bool>(
-                get: {
-                  siteScopeKind == .search
-                    ? selectedSearchSites.contains(site.id)
-                    : selectedSubscribeSites.contains(site.id)
-                },
+                get: { selectedSites[scope]?.contains(site.id) == true },
                 set: { newValue in
-                  if siteScopeKind == .search {
-                    if newValue {
-                      selectedSearchSites.insert(site.id)
-                    } else {
-                      selectedSearchSites.remove(site.id)
-                    }
+                  if newValue {
+                    selectedSites[scope, default: []].insert(site.id)
                   } else {
-                    if newValue {
-                      selectedSubscribeSites.insert(site.id)
-                    } else {
-                      selectedSubscribeSites.remove(site.id)
-                    }
+                    selectedSites[scope, default: []].remove(site.id)
                   }
                 }
               )
@@ -1491,16 +1468,18 @@ struct NativeSystemModulesPage: View {
         ).value
         async let indexerTask: [Int]? = readSetting("IndexerSites")
         async let rssTask: [Int]? = readSetting("RssSites")
-        let (sites, indexer, subscribe) = try await (sitesTask, indexerTask, rssTask)
+        async let musicTask = NativeMusicSiteScope.load(
+          session: session, enabled: policyStore.isMusicEnabled)
+        let (sites, indexer, subscribe, music) = try await (
+          sitesTask, indexerTask, rssTask, musicTask
+        )
         try Task.checkCancellation()
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
         allSites = sites
-        let idx = Set(indexer ?? [])
-        let rss = Set(subscribe ?? [])
-        selectedSearchSites = idx
-        originalSearchSites = idx
-        selectedSubscribeSites = rss
-        originalSubscribeSites = rss
+        musicSiteIDs = music?.available
+        selectedSites = [.search: Set(indexer ?? []), .subscribe: Set(subscribe ?? [])]
+        selectedSites[.music] = music?.selected
+        originalSites = selectedSites
       case .directories:
         async let dirsTask: [NativeDirectoryConfig]? = readSetting("Directories")
         async let storTask: [StorageInstanceRecord]? = readSetting("Storages")
@@ -1590,25 +1569,19 @@ struct NativeSystemModulesPage: View {
     ).value.value
   }
 
-  /// 单次保存搜索站点范围（`IndexerSites`）与订阅站点范围（`RssSites`）。
+  /// 每个范围独立确认已提交的快照，失败时保留其余修改。
   private func saveSiteScopes() async {
     guard loadedDomain == .siteScope, !isLoading, !loadFailed, !isSavingSiteScope else { return }
     isSavingSiteScope = true
     defer { isSavingSiteScope = false }
     do {
-      if selectedSearchSites != originalSearchSites {
-        let body = try JSONEncoder().encode(selectedSearchSites.sorted())
+      for kind in visibleSiteScopes {
+        guard let ids = selectedSites[kind], ids != originalSites[kind] else { continue }
+        let body = try JSONEncoder().encode(ids.sorted())
         let ep = try APIEndpoint(
-          path: ["system", "setting", "IndexerSites"], method: .post, body: body)
+          path: ["system", "setting", kind.rawValue], method: .post, body: body)
         try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
-        originalSearchSites = selectedSearchSites
-      }
-      if selectedSubscribeSites != originalSubscribeSites {
-        let body = try JSONEncoder().encode(selectedSubscribeSites.sorted())
-        let ep = try APIEndpoint(
-          path: ["system", "setting", "RssSites"], method: .post, body: body)
-        try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
-        originalSubscribeSites = selectedSubscribeSites
+        originalSites[kind] = ids
       }
       try Task.checkCancellation()
       feedback = "搜索与订阅站点范围已保存。"

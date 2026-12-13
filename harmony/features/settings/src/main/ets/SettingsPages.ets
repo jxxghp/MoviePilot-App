@@ -2398,6 +2398,10 @@ export struct HarmonySettingsHubPage {
   @State private allSitesList: MpSiteItem[] = [];
   @State private rssSiteIds: number[] = [];
   @State private indexerSiteIds: number[] = [];
+  @State private musicIndexerSiteIds: number[] = [];
+  @State private musicSiteOptions: MpSiteItem[] = [];
+  @State private musicScopeLoaded: boolean = false;
+  private musicScopeBaseline: string = '';
   @State private mediaSourcesCatalog: MpMediaSearchSource[] = [];
   @State private searchSourcesList: string[] = ['themoviedb'];
   @State private mediaSourcesNotice: string = '';
@@ -3316,6 +3320,7 @@ export struct HarmonySettingsHubPage {
     this.showSubscribeSearchSheet = true;
     this.loadingSubRules = true;
     this.subRulesLoaded = false;
+    this.musicScopeLoaded = false;
     this.subRulesNotice = '';
     this.rulePickerTarget = '';
     try {
@@ -3327,7 +3332,9 @@ export struct HarmonySettingsHubPage {
         repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
         repo.fetchSystemSettingString('SUBSCRIBE_MODE', 'spider'),
         repo.fetchSystemSettingBool('SUBSCRIBE_SEARCH', false),
-        repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true)
+        repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true),
+        this.musicEnabled ? Promise.all([repo.fetchMusicSiteIds(), repo.fetchSystemSettingNumberArray('MusicIndexerSites')])
+          .catch((): number[][] => []) : Promise.resolve<number[][]>([])
       ]);
       if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
       const rules = loaded[0];
@@ -3337,6 +3344,13 @@ export struct HarmonySettingsHubPage {
       this.subscribeMode = loaded[4];
       this.subscribeSearchNow = loaded[5];
       this.searchMultipleName = loaded[6];
+      const music = loaded[7];
+      if (this.musicEnabled && music.length === 2) {
+        this.musicSiteOptions = this.allSitesList.filter((site: MpSiteItem) => site.isActive && music[0].includes(site.id));
+        this.musicIndexerSiteIds = music[1];
+        this.musicScopeBaseline = JSON.stringify(music[1]);
+        this.musicScopeLoaded = true;
+      }
       if (rules) {
         this.allRuleGroups = rules.options;
         this.subscribeRuleGroups = rules.subscribeGroups;
@@ -3386,6 +3400,9 @@ export struct HarmonySettingsHubPage {
       ];
       tasks.push(repo.saveSystemSettingNumberArray('RssSites', this.rssSiteIds));
       tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
+      if (this.musicEnabled && this.musicScopeLoaded && this.musicScopeBaseline !== JSON.stringify(this.musicIndexerSiteIds)) {
+        tasks.push(repo.saveSystemSettingNumberArray('MusicIndexerSites', this.musicIndexerSiteIds));
+      }
       const res = await Promise.all(tasks);
       const ok = res.every((saved: boolean) => saved);
       this.subRulesNotice = ok ? '' : '部分设置保存失败，请重试';
@@ -3802,6 +3819,33 @@ export struct HarmonySettingsHubPage {
                   })
                 }, (site: MpSiteItem) => `idx_site_${site.id}`)
               }.width('100%')
+            }
+
+            if (this.musicEnabled && this.musicScopeLoaded) {
+              HarmonyFormSectionHeader({ title: '音乐搜索站点' })
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                  NativeAdaptivePill({
+                    title: '全部音乐站点',
+                    selected: this.musicIndexerSiteIds.length === 0,
+                    onTap: () => { this.musicIndexerSiteIds = []; }
+                  })
+                  ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
+                    HarmonyEntityLogoPill({
+                      kind: 'site',
+                      value: site.name,
+                      dataUri: site.iconDataUri,
+                      title: site.name,
+                      selected: this.musicIndexerSiteIds.includes(site.id),
+                      onTap: () => {
+                        this.musicIndexerSiteIds = this.musicIndexerSiteIds.includes(site.id)
+                          ? this.musicIndexerSiteIds.filter((id: number) => id !== site.id)
+                          : [...this.musicIndexerSiteIds, site.id];
+                      }
+                    })
+                  }, (site: MpSiteItem) => `music_site_${site.id}`)
+                }.width('100%')
+              }
             }
           }
 

@@ -78,6 +78,7 @@ def main():
                              "testNativeFileManagerAndWorkflowFlows", "testNativeStorageDirectoryInstances",
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",
+                             "testNativeMusicSearchSiteScope",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",

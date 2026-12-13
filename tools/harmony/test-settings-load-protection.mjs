@@ -142,6 +142,35 @@ test('订阅搜索任一可写字段读取失败均零写入，规则成功不�
   }
 })
 
+test('音乐范围只显示可用站点，清空单独写回，读取失败或关闭时不写音乐配置', async () => {
+  for (const mode of ['enabled', 'failed', 'disabled']) {
+    const { repo, writes, values } = repository()
+    values.MusicIndexerSites = [11]
+    const original = repo.get
+    repo.get = async segments => {
+      if (segments.join('/') === 'site/media/music') {
+        return mode === 'failed' ? { status: 503, body: '[]' } : response([{ id: 11 }, { id: 12, is_active: false }])
+      }
+      return original(segments)
+    }
+    const view = page(repo)
+    view.musicEnabled = mode !== 'disabled'
+    view.allSitesList = [9, 11, 12].map(id => ({ id, isActive: true }))
+    await view.openSubscribeSearchSettings()
+    assert.equal(view.subRulesLoaded, true)
+    assert.equal(view.musicScopeLoaded, mode === 'enabled')
+    if (mode === 'enabled') {
+      assert.deepEqual(view.musicSiteOptions.map(item => item.id), [11])
+      assert.deepEqual(Array.from(view.musicIndexerSiteIds), [11])
+    }
+    view.musicIndexerSiteIds = []
+    await view.saveSubscribeSearchSettings()
+    assert.deepEqual(writes.filter(item => item.key === 'MusicIndexerSites'),
+      mode === 'enabled' ? [{ key: 'MusicIndexerSites', value: [] }] : [])
+    assert.deepEqual(writes.find(item => item.key === 'IndexerSites').value, [9])
+  }
+})
+
 test('媒体源全部成功才完成，读取失败与保存异常均保留草稿并恢复按钮', async () => {
   for (const key of ['RECOGNIZE_SOURCE', 'SCRAP_SOURCE', 'SEARCH_SOURCE', 'MEDIASERVER_SYNC']) {
     const { repo, writes } = repository()

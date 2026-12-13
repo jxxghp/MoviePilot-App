@@ -2047,7 +2047,7 @@ class NativeApiRegressionTest {
     @Test fun subscribeSearchRuleGroupsRoundTripIndependently() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
                 "SubscribeFilterRuleGroups" to "[\"已有规则\"]", "BestVersionFilterRuleGroups" to "null",
                 "SearchFilterRuleGroups" to "[\"搜索规则\"]",
             )
@@ -2100,7 +2100,7 @@ class NativeApiRegressionTest {
     @Test fun subscribeSearchSettingsKeepUnknownFieldsAndPartialSaveDrafts() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
                 "SubscribeFilterRuleGroups" to "[]", "BestVersionFilterRuleGroups" to "[]", "SearchFilterRuleGroups" to "[]",
             )
             val writes = mutableListOf<String>()
@@ -2128,7 +2128,7 @@ class NativeApiRegressionTest {
                     failedKey = key; malformed = invalidBody
                     val unknown = repo.fetchSubscribeSearchSettings()
                     assertFalse(unknown.loadedValues.containsKey(key))
-                    val forgedDraft = unknown.copy(rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
+                    val forgedDraft = unknown.copy(musicIndexerSiteIds = listOf(42), rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
                         subscribeRuleGroups = listOf("new"), bestVersionRuleGroups = listOf("new"), searchRuleGroups = listOf("new"))
                     assertFalse(forgedDraft.changedValues().containsKey(key))
                 }
@@ -2137,6 +2137,9 @@ class NativeApiRegressionTest {
             val partial = repo.fetchSubscribeSearchSettings().copy(indexerSiteIds = listOf(19))
             failedKey = null
             val merged = partial.mergeUnread(repo.fetchSubscribeSearchSettings())
+            assertEquals(listOf(7), merged.musicIndexerSiteIds)
+            val musicDraft = merged.copy(indexerSiteIds = listOf(9), musicIndexerSiteIds = emptyList())
+            assertEquals(mapOf("MusicIndexerSites" to "[]"), musicDraft.changedValues())
             assertEquals(listOf(19), merged.indexerSiteIds)
             assertEquals(listOf(3), merged.rssSiteIds)
             assertEquals(setOf("IndexerSites"), merged.changedValues().keys)
@@ -2202,8 +2205,9 @@ class NativeApiRegressionTest {
         ApiFixture().use { api ->
             var status = 200
             var body = "[]"
+            var expectedPath = "/site/"
             api.route = { exchange ->
-                assertTrue(exchange.requestURI.path.endsWith("/site/"))
+                assertTrue(exchange.requestURI.path.endsWith(expectedPath))
                 exchange.reply(status, body)
             }
             val repo = repository(); api.login(repo, "a")
@@ -2219,6 +2223,9 @@ class NativeApiRegressionTest {
             assertTrue(repo.fetchSettingSiteOptions().getOrThrow().isEmpty())
             body = """[{"id":2,"name":"second","pri":2},{"id":1,"name":"first","pri":1}]"""
             assertEquals(listOf(1, 2), repo.fetchSettingSiteOptions().getOrThrow().map { it.id })
+            expectedPath = "/site/media/music"
+            body = """[{"id":7,"name":"music"}]"""
+            assertEquals(listOf(7), repo.fetchSettingSiteOptions(music = true).getOrThrow().map { it.id })
         }
     }
 

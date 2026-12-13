@@ -1734,6 +1734,32 @@ private struct NativeChannelAuthEditSheet: View {
 
 // MARK: - 2. 订阅与搜索设置页（站点范围 + 规则组 + 订阅模式）
 
+/// 两个设置入口共用同一音乐范围，旧服务端或读取失败时不产生可写草稿。
+struct NativeMusicSiteScope: Sendable {
+  let available: Set<Int>
+  let selected: Set<Int>
+
+  /// 读取支持音乐的启用站点和服务器已保存的独立偏好。
+  @MainActor static func load(session: NativeSession, enabled: Bool) async -> Self? {
+    guard enabled else { return nil }
+    do {
+      let setting = try APIEndpoint(path: ["system", "setting", "MusicIndexerSites"])
+      let catalog = try APIEndpoint(path: ["site", "media", "music"])
+      async let ids = session.request(
+        setting, as: NativeSettingValue<[Int]>.self, requiring: .init(category: .admin)
+      ).value.value
+      async let sites = session.request(
+        catalog, as: [NativeSimpleSiteOption].self, requiring: .init(category: .admin)
+      ).value
+      let (options, selection) = try await (sites, ids)
+      return Self(
+        available: Set(options.filter(\.isActive).map(\.id)), selected: Set(selection ?? []))
+    } catch {
+      return nil
+    }
+  }
+}
+
 /// 订阅与搜索配置页，音乐规则入口随服务端全局策略显隐。
 @MainActor
 struct NativeSubscribeSearchSettingsPage: View {
@@ -1745,6 +1771,8 @@ struct NativeSubscribeSearchSettingsPage: View {
   @State private var allRuleGroups: [String] = []
   @State private var rssSites: Set<Int> = []
   @State private var indexerSites: Set<Int> = []
+  @State private var musicSiteIDs: Set<Int>?
+  @State private var musicIndexerSites: Set<Int> = []
   @State private var subscribeRuleGroups: Set<String> = []
   @State private var bestVersionRuleGroups: Set<String> = []
   @State private var searchRuleGroups: Set<String> = []
@@ -1810,6 +1838,22 @@ struct NativeSubscribeSearchSettingsPage: View {
                   }
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-settings-indexer-sites")
+                  if policyStore.isMusicEnabled, let musicSiteIDs {
+                    CinematicFormDivider()
+                    NavigationLink {
+                      NativeSiteScopePickerView(
+                        session: session, title: "音乐搜索站点",
+                        sites: allSites.filter { musicSiteIDs.contains($0.id) },
+                        selection: $musicIndexerSites)
+                    } label: {
+                      pickerRow(
+                        "音乐搜索站点",
+                        value: musicIndexerSites.isEmpty
+                          ? "全部音乐站点" : "已选 \(musicIndexerSites.count) 站")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("native-settings-music-indexer-sites")
+                  }
                 }
               }
             }
@@ -2010,7 +2054,7 @@ struct NativeSubscribeSearchSettingsPage: View {
 
   /// 将表单草稿转换为稳定排序的值，仅用于与成功读取的基线比较。
   private var draftValues: [String: JSONValue] {
-    [
+    var values: [String: JSONValue] = [
       "RssSites": .array(rssSites.sorted().map { .number(Double($0)) }),
       "IndexerSites": .array(indexerSites.sorted().map { .number(Double($0)) }),
       "SubscribeFilterRuleGroups": .array(subscribeRuleGroups.sorted().map(JSONValue.string)),
@@ -2018,6 +2062,10 @@ struct NativeSubscribeSearchSettingsPage: View {
       "SearchFilterRuleGroups": .array(searchRuleGroups.sorted().map(JSONValue.string)),
       "SUBSCRIBE_MODE": .string(subscribeMode),
     ]
+    if policyStore.isMusicEnabled, musicSiteIDs != nil {
+      values["MusicIndexerSites"] = .array(musicIndexerSites.sorted().map { .number(Double($0)) })
+    }
+    return values
   }
 
   /// 未读取到基线或用户未改动字段时，不开放保存。
@@ -2045,6 +2093,8 @@ struct NativeSubscribeSearchSettingsPage: View {
       ).value.names
       async let rssTask = readSetting("RssSites", as: [Int].self)
       async let idxTask = readSetting("IndexerSites", as: [Int].self)
+      async let musicTask = NativeMusicSiteScope.load(
+        session: session, enabled: policyStore.isMusicEnabled)
       async let subGrpTask = readSetting("SubscribeFilterRuleGroups", as: [String].self)
       async let bestGrpTask = readSetting("BestVersionFilterRuleGroups", as: [String].self)
       async let schGrpTask = readSetting("SearchFilterRuleGroups", as: [String].self)
@@ -2054,7 +2104,10 @@ struct NativeSubscribeSearchSettingsPage: View {
       let (sites, groups, rss, idx, sg, bg, scg, env) = try await (
         sitesTask, groupsTask, rssTask, idxTask, subGrpTask, bestGrpTask, schGrpTask, envTask
       )
+      let music = await musicTask
       try Task.checkCancellation()
+      musicSiteIDs = music?.available
+      musicIndexerSites = music?.selected ?? []
       allSites = sites.filter(\.isActive)
       allRuleGroups = groups
       rssSites = Set(rss ?? [])
@@ -2091,7 +2144,8 @@ struct NativeSubscribeSearchSettingsPage: View {
     var savedCount = 0
     do {
       for key in [
-        "RssSites", "IndexerSites", "SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups",
+        "RssSites", "IndexerSites", "MusicIndexerSites", "SubscribeFilterRuleGroups",
+        "BestVersionFilterRuleGroups",
         "SearchFilterRuleGroups", "SUBSCRIBE_MODE",
       ] {
         guard let value = changes[key] else { continue }
@@ -4285,6 +4339,7 @@ private struct NativeSettingBox<Value: Decodable & Sendable>: Decodable, Sendabl
   let value: Value?
 }
 
+/// 设置选站列表只保留标识、显示名称和启用状态。
 private struct NativeSimpleSiteOption: Decodable, Sendable, Identifiable {
   let id: Int
   let name: String
@@ -4295,6 +4350,7 @@ private struct NativeSimpleSiteOption: Decodable, Sendable, Identifiable {
     case isActive = "is_active"
   }
 
+  /// 未提供名称时仍能按站点编号识别。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(Int.self, forKey: .id)

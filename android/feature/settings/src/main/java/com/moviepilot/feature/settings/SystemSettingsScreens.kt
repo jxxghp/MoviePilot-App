@@ -472,12 +472,13 @@ fun SubscribeSearchSettingsScreen(
     var isSaving by remember { mutableStateOf(false) }
     var rulePickerTarget by remember { mutableStateOf<String?>(null) }
     var allSites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
+    var musicSites by remember { mutableStateOf<List<SiteItemDto>?>(null) }
     var sitesLoaded by remember { mutableStateOf(false) }
     var isLoadingSites by remember { mutableStateOf(false) }
     var siteReadError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     val siteIcons = remember { mutableStateMapOf<Int, String>() }
-    var pickerTarget by remember { mutableStateOf<String?>(null) } // "rss" | "indexer"
+    var pickerTarget by remember { mutableStateOf<String?>(null) } // "rss" | "indexer" | "music"
     var defaultRuleDraft by remember { mutableStateOf<com.moviepilot.rustbridge.SubscribeItemDto?>(null) }
     var isSavingDefaultRule by remember { mutableStateOf(false) }
     var savedNotice by remember { mutableStateOf<String?>(null) }
@@ -499,6 +500,12 @@ fun SubscribeSearchSettingsScreen(
                 },
                 onFailure = { siteReadError = "站点目录读取失败，请重试" },
             )
+            if (musicFeatureEnabled) {
+                repository.fetchSettingSiteOptions(music = true).fold(
+                    onSuccess = { musicSites = it },
+                    onFailure = { siteReadError = "音乐站点目录读取失败，请重试" },
+                )
+            }
         } finally { isLoadingSites = false }
     }
 
@@ -579,7 +586,7 @@ fun SubscribeSearchSettingsScreen(
             if (defaultRuleType != null && defaultRuleReadFailed && !isLoadingDefaultRule) {
                 TextButton(onClick = { defaultRuleType?.let(::loadDefaultRule) }) { Text("重试读取默认订阅规则") }
             }
-            if (!isLoading && (settings.loadedValues.size < 6 || !settings.ruleGroupsLoaded)) {
+            if (!isLoading && (settings.loadedValues.keys.count { it != "MusicIndexerSites" } < 6 || !settings.ruleGroupsLoaded)) {
                 Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
                 TextButton(onClick = { scope.launch { reloadSettings() } }, enabled = !isSaving) { Text("重试读取设置") }
             }
@@ -621,6 +628,13 @@ fun SubscribeSearchSettingsScreen(
                                     SimpleSettingRow("订阅站点", if ("RssSites" in settings.loadedValues) "已选 ${settings.rssSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "RssSites" in settings.loadedValues) pickerTarget = "rss" }
                                     HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                                     SimpleSettingRow("搜索站点", if ("IndexerSites" in settings.loadedValues) "已选 ${settings.indexerSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "IndexerSites" in settings.loadedValues) pickerTarget = "indexer" }
+                                    if (musicFeatureEnabled && "MusicIndexerSites" in settings.loadedValues) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                        val count = settings.musicIndexerSiteIds.size
+                                        SimpleSettingRow("音乐搜索站点", if (count == 0) "全部音乐站点" else "已选 ${count} 站") {
+                                            if (!isSaving && musicSites != null) pickerTarget = "music"
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -753,12 +767,22 @@ fun SubscribeSearchSettingsScreen(
         }
     }
 
-    pickerTarget?.let { target ->
-        val currentIds = if (target == "rss") settings.rssSiteIds else settings.indexerSiteIds
+    pickerTarget?.takeIf { it != "music" || musicFeatureEnabled }?.let { target ->
+        val options = if (target == "music") musicSites.orEmpty() else allSites
+        val (title, currentIds) = when (target) {
+            "music" -> "选择音乐搜索站点" to settings.musicIndexerSiteIds
+            "rss" -> "选择订阅站点" to settings.rssSiteIds
+            else -> "选择搜索站点" to settings.indexerSiteIds
+        }
         NativeGlassSheet(onDismissRequest = { pickerTarget = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (target == "rss") "选择订阅站点" else "选择搜索站点", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                if (isLoading && allSites.isEmpty()) {
+                Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (target == "music") {
+                    TextButton(onClick = { settings = settings.copy(musicIndexerSiteIds = emptyList()) }, enabled = !isSaving && currentIds.isNotEmpty()) {
+                        Text("使用全部音乐站点")
+                    }
+                }
+                if (isLoading && options.isEmpty()) {
                     NativeCardListSkeleton(
                         style = SkeletonCardStyle.IconRow,
                         count = 4,
@@ -767,7 +791,7 @@ fun SubscribeSearchSettingsScreen(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(allSites, key = { it.id }) { site ->
+                    items(options, key = { it.id }) { site ->
                         LaunchedEffect(site.id) {
                             if (!siteIcons.containsKey(site.id)) {
                                 repository.fetchSiteIcon(site.id)?.let { siteIcons[site.id] = it }
@@ -779,7 +803,11 @@ fun SubscribeSearchSettingsScreen(
                             modifier = Modifier.clickable {
                                 if (!isSaving && !isLoading) {
                                     val next = if (selected) currentIds - site.id else currentIds + site.id
-                                    settings = if (target == "rss") settings.copy(rssSiteIds = next) else settings.copy(indexerSiteIds = next)
+                                    settings = when (target) {
+                                        "rss" -> settings.copy(rssSiteIds = next)
+                                        "music" -> settings.copy(musicIndexerSiteIds = next)
+                                        else -> settings.copy(indexerSiteIds = next)
+                                    }
                                 }
                             },
                         ) {

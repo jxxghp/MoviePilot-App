@@ -873,6 +873,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/download/clients",
             "api/v1/download/paths",
             "api/v1/site/rss",
+            "api/v1/site/media/music",
             "api/v1/search/last",
             "api/v1/search/title",
             "api/v1/history/transfer",
@@ -1106,7 +1107,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = [{"name": "Qbittorrent", "type": "qbittorrent"}]
         elif endpoint == "api/v1/download/paths":
             value = [{"name": "电影库", "save_path": "local:/downloads/movies", "download_path": "/downloads/movies"}]
-        elif endpoint in {"api/v1/site", "api/v1/site/rss"}:
+        elif endpoint in {"api/v1/site", "api/v1/site/rss", "api/v1/site/media/music"}:
             value = [{"id": 3, "name": "合成站", "domain": "syn.example.test", "is_active": True, "pri": 1}]
         elif re.fullmatch(r"api/v1/site/test/[0-9]+", endpoint):
             value = None
@@ -1970,6 +1971,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "CustomIdentifiers": ["合成剧集 => 合成追剧"],
             "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
             "IndexerSites": [3],
+            "MusicIndexerSites": [],
             "RssSites": [3],
             "SubscribeFilterRuleGroups": ["4K 优先"],
             "BestVersionFilterRuleGroups": ["4K 优先"],
