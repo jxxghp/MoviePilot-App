@@ -62,19 +62,61 @@ data class AgentConversationMessage(
     var choiceSelection: AgentConversationSelection? = null,
     var steeringMessageId: String? = null, var thinking: Boolean? = null,
     var thinkingStartedAt: Double? = null, var thinkingElapsedMs: Double? = null,
+    var localTurnId: String? = null,
     val optionalFields: JsonObject = JsonObject(emptyMap()),
+)
+
+/** 版本 2 输入回执；unknown 只说明快照中没有记录，不能据此重发业务请求。 */
+sealed interface AgentHistoryTurnReceipt {
+    /** 客户端输入 UUID 在同一权威快照中尚无持久化回执。 */
+    val clientTurnId: String
+
+    /** 未知回执没有服务端身份，不能清除早先已经验证的绑定。 */
+    val serverId: String? get() = when (this) {
+        is Unknown -> null
+        is Accepted -> serverTurnId
+        is Committed -> serverTurnId
+    }
+
+    /** 当前请求没有准入记录，执行结果未知。 */
+    data class Unknown(override val clientTurnId: String) : AgentHistoryTurnReceipt
+
+    /** 服务端已登记输入，但尚未提交对应展示消息。 */
+    data class Accepted(
+        override val clientTurnId: String, val serverTurnId: String,
+    ) : AgentHistoryTurnReceipt
+
+    /** 输入及其展示消息已经在同一事务中提交。 */
+    data class Committed(
+        override val clientTurnId: String, val serverTurnId: String,
+        val messageIds: List<String>, val commitRevision: String,
+    ) : AgentHistoryTurnReceipt
+}
+
+/** 版本 2 历史快照的实例与展示水位，回执仅覆盖请求显式查询的输入。 */
+data class AgentConversationHistoryMetadata(
+    val version: Int, val displayEpoch: String, val displayRevision: String,
+    val turnReceipts: List<AgentHistoryTurnReceipt>,
+)
+
+/** SSE start 中的版本 2 回执绑定，公开输入、会话实例与展示水位必须同轮一致。 */
+data class AgentConversationTurnEvent(
+    val receipt: AgentHistoryTurnReceipt, val displayEpoch: String,
+    val displayRevision: String, val replayed: Boolean, val inputMessageId: String? = null,
 )
 
 /** 已解码会话详情；metadata 只保存通过白名单与字段校验的历史元数据。 */
 data class AgentConversationHistory(
     val sessionId: String, val messages: MutableList<AgentConversationMessage>,
     val isProcessing: Boolean, val metadata: JsonObject = JsonObject(emptyMap()),
+    val historyMetadata: AgentConversationHistoryMetadata? = null,
 )
 
 /** 状态修改前已完成严格解码的事件嵌套值。 */
 data class AgentConversationValidatedEvent(
     val type: String, val attachment: AgentConversationAttachment? = null,
     val choice: AgentConversationChoice? = null, val steeringMessage: AgentConversationMessage? = null,
+    val historyTurn: AgentConversationTurnEvent? = null,
 )
 
 /** 严格业务合同编解码器；缺省、合法 null、坏类型和未知字段保持不同语义。 */
@@ -98,17 +140,23 @@ object AgentConversationCodec {
     fun message(value: JsonElement): AgentConversationMessage = readMessage(objectValue(value), false)
 
     /** 读取完整历史，processing 必须明确提供，元数据不能变成未知字段后门。 */
-    fun history(value: JsonElement): AgentConversationHistory {
+    fun history(
+        value: JsonElement, requestedTurnIds: List<String>? = null,
+    ): AgentConversationHistory {
         val row = objectValue(value)
-        onlyKeys(row, historyMetadata + setOf("session_id", "messages", "is_processing"))
+        val allowed = if (requestedTurnIds == null) historyMetadata else historyMetadata - "preview" + "history_meta"
+        onlyKeys(row, allowed + setOf("session_id", "messages", "is_processing"))
         val sessionId = string(row, "session_id", required = true, nonempty = true)!!
         val processing = boolean(row, "is_processing", required = true)!!
         integer(row, "id", nullable = true)
         integer(row, "message_count", nonnegative = true)
         (historyMetadata - setOf("id", "message_count")).forEach { string(row, it, nullable = true) }
-        return AgentConversationHistory(sessionId,
-            array(row, "messages", required = true).map(::message).toMutableList(), processing,
-            optional(row, historyMetadata))
+        val historyMeta = if (requestedTurnIds != null) {
+            validateHistoryMetadata(row["history_meta"] ?: invalid("缺少版本历史元数据"), requestedTurnIds)
+        } else null
+        val messages = array(row, "messages", required = true).map(::message).toMutableList()
+        if (historyMeta != null && messages.distinctBy { it.id }.size != messages.size) invalid("历史消息身份重复")
+        return AgentConversationHistory(sessionId, messages, processing, optional(row, historyMetadata), historyMeta)
     }
 
     /** 读取完整选择卡片，所有嵌套按钮必须先校验后再交付归约器。 */
@@ -289,6 +337,7 @@ object AgentConversationCodec {
     fun cloneMessage(message: AgentConversationMessage): AgentConversationMessage {
         val result = AgentConversationCodec.message(encodeMessage(message))
         result.uiId = message.uiId
+        result.localTurnId = message.localTurnId
         message.tools.forEachIndexed { index, tool -> result.tools[index].structured = tool.structured }
         return result
     }
@@ -431,11 +480,95 @@ object AgentConversationCodec {
         if (keys.none(row::containsKey)) invalid("缺少必需字段")
     }
 
+    /** 能力端点只允许空数组与整数 2，异常响应不能触发降级写入。 */
+    internal fun supportsVersion2(value: JsonElement): Boolean {
+        val row = objectValue(value)
+        onlyKeys(row, setOf("history_versions"))
+        val versions = array(row, "history_versions", required = true)
+        if (versions.isEmpty()) return false
+        if (versions.singleOrNull() != JsonPrimitive(2)) invalid("历史能力无效")
+        return true
+    }
+
+    /** 发起 GET 前与解析回执时共用相同的输入身份限制。 */
+    internal fun validateQuery(ids: List<String>) {
+        if (ids.size > 100 || ids.toSet().size != ids.size || ids.any { !isHistoryUuid(it) }) invalid("历史查询输入无效")
+    }
+
+    /** 验证版本、实例、水位及查询回执顺序，避免错误快照确认本地输入。 */
+    internal fun validateHistoryMetadata(
+        value: JsonElement, requestedTurnIds: List<String>,
+    ): AgentConversationHistoryMetadata {
+        validateQuery(requestedTurnIds)
+        val row = objectValue(value)
+        onlyKeys(row, setOf("version", "display_epoch", "display_revision", "turn_receipts"))
+        val rawVersion = row["version"] as? JsonPrimitive ?: invalid("历史版本无效")
+        if (rawVersion.isString || rawVersion.content != "2") invalid("历史版本无效")
+        val epoch = string(row, "display_epoch", required = true, nonempty = true)!!
+        val revision = string(row, "display_revision", required = true, nonempty = true)!!
+        if (!isHistoryUuid(epoch) || !isHistoryRevision(revision)) invalid("历史实例或版本水位无效")
+        val rawReceipts = array(row, "turn_receipts", required = true)
+        if (rawReceipts.size != requestedTurnIds.size) invalid("历史回执数量不匹配")
+        val clients = mutableSetOf<String>()
+        val servers = mutableSetOf<String>()
+        val assigned = mutableSetOf<String>()
+        val receipts = rawReceipts.mapIndexed { index, raw ->
+            val receipt = objectValue(raw)
+            val state = string(receipt, "display_state", required = true, nonempty = true)!!
+            val client = string(receipt, "client_turn_id", required = true, nonempty = true)!!
+            if (client != requestedTurnIds[index] || !clients.add(client)) invalid("历史输入回执次序无效")
+            when (state) {
+                "unknown" -> {
+                    onlyKeys(receipt, setOf("client_turn_id", "display_state"))
+                    AgentHistoryTurnReceipt.Unknown(client)
+                }
+                "accepted" -> {
+                    onlyKeys(receipt, setOf("client_turn_id", "display_state", "server_turn_id",
+                        "message_ids", "commit_revision"))
+                    val server = string(receipt, "server_turn_id", required = true, nonempty = true)!!
+                    val ids = array(receipt, "message_ids", required = true)
+                    if (!isHistoryUuid(server) || !servers.add(server) || ids.isNotEmpty() ||
+                        receipt["commit_revision"] != JsonNull) invalid("历史准入回执无效")
+                    AgentHistoryTurnReceipt.Accepted(client, server)
+                }
+                "committed" -> {
+                    onlyKeys(receipt, setOf("client_turn_id", "display_state", "server_turn_id",
+                        "message_ids", "commit_revision"))
+                    val server = string(receipt, "server_turn_id", required = true, nonempty = true)!!
+                    val ids = array(receipt, "message_ids", required = true).map { item ->
+                        val primitive = item as? JsonPrimitive ?: invalid("历史消息身份无效")
+                        if (!primitive.isString || primitive.content.isEmpty()) invalid("历史消息身份无效")
+                        primitive.content
+                    }
+                    val committedRevision = string(receipt, "commit_revision", required = true, nonempty = true)!!
+                    if (!isHistoryUuid(server) || !servers.add(server) || ids.isEmpty() ||
+                        ids.any { !assigned.add(it) } || !isHistoryRevision(committedRevision) ||
+                        compareRevision(committedRevision, revision) > 0) invalid("历史提交回执无效")
+                    AgentHistoryTurnReceipt.Committed(client, server, ids, committedRevision)
+                }
+                else -> invalid("历史回执状态无效")
+            }
+        }
+        return AgentConversationHistoryMetadata(2, epoch, revision, receipts)
+    }
+
+    /** 历史协议只接受小写规范 UUID，禁止解析器重写客户端身份。 */
+    internal fun isHistoryUuid(value: String): Boolean = Regex(
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    ).matches(value)
+
+    /** 水位仅接受规范非负十进制文本，比较时不经过有界整数转换。 */
+    private fun isHistoryRevision(value: String): Boolean = Regex("^(0|[1-9][0-9]*)$").matches(value)
+
+    /** 按十进制长度及字典序比较任意长度的版本水位。 */
+    internal fun compareRevision(left: String, right: String): Int =
+        if (left.length == right.length) left.compareTo(right) else left.length.compareTo(right.length)
+
     /** 统一返回脱敏协议错误，不携带输入中的私密内容。 */
     private fun invalid(reason: String): Nothing = throw IllegalArgumentException("Agent 会话合同：$reason")
 
     /** 已知事件在任何状态修改前完整预检，未知事件保留给归约器安全忽略。 */
-    fun validateEvent(type: String, value: JsonObject): AgentConversationValidatedEvent {
+    fun validateEvent(type: String, value: JsonObject, versioned: Boolean = false): AgentConversationValidatedEvent {
         val known = setOf("start", "delta", "tool", "thinking", "attachment", "choice", "message_update",
             "steering", "done", "error", "interaction-protected")
         if (type !in known) return AgentConversationValidatedEvent(type)
@@ -445,10 +578,12 @@ object AgentConversationCodec {
         var attachment: AgentConversationAttachment? = null
         var choice: AgentConversationChoice? = null
         var steeringMessage: AgentConversationMessage? = null
+        var historyTurn: AgentConversationTurnEvent? = null
         when (type) {
             "start" -> {
-                eventKeys(value, setOf("session_id"))
+                eventKeys(value, setOf("session_id", "turn"))
                 string(value, "session_id", required = true, nonempty = true)
+                historyTurn = value["turn"]?.let(::validateTurnEvent)
             }
             "delta" -> {
                 eventKeys(value, setOf("content", "delta", "text"))
@@ -481,11 +616,12 @@ object AgentConversationCodec {
                 readMessage(objectValue(value["target_message"] ?: invalid("缺少替换目标")), true)
             }
             "steering" -> {
-                eventKeys(value, setOf("status", "message_id", "content", "display_message", "continuation_message_id", "createdAt"))
+                eventKeys(value, setOf("status", "message_id", "content", "display_message", "continuation_message_id", "createdAt", "turn"))
                 oneOf(value, "status", setOf("queued", "applied"), required = true)
                 string(value, "message_id", required = true, nonempty = true)
                 string(value, "content"); string(value, "continuation_message_id", nonempty = true)
                 number(value, "createdAt")
+                historyTurn = value["turn"]?.let(::validateTurnEvent)
                 if (value.containsKey("display_message")) steeringMessage = message(value.getValue("display_message"))
                 if (value["status"] == JsonPrimitive("applied") &&
                     (steeringMessage?.role != "user" || !value.containsKey("continuation_message_id"))) {
@@ -507,7 +643,59 @@ object AgentConversationCodec {
                 requireOne(value, listOf("content", "message"))
             }
         }
-        return AgentConversationValidatedEvent(type, attachment, choice, steeringMessage)
+        if (type == "start" || type == "steering") {
+            if (versioned != (historyTurn != null)) invalid("事件与协商版本不符")
+            if (type == "steering" && historyTurn != null && (historyTurn.replayed ||
+                historyTurn.receipt !is AgentHistoryTurnReceipt.Accepted ||
+                (steeringMessage != null && historyTurn.inputMessageId != null &&
+                    historyTurn.inputMessageId != steeringMessage.id))) invalid("补充输入回执无效")
+        }
+        return AgentConversationValidatedEvent(type, attachment, choice, steeringMessage, historyTurn)
+    }
+
+    /** 校验 SSE 中的准入回执，只接受与版本历史元数据一致的公开字段。 */
+    private fun validateTurnEvent(value: JsonElement): AgentConversationTurnEvent {
+        val row = objectValue(value)
+        val state = string(row, "display_state", required = true, nonempty = true)!!
+        val client = string(row, "client_turn_id", required = true, nonempty = true)!!
+        val server = string(row, "server_turn_id", required = true, nonempty = true)!!
+        val epoch = string(row, "display_epoch", required = true, nonempty = true)!!
+        val revision = string(row, "display_revision", required = true, nonempty = true)!!
+        val replayed = boolean(row, "replayed", required = true)!!
+        val common = setOf("client_turn_id", "display_state", "server_turn_id", "message_ids",
+            "commit_revision", "display_epoch", "display_revision", "replayed", "input_message_id")
+        if (!isHistoryUuid(client) || !isHistoryUuid(server) || !isHistoryUuid(epoch) ||
+            !isHistoryRevision(revision)) invalid("SSE 输入回执身份无效")
+        val inputId = row["input_message_id"]?.let { item ->
+            val primitive = item as? JsonPrimitive ?: invalid("SSE 输入消息身份无效")
+            if (!primitive.isString || primitive.content.isEmpty()) invalid("SSE 输入消息身份无效")
+            primitive.content
+        }
+        return when (state) {
+            "accepted" -> {
+                onlyKeys(row, common)
+                val ids = array(row, "message_ids", required = true)
+                if (ids.isNotEmpty() || row["commit_revision"] != JsonNull) {
+                    invalid("SSE 准入回执无效")
+                }
+                AgentConversationTurnEvent(AgentHistoryTurnReceipt.Accepted(client, server), epoch, revision, replayed, inputId)
+            }
+            "committed" -> {
+                onlyKeys(row, common)
+                val ids = array(row, "message_ids", required = true).map { item ->
+                    val primitive = item as? JsonPrimitive ?: invalid("SSE 消息身份无效")
+                    if (!primitive.isString || primitive.content.isEmpty()) invalid("SSE 消息身份无效")
+                    primitive.content
+                }
+                val committed = string(row, "commit_revision", required = true, nonempty = true)!!
+                if (!replayed || ids.isEmpty() || ids.toSet().size != ids.size || !isHistoryRevision(committed) ||
+                    compareRevision(committed, revision) > 0 || (inputId != null && inputId !in ids)) {
+                    invalid("SSE 提交回执无效")
+                }
+                AgentConversationTurnEvent(AgentHistoryTurnReceipt.Committed(client, server, ids, committed), epoch, revision, replayed, inputId)
+            }
+            else -> invalid("SSE 输入回执状态无效")
+        }
     }
 
     /** 事件业务字段与共同信封字段使用同一白名单检查。 */

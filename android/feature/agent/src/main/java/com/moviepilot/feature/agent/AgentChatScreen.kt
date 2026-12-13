@@ -631,7 +631,7 @@ fun AgentChatScreen(
                 Text("后台状态待确认", color = colors.textSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = margin, vertical = 4.dp))
             }
-            if (presentation.unconfirmedStart != null && !presentation.loading && !presentation.busy) {
+            if ((presentation.unconfirmedStart != null || presentation.pendingReceipts) && !presentation.loading && !presentation.busy) {
                 FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { controller.openSession(activeSessionId) }) { Text("重新读取") }
