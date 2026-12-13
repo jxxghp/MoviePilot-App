@@ -1185,6 +1185,116 @@ class AgentConversationControllerTest {
         assertNull(controller.state.value.unconfirmedStart)
     }
 
+    /** 首帧前发生中断，unknown 不退役。切换会话再回来只查询原轮次，提交后清空不能复活。 */
+    @Test fun unknownTurnSurvivesSwitchUntilCommittedEvenAfterDeletion() = scenario {
+        service.modern = true
+        assertTrue(controller.send(payload("问题")))
+        val main = stream(0)
+        main.close()
+        history(0).reply.complete(detail("s", "1", listOf(AgentHistoryTurnReceipt.Unknown(main.id()))))
+        until { !controller.state.value.busy }
+        assertEquals("问题", controller.messages.single().content)
+        assertTrue(controller.state.value.pendingReceipts)
+        controller.newSession("other")
+        assertEquals(listOf("s"), controller.state.value.pendingSessions)
+        controller.openSession("s")
+        val next = history(1)
+        assertEquals(listOf("问题"), controller.messages.map { it.content })
+        next.reply.complete(detail("s", "3", listOf(AgentHistoryTurnReceipt.Committed(main.id(), serverId, listOf("u"), "2"))))
+        until { !controller.state.value.loading }
+        assertFalse(controller.state.value.pendingReceipts)
+        assertTrue(controller.messages.isEmpty())
+        assertEquals(listOf(listOf(main.id()), listOf(main.id())), service.queries)
+        assertEquals(listOf("s"), service.preparations)
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 离页撤销选择回调展示，重入只能查原回执；没有用户气泡也要保留恢复入口。 */
+    @Test fun detachedCallbackKeepsReceiptWithoutStartingFollowup() = scenario {
+        service.modern = true
+        controller.openSession("s")
+        val card = AgentConversationCodec.message(obj("""{"id":"a","role":"assistant","createdAt":0,"choices":[{"id":"c","buttons":[{"label":"继续","callback_data":"cb"}]}]}"""))
+        history(0).reply.complete(detail("s", "1", rows = listOf(card)))
+        until { !controller.state.value.loading }
+        assertTrue(controller.choose("c", "a", "cb"))
+        val id = callback(0).payload.getValue("client_turn_id").jsonPrimitive.content
+        controller.detachPresentation(owner)
+        owner = controller.attachPresentation()
+        history(1).reply.complete(detail("s", "1", listOf(AgentHistoryTurnReceipt.Unknown(id)), listOf(card)))
+        until { !controller.state.value.busy }
+        assertTrue(controller.state.value.pendingReceipts)
+        assertNull(controller.state.value.unconfirmedStart)
+        controller.showServerHistory()
+        history(2).reply.complete(detail("s", "2", listOf(AgentHistoryTurnReceipt.Unknown(id))))
+        until { !controller.state.value.loading }
+        assertEquals(listOf(emptyList(), listOf(id), listOf(id)), service.queries)
+        assertFalse(controller.state.value.pendingReceipts)
+        assertTrue(service.preparations.isEmpty()); assertTrue(service.streams.isEmpty())
+        assertEquals(1, service.callbacks.size)
+    }
+
+    /** 主流先应用补充输入，ACK 后到；两个独立轮次保留原 UI 身份，历史提交后不重放。 */
+    @Test fun appliedSteeringBeforeAckBindsToIndependentInput() = scenario {
+        service.modern = true
+        controller.send(payload("主流"))
+        val first = stream(0)
+        first.emit("""{"type":"start","session_id":"s","assistant_message_id":"a","turn":${first.turn(serverId, "u")}}""")
+        until { controller.messages.last().id == "a" }
+        controller.send(payload("补充"))
+        val second = stream(1)
+        val userUi = controller.messages.last().uiId
+        first.emit("""{"type":"steering","status":"applied","message_id":"track","assistant_message_id":"a","display_message":{"id":"v","role":"user","createdAt":0,"content":"补充"},"continuation_message_id":"b","turn":${second.turn(steeringId, "v")}}""")
+        until { controller.messages.last().id == "b" || controller.state.value.noticeIsError }
+        assertEquals(listOf("u", "a", "v", "b"), controller.messages.map { it.id })
+        second.emit("""{"type":"start","session_id":"s","turn":${second.turn(steeringId)}}""", control = "steering")
+        second.emit("""{"type":"steering","status":"queued","message_id":"track","turn":${second.turn(steeringId)}}""", control = "steering")
+        second.emit("""{"type":"done"}""", control = "steering"); second.close()
+        first.emit("""{"type":"delta","content":"续答"}"""); first.emit("""{"type":"done"}"""); first.close()
+        val read = history(0)
+        assertEquals(listOf(first.id(), second.id()), service.queries.single())
+        assertEquals(listOf(first.id(), first.id(), second.id(), second.id()), controller.messages.map { it.localTurnId })
+        assertEquals("续答", controller.messages.last().content)
+        assertEquals(userUi, controller.messages[2].uiId)
+        val ui = controller.messages.map { it.uiId }
+        val snapshot = controller.messages.map { AgentConversationCodec.message(AgentConversationCodec.encodeMessage(it)) }
+        read.reply.complete(detail("s", "1", listOf(
+            AgentHistoryTurnReceipt.Committed(first.id(), serverId, listOf("u", "a"), "1"),
+            AgentHistoryTurnReceipt.Committed(second.id(), steeringId, listOf("v", "b"), "1"),
+        ), snapshot))
+        until { !controller.state.value.busy }
+        assertFalse(controller.state.value.pendingReceipts)
+        assertEquals(ui, controller.messages.map { it.uiId })
+        assertEquals(2, service.streams.size)
+    }
+
+    /** 普通聊天里的确认文本即使缺失轮次字段也不能按敏感控制请求移除。 */
+    @Test fun missingTurnWithoutControlHeaderKeepsConfirmationText() = scenario {
+        service.modern = true
+        controller.send(payload("确认"))
+        val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s"}""")
+        main.close()
+        history(0).reply.complete(detail("s", "0", listOf(AgentHistoryTurnReceipt.Unknown(main.id()))))
+        until { !controller.state.value.busy }
+        assertEquals("确认", controller.messages.single().content)
+        assertTrue(controller.state.value.pendingReceipts)
+        assertEquals(listOf(listOf(main.id())), service.queries)
+        assertEquals(1, service.streams.size)
+    }
+
+    /** 经过服务端明确标记的敏感控制帧不进入历史或回执队列。 */
+    @Test fun secretControlIsNotAnOrdinaryHistoryTurn() = scenario {
+        service.modern = true
+        controller.send(payload("取消"))
+        val main = stream(0)
+        main.emit("""{"type":"start","session_id":"s"}""", control = "secret-confirmation")
+        main.emit("""{"type":"done"}""", control = "secret-confirmation"); main.close()
+        until { !controller.state.value.busy && main.cancelled }
+        assertTrue(controller.messages.isEmpty())
+        assertFalse(controller.state.value.pendingReceipts)
+        assertTrue(service.queries.isEmpty())
+    }
+
     /** 场景只注入串行调度器和网络效果，核心模型及事件归约均用生产实现。 */
     private fun scenario(test: suspend Environment.() -> Unit) = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
@@ -1231,12 +1341,12 @@ class AgentConversationControllerTest {
     }
 
     /** 流效果替身只调度已构造的 FFI 帧，不模拟或替代生产网络分帧器。 */
-    private class Stream(val payload: JsonObject) {
+    private class Stream(val payload: JsonObject, private val historyHeader: String? = null) {
         val channel = Channel<NativeAgentSseFrame>(Channel.UNLIMITED)
         var cancelled = false
         /** 交付一帧，事件类型及控制头分别传给真实归约器。 */
         suspend fun emit(data: String, event: String = "message", control: String? = null) {
-            channel.send(NativeAgentSseFrame(SseEventFfi(event, data, null, data == "[DONE]"), control))
+            channel.send(NativeAgentSseFrame(SseEventFfi(event, data, null, data == "[DONE]"), control, historyHeader))
         }
         /** 以 HTTP EOF 或传输失败结束效果。 */
         fun close(error: Throwable? = null) { channel.close(error) }
@@ -1252,6 +1362,26 @@ class AgentConversationControllerTest {
     private class Service : AgentConversationService {
         @Volatile var current = true
         var ignoreHistoryCancellation = false
+        var modern = false
+        val preparations = mutableListOf<String>()
+        val queries = mutableListOf<List<String>>()
+        /** 切换合成服务声明；默认只支持旧服务。 */
+        override suspend fun historyVersion2Supported() = modern
+        /** 合成首次空实例，不把准备动作算作提交。 */
+        override suspend fun prepareVersion2History(sessionId: String): AgentConversationHistory {
+            preparations += sessionId
+            return detail(sessionId, "0")
+        }
+        /** 所有回执都必须由具体场景显式提供。 */
+        override suspend fun version2History(sessionId: String, requestedTurnIds: List<String>): AgentConversationHistory {
+            queries += requestedTurnIds
+            return history(sessionId)
+        }
+        /** 仅对该请求返回版本 2 确认头。 */
+        override fun version2Stream(payload: JsonObject): Flow<NativeAgentSseFrame> = flow {
+            val stream = Stream(payload, "2").also { streams += it }
+            try { for (frame in stream.channel) emit(frame) } finally { stream.cancelled = true }
+        }
         val streams = mutableListOf<Stream>()
         val histories = mutableListOf<History>()
         val callbacks = mutableListOf<Callback>()
@@ -1277,7 +1407,28 @@ class AgentConversationControllerTest {
         }
     }
 
+    /** 版本历史与事件的合成身份。 */
     companion object {
+        private const val epoch = "00000000-0000-4000-8000-000000000001"
+        private const val serverId = "00000000-0000-4000-8000-000000000002"
+        private const val steeringId = "00000000-0000-4000-8000-000000000003"
+
+        /** 合成经过版本校验的会话快照，默认不包含任何回执。 */
+        private fun detail(sessionId: String, revision: String, receipts: List<AgentHistoryTurnReceipt> = emptyList(),
+            rows: List<AgentConversationMessage> = emptyList()) = AgentConversationHistory(sessionId, rows.toMutableList(), false,
+                historyMetadata = AgentConversationHistoryMetadata(2, epoch, revision, receipts))
+
+        /** 读取生产分配的客户端输入身份。 */
+        private fun Stream.id() = payload.getValue("client_turn_id").jsonPrimitive.content
+
+        /** 按服务器的真实 start 和 steering 形状生成已准入轮次。 */
+        private fun Stream.turn(server: String, input: String? = null) = buildJsonObject {
+            put("client_turn_id", id()); put("server_turn_id", server); put("display_state", "accepted")
+            put("message_ids", JsonArray(emptyList())); put("commit_revision", JsonNull)
+            put("display_epoch", epoch); put("display_revision", "0"); put("replayed", false)
+            input?.let { put("input_message_id", it) }
+        }
+
         /** 等待可观察状态，超时直接使案例失败。 */
         private suspend fun until(predicate: () -> Boolean) { withTimeout(3_000) { while (!predicate()) yield() } }
         /** 创建合成输入，不读取真实账号或本地服务资料。 */

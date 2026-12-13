@@ -25,6 +25,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
@@ -52,7 +53,21 @@ data class NativeHttpResponse(
 )
 
 /** Agent 业务帧保留真实响应控制头，避免 ACK 通道被误当成助手正文流。 */
-data class NativeAgentSseFrame(val event: SseEventFfi, val controlHeader: String?)
+data class NativeAgentSseFrame(
+    val event: SseEventFfi, val controlHeader: String?, val historyHeader: String? = null,
+)
+
+/** 业务输入交付后即使断线也只允许读取历史，禁止网络库重放请求体。 */
+private class AgentInputBody(private val source: RequestBody) : RequestBody() {
+    /** 沿用原 JSON 的媒体类型。 */
+    override fun contentType() = source.contentType()
+    /** 保留原始字节数，避免改用分块传输。 */
+    override fun contentLength() = source.contentLength()
+    /** 消息及选择只允许在首次发送时写出。 */
+    override fun isOneShot() = true
+    /** 交给原始编码器写入完整正文。 */
+    override fun writeTo(sink: okio.BufferedSink) = source.writeTo(sink)
+}
 
 /** 单次图片 Call 的实例和 Bearer 快照，后续代理重试与重定向不重新读取全局 Provider。 */
 private data class NativeImageRequest(val serverUrl: String?, val token: String?)
@@ -552,6 +567,7 @@ class NativeHttpTransport(
         readTimeoutSeconds: Long? = null,
         callTimeoutSeconds: Long? = null,
         cancellable: Boolean = false,
+        singleDelivery: Boolean = false,
         authFailureHandlerOverride: (() -> Unit)? = null,
         cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
     ): NativeHttpResponse {
@@ -563,7 +579,9 @@ class NativeHttpTransport(
                 reqBuilder.header("Authorization", "Bearer $token")
             }
             extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-            val requestBody = body?.toRequestBody(contentType.toMediaType())
+            val requestBody = body?.toRequestBody(contentType.toMediaType())?.let {
+                if (singleDelivery) AgentInputBody(it) else it
+            }
             when (method.uppercase()) {
                 "GET" -> reqBuilder.get()
                 "POST" -> reqBuilder.post(requestBody ?: "".toRequestBody(contentType.toMediaType()))
@@ -600,7 +618,10 @@ class NativeHttpTransport(
                                 NativeHttpResponse(
                                     status = resp.code,
                                     body = bodyText,
-                                    headers = resp.headers.names().associateWith { resp.headers[it].orEmpty() },
+                                    headers = resp.headers.names().associateWith {
+                                        if (it.equals("X-MoviePilot-Agent-History", true)) resp.headers(it).singleOrNull().orEmpty()
+                                        else resp.headers[it].orEmpty()
+                                    },
                                 )
                             }
                             if (continuation.isActive) continuation.resume(snapshot)
@@ -715,9 +736,12 @@ class NativeHttpTransport(
         bodyJson: String,
         authFailureHandler: () -> Unit,
         cookieRequest: NativeCookieRequest = captureCookieRequest(url, token),
+        extraHeaders: Map<String, String> = emptyMap(),
+        requiredHistoryVersion: String? = null,
     ): Flow<NativeAgentSseFrame> = streamSseFrames(
-        url, token, bodyJson, mapOf("X-MoviePilot-Agent-Interaction" to "1"),
+        url, token, bodyJson, mapOf("X-MoviePilot-Agent-Interaction" to "1") + extraHeaders,
         authFailureHandler, requireEventStream = true, cookieRequest = cookieRequest,
+        requiredHistoryVersion = requiredHistoryVersion,
     )
 
     /**
@@ -732,6 +756,7 @@ class NativeHttpTransport(
         onAuthFailure: (() -> Unit)?,
         requireEventStream: Boolean,
         cookieRequest: NativeCookieRequest,
+        requiredHistoryVersion: String? = null,
     ): Flow<NativeAgentSseFrame> = callbackFlow {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -742,7 +767,8 @@ class NativeHttpTransport(
         }
         extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (bodyJson != null) {
-            reqBuilder.post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            val body = bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType())
+            reqBuilder.post(if (requireEventStream) AgentInputBody(body) else body)
         } else {
             reqBuilder.get()
         }
@@ -762,7 +788,11 @@ class NativeHttpTransport(
                             ?.substringBefore(';')?.trim()?.equals("text/event-stream", ignoreCase = true) != true) {
                         throw IllegalStateException("智能助手返回了非流式响应，请重新打开会话记录。")
                     }
-                    val controlHeader = response.header("X-MoviePilot-Agent-Control")
+                    val historyHeader = response.headers("X-MoviePilot-Agent-History").singleOrNull()
+                    if (requiredHistoryVersion != null && historyHeader != requiredHistoryVersion) {
+                        throw IllegalStateException("智能助手历史版本确认无效，请重新打开会话记录。")
+                    }
+                    val controlHeader = response.headers("X-MoviePilot-Agent-Control").singleOrNull()
                     val bodyStream = response.body?.byteStream()
                         ?: throw IllegalStateException("SSE 响应缺少正文")
                     RustCoreBridge.createSseParser().use { parser ->
@@ -770,11 +800,11 @@ class NativeHttpTransport(
                             while (true) {
                                 val line = reader.readLine() ?: break
                                 for (event in parser.pushChunk("$line\n")) {
-                                    send(NativeAgentSseFrame(event, controlHeader))
+                                    send(NativeAgentSseFrame(event, controlHeader, historyHeader))
                                 }
                             }
                         }
-                        for (event in parser.finish()) send(NativeAgentSseFrame(event, controlHeader))
+                        for (event in parser.finish()) send(NativeAgentSseFrame(event, controlHeader, historyHeader))
                     }
                 }
                 close()

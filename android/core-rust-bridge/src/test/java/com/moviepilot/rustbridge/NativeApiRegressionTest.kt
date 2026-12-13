@@ -3129,6 +3129,7 @@ class NativeApiRegressionTest {
             }
             val repo = repository(); api.login(repo, "a")
             requests.clear()
+            /** 重建两个插件列表缓存，逐项隔离变更操作的失效范围。 */
             fun seed() {
                 repo.cachedInstalledPlugins = listOf(PluginItemDto(id = "Demo"))
                 repo.cachedMarketPlugins = listOf(PluginItemDto(id = "Demo"))
@@ -4595,6 +4596,7 @@ class NativeApiRegressionTest {
                         assertEquals("done", other.tools.single().status)
                     }
                     val expectedRequests = listOf(
+                        "GET" to "/a/api/v1/message/agent/history-capabilities",
                         "GET" to "/a/api/v1/message/agent/sessions/session",
                         "POST" to "/a/api/v1/message/agent/stream",
                         "POST" to "/a/api/v1/message/agent/stream",
@@ -4643,7 +4645,10 @@ class NativeApiRegressionTest {
                     awaitAgentControllerState(controller, dispatcher) { !controller.state.value.busy }
                     withContext(dispatcher) {
                         assertEquals(listOf("main", "前段后段"), controller.messages.map { it.content })
-                        assertEquals(1, api.requests.count { it.second.contains("/message/agent/") })
+                        assertEquals(listOf(
+                            "GET" to "/a/api/v1/message/agent/history-capabilities",
+                            "POST" to "/a/api/v1/message/agent/stream",
+                        ), api.requests.filter { it.second.contains("/message/agent/") })
                         controller.newSession("fresh")
                         assertNull(repo.lastAgentSessionId(snapshot))
                     }
@@ -4702,6 +4707,7 @@ class NativeApiRegressionTest {
                     }
                     val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
                     assertEquals(listOf(
+                        "GET" to "/a/api/v1/message/agent/history-capabilities",
                         "GET" to "/a/api/v1/message/agent/sessions/session",
                         "POST" to "/a/api/v1/message/agent/stream",
                         "POST" to "/a/api/v1/message/agent/sessions/session/stop",
@@ -4771,8 +4777,9 @@ class NativeApiRegressionTest {
                     }
                     val agentRequests = api.requests.filter { it.second.contains("/message/agent/") }
                     assertEquals(1, agentRequests.count { it.first == "POST" })
-                    assertEquals(3 + (if (initial) 1 else 0) + failures.size, agentRequests.count { it.first == "GET" })
-                    assertTrue(agentRequests.all { it.second.endsWith("/stream") || it.second.endsWith("/sessions/session") })
+                    assertEquals(1, agentRequests.count { it.second.endsWith("/history-capabilities") })
+                    assertEquals(4 + (if (initial) 1 else 0) + failures.size, agentRequests.count { it.first == "GET" })
+                    assertTrue(agentRequests.all { it.second.endsWith("/history-capabilities") || it.second.endsWith("/stream") || it.second.endsWith("/sessions/session") })
                 } finally { withContext(dispatcher) { controller.dispose() } }
             }
         }
@@ -4860,12 +4867,111 @@ class NativeApiRegressionTest {
                         val requests = api.requests.filter { it.second.contains("/message/agent/") }
                         assertEquals(listOf(
                             "POST" to "/a/api/v1/message/agent/sessions/session/stop",
+                            "GET" to "/a/api/v1/message/agent/history-capabilities",
                             "GET" to "/a/api/v1/message/agent/sessions/session",
                             "GET" to "/a/api/v1/message/agent/sessions/session",
                         ), requests)
                         assertEquals(1, api.maxHistoryInFlight.get())
                     } finally { withContext(dispatcher) { c.dispose() } }
                 }
+            }
+        }
+    }
+
+    /** 真实回环网络覆盖首次 prepare、独立反馈与续流、回执确认、别名重入和无写入恢复。 */
+    @Test fun agentVersionedRecoveryOverHttp() = runBlocking {
+        java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { dispatcher ->
+            ApiFixture().use { api ->
+                val repo = repository(); api.login(repo, "a")
+                val snapshot = repo.agentConversationSession.value!!
+                val controller = repo.agentConversationController(snapshot, "seed", dispatcher)!!
+                val header = "X-MoviePilot-Agent-History"
+                val epoch = "00000000-0000-4000-8000-000000000001"
+                val ids = CopyOnWriteArrayList<String>()
+                val calls = CopyOnWriteArrayList<String>()
+                val server = "00000000-0000-4000-8000-000000000003"
+                val second = "00000000-0000-4000-8000-000000000004"
+                val card = agentHistoryEnvelope().substringAfter("\"messages\":[").substringBeforeLast("]}}")
+                /** 将指定客户端的提交与同一快照版本绑定。 */
+                fun committed(id: String, revision: Int, messageIds: String) =
+                    """{"client_turn_id":"$id","server_turn_id":"$server","display_state":"committed","message_ids":[$messageIds],"commit_revision":"$revision"}"""
+                /** 将一次快照中的展示数组与查询回执一起发送。 */
+                fun detail(revision: Int, receipts: String, messages: String) =
+                    """{"success":true,"message":"","data":{"session_id":"session","client_session_id":"seed","is_processing":false,"messages":[$messages],"history_meta":{"version":2,"display_epoch":"$epoch","display_revision":"$revision","turn_receipts":[$receipts]}}}"""
+                api.route = { exchange ->
+                    val endpoint = exchange.requestURI.path.substringAfter("/message/agent/")
+                    calls.add(exchange.requestMethod + " " + endpoint)
+                    val version = exchange.requestHeaders.entries.singleOrNull { it.key.equals(header, true) }?.value
+                    val content = exchange.requestBody.bufferedReader().readText()
+                    if (endpoint != "history-capabilities") {
+                        assertEquals(listOf("2"), version)
+                        exchange.responseHeaders.add(header, "2")
+                    }
+                    when (endpoint) {
+                        "history-capabilities" -> {
+                            assertNull(version)
+                            exchange.reply(200, """{"success":true,"message":"","data":{"history_versions":[2]}}""")
+                        }
+                        "sessions/prepare" -> {
+                            assertEquals("""{"session_id":"seed"}""", content)
+                            exchange.reply(200, detail(0, "", ""))
+                        }
+                        "stream", "callback" -> {
+                            val body = Json.parseToJsonElement(content).jsonObject
+                            assertEquals(epoch, body.getValue("expected_display_epoch").jsonPrimitive.content)
+                            assertEquals("session", body.getValue("session_id").jsonPrimitive.content)
+                            val id = body.getValue("client_turn_id").jsonPrimitive.content
+                            assertTrue(AgentConversationCodec.isHistoryUuid(id)); assertTrue(ids.addIfAbsent(id))
+                            if (endpoint == "callback") {
+                                val meta = """{"version":2,"display_epoch":"$epoch","display_revision":"2","turn_receipts":[${committed(id, 2, "\"selection\"")}]}"""
+                                exchange.reply(200, agentCallbackEnvelope().dropLast(2) +
+                                    ""","selection_message_id":"selection","history_meta":$meta}}""")
+                            } else {
+                                val first = ids.size == 1
+                                assertEquals(first.toString(), body.getValue("echo_user").jsonPrimitive.content)
+                                val input = if (first) ""","input_message_id":"u"""" else ""
+                                val turn = """{"client_turn_id":"$id","server_turn_id":"$server","display_state":"accepted","message_ids":[],"commit_revision":null,"display_epoch":"$epoch","display_revision":"${ids.size - 1}","replayed":false$input}"""
+                                exchange.responseHeaders.add("Content-Type", "text/event-stream")
+                                exchange.reply(200, """data: {"type":"start","session_id":"session","assistant_message_id":"wire${ids.size}","turn":$turn}""" +
+                                    "\n\ndata: {\"type\":\"delta\",\"content\":\"本地\"}\n\ndata: {\"type\":\"done\"}\n\n")
+                            }
+                        }
+                        "sessions/session" -> {
+                            if (ids.size == 1) {
+                                assertEquals("client_turn_id=" + ids[0], exchange.requestURI.query)
+                                exchange.reply(200, detail(1, committed(ids[0], 1, "\"u\",\"assistant\""),
+                                    """{"id":"u","role":"user","createdAt":0,"content":"已保存"},$card"""))
+                            } else if (exchange.requestURI.query == "client_turn_id=" + ids.last()) {
+                                exchange.reply(200, detail(3, committed(ids.last(), 3, "\"wire3\""),
+                                    """{"id":"wire3","role":"assistant","createdAt":1,"content":"最终答复"}"""))
+                            } else {
+                                assertEquals("client_turn_id=" + ids.first() + "&client_turn_id=$second", exchange.requestURI.query)
+                                exchange.reply(200, detail(4, listOf(ids.first(), second).joinToString(",") {
+                                    """{"client_turn_id":"$it","display_state":"unknown"}"""
+                                }, ""))
+                            }
+                        }
+                        else -> error("不应发送 $endpoint")
+                    }
+                }
+                try {
+                    withContext(dispatcher) {
+                        controller.attachPresentation()
+                        assertTrue(controller.send(buildJsonObject { put("text", "输入") }))
+                    }
+                    awaitAgentControllerState(controller, dispatcher) { controller.messages.firstOrNull()?.content == "已保存" }
+                    withContext(dispatcher) {
+                        assertEquals("session", repo.lastAgentSessionId(snapshot))
+                        assertNull(controller.state.value.unconfirmedStart)
+                        assertTrue(controller.choose("choice", controller.messages[1].uiId, "encoded"))
+                    }
+                    awaitAgentControllerState(controller, dispatcher) { controller.messages.singleOrNull()?.content == "最终答复" }
+                    assertEquals(3, ids.size)
+                    val read = repo.agentConversationService(snapshot).version2History("session", listOf(ids.first(), second))
+                    assertEquals(2, read.historyMetadata!!.turnReceipts.size)
+                    assertEquals(listOf("GET history-capabilities", "POST sessions/prepare", "POST stream", "GET sessions/session",
+                        "POST callback", "POST stream", "GET sessions/session", "GET sessions/session"), calls.toList())
+                } finally { withContext(dispatcher) { controller.dispose() } }
             }
         }
     }

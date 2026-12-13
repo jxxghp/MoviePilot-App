@@ -78,6 +78,103 @@ class AgentConversationCodecTest {
         assertFalse(minimal.containsKey("choice_selection")); assertFalse(minimal.containsKey("thinking"))
     }
 
+    /** 版本历史回执必须与有序请求集合完全对应，并校验同快照提交水位。 */
+    @Test fun versionedHistoryBindsOrderedReceiptsAndWatermarks() {
+        val first = "00000000-0000-4000-8000-000000000001"
+        val second = "00000000-0000-4000-8000-000000000002"
+        val third = "00000000-0000-4000-8000-000000000003"
+        val serverOne = "00000000-0000-4000-8000-000000000011"
+        val serverTwo = "00000000-0000-4000-8000-000000000012"
+        val epoch = "00000000-0000-4000-8000-000000000099"
+        val source = parse("""{"session_id":"s","messages":[],"is_processing":false,"history_meta":{"version":2,"display_epoch":"$epoch","display_revision":"10","turn_receipts":[{"client_turn_id":"$first","display_state":"unknown"},{"client_turn_id":"$second","display_state":"accepted","server_turn_id":"$serverOne","message_ids":[],"commit_revision":null},{"client_turn_id":"$third","display_state":"committed","server_turn_id":"$serverTwo","message_ids":["input-3","assistant-3"],"commit_revision":"9"}]}}""")
+        val history = AgentConversationCodec.history(source, listOf(first, second, third))
+        assertEquals(2, history.historyMetadata?.version)
+        assertEquals(epoch, history.historyMetadata?.displayEpoch)
+        assertEquals("10", history.historyMetadata?.displayRevision)
+        assertTrue(history.historyMetadata?.turnReceipts?.get(0) is AgentHistoryTurnReceipt.Unknown)
+        assertTrue(history.historyMetadata?.turnReceipts?.get(1) is AgentHistoryTurnReceipt.Accepted)
+        assertTrue(history.historyMetadata?.turnReceipts?.get(2) is AgentHistoryTurnReceipt.Committed)
+        rejects { AgentConversationCodec.history(source, listOf(first, third, second)) }
+        rejects { AgentConversationCodec.history(source, listOf(first, second)) }
+        rejects { AgentConversationCodec.history(source) }
+        rejects {
+            val meta = source.jsonObject.getValue("history_meta").jsonObject
+            val receipts = meta.getValue("turn_receipts").jsonArray.toMutableList()
+            receipts[0] = JsonObject(receipts[0].jsonObject + ("server_turn_id" to JsonPrimitive(serverOne)))
+            AgentConversationCodec.history(JsonObject(source.jsonObject + ("history_meta" to JsonObject(meta + ("turn_receipts" to JsonArray(receipts))))), listOf(first, second, third))
+        }
+        rejects {
+            val meta = source.jsonObject.getValue("history_meta").jsonObject
+            val receipts = meta.getValue("turn_receipts").jsonArray.toMutableList()
+            val committed = receipts[2].jsonObject + ("commit_revision" to JsonPrimitive("11"))
+            receipts[2] = JsonObject(committed)
+            AgentConversationCodec.history(JsonObject(source.jsonObject + ("history_meta" to JsonObject(meta + ("turn_receipts" to JsonArray(receipts))))), listOf(first, second, third))
+        }
+    }
+
+    /** SSE 准入回执必须具备规范身份；提交型流事件只能来自显式回放。 */
+    @Test fun versionedTurnEventsRequireReplayForCommittedReceipt() {
+        val client = "00000000-0000-4000-8000-000000000001"
+        val server = "00000000-0000-4000-8000-000000000002"
+        val epoch = "00000000-0000-4000-8000-000000000003"
+        val accepted = parse("""{"type":"start","session_id":"s","turn":{"client_turn_id":"$client","display_state":"accepted","server_turn_id":"$server","message_ids":[],"commit_revision":null,"display_epoch":"$epoch","display_revision":"7","replayed":false}}""")
+        assertEquals(client, AgentConversationCodec.validateEvent("start", accepted, versioned = true).historyTurn?.receipt?.clientTurnId)
+        val committed = JsonObject(accepted + ("turn" to parse("""{"client_turn_id":"$client","display_state":"committed","server_turn_id":"$server","message_ids":["input"],"commit_revision":"7","display_epoch":"$epoch","display_revision":"7","replayed":true}""")))
+        assertTrue(AgentConversationCodec.validateEvent("start", committed, versioned = true).historyTurn?.receipt is AgentHistoryTurnReceipt.Committed)
+        val invalid = JsonObject(committed + ("turn" to JsonObject(committed.getValue("turn").jsonObject + ("replayed" to JsonPrimitive(false)))))
+        rejects { AgentConversationCodec.validateEvent("start", invalid, versioned = true) }
+    }
+
+    /** 逐条执行 v2 的接收端黄金合同，负例必须由生产校验拒绝。 */
+    @Test fun versionedSharedReceptionContracts() {
+        val fixture = javaClass.classLoader!!.getResourceAsStream("contracts/agent-conversation-v2.json")!!
+            .bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+        val client = "00000000-0000-4000-8000-000000000002"
+        val epoch = "00000000-0000-4000-8000-000000000001"
+        var count = 0
+        for (element in fixture.getValue("cases").jsonArray) {
+            val row = element.jsonObject
+            val schema = row.getValue("schema").jsonPrimitive.content
+            val type = schema.substringAfterLast('/')
+            val modern = schema.startsWith("agent-conversation-v2")
+            if (type !in setOf("Capabilities", "TurnReceipt", "HistoryMeta", "SessionDetail", "Turn", "CommittedTurn",
+                    "Event", "SSEFrame", "CallbackResponse", "HistoryQuery")) continue
+            val value = row.getValue("instance").jsonObject
+            val success = runCatching {
+                when (type) {
+                    "Capabilities" -> AgentConversationCodec.supportsVersion2(value)
+                    "HistoryQuery" -> AgentConversationCodec.validateQuery(value["client_turn_id"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
+                    "SessionDetail", "HistoryMeta", "TurnReceipt" -> {
+                        val meta = when (type) {
+                            "TurnReceipt" -> buildJsonObject {
+                                put("version", 2); put("display_epoch", epoch); put("display_revision", "12")
+                                put("turn_receipts", JsonArray(listOf(value)))
+                            }
+                            "HistoryMeta" -> value
+                            else -> value["history_meta"]?.jsonObject
+                        }
+                        val ids = meta?.get("turn_receipts")?.jsonArray.orEmpty().map { it.jsonObject.getValue("client_turn_id").jsonPrimitive.content }
+                        if (type == "SessionDetail") AgentConversationCodec.history(value, if (modern) ids else null)
+                        else AgentConversationCodec.validateHistoryMetadata(requireNotNull(meta), ids)
+                    }
+                    "Turn", "CommittedTurn" -> AgentConversationCodec.validateEvent("start", buildJsonObject {
+                        put("type", "start"); put("session_id", "session-fixture"); put("turn", value)
+                    }, true)
+                    "Event", "SSEFrame" -> {
+                        val event = value["data"]?.jsonObject ?: value
+                        val kind = (event["type"] ?: value.getValue("event")).jsonPrimitive.content
+                        AgentConversationCodec.validateEvent(kind, event, modern)
+                    }
+                    "CallbackResponse" -> AgentConversationCallbacks.decodeVersionedEnvelope(value, client, epoch, "10")
+                }
+            }
+            assertEquals(row.getValue("id").jsonPrimitive.content + " " + success.exceptionOrNull(),
+                row.getValue("valid").jsonPrimitive.boolean, success.isSuccess)
+            count++
+        }
+        assertEquals(59, count)
+    }
+
     /** typed 变更覆盖旧 raw 值，清空原有可空字段写 null，而非恢复旧值。 */
     @Test fun typedEditsOverridePreservedOptionalFields() {
         val message = AgentConversationCodec.message(parse("""{"id":"a","role":"assistant","createdAt":0,"steering_message_id":"old","choices":[{"id":"c","title":"old","selected_value":"old"}]}"""))
@@ -152,13 +249,15 @@ class AgentConversationCodecTest {
     @Test fun cloningKeepsLocalFlagsAndIndependentCollections() {
         val current = populated()
         current.uiId = "local-only"
+        current.localTurnId = "local-turn"
         current.tools[0].structured = true
         val copy = AgentConversationCodec.cloneMessage(current)
-        assertEquals("local-only", copy.uiId); assertTrue(copy.tools[0].structured)
+        assertEquals("local-only", copy.uiId); assertEquals("local-turn", copy.localTurnId)
+        assertTrue(copy.tools[0].structured)
         copy.tools[0].message = "新工具"; copy.choices[0].buttons.clear()
         assertEquals("工具", current.tools[0].message); assertEquals(1, current.choices[0].buttons.size)
         val wire = AgentConversationCodec.encodeMessage(current)
-        assertFalse(wire.containsKey("uiId")); assertFalse(wire.getValue("tools").jsonArray[0].jsonObject.containsKey("structured"))
+        assertFalse(wire.containsKey("localTurnId")); assertFalse(wire.containsKey("uiId")); assertFalse(wire.getValue("tools").jsonArray[0].jsonObject.containsKey("structured"))
     }
 
     /** 历史缺少 busy、额外字段、错误元数据或嵌套坏消息都应失败。 */

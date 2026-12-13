@@ -109,9 +109,11 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
     fun applyEnvelope(
         raw: JsonElement,
         transaction: AgentConversationCallbackTransaction,
+        feedbackTurnId: String? = null,
     ): AgentConversationCallbackOutcome {
         if (!isCurrent(transaction)) return AgentConversationCallbackOutcome("rejected")
-        val receipt = decodeEnvelope(raw)
+        val (receipt, revision) = if (feedbackTurnId == null) decodeEnvelope(raw) to null
+            else decodeVersionedEnvelope(raw, feedbackTurnId, checkNotNull(adapter.historyEpoch), checkNotNull(adapter.historyRevision))
         if (!receipt.success) {
             cancel(transaction)
             return AgentConversationCallbackOutcome("businessFailure", message = receipt.message)
@@ -161,6 +163,7 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
                 selected?.let { put("choice_selection", it) }
             },
         )
+        revision?.let(adapter::observeCallback)
         message.choices[cardIndex] = choice
         consumed.add(transaction.choiceId)
         transactions.remove(transaction.choiceId)
@@ -200,6 +203,37 @@ class AgentConversationCallbacks(private val adapter: AgentConversationAdapter) 
 
     /** 无网络依赖的严格回执解码入口，可与生产事务共用合同测试。 */
     companion object {
+        /** 现代反馈必须证明本轮选择已经落库，传统按钮只转换为文本，不伪造回执。 */
+        internal fun decodeVersionedEnvelope(
+            raw: JsonElement, clientId: String, epoch: String, revision: String,
+        ): Pair<AgentConversationCallbackReceipt, String?> {
+            val envelope = objectValue(raw)
+            if (!boolean(envelope, "success")) {
+                if (envelope["data"] != JsonNull || string(envelope, "message").isEmpty()) invalid()
+                return decodeEnvelope(envelope) to null
+            }
+            val data = objectValue(envelope["data"] ?: invalid())
+            val normalized = data.toMutableMap()
+            var next: String? = null
+            if (boolean(data, "traditional")) {
+                onlyKeys(data, setOf("message", "traditional", "display_message", "original_message_id", "original_chat_id"))
+                normalized["already_selected"] = JsonPrimitive(false)
+                if (data["display_message"] == null || data["display_message"] == JsonNull) {
+                    normalized["display_message"] = JsonPrimitive("")
+                }
+            } else {
+                val meta = AgentConversationCodec.validateHistoryMetadata(normalized.remove("history_meta") ?: invalid(), listOf(clientId))
+                val receipt = meta.turnReceipts.single() as? AgentHistoryTurnReceipt.Committed ?: invalid()
+                val selectionId = string(data, "selection_message_id")
+                if (meta.displayEpoch != epoch || AgentConversationCodec.compareRevision(meta.displayRevision, revision) < 0 ||
+                    selectionId !in receipt.messageIds || data["choice_selection"] !is JsonObject ||
+                    data["feedback"] !is JsonObject || string(data, "session_id").isBlank()) invalid()
+                normalized.remove("selection_message_id")
+                next = meta.displayRevision
+            }
+            return decodeEnvelope(JsonObject(envelope + ("data" to JsonObject(normalized)))) to next
+        }
+
         /** 成功信封必须含完整数据，业务失败只能带省略或 null 数据。 */
         fun decodeEnvelope(raw: JsonElement): AgentConversationCallbackReceipt {
             val envelope = objectValue(raw)
