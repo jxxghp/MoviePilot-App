@@ -394,6 +394,9 @@ fun DiscoverScreen(
                         itemId = ep.itemId,
                         server = epSrv,
                     ),
+                    seriesName = seriesPrefix,
+                    seasonNumber = ep.seasonNumber,
+                    episodeNumber = epNum,
                 )
             }
         } else {

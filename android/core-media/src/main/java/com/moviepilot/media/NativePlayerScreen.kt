@@ -80,7 +80,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -5596,6 +5598,10 @@ private fun VideoTopBarOverlay(
     }
     val resizeModeLabel = VIDEO_RESIZE_MODES.getOrElse(ui.resizeModeIndex) { VIDEO_RESIZE_MODES[0] }.second
     val speedLabel = controller.speeds.getOrNull(controller.speedIndex)?.let { "${it}x" } ?: "1.0x"
+    // 左上角显示剧名 + 季集号，避免只看到剧名。
+    val headerTitle = remember(request.title, request.seriesName, request.seasonNumber, request.episodeNumber) {
+        playerHeaderTitle(request)
+    }
     Row(
         modifier = modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
@@ -5605,7 +5611,7 @@ private fun VideoTopBarOverlay(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         VideoIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", { controller.closeVideoCleanly() })
-        Text(request.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+        Text(headerTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!isLoading) {
             // 蓝光菜单画面（含浮在正片上的菜单）禁用旋转/小窗/投屏，避免把菜单当普通视频处理。
@@ -6196,6 +6202,42 @@ private fun VideoChapterRightDrawer(
     }
 }
 
+/** 选集行展示信息：S01E01 标签 + 去掉剧名后的分集名。 */
+private data class EpisodeRowMeta(val label: String?, val name: String)
+
+private val EPISODE_TITLE_PATTERN = Regex(
+    """^\s*(.*?)\s*(S\d{1,2}\s*E\d{1,3}|E\d{1,3})\s*(?:[·•\-–—:|｜]\s*)?(.*)$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun episodeRowMeta(request: MediaPlaybackRequest): EpisodeRowMeta {
+    val matched = EPISODE_TITLE_PATTERN.find(request.title)
+    val label = when {
+        request.seasonNumber != null && request.episodeNumber != null ->
+            "S%02dE%02d".format(request.seasonNumber, request.episodeNumber)
+        matched != null -> matched.groupValues[2].replace(" ", "").uppercase()
+        else -> null
+    }
+    val name = matched?.groupValues?.get(3)?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?: request.title.trim()
+    return EpisodeRowMeta(label, name)
+}
+
+/** 播放器左上角标题：剧名 + S01E01 + 集名，剧名缺失时用标题里的前缀兜底。 */
+private fun playerHeaderTitle(request: MediaPlaybackRequest): String {
+    val meta = episodeRowMeta(request)
+    val label = meta.label ?: return request.title
+    val matched = EPISODE_TITLE_PATTERN.find(request.title)
+    val series = request.seriesName?.takeIf { it.isNotBlank() }
+        ?: matched?.groupValues?.get(1)?.trim()
+            ?.trimEnd('·', '-', ':', '：', '|', '｜', ' ')
+            ?.takeIf { it.isNotBlank() }
+        ?: request.title
+    val name = meta.name.takeIf { it.isNotBlank() && it != series && it != request.title }
+    return listOfNotNull(series, label, name).joinToString(" · ")
+}
+
 /** 展示原有播放队列，分卷条目使用选段标题并保留后续剧集。 */
 @Composable
 private fun VideoQueueRightDrawer(
@@ -6206,6 +6248,19 @@ private fun VideoQueueRightDrawer(
     onDismiss: () -> Unit,
 ) {
     val list = request.queue.ifEmpty { listOf(request) }
+    val listState = rememberLazyListState()
+    // 打开选集时把当前集滚到视口中间，方便直接选上一集/下一集。
+    LaunchedEffect(visible, request.queueIndex, list.size) {
+        if (!visible || list.isEmpty()) return@LaunchedEffect
+        val target = request.queueIndex.coerceIn(list.indices)
+        listState.scrollToItem(target)
+        val layoutInfo = listState.layoutInfo
+        val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target } ?: return@LaunchedEffect
+        val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+        val itemCenter = item.offset + item.size / 2
+        val delta = itemCenter - viewportCenter
+        if (delta != 0) listState.scrollBy(delta.toFloat())
+    }
     VideoRightSideDrawer(
         visible = visible,
         title = "${if (request.partGroupId != null) "选段" else "选集"} (${list.size})",
@@ -6213,6 +6268,7 @@ private fun VideoQueueRightDrawer(
         onDismiss = onDismiss,
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -6229,7 +6285,6 @@ private fun VideoQueueRightDrawer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // 标题本身已带 E01 / S01E01，这里不再重复集号。
                     // 分集剧照：优先取队列项的 artworkUrl，缺图时用播放占位。
                     Box(
                         modifier = Modifier
@@ -6256,16 +6311,27 @@ private fun VideoQueueRightDrawer(
                             )
                         }
                     }
+                    // 用 S01E01 替代剧名，集名占用更多横向空间；视频不再显示服务器信息。
+                    val rowMeta = episodeRowMeta(ep)
                     Column(modifier = Modifier.weight(1f)) {
+                        if (rowMeta.label != null) {
+                            Text(
+                                text = rowMeta.label,
+                                color = if (current) Color(0xFF4DD0E1) else Color.White.copy(alpha = 0.56f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
                         Text(
-                            text = ep.title,
+                            text = rowMeta.name,
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (ep.subtitle.isNotBlank()) {
+                        if (ep.isAudio && ep.subtitle.isNotBlank()) {
                             Text(ep.subtitle, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -6595,8 +6661,6 @@ private fun SubtitleAdjustContent(
             }
             if (!isMpvActive) {
                 SubtitleAdjustHint("当前为原生内核，时间差需切换到 MPV 内核后可用", warning = true)
-            } else {
-                SubtitleAdjustHint("右侧让字幕提前、左侧让字幕延后；退出本次播放后自动归零")
             }
         }
 

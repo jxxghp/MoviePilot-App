@@ -1843,6 +1843,9 @@ fun MediaSeasonDetailScreen(
                     server = srv.orEmpty(),
                     queueIndex = idx,
                     lazySpec = QueueTrackSpec.MediaServerItem(itemId = qid, server = srv.orEmpty()),
+                    seriesName = seriesItem.title,
+                    seasonNumber = seasonNum,
+                    episodeNumber = epNum,
                 )
             }
             val manifest = repository.fetchVideoStreamInfo(targetItemId, srv)
