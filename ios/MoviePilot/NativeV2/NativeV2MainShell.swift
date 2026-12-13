@@ -3531,6 +3531,7 @@ struct NativeMediaArtwork: View {
   let maximumWidth: Int
   var useCookies: Bool = false
   var contentMode: ContentMode = .fill
+  var alignment: Alignment = .center
   var onImageResolved: ((UIImage) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
   @State private var image: NativeImageAsset?
@@ -3553,7 +3554,7 @@ struct NativeMediaArtwork: View {
           placeholder
         }
       }
-      .frame(width: bounds.size.width, height: bounds.size.height)
+      .frame(width: bounds.size.width, height: bounds.size.height, alignment: alignment)
       .clipped()
     }
     .task(id: key) { await load(for: key) }

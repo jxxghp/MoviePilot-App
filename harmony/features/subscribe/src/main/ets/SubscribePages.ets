@@ -1,5 +1,7 @@
 import { pasteboard } from '@kit.BasicServicesKit';
+import { image } from '@kit.ImageKit';
 import { SubscribeAirTimeLine } from './SubscribeAirTimeLine';
+import { SubscribeCardBackdropSpec, SubscribePosterTone } from './SubscribePosterTone';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -2450,90 +2452,16 @@ export struct HarmonySubscriptionsPage {
               ForEach(this.filteredItems(), (sub: MpSubscribeItem) => {
                 GridItem() {
                   Column() {
-                    CinematicPanel({ panelPadding: 13, cornerRadius: 18, interactive: true }) {
-                      Row({ space: 12 }) {
-                        Column() {
-                          if (sub.posterUrl.length > 0) {
-                            MpRemoteImage({
-                              src: sub.posterUrl,
-                              imgWidth: 72,
-                              imgHeight: 106,
-                              imgRadius: 12,
-                              placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                            })
-                          } else {
-                            Column()
-                              .width(72)
-                              .height(106)
-                              .borderRadius(12)
-                              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          }
-                        }
-
-                        Column({ space: 6 }) {
-                          Row({ space: 8 }) {
-                            Text(`${sub.name}${sub.season > 0 ? ' S' + String(sub.season).padStart(2, '0') : ''}`)
-                              .fontSize(15.5)
-                              .fontWeight(FontWeight.Bold)
-                              .fontColor(mpPrimaryText(this.isDark))
-                              .maxLines(1)
-                              .textOverflow({ overflow: TextOverflow.Ellipsis })
-                              .layoutWeight(1)
-                            NativeAdaptiveBadge({
-                              text: sub.state === 'S' ? '已暂停' : '订阅中',
-                              tintHex: sub.state === 'S' ? '#F29B38' : '#34C759'
-                            })
-                          }
-                          .width('100%')
-
-                        Row({ space: 6 }) {
-                          Text(`${sub.year ? sub.year + ' · ' : ''}${sub.type}`)
-                            .fontSize(12)
-                            .fontColor(mpSecondaryText(this.isDark))
-                          if (sub.vote > 0) {
-                            Text(`★ ${sub.vote.toFixed(1)}`)
-                              .fontSize(12)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor('#F2B830')
-                          }
-                          if (sub.downloader && sub.downloader.length > 0) {
-                            HarmonyEntityLogo({
-                              kind: 'downloader',
-                              value: sub.downloader,
-                              logoSize: 15,
-                              cornerRadius: 4
-                            })
-                          }
-                        }
-                        .width('100%')
-
-                        if (sub.totalEpisode > 0) {
-                          Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(sub.totalEpisode, sub.lackEpisode).label}`)
-                            .fontSize(11.5)
-                            .fontColor(mpSecondaryText(this.isDark))
-                            .width('100%')
-                          Progress({
-                            value: RustCoreBridge.computeSubscribeProgress(sub.totalEpisode, sub.lackEpisode).completed,
-                            total: sub.totalEpisode,
-                            type: ProgressType.Linear
-                          })
-                            .color(this.accentHex)
-                            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                        }
-
-                        SubscribeAirTimeLine({ sub: sub, refreshToken: this.airRefreshToken })
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
-                    }
-                    .width('100%')
-                  }
+                    HarmonySubscribeRowCard({
+                      sub: sub,
+                      airRefreshToken: this.airRefreshToken
+                    })
                   }
                   .width('100%')
                   .onClick(() => { this.openFilesSheet(sub); })
                   .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
                 }
-              }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.season}_${sub.hasSeason ? 1 : 0}_${sub.totalEpisode}_${sub.lackEpisode}_${sub.completedEpisode ?? -1}_${sub.startEpisode ?? 0}_${sub.bestVersion ? 1 : 0}_${sub.episodeGroup ?? ''}_${(sub.note ?? []).join(',')}`)
+              }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.season}_${sub.hasSeason ? 1 : 0}_${sub.totalEpisode}_${sub.lackEpisode}_${sub.completedEpisode ?? -1}_${sub.startEpisode ?? 0}_${sub.bestVersion ? 1 : 0}_${sub.episodeGroup ?? ''}_${sub.posterUrl}_${sub.backdropUrl}_${(sub.note ?? []).join(',')}`)
             }
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
             .columnsGap(12)
@@ -2748,5 +2676,396 @@ export struct HarmonySubscriptionsPage {
     }
     .width('100%')
     .height('100%')
+  }
+}
+
+/** 进程内订阅海报主色缓存：直接复用首帧 PixelMap 抽样，列表滚动零重复解码与网络请求。 */
+class HarmonySubscribePosterToneCache {
+  private static readonly MAX_ENTRIES: number = 256;
+  private static readonly MAX_BUFFER_BYTES: number = 4 * 1024 * 1024;
+  private static cache: Map<string, SubscribePosterTone | null> = new Map<string, SubscribePosterTone | null>();
+  private static inflight: Map<string, Promise<SubscribePosterTone | null>> = new Map<string, Promise<SubscribePosterTone | null>>();
+
+  /** 同步命中主色缓存。 */
+  static getCached(key: string): SubscribePosterTone | null | undefined {
+    return HarmonySubscribePosterToneCache.cache.get(key);
+  }
+
+  /** 异步从已解码 PixelMap 采样主色并写入有界缓存。 */
+  static async resolveFromPixelMap(key: string, pixelMap: image.PixelMap | null): Promise<SubscribePosterTone | null> {
+    if (!key || !pixelMap) {
+      return null;
+    }
+    const cached = HarmonySubscribePosterToneCache.cache.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const pending = HarmonySubscribePosterToneCache.inflight.get(key);
+    if (pending) {
+      return pending;
+    }
+    const task = HarmonySubscribePosterToneCache.extractAsync(key, pixelMap);
+    HarmonySubscribePosterToneCache.inflight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      if (HarmonySubscribePosterToneCache.inflight.get(key) === task) {
+        HarmonySubscribePosterToneCache.inflight.delete(key);
+      }
+    }
+  }
+
+  private static remember(key: string, tone: SubscribePosterTone | null): void {
+    if (HarmonySubscribePosterToneCache.cache.has(key)) {
+      HarmonySubscribePosterToneCache.cache.delete(key);
+    }
+    while (HarmonySubscribePosterToneCache.cache.size >= HarmonySubscribePosterToneCache.MAX_ENTRIES) {
+      const oldest = HarmonySubscribePosterToneCache.cache.keys().next().value as string | undefined;
+      if (!oldest) { break; }
+      HarmonySubscribePosterToneCache.cache.delete(oldest);
+    }
+    HarmonySubscribePosterToneCache.cache.set(key, tone);
+  }
+
+  private static async extractAsync(key: string, pixelMap: image.PixelMap): Promise<SubscribePosterTone | null> {
+    try {
+      const info = await pixelMap.getImageInfo();
+      const byteCount = pixelMap.getPixelBytesNumber();
+      if (byteCount <= 0 || byteCount > HarmonySubscribePosterToneCache.MAX_BUFFER_BYTES) {
+        HarmonySubscribePosterToneCache.remember(key, null);
+        return null;
+      }
+      const buffer = new ArrayBuffer(byteCount);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const stride = pixelMap.getBytesNumberPerRow();
+      const extracted = SubscribeCardBackdropSpec.extractPosterToneFromPixels(
+        new Uint8Array(buffer),
+        info.size.width,
+        info.size.height,
+        info.pixelFormat as number,
+        stride
+      );
+      HarmonySubscribePosterToneCache.remember(key, extracted);
+      return extracted;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * 鸿蒙原生订阅影院暗卡：深浅主题均采用海报主色深底 + 右侧 82% 增强可读性横版画窗，
+ * 无独立横图回退竖版海报时自动柔焦氛围化防套娃，并配压图高对比状态胶囊与上线时间条。
+ */
+@Component
+struct HarmonySubscribeRowCard {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @Prop @Watch('onSubUpdated') sub: MpSubscribeItem = {
+    id: 0,
+    name: '',
+    year: '',
+    type: '电影',
+    season: 0,
+    totalEpisode: 0,
+    lackEpisode: 0,
+    state: 'R',
+    posterUrl: '',
+    backdropUrl: '',
+    vote: 0,
+    description: '',
+    savePath: '',
+    quality: '',
+    resolution: ''
+  };
+  @Prop airRefreshToken: number = 0;
+  @State private posterTone: SubscribePosterTone | null = null;
+  @State private backdropReady: boolean = false;
+  @State private cardHeightVp: number = 134;
+
+  aboutToAppear(): void {
+    this.syncCachedTone();
+  }
+
+  private onSubUpdated(): void {
+    this.syncCachedTone();
+  }
+
+  private syncCachedTone(): void {
+    const key = SubscribeCardBackdropSpec.preferredToneUrl(this.sub.backdropUrl, this.sub.posterUrl);
+    if (!key) {
+      this.posterTone = null;
+      return;
+    }
+    const hit = HarmonySubscribePosterToneCache.getCached(key);
+    if (hit !== undefined) {
+      this.posterTone = hit;
+    }
+  }
+
+  private isPaused(): boolean {
+    return this.sub.state === 'S';
+  }
+
+  private resolvedToneHex(): string {
+    if (!this.backdropReady) {
+      return SubscribeCardBackdropSpec.FALLBACK_TONE_HEX;
+    }
+    return SubscribeCardBackdropSpec.toneToHex(this.posterTone, this.isPaused());
+  }
+
+  private badgeText(): string {
+    if (this.isPaused()) { return '已暂停'; }
+    if (this.sub.bestVersion) { return '洗版'; }
+    return '订阅中';
+  }
+
+  private badgeTintHex(): string {
+    if (this.isPaused()) { return '#CBD5E1'; }
+    if (this.sub.bestVersion) { return '#FFD070'; }
+    return '#6EE7A8';
+  }
+
+  private shadeGradientColors(toneHex: string): Array<[ResourceColor, number]> {
+    const result: Array<[ResourceColor, number]> = [];
+    const stops = SubscribeCardBackdropSpec.ROW_WINDOW_SHADE_STOPS;
+    for (let i = 0; i < stops.length; i++) {
+      result.push([SubscribeCardBackdropSpec.hexWithAlpha(toneHex, stops[i].alpha), stops[i].position]);
+    }
+    return result;
+  }
+
+  private bottomGradientColors(): Array<[ResourceColor, number]> {
+    const result: Array<[ResourceColor, number]> = [];
+    const stops = SubscribeCardBackdropSpec.ROW_WINDOW_BOTTOM_STOPS;
+    for (let i = 0; i < stops.length; i++) {
+      result.push([SubscribeCardBackdropSpec.hexWithAlpha('#000000', stops[i].alpha), stops[i].position]);
+    }
+    return result;
+  }
+
+  private handleTonePixelMap(pixelMap: image.PixelMap | null, src: string): void {
+    const targetKey = SubscribeCardBackdropSpec.preferredToneUrl(this.sub.backdropUrl, this.sub.posterUrl);
+    if (!pixelMap || !targetKey || src !== targetKey) {
+      return;
+    }
+    HarmonySubscribePosterToneCache.resolveFromPixelMap(targetKey, pixelMap).then((tone: SubscribePosterTone | null) => {
+      if (SubscribeCardBackdropSpec.preferredToneUrl(this.sub.backdropUrl, this.sub.posterUrl) === targetKey && tone) {
+        this.posterTone = tone;
+      }
+    }).catch(() => {});
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 底层影院暗卡与右侧 82% 横版画窗，高度跟随前景 Row 实测尺寸。
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(this.resolvedToneHex())
+          .animation({ duration: 280, curve: Curve.EaseOut })
+
+        if (SubscribeCardBackdropSpec.preferredBackdropUrl(this.sub.backdropUrl, this.sub.posterUrl).length > 0) {
+          Stack() {
+            MpRemoteImage({
+              src: SubscribeCardBackdropSpec.preferredBackdropUrl(this.sub.backdropUrl, this.sub.posterUrl),
+              imgWidth: '100%',
+              imgHeight: '100%',
+              fit: ImageFit.Cover,
+              placeholderColor: Color.Transparent,
+              onPixelMapReady: (pixelMap: image.PixelMap | null, src: string) => {
+                this.backdropReady = pixelMap !== null;
+                if (SubscribeCardBackdropSpec.normalizedArtworkUrl(this.sub.posterUrl).length === 0) {
+                  this.handleTonePixelMap(pixelMap, src);
+                }
+              }
+            })
+              .saturate(this.isPaused() ? SubscribeCardBackdropSpec.ROW_PAUSED_SATURATION : SubscribeCardBackdropSpec.ROW_IMAGE_SATURATION)
+              .brightness(this.isPaused() ? SubscribeCardBackdropSpec.ROW_PAUSED_BRIGHTNESS : SubscribeCardBackdropSpec.ROW_IMAGE_BRIGHTNESS)
+              .scale(SubscribeCardBackdropSpec.usesPosterFallbackAsBackdrop(this.sub.backdropUrl, this.sub.posterUrl)
+                ? { x: SubscribeCardBackdropSpec.ROW_FALLBACK_SCALE, y: SubscribeCardBackdropSpec.ROW_FALLBACK_SCALE }
+                : { x: 1, y: 1 })
+              .blur(SubscribeCardBackdropSpec.usesPosterFallbackAsBackdrop(this.sub.backdropUrl, this.sub.posterUrl)
+                ? SubscribeCardBackdropSpec.ROW_FALLBACK_BLUR
+                : 0)
+
+            if (SubscribeCardBackdropSpec.usesPosterFallbackAsBackdrop(this.sub.backdropUrl, this.sub.posterUrl)) {
+              Column()
+                .width('100%')
+                .height('100%')
+                .backgroundColor(SubscribeCardBackdropSpec.hexWithAlpha(
+                  this.resolvedToneHex(),
+                  SubscribeCardBackdropSpec.ROW_FALLBACK_EXTRA_SHADE_ALPHA
+                ))
+            }
+
+            Column()
+              .width('100%')
+              .height('100%')
+              .linearGradient({
+                angle: 90,
+                colors: this.shadeGradientColors(this.resolvedToneHex())
+              })
+          }
+          .width('82%')
+          .height('100%')
+          .clip(true)
+          .opacity(this.backdropReady ? 1 : 0)
+          .animation({ duration: 280, curve: Curve.EaseOut })
+
+          // 底部暗渐变托住进度条与上线时间条
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: this.bottomGradientColors()
+            })
+            .opacity(this.backdropReady ? 1 : 0)
+
+          // 右上角柔光暗角护住状态胶囊
+          Column()
+            .width('100%')
+            .height('100%')
+            .radialGradient({
+              center: ['100%', '0%'],
+              radius: 108,
+              colors: [['#8F000000', 0.0], ['#00000000', 1.0]]
+            })
+            .opacity(this.backdropReady ? 1 : 0)
+        } else {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['#A61F2937', 0.0], ['#FF17181C', 1.0]]
+            })
+        }
+      }
+      .width('100%')
+      .height(this.cardHeightVp)
+      .hitTestBehavior(HitTestMode.None)
+
+      // 前景内容：固定压图高对比浅色字体系，深浅模式均保持清晰锐利。
+      Row({ space: 12 }) {
+        Column() {
+          if (this.sub.posterUrl.length > 0) {
+            MpRemoteImage({
+              src: this.sub.posterUrl,
+              imgWidth: 72,
+              imgHeight: 106,
+              imgRadius: 12,
+              placeholderColor: '#26FFFFFF',
+              onPixelMapReady: (pixelMap: image.PixelMap | null, src: string) => {
+                this.handleTonePixelMap(pixelMap, src);
+              }
+            })
+          } else {
+            Column()
+              .width(72)
+              .height(106)
+              .borderRadius(12)
+              .backgroundColor('#26FFFFFF')
+          }
+        }
+        .borderRadius(12)
+        .border({ width: 0.75, color: '#2EFFFFFF' })
+        .shadow({ radius: 10, color: '#73000000', offsetX: 0, offsetY: 4 })
+
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            Text(`${this.sub.name}${this.sub.season > 0 ? ' S' + String(this.sub.season).padStart(2, '0') : ''}`)
+              .fontSize(15.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#F8FAFC')
+              .textShadow({ radius: 4, color: '#8C000000', offsetX: 0, offsetY: 1 })
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+
+            Text(this.badgeText())
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.badgeTintHex())
+              .padding({ left: 8.5, right: 8.5, top: 3.5, bottom: 3.5 })
+              .borderRadius(999)
+              .backgroundColor('#9E0A0F18')
+              .border({
+                width: 0.75,
+                color: SubscribeCardBackdropSpec.hexWithAlpha(this.badgeTintHex(), 0.48)
+              })
+          }
+          .width('100%')
+
+          Row({ space: 6 }) {
+            Text(`${this.sub.year ? this.sub.year + ' · ' : ''}${this.sub.type}`)
+              .fontSize(12)
+              .fontColor('#CCF8FAFC')
+              .textShadow({ radius: 3, color: '#73000000', offsetX: 0, offsetY: 1 })
+            if (this.sub.vote > 0) {
+              Text(`★ ${this.sub.vote.toFixed(1)}`)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#FFD166')
+            }
+            if (this.sub.downloader && this.sub.downloader.length > 0) {
+              HarmonyEntityLogo({
+                kind: 'downloader',
+                value: this.sub.downloader,
+                logoSize: 15,
+                cornerRadius: 4
+              })
+            }
+          }
+          .width('100%')
+
+          if (this.sub.totalEpisode > 0) {
+            Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(this.sub.totalEpisode, this.sub.lackEpisode).label}`)
+              .fontSize(11.5)
+              .fontColor('#DBF8FAFC')
+              .textShadow({ radius: 3, color: '#73000000', offsetX: 0, offsetY: 1 })
+              .width('100%')
+            Progress({
+              value: RustCoreBridge.computeSubscribeProgress(this.sub.totalEpisode, this.sub.lackEpisode).completed,
+              total: this.sub.totalEpisode,
+              type: ProgressType.Linear
+            })
+              .color(this.isPaused() ? '#75FFFFFF' : SubscribeCardBackdropSpec.luminousAccentHex(this.accentHex))
+              .backgroundColor('#38FFFFFF')
+              .style({ strokeWidth: 4 })
+          }
+
+          SubscribeAirTimeLine({
+            sub: this.sub,
+            refreshToken: this.airRefreshToken,
+            onDarkMedia: true
+          })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding(13)
+      .alignItems(VerticalAlign.Center)
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const measured = Number(newArea.height);
+        if (measured > 0 && Math.abs(measured - this.cardHeightVp) > 0.5) {
+          this.cardHeightVp = measured;
+        }
+      })
+    }
+    .width('100%')
+    .borderRadius(18)
+    .clip(true)
+    .border({
+      width: 0.75,
+      color: this.isDark ? '#1CFFFFFF' : '#24000000'
+    })
+    .shadow(this.isDark
+      ? { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 }
+      : { radius: 12, color: '#24000000', offsetX: 0, offsetY: 4 })
+    .hoverEffect(HoverEffect.Highlight)
   }
 }

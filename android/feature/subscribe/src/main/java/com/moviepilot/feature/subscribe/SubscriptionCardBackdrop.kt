@@ -2,6 +2,7 @@ package com.moviepilot.feature.subscribe
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -62,33 +64,64 @@ private val WebBackdropEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 private val WebWindowFallback = Color(0xFF17181C)
 private val WebMobileScrim = Color(0xFF0D0E11)
 
-/**
- * 原生海报行卡专用背景。按卡片形态而非屏幕宽度选择网页的左右画窗，
- * 不给内容施加比例或高度约束；浅色主题只保留旧深色文字所需的可读性底色。
- */
-@Composable
-internal fun SubscriptionRowBackdrop(sub: SubscribeItemDto, modifier: Modifier = Modifier) {
-    val dark = LocalMoviePilotColors.current.isDark
-    Box(modifier) {
-        SubscriptionCardBackdrop(sub = sub, phone = false, modifier = Modifier.matchParentSize())
-        if (!dark) {
-            Box(
-                Modifier.matchParentSize().background(
-                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.80f),
-                ),
-            )
-        }
+/** 进程内海报主色 LRU 缓存（按 ImageLoader 实例 + URL 隔离，滚动复用零重复采样且测试互不串色）。 */
+private object SubscriptionPosterToneCache {
+    private const val MaxEntries = 256
+    private val cache = object : LinkedHashMap<String, SubscriptionPosterTone>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SubscriptionPosterTone>?): Boolean =
+            size > MaxEntries
+    }
+
+    @Synchronized
+    fun get(key: String): SubscriptionPosterTone? = cache[key]
+
+    @Synchronized
+    fun put(key: String, tone: SubscriptionPosterTone) {
+        cache[key] = tone
     }
 }
 
-/** 网页两种背景绘制：手机大图分支仅供独立合同回归，原生行卡始终使用横向画窗分支。 */
+/**
+ * 原生海报行卡专用影院暗卡背景：深浅主题统一保留海报主色底与右侧横版画窗（不盖浅色白雾），
+ * 强化同色暗影与底部/右上角保护层以托住高密度徽标、进度条与上线时间胶囊，
+ * 无独立横版剧照回退竖版海报时自动氛围化柔焦避免左右同图套娃。
+ */
+@Composable
+internal fun SubscriptionRowBackdrop(sub: SubscribeItemDto, modifier: Modifier = Modifier) {
+    val imageUrl = subscriptionArtworkCandidates(sub).firstOrNull()
+    val toneImageUrl = subscriptionToneImageUrl(sub)
+    val isPosterFallback = subscriptionUsesPosterFallbackAsBackdrop(sub)
+    key(sub.id, imageUrl, toneImageUrl, isPosterFallback) {
+        SubscriptionBackdropLayers(
+            imageUrl = imageUrl,
+            toneImageUrl = toneImageUrl,
+            mediaType = sub.type,
+            paused = sub.state == "S",
+            phone = false,
+            enhancedRow = true,
+            isPosterFallback = isPosterFallback,
+            modifier = modifier,
+        )
+    }
+}
+
+/** 网页两种背景绘制：保留供 Web v3 像素合同回归校验。 */
 @Composable
 internal fun SubscriptionCardBackdrop(sub: SubscribeItemDto, phone: Boolean, modifier: Modifier = Modifier) {
     val imageUrl = subscriptionArtworkCandidates(sub).firstOrNull()
     val toneImageUrl = subscriptionToneImageUrl(sub)
     // 身份和图片一起隔离加载、错误与动画，避免列表复用或同 URL 不同订阅继承旧回调。
     key(sub.id, imageUrl, toneImageUrl, phone) {
-        SubscriptionBackdropLayers(imageUrl, toneImageUrl, sub.type, sub.state == "S", phone, modifier)
+        SubscriptionBackdropLayers(
+            imageUrl = imageUrl,
+            toneImageUrl = toneImageUrl,
+            mediaType = sub.type,
+            paused = sub.state == "S",
+            phone = phone,
+            enhancedRow = false,
+            isPosterFallback = false,
+            modifier = modifier,
+        )
     }
 }
 
@@ -99,6 +132,8 @@ private fun SubscriptionBackdropLayers(
     mediaType: String,
     paused: Boolean,
     phone: Boolean,
+    enhancedRow: Boolean,
+    isPosterFallback: Boolean,
     modifier: Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -111,9 +146,13 @@ private fun SubscriptionBackdropLayers(
         label = "subscribe-web-backdrop-fade",
     )
     val posterTone = rememberSubscriptionPosterTone(if (phone) null else toneImageUrl)
-    val toneColor = posterTone?.let {
-        Color.hsl(it.hue.toFloat(), it.saturation / 100f, SubscriptionBackdropSpec.toneLightness)
-    } ?: WebWindowFallback
+    val effectiveSaturation = posterTone?.let {
+        val base = it.saturation / 100f
+        if (enhancedRow && paused) base * SubscriptionBackdropSpec.rowPausedToneSaturationFactor else base
+    }
+    val toneColor = if (posterTone != null && effectiveSaturation != null) {
+        Color.hsl(posterTone.hue.toFloat(), effectiveSaturation, SubscriptionBackdropSpec.toneLightness)
+    } else WebWindowFallback
     val baseColor by animateColorAsState(
         targetValue = if (imageLoaded) toneColor else WebWindowFallback,
         animationSpec = tween(SubscriptionBackdropSpec.fadeMillis, easing = WebBackdropEasing),
@@ -123,15 +162,21 @@ private fun SubscriptionBackdropLayers(
     val request = remember(context, imageUrl) {
         ImageRequest.Builder(context).data(imageUrl).crossfade(false).build()
     }
-    val pausedFilter = remember(paused, phone) {
-        if (phone && paused) {
-            ColorFilter.colorMatrix(ColorMatrix().apply {
-                // CSS grayscale(.42) saturate(.58) brightness(.84)，两次饱和变换相乘。
-                setToSaturation(0.58f * 0.58f)
-                for (index in 0 until 15) if (index % 5 < 3) values[index] *= 0.84f
-            })
-        } else null
+    val imageColorFilter = remember(paused, phone, enhancedRow) {
+        when {
+            phone && paused -> colorScaleFilter(saturation = 0.58f * 0.58f, brightness = 0.84f)
+            enhancedRow && paused -> colorScaleFilter(
+                saturation = SubscriptionBackdropSpec.rowPausedSaturation,
+                brightness = SubscriptionBackdropSpec.rowPausedBrightness,
+            )
+            enhancedRow -> colorScaleFilter(
+                saturation = SubscriptionBackdropSpec.rowImageSaturation,
+                brightness = SubscriptionBackdropSpec.rowImageBrightness,
+            )
+            else -> null
+        }
     }
+    val canHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Box(
         modifier.background(
             if (phone) {
@@ -148,12 +193,19 @@ private fun SubscriptionBackdropLayers(
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
                 alpha = imageAlpha,
-                colorFilter = pausedFilter,
+                colorFilter = imageColorFilter,
                 onSuccess = { imageLoaded = true },
                 onError = { unavailable = true; imageLoaded = false },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val imageModifier = Modifier.fillMaxSize().then(
+                if (enhancedRow && isPosterFallback && canHardwareBlur) {
+                    Modifier
+                        .scale(SubscriptionBackdropSpec.rowFallbackScale)
+                        .blur(SubscriptionBackdropSpec.rowFallbackBlurDp.dp)
+                } else Modifier,
+            )
             // 同色暗影先压暗图片，然后整组使用 alpha 蒙版；不能用整卡黑色渐变代替。
             Box(
                 Modifier.align(Alignment.TopEnd).fillMaxHeight()
@@ -169,11 +221,20 @@ private fun SubscriptionBackdropLayers(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
+                    colorFilter = imageColorFilter,
                     onSuccess = { imageLoaded = true },
                     onError = { unavailable = true; imageLoaded = false },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = imageModifier,
                 )
-                Box(Modifier.fillMaxSize().webWindowShade(toneColor))
+                if (enhancedRow && isPosterFallback) {
+                    val veilAlpha = if (canHardwareBlur) {
+                        SubscriptionBackdropSpec.rowFallbackExtraShadeAlpha
+                    } else {
+                        SubscriptionBackdropSpec.rowFallbackExtraShadeAlphaLegacy
+                    }
+                    Box(Modifier.fillMaxSize().background(toneColor.copy(alpha = veilAlpha)))
+                }
+                Box(Modifier.fillMaxSize().webWindowShade(toneColor, enhancedRow))
             }
         }
         // 无图时手机仍有网页整幅双渐变；宽屏占位自身有独立底色，不显示右上角光影。
@@ -181,20 +242,36 @@ private fun SubscriptionBackdropLayers(
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = if (phone && unavailable) 1f else imageAlpha }
-                    .webBackdropScrim(phone),
+                    .webBackdropScrim(phone, enhancedRow),
             )
         }
     }
 }
 
-/** 只在宽屏采样竖版海报；复用带同源鉴权限制的全局 Coil，不向外站附带实例凭据。 */
+private fun colorScaleFilter(saturation: Float, brightness: Float): ColorFilter =
+    ColorFilter.colorMatrix(ColorMatrix().apply {
+        setToSaturation(saturation)
+        for (index in 0 until 15) if (index % 5 < 3) values[index] *= brightness
+    })
+
+/** 只在宽屏采样竖版海报；复用带同源鉴权限制的全局 Coil，并缓存主色避免列表滚动重复解码。 */
 @Composable
 private fun rememberSubscriptionPosterTone(imageUrl: String?): SubscriptionPosterTone? {
     val context = LocalContext.current
-    var tone by remember(imageUrl) { mutableStateOf<SubscriptionPosterTone?>(null) }
-    LaunchedEffect(imageUrl, context) {
-        if (imageUrl == null) return@LaunchedEffect
-        tone = try {
+    val cacheKey = remember(context, imageUrl) {
+        imageUrl?.let { "${System.identityHashCode(context.imageLoader)}|$it" }
+    }
+    var tone by remember(cacheKey) {
+        mutableStateOf(cacheKey?.let { SubscriptionPosterToneCache.get(it) })
+    }
+    LaunchedEffect(cacheKey, imageUrl, context) {
+        if (imageUrl == null || cacheKey == null) return@LaunchedEffect
+        val cached = SubscriptionPosterToneCache.get(cacheKey)
+        if (cached != null) {
+            tone = cached
+            return@LaunchedEffect
+        }
+        val sampled = try {
             withTimeoutOrNull(4_000L) {
                 val request = ImageRequest.Builder(context)
                     .data(imageUrl).size(24, 36).scale(Scale.FILL).precision(Precision.EXACT)
@@ -219,6 +296,10 @@ private fun rememberSubscriptionPosterTone(imageUrl: String?): SubscriptionPoste
             null // 图片失败或不可采样时回到中性深色，不阻塞订阅卡片。
         }
         currentCoroutineContext().ensureActive()
+        if (sampled != null) {
+            SubscriptionPosterToneCache.put(cacheKey, sampled)
+        }
+        tone = sampled
     }
     return tone
 }
@@ -234,29 +315,34 @@ private fun Modifier.webWindowMask(): Modifier = drawWithCache {
     }
 }
 
-private fun Modifier.webWindowShade(color: Color): Modifier = drawWithCache {
-    val shade = Brush.horizontalGradient(*SubscriptionBackdropSpec.windowShade.colors(color))
+private fun Modifier.webWindowShade(color: Color, enhancedRow: Boolean): Modifier = drawWithCache {
+    val stops = if (enhancedRow) SubscriptionBackdropSpec.rowWindowShade else SubscriptionBackdropSpec.windowShade
+    val shade = Brush.horizontalGradient(*stops.colors(color))
     onDrawBehind { drawRect(shade) }
 }
 
-private fun Modifier.webBackdropScrim(phone: Boolean): Modifier = drawWithCache {
+private fun Modifier.webBackdropScrim(phone: Boolean, enhancedRow: Boolean): Modifier = drawWithCache {
     val top = Brush.verticalGradient(*SubscriptionBackdropSpec.mobileTop.colors(WebMobileScrim))
     val bottom = Brush.verticalGradient(
-        *(if (phone) SubscriptionBackdropSpec.mobileBottom.colors(WebMobileScrim)
-        else SubscriptionBackdropSpec.windowBottom.colors(Color.Black)),
+        *(when {
+            phone -> SubscriptionBackdropSpec.mobileBottom.colors(WebMobileScrim)
+            enhancedRow -> SubscriptionBackdropSpec.rowWindowBottom.colors(Color.Black)
+            else -> SubscriptionBackdropSpec.windowBottom.colors(Color.Black)
+        }),
     )
+    val cornerAlpha = if (enhancedRow) SubscriptionBackdropSpec.rowCornerAlpha else 0.5f
     val corner = Brush.radialGradient(
-        0f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent,
+        0f to Color.Black.copy(alpha = cornerAlpha), 1f to Color.Transparent,
         center = Offset.Zero, radius = 1f,
     )
-    val radiusX = SubscriptionBackdropSpec.cornerRadiusX.dp.toPx()
-    val radiusY = SubscriptionBackdropSpec.cornerRadiusY.dp.toPx()
+    val radiusX = (if (enhancedRow) SubscriptionBackdropSpec.rowCornerRadiusX else SubscriptionBackdropSpec.cornerRadiusX).dp.toPx()
+    val radiusY = (if (enhancedRow) SubscriptionBackdropSpec.rowCornerRadiusY else SubscriptionBackdropSpec.cornerRadiusY).dp.toPx()
     onDrawBehind {
         drawRect(bottom)
         if (phone) {
             drawRect(top)
         } else {
-            // CSS radial-gradient(70px 56px at 100% 0%) 为椭圆，不是铺满画面的圆形渐变。
+            // CSS radial-gradient 椭圆暗角，保护右上角菜单或状态胶囊。
             withTransform({
                 translate(size.width, 0f)
                 scale(radiusX, radiusY, pivot = Offset.Zero)

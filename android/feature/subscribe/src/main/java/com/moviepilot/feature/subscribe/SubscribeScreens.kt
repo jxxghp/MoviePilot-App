@@ -95,9 +95,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -476,8 +480,33 @@ fun SubscriptionsScreen(
                                 RustCoreBridge.subscribeProgress(sub.totalEpisode, sub.lackEpisode)
                             }
 
+                            val isPaused = sub.state == "S"
+                            val onMediaPrimary = Color(0xFFF8FAFC)
+                            val onMediaSecondary = Color(0xFFF8FAFC).copy(alpha = 0.80f)
+                            val onMediaProgressFill = if (isPaused) {
+                                Color.White.copy(alpha = 0.46f)
+                            } else {
+                                lerp(colors.accent, Color.White, 0.32f)
+                            }
+                            val badgeText = when {
+                                isPaused -> "已暂停"
+                                sub.bestVersion -> "洗版"
+                                else -> "订阅中"
+                            }
+                            val badgeTint = when {
+                                isPaused -> Color(0xFFE2E8F0).copy(alpha = 0.84f)
+                                sub.bestVersion -> Color(0xFFFFD070)
+                                else -> Color(0xFF6EE7A8)
+                            }
+
                             CinematicPanel(
                                 padding = 0.dp,
+                                showsShadow = !colors.isDark,
+                                borderColor = if (colors.isDark) {
+                                    Color.White.copy(alpha = 0.10f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.12f)
+                                },
                                 modifier = Modifier.combinedClickable(
                                     onClickLabel = "查看关联下载与媒体库文件",
                                     onClick = { viewingFilesItem = sub },
@@ -501,8 +530,15 @@ fun SubscriptionsScreen(
                                         modifier = Modifier
                                             .width(72.dp)
                                             .height(106.dp)
+                                            .shadow(
+                                                elevation = 6.dp,
+                                                shape = RoundedCornerShape(12.dp),
+                                                ambientColor = Color.Black.copy(alpha = 0.45f),
+                                                spotColor = Color.Black.copy(alpha = 0.45f),
+                                            )
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.35f), Color(0xFF28203A)))),
+                                            .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.35f), Color(0xFF28203A))))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (!sub.poster.isNullOrBlank()) {
@@ -539,49 +575,92 @@ fun SubscriptionsScreen(
                                             }
                                             Text(
                                                 text = title,
-                                                color = colors.textPrimary,
+                                                color = onMediaPrimary,
                                                 fontSize = 16.sp,
                                                 fontWeight = FontWeight.Bold,
+                                                style = TextStyle(
+                                                    shadow = Shadow(
+                                                        color = Color.Black.copy(alpha = 0.55f),
+                                                        offset = Offset(0f, 1.5f),
+                                                        blurRadius = 4f,
+                                                    ),
+                                                ),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             Spacer(Modifier.width(8.dp))
-                                            NativeAdaptiveBadge(
-                                                text = if (sub.state == "S") "已暂停" else "订阅中",
-                                                tint = if (sub.state == "S") colors.warning else colors.success,
-                                            )
+                                            // 压图高对比胶囊：深色高遮蔽底 + 语义细描边，防止亮部特效吞字。
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF0A0F18).copy(alpha = 0.62f))
+                                                    .border(0.75.dp, badgeTint.copy(alpha = 0.48f), CircleShape)
+                                                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = badgeText,
+                                                    color = badgeTint,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
 
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Text(
                                                 text = listOfNotNull(sub.year.takeIf(String::isNotBlank), sub.type).joinToString(" · "),
-                                                color = colors.textSecondary,
+                                                color = onMediaSecondary,
                                                 fontSize = 13.sp,
+                                                style = TextStyle(
+                                                    shadow = Shadow(
+                                                        color = Color.Black.copy(alpha = 0.45f),
+                                                        offset = Offset(0f, 1f),
+                                                        blurRadius = 3f,
+                                                    ),
+                                                ),
                                             )
                                             if (sub.vote > 0.0) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFC845), modifier = Modifier.size(13.dp))
-                                                    Text(" ${String.format("%.1f", sub.vote)}", color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFD166), modifier = Modifier.size(13.dp))
+                                                    Text(
+                                                        " ${String.format("%.1f", sub.vote)}",
+                                                        color = Color(0xFFFFD166),
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
                                                 }
                                             }
                                         }
 
                                         if (sub.type == "电视剧" && sub.totalEpisode > 0) {
-                                            Text("已更新 ${progress.completed} / ${progress.total} 集", color = colors.textSecondary, fontSize = 12.sp)
+                                            Text(
+                                                "已更新 ${progress.completed} / ${progress.total} 集",
+                                                color = onMediaPrimary.copy(alpha = 0.86f),
+                                                fontSize = 12.sp,
+                                                style = TextStyle(
+                                                    shadow = Shadow(
+                                                        color = Color.Black.copy(alpha = 0.45f),
+                                                        offset = Offset(0f, 1f),
+                                                        blurRadius = 3f,
+                                                    ),
+                                                ),
+                                            )
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(4.dp)
                                                     .clip(CircleShape)
-                                                    .background(colors.chipFill),
+                                                    .background(Color.White.copy(alpha = 0.22f)),
                                             ) {
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth(progress.ratio.toFloat().coerceIn(0.03f, 1f))
                                                         .height(4.dp)
                                                         .clip(CircleShape)
-                                                        .background(colors.accent),
+                                                        .background(onMediaProgressFill),
                                                 )
                                             }
                                         }
@@ -591,6 +670,7 @@ fun SubscriptionsScreen(
                                             sub = sub,
                                             repository = repository,
                                             refreshToken = airRefreshToken,
+                                            onDarkMedia = true,
                                         )
                                     }
                                 }

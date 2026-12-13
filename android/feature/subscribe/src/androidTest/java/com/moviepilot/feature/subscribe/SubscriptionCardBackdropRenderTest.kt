@@ -283,10 +283,10 @@ class SubscriptionCardBackdropRenderTest {
         assertEquals(listOf(MissingUrl), errors.toList())
     }
 
-    /** 生产行卡入口在不足 600dp 的窄画布也必须使用左右画窗，不能再回到手机上下 scrim。 */
+    /** 生产行卡在深浅主题下均保持影院暗卡与增强右侧可读性压暗，不盖浅色白雾，也不拉伸为 16:9。 */
     @Test fun nativePosterRowUsesHorizontalWindowOnNarrowCanvasWithoutUniformDarkWash() {
         val appearance = NativeAppearanceStore(null).apply {
-            updateMode(NativeAppearanceMode.Dark)
+            updateMode(NativeAppearanceMode.Light)
             updateDynamicColorEnabled(false)
         }
         compose.setContent {
@@ -302,10 +302,10 @@ class SubscriptionCardBackdropRenderTest {
         }
         awaitWideSuccess(AmberUrl)
         val pixels = capture()
-        for (x in listOf(0.09f, 0.16f, 0.221f, 0.303f, 0.385f, 0.55f, 0.77f, 0.94f)) {
-            assertPixel(pixels, x, 0.22f, wideExpected(pixels, Amber, x, 0.22f), "原生窄行卡横向渐隐 x=$x")
-        }
-        assertPixel(pixels, 0.09f, 0.12f, BlueTone, "深色主题不得用整卡遮罩压平海报底色")
+        assertPixel(pixels, 0.09f, 0.12f, BlueTone, "浅色主题仍保留海报主色影院暗底，不叠加白雾遮罩")
+        assertTrue("剧照从左向右渐显", pixel(pixels, 0.80f, 0.34f).red > pixel(pixels, 0.26f, 0.34f).red + 0.18f)
+        assertTrue("最右端保留同色可读性压暗", pixel(pixels, 0.94f, 0.34f).red < Amber.red * 0.80f)
+        assertTrue("底部暗渐变托住时间条", pixel(pixels, 0.78f, 0.94f).red < pixel(pixels, 0.78f, 0.34f).red * 0.65f)
         val density = context.resources.displayMetrics.density
         assertTrue("背景不得自行改为 16:9 大卡", kotlin.math.abs(pixels.height / density - 134f) < 1f)
         assertWideRequests(AmberUrl)

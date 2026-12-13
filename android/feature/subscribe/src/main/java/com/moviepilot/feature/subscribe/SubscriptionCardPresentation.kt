@@ -23,6 +23,16 @@ internal fun subscriptionArtworkCandidates(sub: SubscribeItemDto): List<String> 
 internal fun subscriptionToneImageUrl(sub: SubscribeItemDto): String? =
     subscriptionImageUrl(sub.poster) ?: subscriptionImageUrl(sub.backdrop)
 
+/**
+ * 判断右侧画窗是否缺少独立横版 backdrop 而回退到了竖版 poster（或两者为同一图片地址）。
+ * 返回 true 时对背景做轻度氛围化模糊与加深融合，避免卡片左右出现同图套娃。
+ */
+internal fun subscriptionUsesPosterFallbackAsBackdrop(sub: SubscribeItemDto): Boolean {
+    val poster = subscriptionImageUrl(sub.poster) ?: return false
+    val backdrop = subscriptionImageUrl(sub.backdrop) ?: return true
+    return backdrop == poster
+}
+
 private fun subscriptionImageUrl(value: String?): String? = value?.trim().takeUnless {
     it.isNullOrBlank() || it.equals("null", true) || it.equals("none", true)
 }

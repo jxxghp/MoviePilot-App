@@ -52,4 +52,38 @@ internal object SubscriptionBackdropSpec {
         SubscriptionGradientStop(0.60f, 0.35f),
         SubscriptionGradientStop(1f, 0.60f),
     )
+
+    /** 原生行卡专用增强同色调暗影：向右延伸至全幅且最右端保留 24% 压暗，保护状态徽标、进度条与时间胶囊。 */
+    val rowWindowShade = listOf(
+        SubscriptionGradientStop(0f, 1f),
+        SubscriptionGradientStop(0.12f, 0.94f),
+        SubscriptionGradientStop(0.24f, 0.84f),
+        SubscriptionGradientStop(0.38f, 0.70f),
+        SubscriptionGradientStop(0.52f, 0.54f),
+        SubscriptionGradientStop(0.68f, 0.38f),
+        SubscriptionGradientStop(0.84f, 0.28f),
+        SubscriptionGradientStop(1f, 0.24f),
+    )
+    /** 原生行卡底部压暗：比 Web 桌面宽卡更高更深，稳稳托住进度条与上线时间胶囊。 */
+    val rowWindowBottom = listOf(
+        SubscriptionGradientStop(0.24f, 0f),
+        SubscriptionGradientStop(0.58f, 0.38f),
+        SubscriptionGradientStop(1f, 0.66f),
+    )
+    /** 原生行卡右上角扩展椭圆暗角，完整覆盖状态胶囊区域。 */
+    const val rowCornerRadiusX = 104f
+    const val rowCornerRadiusY = 64f
+    const val rowCornerAlpha = 0.56f
+    /** 活跃态右侧剧照轻度压光与收饱和，防止高亮特效吞掉前景文字。 */
+    const val rowImageBrightness = 0.86f
+    const val rowImageSaturation = 0.94f
+    /** 暂停态显著降饱和与压暗，一眼区分活跃与暂停订阅。 */
+    const val rowPausedSaturation = 0.34f
+    const val rowPausedBrightness = 0.80f
+    const val rowPausedToneSaturationFactor = 0.45f
+    /** 无独立横版 backdrop、回退竖版 poster 时的氛围化模糊与额外同色柔化层，避免左右同图套娃。 */
+    const val rowFallbackBlurDp = 14f
+    const val rowFallbackScale = 1.08f
+    const val rowFallbackExtraShadeAlpha = 0.26f
+    const val rowFallbackExtraShadeAlphaLegacy = 0.42f
 }

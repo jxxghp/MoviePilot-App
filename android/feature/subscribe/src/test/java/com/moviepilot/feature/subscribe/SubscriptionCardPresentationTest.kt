@@ -3,6 +3,7 @@ package com.moviepilot.feature.subscribe
 import com.moviepilot.rustbridge.SubscribeItemDto
 import com.moviepilot.rustbridge.UserIdentity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,34 @@ class SubscriptionCardPresentationTest {
             assertEquals("https://image.test/backdrop.jpg", subscriptionToneImageUrl(sub.copy(poster = missing)))
         }
         assertNull(subscriptionToneImageUrl(SubscribeItemDto(backdrop = "null", poster = "none")))
+    }
+
+    @Test fun posterFallbackDetectionFlagsMissingOrDuplicateBackdropOnly() {
+        assertFalse(
+            subscriptionUsesPosterFallbackAsBackdrop(
+                SubscribeItemDto(backdrop = "https://image.test/backdrop.jpg", poster = "https://image.test/poster.jpg"),
+            ),
+        )
+        assertTrue(
+            subscriptionUsesPosterFallbackAsBackdrop(
+                SubscribeItemDto(backdrop = null, poster = "https://image.test/poster.jpg"),
+            ),
+        )
+        assertTrue(
+            subscriptionUsesPosterFallbackAsBackdrop(
+                SubscribeItemDto(backdrop = " null ", poster = "https://image.test/poster.jpg"),
+            ),
+        )
+        assertTrue(
+            subscriptionUsesPosterFallbackAsBackdrop(
+                SubscribeItemDto(backdrop = "https://image.test/poster.jpg", poster = " https://image.test/poster.jpg "),
+            ),
+        )
+        assertFalse(
+            subscriptionUsesPosterFallbackAsBackdrop(
+                SubscribeItemDto(backdrop = "https://image.test/backdrop.jpg", poster = null),
+            ),
+        )
     }
 
     @Test fun onlyTrimmedNonBlankSubscriptionNamesNeedAvatarLookup() {

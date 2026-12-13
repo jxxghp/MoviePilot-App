@@ -45,4 +45,15 @@ class SubscriptionBackdropSpecTest {
         assertEquals(0.16f, SubscriptionBackdropSpec.toneLightness, 0f)
         assertEquals(280, SubscriptionBackdropSpec.fadeMillis)
     }
+
+    /** 原生行卡增强暗影需单调递减且最右端保留可读性压暗，底部与右上角暗角范围应覆盖移动控件区。 */
+    @Test fun nativeRowSpecRetainsRightEdgeReadabilityAndExpandedCornerScrim() {
+        assertTrue(SubscriptionBackdropSpec.rowWindowShade.zipWithNext().all { (a, b) -> a.alpha >= b.alpha })
+        assertTrue(SubscriptionBackdropSpec.rowWindowShade.last().position == 1f)
+        assertTrue(SubscriptionBackdropSpec.rowWindowShade.last().alpha >= 0.20f)
+        assertTrue(SubscriptionBackdropSpec.rowWindowBottom.last().alpha > SubscriptionBackdropSpec.windowBottom.last().alpha)
+        assertTrue(SubscriptionBackdropSpec.rowCornerRadiusX > SubscriptionBackdropSpec.cornerRadiusX)
+        assertTrue(SubscriptionBackdropSpec.rowCornerRadiusY > SubscriptionBackdropSpec.cornerRadiusY)
+        assertTrue(SubscriptionBackdropSpec.rowFallbackBlurDp >= 12f)
+    }
 }
