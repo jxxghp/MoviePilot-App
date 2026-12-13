@@ -530,6 +530,7 @@ data class SubscribeSearchSettingsDto(
     val rssSiteIds: List<Int> = emptyList(),
     val indexerSiteIds: List<Int> = emptyList(),
     val musicIndexerSiteIds: List<Int> = emptyList(),
+    val musicRssSiteIds: List<Int> = emptyList(),
     val subscribeMode: String = "spider",
     val filterRuleGroups: List<FilterRuleGroupDto> = emptyList(),
     val subscribeRuleGroups: List<String> = emptyList(),
@@ -542,6 +543,7 @@ data class SubscribeSearchSettingsDto(
     fun editableValues(): Map<String, String> = mapOf(
         "RssSites" to kotlinx.serialization.json.JsonArray(rssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "MusicIndexerSites" to kotlinx.serialization.json.JsonArray(musicIndexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "MusicRssSites" to kotlinx.serialization.json.JsonArray(musicRssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "IndexerSites" to kotlinx.serialization.json.JsonArray(indexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "SUBSCRIBE_MODE" to kotlinx.serialization.json.JsonPrimitive(subscribeMode).toString(),
         "SubscribeFilterRuleGroups" to kotlinx.serialization.json.JsonArray(subscribeRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
@@ -556,6 +558,7 @@ data class SubscribeSearchSettingsDto(
     fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = copy(
         rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
         musicIndexerSiteIds = if ("MusicIndexerSites" in loadedValues) musicIndexerSiteIds else reloaded.musicIndexerSiteIds,
+        musicRssSiteIds = if ("MusicRssSites" in loadedValues) musicRssSiteIds else reloaded.musicRssSiteIds,
         indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
         subscribeMode = if ("SUBSCRIBE_MODE" in loadedValues) subscribeMode else reloaded.subscribeMode,
         subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,

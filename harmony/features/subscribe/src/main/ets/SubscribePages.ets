@@ -706,8 +706,10 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
+  /** 根据当前订阅重新加载站点，防止复用上一条订阅的可选范围。 */
   private async openEditor(sub: MpSubscribeItem): Promise<void> {
     this.editingSub = sub;
+    this.allSites = [];
     this.edQuality = MoviePilotRepository.normalizeSubscribeFilterOption('quality', sub.quality || '');
     this.edResolution = MoviePilotRepository.normalizeSubscribeFilterOption('resolution', sub.resolution || '');
     this.edEffect = MoviePilotRepository.normalizeSubscribeFilterOption('effect', sub.effect || '');
@@ -737,11 +739,12 @@ export struct HarmonySubscriptionsPage {
     const repo = MoviePilotRepository.shared();
     try {
       const res = await Promise.all([
-        (!this.resourceSearchEnable || this.allSites.length > 0) ? Promise.resolve(this.allSites) : repo.fetchSites(),
+        !this.resourceSearchEnable ? Promise.resolve(this.allSites) : repo.fetchSites(sub.type === '音乐'),
         (!this.resourceSearchEnable || this.allDownloaders.length > 0) ? Promise.resolve(this.allDownloaders) : repo.fetchDownloaders(),
         this.allRuleGroups.length > 0 ? Promise.resolve(this.allRuleGroups) : repo.fetchFilterRuleGroups()
       ]);
-      this.allSites = res[0];
+      if (!this.showEditor || this.editingSub?.id !== sub.id) { return; }
+      this.allSites = res[0].filter((site: MpSiteItem) => site.isActive);
       this.allDownloaders = res[1];
       this.allRuleGroups = res[2];
     } catch {

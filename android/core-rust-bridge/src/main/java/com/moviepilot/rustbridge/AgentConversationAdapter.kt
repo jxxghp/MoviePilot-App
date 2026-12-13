@@ -1,5 +1,6 @@
 package com.moviepilot.rustbridge
 
+import java.security.MessageDigest
 import kotlinx.serialization.json.*
 
 /** 单次请求的不可变归属；请求序号独立于回调及历史的撤销代次。 */
@@ -19,6 +20,7 @@ data class AgentConversationProtectedDelivery(val id: String, val content: Strin
 /** 归约结果描述调用方反馈，不在核心触发网络或界面副作用。 */
 data class AgentConversationApplyResult(
     val kind: String, val message: String? = null, val isError: Boolean = false,
+    val historyFeedback: String? = null,
 )
 
 /** 请求私有状态只记录归属，不保存第二份可写正文、工具或选择投影。 */
@@ -33,6 +35,23 @@ private class AgentConversationRequestState(
     var currentAssistantId: String = context.assistantUiId
     val ownedAssistantIds: MutableSet<String> = mutableSetOf()
     val toolOwners: MutableMap<String, String> = mutableMapOf()
+    var historyClientTurnId: String? = null
+    var controlCandidate = false
+    var started = false
+}
+
+/** 每个实例仅保留版本、不可逆快照摘要和待确认输入的身份，不复制可写消息。 */
+private class AgentHistoryState(val epoch: String, var revision: String, var digest: List<Byte>?) {
+    val pending = linkedMapOf<String, String?>()
+    var cursor = 0
+
+    /** 准入和选择回执只能提高下界，不把流事件当作完整历史。 */
+    fun observe(value: String) {
+        if (AgentConversationCodec.compareRevision(value, revision) > 0) {
+            revision = value
+            digest = null
+        }
+    }
 }
 
 /**
@@ -64,6 +83,44 @@ class AgentConversationAdapter(
     private val requests = mutableMapOf<String, AgentConversationRequestState>()
     private val unconfirmed = mutableSetOf<String>()
     private val steeringUsers = mutableMapOf<String, String>()
+    private val histories = mutableMapOf<String, AgentHistoryState>()
+
+    /** 仅允许已通过整份快照校验的实例为后续请求提供前置条件。 */
+    val historyEpoch: String? get() = histories[sessionId]?.epoch
+    val historyRevision: String? get() = histories[sessionId]?.revision
+    val hasPendingTurns: Boolean get() = histories[sessionId]?.pending?.isNotEmpty() == true
+
+    /** 分批轮询所有输入，包括没有本地用户回显的选择续流。 */
+    fun nextHistoryQuery(): List<String> {
+        val history = histories[sessionId] ?: return emptyList()
+        val ids = history.pending.keys.toList()
+        if (ids.isEmpty()) return emptyList()
+        val start = history.cursor % ids.size
+        val batch = (ids.drop(start) + ids.take(start)).take(100)
+        history.cursor = (start + batch.size) % ids.size
+        return batch
+    }
+
+    /** 删除仅清理指定会话，账号撤销时由 invalidate 清理全部实例。 */
+    fun forgetHistory(id: String) { histories.remove(id) }
+
+    /** 请求发出前登记独立的选择反馈轮次，断线或离页后仍可按原身份查询。 */
+    fun beginFeedback(clientTurnId: String) {
+        val history = checkNotNull(histories[sessionId])
+        check(clientTurnId !in history.pending && AgentConversationCodec.isHistoryUuid(clientTurnId))
+        history.pending[clientTurnId] = null
+    }
+
+    /** 明确的成功或业务拒绝结束反馈等待，不连带清除随后发出的续流。 */
+    fun finishFeedback(clientTurnId: String) {
+        histories[sessionId]?.pending?.remove(clientTurnId)
+    }
+
+    /** 切换到没有本地气泡的会话也要能找到待确认的回调或续流。 */
+    fun otherPendingSessions(): List<String> = histories.filter { it.key != sessionId && it.value.pending.isNotEmpty() }.keys.toList()
+
+    /** 现代选择提交可抬高读取水位，不代表续流执行完成。 */
+    fun observeCallback(revision: String) { histories[sessionId]?.observe(revision) }
 
     /** 明确替换旧运行；先校验身份，不能借清空登记抢占仍开放的助手。 */
     fun beginRun(runId: String, assistantUiId: String, userUiId: String = ""): AgentConversationRunContext {
@@ -84,6 +141,29 @@ class AgentConversationAdapter(
         requests[runId] = AgentConversationRequestState(context, userUiId, protectedGeneration)
         activeRun = context
         return context
+    }
+
+    /** 只在显式新建后的首次发送准备实例，先原子校验快照再变更别名，保留已登记的并发请求。 */
+    fun acceptPreparation(history: AgentConversationHistory): Boolean {
+        if (historyEpoch != null || histories.containsKey(history.sessionId) || history.historyMetadata?.turnReceipts?.isEmpty() != true ||
+            (history.sessionId != sessionId && history.metadata["client_session_id"] != JsonPrimitive(sessionId))) return false
+        if (applyHistory(history, canonical = history.sessionId).kind != "applied") return false
+        sessionId = history.sessionId
+        return true
+    }
+
+    /** 为用户输入和无用户回显的续流各登记一次身份，禁止在同一实例重发。 */
+    fun bindVersionedTurn(context: AgentConversationRunContext, clientTurnId: String, controlCandidate: Boolean = false) {
+        val history = checkNotNull(histories[sessionId])
+        val state = checkNotNull(requests[context.runId])
+        check(isRequestOpen(context) && state.historyClientTurnId == null && clientTurnId !in history.pending)
+        require(AgentConversationCodec.isHistoryUuid(clientTurnId))
+        if (state.userUiId.isNotEmpty()) {
+            messages.single { it.uiId == state.userUiId && it.role == "user" }.localTurnId = clientTurnId
+        }
+        history.pending[clientTurnId] = null
+        state.historyClientTurnId = clientTurnId
+        state.controlCandidate = controlCandidate
     }
 
     /** 开放请求拥有的初始身份及 steering 续答身份均不能被新请求复用。 */
@@ -143,7 +223,7 @@ class AgentConversationAdapter(
         isProcessing = false
         protectedItems.clear()
         protectedGeneration++
-        if (sessionId != null) this.sessionId = sessionId
+        if (sessionId != null) this.sessionId = sessionId else histories.clear()
     }
 
     /** 离页清除秘密并撤销旧流接收资格，重新打开不会接纳迟到秘密。 */
@@ -165,6 +245,7 @@ class AgentConversationAdapter(
             else if (state.channel == "pending") "main" else state.channel
         val raw = data.trim()
         if (raw == "[DONE]") {
+            if (state.historyClientTurnId != null && !state.started) return result("recoveryRequired")
             state.channel = channel
             close(state, false)
             return result("ignored")
@@ -178,11 +259,62 @@ class AgentConversationAdapter(
         val named = eventName.lowercase()
         val type = if (named == "interaction-protected") named else (text(suppliedType) ?: named).lowercase()
         if (type !in KNOWN_EVENTS) return result("ignored")
-        val validated = AgentConversationCodec.validateEvent(type, value)
-        // 显式空白身份不能在 identity 读取时降级成旧协议的省略字段。
         require("assistant_message_id" !in value || identity(value["assistant_message_id"]) != null) {
             "AGENT_INVALID_EVENT"
         }
+        val versioned = state.historyClientTurnId != null
+        // 敏感确认控制帧没有普通轮次，不能为它生成展示回执。
+        val control = state.controlCandidate && type == "start" && "turn" !in value &&
+            (channel == "steering" || controlHeader.equals("secret-confirmation", ignoreCase = true))
+        val validated = AgentConversationCodec.validateEvent(type, value, versioned && !control)
+        val eventTurnId = validated.historyTurn?.receipt?.clientTurnId
+        if (versioned && type == "start" && (state.started || identity(value["session_id"]) != sessionId)) {
+            return result("recoveryRequired")
+        }
+        if (versioned && !state.started && type !in setOf("start", "error", "interaction-protected")) {
+            return result("recoveryRequired")
+        }
+        validated.historyTurn?.let { turn ->
+            val history = histories[sessionId] ?: return result("recoveryRequired")
+            val id = turn.receipt.clientTurnId
+            val applied = type == "steering" && text(value["status"]) == "applied"
+            val server = turn.receipt.serverId ?: return result("recoveryRequired")
+            if (turn.displayEpoch != history.epoch || id !in history.pending ||
+                (if (applied) id == state.historyClientTurnId else id != state.historyClientTurnId) ||
+                (type == "steering" && applied == (channel == "steering")) ||
+                history.pending[id]?.let { it != server } == true || history.pending.any { it.key != id && it.value == server }) {
+                return result("recoveryRequired")
+            }
+            val user = messages.singleOrNull { it.localTurnId == id && it.role == "user" }
+            val input = turn.inputMessageId
+            val steering = identity(value["message_id"])
+            if ((applied && user == null) || (steering != null &&
+                (steeringUsers[steering]?.let { it != user?.uiId } == true ||
+                    user?.steeringMessageId?.let { it != steering } == true)) ||
+                (input != null && (user == null || messages.any { it.id == input && it !== user } ||
+                    input == identity(value["assistant_message_id"])))) return result("recoveryRequired")
+            if (type == "start" && identity(value["assistant_message_id"])?.let { wire ->
+                    messages.any { it.id == wire && it.uiId != state.currentAssistantId }
+                } == true) return result("recoveryRequired")
+            if (applied) {
+                val incoming = validated.steeringMessage ?: return result("recoveryRequired")
+                val next = identity(value["continuation_message_id"]) ?: return result("recoveryRequired")
+                if (next == incoming.id || messages.any { it.id == incoming.id && it !== user || it.uiId == next || it.id == next } ||
+                    identity(value["assistant_message_id"])?.let { wire ->
+                        messages.none { it.id == wire && it.role == "assistant" && it.uiId == state.currentAssistantId }
+                    } == true) return result("recoveryRequired")
+            }
+            history.pending[id] = server
+            history.observe(turn.displayRevision)
+            if (!applied && input != null && user != null) user.id = input
+        }
+        if (control) {
+            histories[sessionId]?.pending?.remove(state.historyClientTurnId)
+            messages.removeAll { it.uiId == state.userUiId }
+            unconfirmed.remove(state.userUiId)
+            state.historyClientTurnId = null
+        }
+        if (type == "start") state.started = true
         // 尚未拥有普通助手的真实 ACK 可直接结束；已归属主流不能借控制头绕过终态身份检查。
         val acknowledgement = channel == "steering" && state.channel != "main" &&
             state.ownedAssistantIds.isEmpty() && messages.none {
@@ -225,7 +357,7 @@ class AgentConversationAdapter(
             }
             "steering" -> if (text(value["status"]) != "applied") result("ignored") else {
                 val user = requireNotNull(validated.steeringMessage) { "AGENT_INVALID_EVENT" }
-                applySteering(value, user, state)
+                applySteering(value, user, state, eventTurnId)
             }
             "done" -> {
                 val content = identity(value["message"]) ?: identity(value["content"])
@@ -284,7 +416,8 @@ class AgentConversationAdapter(
     ): AgentConversationApplyResult {
         if (context.scopeId != scopeId || context.sessionId != sessionId ||
             context.generation != generation || context.sequence != historySequence) return result("ignored")
-        if (canonical != sessionId && history.metadata["client_session_id"] != JsonPrimitive(sessionId)) {
+        if (canonical != sessionId && (history.metadata["client_session_id"] != JsonPrimitive(sessionId) ||
+                historyEpoch != null || histories[canonical]?.pending?.isNotEmpty() == true)) {
             return result("recoveryRequired")
         }
         val outcome = applyHistory(history, serverOnly, canonical)
@@ -300,38 +433,123 @@ class AgentConversationAdapter(
         return outcome
     }
 
+    /** JSON 对象键顺序不改变相同版本的展示内容，数组顺序仍然有意义。 */
+    private fun sortedFields(value: JsonElement): JsonElement = when (value) {
+        is JsonObject -> JsonObject(value.toSortedMap().mapValues { sortedFields(it.value) })
+        is JsonArray -> JsonArray(value.map(::sortedFields))
+        else -> value
+    }
+
     /** 按唯一消息身份整行替换。旧服务没有轮次回执，缺席的本地行独立保留，绝不按文本去重。 */
     private fun applyHistory(
         history: AgentConversationHistory, serverOnly: Boolean = false, canonical: String = sessionId,
     ): AgentConversationApplyResult {
         if (history.sessionId != canonical) return result("recoveryRequired")
-        if (!serverOnly && history.isProcessing && history.messages.isEmpty()) {
-            isProcessing = true
+        val meta = history.historyMetadata
+        val prior = histories[canonical]
+        if (prior != null && meta == null) return result("recoveryRequired")
+        // 旧服务可能先报告空闲再保存历史，此时保留未确认消息之前的上下文。
+        if (meta == null && !serverOnly && history.messages.isEmpty() && (history.isProcessing || unconfirmed.isNotEmpty())) {
+            isProcessing = history.isProcessing
             return result("applied")
         }
-        val previous = messages.associateBy { it.id }
-        if (previous.size != messages.size) return result("recoveryRequired")
-        val seen = mutableSetOf<String>()
-        val uiIds = mutableSetOf<String>()
-        val restored = history.messages.map { incoming ->
-            if (!seen.add(incoming.id)) return result("recoveryRequired")
-            val message = AgentConversationCodec.cloneMessage(incoming)
-            previous[message.id]?.let {
-                if (it.role != message.role) return result("recoveryRequired")
-                message.uiId = it.uiId
-            }
-            if (!uiIds.add(message.uiId)) return result("recoveryRequired")
-            message
+        val digest = meta?.let {
+            val serialized = sortedFields(AgentConversationCodec.encodeMessages(history.messages)).toString()
+            MessageDigest.getInstance("SHA-256").digest(serialized.toByteArray()).asList()
         }
-        val local = if (serverOnly) emptyList() else pendingRows().filter { it.id !in seen }
-        if (local.any { !uiIds.add(it.uiId) }) return result("recoveryRequired")
+        val sameEpoch = prior == null || prior.epoch == meta?.displayEpoch
+        if (prior != null && meta != null) {
+            if (!sameEpoch && !serverOnly) return AgentConversationApplyResult("recoveryRequired", historyFeedback = "epoch_conflict")
+            if (sameEpoch) {
+                val order = AgentConversationCodec.compareRevision(meta.displayRevision, prior.revision)
+                if (order < 0) return result("ignored")
+                if (order == 0 && prior.digest != null && prior.digest != digest) {
+                    return AgentConversationApplyResult("recoveryRequired", historyFeedback = "revision_conflict")
+                }
+            }
+        }
+        val previous = messages.associateBy { it.id }
+        val incoming = history.messages.associateBy { it.id }
+        if (previous.size != messages.size || incoming.size != history.messages.size ||
+            messages.distinctBy { it.uiId }.size != messages.size) return result("recoveryRequired")
+        val pending = pendingRows()
+        val groups = pending.filter { it.localTurnId != null }.groupBy { it.localTurnId!! }
+        val bindings = prior?.pending?.toMutableMap() ?: linkedMapOf()
+        if (groups.values.any { rows -> rows.count { it.role == "user" } > 1 }) return result("recoveryRequired")
+        val retired = mutableSetOf<String>()
+        val mapped = mutableMapOf<String, AgentConversationMessage>()
+        val claimed = mutableSetOf<String>()
+        if (meta != null && sameEpoch && !serverOnly) for (receipt in meta.turnReceipts) {
+            val id = receipt.clientTurnId
+            if (id !in bindings && receipt !is AgentHistoryTurnReceipt.Committed) return result("recoveryRequired")
+            if (receipt is AgentHistoryTurnReceipt.Unknown && bindings[id] != null) return result("recoveryRequired")
+            receipt.serverId?.let { server ->
+                if (bindings[id]?.let { it != server } == true ||
+                    bindings.any { it.key != id && it.value == server }) return result("recoveryRequired")
+                bindings[id] = server
+            }
+            if (receipt !is AgentHistoryTurnReceipt.Committed) continue
+            // 提交当版必须能看到映射；之后显式编辑、清空允许删除已经提交的行。
+            if (receipt.messageIds.any { !claimed.add(it) } ||
+                (receipt.commitRevision == meta.displayRevision && receipt.messageIds.any { it !in incoming })) {
+                return result("recoveryRequired")
+            }
+            val local = groups[id].orEmpty()
+            val visible = receipt.messageIds.mapNotNull(incoming::get)
+            for (row in visible) {
+                val exact = previous[row.id]
+                if (exact?.localTurnId?.let { it != id } == true) return result("recoveryRequired")
+                // 优先使用服务端的有序映射；缺少本地行时只沿用轮次中唯一同角色身份。
+                val match = if (local.size == receipt.messageIds.size) {
+                    val aligned = local[receipt.messageIds.indexOf(row.id)]
+                    if (exact != null && exact !== aligned) return result("recoveryRequired")
+                    aligned
+                } else exact ?: local.singleOrNull { it.role == row.role }?.takeIf {
+                    visible.count { other -> other.role == row.role } == 1
+                }
+                if (match != null) mapped[row.id] = match
+            }
+            retired.add(id)
+        }
+        val local = if (serverOnly) emptyList() else pending.filter { row ->
+            if (meta != null) row.localTurnId !in retired else row.id !in incoming
+        }
+        val retained = local.associateBy { it.id }
+        if (meta != null && retained.values.any { it.localTurnId == null && it.id in incoming }) {
+            return result("recoveryRequired")
+        }
+        val restored = mutableListOf<AgentConversationMessage>()
+        for (row in history.messages) {
+            val old = if (prior != null && !sameEpoch) null else mapped[row.id] ?: previous[row.id]
+            if (old != null && old.role != row.role) return result("recoveryRequired")
+            if (row.id in retained) continue
+            restored += AgentConversationCodec.cloneMessage(row).also {
+                it.uiId = old?.uiId ?: row.id
+                it.localTurnId = null
+            }
+        }
+        restored.addAll(local)
+        if (restored.distinctBy { it.uiId }.size != restored.size) return result("recoveryRequired")
+        // 所有冲突都在此处之前返回，正文、回执索引和水位一起生效。
         messages.clear()
         messages.addAll(restored)
-        messages.addAll(local)
         unconfirmed.clear()
         local.mapTo(unconfirmed) { it.uiId }
         isProcessing = history.isProcessing
-        return result("applied")
+        if (meta != null) {
+            val next = AgentHistoryState(meta.displayEpoch, meta.displayRevision, digest)
+            if (!serverOnly) {
+                next.pending.putAll(bindings.filterKeys { it !in retired })
+                next.cursor = prior?.cursor ?: 0
+            }
+            histories[canonical] = next
+        }
+        val feedback = when {
+            meta == null && local.isNotEmpty() -> "legacy_confirmation_unavailable"
+            !serverOnly && meta?.turnReceipts?.any { it is AgentHistoryTurnReceipt.Unknown } == true -> "receipt_unknown"
+            else -> null
+        }
+        return AgentConversationApplyResult("applied", historyFeedback = feedback)
     }
 
     /** 纯快照只含普通 wire 消息，本地 uiId 与秘密通道都不会持久化。 */
@@ -380,8 +598,12 @@ class AgentConversationAdapter(
         if (current >= 0) {
             if (messages[current].role != "assistant") return false
             messages[current].id = wireId
+            messages[current].localTurnId = state.historyClientTurnId
         } else {
-            messages.add(assistant(state.currentAssistantId, clock()).also { it.id = wireId })
+            messages.add(assistant(state.currentAssistantId, clock()).also {
+                it.id = wireId
+                it.localTurnId = state.historyClientTurnId
+            })
             unconfirmed.add(state.currentAssistantId)
         }
         state.ownedAssistantIds.add(state.currentAssistantId)
@@ -404,7 +626,9 @@ class AgentConversationAdapter(
             state.ownedAssistantIds.add(messages[index].uiId)
             return index
         }
-        messages.add(assistant(state.currentAssistantId, clock()))
+        messages.add(assistant(state.currentAssistantId, clock()).also {
+            it.localTurnId = state.historyClientTurnId
+        })
         unconfirmed.add(state.currentAssistantId)
         state.ownedAssistantIds.add(state.currentAssistantId)
         return messages.lastIndex
@@ -480,6 +704,7 @@ class AgentConversationAdapter(
     /** applied 把用户回显放到应用点，续答后迟到的旧工具仍归原助手。 */
     private fun applySteering(
         value: JsonObject, user: AgentConversationMessage, state: AgentConversationRequestState,
+        eventTurnId: String?,
     ): AgentConversationApplyResult {
         val steeringId = identity(value["message_id"]) ?: return result("recoveryRequired")
         val continuation = identity(value["continuation_message_id"]) ?: return result("recoveryRequired")
@@ -489,7 +714,9 @@ class AgentConversationAdapter(
         val oldId = messages[old].uiId
         if (messages[old].status != "error") messages[old].status = "done"
         user.steeringMessageId = steeringId
-        steeringUsers[steeringId]?.let { pendingId ->
+        user.localTurnId = eventTurnId
+        val local = eventTurnId?.let { turn -> messages.singleOrNull { it.role == "user" && it.localTurnId == turn } }
+        (local?.uiId ?: steeringUsers[steeringId])?.let { pendingId ->
             val pending = messages.indexOfFirst { it.uiId == pendingId }
             if (pending >= 0) {
                 user.uiId = messages[pending].uiId
@@ -500,7 +727,8 @@ class AgentConversationAdapter(
         val relocated = messages.indexOfFirst { it.uiId == oldId }
         if (relocated < 0) return result("recoveryRequired")
         val timestamp = number(value["createdAt"]) ?: clock()
-        messages.addAll(relocated + 1, listOf(user, assistant(continuation, timestamp)))
+        val continuationMessage = assistant(continuation, timestamp).also { it.localTurnId = eventTurnId }
+        messages.addAll(relocated + 1, listOf(user, continuationMessage))
         unconfirmed.add(user.uiId)
         unconfirmed.add(continuation)
         state.currentAssistantId = continuation

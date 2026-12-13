@@ -44,12 +44,15 @@ struct NativeSystemModulesPage: View {
     case search = "IndexerSites"
     case music = "MusicIndexerSites"
     case subscribe = "RssSites"
+    case musicSubscribe = "MusicRssSites"
+    var usesMusicCatalog: Bool { self == .music || self == .musicSubscribe }
     var id: String { rawValue }
     var title: String {
       switch self {
       case .search: "搜索站点"
       case .music: "音乐搜索站点"
       case .subscribe: "订阅站点"
+      case .musicSubscribe: "音乐订阅站点"
       }
     }
   }
@@ -640,7 +643,7 @@ struct NativeSystemModulesPage: View {
   /// 旧后端未提供音乐配置或关闭音乐时只展示原有两类范围。
   private var visibleSiteScopes: [SiteScopeKind] {
     SiteScopeKind.allCases.filter {
-      $0 != .music || (policyStore.isMusicEnabled && musicSiteIDs != nil)
+      !$0.usesMusicCatalog || (policyStore.isMusicEnabled && originalSites[$0] != nil)
     }
   }
 
@@ -653,7 +656,7 @@ struct NativeSystemModulesPage: View {
   private var siteScopeContent: some View {
     let scope = visibleSiteScopes.contains(siteScopeKind) ? siteScopeKind : .search
     let activeSites = allSites.filter {
-      $0.isActive && (scope != .music || musicSiteIDs?.contains($0.id) == true)
+      $0.isActive && (!scope.usesMusicCatalog || musicSiteIDs?.contains($0.id) == true)
     }
     let selected = selectedSites[scope] ?? []
     return VStack(alignment: .leading, spacing: 14) {
@@ -684,7 +687,7 @@ struct NativeSystemModulesPage: View {
               .foregroundStyle(.primary)
             Text(
               selected.isEmpty
-                ? (scope == .music ? "不选时搜索全部音乐站点" : "未勾选特定站点时默认覆盖全部已启用站点")
+                ? (scope.usesMusicCatalog ? "不选时使用全部音乐站点" : "未勾选特定站点时默认覆盖全部已启用站点")
                 : "已选择 \(selected.count) / \(activeSites.count) 个已启用站点"
             )
             .font(.caption)
@@ -1478,7 +1481,8 @@ struct NativeSystemModulesPage: View {
         allSites = sites
         musicSiteIDs = music?.available
         selectedSites = [.search: Set(indexer ?? []), .subscribe: Set(subscribe ?? [])]
-        selectedSites[.music] = music?.selected
+        selectedSites[.music] = music?.search
+        selectedSites[.musicSubscribe] = music?.subscribe
         originalSites = selectedSites
       case .directories:
         async let dirsTask: [NativeDirectoryConfig]? = readSetting("Directories")

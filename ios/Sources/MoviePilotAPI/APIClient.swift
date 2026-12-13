@@ -7,6 +7,7 @@ public struct APISSEEvent: Sendable, Equatable {
   public let data: String
   public let controlHeader: String?
 
+  /// 保留响应声明的控制通道，避免把回执误当作正文。
   public init(event: String, data: String, controlHeader: String? = nil) {
     self.event = event
     self.data = data
@@ -377,6 +378,9 @@ public final class APIClient: Sendable {
           for (key, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: key)
           }
+          if endpoint.agentHistoryV2 {
+            request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
+          }
           CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
 
           let (bytes, raw) = try await session.bytes(for: request)
@@ -385,6 +389,11 @@ public final class APIClient: Sendable {
             throw APIError.invalidResponse
           }
           try await Self.checkStatus(http, bytes: bytes)
+          if endpoint.agentHistoryV2 {
+            guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2",
+              http.mimeType?.lowercased() == "text/event-stream"
+            else { throw APIError.invalidResponse }
+          }
           let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
           if token != nil, let cookie = APIResourceCookie(response: http) {
             resourceCookies.capture(cookie)
@@ -395,6 +404,7 @@ public final class APIClient: Sendable {
           var lineBuffer: [UInt8] = []
           lineBuffer.reserveCapacity(512)
 
+          /// 接收到空行才交付合并后的完整事件。
           func flushFrame() {
             guard !dataLines.isEmpty else { return }
             let joined = dataLines.joined(separator: "\n")
@@ -404,6 +414,7 @@ public final class APIClient: Sendable {
             dataLines.removeAll(keepingCapacity: true)
           }
 
+          /// 在 UTF-8 行边界处理 SSE 字段，兼容 CRLF。
           func processLineBytes(_ rawBytes: [UInt8]) {
             var bytesSlice = rawBytes[...]
             if bytesSlice.last == 0x0D {  // '\r'
@@ -772,6 +783,9 @@ public final class APIClient: Sendable {
       request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
     }
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    if endpoint.agentHistoryV2 {
+      request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
+    }
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     do {
       let (bytes, raw) = try await session.bytes(for: request)
@@ -780,6 +794,11 @@ public final class APIClient: Sendable {
         throw APIError.invalidResponse
       }
       try await Self.checkStatus(http, bytes: bytes)
+      if endpoint.agentHistoryV2 {
+        guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2" else {
+          throw APIError.invalidResponse
+        }
+      }
       let hasBody = http.statusCode != 204 && endpoint.method != .head
       if hasBody {
         guard let mime = http.mimeType?.lowercased() else { throw APIError.invalidResponse }

@@ -154,12 +154,13 @@ export struct HarmonySubscribeEditorSheet {
     this.edInterval = sub.interval ?? 0;
   }
 
+  /** 编辑音乐订阅和默认规则时只读取音乐订阅范围。 */
   private async loadAuxiliaryOptions(): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const ruleGroups = await repo.fetchFilterRuleGroups();
     this.allRuleGroups = ruleGroups;
     if (this.resourceSearchEnable) {
-      const sites = await repo.fetchSites();
+      const sites = await repo.fetchSites(this.item.type === '音乐');
       this.allSites = sites.filter((s: MpSiteItem) => s.isActive);
       const dls = await repo.fetchDownloaders();
       this.allDownloaders = dls.filter((d: MpServiceConfig) => d.enabled);

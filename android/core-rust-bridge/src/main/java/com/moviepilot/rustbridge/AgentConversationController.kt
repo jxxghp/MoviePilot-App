@@ -2,22 +2,38 @@ package com.moviepilot.rustbridge
 
 import java.util.Collections
 import java.math.BigDecimal
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+
+/** 只携带 HTTP 状态，失败提示不展示服务器的原始响应。 */
+internal class AgentConversationHttpFailure(val status: Int) : IllegalStateException("智能助手请求失败 (HTTP $status)")
 
 /** 仓库提供固定认证作用域的网络效果；控制器不持有令牌或复制 HTTP 实现。 */
 interface AgentConversationService {
     /** 判断构造时认证归属仍然有效，同身份重登也必须使旧服务失效。 */
     fun isCurrentScope(): Boolean
+    /** 记录当前账号最后建立的会话，显式新建时传 null 清除。 */
+    fun rememberSession(sessionId: String?)
     /** 返回经过规范 codec 严格解码的完整会话详情。 */
     suspend fun history(sessionId: String): AgentConversationHistory
+    /** 查询历史协商能力；默认服务实现保持旧协议，避免旧服务端被误判为版本 2。 */
+    suspend fun historyVersion2Supported(): Boolean = false
+    /** 显式创建或接续版本 2 历史实例；未实现时拒绝使用旧请求。 */
+    suspend fun prepareVersion2History(sessionId: String): AgentConversationHistory = error("不支持版本历史")
+    /** 读取版本 2 历史及本次请求列出的输入回执。 */
+    suspend fun version2History(sessionId: String, requestedTurnIds: List<String>): AgentConversationHistory = error("不支持版本历史")
     /** 保留完整业务回执，HTTP 成功不得替代选择事务校验。 */
     suspend fun callback(payload: JsonObject): JsonElement
     /** 合法 false 表示当前没有后台任务，业务拒绝或协议失败应抛出。 */
     suspend fun stop(sessionId: String): Boolean
     /** 每次收集只创建一个独立原生请求，响应头与 Rust 帧一并交付。 */
     fun stream(payload: JsonObject): Flow<NativeAgentSseFrame>
+    /** 以版本 2 响应确认头创建流；未实现时禁止无确认头发送。 */
+    fun version2Stream(payload: JsonObject): Flow<NativeAgentSseFrame> = error("不支持版本流")
 }
 
 /** 页面只观察呈现元信息；普通正文、工具和卡片仍只存在 adapter 中。 */
@@ -29,6 +45,7 @@ data class AgentConversationPresentation(
     val conversationEpoch: Long = 0, val sessionEstablished: Boolean = false,
     val backgroundStatusPending: Boolean = false,
     val unconfirmedStart: String? = null, val pendingSessions: List<String> = emptyList(),
+    val pendingReceipts: Boolean = false,
 )
 
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
@@ -38,6 +55,7 @@ private class AgentConversationLiveRequest(
     var job: Job? = null
     var channel: String = "main"
     var failed: Boolean = false
+    var versioned: Boolean = false
 }
 
 /**
@@ -49,6 +67,7 @@ class AgentConversationController(
     val scopeId: String,
     initialSessionId: String,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    restoringSavedSession: Boolean = false,
     private val awaitNextProcessingCheck: suspend () -> Unit = { delay(2_000) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -64,6 +83,10 @@ class AgentConversationController(
     private val presentation = MutableStateFlow(AgentConversationPresentation(sessionId = initialSessionId))
     /** 呈现版本显式传递给 Compose 行，避免可变规范对象同引用导致跳过重绘。 */
     val state: StateFlow<AgentConversationPresentation> = presentation.asStateFlow()
+    /** 未发送文字只驻留在本次认证的内存中，离页后可继续编辑。 */
+    var draft: String = ""
+        private set
+    private var historyBehind = false
     private var disposed = false
     private var attached = false
     private var presentationEpoch = 0L
@@ -75,6 +98,11 @@ class AgentConversationController(
     private var identity = 0L
     private var loading = false
     private var latestHistorySequence = 0L
+    private var historyVersion2: Boolean? = null
+    private val negotiation = Mutex()
+    private val preparation = Mutex()
+    private var newConversation = !restoringSavedSession
+    private var receiptRetries = 0
     private var historyJob: Job? = null
     private var processingJob: Job? = null
     private var processingQueryInFlight = false
@@ -95,6 +123,11 @@ class AgentConversationController(
     /** 只判断认证及生命周期，不将旧对象重新绑定到当前实例。 */
     fun isCurrentScope(): Boolean = !disposed && service.isCurrentScope()
 
+    /** 仅允许当前可见页面更新输入，旧页面退出时无需回写。 */
+    fun updateDraft(text: String, epoch: Long) {
+        if (isPresentationCurrent(epoch)) draft = text
+    }
+
     /** 新展示先撤销旧展示资格，返回不可变 token 保护异步上传和页面退出。 */
     fun attachPresentation(): Long {
         if (!checkScope()) return presentationEpoch
@@ -103,6 +136,11 @@ class AgentConversationController(
         presentationEpoch++
         presentationOwner = presentationEpoch
         adapter.setProtectedPresentationActive(true)
+        if ((historyBehind || adapter.hasPendingTurns) && !processingRecoveryNeeded) {
+            receiptRetries = 0
+            historyBehind = false
+            requireProcessingRecovery()
+        }
         changed()
         return presentationEpoch
     }
@@ -130,6 +168,7 @@ class AgentConversationController(
     fun dispose() {
         if (disposed) return
         disposed = true
+        draft = ""
         cancelProcessingCheck()
         processingRecoveryNeeded = false; backgroundStatusPending = false
         conversation++
@@ -152,7 +191,8 @@ class AgentConversationController(
 
     /** 用户明确选择只看服务器，离页、读取失败或身份冲突都不丢弃本地消息。 */
     fun showServerHistory() {
-        if (!attached || loading || live.isNotEmpty() || choices.isNotEmpty() || unconfirmedStart == null) return
+        if (!attached || loading || live.isNotEmpty() || choices.isNotEmpty() ||
+            (unconfirmedStart == null && !adapter.hasPendingTurns)) return
         readSession(sessionId, true)
     }
 
@@ -162,6 +202,7 @@ class AgentConversationController(
         val target = resolveSession(id)
         parked.remove(id)
         parked.remove(target)
+        adapter.forgetHistory(target)
         if (target == sessionId) {
             adapter.resumePending(emptyList())
             unconfirmedStart = null
@@ -176,6 +217,8 @@ class AgentConversationController(
         val id = resolveSession(requestedId)
         if (id == sessionId && rejectDuringStop()) return
         if (id != sessionId) resetConversation(id)
+        newConversation = false
+        receiptRetries = 0
         cancelProcessingCheck()
         val expectedConversation = conversation
         val expectedContent = contentRevision
@@ -185,7 +228,7 @@ class AgentConversationController(
         loading = true; clearNotice(); changed()
         historyJob = scope.launch {
             try {
-                val history = service.history(id)
+                val history = loadHistory(id)
                 if (!accepts(expectedConversation) || read.sequence != latestHistorySequence) return@launch
                 if (serverOnly && !isPresentationCurrent(expectedPresentation)) return@launch
                 if (adapter.hasOpenRequests) {
@@ -196,10 +239,10 @@ class AgentConversationController(
                     restoreHistory(history, read, serverOnly)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 if (accepts(expectedConversation) && read.sequence == latestHistorySequence) {
                     unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
-                    setNotice("会话记录加载失败，请重试。", true)
+                    setNotice(historyError(failure), true)
                 }
             } finally {
                 if (accepts(expectedConversation) && read.sequence == latestHistorySequence) {
@@ -213,7 +256,67 @@ class AgentConversationController(
     fun newSession(id: String) {
         if (!checkScope() || id.isBlank()) return
         resetConversation(resolveSession(id))
+        service.rememberSession(null)
+        newConversation = adapter.historyEpoch == null && adapter.pendingRows().isEmpty()
         changed()
+    }
+
+    /** 能力只对当前固定认证有效。并行首发共用成功结果，异常不缓存或猜测为旧版。 */
+    private suspend fun versioned(): Boolean = negotiation.withLock {
+        historyVersion2 ?: service.historyVersion2Supported().also { historyVersion2 = it }
+    }
+
+    /** 只读已有会话。缺失或冲突时不调用能创建新实例的准备接口。 */
+    private suspend fun loadHistory(id: String): AgentConversationHistory {
+        if (!versioned()) return service.history(id)
+        currentCoroutineContext().ensureActive()
+        val query = adapter.nextHistoryQuery()
+        return service.version2History(id, query).also {
+            check(it.historyMetadata?.turnReceipts?.map { receipt -> receipt.clientTurnId } == query)
+        }
+    }
+
+    /** 只给未打开过历史的新会话准备一次，所有等待完成后重查归属，绝不重试业务 POST。 */
+    private suspend fun streamRequest(request: AgentConversationLiveRequest, payload: JsonObject): Flow<NativeAgentSseFrame> {
+        val enabled = versioned()
+        currentCoroutineContext().ensureActive()
+        if (!acceptsRequest(request)) throw CancellationException()
+        if (!enabled) return service.stream(payload)
+        return preparation.withLock {
+            if (!acceptsRequest(request)) throw CancellationException()
+            if (adapter.historyEpoch == null) {
+                val seed = sessionId
+                val detail = if (newConversation) service.prepareVersion2History(seed) else service.version2History(seed, emptyList())
+                currentCoroutineContext().ensureActive()
+                check(detail.historyMetadata?.version == 2 && detail.historyMetadata.turnReceipts.isEmpty())
+                if (!acceptsRequest(request) || seed != sessionId) throw CancellationException()
+                check(resolveSession(detail.sessionId) == detail.sessionId && adapter.acceptPreparation(detail))
+                rememberAlias(seed, sessionId)
+                originalChatId = detail.metadata["original_chat_id"]
+                newConversation = false
+            }
+            val id = UUID.randomUUID().toString()
+            val control = payload["text"]?.jsonPrimitive?.content in setOf("确认", "取消") &&
+                listOf("images", "audio_refs", "files").all { (payload[it] as? JsonArray).isNullOrEmpty() }
+            adapter.bindVersionedTurn(request.context, id, control)
+            request.versioned = true
+            contentRevision++
+            changed()
+            service.version2Stream(versionedPayload(payload, id))
+        }
+    }
+
+    /** 回调与续流使用独立 UUID，且均固定为服务器已证明的规范会话与实例。 */
+    private fun versionedPayload(payload: JsonObject, id: String) = JsonObject(payload + mapOf(
+        "session_id" to JsonPrimitive(sessionId), "client_turn_id" to JsonPrimitive(id),
+        "expected_display_epoch" to JsonPrimitive(checkNotNull(adapter.historyEpoch)),
+    ))
+
+    /** 删除及冲突保留本地分支，避免把读取失败伪装成空历史。 */
+    private fun historyError(failure: Exception): String = when ((failure as? AgentConversationHttpFailure)?.status) {
+        404 -> "会话已删除或不可访问，已保留本地消息。"
+        409 -> "会话记录发生冲突，已保留本地消息。"
+        else -> "会话记录加载失败，请重试。"
     }
 
     /** 普通发送强制当前会话与用户回显，接受后才允许页面清空草稿。 */
@@ -237,6 +340,8 @@ class AgentConversationController(
             setNotice("附件引用或发送内容无效，请重新选择后发送。", true); changed(); return false
         }
         adapter.messages.add(message)
+        draft = ""
+        historyBehind = false
         cancelProcessingCheck()
         sessionEstablished = true
         contentRevision++; clearNotice()
@@ -260,20 +365,37 @@ class AgentConversationController(
         clearNotice(); changed()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val receipt = service.callback(payload)
+                val enabled = versioned()
+                val id = if (enabled) UUID.randomUUID().toString() else null
+                currentCoroutineContext().ensureActive()
                 if (!accepts(expectedConversation) || !isPresentationCurrent(token) || choices[choiceId]?.first !== transaction) return@launch
-                val outcome = callbacks.applyEnvelope(receipt, transaction)
+                if (enabled && adapter.historyEpoch == null) error("会话版本未准备，拒绝提交选择")
+                val body = if (id == null) payload else versionedPayload(payload, id)
+                id?.let(adapter::beginFeedback)
+                val receipt = service.callback(body)
+                if (!accepts(expectedConversation) || !isPresentationCurrent(token) || choices[choiceId]?.first !== transaction) return@launch
+                val outcome = callbacks.applyEnvelope(receipt, transaction, id)
+                if (outcome.kind != "rejected") id?.let(adapter::finishFeedback)
                 when (outcome.kind) {
                     "followUp" -> {
                         contentRevision++
                         outcome.payload?.let { launch(it, "") }
                     }
-                    "feedbackOnly" -> { contentRevision++; setNotice("该选择已经处理。") }
+                    "feedbackOnly" -> {
+                        contentRevision++
+                        if (id != null) processingRecoveryNeeded = true
+                        setNotice("该选择已经处理。")
+                    }
                     "businessFailure" -> setNotice(outcome.message?.takeIf { it.isNotEmpty() } ?: "选择未被接受，请重试。", true)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                if (accepts(expectedConversation) && choices[choiceId]?.first === transaction) setNotice("选择提交失败，请重试。", true)
+                if (accepts(expectedConversation) && choices[choiceId]?.first === transaction) {
+                    if (historyVersion2 == true) {
+                        processingRecoveryNeeded = true
+                        setNotice("选择结果待确认，正在读取会话记录。", true)
+                    } else setNotice("选择提交失败，请重试。", true)
+                }
             } finally {
                 if (choices[choiceId]?.first === transaction) {
                     choices.remove(choiceId); callbacks.cancel(transaction); changed()
@@ -288,6 +410,7 @@ class AgentConversationController(
     /** 先撤销本地接收再请求后台停止，在途登记按会话保留，不能切走返回绕过。 */
     fun stop() {
         if (!checkScope() || pendingStops.containsKey(sessionId)) return
+        historyBehind = false
         val target = sessionId
         val marker = ++identity
         cancelProcessingCheck()
@@ -307,7 +430,8 @@ class AgentConversationController(
                 cancelProcessingCheck(); contentRevision++
                 if (stopped) {
                     adapter.isProcessing = false
-                    processingRecoveryNeeded = false; backgroundStatusPending = false
+                    processingRecoveryNeeded = adapter.hasPendingTurns
+                    backgroundStatusPending = false
                     setNotice("已停止后台任务。")
                 } else {
                     // false 仅表示没有活动 worker；必须重新读取最终历史后才能清除忙碌状态。
@@ -348,7 +472,7 @@ class AgentConversationController(
         live[context.runId] = request
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                service.stream(payload).collect { frame -> receive(frame, request) }
+                streamRequest(request, payload).collect { frame -> receive(frame, request) }
                 if (acceptsRequest(request)) {
                     if (request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
                     showResult(adapter.finishRequest(context)); contentRevision++; changed()
@@ -356,14 +480,23 @@ class AgentConversationController(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 if (acceptsRequest(request) && !request.failed) {
-                    if (request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
-                    val message = "智能助手请求中断，请检查网络或服务端状态。"
+                    val sent = historyVersion2 == false || request.versioned
+                    if (sent && request.channel != "steering" && adapter.isRequestOpen(context)) requireProcessingRecovery()
+                    if (!sent) unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
+                    val message = if (sent) "智能助手请求中断，请检查网络或服务端状态。" else "未能确认会话版本，消息未发送。"
                     adapter.failRequest(message, context)
                     setNotice(message, true)
                     contentRevision++; changed()
                 }
             } finally {
-                if (live[context.runId] === request) { live.remove(context.runId); changed() }
+                if (live[context.runId] === request) {
+                    live.remove(context.runId)
+                    if (request.versioned && adapter.hasPendingTurns) {
+                        receiptRetries = 0
+                        processingRecoveryNeeded = true
+                    }
+                    changed()
+                }
             }
         }
         request.job = job
@@ -375,12 +508,14 @@ class AgentConversationController(
     private fun receive(frame: NativeAgentSseFrame, request: AgentConversationLiveRequest) {
         if (!acceptsRequest(request)) return
         try {
+            if (request.versioned) check(frame.historyHeader == "2")
             val previousSession = sessionId
             val result = adapter.apply(frame.event.event, frame.event.data, frame.controlHeader, request.context)
             if (result.kind != "ignored" && result.kind != "recoveryRequired" && sessionId != previousSession) {
                 rememberAlias(previousSession, sessionId)
             }
             if (result.kind == "recoveryRequired") {
+                if (request.versioned) error("历史轮次归属冲突")
                 setNotice("会话内容身份发生变化，请重新打开会话记录。", true)
                 changed()
                 return
@@ -430,7 +565,10 @@ class AgentConversationController(
     /** 切会话清空旧普通状态，保留按会话记录的在途停止请求。 */
     private fun resetConversation(id: String) {
         cancelProcessingCheck()
+        draft = ""
+        historyBehind = false
         processingRecoveryNeeded = false; backgroundStatusPending = false
+        receiptRetries = 0
         conversation++
         sessionEstablished = false
         cancelLocal(); historyJob?.cancel(); historyJob = null
@@ -501,33 +639,79 @@ class AgentConversationController(
 
     /** 发布不可变呈现元信息，普通消息继续保持同一核心对象。 */
     private fun changed() {
+        val previous = presentation.value
+        if (!disposed && sessionEstablished && (!previous.sessionEstablished || previous.sessionId != sessionId)) {
+            service.rememberSession(sessionId)
+        }
         presentation.value = AgentConversationPresentation(++revision, sessionId,
             pendingStops.containsKey(sessionId) || adapter.hasOpenRequests || adapter.isProcessing || processingRecoveryNeeded,
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
-            conversation, sessionEstablished, backgroundStatusPending, unconfirmedStart, parked.keys.toList())
+            conversation, sessionEstablished, backgroundStatusPending, unconfirmedStart,
+            (parked.keys + adapter.otherPendingSessions()).toList(), adapter.hasPendingTurns)
         scheduleProcessingRecovery()
     }
 
     /** 手动与静默读取共用严格身份、别名和唯一历史提交，失败不伪装成空闲。 */
     private fun restoreHistory(
         history: AgentConversationHistory, read: AgentConversationHistoryContext, serverOnly: Boolean = false,
+        automatic: Boolean = false,
     ) {
         val canonical = resolveSession(history.sessionId)
+        // 仅用旧前缀判断是否需要再读一次。消息确认与合并仍由适配器按唯一 ID 执行。
+        val oldPrefix = history.historyMetadata == null && automatic && !history.isProcessing && history.messages.size < messages.size &&
+            history.messages.indices.all { index ->
+                val incoming = history.messages[index]
+                val local = messages[index]
+                incoming.id == local.id && incoming.role == local.role && incoming.content == local.content
+            }
         val result = adapter.restoreHistory(history, read, serverOnly, canonical)
+        if (result.kind == "ignored" && history.historyMetadata != null && automatic && ++receiptRetries >= 4) {
+            stopReceiptChecks("服务端记录仍滞后，已保留本地消息。")
+        }
         if (result.kind != "ignored") unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
-        if (result.kind == "recoveryRequired") setNotice("会话记录身份不匹配，请重新选择会话。", true)
-        else if (result.kind != "ignored") {
+        if (result.kind == "recoveryRequired") {
+            when {
+                result.historyFeedback == "epoch_conflict" -> stopReceiptChecks("会话实例已变化，已保留本地消息。")
+                result.historyFeedback == "revision_conflict" -> stopReceiptChecks("相同版本的会话内容不一致，已保留本地消息。")
+                history.historyMetadata != null -> stopReceiptChecks("会话记录身份不匹配，已保留本地消息。")
+                else -> setNotice("会话记录身份不匹配，请重新选择会话。", true)
+            }
+        } else if (result.kind != "ignored") {
             (history.metadata["client_session_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }
-                ?.content?.let { rememberAlias(it, sessionId) }
+                ?.content?.let { alias ->
+                    if (alias !in parked && alias !in adapter.otherPendingSessions() && resolveSession(alias) == alias) {
+                        rememberAlias(alias, sessionId)
+                    }
+                }
             originalChatId = history.metadata["original_chat_id"]
             sessionEstablished = true
-            processingRecoveryNeeded = history.isProcessing
-            backgroundStatusPending = false
-            if (!history.isProcessing && notice == "当前没有可停止的后台任务，正在同步会话记录。") {
+            // 首次空闲但历史滞后，再等一个轮询间隔。仍未落盘则保留本地正文，下次展示再查。
+            val behind = oldPrefix && unconfirmedStart != null
+            val retryOnce = behind && !historyBehind
+            historyBehind = behind
+            processingRecoveryNeeded = history.isProcessing || retryOnce
+            backgroundStatusPending = retryOnce
+            if (adapter.hasPendingTurns && !history.isProcessing) {
+                if (result.historyFeedback == "receipt_unknown") {
+                    stopReceiptChecks("服务端尚未确认本轮输入，请重新读取会话记录。")
+                } else if (++receiptRetries >= 4) {
+                    stopReceiptChecks("本轮回复尚未确认保存，请重新读取会话记录。")
+                } else processingRecoveryNeeded = true
+            }
+            if (!history.isProcessing && !behind && !adapter.hasPendingTurns && notice == "当前没有可停止的后台任务，正在同步会话记录。") {
                 setNotice("会话记录已同步，当前没有后台任务。")
             }
             contentRevision++
         }
+    }
+
+    /** 无法继续证明保存状态时结束自动读取，保留用户手动重读和明确放弃入口。 */
+    private fun stopReceiptChecks(message: String) {
+        processingRecoveryNeeded = false
+        backgroundStatusPending = false
+        adapter.isProcessing = false
+        unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
+        setNotice(message, true)
     }
 
     /** 本地失败只代表后台未知，保留最后权威 processing 与部分正文。 */
@@ -563,17 +747,21 @@ class AgentConversationController(
                     try {
                         val history = try {
                             processingQueryInFlight = true
-                            service.history(expectedSession)
+                            loadHistory(expectedSession)
                         } finally { processingQueryInFlight = false }
                         if (epoch != processingCheckEpoch || !accepts(expectedConversation) ||
                             expectedSession != sessionId || read.sequence != latestHistorySequence ||
                             expectedContent != contentRevision || !canCheckProcessing()) return@launch
-                        restoreHistory(history, read)
+                        restoreHistory(history, read, automatic = true)
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
+                    catch (failure: Exception) {
                         if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
-                        backgroundStatusPending = true
-                        if (notice.isEmpty()) setNotice("后台状态暂未确认，稍后将重试。", true)
+                        if (historyVersion2 == true && (failure is AgentConversationHttpFailure || ++receiptRetries >= 4)) {
+                            stopReceiptChecks(historyError(failure))
+                        } else {
+                            backgroundStatusPending = true
+                            if (notice.isEmpty()) setNotice("后台状态暂未确认，稍后将重试。", true)
+                        }
                     }
                     if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
                     changed()

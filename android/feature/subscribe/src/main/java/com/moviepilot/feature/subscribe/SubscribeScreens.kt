@@ -959,7 +959,7 @@ fun SubscribeEditorSheet(
         isLoadingOptions = true
         coroutineScope {
             val sitesDef = if (resourceSearchEnabled) {
-                async { repository.fetchSites().filter { it.isActive } }
+                async { repository.fetchSites(musicSubscription = item.type == "音乐").filter { it.isActive } }
             } else {
                 null
             }
