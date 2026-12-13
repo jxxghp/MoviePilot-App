@@ -561,6 +561,9 @@
             "minLength": 1
           },
           "uniqueItems": true
+        },
+        "formats": {
+          "$ref": "#/$defs/ScanFormats"
         }
       },
       "required": [
@@ -1878,7 +1881,11 @@
       "type": "object",
       "properties": {
         "prompt": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]",
+          "description": "可省略；显式提示为 1…200 Unicode 码点且非全空白，保留原文显示。"
         }
       },
       "required": [],
@@ -1909,8 +1916,7 @@
               "minLength": 1
             },
             "format": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/$defs/ScanFormat"
             }
           },
           "required": [
@@ -4407,6 +4413,101 @@
           "additionalProperties": false
         }
       ]
+    },
+    "ScanFormat": {
+      "type": "string",
+      "enum": [
+        "QR_CODE",
+        "EAN_8",
+        "EAN_13",
+        "CODE_128",
+        "CODE_39",
+        "PDF_417",
+        "AZTEC",
+        "DATA_MATRIX"
+      ],
+      "description": "三端单次扫码使用的稳定格式名；不得返回原生标识符或数字，value 保留原文。"
+    },
+    "ScanFormats": {
+      "type": "object",
+      "properties": {
+        "QR_CODE": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "EAN_8": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "EAN_13": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "CODE_128": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "CODE_39": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "PDF_417": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "AZTEC": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        },
+        "DATA_MATRIX": {
+          "enum": [
+            "supported",
+            "conditional",
+            "unsupported",
+            "unavailable"
+          ]
+        }
+      },
+      "required": [
+        "QR_CODE",
+        "EAN_8",
+        "EAN_13",
+        "CODE_128",
+        "CODE_39",
+        "PDF_417",
+        "AZTEC",
+        "DATA_MATRIX"
+      ],
+      "additionalProperties": false,
+      "description": "软件可解格式与设备条件分开；未探测实际相机格式交集时 conditional，不为能力查询启动相机。"
     }
   }
 }

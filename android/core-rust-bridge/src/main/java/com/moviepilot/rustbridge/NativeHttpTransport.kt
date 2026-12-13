@@ -3,6 +3,8 @@ package com.moviepilot.rustbridge
 import com.moviepilot.rustcore.SseEventFfi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -779,6 +781,8 @@ class NativeHttpTransport(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                // awaitClose 关闭 socket 后，已取消的读取任务必须保留取消语义，不能抢先发布网络失败。
+                currentCoroutineContext().ensureActive()
                 close(failure)
             }
         }

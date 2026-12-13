@@ -111,6 +111,13 @@ interface AndroidPluginActivityHost {
     fun pickFile(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit)
     /** 释放指定插件请求占有的系统交互。 */
     fun cancelPicker(owner: Any)
+    /** 打开随包解码器和应用内相机界面，不委托外部扫码 App。 */
+    fun scanCode(owner: Any, options: AndroidPluginScanOptions, onResult: (AndroidPluginScanOutcome) -> Unit) {
+        AndroidPluginInteractionLease.release(owner)
+        onResult(AndroidPluginScanOutcome.Failed("UNSUPPORTED", 501, "当前宿主无法扫码"))
+    }
+    /** 撤销本次扫码并等待受控相机真实关闭。 */
+    fun cancelScan(owner: Any) { AndroidPluginInteractionLease.release(owner) }
     /** 保持当前前台窗口常亮。 */
     fun setKeepAwake(enabled: Boolean)
     /** 在原生导航宿主打开受控深链。 */
@@ -212,8 +219,12 @@ class AndroidPluginNativeCapabilities(
     /** 一次选择器请求不可变归属，跨权限申请、后台读取和回调全程验证。 */
     private class PendingPicker(val requestId: String, val host: AndroidPluginActivityHost, val options: AndroidPluginPickerOptions) {
         var acceptedOutcome: AndroidPluginPickerOutcome? = null
+        var permissionPending = false
     }
     @Volatile private var pendingPicker: PendingPicker? = null
+    /** 权限、相机帧和最终响应共用同一个不可变扫码身份。 */
+    private class PendingScan(val requestId: String, val host: AndroidPluginActivityHost)
+    private var pendingScan: PendingScan? = null
     private var htmlPickerOwner: Any? = null
     private var htmlPickerCompletion: ((List<Uri>?) -> Unit)? = null
 
@@ -294,12 +305,22 @@ class AndroidPluginNativeCapabilities(
                 htmlPickerOwner = null
                 htmlPickerCompletion = null
                 activityHost?.cancelPicker(owner)
+                AndroidPluginInteractionLease.release(owner)
                 completion?.invoke(null)
             }
             pendingPicker?.let { current ->
                 pendingPicker = null
-                current.host.cancelPicker(current)
+                // 权限窗口不受 cancelPicker 控制；实际权限回执到达前保持旧 owner 的租约。
+                if (!current.permissionPending) {
+                    current.host.cancelPicker(current)
+                    AndroidPluginInteractionLease.release(current)
+                }
                 sendError(current.requestId, "HOST_DISPOSED", 409, "插件宿主已释放")
+            }
+            pendingScan?.let { current ->
+                pendingScan = null
+                current.host.cancelScan(current)
+                sendError(current.requestId, "HOST_DISPOSED", 410, "插件宿主已释放")
             }
             cancelActiveRecording(emitEvent = false)
             stopInlinePlayback(emitEvent = false)
@@ -333,7 +354,7 @@ class AndroidPluginNativeCapabilities(
             "device.pickMedia" -> handlePickMedia(requestId, payload)
             "device.pickFile" -> handlePickFile(requestId, payload)
             "device.saveMedia" -> executor.execute { handleSaveMedia(requestId, payload) }
-            "device.scanCode" -> sendError(requestId, "UNSUPPORTED", 400, "Android 端暂未启用内置扫码器，可使用拍照选取替代")
+            "device.scanCode" -> handleScanCode(requestId, payload)
             "device.authenticate" -> handleAuthenticate(requestId, payload)
             "audio.record.start" -> handleRecordStart(requestId, payload)
             "audio.record.pause" -> mainHandler.post { handleRecordPause(requestId) }
@@ -404,7 +425,7 @@ class AndroidPluginNativeCapabilities(
             "device.saveMedia",
             "device.authenticate",
         )
-        if (hasCamera) caps += "device.camera"
+        if (hasCamera) { caps += "device.camera"; caps += "device.scanCode" }
         sendSuccess(
             requestId,
             buildJsonObject {
@@ -416,6 +437,14 @@ class AndroidPluginNativeCapabilities(
                 put("isDark", isSystemDark())
                 put("capabilities", buildJsonArray { caps.forEach { add(JsonPrimitive(it)) } })
                 put("features", buildJsonObject {
+                    put("device.scanCode", buildJsonObject {
+                        put("support", if (hasCamera) "partial" else "unavailable")
+                        put("parameters", buildJsonObject { put("prompt", "supported") })
+                        put("formats", buildJsonObject { AndroidPluginScanOptions.formats.forEach { put(it, if (hasCamera) "conditional" else "unavailable") } })
+                        put("permission", if (!hasCamera) "unsupported" else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "undetermined")
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("CAMERA_PERMISSION_REQUIRED"); add("FORMAT_AVAILABILITY_REQUIRES_CAMERA"); if (!hasCamera) add("CAMERA_UNAVAILABLE") })
+                    })
                     put("device.pickMedia", buildJsonObject {
                         put("support", "partial")
                         put("parameters", buildJsonObject {
@@ -752,6 +781,7 @@ class AndroidPluginNativeCapabilities(
         if (host == null || pendingPicker != null || htmlPickerOwner != null) { completion(null); return }
         val options = try { AndroidPluginPickerOptions.html(accept, multiple) } catch (error: Exception) { completion(null); return }
         val owner = Any()
+        if (!AndroidPluginInteractionLease.reserve(owner)) { completion(null); return }
         htmlPickerOwner = owner
         htmlPickerCompletion = completion
         try {
@@ -761,13 +791,41 @@ class AndroidPluginNativeCapabilities(
                     if (htmlPickerOwner === owner) {
                         htmlPickerOwner = null
                         htmlPickerCompletion = null
+                        AndroidPluginInteractionLease.release(owner)
                         completion(selected?.uris?.takeIf { it.isNotEmpty() })
                     }
                     selected?.release?.invoke()
                 }
             }
         } catch (error: Exception) {
-            if (htmlPickerOwner === owner) { htmlPickerOwner = null; htmlPickerCompletion = null; completion(null) }
+            if (htmlPickerOwner === owner) { htmlPickerOwner = null; htmlPickerCompletion = null; AndroidPluginInteractionLease.release(owner); completion(null) }
+        }
+    }
+
+    /** 严格请求进入正式相机宿主，权限等待前预留全局交互租约。 */
+    private fun handleScanCode(requestId: String, payload: JsonObject) {
+        val options = try { AndroidPluginScanOptions.parse(payload, requestId) } catch (error: AndroidPluginScanException) {
+            sendError(requestId, error.code, error.status, error.message ?: "扫码参数无效"); return
+        }
+        mainHandler.post {
+            val host = activityHost
+            if (host == null) { sendError(requestId, "SCAN_FAILED", 500, "当前界面无法扫码"); return@post }
+            val current = PendingScan(requestId, host)
+            if (pendingScan != null || !AndroidPluginInteractionLease.reserve(current)) { sendError(requestId, "SCAN_BUSY", 409, "已有原生交互正在使用"); return@post }
+            pendingScan = current
+            try { host.scanCode(current, options) { outcome -> mainHandler.post {
+                if (pendingScan === current && activityHost === host) {
+                    pendingScan = null
+                    when (outcome) {
+                        AndroidPluginScanOutcome.Cancelled -> sendSuccess(requestId, buildJsonObject { put("cancelled", true) })
+                        is AndroidPluginScanOutcome.Decoded -> if (outcome.value.isEmpty() || outcome.format !in AndroidPluginScanOptions.formats) sendError(requestId, "SCAN_FAILED", 500, "扫码结果无效")
+                            else sendSuccess(requestId, buildJsonObject { put("cancelled", false); put("value", outcome.value); put("format", outcome.format) })
+                        is AndroidPluginScanOutcome.Failed -> sendError(requestId, outcome.code, outcome.status, outcome.message)
+                    }
+                }
+            } } } catch (_: Exception) {
+                if (pendingScan === current) { pendingScan = null; host.cancelScan(current); sendError(requestId, "SCAN_FAILED", 500, "无法启动扫码") }
+            }
         }
     }
 
@@ -790,6 +848,7 @@ class AndroidPluginNativeCapabilities(
                 sendError(requestId, "UNSUPPORTED", 400, "当前设备没有可用相机"); return@post
             }
             val current = PendingPicker(requestId, host, options)
+            if (!AndroidPluginInteractionLease.reserve(current)) { sendError(requestId, "PICKER_BUSY", 409, "已有原生交互正在使用"); return@post }
             pendingPicker = current
             val launch = {
                 if (pendingPicker === current && activityHost === host) {
@@ -801,14 +860,20 @@ class AndroidPluginNativeCapabilities(
             }
             if (options.source == "camera" && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 try {
+                    current.permissionPending = true
                     host.requestPermission(Manifest.permission.CAMERA) { granted ->
                         mainHandler.post {
+                            if (!current.permissionPending) return@post
+                            current.permissionPending = false
                             if (pendingPicker === current) {
                                 if (granted) launch() else finishPickerError(current, "PERMISSION_DENIED", 403, "未获得相机权限")
-                            }
+                            } else AndroidPluginInteractionLease.release(current)
                         }
                     }
-                } catch (error: Exception) { finishPickerError(current, "PICKER_FAILED", 500, "无法申请相机权限") }
+                } catch (error: Exception) {
+                    current.permissionPending = false
+                    finishPickerError(current, "PICKER_FAILED", 500, "无法申请相机权限")
+                }
             } else launch()
         }
     }
@@ -816,6 +881,7 @@ class AndroidPluginNativeCapabilities(
     /** 结果处理捕获本次归属；后台读取前后均验证，旧回调只能释放自身资源。 */
     private fun onPickerOutcome(current: PendingPicker, outcome: AndroidPluginPickerOutcome) {
         mainHandler.post {
+            AndroidPluginInteractionLease.release(current)
             if (pendingPicker !== current || activityHost !== current.host) {
                 if (outcome is AndroidPluginPickerOutcome.Selected) outcome.release()
                 return@post
@@ -858,6 +924,7 @@ class AndroidPluginNativeCapabilities(
     private fun finishPickerError(current: PendingPicker, code: String, status: Int, message: String) {
         if (pendingPicker !== current) return
         pendingPicker = null
+        AndroidPluginInteractionLease.release(current)
         sendError(current.requestId, code, status, message)
     }
 

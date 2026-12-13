@@ -6,13 +6,16 @@
 
 总目标完成需要：每组问题有明确代码或契约处理、对应回归证据、可用设备验收与未覆盖条件说明；既有门禁通过，无未解释回归。平台确有限制时，需要真实能力检测、正确降级与明确用户结果，不能仅改文档或藏掉入口就宣称功能完成。缺设备、签名或外部服务时保留待验收状态，继续其他可执行叶子。
 
-用户已授权首批已验证修改提交推送，该批交付证据见文末；后续本地独立提交继续作为每个可复核实现的恢复点。Release、商店发布和生产部署不包含在当前实施授权中。所有大临时产物和构建缓存遵守工作区外置盘约定；iOS 模拟器按专门例外目录与共享依赖规范执行。
+用户已授权已验证修改分批提交推送，交付证据见文末；本地独立提交继续作为每个可复核实现的恢复点。Release、商店发布和生产部署不包含在当前实施授权中。所有大临时产物和构建缓存遵守工作区外置盘约定；iOS 模拟器按专门例外目录与共享依赖规范执行。
 
 ## 状态与执行约定
 
-- 当前分支：`codex/three-platform-remediation`，起点与获取的 `origin/v2` 一致。
-- 当前唯一活动叶子：**R07c-3 / pickMedia、pickFile**，处理来源 / 类型 / 数量、读取完整性和请求归属。R07c-2 已保存 App `f4aee58e` 与 SDK `48b49070` 本地源码恢复点，三端 App 门禁及 Web 最终串行全量 / 静态门禁均已通过，尚待设备验收及本批远端交付。U04 / Issue #191 代码已冻结并推送最终 `de0810dc`，见草稿 PR [#192](https://github.com/jxxghp/MoviePilot-App/pull/192)，远端两条 CI 已全通过，真实 3001 已恢复且 ready=200，Harmony 模拟器返回验收待专用实例输入法基本模式授权；设备操作不改生产源码。R07c-2 `device.notify` 的三端生产改动、共享合同和 SDK 已保存本地恢复点，本地验证通过，设备行为未收口；其中前端通知定向回归及静态检查通过，原全量的资源超时 / 失败与 229 项集中复核结果如实保留；Harmony 系统定时服务、失败替换保护与能力检测已接入，59 项主机回归、全量 744 项和 HAP 校验通过，三端最终本地门禁已通过，Web 串行全量 445 文件 / 5364 项通过、1 项既有条件跳过。R07c-1 `device.share` 三端结果适配、共享合同与前端 SDK 本地验证已完成，平台系统行为 / 真机验收仍未完成。R07b5f 三端代码、回归与集中平台门禁已通过；Android 设备按用户选择暂缓，实体 iOS 与 Harmony 设备 / HDC 及真实 3001 均未验收，因此保持“本地验证通过，待设备验收”，不把本叶标完成。R07b5g 代码、主机回归和集中平台构建通过，设备未验收。R07b5e 两端主机回归、集中构建与 iOS 模拟器 5/5 通过；真实 3001 / 实体设备和 Harmony 安装仍未验收。R07b5d Android 955 项、Lint / APK 校验本地通过，设备依用户选择暂缓。R07b5c Harmony 592 项回归、ArkTS 编译与无签名 HAP 校验通过，缺 HDC / 签名，设备和真实 3001 未验收。R07b5b Swift、工具与集中构建通过，10 项不同夹具 UI 均有通过证据（首批 9/10，超时项补跑 1/1），真实 3001 只读历史 UI 1/1；实体 iOS 与真实流式 / callback 待验收。R07b5a 九模块 941 项、Lint 和 APK 校验本地通过，Android 设备暂缓。U03 首批已推送，最终 `6bc63640` 四个 CI 作业通过，Issue #188 已关闭；未合并或发版，OnePlus 12 未验收。U02 真实 3001 / 实体设备仍待验收。其余各叶既有边界保持。
-- 一次只激活一个叶子的代码编辑；同叶子内可并行实现、回归或只读复核，其他叶子只做独立准备。
+- 当前实施分支：`codex/three-platform-scan`。C05 App 恢复点 `ee9b7c50` 及后续正式容器、SDK 生命周期修复已分批推送至草稿 [#196](https://github.com/jxxghp/MoviePilot-App/pull/196)；主分支 `1e637f21` 的整合恢复点为 `ca86eb40`，受影响本地验证已记录。Frontend C05 `6208fb29` 仍只在本地，未发布；旧任务分支清理没有覆盖本地工作。
+- 当前主实施叶子：**R08b / 非空旧历史恢复**，正在接通数据库基础、历史协议和实际消费者；R07c-4b 同时收口已推送代码的 iOS 远端导航回归。共享黄金与三端扫码生产链已有集中本地验证，低系统版本、实际录制/选择和真实服务交互仍待补。权限弹窗等待中的 cleanup 可撤销结果，但须等真实授权返回后释放交互租约；关闭中的扫码结果也必须可撤销。
+- 已推送批次现已合入产品主分支：App [#193](https://github.com/jxxghp/MoviePilot-App/pull/193) → `v2` / `1e637f21`，其头提交 `c517db1e` 的 push / PR 两轮共 8 个门禁全通过，合并 SHA 的 [CI 48962954197](https://github.com/jxxghp/MoviePilot-App/actions/runs/48962954197) 四个作业全部通过；Frontend [#1009](https://github.com/jxxghp/MoviePilot-Frontend/pull/1009) → `v3` / `7d65b9ec`，合并 CI 经同树校验复用完整 PR 检查。通知、选择器及更早整改均在该批次中；没有发版或生产部署。
+- U04 / Issue #191 已由 [#192](https://github.com/jxxghp/MoviePilot-App/pull/192) 合入 `v2` / `43f69557`，并包含在上述整合结果中。Android 设备按用户选择暂缓；Harmony 返回验收仍待专用模拟器输入法基本模式授权，不能把 Node 回归和 HAP 构建写成设备交互通过。
+- 已有叶子的源码 / 主机回归 / 构建证据保留在下文，真实设备、3001 服务和系统交互按各叶分别验收。R07c-1/2/3、R20、R21 及总目标均未因合并代码而标完成；R22 继续保留 iOS 布局运行警告和独立 Android library lint 的未解决项。
+- 主实施叶子内按文件边界并行实现、回归或只读复核；已推送代码若出现门禁回归，同步修复并单独保留证据，其他叶子只做独立准备。
 - 状态使用：待开始、实施中、本地验证通过、待设备验收、完成、阻塞。每次推进记录证据，不把生成资源同步、编译、安装与真实交互混同。
 - 新发现若不是当前叶子成立所必需，登记为后续叶子；不把所有问题堆进一个不可审阅变更。
 - 只有活动叶子真正无法推进时才换到其他可执行叶子；某个外部验收受阻不等于整个目标受阻。
@@ -29,8 +32,8 @@
 | 1 身份与数据 | R04 鸿蒙 RBAC 消费 | A05 | 实际用户权限在菜单、操作、路由和深链一致生效，后端仍负责最终鉴权 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R05 AI 附件字节完整性 | A06 | 统一限制与完整读写；超限明确拒绝；不截断；上传与取回可闭环 | 本地验证通过，待设备验收 |
 | 1 身份与数据 | R06 卡片身份与清理 | A07、D02 | 实例 / 账号绑定；注销和换账号立即清私有快照；失败与注销不同处理 | 本地验证通过，待设备验收 |
-| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过；R07b5f、R07b5g 代码 / 主机回归 / 平台构建通过，设备验收未齐；当前 R07c-3，其余待开始 |
-| 2 AI 与共享合同 | R08 鸿蒙 AI 事件与交互恢复 | B01 | choice、attachment、替换、保护、回调和历史可完整往返；依赖 R07 对应合同 | 待开始 |
+| 2 AI 与共享合同 | R07 业务与设备桥契约基础 | E03 | 可验证的事件、参数、结果及部分支持合同；夹具实际作用于平台消费逻辑 | R07a / R07b1 / R07b2 / R07b3a / R07b3b1 / R07b3b2 / R07b4a / R07b4b / R07b5a / R07b5b / R07b5c 本地验证通过，R07b5d 本地验证通过，R07b5e 本地验证通过；R07b5f、R07b5g 代码 / 主机回归 / 平台构建通过，设备验收未齐；当前 R07c-4，其余待开始 |
+| 2 AI 与共享合同 | R08 鸿蒙 AI 事件与交互恢复 | B01 | choice、attachment、替换、保护、回调和历史可完整往返；依赖 R07 对应合同 | R08a/R08d 代码/主机回归/HAP 通过，设备闭环待验；R08b 历史恢复实施中，R08c 效果恢复待开展 |
 | 2 AI 与共享合同 | R09 AI 历史任务与内容操作 | B02、B03 | 运行任务恢复、附件操作、消息顺序、链接与格式、删除反馈及朗读能力准确 | 待开始 |
 | 3 主要业务 | R10 完整分页与消息分类 | B04、B13、B14 | 历史 / 社区 / 会话可翻页，筛选搜索不受首批截断，空分类仍可查后续 | 待开始 |
 | 3 主要业务 | R11 鸿蒙日期日历 | B05 | 可见范围、周切换、日期定位与时区一致 | 待开始 |
@@ -48,6 +51,8 @@
 | 5 持续门禁与收口 | R23 能力说明与最终验收 | E04 | 清理历史架构误导，更新能力矩阵；汇总全部叶子与三端运行验证，无未处理审计项 | 待开始 |
 
 39 组项均映射一次；第 7 节的格式、后台、投屏、自签名、大屏、旧系统等运行矩阵随相关叶子持续补证，最终在 R23 核查。
+
+**2026-12-13 进度口径：** 前六个整改包 R01–R06 已完成本地实现与验证，覆盖原审计 A01–A08、B12、D02 共 **10/39 组**，各自设备缺项保持待验收。R07 正在实施，R08a/R08d 已并行完成本地代码、主机回归与 HAP 门禁；R08–R23 共 **16 个包**尚未整体完成，其中 R20 的分享、通知、选择器和扫码已有 R07c 配套实现，不能重复累计成完成包。按全部代码、回归及应有设备证据齐全的销项标准，当前 **0/39 组完全关闭**；用户补充缺陷单列 U01–U04 等，不占用原审计完成数。
 
 ## R01 实施合同与验证
 
@@ -373,3 +378,118 @@ Harmony 真实 CameraPicker、PhotoViewPicker、DocumentViewPicker 接入独立�
 Python 工具全量 **163/163**、共享合同和 SSOT 检查通过；既有 ResourceWarning、故意缺失插件 fixture 的 stderr 保留。原共享 185 个设备 case 和 14 个序列逐项深比较保持不变，新增 25 case / 30 平台独立序列，无原预期被改写。前端 SDK 已同步 `truncated?: false`、参数语义、能力限制和真实桥的取消 / 错误 / 零字节透传回归；聚焦 **8/8**，合入上游 `f4b599c4` 后最终全量 **453/453 文件、5793 通过 / 1 既有条件跳过**；类型、Lint、格式、SDK 同步及主站 / 插件壳两次外置目录生产构建全部 exit 0。测试的既有 TimeoutNaNWarning 和构建的大 chunk 等提示保留，未将其描述为零警告。
 
 早期单脚本冻结包含所有仓库；补 Harmony syscap 守卫只改变 helper 与该端测试，已单独全量复验。原脚本在前端测试 exit 0 后因跨仓 hash 改变退出 9，没有执行后续静态门禁；已按原命令仅续跑未执行项并全部通过。iOS、Android 和 Web 源码各自哈希保持，不能把旧 HAP 或全局 hash 不再相等误称最终源码全绿。完整证据索引为 `/Volumes/DISK/TmpBuild/moviepilot-r07c-pickers/final-gates/final-summary.json`。C03/C04 只达到代码与本地验证状态；R20 系统设备验收、Android 用户暂缓项及总目标继续保留。
+
+## R07c-4 / C05 扫码实施合同
+
+**基线与交付边界：** 选择器 App `13f9ffd9` 与可移植性修复 `a22f0bcb`、SDK `51de1561` 已分别由 #193 / #1009 合入 `v2` / `v3`，未发版或部署。最终头提交两轮与合并 SHA 的三端 / 共享门禁均已通过，证据单独记录；选择器的本地证据保持，C03/C04 和 R20 设备验收仍待补。本叶只处理扫码与其必须共享的原生 UI / 相机互斥，不把后续音频或其他业务混入。
+
+**已确认缺口：** Android 固定不支持；iOS 的配置失败、权限等待后宿主失效、相机会话中断和 cleanup 没有完整闭环；Harmony 默认系统扫码忽略 prompt、把所有异常误报取消，且回传数字格式。Android 可使用随包解码与原生相机预览，Harmony API12 已有可控 customScan / XComponent；不能以未调研或声明不支持代替可实施功能。
+
+**冻结语义：** 只允许可选 prompt 与匹配的 transport requestId，错误类型、未知参数、无效身份均为 INVALID_REQUEST。prompt 为 1…200 Unicode 码点的非空白字符串，原样显示；缺省使用宿主提示。统一格式名称为 QR_CODE、EAN_8、EAN_13、CODE_128、CODE_39、PDF_417、AZTEC、DATA_MATRIX，实际格式能力按系统 / decoder 检测，value 原样返回，不自动打开链接、不改写前导零。只有自有取消按钮 / 返回才返回 cancelled；空值、未知格式、配置 / 运行失败返回 SCAN_FAILED，后台或相机中断返回 SCAN_INTERRUPTED，权限拒绝返回 PERMISSION_DENIED，不可用能力明确 UNSUPPORTED。
+
+**生命周期与验收：** 权限 await 前预留唯一 UI / 相机归属，SDK 选择器与 Android / Harmony 的 HTML 选择器共用租约；iOS 当前只具备来源场景模态守卫，尚未完整接入 HTML open-panel / 原 input 参数归属，不将其标为互斥完成。cleanup 撤销所属请求并只结算一次，旧权限、画面帧和回调不能消费新请求。受控扫描会话须停止并关闭 UI 后再释放租约；Harmony 全局 customScan 锁覆盖多个 bridge。共享黄金必须驱动真实生产 handler 和独立解码 / camera adapter，不能将预期值直接当 handler 输出。三端定向回归稳定后集中构建，另外保留可用模拟器 / 设备及真实 3001 路径验收；Android 设备按用户选择暂缓，不把编译或图片解码写成摄像头实测。详细设计和官方来源留在外置 `moviepilot-r07c-scan/`。
+
+
+**C05 第一批本地代码与验证（2026-12-12）：** iOS 正式 service → Core handler → 串行 AVCapture driver → UIKit 预览已接线；Android CameraX + 随包 ZXing 真实解码，静态独立图片覆盖八格式、旋转、裁剪和行 / 像素步长；Harmony customScan / API12 Surface 与 Index 顶层 host 已接线。共享合同新增 13 个正反例、27 条三端独立黄金序列，原 210 个设备例和 44 条序列逐项保持；总计 **322 cases / 89 sequences / 37 methods / 13 events**。格式、原文、明确取消、权限 / 配置 / 运行失败、关闭中的结果撤销及旧回调均有生产入口回归。权限窗口不能被应用强制关闭，cleanup 可以立即撤销回包，但租约须等原授权调用实际返回；无返回时保守持续 busy，不以注销 callback 冒充系统关闭。
+
+当前 `a22f0bcb` 加本地 C05 的集中验证：iOS **627 Swift Testing + 29 XCTest**、App / Widget 与新 App-hosted target 编译通过；新 runner 在全新 iPhone 17 / iOS 27.0 arm64 模拟器执行真实 App-hosted **7/7**，失败、跳过和预期失败均 0，xcresult 留外置，专用设备 / 内部镜像已清理。新 target 最低 17，仅测试链接要求；产品 App 仍支持 16。新测试已接入默认 CI，远端尚未执行此未推送批次。增量编译最终 0 warning 不代表全工程无警告；本轮实际测试有 7 条 AVAudioSession 主线程运行警告，已定位到 service 每次首次 handle 的既有音量监听激活路径，需在 R21 / R22 修复，不能记作零运行时警告。
+
+Android 十模块 **1046/1046**、扫码 / 选择器 focused **27/27**、App Lint 与 arm64 APK 通过；Lint **782 Warning / 1 Hint / 0 Error**，相较 C03 仅新增 4 条 CameraX 有新版本建议，没有新增抑制。最终 APK SHA-256 `3ddba66814c7ae115415da08d3514f6814d73f5e81303905dca14d88ee7be31d`，Rust 和两份 CameraX JNI 的 16KiB 对齐、zipalign 与 10 项许可通过；存量 libblurayjni 仍为 4KiB，保持同 C03 二进制 hash，R18 / R22 继续整改，不能称全 App 库已经支持 16KiB。补传递模块许可及统一七份许可的末尾换行后仅增量打包，正文与上游规范化内容一致，未假称重跑全量。
+
+Harmony 最终全量行为 **810/810**；正式 HAP 构建包含 **807/807**，其后仅补两个行为测试文件，397 文件摘要证明生产源码未变。HAP SHA-256 `1a387ffea4b56a277726d399ce2b46293d07e3af3286ffa4b17f8cadc447efc0`，未签名；ArkTS **231** 条警告按路径与完整消息对比 C03，新增 **0**，三份扫码新类无定位警告。Python 工具 **166/166**、共享合同与 SSOT 通过；仓库无 Python venv，后端 venv 缺 jsonschema 的首次错误保留，实际门禁改用本任务既有外置 App tools venv，没有改后端环境。外置证据统一位于 `/Volumes/DISK/TmpBuild/moviepilot-r07c-scan/`；整合 `1e637f21` 后的源码 / 产物需另补受影响验证，不把本轮旧基态包作为整合后产物。
+
+Frontend C05 类型与受控壳桥回归已接线：四项静态门禁（格式、Lint、类型、SDK 生成同步）均通过；完整 Vitest **453 文件、5793 通过 / 1 既有条件跳过**，正式站点与独立插件壳两次构建 exit 0。逐文件摘要确认验证期间四个变更文件保持不变，构建仅输出本任务外置目录；结果和产物清单见 `frontend-final/`。这些桥测试使用注入响应，不作为摄像头或 HTML 文件上传的设备证据。
+
+**C05 与主分支整合证据（2026-12-12）：** App `ca86eb40` 保留 C05 恢复点与主分支 #191 搜索状态修复，未发生冲突。Android 八个上游变更文件和 45 个 C05 文件交集为零，扫码源码摘要前后保持；受影响 app / core-rust-bridge / discover 三模块共 **601/601**，失败、错误、跳过均零，新增 Compose 仪器测试 Kotlin 编译通过但未设备执行。未重复未变模块、Lint 或 APK，旧 APK 明确保留旧基态归属。Harmony 搜索保活和独立顶层 scanner 同时保留，全量 **813/813** 与官方集中 HAP 构建 / 校验通过；最终整合 HAP SHA-256 `506005463d18e147342c62f4459e4f029a1dd230755949c6aa3296e0f12dc5e7`，未签名，231 条警告新增 / 消除均零，398 文件摘要证明验证间生产源码未变。Python **166/166**、合同与 SSOT 通过。证据分别位于 `android/integration-final/`、`harmony-integration-final/` 与 `integration-shared/`；这不是相机、ArkUI 或真实 3001 插件交互验收。
+
+**R07c-4b 首批真实 WebKit 证据（2026-12-12）：** 已实现独立的原 input 追踪器、原生 panel 协调器与 UIKit 文件来源 driver，尚未接入正式容器。同步预占在实际 WebKit 激活点拒绝第二个 chooser；只从 callback 的精确 frame 读取 nonce 对应原节点，文件 URL 交回 WebKit 构建真实 FileList，不伪造 File / change、不读入 Base64。全新 iPhone 17 / iOS 27.0 arm64 的 App-hosted 目标 **22/22** 通过，失败、跳过、预期失败均零：包括 label / showPicker / 动态节点 / open 与 closed shadow、同源 iframe、多选顺序、Unicode 名、16 MiB 加 31 字节与零字节真实内容、嵌套输入与取消释放，以及权限等待 cleanup。系统选择 UI 和权限授权边界仍使用注入，不能当作系统文件 App、相册或相机的实际操作证据。
+
+首轮 **19/20** 保留失败：file:// 测试 iframe 被 WebKit 判跨源，后改为与正式插件一致的 mp-plugin://shell 同源夹具再通过。另查出测试 target 直接链接 Core 导致 App 静态实现和额外动态 framework 并存，旧 scan7 也有相同 13 条重复类警告；已移除多余产品依赖并重链，App / 测试包不再依赖动态 Core，新测试日志重复类计数为零。7 条既有 AVAudioSession 主线程警告仍在，Xcode 收集模拟器附加诊断时的 simctl error 72 也保留；实际 xcodebuild exit 0、xcresult 22 全通过及专用设备清理分别核对，没有把附加诊断失败写成零警告。证据在 `/Volumes/DISK/TmpBuild/moviepilot-r07c-scan/html-wk-final/`。
+
+**R07c-4b 正式容器接线首轮（2026-12-13）：** iOS 18.4+ 正式热池已在首次文档加载前安装原 input tracker，按实际 WebView / frame 路由原生 panel；文件缓存跟随实际 WebView，归还、最小化、场景后台和进程终止撤销旧请求，新绑定不会复活旧 coordinator。UIKit `present` 返回尚未建立关联时，cleanup 也须等呈现完成再实际关闭。`build7` exit 0；全新 iPhone 17 / iOS 27.0 arm64 的 App-hosted **33/33**，失败、跳过及预期失败均零，结果和专用模拟器 / 内部镜像清理分别核对。新增证据包括真实文档 picker 呈现 / 关闭与立即关闭、正式池热复用、注入进程终止、停驻 A 失效不影响前台 B，以及默认 SDK 服务确实共享同一互斥实例。真实 WebKit 目录的相对路径 / 内容、多次选择 / 同文件重选与取消保留 FileList、不可信 frame 和脱离文档节点也通过。第三轮曾为 **31/32**：立即关闭测试错误假定 `present` 返回时系统已经挂接，修正为检查关闭 ACK 时真实 UIKit 关联均已拆除，并断言转场中不能提前 ACK；失败原件保留，不改写为通过。此轮仍有 **9** 条既有 AVAudioSession 主线程警告及附加诊断 simctl error 72；实际测试 exit 0，不称零警告。独立复核另查出来源菜单正在关闭时 cleanup 的重叠边界，已补单一 dismissal 归属，close 加入原转场并撤销待执行来源，不以第二次 dismiss 提前确认。最终 `build8` exit 0、App-hosted **37/37**，失败、跳过及预期失败均零，验证期间 iOS 文件摘要全部保持。新增真实 UIKit 菜单关闭重叠 / 正常来源衔接、来源 scene 后台通知、真实 WebKit 锚点导航保留和换文档撤销均通过；菜单来源分派和后台通知是显式注入，不声称实际点击系统 action 或实际把 App 切入后台。Pool 测试异步 teardown 等真实呈现、关闭及租约结束后才拆测试窗口，不超时假释放。最终仍有同样 9 条音频线程警告与附加诊断 error 72，专用设备和内部镜像清理已核对。证据索引 `html-wk-final/production-hook-verification.json`。
+
+**R07c-4b SDK 生命周期补充（2026-12-13）：** 正式最小化只撤销临时 scan / picker，保留音频、Now Playing、插件身份与其他任务；服务按本桥原生身份创建和更新，空桥清理不再触发懒创建，旧脚本 context.sync 不能改写新绑定。SDK picker 的呈现、授权与物理关闭分别确认，扫码器等待串行采集停止及真实 UIKit 关闭后才回应全部 close 调用；重复旧回调不能解锁新租约。`build3` exit 0，专用 iPhone 17 / iOS 27.0 arm64 的 App-hosted **46/46**，失败、跳过和预期失败均零，9 个 iOS 变更文件在验证期间摘要全部保持。新增真实 UIKit 立即撤销 / 外部 dismissal 重叠、正式壳 park / restore 与双插件身份隔离通过；权限和 AV 硬件边界使用注入，静音循环 AVAudioPlayer 只证明播放器状态与 Now Playing 保留，不证明实体设备后台可听。首轮 **44/46** 的两项正式壳测试误用受保护的外部接收 setter 观察内部响应，改为仅测试使用的透明入口记录且原样调用正式 dispatcher 后通过；此前测试 Sendable 编译错误和失败结果均保留。最终有 **23 条**音频主线程风险 warning，及附加诊断 simctl error 72，不能称零警告；R21 / R22 仍需处理音频线程边界。专用模拟器与内置镜像均已清理，外置证据 `/Volumes/DISK/TmpBuild/moviepilot-r07c-scan/sdk-transient-final/verification.json`。
+
+**R07c-4b iframe 归属与待决导航（2026-12-13）：** 两个同源、同 URL 的真实 iframe 中，旁支换文档保留原 chooser；owner 导航或 DOM 移除触发原 nonce/frame 复核，再经真实 UIKit 关闭归还租约。生命周期 probe/release 仅使用既有协调器，不能在撤销后重新建立绑定。异步导航策略绑定槽位代次；撤销同步且仅一次取消全部待决回调，旧 Task 不能在热复用后放行导航。正常主/子 frame hashchange 保留原窗口，实际主/子 frame POST 表单只改变 fragment 仍按换文档关闭，并独立确认新文档与原 input 消失。
+
+旧生产基线 **46/48**，仅新增 owner 导航/移除两项失败；首修 **48/48**。补充四项后首轮 **51/52**：主 frame 用原生 `load(URLRequest)` 发 POST 虽已关闭 picker，却未证明新文档，改用真实 HTML POST 表单后，最终 `build-for-testing` exit 0、App-hosted **52/52**，失败/跳过/预期失败均零，四个 iOS 文件摘要全程保持。待决取消用例使用 WebKit 提供的真实 child frame 和正式策略事务入口，在 Task 开始前撤销；不声称挂住了真实 delegate 的在途 JS 查询。最终保留 **23 条**音频主线程风险 warning，专用模拟器与内部镜像清理已核对；外置证据 `moviepilot-r07c-scan/iframe-final/verification.json` 包含失败历史、xcresult 与验证边界。这些是无凭据包内壳和实际 UIKit 证据，不是 3001 插件上传验收。
+
+**Android CI 取消回归（2026-12-13）：** SDK 批次 `95a47197` 的 PR iOS、Harmony、SSOT/Rust 通过，Android push/PR 均在 `AgentSseTransportTest.cancellingDuringBodyReadClosesOnlyItsOwnCall` 遇 SocketException；旧 push iOS 因后续推送取消，不能记为通过。独立配置提交 `ee3ba17c` 开启 FULL 异常和限定失败报告上传，其 Android push 通过、PR 失败，不能互相覆盖为全绿。完整栈结合真实取消屏障已证实：被取消 reader 的 socket 异常可能抢先作为 Flow 错误发出；明确失败的是 `/cancel`，当时 `/main`、`/ack` 均未取消且仍在读取。
+
+生产 catch 在发布错误前检查当前协程活性，保留取消语义；未改 socket 取消、Rust 解析或正常错误回执。新增回归在真实正文开始后通过线程上下文获取实际 reader Job，阻住 `Call.cancel` 返回直至该 Job 结束，旧生产 **2 项/1 失败**；另用服务端真实截断确认活动流仍抛 IOException。修复后整类 **25/25**、core-rust-bridge 全套 **491/491**，零失败/错误/跳过，34 份 XML、源码冻结摘要和独立 review 已核对。均使用随机回环 HTTP 与合成身份，不是 3001 或 Android 设备验收。红绿、CI 完整栈与源码链保留在 `moviepilot-r07c-scan/android-cancel-ci/verification-summary.json`。包含该修复的 `c6951985` PR 作业四项均成功，其中 iOS App-hosted 实际 **57/57**，默认关闭的 API-only smoke 为 skipped；push 的 core 报告也确认 **491/491**，但 Android 整体因下述依赖获取失败，不能称两路全绿。
+
+**Android Passkey 测试依赖（2026-12-13）：** `c6951985` push 中 `PasskeyBrowserTest` 七项均在 Robolectric Maven SDK 获取链失败，日志没有完整 HTTP 状态，未据此断言具体网络故障。现复用 Widget 的现有方案，由 Gradle 固定解析并 Sync API29/35 SDK，测试进程使用本模块离线目录。运行 SDK 仍为原 `@Config(29)`；API35 是 Robolectric 4.14.1 加载应用资源所需，不是更换用例系统或修改产品 compileSdk。仅准备 API29 的首次离线验证明确报缺 API35；补齐后使用 Gradle `--offline` 与独立空 Maven 仓库，原七项 **7/7**、零失败/错误/跳过，结束时该 Maven 仓库仍为空。源码、两份 SDK 长度/摘要、红绿日志与独立 review 见 `moviepilot-r07c-scan/final-c695-ci/auth-dependency-fix/verification.json`；本次未重复未变的 core 全套、Lint 或 APK，修复提交的最终远端门禁另行跟踪。
+
+**iOS CI 冷启动预算（2026-12-13）：** `c6951985` push 原生步骤被十分钟上限终止，不能记通过。限定失败 artifact 的 `test.log` 实际记录 **57 started / 57 passed / 0 failed**，但首次 bootstatus 数据迁移耗时约六分钟，严格 xcresult 摘要启动后即遇步骤 timeout；artifact 没有完成的摘要、设备清理或测试结果留存。现将该步骤预算改为二十分钟，为冷启动、测试、摘要与清理留量，单用例上限、严格计数、零跳过要求和总作业上限均保留。日志与 artifact 摘要见 `moviepilot-r07c-scan/final-c695-ci/`，修复后仍需最终 SHA 的终态证据，不拿 PR 同源绿作业替代。
+
+**CI 修复终态（2026-12-13）：** 包含上述取消、Passkey SDK 与冷启动预算修复的 `995a76bb`，push `49026869065`、PR `49026875980` 均终态 success，**8/8 jobs** 成功。两组 iOS 严格 xcresult 各 **57/57**、失败/跳过/预期失败均零，xcodebuild exit 0，模拟器 shutdown/delete 及结果留存均完成；Android SDK 准备、单测与 APK 校验、Harmony HAP、SSOT/Rust 均通过。PR 检出的是包含该 SHA 的测试合并提交 `fb761bb4`，push 检出精确 SHA；默认关闭的 API-only UI smoke 两组均 skipped，未记为通过。终态与摘要见 `moviepilot-r07c-scan/final-995a-ci/ci-status.json`，后续提交仍分别跟踪自身门禁。
+
+**后续 Files 提交的独立 CI（2026-12-13）：** `fdf0f03e` 的 push `49028827926` 四项成功；PR `49028831768` 的 SSOT/Rust、Android、Harmony 成功，iOS 原生能力失败，合计 **7/8 jobs**。PR 严格摘要为 **56 通过/1 失败/0 跳过/0 预期失败**、xcodebuild 65，失败用例为 `testOwnerIframeHashPreservesPanelButPostClosesIt`；这次并非步骤超时，不能沿用前一 SHA 的全绿结论。原 CI 的两个 False 共用调用行，不能仅凭通用失败文字判定具体转场属性。原始日志、局部提取的 xcresult 文本和终态复查保留在 `moviepilot-r07c-scan/final-fdf0-ci/`。
+
+**iframe 起点快照修复与本地回归（2026-12-13）：** 复核发现旧分类在异步 nonce 查询后读取 `location.href`，同文档 hash 已变化时会把目的 URL 当作导航起点。受控回归从真实 WebKit 消息捕获 frame，真实 `history.replaceState` 改变 DOM URL 后进入正式 policy seam；旧生产定向 **3 项中 2 通过/1 失败**，明确失败为原 chooser 进入关闭转场。它证明了该竞态，不冒充原 CI 调度已被完整还原。真实 delegate 的被动附件另确认本轮 source/target URL 为旧无 hash URL、目标为新增 hash、GET/other 且无 body。
+
+Pool 现于同步策略入口固定真实 `frame.request.url`，异步阶段仍校验原 nonce、lease、取消及绑定代次；不再从迟到的 DOM href 分类。缺失起点不给 hash 豁免，POST、reload、带 body 及同 URL 无 fragment 的新文档仍关闭选择器。新增真实 hash 后 reload 负对照，明确观察保留完整带 hash URL、document sentinel 与原 input 消失及物理关闭；没有预设“带 fragment 的同 URL 赋值必然换文档”。独立 review、严格格式和 diff 检查通过，集中 build-for-testing exit 0；iPhone 17/iOS 27.0 arm64 完整 App-hosted **60/60**，失败/跳过/预期失败均零，三个新增用例及原 CI 用例均实际 Passed，三个源摘要全程不变。红测运行期间经授权追加 reload 测试，红测证据明确仍对应先前冻结的三个编译用例，不把新增项记作已执行。
+
+严格摘要仍有 **23 条**既有音频线程风险 warning；appearance、WebKit/系统日志和诊断 simctl error 72 另存，实际测试 exit 0。专用设备 shutdown/delete 后已核对消失，内部独占镜像已删除，外置红/绿 xcresult、源码和二进制摘要、导航附件及警告明细保留在 `moviepilot-r07c-scan/owner-hash-race/green-run/verification.json`。本叶不是实际系统 Files 选择、相机或真实 3001 上传验收；本地 27.0 也不代替 CI 的系统版本，新最终 SHA 远端门禁另行追踪。
+
+**d521 远端终态与测试准备修正（2026-12-13）：** push `49033300439`、PR `49033304717` 全部作业终态，合计 **6/8 成功**；两组 iOS 均 **59 通过/1 失败/0 跳过/0 预期失败**，xcodebuild 65。失败分别是 SDK picker park 用例和 pending frame policy 用例的正式 shell-ready 15 秒准备等待；日志实际记录 WebContent/Networking 启动约 14.8 秒和 29.5 秒。原 hash/POST 与三个新增导航回归在两组均通过，不能据此将整个 iOS 门禁记绿。其余 SSOT/Rust、Android 单测/Lint/APK、Harmony 各 929 项及 HAP 均通过，设备清理和失败结果已留存，详见 `moviepilot-r07c-scan/final-d521-ci/ci-status.json`。
+
+测试侧将九处包内 shell 准备统一为有界 45 秒，仍完全等待正式 `whenShellReady`；成功和失败均附真实状态/耗时，进程终止提前结束，准备失败直接抛出，避免旧用例报错后继续执行业务。生产逻辑、实际业务 5 秒断言、单项 120 秒和严格计数不变。严格格式、diff 及一次 build-for-testing 通过；全新专用 iPhone 17/iOS 27.0 arm64 整个 App-hosted 目标一次 **60/60**、零失败/跳过/预期失败，源码与实际安装二进制摘要一致。16 份正式准备附件覆盖九处调用点，实际耗时 0.59–1.87 秒，未在本地复现 CI 的冷启动迟延；最终提交仍须独立跟踪远端门禁。23 条既有音频 runtime warning 及诊断 simctl 72 保留，专用设备/内部镜像清理并核对；证据见 `moviepilot-r07c-scan/shell-preparation/native-run/verification.json`。本叶不增加设备/真实 3001 业务验收范围，R07c 与完整目标继续未完成。
+
+**7abad 远端终态与导航完成修正（2026-12-13）：** push `49036995947` 与 PR `49037000327` 合计 **7/8 作业成功**；PR 原生 60/60，但 push 59/60，唯一失败为主文档导航后三项合并 DOM 断言 false。16 份 shell 准备附件全部成功，不能继续归因于准备超时；原结果不能定位具体哪一项 DOM 条件失败。现通过 DEBUG 默认关闭的只读回调观察正式 delegate：普通 load 绑定真实返回 token，真实 HTML POST 在唯一目的地址的 commit 绑定 token，仅匹配的 didFinish 允许读取 DOM，匹配失败立即结束。URL/isLoading 不再单独充当完成证据，原 5/10/45/120 秒预算和生产策略保持。
+
+一次增量编译和一次原 App-hosted 全目标 **60/60** 通过，失败/跳过/预期失败均零；两项目标实际 token 的 start→commit→finish 及三项 DOM 分别留附件，527 个既有 iOS 输入与三个安装二进制摘要前后一致。专用模拟器和内部镜像已清理；17 条编译 warning 位于未改 MainShell，23 条既有音频运行时 warning 保留。外置 `moviepilot-r07c-scan/shell-preparation-followup/report.md` 与 `native/summary.json` 可复核。本地 iOS 27.0 不代替修复后最终提交在 CI 系统上的验收，7abad 的失败仍保留。
+
+**R07c-4b 音频来源修复（2026-12-13）：** 参照固定 WebKit 源码，`audio/*` 的有效系统类型改为 movie，精确 `audio/mpeg`/`.mp3` 的文档提示仍保留；原 accept/capture 字符串不改写。capture 只按 ASCII 规则识别 user，其余已存在值偏好后置；实际镜头不可用时回退另一镜头。存在 capture 且相机可用时优先相机，类型无交集则回退实际可用相机类型，并依据最终 movie 类型申请麦克风；目录保持优先走文档。`build-for-testing` exit 0、App-hosted **57/57**，零失败/跳过/预期失败，两个变更文件摘要保持，独立 review 无阻断。
+
+新增证据包括真实来源菜单→PHPicker 视频/混合筛选与物理关闭、精确音频/目录的真实文档窗口，以及注入的相机/麦克风拒绝、等待中撤销和迟到授权只确认一次关闭。相册来源通过正式 `selectSource` 入口注入，不声称实际点击系统菜单；权限与可用性同样注入，未呈现假相机，不证明真实授权或录制。此音频批次未验默认无 hook 的 WK 对照、系统 Files 实际选择或真实 3001 插件上传；后续 Files 小文件证据见下，不能把固定开源源码当作所用系统二进制的实测结果。最终仍有 **23 条**音频主线程风险 warning，专用模拟器/内部镜像清理已核对，外置证据 `moviepilot-r07c-scan/audio-capture/verification.json`。
+
+**R07c-4b 系统 Files 与真实 multipart（2026-12-13）：** 专用 iPhone 17 / iOS 27.0 arm64 通过 Safari 下载本轮唯一命名的 **100 字节**合成字幕，经正式插件市场、联邦插件热池及原 HTML input 进入系统 Files。最终 UI6 **1/1 通过**，失败/跳过/预期失败均零：先实际点击关联 label 选择，再从原 input 重选同一文件，两次真实 change 经正式 FormData / Native Bridge 上传，服务端严格解析 multipart，核对文件名、完整字节和 SHA-256；插件主动清空 input 后仍能重选。第三次实际打开并取消，确认窗口关闭、原控件重新可点且回执仍只有两份。本轮模块资源的实际发送摘要与当前源码摘要一致，排除旧缓存代替新模块；导出的系统选择器与回执截图已核对。
+
+UI1 首次标签激活未打开窗口、UI2 的 Recents 无下载文件均为失败原件保留；测试增加真实可点等待和“浏览→我的 iPhone→下载”路径，未伪造 FileList/change，也未改用注入 delegate 代替操作。UI3/4/5/6 均各 **1/1 通过**；UI6 使用最终模块身份和标签优先路径。最终仍有 **1 条**既有布局 runtime warning 和附加诊断 simctl error 72，实际 xcodebuild exit 0；没有把它们改写为零警告。夹具自身 **5/5**、Python 工具全量 **171/171**、Ruff 及严格 Swift 格式通过，既有 ResourceWarning 与故意缺失 fixture 的 stderr 保留。测试后仅停止本次回环服务、删除专用模拟器及内部镜像；外置原始结果、截图、回执和清理记录保留在 `moviepilot-r07c-scan/system-files-acceptance/verification.json`。
+
+这条证据使用独占 **5337 合成 API**，不是本机 3001 正式上传插件验收；没有启用、重载或改写用户后端插件配置。系统 Files 的目录/大文件、真实相机及默认 WK 对照、旧 iOS 仍待验收；现有 multipart 整文件 Base64 / Data 也未由 100 字节样本解决。系统选择器这一小文件路径已有实测，C05/R07c/R20 及总目标继续保持未完成。
+
+**C05 尚未完成：** 当前 **R07c-4b / HTML 选择与扫码互斥补全** 仍待目录/大文件系统选择、实际 capture 对照及真服务接线验收；并行开始独立的 R08a。iOS 16–18.3 只有来源场景模态守卫，不能沿用上述 18.4+ 证据。目录 URL / FileList 已有 WebKit 回归，系统 Files 小字幕已实际上传两次，但正式插件大文件上传链仍未验收，现有桥 multipart 的整文件 Base64 / Data 也不能由 chooser URL 回归代替。3001 健康检查可用，但本轮只读预检的运行态 Vue remotes 为空，尚未具备正式上传插件入口；磁盘插件源码不是运行态挂载证据。不能用 partial 能力声明替代缺失功能。R20 仍需实际相机 / 权限 / 系统关闭及真实 3001 插件路径验收；Android 设备按用户选择暂缓，Harmony 输入法授权仍未获确认。本叶及总目标均保持未完成。
+
+## R08 鸿蒙 AI 交互恢复（R08a/R08d 本地验证通过）
+
+R07b 已接入事件归约、choice/attachment/message_update、保护交付、完整 callback 和 processing 轮询，不重做旧审计描述。R08 从当前生产缺口分包；任何主机回归都不代替 ArkUI 和真实 3001 验收。
+
+| 子项 | 实施合同 | 当前证据与边界 |
+| --- | --- | --- |
+| R08a 目录失败保真 | sessions/commands 的 HTTP、JSON、业务拒绝和坏条目明确失败；合法空成功可清目录；初始化两类结果独立提交。失败保旧值，历史 sheet 内有准确提示和重试，离页/换身份撤销迟到结果 | 本地代码/主机回归/HAP 通过，实际 ArkUI/3001 待验；生产 Repository→系统 HTTP ABI→页面组合链已运行，不冒充真实 socket 或设备 |
+| R08b 非空旧历史恢复 | 用可信轮次关联与展示版本/水位区分落库确认；同 ID 权威替换，未确认本地轮次保留，重复身份原子拒绝；兼容旧服务而不自动重发业务或 PUT 整段历史 | 实施中：B1 数据库基础已验证并保存本地提交；worker/严格 v2 合同正在接线，API、发送分支、Web 与三端实际恢复仍待完成；现有非空旧历史红测尚未转绿 |
+| R08c 已选后续流效果恢复 | 现代 choice 复查正式执行领取回执后显式恢复，已领取不重发；传统 callback 另补幂等/状态合同；未知结果不能清 consumed 自动重试 | 待开始；当前 callback 成功后 start 失败可留下已选但未交付效果 |
+| R08d 保护与设备闭环 | Ability 后台/窗口销毁撤销独立秘密及迟到交付；保留普通会话，覆盖真实 ArkUI 历史、选择与恢复 | 生命周期代码、主机回归与 HAP 通过；真实 Home/ArkUI/系统选择器/3001 链待验。主机执行生产 Ability 方法，不代替系统通知及屏幕验收 |
+
+只读预检及源码清单位于 `moviepilot-remediation-r08/preflight/`。R08/B01 不因目录子项开始或局部回归通过而销项。
+
+**R08a 实现与回归（2026-12-13）：** Repository 两类目录复用正式 `agentResponseEnvelope`，HTTP/JSON/业务/已知字段错误整次拒绝，不静默过滤坏行，也不将数值转字符串。正式可空会话字段、命令 category/type/pid 与未来元信息仍兼容；合法成功空数组真实返回空。页面按目录分别保存请求序号、loading/error，初始化独立提交，失败保同账号缓存，成功只清自身错误；历史和命令 bindSheet 内直接接线失败提示与真实重试，错误态不再呈现“暂无”。认证撤销/离页/显式切会话仍撤销迟到结果，不新增消息副本或业务自动重发。
+
+目录新增 **88 项**在旧生产为 **8 通过/80 失败**，修复后 **88/88**；页面新增首批八项在旧页失败，真实 HTTP500→生产 Transport/Repository→页面保缓存→正式空信封重试组合链也已通过。独立 review 另发现同一会话 SSE start 规范化 ID 时目录被误丢：两项实际 Controller/Parser 回归先 **0/2**，改为核对账号/页面资格而不绑定临时会话 ID 后页面 **37/37**。显式切换仍由 pageEpoch/认证/Controller/请求序号拒绝，不能把兼容别名扩展为接纳旧页结果。
+
+最终集中执行既有完整 Harmony 脚本：SSOT、主机 **915/915**（失败/取消/跳过均零）、Rust NAPI、ArkTS/HAP 与产物校验均 exit 0，五个源文件摘要全程保持。HAP **76,800,347 字节**，SHA-256 `c21a2617cfaa56e31fcc7d1be255ef9ec89c379e499095cfed79e0b921052e52`。编译保留 **231 条** ArkTS warning 记录，未定位到本叶修改行；页面录音方法的五条系统能力/权限提示位于未改动代码，不称全工程零警告。无 signingConfigs，产物仍未签名；一次性 TMPDIR 已清，共享构建缓存保留。证据见 `moviepilot-remediation-r08/final-gates/verification.json`，早期环境失败、红测与初次 202 项组合快照单独保留，未把旧快照冒充最终全量。
+
+**R08a 设备边界：** 本轮重查发现外置 SDK 和任务 HDC 二进制均存在，既有服务在 `127.0.0.1:18710` 可列出目标，但目标 `127.0.0.1:10012` 为 Offline；不能继续笼统写“HDC 不存在”。工程签名为空，未安装本批 HAP。3001 readiness 实际 HTTP200，尚未执行真实会话目录/ArkUI sheet 错误与点击重试验收；此前任务输入法隐私选择也未代用户接受。主机测试替换系统 HTTP/Rust ABI，移除 ArkUI Builder，只证明真实生产方法及接线，不能证明屏幕展示。完整 R08/B01 和 39 组总目标继续未完成。
+
+**R08d 生命周期实现（2026-12-13）：** 正式 EntryAbility 按实例汇总前台与 WindowStage 同时存在的资格；后台、窗口销毁和 Ability 销毁同步撤销该实例。Repository 只通知已缓存 Controller，新建 Controller 继承当前资格；Controller 默认关闭保护展示，必须同时满足前台与页面挂载。Adapter 在资格每次实际开关时换代，已展示秘密立即清空，旧请求和隐藏期新建请求不能借回前台重新取得秘密资格。普通 SSE、choice 和上传页面归属不因本接线取消，不调用 detach；旧 owner 清理也不能关闭另一有效前台 owner，重复 active 通知不撤销有效请求。
+
+新增生命周期回归先在 `5ec8c30f` 基线 **13 项中 3 通过/10 失败**，失败落在秘密清除及隐藏请求资格的产品断言；首轮缺少正式 callback `message` 字段的夹具错误单独保留，未计作产品红测。修复并加强重复通知、原请求延续等断言后 **14/14**。回归执行完整生产 Ability/Repository/Transport/Parser/Controller/Adapter 和实际 Page publisher/选择上传方法；系统 UIAbility、窗口、HTTP、Rust 与选择器 ABI 受控，没有真实系统 Home 或 ArkUI 绘制证据。独立 review 实际读取四个生产文件和六个测试文件，未发现阻断问题。
+
+随后集中执行既有完整 Harmony 脚本一次：SSOT、全量主机 **929/929**（失败/取消/跳过/todo 均零）、Rust NAPI、ArkTS/HAP 与产物校验均 exit 0，十个源文件摘要与预检及构建记录一致。HAP **76,801,223 字节**，SHA-256 `402199fbeeb2b8a7973426f1d01e7723015d5c3131bef40e3daf5335c146b563`。**231 条** ArkTS warning 均可映射至前一 R08a 门禁的原记录，未落在本叶修改行，未声称全工程零警告。无 signingConfigs，仍为未签名包；确认空目录、无构建进程和打开文件后，仅删除本次独占 TMPDIR，保留日志、HAP 和共享缓存。原始日志、摘要、警告明细与清理记录见 `moviepilot-remediation-r08/protected-background-final-gates/verification.json`；基线红测及最终 14 项见 `protected-background-preflight/verification.json`。
+
+**R08d 未验收范围：** 未安装本批 HAP，也未执行真实 Home/前台切换、窗口销毁恢复、系统后台截图时序、ArkUI 历史与 choice、实际 image/file picker 或 3001 Agent 上传回执。多 owner 主机回归只证明生命周期资格汇总，不能扩大为多窗口聊天验收。设备与签名条件须在继续验收时重新核对；R08b 历史确认水位、R08c 已领取效果恢复仍未修复，R08/B01 与原 39 组均保持未关闭。
+
+
+**R08b B1 数据库基础（2026-12-13）：** 后端本地提交 `1b025fd42e6723d9398a75fba6726e4145bbaebe`（tree `0bfbbcd6715e4dcfee0ecb1399df03850a369ea6`）实现按实际行/主体/epoch 绑定、数据库展示 CAS、稳定输入准入和同行展示/回执原子提交；旧重复行保留，None/空串主体分别处理。显式清空不复活选择记录；迟到写入不能复活删除实例。TTL 和单行删除保留其他重复行所需的工具去重回执；创建、同步/异步删除与孤立回执维护按实际数据库锁顺序收口。没有把进程内互斥或 accepted 当作提交/执行成功。
+
+完整后端文件分片覆盖 **1,302 个测试文件**，最终 **25,178 passed / 25 skipped / 0 failures / 0 errors**；三项首轮失败为隔离库缺建回执行锁表及两份耦合生成文档，补齐后全量复验通过。12 个最终索引 Python 文件 Pylint、全 app Pylint、11 项类型/架构/复杂度/并发/异步/任务/服务定位/Ruff/维护检查均通过；本地 macOS coverage ratchet **83.34%** 仅作诊断，没有改写覆盖率基线。真实 PostgreSQL **18.6 / READ COMMITTED 18/18** 通过：两独立进程同 turn 唯一准入、writer 实际 CAS `[1,0,1]`、回滚、删除重建、保留与双向锁等待、生产迁移重复升级/降级。任务数据库、容器、VM 和一次性测试目录已清理，原服务未重启。外置证据：`moviepilot-remediation-r08/history-persistence/final-verification-v3.json`、`final-coverage-v3/ratchet.log`、`postgres-acceptance/acceptance-summary.md`。
+
+**B1 边界：** 此提交只保存数据库基础，尚未推送。工作区原有两项本地提交保持不变；发布到当前远端前还需处理实际迁移祖先关系。API/stream/steering/choice/传统收集器、Web 全写者及三端恢复消费者尚未贯通；v2 能力未启用，非空旧历史问题与 R08/B01 继续待完成。真实 3001、正式 UI 与设备验收不能由上述离线数据库证据替代。
+
+**R08b B2 基础接线（2026-12-13，待整合门禁）：** 版本仓库已装配到既有 persistence worker，返回值等待实际事务终态；准备会话的来源元数据、同行摘要及标题 CAS 已接通。独立复核真实复现并修复三项问题：并发准备覆盖首次别名、旧 ORM 与新元数据拼成混合快照、省略标题意外改名。数据库逐列条件补缺并刷新同一行；省略标题保留原值，显式空白才重生成。DB 与 worker 合计 **70 项**通过，其中新增 **12 项**用真实独立 SQLite 事务控制竞争；当前扩展没有新的 PostgreSQL 实证，旧 B1 的 18 项不能外推。
+
+HTTP 的 prepare、同行 GET/指定回执及 PUT CAS 使用严格模型、明确协商和成功/错误确认头；受保护历史的旧无版本 PUT 精确返回 `428`，普通竞争返回 `409`。最终 HTTP/DTO **122 项**、共享黄金 DTO 子集 **73 项**零差异；真实 ASGI、worker 和独占 SQLite 受测，认证主体为合成夹具，不是 3001 登录验收。新增独立 v2 共享合同保留 v1 字节不变；最终工具全量 **189 项**通过，合同门禁覆盖 **6 个 schema / 436 个案例 / 100 个序列**。这些序列目前验证合同和预期，没有冒充三端生产归约器执行。
+
+生产能力继续 `history_versions: []`；v2 stream/callback 在副作用前明确拒绝，完整发送、Web 和三端恢复仍待接线，原非空旧历史红测未转绿。后端整合完整 suite、最终索引门禁、远端 CI 与服务/设备验收另行记录。外置证据位于 `history-contract-preflight/b2-facade/`、`b2-summary/review/`、`b2-http/` 和 `b2-ssot/root-blank-seed-final/`，不把本段基础接线计作 B01 或 39 组中的新增关闭项。

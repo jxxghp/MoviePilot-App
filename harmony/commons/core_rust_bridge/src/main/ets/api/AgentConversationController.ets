@@ -45,6 +45,7 @@ export class AgentConversationController {
   private readonly authScope: string;
   private listener: (() => void) | undefined = undefined;
   private attached: boolean = false;
+  private applicationForeground: boolean = false;
   private disposed: boolean = false;
   private conversation: number = 0;
   private presentation: number = 0;
@@ -99,14 +100,22 @@ export class AgentConversationController {
     return !this.disposed && this.authScope === this.service.agentConversationScopeID();
   }
 
-  /** 重新展示时订阅既有普通消息，不恢复旧请求的秘密展示资格。 */
+  /** 重新展示时订阅既有普通消息；只有应用前台且页面挂载才开放新的秘密展示周期。 */
   attach(listener: () => void): void {
     if (!this.checkScope()) { return; }
     this.listener = listener;
     this.attached = true;
-    this.adapter.setProtectedPresentationActive(true);
+    this.adapter.setProtectedPresentationActive(this.applicationForeground);
     this.changed();
     this.scheduleProcessingCheck();
+  }
+
+  /** 应用可见资格只撤销独立秘密区，不离页、取消普通流或撤销选择与上传的页面归属。 */
+  setApplicationForeground(active: boolean): void {
+    if (this.disposed || this.applicationForeground === active) { return; }
+    this.applicationForeground = active;
+    this.adapter.setProtectedPresentationActive(this.attached && active);
+    this.changed();
   }
 
   /** 离页清秘密与未领取回调，普通网络流继续在同一规范状态归约。 */

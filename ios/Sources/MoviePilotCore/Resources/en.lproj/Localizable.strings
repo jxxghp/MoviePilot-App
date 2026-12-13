@@ -542,3 +542,11 @@
 "删除失败，请检查登录密码后重试。" = "Could not delete the passkey. Check your sign-in password.";
 "实例认证选项无效，请检查实例入口配置。" = "Invalid authentication options. Check the configured instance address.";
 "无法确认当前实例账号身份，请重新登录。" = "Could not verify this account. Sign in again.";
+"照片图库" = "Photo Library";
+"拍照或录像" = "Take Photo or Video";
+"选取文件" = "Choose Files";
+"系统没有提供有效本地文件" = "The system did not provide a valid local file";
+"系统没有提供可读取的文件表示" = "The system did not provide a readable file";
+"未获得相机或麦克风权限" = "Camera or microphone access was not granted";
+"请先关闭正在使用的相机或文件选择窗口" = "Close the active camera or file picker first";
+"无法打开文件选择器，请重试" = "Unable to open the file picker. Please try again";

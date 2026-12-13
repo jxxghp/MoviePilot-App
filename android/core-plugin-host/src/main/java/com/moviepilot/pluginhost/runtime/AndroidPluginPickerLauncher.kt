@@ -35,7 +35,7 @@ class AndroidPluginPickerLauncher(
 
     /** 库和文件走同一个系统 OPEN_DOCUMENT 协调器，HTML 上传也受同一 busy 保护。 */
     fun pick(owner: Any, options: AndroidPluginPickerOptions, callback: (AndroidPluginPickerOutcome) -> Unit) {
-        if (pending != null) {
+        if (pending != null || !AndroidPluginInteractionLease.reserve(owner)) {
             callback(AndroidPluginPickerOutcome.Failed("PICKER_BUSY", 409, "已有选择器正在使用"))
             return
         }
@@ -133,6 +133,7 @@ class AndroidPluginPickerLauncher(
     private fun settle(current: Pending, outcome: AndroidPluginPickerOutcome) {
         if (pending !== current) return
         pending = null
+        AndroidPluginInteractionLease.release(current.owner)
         current.launcher?.unregister()
         current.dialog?.setOnCancelListener(null)
         current.dialog?.dismiss()

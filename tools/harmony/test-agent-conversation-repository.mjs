@@ -2,101 +2,11 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import vm from 'node:vm'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { controlledTimers } from './agent-conversation-test-runtime.mjs'
+import { root } from './agent-conversation-test-runtime.mjs'
+import { agentRepositoryRuntime as runtime } from './agent-repository-test-runtime.mjs'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const require = createRequire(import.meta.url)
-const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
-  '/Applications/DevEco-Studio.app/Contents/sdk'].filter(Boolean).flatMap(sdk => [
-  'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript',
-  'openharmony/ets/build-tools/ets-loader/node_modules/typescript',
-  'ets/build-tools/ets-loader/node_modules/typescript',
-].map(relative => path.join(sdk, relative))).find(candidate => fs.existsSync(path.join(candidate, 'package.json')))
-assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
-const ts = require(compiler)
-const api = 'harmony/commons/core_rust_bridge/src/main/ets/api/'
-const network = 'harmony/commons/core_rust_bridge/src/main/ets/network/'
 const fixtures = JSON.parse(fs.readFileSync(path.join(root, 'shared/fixtures/contracts/agent-conversation.json')))
-const compiled = new Map()
-
-/** 转译完整生产模块，不从源码复制或重写被测方法。 */
-function compile(relative) {
-  if (!compiled.has(relative)) {
-    const result = ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
-    })
-    assert.equal(result.diagnostics?.length ?? 0, 0, relative)
-    compiled.set(relative, result.outputText)
-  }
-  return compiled.get(relative)
-}
-
-/** 创建真实仓库和传输实例，HTTP 请求与响应顺序由测试控制。 */
-function runtime({ actualController = false } = {}) {
-  const modules = new Map(), clients = [], controllers = [], storage = new Map(), timers = controlledTimers()
-  const base = 'https://synthetic.invalid/instance', token = 'synthetic-session'
-  const rust = {
-    normalizeServerAddress: value => value.replace(/\/+$/, ''),
-    buildV3EndpointUrl: (origin, parts) => `${origin}/api/v1/${parts.map(encodeURIComponent).join('/')}`,
-    serverAddressContains: (origin, url) => url === origin || url.startsWith(`${origin}/`),
-    classifyAuthStatus: status => status === 401 ? 'logout' : 'forbidden',
-  }
-  const http = { RequestMethod: { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE' },
-    HttpDataType: { STRING: 'STRING' }, createHttp() {
-      let resolve, reject
-      const result = new Promise((yes, no) => { resolve = yes; reject = no })
-      const listeners = new Map()
-      const client = { destroys: 0, resolve, reject, listeners,
-        request(url, options) { this.url = url; this.options = options; return result },
-        requestInStream(url, options) { this.url = url; this.options = options; return result },
-        on(name, listener) { listeners.set(name, listener) }, off(name) { listeners.delete(name) },
-        emit(name, value) { listeners.get(name)?.(value) }, destroy() { this.destroys++ },
-      }
-      clients.push(client)
-      return client
-    } }
-  const util = { TextDecoder: { create() {
-    const decoder = new TextDecoder()
-    return { decodeToString: (bytes, options) => decoder.decode(bytes, options) }
-  } }, TextEncoder }
-  class Controller {
-    constructor(service) { this.service = service; this.scopeID = service.agentConversationScopeID(); this.disposals = 0; controllers.push(this) }
-    dispose() { this.disposals++ }
-  }
-  const stubs = {
-    '@kit.NetworkKit': { http }, '@kit.ArkTS': { util }, '@kit.ImageKit': {}, '@kit.CoreFileKit': { fileIo: {} },
-    '../bridge/RustCoreBridge': { RustCoreBridge: rust },
-    '../security/NativeHuksStore': { NativeHuksStore: { shared: () => ({ invalidateAuthWrites() {} }) } },
-    './CloudflareAccessOAuthManager': { CloudflareAccessOAuthManager: { shared: () => ({ hydrateOrigin: async () => {} }) } },
-  }
-  if (!actualController) stubs['./AgentConversationController'] = { AgentConversationController: Controller }
-  const actual = new Set(['AgentConversationModel', 'AgentConversationAdapter', 'AgentConversationCallbacks',
-    'AgentConversationController', 'NativeRcpTransport', 'NativeSseParser'])
-  /** 仅实际模块白名单执行递归导入，其余不参与此边界的系统依赖为空。 */
-  function load(relative) {
-    if (modules.has(relative)) return modules.get(relative)
-    const exports = {}; modules.set(relative, exports)
-    vm.runInNewContext(compile(relative), { exports, Uint8Array, ArrayBuffer,
-      setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
-      AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
-      require(name) {
-        if (stubs[name]) return stubs[name]
-        const filename = path.basename(name)
-        if (actual.has(filename)) return load(path.relative(root, path.resolve(root, path.dirname(relative), `${name}.ets`)))
-        return {}
-      },
-    }, { filename: relative })
-    return exports
-  }
-  const { MoviePilotRepository } = load(`${api}MoviePilotRepository.ets`)
-  const repo = new MoviePilotRepository()
-  repo.configure(base, token, 'synthetic-user', false)
-  return { repo, clients, controllers, base, token, timers, ...load(`${api}AgentConversationModel.ets`) }
-}
 
 /** 将 VM 规范对象转为当前 realm 值比较。 */
 function plain(value) { return JSON.parse(JSON.stringify(value)) }
@@ -146,6 +56,142 @@ async function activeConversation() {
       assistant_message_id: 'parallel-wire' })
   return { ...h, controller, current, parallel }
 }
+
+/** 两个正式目录入口复用同一失败矩阵，仍分别执行各自真实 HTTP 方法。 */
+const agentDirectoryReads = [
+  { name: '会话', endpoint: 'sessions', read: repo => repo.fetchAgentSessions(),
+    valid: { session_id: 'synthetic-session', title: '历史标题', message_count: 2, updated_at: '2026-12-13T10:00:00Z' },
+    expected: { sessionId: 'synthetic-session', title: '历史标题', messageCount: 2, updatedAt: '2026-12-13T10:00:00Z' } },
+  { name: '命令', endpoint: 'commands', read: repo => repo.fetchAgentCommands(),
+    valid: { command: '/synthetic', description: '合成命令' },
+    expected: { command: '/synthetic', description: '合成命令' } },
+]
+
+for (const directory of agentDirectoryReads) {
+  test(`目录/${directory.name}/正式非空成功经过鉴权GET并保留展示值`, async () => {
+    const h = runtime(), pending = directory.read(h.repo)
+    const client = respond(h, [directory.valid])
+    assert.equal(client.options.method, 'GET')
+    assert.equal(client.url, `${h.base}/api/v1/message/agent/${directory.endpoint}`)
+    assert.equal(client.options.header.Authorization, `Bearer ${h.token}`)
+    assert.deepEqual(plain(await pending), [directory.expected])
+    assert.equal(client.destroys, 1)
+  })
+
+  test(`目录/${directory.name}/合法成功空数组是真实空结果`, async () => {
+    const h = runtime(), pending = directory.read(h.repo)
+    respond(h, [])
+    assert.deepEqual(plain(await pending), [])
+    assert.equal(h.clients.at(-1).destroys, 1)
+  })
+
+  for (const [name, response] of [
+    ['HTTP401', { status: 401 }], ['HTTP403', { status: 403 }], ['HTTP500', { status: 500 }],
+    ['坏JSON', { raw: '{broken}' }], ['空正文', { raw: '' }],
+    ['裸数组', { raw: '[]' }], ['null正文', { raw: 'null' }], ['基本类型正文', { raw: 'true' }],
+    ['缺success', { raw: '{"message":"","data":[]}' }],
+    ['缺message', { raw: '{"success":true,"data":[]}' }],
+    ['缺data', { raw: '{"success":true,"message":""}' }],
+    ['坏success', { raw: '{"success":"true","message":"","data":[]}' }],
+    ['坏message', { raw: '{"success":true,"message":null,"data":[]}' }],
+    ['额外信封字段', { raw: '{"success":true,"message":"","data":[],"extra":true}' }],
+    ['业务拒绝', { success: false, message: '合成拒绝', data: null }],
+    ['拒绝却携带数组', { success: false, message: '合成拒绝', data: [] }],
+    ['成功data为null', { data: null }], ['成功data为对象', { data: {} }],
+    ['旧list包装', { data: { list: [] } }], ['基本类型data', { data: '[]' }],
+    ['数组条目为null', { data: [null] }], ['数组条目为数组', { data: [[]] }],
+    ['数组条目为字符串', { data: ['bad'] }],
+  ]) test(`目录/${directory.name}/${name}必须拒绝而非清空列表`, async () => {
+    const h = runtime(), pending = directory.read(h.repo)
+    const rejection = assert.rejects(pending)
+    respond(h, response.data, response)
+    await rejection
+    assert.equal(h.clients.at(-1).destroys, 1)
+  })
+
+  test(`目录/${directory.name}/业务拒绝保留明确错误文本且下次合法空仍可成功`, async () => {
+    const h = runtime(), pending = directory.read(h.repo)
+    const rejection = assert.rejects(pending, /合成业务拒绝/)
+    respond(h, null, { success: false, message: '合成业务拒绝' })
+    await rejection
+    const retry = directory.read(h.repo)
+    respond(h, [])
+    assert.deepEqual(plain(await retry), [])
+    assert.equal(h.clients.length, 2)
+  })
+
+  test(`目录/${directory.name}/认证换代后迟到GET不能成为新账号成功目录`, async () => {
+    const h = runtime(), pending = directory.read(h.repo)
+    const rejection = assert.rejects(pending)
+    h.repo.configure(h.base, 'synthetic-new-session', 'synthetic-new-user', false)
+    respond(h, [directory.valid])
+    await rejection
+    assert.equal(h.clients.at(-1).destroys, 1)
+  })
+}
+
+test('目录/会话/完整可空元信息与省略字段合法，未来元信息不改变UI投影', async () => {
+  const h = runtime(), pending = h.repo.fetchAgentSessions()
+  respond(h, [
+    { id: 0, session_id: '  wire-id  ', client_session_id: null, title: null, channel: 'WebAgent',
+      source: 'web-agent', user_id: 'synthetic-user', username: null, original_chat_id: null,
+      message_count: 0, created_at: null, updated_at: null, future_metadata: { untouched: true } },
+    { session_id: 'minimal' },
+    { session_id: 'empty-values', title: '', updated_at: '', message_count: 3 },
+  ])
+  assert.deepEqual(plain(await pending), [
+    { sessionId: '  wire-id  ', title: '新对话', messageCount: 0, updatedAt: '' },
+    { sessionId: 'minimal', title: '新对话', messageCount: 0, updatedAt: '' },
+    { sessionId: 'empty-values', title: '新对话', messageCount: 3, updatedAt: '' },
+  ])
+})
+
+test('目录/命令/完整可选元信息保留合法pid类型，省略字段不伪造错误', async () => {
+  const h = runtime(), pending = h.repo.fetchAgentCommands()
+  respond(h, [
+    { command: '/null', description: '', category: '其他', type: '', pid: null, future_metadata: { untouched: true } },
+    { command: '/numeric', description: '数字插件', category: '', type: '', pid: 0 },
+    { command: '/string', description: '字符串插件', category: '插件', type: 'plugin', pid: 'synthetic-plugin' },
+    { command: 'minimal' },
+  ])
+  assert.deepEqual(plain(await pending), [
+    { command: '/null', description: '' }, { command: '/numeric', description: '数字插件' },
+    { command: '/string', description: '字符串插件' }, { command: '/minimal', description: '' },
+  ])
+})
+
+for (const [name, bad] of [
+  ['缺session_id', { id: 1 }], ['数字session_id', { session_id: 1 }],
+  ['空session_id', { session_id: '' }], ['空白session_id', { session_id: ' \t ' }],
+  ['数字title', { title: 1 }], ['对象updated_at', { updated_at: {} }],
+  ['字符串message_count', { message_count: '2' }], ['小数message_count', { message_count: 1.5 }],
+  ['nullmessage_count', { message_count: null }], ['字符串id', { id: '1' }], ['小数id', { id: 1.5 }],
+  ...['client_session_id', 'channel', 'source', 'user_id', 'username', 'original_chat_id', 'created_at']
+    .map(field => [`${field}错误类型`, { [field]: false }]),
+]) test(`目录/会话/${name}原子拒绝全部条目`, async () => {
+  const h = runtime(), pending = h.repo.fetchAgentSessions()
+  const rejection = assert.rejects(pending)
+  const row = name === '缺session_id' ? bad : { session_id: 'bad-row', ...bad }
+  respond(h, [agentDirectoryReads[0].valid, row])
+  await rejection
+  assert.equal(h.clients.at(-1).destroys, 1)
+})
+
+for (const [name, bad] of [
+  ['缺command', {}], ['旧name别名', { name: '/old' }], ['数字command', { command: 1 }],
+  ['空command', { command: '' }], ['空白command', { command: ' \t ' }],
+  ['null描述', { description: null }], ['对象描述', { description: {} }],
+  ['null分类', { category: null }], ['数字分类', { category: 1 }],
+  ['null类型', { type: null }], ['数组类型', { type: [] }],
+  ['小数pid', { pid: 1.5 }], ['对象pid', { pid: {} }], ['布尔pid', { pid: true }],
+]) test(`目录/命令/${name}原子拒绝全部条目`, async () => {
+  const h = runtime(), pending = h.repo.fetchAgentCommands()
+  const rejection = assert.rejects(pending)
+  const row = name === '缺command' || name === '旧name别名' ? bad : { command: '/bad-row', ...bad }
+  respond(h, [agentDirectoryReads[1].valid, row])
+  await rejection
+  assert.equal(h.clients.at(-1).destroys, 1)
+})
 
 test('历史 HTTP 正式信封进入完整 canonical DTO，保留 processing、身份、选择与附件', async () => {
   const h = runtime()

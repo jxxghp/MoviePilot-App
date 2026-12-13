@@ -104,6 +104,8 @@ class AndroidPluginPickerContractTest {
             assertEquals(source, h.host.options!!.source); assertEquals(type, h.host.options!!.mediaType)
             assertEquals(if (source == "camera") 1 else 2, h.host.options!!.limit(listOf(uri(0), uri(1), uri(2))).size)
             if (type == "any") assertEquals(listOf("image/*", "video/*"), h.host.options!!.intentMimeTypes())
+            // 每种模式是独立系统交互；释放上一用例，不能借多份假宿主绕过进程级相机租约。
+            h.bridge.cleanup(); idle()
         }
         for (value in listOf("1.0", "1e0", "2.0", "20.0")) assertEquals(value.toDouble().toInt(), AndroidPluginPickerOptions.parse(json("{\"maxCount\":$value}"), "r", true).maxCount)
         val options = AndroidPluginPickerOptions.parse(json("""{"accept":[" .PDF ","IMAGE/PNG"],"multiple":true}"""), "r", false)
@@ -125,6 +127,32 @@ class AndroidPluginPickerContractTest {
         denied.bridge.handle("device.pickMedia", "denied", json("""{"source":"camera"}""")); idle()
         assertEquals("PERMISSION_DENIED", denied.responses.single().code)
         assertEquals(0, denied.host.opened)
+    }
+
+    /** cleanup 不能关闭系统权限窗口；旧权限回执前持锁，回执后不得打开被撤销的拍摄 UI。 */
+    @Test fun cameraPermissionCleanupKeepsLeaseUntilActualResultAndNeverLaunchesLatePicker() {
+        val app = RuntimeEnvironment.getApplication() as android.app.Application
+        shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY, true)
+        shadowOf(app).denyPermissions(Manifest.permission.CAMERA)
+        val h = harness()
+        h.host.deferPermission = true
+        h.bridge.handle("device.pickMedia", "await-camera", json("""{"source":"camera"}""")); idle()
+        val permission = h.host.permissionCallback!!
+        h.bridge.cleanup(); idle()
+        assertEquals("HOST_DISPOSED", h.responses.single().code)
+        h.bridge.activityHost = h.host
+        h.bridge.handle("device.scanCode", "permission-busy", json("{}")); idle()
+        assertEquals("SCAN_BUSY", h.responses.last().code)
+        permission(true); idle()
+        assertEquals(0, h.host.opened)
+        h.bridge.handle("device.pickFile", "after-permission", json("{}")); idle()
+        assertEquals(1, h.host.opened)
+        permission(false); idle()
+        assertFalse(AndroidPluginInteractionLease.reserve(Any()))
+        h.host.callback!!(AndroidPluginPickerOutcome.Cancelled); idle()
+        assertEquals("after-permission", h.responses.last().id)
+        assertEquals(3, h.responses.size)
+        assertTrue(h.responses.last().ok)
     }
 
     /** 先前请求的重复、撤销和后台迟到结果都不能结算下一请求。 */
@@ -267,8 +295,13 @@ class AndroidPluginPickerContractTest {
         var callback: ((AndroidPluginPickerOutcome) -> Unit)? = null
         var options: AndroidPluginPickerOptions? = null
         var opened = 0
+        var deferPermission = false
+        var permissionCallback: ((Boolean) -> Unit)? = null
         /** 独立模拟未获授权，不启动真实权限弹窗。 */
-        override fun requestPermission(permission: String, onResult: (Boolean) -> Unit) = onResult(false)
+        override fun requestPermission(permission: String, onResult: (Boolean) -> Unit) {
+            permissionCallback = onResult
+            if (!deferPermission) onResult(false)
+        }
         /** 保留正式媒体选项并等待测试注入系统结果。 */
         override fun pickMedia(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit) { this.options = options; callback = onResult; opened++ }
         /** 与媒体共用可观察的驱动交互计数。 */

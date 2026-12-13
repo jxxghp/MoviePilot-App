@@ -86,6 +86,7 @@
     <string name="mp_2484f5fd" formatted="false">自适应</string>
     <string name="mp_24e1b9a7" formatted="false">五段顺序：分、时、日、月、周。</string>
     <string name="mp_24ebb954" formatted="false">播放偏好</string>
+    <string name="mp_2734d825" formatted="false">拍照或录像</string>
     <string name="mp_273926ce" formatted="false">显示媒体名称</string>
     <string name="mp_27bdd826" formatted="false">启用小组件</string>
     <string name="mp_27e4fe4c" formatted="false">好</string>
@@ -154,6 +155,7 @@
     <string name="mp_44da0872" formatted="false">当前服务端暂未开启此平台的原生通行密钥支持。</string>
     <string name="mp_4562024d" formatted="false">应用</string>
     <string name="mp_45b9874b" formatted="false">总入库</string>
+    <string name="mp_465d0b49" formatted="false">未获得相机或麦克风权限</string>
     <string name="mp_46fb4a2a" formatted="false">站点资源</string>
     <string name="mp_47379809" formatted="false">头像已加载</string>
     <string name="mp_483f2e6e" formatted="false">常用计划</string>
@@ -200,6 +202,7 @@
     <string name="mp_5b6bd8b2" formatted="false">无法访问安全存储，请解锁设备后重试。</string>
     <string name="mp_5c23b974" formatted="false">添加通行密钥</string>
     <string name="mp_5c8a9476" formatted="false">当前安装</string>
+    <string name="mp_5e5103e0" formatted="false">无法打开文件选择器，请重试</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\n将清除此服务保存的账号密码、登录状态和网页数据。</string>
     <string name="mp_5ea60e8a" formatted="false">实时会话同步</string>
     <string name="mp_5f83e7f6" formatted="false">基础</string>
@@ -384,12 +387,15 @@
     <string name="mp_b7575d6f" formatted="false">系统通知</string>
     <string name="mp_b819becc" formatted="false">自定义推荐</string>
     <string name="mp_b8d0b7f3" formatted="false">位成员</string>
+    <string name="mp_b9352fb1" formatted="false">系统没有提供可读取的文件表示</string>
+    <string name="mp_b974f6bc" formatted="false">照片图库</string>
     <string name="mp_b9efdd4c" formatted="false">当前账号还没有绑定通知设备。</string>
     <string name="mp_ba3e98d2" formatted="false">暂时无法读取，请解锁设备、检查连接后重试。</string>
     <string name="mp_baf84751" formatted="false">用户管理</string>
     <string name="mp_bb370d56" formatted="false">无法读取本地歌词。</string>
     <string name="mp_bbc7d362" formatted="false">连接服务</string>
     <string name="mp_bc2b8f51" formatted="false">正在启动本地插件运行时…</string>
+    <string name="mp_bc5b3c25" formatted="false">系统没有提供有效本地文件</string>
     <string name="mp_bcc3a869" formatted="false">影视资源</string>
     <string name="mp_bd03b5c1" formatted="false">已启用，只读显示当前账号允许的内容。</string>
     <string name="mp_bde0b46a" formatted="false">密码仅在本机安全保存，验证码不会保存。</string>
@@ -487,6 +493,7 @@
     <string name="mp_e5d49dd2" formatted="false">认证接口返回了不支持的数据，请更新实例或检查服务后重试。</string>
     <string name="mp_e700d5fe" formatted="false">服务与账号</string>
     <string name="mp_e77643fa" formatted="false">重试连接</string>
+    <string name="mp_e7964b23" formatted="false">选取文件</string>
     <string name="mp_e91365cf" formatted="false">可用</string>
     <string name="mp_e923a968" formatted="false">聚合关联第三方弹幕</string>
     <string name="mp_e9429323" formatted="false">未能清除已保存的账号密码，请重试。</string>
@@ -539,6 +546,7 @@
     <string name="mp_fb1c7dc7" formatted="false">主导航</string>
     <string name="mp_fc2d686b" formatted="false">已安装管理与插件商店</string>
     <string name="mp_fc58bba4" formatted="false">自定义探索</string>
+    <string name="mp_fc77675a" formatted="false">请先关闭正在使用的相机或文件选择窗口</string>
     <string name="mp_fcabadb2" formatted="false">正在读取…</string>
     <string name="mp_fd099e4d" formatted="false">此插件没有配置项</string>
     <string name="mp_fd17e559" formatted="false">音乐记录</string>

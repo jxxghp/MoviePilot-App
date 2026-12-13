@@ -1170,11 +1170,13 @@ export interface MpManualTransferResult {
   previewItems: MpManualTransferPreviewItem[];
 }
 
+/** 正式命令目录经校验后提供给原生快捷命令列表的展示字段。 */
 export interface MpAgentCommand {
   command: string;
   description: string;
 }
 
+/** 正式会话目录的展示投影，服务端会话身份不由数据库主键推断。 */
 export interface MpAgentSessionSummary {
   sessionId: string;
   title: string;
@@ -1891,6 +1893,7 @@ export class MoviePilotRepository {
   private nativePasskeySessionGeneration: number = 0;
   private loginAttemptGeneration: number = 0;
   private cachedAgentConversation: AgentConversationController | null = null;
+  private agentForegroundOwners: Set<Object> = new Set<Object>();
   baseUrl: string = '';
   token: string = '';
   userName: string = '';
@@ -1905,6 +1908,13 @@ export class MoviePilotRepository {
     return `harmony-agent:${this.nativePasskeySessionGeneration}`;
   }
 
+  /** 按实际 Ability 实例汇总前台窗口资格；清理只通知既有控制器，不惰性创建会话。 */
+  setAgentApplicationForeground(owner: Object, active: boolean): void {
+    if (active) { this.agentForegroundOwners.add(owner); }
+    else { this.agentForegroundOwners.delete(owner); }
+    this.cachedAgentConversation?.setApplicationForeground(this.agentForegroundOwners.size > 0);
+  }
+
   /** 同一认证代次复用唯一对话控制器，页面重入不创建第二套可写消息状态。 */
   getAgentConversationController(): AgentConversationController {
     const scope = this.agentConversationScopeID();
@@ -1915,6 +1925,7 @@ export class MoviePilotRepository {
     this.cachedAgentConversation = null;
     if (previous) { previous.dispose(); }
     const controller = new AgentConversationController(this);
+    controller.setApplicationForeground(this.agentForegroundOwners.size > 0);
     this.cachedAgentConversation = controller;
     return controller;
   }
@@ -9228,43 +9239,80 @@ export class MoviePilotRepository {
     return { success: ok, message: msg, previewItems: previewItems };
   }
 
-  /** AI 智能助手：拉取斜杠命令清单。 */
+  /** 严格读取正式命令目录，HTTP、业务或格式失败不能伪装成成功空列表。 */
   async fetchAgentCommands(): Promise<MpAgentCommand[]> {
     const resp = await this.get(['message', 'agent', 'commands']);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const rows = this.agentDirectoryRows(resp, '命令目录');
     const out: MpAgentCommand[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
-      if (!r) { continue; }
-      const cmd = strVal(r, 'command') || strVal(r, 'name');
-      if (cmd.length > 0) {
-        out.push({ command: cmd.startsWith('/') ? cmd : `/${cmd}`, description: strVal(r, 'description') });
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const command = this.agentDirectoryText(row, 'command', true) as string;
+      const description = this.agentDirectoryText(row, 'description') ?? '';
+      this.agentDirectoryText(row, 'category');
+      this.agentDirectoryText(row, 'type');
+      const pluginID = row['pid'];
+      if (pluginID !== undefined && pluginID !== null && typeof pluginID !== 'string' &&
+        (typeof pluginID !== 'number' || !Number.isInteger(pluginID))) {
+        throw new Error('Agent 命令目录的 pid 格式错误');
       }
+      out.push({ command: command.startsWith('/') ? command : `/${command}`, description: description });
     }
     return out;
   }
 
-  /** AI 智能助手：获取服务端真实历史会话列表。 */
+  /** 严格读取历史目录并保留合法可空元信息，失败时交由页面保留原列表。 */
   async fetchAgentSessions(): Promise<MpAgentSessionSummary[]> {
     const resp = await this.get(['message', 'agent', 'sessions']);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const rows = this.agentDirectoryRows(resp, '会话目录');
     const out: MpAgentSessionSummary[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
-      if (!r) { continue; }
-      const sid = strVal(r, 'session_id') || strVal(r, 'id');
-      if (sid.length > 0) {
-        out.push({
-          sessionId: sid,
-          title: strVal(r, 'title') || strVal(r, 'preview') || '新对话',
-          messageCount: Math.round(numVal(r, 'message_count', numVal(r, 'count', 0))),
-          updatedAt: strVal(r, 'updated_at') || strVal(r, 'last_time')
-        });
+    const optionalTextFields: string[] = ['client_session_id', 'channel', 'source', 'user_id',
+      'username', 'original_chat_id', 'created_at'];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const sessionID = this.agentDirectoryText(row, 'session_id', true) as string;
+      const title = this.agentDirectoryText(row, 'title', false, true);
+      const updatedAt = this.agentDirectoryText(row, 'updated_at', false, true);
+      this.agentDirectoryInteger(row, 'id', true);
+      const messageCount = this.agentDirectoryInteger(row, 'message_count') ?? 0;
+      for (let field = 0; field < optionalTextFields.length; field++) {
+        this.agentDirectoryText(row, optionalTextFields[field], false, true);
       }
+      out.push({ sessionId: sessionID, title: title || '新对话', messageCount: messageCount, updatedAt: updatedAt ?? '' });
     }
     return out;
+  }
+
+  /** 目录只接受正式成功信封中的数组；坏条目原子拒绝，不影响其他业务的兼容解包器。 */
+  private agentDirectoryRows(response: NativeHttpResponse, label: string): Record<string, Object>[] {
+    const envelope = this.agentResponseEnvelope(response);
+    if (envelope['success'] !== true) {
+      throw new Error((envelope['message'] as string) || `${label}读取失败`);
+    }
+    const data = envelope['data'];
+    if (!Array.isArray(data)) { throw new Error(`Agent ${label}需要数组`); }
+    return (data as Object[]).map((item: Object): Record<string, Object> => AgentConversationCodec.object(item));
+  }
+
+  /** 已知文本字段不做类型转换；合法缺省和可空元信息仍允许，未来元信息不影响展示投影。 */
+  private agentDirectoryText(row: Record<string, Object>, key: string, required: boolean = false,
+    nullable: boolean = false): string | undefined {
+    const value = row[key];
+    if (value === undefined && !required) { return undefined; }
+    if (value === null && nullable) { return undefined; }
+    if (typeof value !== 'string' || (required && value.trim().length === 0)) {
+      throw new Error(`Agent 目录的 ${key} 格式错误`);
+    }
+    return value as string;
+  }
+
+  /** 整数字段不接受数字字符串、小数或非法null，避免静默归零及四舍五入。 */
+  private agentDirectoryInteger(row: Record<string, Object>, key: string, nullable: boolean = false): number | undefined {
+    const value = row[key];
+    if (value === undefined || (value === null && nullable)) { return undefined; }
+    if (typeof value !== 'number' || !Number.isInteger(value)) {
+      throw new Error(`Agent 目录的 ${key} 格式错误`);
+    }
+    return value as number;
   }
 
   /** 严格读取正式详情信封及完整规范历史，失败不能伪装成合法空消息。 */

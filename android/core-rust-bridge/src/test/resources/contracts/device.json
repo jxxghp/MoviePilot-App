@@ -3111,6 +3111,167 @@
       },
       "valid": false,
       "purpose": "布尔值不能用字符串或缺省值冒充"
+    },
+    {
+      "id": "scan-prompt-empty",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": ""
+      },
+      "valid": false,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-prompt-blank",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": " \n\t﻿"
+      },
+      "valid": false,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-prompt-unicode-limit",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": true,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-prompt-unicode-over",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": false,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-prompt-null",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": null
+      },
+      "valid": false,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-prompt-number",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeRequest",
+      "instance": {
+        "prompt": 1
+      },
+      "valid": false,
+      "purpose": "提示严格类型与 Unicode 码点边界，不按 UTF16 或字素误计"
+    },
+    {
+      "id": "scan-raw-native-format",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeResult",
+      "instance": {
+        "cancelled": false,
+        "value": "001",
+        "format": "11"
+      },
+      "valid": false,
+      "purpose": "只接受明确取消或非空文本和稳定格式；内容不改写"
+    },
+    {
+      "id": "scan-empty-result",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeResult",
+      "instance": {
+        "cancelled": false,
+        "value": "",
+        "format": "QR_CODE"
+      },
+      "valid": false,
+      "purpose": "只接受明确取消或非空文本和稳定格式；内容不改写"
+    },
+    {
+      "id": "scan-cancel-extra",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeResult",
+      "instance": {
+        "cancelled": true,
+        "value": "隐藏错误"
+      },
+      "valid": false,
+      "purpose": "只接受明确取消或非空文本和稳定格式；内容不改写"
+    },
+    {
+      "id": "scan-linear-leading-zero",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeResult",
+      "instance": {
+        "cancelled": false,
+        "value": "001234567890",
+        "format": "CODE_128"
+      },
+      "valid": true,
+      "purpose": "只接受明确取消或非空文本和稳定格式；内容不改写"
+    },
+    {
+      "id": "scan-explicit-cancel",
+      "schema": "plugin-device-v1.schema.json#/$defs/device_scanCodeResult",
+      "instance": {
+        "cancelled": true
+      },
+      "valid": true,
+      "purpose": "只接受明确取消或非空文本和稳定格式；内容不改写"
+    },
+    {
+      "id": "scan-cap-formats",
+      "schema": "plugin-device-v1.schema.json#/$defs/FeatureReport",
+      "instance": {
+        "support": "partial",
+        "parameters": {
+          "prompt": "supported"
+        },
+        "permission": "undetermined",
+        "formats": {
+          "QR_CODE": "conditional",
+          "EAN_8": "conditional",
+          "EAN_13": "conditional",
+          "CODE_128": "conditional",
+          "CODE_39": "conditional",
+          "PDF_417": "conditional",
+          "AZTEC": "conditional",
+          "DATA_MATRIX": "conditional"
+        },
+        "resultObservation": "direct",
+        "limitations": [
+          "FORMATS_NOT_PROBED"
+        ]
+      },
+      "valid": true,
+      "purpose": "未配置相机时报告格式依赖设备，权限独立"
+    },
+    {
+      "id": "scan-cap-unknown-format",
+      "schema": "plugin-device-v1.schema.json#/$defs/FeatureReport",
+      "instance": {
+        "support": "partial",
+        "parameters": {
+          "prompt": "supported"
+        },
+        "permission": "undetermined",
+        "formats": {
+          "QR_CODE": "conditional",
+          "EAN_8": "conditional",
+          "EAN_13": "conditional",
+          "CODE_128": "conditional",
+          "CODE_39": "conditional",
+          "PDF_417": "conditional",
+          "AZTEC": "conditional",
+          "DATA_MATRIX": "conditional",
+          "11": "supported"
+        },
+        "resultObservation": "direct",
+        "limitations": [
+          "FORMATS_NOT_PROBED"
+        ]
+      },
+      "valid": false,
+      "purpose": "格式名称不能暴露原生数字或自行扩充"
     }
   ],
   "sequences": [
@@ -5232,6 +5393,1653 @@
         ],
         "effects": [
           "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-decoded-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "MoviePilot 合成扫码 001 😀",
+              "format": "QR_CODE"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-linear-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "001234567890",
+            "format": "CODE_128"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "001234567890",
+              "format": "CODE_128"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-cancelled-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-permission-denied-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "denied"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "denied",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PERMISSION_DENIED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unavailable-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "unavailable",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "unavailable",
+              "EAN_8": "unavailable",
+              "EAN_13": "unavailable",
+              "CODE_128": "unavailable",
+              "CODE_39": "unavailable",
+              "PDF_417": "unavailable",
+              "AZTEC": "unavailable",
+              "DATA_MATRIX": "unavailable"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "CAMERA_UNAVAILABLE"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "unavailable"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-startup-failure-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "startup"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-runtime-failure-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "runtime"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-empty-result-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unknown-format-ios",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "ios",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "NATIVE_UNKNOWN"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-decoded-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "MoviePilot 合成扫码 001 😀",
+              "format": "QR_CODE"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-linear-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "001234567890",
+            "format": "CODE_128"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "001234567890",
+              "format": "CODE_128"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-cancelled-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-permission-denied-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "denied"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "denied",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PERMISSION_DENIED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unavailable-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "unavailable",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "unavailable",
+              "EAN_8": "unavailable",
+              "EAN_13": "unavailable",
+              "CODE_128": "unavailable",
+              "CODE_39": "unavailable",
+              "PDF_417": "unavailable",
+              "AZTEC": "unavailable",
+              "DATA_MATRIX": "unavailable"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "CAMERA_UNAVAILABLE"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "unavailable"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-startup-failure-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "startup"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-runtime-failure-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "runtime"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-empty-result-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unknown-format-android",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "android",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "NATIVE_UNKNOWN"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-decoded-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "MoviePilot 合成扫码 001 😀",
+              "format": "QR_CODE"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-linear-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "001234567890",
+            "format": "CODE_128"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": false,
+              "value": "001234567890",
+              "format": "CODE_128"
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-cancelled-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "cancelled"
+          }
+        }
+      ],
+      "expected": {
+        "results": [
+          {
+            "method": "device.scanCode",
+            "result": {
+              "cancelled": true
+            }
+          }
+        ],
+        "errors": [],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-permission-denied-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "denied"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "denied",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "PERMISSION_DENIED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unavailable-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "unavailable",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "unavailable",
+              "EAN_8": "unavailable",
+              "EAN_13": "unavailable",
+              "CODE_128": "unavailable",
+              "CODE_39": "unavailable",
+              "PDF_417": "unavailable",
+              "AZTEC": "unavailable",
+              "DATA_MATRIX": "unavailable"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "CAMERA_UNAVAILABLE"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "unavailable"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "UNSUPPORTED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-startup-failure-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "startup"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "noSideEffect"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-runtime-failure-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "failed",
+            "errorCode": "SCAN_FAILED",
+            "failureStage": "runtime"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-empty-result-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "",
+            "format": "QR_CODE"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
+        ]
+      }
+    },
+    {
+      "id": "device-scan-unknown-format-harmony",
+      "domain": "device",
+      "purpose": "扫码真实处理器区分文本/取消/权限/系统失败；原始输入与预期独立",
+      "environment": {
+        "platform": "harmony",
+        "permissions": {
+          "camera": "granted"
+        },
+        "features": {
+          "device.scanCode": {
+            "support": "partial",
+            "parameters": {
+              "prompt": "supported"
+            },
+            "permission": "granted",
+            "formats": {
+              "QR_CODE": "conditional",
+              "EAN_8": "conditional",
+              "EAN_13": "conditional",
+              "CODE_128": "conditional",
+              "CODE_39": "conditional",
+              "PDF_417": "conditional",
+              "AZTEC": "conditional",
+              "DATA_MATRIX": "conditional"
+            },
+            "resultObservation": "direct",
+            "limitations": [
+              "FORMATS_NOT_PROBED"
+            ]
+          }
+        }
+      },
+      "actions": [
+        {
+          "request": {
+            "method": "device.scanCode",
+            "params": {
+              "prompt": "合成扫码 001 😀"
+            }
+          },
+          "driverOutcome": {
+            "state": "completed",
+            "value": "MoviePilot 合成扫码 001 😀",
+            "format": "NATIVE_UNKNOWN"
+          }
+        }
+      ],
+      "expected": {
+        "results": [],
+        "errors": [
+          {
+            "code": "SCAN_FAILED"
+          }
+        ],
+        "effects": [
+          "scannerOpened"
         ]
       }
     }

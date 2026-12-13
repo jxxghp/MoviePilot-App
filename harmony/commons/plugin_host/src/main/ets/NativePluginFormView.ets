@@ -1,4 +1,6 @@
 import { webview } from '@kit.ArkWeb';
+import { common } from '@kit.AbilityKit';
+import { HarmonyPluginNativeCapabilities } from './runtime/HarmonyPluginNativeCapabilities';
 import { HarmonyLocalPluginShellView } from './runtime/HarmonyLocalPluginShellView';
 import { HarmonyPluginHeaderAction } from './runtime/HarmonyPluginHostBridgeV2';
 import { RustCoreBridge, MpRemoteImage } from '@moviepilot/core_rust_bridge';
@@ -1137,6 +1139,7 @@ export struct IsolatedVuePluginWebView {
   @State private isReady: boolean = false;
   @State private fallbackToLegacy: boolean = false;
   private activeConfirmationId: string = '';
+  private uploadCapabilities: HarmonyPluginNativeCapabilities | null = null;
   private webController: webview.WebviewController = new webview.WebviewController();
   private phase: string = 'idle'; // idle | configured | preparing | active | released
   private sessionId: string = '';
@@ -1172,6 +1175,11 @@ export struct IsolatedVuePluginWebView {
 
   /** 绑定原生标题栏动作并设置遗留容器启动回退。 */
   aboutToAppear(): void {
+    this.uploadCapabilities = new HarmonyPluginNativeCapabilities(
+      (): common.UIAbilityContext | null => this.getUIContext().getHostContext() as common.UIAbilityContext,
+      (): string => this.serverUrl, (): string => this.authToken,
+      (): void => {}, (): void => {}, (): void => {});
+
     if (this.chromeController) {
       this.chromeController.invokeActionHandler = (actionId: string) => {
         this.invokeSheetAction(actionId);
@@ -1189,6 +1197,8 @@ export struct IsolatedVuePluginWebView {
 
   /** 释放回退计时器与标题栏桥接句柄。 */
   aboutToDisappear(): void {
+    this.uploadCapabilities?.cleanup();
+    this.uploadCapabilities = null;
     if (this.fallbackTimer !== -1) {
       clearTimeout(this.fallbackTimer);
       this.fallbackTimer = -1;
@@ -1656,6 +1666,13 @@ if(!window.MoviePilotNative&&window.__mpHarmonyChromeHost){
     } else {
     Stack({ alignContent: Alignment.Center }) {
       Web({ src: this.targetUrl(), controller: this.webController })
+        .onShowFileSelector((event) => {
+          if (!event) { return true; }
+          if (!this.uploadCapabilities) { event.result.handleFileList([]); return true; }
+          return this.uploadCapabilities.handleHtmlFileSelector(event.fileSelector, event.result,
+            (message: string): void => { this.getUIContext().getPromptAction().showToast({ message }); });
+        })
+        .onRenderExited(() => { this.uploadCapabilities?.cleanup(); })
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .backgroundColor(HarmonyThemeColors.canvas(this.isDark))

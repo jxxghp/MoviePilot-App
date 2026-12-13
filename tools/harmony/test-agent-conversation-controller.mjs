@@ -57,6 +57,7 @@ function harness() {
     },
   }
   const controller = new Controller(service)
+  controller.setApplicationForeground(true)
   controller.attach(() => { updates++ })
   return { runtime, transport, controller, histories, callbacks, stops, streams,
     /** 主动改变依赖方代次，验证旧控制器拒绝后续操作。 */

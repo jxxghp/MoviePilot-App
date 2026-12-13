@@ -8,7 +8,9 @@ import UIKit
 /// 弱引用消息代理，防止 `WKUserContentController` 与 `PluginHostBridgeV2` 形成强引用环。
 final class WeakPluginHostBridgeV2Handler: NSObject, WKScriptMessageHandler {
   weak var target: (any WKScriptMessageHandler)?
+  /// 弱持有实际消息接收者，避免与 WKUserContentController 相互保留。
   init(_ target: any WKScriptMessageHandler) { self.target = target }
+  /// 只转交本弱代理所绑定宿主的脚本消息，避免脚本控制器强持有实际桥。
   func userContentController(
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
@@ -31,8 +33,14 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
   private var sessionContext: PluginShellSchemeHandler.SessionContext?
   private var inFlightTasks: [String: Task<Void, Never>] = [:]
   private let urlSession: URLSession
-  private lazy var capabilitiesService: PluginNativeCapabilitiesService = {
-    PluginNativeCapabilitiesService(
+  private var existingCapabilitiesService: PluginNativeCapabilitiesService?
+  private var activePluginID = ""
+  private var activePluginName = ""
+
+  /// 服务只在本桥实际收到能力请求时创建，绑定身份不借用其他宿主的全局最近实例。
+  private var capabilitiesService: PluginNativeCapabilitiesService {
+    if let existingCapabilitiesService { return existingCapabilitiesService }
+    let service = PluginNativeCapabilitiesService(
       urlSession: self.urlSession,
       sendResponse: { [weak self] requestId, ok, data, error in
         guard let self else { return }
@@ -64,9 +72,21 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
         )
       },
       sessionContextProvider: { [weak self] in self?.sessionContext },
-      nativeSessionProvider: { [weak self] in self?.nativeSession }
+      nativeSessionProvider: { [weak self] in self?.nativeSession },
+      pluginID: activePluginID,
+      pluginName: activePluginName,
+      presentationSource: { [weak self] in
+        var responder: UIResponder? = self?.webView
+        while let current = responder {
+          if let controller = current as? UIViewController { return controller }
+          responder = current.next
+        }
+        return nil
+      }
     )
-  }()
+    existingCapabilitiesService = service
+    return service
+  }
 
   var onShellReady: (() -> Void)?
   var onPluginMounted: ((_ mountId: String, _ title: String) -> Void)?
@@ -131,8 +151,24 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     inFlightTasks.removeAll()
   }
 
+  /// 身份属于本桥，懒创建与热复用都不能改写另一停驻插件的音频归属。
+  func bindActivePlugin(id: String, name: String) {
+    activePluginID = id
+    activePluginName = name
+    existingCapabilitiesService?.bindActivePlugin(id: id, name: name)
+  }
+
+  /// 最小化仅撤销已创建服务的临时交互，不为清理创建服务或清除音频会话。
+  func revokeTransientNativeInteractions() {
+    existingCapabilitiesService?.revokeTransientInteractions()
+  }
+
+  /// 归还或销毁清理本桥已有服务；从未使用能力的壳不会因清理抢占全局路由。
   func cleanupNativeCapabilities() {
-    capabilitiesService.cleanup()
+    existingCapabilitiesService?.cleanup()
+    existingCapabilitiesService = nil
+    activePluginID = ""
+    activePluginName = ""
     nativeSession = nil
   }
 
@@ -164,12 +200,12 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     sendToWeb(type: "locale.update", payload: ["locale": locale])
   }
 
-    /// 将原生 Agent 状态快照发送到当前插件 WebView。
+  /// 将原生 Agent 状态快照发送到当前插件 WebView。
   func sendAgentState(_ state: [String: Any]) {
     sendToWeb(type: "agent.state", payload: state)
   }
 
-    /// 向插件发送带有附加数据的 Agent 交互事件。
+  /// 向插件发送带有附加数据的 Agent 交互事件。
   func sendAgentEvent(name: String, data: [String: Any] = [:]) {
     sendToWeb(
       type: "agent.event",
@@ -243,6 +279,7 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
 
   // MARK: - Web -> Host
 
+  /// 按协议路由当前壳的消息，插件物理身份始终以本桥的原生绑定为准。
   func userContentController(
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
@@ -266,6 +303,12 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     let payload = (envelope["payload"] as? [String: Any]) ?? [:]
 
     switch type {
+    case "plugin.context.sync":
+      // 热复用前已排队的旧脚本不能把新服务重新标成另一个插件。
+      _ = capabilitiesService.handle(
+        type: type, requestId: "",
+        payload: ["pluginId": activePluginID, "pluginName": activePluginName])
+
     case "shell.ready":
       onShellReady?()
 
@@ -366,8 +409,10 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
       guard let confirmId = payload["requestId"] as? String, !confirmId.isEmpty else { return }
       let title = payload["title"] as? String ?? ""
       let msg = payload["message"] as? String ?? ""
-      let confirmText = (payload["confirmText"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("确定")
-      let cancelText = (payload["cancelText"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("取消")
+      let confirmText =
+        (payload["confirmText"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("确定")
+      let cancelText =
+        (payload["cancelText"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("取消")
       let destructive = (payload["destructive"] as? Bool) ?? false
       let item = NativeVueSheetConfirmation(
         id: confirmId,
@@ -437,22 +482,29 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
   /// 校验插件 API 路径后，经原生实例与网关鉴权代发请求。
   private func handleAPIRequest(requestId: String, payload: [String: Any]) {
     guard let rawPath = payload["path"] as? String else {
-      sendAPIError(requestId: requestId, status: 400, code: "INVALID_PATH", message: "Missing request path")
+      sendAPIError(
+        requestId: requestId, status: 400, code: "INVALID_PATH", message: "Missing request path")
       return
     }
     guard let normalizedPath = try? PluginRemoteRuntime.validateAPIPath(rawPath) else {
-      sendAPIError(requestId: requestId, status: 403, code: "FORBIDDEN_PATH", message: "Blocked unsafe API path")
+      sendAPIError(
+        requestId: requestId, status: 403, code: "FORBIDDEN_PATH",
+        message: "Blocked unsafe API path")
       return
     }
     guard let context = sessionContext else {
-      sendAPIError(requestId: requestId, status: 401, code: "NO_SESSION", message: "No active MoviePilot session")
+      sendAPIError(
+        requestId: requestId, status: 401, code: "NO_SESSION",
+        message: "No active MoviePilot session")
       return
     }
 
     let method = (payload["method"] as? String ?? "GET").uppercased()
     let allowedMethods: Set<String> = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]
     guard allowedMethods.contains(method) else {
-      sendAPIError(requestId: requestId, status: 405, code: "METHOD_NOT_ALLOWED", message: "Unsupported HTTP method")
+      sendAPIError(
+        requestId: requestId, status: 405, code: "METHOD_NOT_ALLOWED",
+        message: "Unsupported HTTP method")
       return
     }
 
@@ -464,7 +516,9 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
         extraQuery: queryDict
       )
     else {
-      sendAPIError(requestId: requestId, status: 400, code: "INVALID_URL", message: "Failed to build upstream URL")
+      sendAPIError(
+        requestId: requestId, status: 400, code: "INVALID_URL",
+        message: "Failed to build upstream URL")
       return
     }
 
@@ -518,7 +572,8 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
     case "multipart":
       if let parts = payload["body"] as? [[String: Any]] {
         let boundary = "MoviePilotBoundary-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue(
+          "multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = encodeMultipart(parts: parts, boundary: boundary)
       }
     default:
@@ -533,7 +588,9 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
         let (data, response) = try await self.urlSession.data(for: request)
         guard !Task.isCancelled else { return }
         guard let http = response as? HTTPURLResponse else {
-          self.sendAPIError(requestId: requestId, status: 502, code: "BAD_GATEWAY", message: "Invalid HTTP response")
+          self.sendAPIError(
+            requestId: requestId, status: 502, code: "BAD_GATEWAY", message: "Invalid HTTP response"
+          )
           return
         }
         var responseHeaders: [String: String] = [:]
@@ -600,7 +657,9 @@ final class PluginHostBridgeV2: NSObject, WKScriptMessageHandler {
       } catch is CancellationError {
         return
       } catch {
-        self.sendAPIError(requestId: requestId, status: 0, code: "NETWORK_ERROR", message: error.localizedDescription)
+        self.sendAPIError(
+          requestId: requestId, status: 0, code: "NETWORK_ERROR",
+          message: error.localizedDescription)
       }
     }
     inFlightTasks[requestId] = task

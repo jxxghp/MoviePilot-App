@@ -57,6 +57,175 @@ class ContractGateTests(unittest.TestCase):
         self.assertGreaterEqual(report["cases"], 230)
         self.assertGreaterEqual(report["sequences"], 6)
 
+    def mutate_history_sequence(self, identity: str, transform) -> None:
+        """定位独立 v2 黄金序列，只对外置副本修改预期或输入。"""
+        def update(document):
+            """保持其它验收目标原样，避免删除整域掩盖单个回归。"""
+            transform(next(item for item in document["sequences"] if item["id"] == identity))
+
+        self.mutate("shared/fixtures/contracts/agent-conversation-v2.json", update)
+
+    def test_history_capability_stays_disabled_and_implementation_pending(self):
+        """共享黄金不能先宣称完整支持或平台已完成，仅允许待执行目标。"""
+        for change in ({"capabilities": {"history_versions": [2]}}, {"implementation_status": "passed"}):
+            with self.subTest(change=change):
+                path = self.root / "shared/fixtures/contracts/agent-conversation-v2.json"
+                original = path.read_bytes()
+                self.mutate(path.relative_to(self.root).as_posix(), lambda doc: doc.update(change))
+                try:
+                    with self.assertRaises(ValidationError):
+                        CHECK.check_contracts(self.root)
+                finally:
+                    path.write_bytes(original)
+
+    def test_history_key_negative_case_cannot_disappear(self):
+        """不能删掉未来提交回执反例后依靠其它正例或用例数通过。"""
+        self.mutate("shared/fixtures/contracts/agent-conversation-v2.json",
+                    lambda doc: doc.update(cases=[item for item in doc["cases"]
+                                                  if item["id"] != "agent-v2-history-commit-newer-than-snapshot"]))
+        with self.assertRaisesRegex(ValueError, "缺少 v2 关键正反例"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_pending_false_sequence_cannot_disappear(self):
+        """false 且非空旧历史是独立目标，不能被 true 或空历史替代。"""
+        self.mutate("shared/fixtures/contracts/agent-conversation-v2.json",
+                    lambda doc: doc.update(sequences=[item for item in doc["sequences"]
+                                                      if item["id"] != "agent-v2-pending-nonempty-false"]))
+        with self.assertRaisesRegex(ValueError, "缺少关键动作序列：agent-history-v2"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_unconfirmed_turn_cannot_be_retired_by_false(self):
+        """GET 的 processing=false 不是提交证据，独立预期不能偷偷销项。"""
+        self.mutate_history_sequence("agent-v2-pending-nonempty-false",
+                                     lambda seq: seq["actions"][0]["expected"].update(pending_client_turn_ids=[]))
+        with self.assertRaisesRegex(ValueError, "未提交输入不能退役"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_partial_reply_cannot_disappear_from_expectation(self):
+        """仅保留用户输入仍不够，未确认的部分助手正文也受保护。"""
+        self.mutate_history_sequence("agent-v2-pending-nonempty-true",
+                                     lambda seq: seq["actions"][0]["expected"]["messages"].pop())
+        with self.assertRaisesRegex(ValueError, "未确认输入或部分回复预期丢失"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_authoritative_update_cannot_be_ignored_to_keep_pending(self):
+        """不能通过忽略所有 GET 保住本地尾部，已保存历史的新内容仍必须应用。"""
+        self.mutate_history_sequence("agent-v2-pending-nonempty-false",
+                                     lambda seq: seq["actions"][0]["expected"]["messages"][0]["message"].update(content="先前历史"))
+        with self.assertRaisesRegex(ValueError, "完整权威顺序和空值"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_requested_receipt_omission_fails_gate(self):
+        """请求回执集合中的任何 ID 都必须有明确状态，不能只返回最近几条。"""
+        self.mutate_history_sequence("agent-v2-same-text-distinct-turns",
+                                     lambda seq: seq["actions"][0]["value"]["history_meta"]["turn_receipts"].pop())
+        with self.assertRaisesRegex(ValueError, "指定回执必须完整覆盖请求集合"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_future_commit_is_not_a_consistent_snapshot(self):
+        """形状正确的回执也不能来自比消息更晚的事务版本。"""
+        self.mutate_history_sequence("agent-v2-done-before-commit",
+                                     lambda seq: seq["actions"][1]["value"]["history_meta"]["turn_receipts"][0].update(commit_revision="13"))
+        with self.assertRaisesRegex(ValueError, "提交回执晚于展示快照"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_versions_require_native_integer_tokens(self):
+        """JSON Schema 数学整数的 2.0 不能绕过 v2 DTO 的原生整数约束。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        fixture = CHECK.load_json(ROOT / "shared/fixtures/contracts/agent-conversation-v2.json")
+        cases = {case["id"]: case for case in fixture["cases"]}
+        for name in ("history-float-version", "capability-float-version"):
+            with self.subTest(name=name):
+                case = cases[f"agent-v2-{name}"]
+                self.assertTrue(CHECK.validator_for(case["schema"], schemas, registry).is_valid(case["instance"]))
+                self.assertRegex(";".join(CHECK.case_errors(case, schemas, registry)), "原生整数")
+        self.assertTrue(CHECK.case_errors(cases["agent-v2-history-boolean-version"], schemas, registry))
+
+    def test_history_unbounded_revisions_keep_exact_snapshot_order(self):
+        """超过 Python 整数转换位数上限的合法串仍按长度和字典序精确判断。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        fixture = CHECK.load_json(ROOT / "shared/fixtures/contracts/agent-conversation-v2.json")
+        cases = {case["id"]: case for case in fixture["cases"]}
+        for name in ("revision-valid-unbounded", "history-unbounded-revision", "turn-unbounded-revision"):
+            with self.subTest(name=name):
+                self.assertFalse(CHECK.case_errors(cases[f"agent-v2-{name}"], schemas, registry))
+        self.assertRegex(";".join(CHECK.case_errors(cases["agent-v2-history-unbounded-future-revision"], schemas, registry)),
+                         "提交回执晚于展示快照")
+        self.assertLess(CHECK.revision_order("9" * 5000), CHECK.revision_order("1" + "0" * 5000))
+        self.assertLess(CHECK.revision_order("8" + "9" * 4999), CHECK.revision_order("9" * 5000))
+
+    def test_history_recovery_accepts_unbounded_revision_order(self):
+        """恢复预期的过期判断也不能把超长十进制串转成 Python 整数。"""
+        fixture = CHECK.load_json(ROOT / "shared/fixtures/contracts/agent-conversation-v2.json")
+        sequence = next(item for item in fixture["sequences"] if item["id"] == "agent-v2-stale-revision")
+        for current, older in (("9" * 5000, "8" + "9" * 4999), ("1" + "0" * 5000, "9" * 5000)):
+            with self.subTest(current_length=len(current), older_length=len(older)):
+                sequence["initial"]["display_revision"] = current
+                sequence["actions"][0]["value"]["history_meta"]["display_revision"] = older
+                sequence["actions"][0]["expected"]["display_revision"] = current
+                CHECK.check_recovery_sequence(sequence)
+
+    def test_history_stale_snapshot_cannot_change_the_visible_branch(self):
+        """旧 revision 的响应必须整体忽略，不按时间或文字局部覆盖。"""
+        self.mutate_history_sequence("agent-v2-stale-revision",
+                                     lambda seq: seq["actions"][0]["expected"].update(display_revision="11"))
+        with self.assertRaisesRegex(ValueError, "冲突或过期快照必须原子保留"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_same_revision_conflict_cannot_be_relabelled_as_applied(self):
+        """不能改预期标签把同 revision 的不同正文伪装成一次合法刷新。"""
+        self.mutate_history_sequence("agent-v2-same-revision-conflict",
+                                     lambda seq: seq["actions"][0]["expected"].update(outcome="applied", feedback_code="none"))
+        with self.assertRaisesRegex(ValueError, "同版本冲突预期"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_epoch_change_does_not_switch_pending_branch(self):
+        """删除重建后的 epoch 不能自动采用并遗弃原分支。"""
+        self.mutate_history_sequence("agent-v2-epoch-conflict",
+                                     lambda seq: seq["actions"][0]["expected"].update(display_epoch="00000000-0000-4000-8000-000000000099"))
+        with self.assertRaisesRegex(ValueError, "不得自动切换实例"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_snapshot_and_committed_turn_keep_ui_identity(self):
+        """已确认 turn 的服务端 ID 关联后仍需保留原本地 UI 身份。"""
+        self.mutate_history_sequence("agent-v2-done-before-commit",
+                                     lambda seq: seq["actions"][1]["expected"]["messages"][1].update(ui_id="new-ui"))
+        with self.assertRaisesRegex(ValueError, "按映射保留 UI 身份"):
+            CHECK.check_contracts(self.root)
+
+    def test_history_automatic_post_and_put_are_forbidden_in_expectations(self):
+        """恢复序列不能包含自动重执行业务或完整快照回写。"""
+        for field in ("automatic_post_count", "automatic_put_count"):
+            with self.subTest(field=field):
+                path = self.root / "shared/fixtures/contracts/agent-conversation-v2.json"
+                original = path.read_bytes()
+                self.mutate_history_sequence("agent-v2-unknown-receipt",
+                                             lambda seq: seq["actions"][0]["expected"].update({field: 1}))
+                try:
+                    with self.assertRaises(ValidationError):
+                        CHECK.check_contracts(self.root)
+                finally:
+                    path.write_bytes(original)
+
+    def test_history_v1_shape_and_v2_ack_are_separate_contracts(self):
+        """v1 不泄露 metadata，v2 也不接受缺少响应确认头的成功外形。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        fixture = CHECK.load_json(ROOT / "shared/fixtures/contracts/agent-conversation-v2.json")
+        by_id = {case["id"]: case for case in fixture["cases"]}
+        for name in ("v1-reject-v2-history", "v1-reject-v2-start", "history-exchange-missing-ack",
+                     "history-exchange-missing-request", "history-exchange-omitted-requested-turn"):
+            with self.subTest(name=name):
+                self.assertTrue(CHECK.case_errors(by_id[f"agent-v2-{name}"], schemas, registry))
+
+    def test_history_v2_fixture_is_synced_as_an_independent_test_resource(self):
+        """三端测试资源获得独立 v2 文件，现 v1 fixture 字节不变且不进入正式应用。"""
+        SYNC.sync_contract_fixtures(self.root)
+        for target in SYNC.TARGETS:
+            for filename in ("agent-conversation.json", "agent-conversation-v2.json"):
+                with self.subTest(target=target, filename=filename):
+                    self.assertEqual((self.root / target / filename).read_bytes(),
+                                     (ROOT / "shared/fixtures/contracts" / filename).read_bytes())
+
     def test_missing_registered_method_fails_gate(self):
         """在注册表漏掉一项时失败，避免新增接口没有参数 / 结果合同。"""
         self.mutate("shared/contracts/plugin-device-v1.schema.json",
@@ -242,10 +411,62 @@ class ContractGateTests(unittest.TestCase):
         self.assertTrue(identifier.is_valid("!~"))
         self.assertTrue(identifier.is_valid("a" * 128))
 
+    def test_scanner_prompt_formats_and_cancel_are_strict(self):
+        """扫码提示按码点计数，原生数字 / 私有格式与伪装取消不能成为合法结果。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        request = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_scanCodeRequest", schemas, registry)
+        result = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/device_scanCodeResult", schemas, registry)
+        self.assertTrue(request.is_valid({}))
+        self.assertTrue(request.is_valid({"prompt": "😀" * 200}))
+        for value in ("", " \n\t", "\u0085\ufeff", "😀" * 201, None, 1, True):
+            with self.subTest(prompt=repr(value)):
+                self.assertFalse(request.is_valid({"prompt": value}))
+        self.assertFalse(request.is_valid({"prompt": "合成扫码", "unknown": True}))
+        self.assertTrue(result.is_valid({"cancelled": True}))
+        self.assertFalse(result.is_valid({"cancelled": True, "value": "隐藏错误"}))
+        for value, scan_format in (("", "QR_CODE"), ("abc", "11"), ("abc", "org.iso.QRCode")):
+            with self.subTest(value=value, scan_format=scan_format):
+                self.assertFalse(result.is_valid({"cancelled": False, "value": value, "format": scan_format}))
+        self.assertTrue(result.is_valid({"cancelled": False, "value": "001234567890", "format": "CODE_128"}))
+
+    def test_scanner_capabilities_distinguish_conditional_formats(self):
+        """八格式报告独立于请求参数与权限；旧能力报告仍兼容，不允许未知格式或状态。"""
+        schemas, registry = CHECK.load_schemas(ROOT)
+        feature = CHECK.validator_for("plugin-device-v1.schema.json#/$defs/FeatureReport", schemas, registry)
+        legacy = {"support": "partial", "parameters": {"prompt": "supported"},
+                  "permission": "undetermined", "limitations": ["FORMATS_NOT_PROBED"]}
+        self.assertTrue(feature.is_valid(legacy))
+        formats = {name: "conditional" for name in
+                   ("QR_CODE", "EAN_8", "EAN_13", "CODE_128", "CODE_39", "PDF_417", "AZTEC", "DATA_MATRIX")}
+        self.assertTrue(feature.is_valid({**legacy, "formats": formats}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {**formats, "11": "supported"}}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {**formats, "QR_CODE": "maybe"}}))
+        self.assertFalse(feature.is_valid({**legacy, "formats": {"QR_CODE": "conditional"}}))
+
+    def test_each_platform_scanner_failure_golden_cannot_disappear(self):
+        """任一端的扫码运行失败序列缺失均失败，不能由其他端或取消用例替代。"""
+        for platform in ("ios", "android", "harmony"):
+            with self.subTest(platform=platform):
+                fixture = self.root / "shared/fixtures/contracts/device.json"
+                original = fixture.read_bytes()
+                missing = f"device-scan-runtime-failure-{platform}"
+                self.mutate("shared/fixtures/contracts/device.json",
+                            lambda doc: doc.update(sequences=[item for item in doc["sequences"]
+                                                              if item["id"] != missing]))
+                try:
+                    with self.assertRaisesRegex(ValueError, "缺少关键动作序列：device"):
+                        CHECK.check_contracts(self.root)
+                finally:
+                    fixture.write_bytes(original)
+
     def test_deterministic_fixture_sync_detects_drift_read_only(self):
         """实际同步器按字节复制，检查模式仅报告差异并处理过时受管夹具。"""
         initial = SYNC.sync_contract_fixtures(self.root, check=True)
-        self.assertEqual(len(initial), 12)
+        expected = {f"{target}/{name}" for target in SYNC.TARGETS for name in (
+            "agent-conversation.json", "agent-conversation-v2.json", "bridge-envelope.json",
+            "device.json", "settings-outcomes.json",
+        )}
+        self.assertEqual(set(initial), expected)
         SYNC.sync_contract_fixtures(self.root)
         self.assertEqual(SYNC.sync_contract_fixtures(self.root, check=True), [])
         target = self.root / SYNC.TARGETS[0] / "device.json"

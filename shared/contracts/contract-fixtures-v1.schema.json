@@ -645,6 +645,21 @@
                     "type": "integer",
                     "minimum": 0,
                     "description": "合成 reader 在此选择项失败，用于证明整批失败及超数量项不读取。"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "独立合成的原始扫码文本，允许空值以验证错误终态。"
+                  },
+                  "format": {
+                    "type": "string",
+                    "description": "原始 driver 的格式输入；未知值用于证明生产适配器拒绝。"
+                  },
+                  "failureStage": {
+                    "enum": [
+                      "startup",
+                      "runtime"
+                    ],
+                    "description": "系统边界的实际失败阶段，不能把启动失败当成已打开。"
                   }
                 },
                 "required": [
@@ -698,7 +713,8 @@
                   "pickerOpened",
                   "noSideEffect",
                   "notificationDeliveryFailed",
-                  "notificationPublished"
+                  "notificationPublished",
+                  "scannerOpened"
                 ]
               }
             },

@@ -203,11 +203,11 @@ export class AgentConversationAdapter {
     if (sessionID !== undefined) { this.sessionID = sessionID; }
   }
 
-  /** 离页清空秘密并撤销旧请求的秘密接收资格，普通流仍可继续归约。 */
+  /** 展示资格改变时换代；离页或后台清秘密，隐藏期登记的请求也不能借重新开放取得资格。 */
   setProtectedPresentationActive(active: boolean): void {
+    if (active !== this.protectedPresentationActive) { this.protectedGeneration++; }
     if (!active) {
       this.protectedDeliveries = [];
-      this.protectedGeneration++;
     }
     this.protectedPresentationActive = active;
   }

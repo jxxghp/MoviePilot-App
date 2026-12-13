@@ -461,6 +461,9 @@ export struct HarmonyAgentChatPage {
   @State private prompt: string = '';
   @State private loadingMessages: boolean = true;
   @State private loadingSessions: boolean = true;
+  @State private loadingCommands: boolean = true;
+  @State private sessionsError: string = '';
+  @State private commandsError: string = '';
   @State private sending: boolean = false;
   @State private uploading: boolean = false;
   @State private recording: boolean = false;
@@ -472,6 +475,7 @@ export struct HarmonyAgentChatPage {
   private pageEpoch: number = 0;
   private pageVisible: boolean = false;
   private listRequestSequence: number = 0;
+  private commandRequestSequence: number = 0;
   private uploadRequestSequence: number = 0;
   private recorderGeneration: number = 0;
   private recordTicket: AgentPageTicket | undefined = undefined;
@@ -523,8 +527,12 @@ export struct HarmonyAgentChatPage {
     this.pageVisible = false;
     this.pageEpoch++;
     this.listRequestSequence++;
+    this.commandRequestSequence++;
     this.uploadRequestSequence++;
     this.loadingSessions = false;
+    this.loadingCommands = false;
+    this.sessionsError = '';
+    this.commandsError = '';
     this.uploading = false;
     this.controller?.detach();
     this.protectedDeliveries = [];
@@ -586,28 +594,12 @@ export struct HarmonyAgentChatPage {
     if (summary) { this.activeSessionTitle = summary.title; }
   }
 
-  /** 初始化只读取目录与命令，不以空消息为由覆盖用户新建的会话。 */
+  /** 两类目录并发独立提交；单个接口失败不阻止另一目录或选择用户会话。 */
   private async bootstrapAgent(): Promise<void> {
-    const ticket = this.pageTicket();
-    if (!ticket) { return; }
-    const sequence = ++this.listRequestSequence;
-    this.loadingSessions = true;
-    const repo = MoviePilotRepository.shared();
-    try {
-      const result = await Promise.all([repo.fetchAgentSessions(), repo.fetchAgentCommands()]);
-      if (!this.isTicketCurrent(ticket) || sequence !== this.listRequestSequence) { return; }
-      this.sessions = result[0];
-      this.commands = result[1];
-    } catch {
-      if (this.isTicketCurrent(ticket) && sequence === this.listRequestSequence) {
-        this.notice = '读取会话目录失败，请稍后重试。';
-      }
-    } finally {
-      if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) { this.loadingSessions = false; }
-    }
+    await Promise.all([this.refreshSessions(), this.refreshCommands()]);
   }
 
-  /** 只接受当前页面最近一次目录结果，抛错时保留现有列表。 */
+  /** 账号目录不随同一会话的服务端身份规范化失效，显式切换仍由页面代次撤销。 */
   private async refreshSessions(): Promise<void> {
     const ticket = this.pageTicket();
     if (!ticket) { return; }
@@ -615,11 +607,37 @@ export struct HarmonyAgentChatPage {
     this.loadingSessions = true;
     try {
       const sessions = await MoviePilotRepository.shared().fetchAgentSessions();
-      if (this.isTicketCurrent(ticket) && sequence === this.listRequestSequence) { this.sessions = sessions; }
+      if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) {
+        this.sessions = sessions;
+        this.sessionsError = '';
+      }
     } catch {
-      if (this.isTicketCurrent(ticket) && sequence === this.listRequestSequence) { this.notice = '读取会话目录失败。'; }
+      if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) {
+        this.sessionsError = '读取会话目录失败，请重试。';
+      }
     } finally {
       if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) { this.loadingSessions = false; }
+    }
+  }
+
+  /** 命令目录绑定页面与认证而非会话别名，失败保留旧命令且不清除其他业务提示。 */
+  private async refreshCommands(): Promise<void> {
+    const ticket = this.pageTicket();
+    if (!ticket) { return; }
+    const sequence = ++this.commandRequestSequence;
+    this.loadingCommands = true;
+    try {
+      const commands = await MoviePilotRepository.shared().fetchAgentCommands();
+      if (this.isTicketCurrent(ticket, false) && sequence === this.commandRequestSequence) {
+        this.commands = commands;
+        this.commandsError = '';
+      }
+    } catch {
+      if (this.isTicketCurrent(ticket, false) && sequence === this.commandRequestSequence) {
+        this.commandsError = '读取快捷命令失败，请重试。';
+      }
+    } finally {
+      if (this.isTicketCurrent(ticket, false) && sequence === this.commandRequestSequence) { this.loadingCommands = false; }
     }
   }
 
@@ -657,11 +675,15 @@ export struct HarmonyAgentChatPage {
   private resetPageOperations(): void {
     this.pageEpoch++;
     this.listRequestSequence++;
+    this.commandRequestSequence++;
     this.uploadRequestSequence++;
     this.pendingAttachments = [];
     this.prompt = '';
     this.uploading = false;
     this.loadingSessions = false;
+    this.loadingCommands = false;
+    this.sessionsError = '';
+    this.commandsError = '';
     this.cleanupRecorder();
   }
 
@@ -941,7 +963,7 @@ export struct HarmonyAgentChatPage {
   historySheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: (this.loadingSessions && this.sessions.length === 0)
+        title: (this.sessions.length === 0 && (this.loadingSessions || this.sessionsError.length > 0))
           ? '历史会话'
           : `历史会话 (${this.sessions.length})`,
         cancelText: '关闭',
@@ -951,6 +973,16 @@ export struct HarmonyAgentChatPage {
       })
       Scroll() {
         Column({ space: 10 }) {
+          if (this.sessionsError.length > 0) {
+            Row({ space: 10 }) {
+              Text(this.sessionsError).fontSize(13).fontColor('#E84855').layoutWeight(1)
+              if (this.loadingSessions) {
+                Text('正在重试…').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              } else {
+                NativeAdaptivePill({ title: '重试', onTap: () => this.refreshSessions() })
+              }
+            }.width('100%')
+          }
           if (this.loadingSessions && this.sessions.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'scheduler',
@@ -959,9 +991,9 @@ export struct HarmonyAgentChatPage {
               horizontalPadding: 0,
               bottomPadding: 12
             })
-          } else if (this.sessions.length === 0) {
+          } else if (this.sessions.length === 0 && this.sessionsError.length === 0) {
             Text('暂无历史会话记录').fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
-          } else {
+          } else if (this.sessions.length > 0) {
             ForEach(this.sessions, (s: MpAgentSessionSummary) => {
               Column() {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
@@ -1029,6 +1061,21 @@ export struct HarmonyAgentChatPage {
             .layoutWeight(1).padding(12).borderRadius(16).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
             .onClick(() => this.pickFileAttachment())
           }.width('100%')
+
+          if (this.commandsError.length > 0) {
+            Row({ space: 10 }) {
+              Text(this.commandsError).fontSize(13).fontColor('#E84855').layoutWeight(1)
+              if (this.loadingCommands) {
+                Text('正在重试…').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              } else {
+                NativeAdaptivePill({ title: '重试', onTap: () => this.refreshCommands() })
+              }
+            }.width('100%')
+          } else if (this.loadingCommands && this.commands.length === 0) {
+            Text('正在读取快捷命令…').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          } else if (this.commands.length === 0) {
+            Text('暂无快捷命令').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          }
 
           if (this.commands.length > 0) {
             Text('斜杠快捷命令').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -1218,7 +1265,10 @@ export struct HarmonyAgentChatPage {
         .width(36).height(36)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
         .accessibilityText('添加附件或命令')
-        .onClick(() => { this.showAttachSheet = true; })
+        .onClick(() => {
+          this.refreshCommands();
+          this.showAttachSheet = true;
+        })
 
         TextInput({ placeholder: '输入消息、/ 命令或添加附件…', text: this.prompt })
           .layoutWeight(1)

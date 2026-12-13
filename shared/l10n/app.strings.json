@@ -3010,6 +3010,46 @@
       "zh-Hans": "通行密钥已添加。",
       "zh-Hant": "通行密鑰已加入。",
       "en": "Passkey added."
+    },
+    "拍照或录像": {
+      "zh-Hans": "拍照或录像",
+      "zh-Hant": "拍照或錄影",
+      "en": "Take Photo or Video"
+    },
+    "无法打开文件选择器，请重试": {
+      "zh-Hans": "无法打开文件选择器，请重试",
+      "zh-Hant": "無法開啟檔案選擇器，請重試",
+      "en": "Unable to open the file picker. Please try again"
+    },
+    "未获得相机或麦克风权限": {
+      "zh-Hans": "未获得相机或麦克风权限",
+      "zh-Hant": "未獲得相機或麥克風權限",
+      "en": "Camera or microphone access was not granted"
+    },
+    "照片图库": {
+      "zh-Hans": "照片图库",
+      "zh-Hant": "照片圖庫",
+      "en": "Photo Library"
+    },
+    "系统没有提供可读取的文件表示": {
+      "zh-Hans": "系统没有提供可读取的文件表示",
+      "zh-Hant": "系統未提供可讀取的檔案表示",
+      "en": "The system did not provide a readable file"
+    },
+    "系统没有提供有效本地文件": {
+      "zh-Hans": "系统没有提供有效本地文件",
+      "zh-Hant": "系統未提供有效的本機檔案",
+      "en": "The system did not provide a valid local file"
+    },
+    "请先关闭正在使用的相机或文件选择窗口": {
+      "zh-Hans": "请先关闭正在使用的相机或文件选择窗口",
+      "zh-Hant": "請先關閉正在使用的相機或檔案選擇視窗",
+      "en": "Close the active camera or file picker first"
+    },
+    "选取文件": {
+      "zh-Hans": "选取文件",
+      "zh-Hant": "選取檔案",
+      "en": "Choose Files"
     }
   }
 }

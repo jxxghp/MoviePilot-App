@@ -86,6 +86,7 @@
     <string name="mp_2484f5fd" formatted="false">自適應</string>
     <string name="mp_24e1b9a7" formatted="false">五段順序：分、時、日、月、週。</string>
     <string name="mp_24ebb954" formatted="false">播放偏好</string>
+    <string name="mp_2734d825" formatted="false">拍照或錄影</string>
     <string name="mp_273926ce" formatted="false">顯示媒體名稱</string>
     <string name="mp_27bdd826" formatted="false">啓用小組件</string>
     <string name="mp_27e4fe4c" formatted="false">好</string>
@@ -154,6 +155,7 @@
     <string name="mp_44da0872" formatted="false">目前伺服器暫未開啟此平台的原生通行密鑰支援。</string>
     <string name="mp_4562024d" formatted="false">應用</string>
     <string name="mp_45b9874b" formatted="false">總入庫</string>
+    <string name="mp_465d0b49" formatted="false">未獲得相機或麥克風權限</string>
     <string name="mp_46fb4a2a" formatted="false">站點資源</string>
     <string name="mp_47379809" formatted="false">頭像已加載</string>
     <string name="mp_483f2e6e" formatted="false">常用排程</string>
@@ -200,6 +202,7 @@
     <string name="mp_5b6bd8b2" formatted="false">無法存取安全儲存，請解鎖裝置後重試。</string>
     <string name="mp_5c23b974" formatted="false">加入通行密鑰</string>
     <string name="mp_5c8a9476" formatted="false">當前安裝</string>
+    <string name="mp_5e5103e0" formatted="false">無法開啟檔案選擇器，請重試</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\n將清除此服務保存的帳號密碼、登錄狀態和網頁資料。</string>
     <string name="mp_5ea60e8a" formatted="false">即時會話同步</string>
     <string name="mp_5f83e7f6" formatted="false">基礎</string>
@@ -384,12 +387,15 @@
     <string name="mp_b7575d6f" formatted="false">系統通知</string>
     <string name="mp_b819becc" formatted="false">自定義推薦</string>
     <string name="mp_b8d0b7f3" formatted="false">位成員</string>
+    <string name="mp_b9352fb1" formatted="false">系統未提供可讀取的檔案表示</string>
+    <string name="mp_b974f6bc" formatted="false">照片圖庫</string>
     <string name="mp_b9efdd4c" formatted="false">當前帳號還沒有綁定通知設備。</string>
     <string name="mp_ba3e98d2" formatted="false">暫時無法讀取，請解鎖設備、檢查連接後重試。</string>
     <string name="mp_baf84751" formatted="false">使用者管理</string>
     <string name="mp_bb370d56" formatted="false">無法讀取本地歌詞。</string>
     <string name="mp_bbc7d362" formatted="false">連接服務</string>
     <string name="mp_bc2b8f51" formatted="false">正在啟動本地外掛執行期…</string>
+    <string name="mp_bc5b3c25" formatted="false">系統未提供有效的本機檔案</string>
     <string name="mp_bcc3a869" formatted="false">影視資源</string>
     <string name="mp_bd03b5c1" formatted="false">已啓用，只讀顯示當前帳號允許的內容。</string>
     <string name="mp_bde0b46a" formatted="false">密碼僅在本機安全儲存，驗證碼不會儲存。</string>
@@ -487,6 +493,7 @@
     <string name="mp_e5d49dd2" formatted="false">認證接口返回了不支持的資料，請更新實例或檢查服務後重試。</string>
     <string name="mp_e700d5fe" formatted="false">服務與帳號</string>
     <string name="mp_e77643fa" formatted="false">重試連線</string>
+    <string name="mp_e7964b23" formatted="false">選取檔案</string>
     <string name="mp_e91365cf" formatted="false">可用</string>
     <string name="mp_e923a968" formatted="false">彙整關聯第三方彈幕</string>
     <string name="mp_e9429323" formatted="false">未能清除已保存的帳號密碼，請重試。</string>
@@ -539,6 +546,7 @@
     <string name="mp_fb1c7dc7" formatted="false">主導航</string>
     <string name="mp_fc2d686b" formatted="false">已安裝管理與插件商店</string>
     <string name="mp_fc58bba4" formatted="false">自定義探索</string>
+    <string name="mp_fc77675a" formatted="false">請先關閉正在使用的相機或檔案選擇視窗</string>
     <string name="mp_fcabadb2" formatted="false">正在讀取…</string>
     <string name="mp_fd099e4d" formatted="false">此外掛沒有設定項目</string>
     <string name="mp_fd17e559" formatted="false">音樂記錄</string>

@@ -63,6 +63,7 @@ targets:
     scheme:
       gatherCoverageData: true
       testTargets:
+        - MoviePilotNativeCapabilityTests
         - MoviePilotUITests
   MoviePilotWidgets:
     type: app-extension
@@ -99,6 +100,19 @@ targets:
         CODE_SIGN_ENTITLEMENTS: MoviePilotWidgets/Widgets.entitlements
         APPLICATION_EXTENSION_API_ONLY: true
         SKIP_INSTALL: true
+  MoviePilotNativeCapabilityTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MoviePilotNativeCapabilityTests
+    dependencies:
+      - target: MoviePilot
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moviepilot.app.nativecapabilitytests
+        GENERATE_INFOPLIST_FILE: true
+        BUNDLE_LOADER: $(TEST_HOST)
   MoviePilotUITests:
     type: bundle.ui-testing
     platform: iOS

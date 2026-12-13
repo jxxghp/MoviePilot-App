@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { conversationRuntime, plain, root } from './agent-conversation-test-runtime.mjs'
+import { agentRepositoryRuntime } from './agent-repository-test-runtime.mjs'
 
 const source = fs.readFileSync(path.join(root, 'harmony/features/agent/src/main/ets/AgentChatPage.ets'), 'utf8')
 const require = createRequire(import.meta.url)
@@ -43,7 +44,7 @@ function deferred() {
 async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve() }
 
 /** 一组独立的真实页面、规范 Controller 与 POST Transport。 */
-function harness(t) {
+function harness(t, catalogs = {}) {
   const runtime = conversationRuntime()
   const { AgentConversationController } = runtime.load('harmony/commons/core_rust_bridge/src/main/ets/api/AgentConversationController.ets')
   const transport = new runtime.NativeRcpTransport()
@@ -53,7 +54,7 @@ function harness(t) {
   const state = {
     scope: 'auth-synthetic-1', payloads: [], uploads: [], downloads: [], deleted: [], historyReads: [], closed: [], removed: [], timers: new Map(),
     bytes: new Uint8Array([1, 2, 3]), fileSize: undefined, shortRead: false, nextFD: 10,
-    sessions: [], commands: [], history: undefined, callback: undefined, upload: undefined,
+    sessions: catalogs.sessions ?? [], commands: catalogs.commands ?? [], history: undefined, callback: undefined, upload: undefined,
     photo: undefined, document: undefined, recorder: undefined,
   }
   const service = {
@@ -74,13 +75,14 @@ function harness(t) {
     },
   }
   const controller = new AgentConversationController(service)
+  controller.setApplicationForeground(true)
   const uploaded = { id: 'upload', ref: 'message/agent/file/upload', name: 'upload.txt', kind: 'file',
     mimeType: 'text/plain', url: '/api/v1/message/agent/file/upload', downloadUrl: '/api/v1/message/agent/file/upload',
     sizeBytes: 3, sha256: 'a'.repeat(64) }
   const repository = {
     getAgentConversationController: () => controller,
-    fetchAgentSessions: async () => await state.sessions,
-    fetchAgentCommands: async () => await state.commands,
+    fetchAgentSessions: async () => catalogs.repository ? await catalogs.repository.fetchAgentSessions() : await state.sessions,
+    fetchAgentCommands: async () => catalogs.repository ? await catalogs.repository.fetchAgentCommands() : await state.commands,
     uploadAgentAttachment: async (...args) => {
       state.uploads.push(args)
       return state.upload ? await state.upload(...args) : { ...uploaded }
@@ -369,6 +371,263 @@ test('bootstrap 目录延迟完成不能覆盖用户新建状态或自动选择�
   assert.equal(h.page.sessions.length, 0)
   assert.equal(h.page.loadingSessions, false)
   assert.equal(h.controller.messages.length, 0)
+})
+
+test('初次会话目录失败独立呈现错误，命令目录成功仍提交且结束各自 loading', async t => {
+  const sessions = deferred(), commands = deferred()
+  const h = harness(t, { sessions: sessions.promise, commands: commands.promise })
+  commands.resolve([{ command: '/synthetic', description: '测试命令' }])
+  await flush()
+  assert.deepEqual(plain(h.page.commands), [{ command: '/synthetic', description: '测试命令' }])
+  assert.equal(h.page.loadingCommands, false)
+  assert.equal(h.page.loadingSessions, true)
+  sessions.reject(new Error('HTTP 500'))
+  await flush()
+  assert.equal(h.page.sessions.length, 0)
+  assert.match(h.page.sessionsError, /读取会话目录失败/)
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.loadingSessions, false)
+})
+
+test('命令目录失败不吞掉成功会话，重试只清自有错误并保留其他业务提示', async t => {
+  const commands = deferred()
+  const h = harness(t, { sessions: [{ sessionId: 'saved', title: '已保存' }], commands: commands.promise })
+  await flush()
+  assert.equal(h.page.sessions[0].sessionId, 'saved')
+  commands.reject(new Error('命令权限拒绝'))
+  await flush()
+  assert.match(h.page.commandsError, /读取快捷命令失败/)
+  assert.equal(h.page.sessionsError, '')
+  assert.equal(h.page.loadingCommands, false)
+  h.page.notice = '并行上传提示'
+  h.page.sessionsError = '保留会话失败'
+  h.state.commands = [{ command: '/retry', description: '恢复' }]
+  await h.page.refreshCommands()
+  assert.equal(h.page.commands[0].command, '/retry')
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.sessionsError, '保留会话失败')
+  assert.equal(h.page.notice, '并行上传提示')
+})
+
+test('目录刷新失败保留既有值，成功空列表真实清空并只清本目录错误', async t => {
+  const h = harness(t, { sessions: [{ sessionId: 'saved', title: '历史' }], commands: [{ command: '/old' }] })
+  await flush()
+  const sessions = deferred(), commands = deferred()
+  h.state.sessions = sessions.promise
+  h.state.commands = commands.promise
+  const refreshingSessions = h.page.refreshSessions(), refreshingCommands = h.page.refreshCommands()
+  sessions.reject(new Error('读取失败'))
+  commands.reject(new Error('读取失败'))
+  await Promise.all([refreshingSessions, refreshingCommands])
+  assert.equal(h.page.sessions[0].sessionId, 'saved')
+  assert.equal(h.page.commands[0].command, '/old')
+  assert.ok(h.page.sessionsError.length > 0 && h.page.commandsError.length > 0)
+  h.page.notice = '并行流提示'
+  h.state.sessions = []
+  await h.page.refreshSessions()
+  assert.equal(h.page.sessions.length, 0)
+  assert.equal(h.page.sessionsError, '')
+  assert.ok(h.page.commandsError.length > 0)
+  h.state.commands = []
+  await h.page.refreshCommands()
+  assert.equal(h.page.commands.length, 0)
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.notice, '并行流提示')
+})
+
+test('初始化两个目录均失败不会停留 loading 或伪装为成功空态', async t => {
+  const sessions = deferred(), commands = deferred()
+  const h = harness(t, { sessions: sessions.promise, commands: commands.promise })
+  sessions.reject(new Error('会话失败'))
+  commands.reject(new Error('命令失败'))
+  await flush()
+  assert.equal(h.page.loadingSessions, false)
+  assert.equal(h.page.loadingCommands, false)
+  assert.ok(h.page.sessionsError.length > 0 && h.page.commandsError.length > 0)
+  assert.equal(h.page.notice, '')
+})
+
+test('真实 Repository HTTP 失败经页面保留缓存，实际重试和成功空信封清除对应错误与旧值', async t => {
+  const network = agentRepositoryRuntime()
+  const h = harness(t, { repository: network.repo })
+  /** 仅交付系统 HTTP ABI 响应；生产 Transport 和 Repository 解码器完整执行。 */
+  const respondCatalog = (kind, data, status = 200, success = true) => {
+    const request = network.clients.findLast(item => item.url?.endsWith(`/message/agent/${kind}`) && !item.answered)
+    assert.ok(request, `缺少实际 ${kind} HTTP 请求`)
+    assert.equal(request.options.method, 'GET')
+    assert.equal(request.options.header.Authorization, `Bearer ${network.token}`)
+    request.answered = true
+    request.resolve({ responseCode: status, result: JSON.stringify({ success, message: success ? '' : '合成拒绝', data }), header: {} })
+    return request
+  }
+  respondCatalog('sessions', [{ session_id: 'persisted', title: '真实解析目录', message_count: 2 }])
+  respondCatalog('commands', [{ command: '/persisted', description: '真实解析命令', category: '其他', type: '', pid: null }])
+  await flush()
+  assert.equal(h.page.sessions[0].sessionId, 'persisted')
+  assert.equal(h.page.commands[0].command, '/persisted')
+  const sessionFailure = h.page.refreshSessions(), commandFailure = h.page.refreshCommands()
+  const failedSessionRequest = respondCatalog('sessions', null, 500, false)
+  const failedCommandRequest = respondCatalog('commands', null, 200, false)
+  await Promise.all([sessionFailure, commandFailure])
+  assert.equal(failedSessionRequest.destroys, 1)
+  assert.equal(failedCommandRequest.destroys, 1)
+  assert.equal(h.page.sessions[0].sessionId, 'persisted')
+  assert.equal(h.page.commands[0].command, '/persisted')
+  assert.ok(h.page.sessionsError.length > 0 && h.page.commandsError.length > 0)
+  h.page.notice = '并行业务提示'
+  const retrySessions = h.page.refreshSessions()
+  respondCatalog('sessions', [])
+  await retrySessions
+  assert.equal(h.page.sessions.length, 0)
+  assert.equal(h.page.sessionsError, '')
+  assert.ok(h.page.commandsError.length > 0)
+  const retryCommands = h.page.refreshCommands()
+  respondCatalog('commands', [])
+  await retryCommands
+  assert.equal(h.page.commands.length, 0)
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.notice, '并行业务提示')
+})
+
+test('目录与快捷命令的 bindSheet 源码直接接线错误、重试和互斥空态', () => {
+  // 主机运行器不执行 Builder DSL；此处仅核对正式接线，不冒充真实 ArkUI 显示或点击验收。
+  const history = source.slice(source.indexOf('  historySheetBuilder()'), source.indexOf('  attachSheetBuilder()'))
+  const attach = source.slice(source.indexOf('  attachSheetBuilder()'), source.indexOf('  build() {', source.indexOf('  attachSheetBuilder()')))
+  assert.match(history, /if \(this\.sessionsError\.length > 0\)/)
+  assert.match(history, /Text\(this\.sessionsError\)/)
+  assert.match(history, /onTap: \(\) => this\.refreshSessions\(\)/)
+  assert.match(history, /this\.sessions\.length === 0 && this\.sessionsError\.length === 0/)
+  assert.match(history, /else if \(this\.sessions\.length > 0\)/)
+  assert.match(attach, /if \(this\.commandsError\.length > 0\)/)
+  assert.match(attach, /Text\(this\.commandsError\)/)
+  assert.match(attach, /onTap: \(\) => this\.refreshCommands\(\)/)
+  assert.match(attach, /else if \(this\.commands\.length === 0\)/)
+  assert.match(source, /\.onClick\(\(\) => \{\s*this\.refreshCommands\(\);\s*this\.showAttachSheet = true;/)
+})
+
+test('会话和命令刷新独立归属，较旧请求不能覆盖新值或清除新 loading', async t => {
+  const h = harness(t)
+  await flush()
+  const old = deferred(), fresh = deferred(), commands = deferred()
+  h.state.sessions = old.promise
+  const first = h.page.refreshSessions()
+  h.state.sessions = fresh.promise
+  const second = h.page.refreshSessions()
+  h.state.commands = commands.promise
+  const third = h.page.refreshCommands()
+  old.reject(new Error('旧失败'))
+  await first
+  assert.equal(h.page.loadingSessions, true)
+  assert.equal(h.page.sessionsError, '')
+  commands.resolve([{ command: '/independent' }])
+  await third
+  assert.equal(h.page.loadingCommands, false)
+  assert.equal(h.page.loadingSessions, true)
+  fresh.resolve([{ sessionId: 'new', title: '新记录' }])
+  await second
+  assert.equal(h.page.sessions[0].sessionId, 'new')
+  assert.equal(h.page.commands[0].command, '/independent')
+  assert.equal(h.page.loadingSessions, false)
+})
+
+test('实际 Controller 的 start 规范化同一会话身份后，两类账号目录成功结果仍提交', async t => {
+  const sessions = deferred(), commands = deferred()
+  const h = harness(t, { sessions: sessions.promise, commands: commands.promise })
+  const clientSession = h.controller.sessionID, epoch = h.page.pageEpoch
+  h.page.prompt = '规范化前提问'
+  await h.page.send()
+  h.headers()
+  h.event({ type: 'start', session_id: 'server-canonical-session', assistant_message_id: 'canonical-assistant' })
+  assert.notEqual(clientSession, h.controller.sessionID)
+  assert.equal(h.controller.sessionID, 'server-canonical-session')
+  assert.equal(h.page.activeSessionId, 'server-canonical-session')
+  assert.equal(h.page.pageEpoch, epoch, '同一会话身份规范化不是用户切换页面或会话')
+  assert.equal(h.controller.isCurrentScope(), true)
+  sessions.resolve([{ sessionId: 'saved', title: '保存的历史' }])
+  commands.resolve([{ command: '/saved', description: '保存的命令' }])
+  await flush()
+  assert.equal(h.page.sessions[0].sessionId, 'saved')
+  assert.equal(h.page.commands[0].command, '/saved')
+  assert.equal(h.page.sessionsError, '')
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.loadingSessions, false)
+  assert.equal(h.page.loadingCommands, false)
+})
+
+test('实际 start 规范化后目录失败仍显示各自错误并保留缓存，不落为无错误空态', async t => {
+  const h = harness(t, { sessions: [{ sessionId: 'cached', title: '旧历史' }], commands: [{ command: '/cached' }] })
+  await flush()
+  const sessions = deferred(), commands = deferred()
+  h.state.sessions = sessions.promise
+  h.state.commands = commands.promise
+  const sessionRead = h.page.refreshSessions(), commandRead = h.page.refreshCommands()
+  const epoch = h.page.pageEpoch, clientSession = h.controller.sessionID
+  h.page.prompt = '正在运行'
+  await h.page.send()
+  h.headers()
+  h.event({ type: 'start', session_id: 'server-canonical-session', assistant_message_id: 'canonical-assistant' })
+  assert.notEqual(clientSession, h.controller.sessionID)
+  assert.equal(h.page.pageEpoch, epoch)
+  sessions.reject(new Error('会话目录HTTP失败'))
+  commands.reject(new Error('命令目录业务失败'))
+  await Promise.all([sessionRead, commandRead])
+  assert.equal(h.page.sessions[0].sessionId, 'cached')
+  assert.equal(h.page.commands[0].command, '/cached')
+  assert.match(h.page.sessionsError, /读取会话目录失败/)
+  assert.match(h.page.commandsError, /读取快捷命令失败/)
+  assert.equal(h.page.loadingSessions, false)
+  assert.equal(h.page.loadingCommands, false)
+})
+
+for (const invalidation of ['离页', '新会话', '切会话', '认证撤销']) {
+  test(`目录等待时${invalidation}，迟到成功与失败均不能恢复列表或错误`, async t => {
+    const h = harness(t)
+    await flush()
+    const sessions = deferred(), commands = deferred()
+    h.state.sessions = sessions.promise
+    h.state.commands = commands.promise
+    const pending = h.page.bootstrapAgent()
+    h.page.sessionsError = '旧目录错误'
+    h.page.commandsError = '旧命令错误'
+    if (invalidation === '离页') h.page.aboutToDisappear()
+    else if (invalidation === '新会话') h.page.createNewSession()
+    else if (invalidation === '切会话') await h.page.switchSession({ sessionId: 'another-session', title: '另一会话' })
+    else { h.state.scope = 'auth-synthetic-2'; h.controller.dispose() }
+    sessions.resolve([{ sessionId: 'late', title: '迟到目录' }])
+    commands.reject(new Error('迟到失败'))
+    await pending
+    assert.equal(h.page.sessions.length, 0)
+    assert.equal(h.page.commands.length, 0)
+    assert.equal(h.page.loadingSessions, false)
+    assert.equal(h.page.loadingCommands, false)
+    assert.equal(h.page.sessionsError, '')
+    assert.equal(h.page.commandsError, '')
+  })
+}
+
+test('离页后重入的新目录独立完成，旧页两种迟到结果不覆盖新目录与 loading', async t => {
+  const h = harness(t)
+  await flush()
+  const sessions = deferred(), commands = deferred()
+  h.state.sessions = sessions.promise
+  h.state.commands = commands.promise
+  const oldPage = h.page.bootstrapAgent()
+  h.page.aboutToDisappear()
+  h.state.sessions = [{ sessionId: 'reentered', title: '重入目录' }]
+  h.state.commands = [{ command: '/reentered' }]
+  h.page.aboutToAppear()
+  await flush()
+  assert.equal(h.page.sessions[0].sessionId, 'reentered')
+  assert.equal(h.page.commands[0].command, '/reentered')
+  sessions.reject(new Error('旧页面失败'))
+  commands.resolve([{ command: '/old-page' }])
+  await oldPage
+  assert.equal(h.page.sessions[0].sessionId, 'reentered')
+  assert.equal(h.page.commands[0].command, '/reentered')
+  assert.equal(h.page.sessionsError, '')
+  assert.equal(h.page.commandsError, '')
+  assert.equal(h.page.loadingSessions, false)
+  assert.equal(h.page.loadingCommands, false)
 })
 
 test('下载调用既有安全 Repository 且不改附件，迟到回执不能修改新页面提示', async t => {

@@ -33,6 +33,8 @@ export default class EntryAbility extends UIAbility {
   private static lastAppliedColorMode: ConfigurationConstant.ColorMode | null = null;
   static storeInitPromise: Promise<void> | null = null;
   private envCallbackId: number = -1;
+  private agentForeground: boolean = false;
+  private agentWindowStageAvailable: boolean = false;
 
   /** 将应用外观模式映射为 HarmonyOS ApplicationContext.setColorMode 枚举，确保 system 释放覆盖以跟随系统。 */
   static resolveApplicationColorMode(mode: string | undefined): ConfigurationConstant.ColorMode {
@@ -172,8 +174,11 @@ export default class EntryAbility extends UIAbility {
     this.handleIncomingWant(want);
   }
 
-  /** 释放应用级环境监听，避免退出后继续接收外观变化。 */
+  /** 撤销本实例秘密展示资格并释放环境监听，不影响仍前台的另一 Ability 实例。 */
   onDestroy(): void {
+    this.agentForeground = false;
+    this.agentWindowStageAvailable = false;
+    this.syncAgentPresentation();
     if (this.envCallbackId >= 0) {
       try {
         this.context.getApplicationContext().off('environment', this.envCallbackId).catch(() => {});
@@ -186,6 +191,8 @@ export default class EntryAbility extends UIAbility {
 
   /** 前台恢复仅刷新已经激活的内存会话，不抢先恢复持久认证或清除待恢复缓存。 */
   onForeground(): void {
+    this.agentForeground = true;
+    this.syncAgentPresentation();
     PasskeyAuthManager.shared().notifyAppForegrounded();
     if (EntryAbility.appearanceHydrated) {
       const mode = HarmonyAppearanceStore.normalizeMode(AppStorage.get<string>(HarmonyAppearanceStore.KEY_MODE));
@@ -197,6 +204,18 @@ export default class EntryAbility extends UIAbility {
     if (MoviePilotRepository.shared().token.length > 0) {
       HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
     }
+  }
+
+  /** 应用完全不可见时立即清秘密；普通消息、选择回调和系统选择器归属继续保留。 */
+  onBackground(): void {
+    this.agentForeground = false;
+    this.syncAgentPresentation();
+  }
+
+  /** 前台与窗口同时存在才登记本实例，旧实例销毁不能覆盖其他实例的有效资格。 */
+  private syncAgentPresentation(): void {
+    MoviePilotRepository.shared().setAgentApplicationForeground(this,
+      this.agentForeground && this.agentWindowStageAvailable);
   }
 
   /** 接收新的系统入口并分发深链、卡片动作和媒体文件。 */
@@ -226,6 +245,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 记录明确的系统深浅色，并在跟随系统时更新当前窗口外观。 */
   private syncSystemColorMode(colorMode: ConfigurationConstant.ColorMode | undefined): void {
     const explicitDark = EntryAbility.parseExplicitSystemDark(colorMode);
     if (explicitDark === null) {
@@ -323,6 +343,8 @@ export default class EntryAbility extends UIAbility {
 
   /** 初始化主窗口、全屏与键盘避让，并监听尺寸及安全区变化。 */
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.agentWindowStageAvailable = true;
+    this.syncAgentPresentation();
     try {
       const syncWin = windowStage.getMainWindowSync();
       if (syncWin) {
@@ -385,8 +407,10 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
-  /** 窗口销毁后撤销已加载标记和外观覆盖基线。 */
+  /** 窗口销毁先撤销本实例秘密展示资格，再清理加载标记和外观基线。 */
   onWindowStageDestroy(): void {
+    this.agentWindowStageAvailable = false;
+    this.syncAgentPresentation();
     EntryAbility.windowLoaded = false;
     EntryAbility.lastAppliedColorMode = null;
   }

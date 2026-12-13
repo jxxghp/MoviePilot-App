@@ -648,8 +648,15 @@ export struct HarmonyLocalPluginShellView {
           return !url.startsWith(HarmonyLocalPluginShellView.VIRTUAL_ORIGIN);
         })
         .onRenderExited(() => {
+          this.bridge?.cleanupNativeCapabilities();
           this.isMounted = false;
           this.errorMessage = '插件渲染进程异常中断，请重新加载';
+        })
+        .onShowFileSelector((event) => {
+          if (!event) { return true; }
+          if (!this.bridge) { event.result.handleFileList([]); return true; }
+          return this.bridge.nativeCapabilities.handleHtmlFileSelector(event.fileSelector, event.result,
+            (message: string): void => { this.showToast('warning', message); });
         })
         .opacity(this.isMounted && this.errorMessage.length === 0 ? 1 : 0.01)
         .animation({ duration: 160, curve: Curve.EaseOut })

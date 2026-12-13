@@ -62,7 +62,7 @@ function environment() {
   const assetResultsClosed = []
   const assetHelpersReleased = []
   const state = { uris: [], pickerError: null, startupError: null, pickerGate: null, cameraSupported: true, cameraPresent: true,
-    permission: true, permissionCalls: [], cameraResultCode: 0, cameraType: 'photo', cameraMime: 'image/jpeg',
+    permission: true, permissionCalls: [], permissionGate: null, cameraResultCode: 0, cameraType: 'photo', cameraMime: 'image/jpeg',
     cameraBytes: Buffer.from('camera'), readMaximum: Infinity, readError: false, statError: false,
     metadataGate: null, assetGate: null, assetError: false, avMetadataSupported: true,
     context: { cacheDir: '/picker-cache', abilityInfo: { accessTokenId: 1 } } }
@@ -104,13 +104,18 @@ function environment() {
       return count
     },
     unlinkSync(uri) { removed.push(uri); files.delete(uri) },
+    copyFileSync(fd, destination) { files.set(destination, { ...fd.item, bytes: Buffer.from(fd.item.bytes) }) },
   }
   const imports = {
     '@kit.AbilityKit': { bundleManager: { BundleFlag: { GET_BUNDLE_INFO_WITH_APPLICATION: 1, GET_BUNDLE_INFO_DEFAULT: 0 },
       getBundleInfoForSelfSync: () => ({ appInfo: { accessTokenId: 1 }, versionName: 'test' }) },
       abilityAccessCtrl: { GrantStatus: { PERMISSION_GRANTED: 0 }, createAtManager: () => ({
         checkAccessTokenSync: () => state.permission ? 0 : -1,
-        async requestPermissionsFromUser(ctx, permissions) { state.permissionCalls.push(...permissions); return { authResults: [state.permission ? 0 : -1] } },
+        async requestPermissionsFromUser(ctx, permissions) {
+          state.permissionCalls.push(...permissions)
+          if (state.permissionGate) await state.permissionGate
+          return { authResults: [state.permission ? 0 : -1] }
+        },
       }) } },
     '@kit.ArkData': { uniformTypeDescriptor: utd, dataSharePredicates: {
       DataSharePredicates: class { equalTo(key, uri) { this.key = key; this.uri = uri; return this } },
@@ -179,6 +184,9 @@ function environment() {
   const globals = { canIUse: capability => capability === 'SystemCapability.Multimedia.Camera.Core' ? state.cameraSupported :
     capability === 'SystemCapability.Multimedia.Media.AVMetadataExtractor' ? state.avMetadataSupported : true,
     AppStorage: { get: () => false }, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {} }
+  imports['@kit.ScanKit'] = { scanCore: { ScanType: { QR_CODE: 11, EAN8_CODE: 7, EAN13_CODE: 8, CODE128_CODE: 5, CODE39_CODE: 3, PDF417_CODE: 10, AZTEC_CODE: 1, DATAMATRIX_CODE: 6 } } }
+  imports['./HarmonyPluginDeviceUiGate'] = load('HarmonyPluginDeviceUiGate.ets', imports, globals)
+  imports['./HarmonyPluginScanService'] = load('HarmonyPluginScanService.ets', imports, globals)
   const pickerExports = load('HarmonyPluginPickerService.ets', imports, globals)
   imports['./HarmonyPluginPickerService'] = pickerExports
   const Native = load('HarmonyPluginNativeCapabilities.ets', imports, globals).HarmonyPluginNativeCapabilities
@@ -192,7 +200,7 @@ function environment() {
   }
   const call = async (method, params = {}, id = 'picker') => { assert.equal(native.handle(method, id, params), true); await flush(); return responses.find(value => value.id === id) }
   return { native, call, add, state, repo, responses, operations, opens, closes, reads, removed, gallery, documents, captures,
-    imageReleased, extractorReleased, extractorCalls, assetQueries, assetResultsClosed, assetHelpersReleased, pickerExports }
+    imageReleased, extractorReleased, extractorCalls, assetQueries, assetResultsClosed, assetHelpersReleased, pickerExports, files, imports }
 }
 
 /** 从共享序列直接取原始请求与独立错误预期，不改写 expected。 */
@@ -504,9 +512,11 @@ test('同账号切换插件撤销A，旧异步回调不能结算B且新请求仍
   h.native.setActivePluginId('B')
   assert.equal(h.responses.find(item => item.id === 'A-request').code, 'HOST_DISPOSED')
   h.state.pickerGate = null
+  const busy = await h.call('device.pickFile', {}, 'B-busy')
+  assert.equal(busy.code, 'PICKER_BUSY')
+  gate.resolve(); await flush()
   const second = await h.call('device.pickFile', {}, 'B-request')
   assert.equal(second.ok, true)
-  gate.resolve(); await flush()
   assert.equal(h.responses.filter(item => item.id === 'A-request').length, 1)
   assert.equal(h.responses.filter(item => item.id === 'B-request').length, 1)
   assert.equal(h.opens.length, 1)
@@ -580,4 +590,142 @@ test('文档多选按SDK的500上限并同屏OR预筛，混合MIME通配保留�
   const mixed = environment(); mixed.add('/files/document.pdf')
   assert.equal((await mixed.call('device.pickFile', { accept: ['image/*', '.pdf'] })).ok, true)
   assert.equal(mixed.documents[0].fileSuffixFilters, undefined)
+})
+
+/** 真实 FileSelectorParam 的最小系统边界，生产入口负责所有参数映射。 */
+function htmlSelector({ mode = 0, accept = [], capture = false } = {}) {
+  return { getMode: () => mode, getAcceptType: () => accept, isCapture: () => capture }
+}
+
+test('真实权限adapter经SDK或HTML capture在cleanup后等待原授权grant或reject才释放全局租约', async () => {
+  for (const entry of ['sdk', 'html']) for (const outcome of ['grant', 'reject']) {
+    const h = environment(); const permission = deferred(); const html = []; const feedback = []
+    h.state.permission = false; h.state.permissionGate = permission.promise
+    if (entry === 'sdk') await h.call('device.pickMedia', { source: 'camera' }, 'permission-old')
+    else {
+      h.native.handleHtmlFileSelector(htmlSelector({ capture: true, accept: ['image/*'] }),
+        { handleFileList: uris => html.push(Array.from(uris)) }, message => feedback.push(message))
+      await flush()
+    }
+    assert.deepEqual(h.state.permissionCalls, ['ohos.permission.CAMERA'])
+    assert.equal(h.captures.length, 0); assert.equal(h.opens.length, 0)
+    h.native.cleanup(); h.native.cleanup(); await flush()
+    if (entry === 'sdk') {
+      assert.equal(h.responses.length, 1); assert.equal(h.responses[0].code, 'HOST_DISPOSED'); assert.equal(h.responses[0].status, 410)
+    } else assert.deepEqual(html, [[]])
+    const gate = h.imports['./HarmonyPluginDeviceUiGate'].HarmonyPluginDeviceUiGate.shared()
+    for (const kind of ['scan', 'sdkPicker', 'htmlPicker']) assert.equal(gate.acquire(900, kind), null)
+    assert.equal(h.removed.length, 0)
+    if (outcome === 'grant') { h.state.permission = true; permission.resolve() }
+    else permission.reject({ code: 999 })
+    await flush()
+    assert.equal(h.captures.length, 0); assert.equal(h.opens.length, 0); assert.equal(h.removed.length, 0)
+    assert.equal(h.responses.length, entry === 'sdk' ? 1 : 0)
+    assert.equal(html.length, entry === 'html' ? 1 : 0); assert.equal(feedback.length, 0)
+    const lease = gate.acquire(901, 'scan'); assert.ok(lease); gate.release(lease)
+  }
+})
+
+test('cleanup不把旧路径清理当系统窗口ACK，SDK相机相册文件及HTML选择均等实际resolve或reject后解锁', async () => {
+  const entries = [
+    { name: 'camera', method: 'device.pickMedia', params: { source: 'camera' } },
+    { name: 'photo', method: 'device.pickMedia', params: {} },
+    { name: 'file', method: 'device.pickFile', params: {} },
+    { name: 'htmlCamera', html: true, capture: true },
+    { name: 'htmlDocument', html: true, capture: false },
+  ]
+  for (const entry of entries) for (const outcome of ['resolve', 'reject']) {
+    const h = environment(); h.add('/files/selected.png')
+    const picker = deferred(); h.state.pickerGate = picker.promise
+    const html = []; const feedback = []
+    if (entry.html) {
+      h.native.handleHtmlFileSelector(htmlSelector({ capture: entry.capture, accept: ['image/*'] }),
+        { handleFileList: uris => html.push(Array.from(uris)) }, message => feedback.push(message))
+      await flush()
+    } else await h.call(entry.method, entry.params, 'selection-old')
+    assert.equal(h.operations.filter(item => item === 'pickerOpened').length, 1, entry.name)
+    h.native.cleanup(); await flush()
+    if (entry.html) assert.deepEqual(html, [[]])
+    else { assert.equal(h.responses.length, 1); assert.equal(h.responses[0].code, 'HOST_DISPOSED') }
+    const gate = h.imports['./HarmonyPluginDeviceUiGate'].HarmonyPluginDeviceUiGate.shared()
+    for (const kind of ['scan', 'sdkPicker', 'htmlPicker']) assert.equal(gate.acquire(902, kind), null)
+    assert.equal(h.removed.length, 0, '原系统选择尚未返回时不能假装物理窗口已关闭')
+    if (outcome === 'resolve') picker.resolve()
+    else picker.reject({ code: 999 })
+    await flush()
+    assert.equal(h.responses.length, entry.html ? 0 : 1); assert.equal(html.length, entry.html ? 1 : 0)
+    assert.equal(feedback.length, 0); assert.equal(h.reads.length, 0)
+    assert.equal(h.files.has('/files/selected.png'), true)
+    const isCamera = entry.name === 'camera' || entry.name === 'htmlCamera'
+    assert.equal(h.removed.length, isCamera ? 1 : 0)
+    if (isCamera) assert.equal(h.removed[0], h.captures[0].profile.saveUri)
+    const lease = gate.acquire(903, 'scan'); assert.ok(lease); gate.release(lease)
+  }
+})
+
+test('HTML实际URI经系统driver选择和缓存复制保留原内容，直到原Web宿主释放', async () => {
+  const h = environment(); h.add('/files/upload.png', Buffer.from('upload-bytes'))
+  const delivered = []; const feedback = []
+  assert.equal(h.native.handleHtmlFileSelector(htmlSelector({ accept: ['image/png'] }),
+    { handleFileList: uris => delivered.push(Array.from(uris)) }, message => feedback.push(message)), true)
+  await flush()
+  assert.equal(feedback.length, 0); assert.equal(delivered.length, 1); assert.equal(delivered[0].length, 1)
+  const uploaded = delivered[0][0]
+  assert.ok(uploaded.startsWith('/picker-cache/plugin_upload_')); assert.notEqual(uploaded, '/files/upload.png')
+  assert.equal(h.files.get(uploaded).bytes.toString(), 'upload-bytes'); assert.equal(h.reads.length, 0)
+  assert.equal(h.files.has('/files/upload.png'), true); assert.equal(h.removed.includes(uploaded), false)
+  h.native.cleanup(); assert.equal(h.removed.includes(uploaded), true); assert.equal(h.files.has('/files/upload.png'), true)
+  assert.equal(h.opens.length, h.closes.length)
+})
+
+test('HTML相机复用capturedriver，临时原件清理而上传副本保留，拒绝参数有用户反馈', async () => {
+  const h = environment(); const delivered = []; const feedback = []
+  h.native.handleHtmlFileSelector(htmlSelector({ accept: ['image/*'], capture: true }),
+    { handleFileList: uris => delivered.push(Array.from(uris)) }, message => feedback.push(message))
+  await flush(); assert.equal(h.captures.length, 1); assert.equal(feedback.length, 0)
+  const uploaded = delivered[0][0]; assert.ok(uploaded.endsWith('.jpg')); assert.equal(h.files.get(uploaded).bytes.toString(), 'camera')
+  assert.equal(h.removed.includes(h.captures[0].profile.saveUri), true); assert.equal(h.files.has(uploaded), true)
+  h.native.cleanup(); assert.equal(h.files.has(uploaded), false)
+  for (const opts of [{ mode: 2 }, { mode: 3 }, { capture: true }, { capture: true, mode: 1, accept: ['image/png'] }]) {
+    const bad = environment(); const errors = []; const lists = []
+    assert.equal(bad.native.handleHtmlFileSelector(htmlSelector(opts), { handleFileList: uris => lists.push(Array.from(uris)) }, message => errors.push(message)), true)
+    await flush(); assert.deepEqual(lists, [[]]); assert.equal(errors.length, 1); assert.equal(bad.captures.length, 0); assert.equal(bad.documents.length, 0)
+  }
+})
+
+test('HTML/SDK互斥全局租约并在系统晚返回前保持占用，cleanup只结算原result一次', async () => {
+  const h = environment(); h.add('/files/late.txt'); const pending = deferred(); h.state.pickerGate = pending.promise
+  const html = []; h.native.handleHtmlFileSelector(htmlSelector(), { handleFileList: uris => html.push(Array.from(uris)) }, () => {})
+  await flush(); assert.equal((await h.call('device.pickFile', {}, 'busy')).code, 'PICKER_BUSY')
+  h.native.cleanup(); assert.deepEqual(html, [[]]); assert.equal(h.removed.length, 0)
+  const gate = h.imports['./HarmonyPluginDeviceUiGate'].HarmonyPluginDeviceUiGate.shared()
+  assert.equal(gate.acquire(800, 'scan'), null)
+  pending.resolve(); await flush(); assert.equal(html.length, 1); assert.equal(h.reads.length, 0)
+  const lease = gate.acquire(800, 'scan'); assert.ok(lease); gate.release(lease)
+})
+
+test('HTML被scanner/其它Web占用时只回空列表与提示，不回落默认picker', async () => {
+  const h = environment(); const gate = h.imports['./HarmonyPluginDeviceUiGate'].HarmonyPluginDeviceUiGate.shared()
+  const lease = gate.acquire(800, 'scan'); const lists = []; const feedback = []
+  assert.equal(h.native.handleHtmlFileSelector(htmlSelector(), { handleFileList: uris => lists.push(Array.from(uris)) }, message => feedback.push(message)), true)
+  await flush(); assert.deepEqual(lists, [[]]); assert.equal(feedback.length, 1); assert.equal(h.documents.length, 0)
+  gate.release(lease)
+})
+
+test('真实NativeCapabilities分发scanCode保留prompt并经过Kit格式adapter与唯一响应出口', async () => {
+  const h = environment(); const { HarmonyPluginScanManager } = h.imports['./HarmonyPluginScanService']
+  const manager = HarmonyPluginScanManager.shared(); const operations = []; let presentation; let callback
+  manager.driver = { availability: () => 'supported', permission: () => 'granted', init() { operations.push('init') },
+    start(_view, result) { callback = result; operations.push('start') },
+    async stop() { operations.push('stop') }, async release() { operations.push('release') },
+    observeBackground() { return () => {} } }
+  manager.attachHost(state => { presentation = state })
+  await h.call('device.scanCode', { prompt: ' 原文 😀 ', requestId: 'wire-scan' }, 'wire-scan')
+  assert.equal(presentation.prompt, ' 原文 😀 '); const token = presentation.token
+  manager.mounted(token); manager.surfaceReady(token, 'real-handler-surface', 400, 500); await flush()
+  callback(null, [{ originalValue: '00123原文', scanType: 5 }]); await flush()
+  assert.equal(h.responses.length, 0); assert.equal(presentation, null)
+  manager.surfaceDestroyed(token, 'real-handler-surface'); manager.didDismiss(token); await flush()
+  assert.equal(h.responses.length, 1); assert.deepEqual(h.responses[0].data, { cancelled: false, value: '00123原文', format: 'CODE_128' })
+  assert.deepEqual(operations, ['init','start','stop','release'])
 })

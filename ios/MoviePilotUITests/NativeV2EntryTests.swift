@@ -7386,6 +7386,134 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// Safari 实际下载合成字幕，再经正式联邦插件的原 input 与系统 Files 上传两次。
+  func testNativeVuePluginActualSystemFilesAndMultipart() async throws {
+    guard #available(iOS 18.4, *) else { throw XCTSkip("正式 HTML panel 需要 iOS 18.4") }
+    #if !targetEnvironment(simulator)
+      throw XCTSkip("系统 Files 夹具只在任务专用模拟器执行。")
+    #endif
+    let environment = ProcessInfo.processInfo.environment
+    guard environment["MOVIEPILOT_HTML_FILES_ACCEPTANCE"] == "1",
+      environment["MOVIEPILOT_NATIVE_V2_E2E"] == "1"
+    else {
+      throw XCTSkip("需要独占的 HTML Files 验收服务与专用模拟器。")
+    }
+    continueAfterFailure = false
+    let endpoint = try XCTUnwrap(URLComponents(string: base))
+    XCTAssertEqual(endpoint.scheme, "http")
+    XCTAssertEqual(endpoint.host, "127.0.0.1")
+    XCTAssertEqual(endpoint.path, "/")
+    XCTAssertNil(endpoint.user)
+    XCTAssertNil(endpoint.password)
+    XCTAssertNil(endpoint.query)
+    XCTAssertNil(endpoint.fragment)
+    let (initial, response) = try await URLSession.shared.data(
+      from: URL(string: base + "__html-file/receipt")!)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    let initialReceipt = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: initial) as? [String: Any])
+    XCTAssertEqual((initialReceipt["receipts"] as? [[String: Any]])?.count, 0)
+    let expected = try XCTUnwrap(initialReceipt["expected"] as? [String: Any])
+    let fileName = try XCTUnwrap(expected["name"] as? String)
+    let stem = (fileName as NSString).deletingPathExtension
+    XCTAssertTrue(fileName.hasPrefix("MoviePilot-chooser-"))
+    XCTAssertEqual((fileName as NSString).pathExtension, "srt")
+
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    safari.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    safari.open(URL(string: base + "download/" + fileName)!)
+    defer { safari.terminate() }
+    let download = safari.buttons.matching(
+      NSPredicate(format: "label == '下载' OR label == 'Download'")
+    ).firstMatch
+    XCTAssertTrue(download.waitForExistence(timeout: 20), safari.debugDescription)
+    download.tap()
+    XCTAssertTrue(download.waitForNonExistence(timeout: 10))
+    capture("html-files-safari-download")
+
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openOverflowItem("native-overflow-plugin-market", app: app)
+    let card = app.descendants(matching: .any)["native-installed-card-VueCompatDemo"].firstMatch
+    reveal(card, app: app)
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    tap(card, app: app)
+    let webView = app.webViews.firstMatch
+    XCTAssertTrue(webView.staticTexts["系统 Files 验收"].waitForExistence(timeout: 25))
+    let labelFirst = environment["MOVIEPILOT_HTML_FILES_LABEL_FIRST"] == "1"
+
+    for count in 1...2 {
+      // 分别实际点击原 input 和关联 label，不以脚本 click 代替触摸激活。
+      let choose =
+        (count == 1) == labelFirst
+        ? webView.staticTexts["选择验收字幕"].firstMatch
+        : webView.buttons["选择验收字幕"].firstMatch
+      XCTAssertTrue(choose.waitForExistence(timeout: 8))
+      let interactive = XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "hittable == true"), object: choose)
+      XCTAssertEqual(XCTWaiter.wait(for: [interactive], timeout: 10), .completed)
+      choose.tap()
+      let file = app.descendants(matching: .any).matching(
+        NSPredicate(format: "label CONTAINS %@", stem)
+      ).firstMatch
+      if !file.waitForExistence(timeout: 3) {
+        let browse = app.buttons.matching(
+          NSPredicate(format: "label == '浏览' OR label == 'Browse'")
+        ).firstMatch
+        XCTAssertTrue(browse.waitForExistence(timeout: 10), app.debugDescription)
+        browse.tap()
+        let local = app.descendants(matching: .any).matching(
+          NSPredicate(format: "label CONTAINS 'iPhone'")
+        ).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 10), app.debugDescription)
+        local.tap()
+        let downloads = app.descendants(matching: .any).matching(
+          NSPredicate(format: "label BEGINSWITH '下载' OR label BEGINSWITH 'Downloads'")
+        ).firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 10), app.debugDescription)
+        downloads.tap()
+      }
+      XCTAssertTrue(file.waitForExistence(timeout: 20), app.debugDescription)
+      capture("html-files-actual-system-picker-\(count)")
+      file.tap()
+      let outcome = webView.staticTexts.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "字节校验通过 · change \(count) ·")
+      ).firstMatch
+      XCTAssertTrue(outcome.waitForExistence(timeout: 20), app.debugDescription)
+      XCTAssertTrue(outcome.label.contains(" · input 0 · "))
+      XCTAssertTrue(outcome.label.contains(try XCTUnwrap(expected["sha256"] as? String)))
+      capture("html-files-multipart-receipt-\(count)")
+    }
+
+    // 第三次真正打开并取消，不能用注入 delegate 或伪造 change 代替系统操作。
+    let choose = webView.buttons["选择验收字幕"].firstMatch
+    choose.tap()
+    let cancel = app.buttons.matching(
+      NSPredicate(format: "label == '取消' OR label == 'Cancel'")
+    ).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
+    let closed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == true"), object: choose)
+    XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 10), .completed)
+    XCTAssertTrue(
+      webView.staticTexts.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "字节校验通过 · change 2 ·")
+      ).firstMatch.waitForExistence(timeout: 10))
+    let (data, _) = try await URLSession.shared.data(
+      from: URL(string: base + "__html-file/receipt")!)
+    let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let received = try XCTUnwrap(receipt["receipts"] as? [[String: Any]])
+    XCTAssertEqual(received.count, 2)
+    for item in received {
+      XCTAssertEqual(item["name"] as? String, fileName)
+      XCTAssertEqual(item["size"] as? Int, expected["size"] as? Int)
+      XCTAssertEqual(item["sha256"] as? String, expected["sha256"] as? String)
+    }
+    capture("html-files-system-cancel")
+  }
+
   /// Route A 端到端真机视觉与桥接验收：
   /// 1. 在完全无前端 HTML / 3000 端口的纯 API 夹具上，打开 Vue 联邦插件 `VueCompatDemo`；
   /// 2. 校验 `mp-plugin://shell/` 本地预热运行时加载合成 ESM `remoteEntry.js`、Native Bridge 鉴权 API 代理与零令牌安全；
