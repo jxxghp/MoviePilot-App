@@ -2,6 +2,7 @@ package com.moviepilot.media.playinfo
 
 import android.util.Log
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.PlaybackHttpDataSource
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -82,13 +83,34 @@ private fun probe(request: MediaPlaybackRequest): EmbyStreamInfo? {
         .minOrNull()
     val prefix = if (marker != null) contentPath.substring(0, marker) else ""
     val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
-    val headers = request.headers + request.sameOriginHeaders + request.streamHeaders
     for (base in bases) {
-        val json = httpGetJson("$base/Items/${request.itemId}/PlaybackInfo", headers) ?: continue
+        val targetUrl = "$base/Items/${request.itemId}/PlaybackInfo"
+        // 按目标 origin 选头：服务端凭据只发往 originUrl，流式令牌只发往流地址。
+        val json = httpGetJson(targetUrl, probeHeadersFor(request, targetUrl)) ?: continue
         val source = pickSource(json, request.mediaSourceId) ?: continue
         return parseSource(source)
     }
     return null
+}
+
+/**
+ * 按经过验证的目标 origin 选择探测请求头：
+ * - 同源凭据（Bearer / Cookie 等）只发往 `originUrl`（MoviePilot 服务）；
+ * - 流式令牌只发往流地址 `url` 的 origin；
+ * - `originUrl` 缺失时直接剥离敏感头，保证外部直连站点拿不到服务端凭据。
+ */
+internal fun probeHeadersFor(request: MediaPlaybackRequest, targetUrl: String): Map<String, String> {
+    // 基础头与同源凭据合并后再按目标 origin 过滤，保留 User-Agent 等非敏感头。
+    val routeHeaders = request.headers + request.sameOriginHeaders
+    val safeRouteHeaders = request.originUrl.takeIf { it.isNotBlank() }?.let { origin ->
+        PlaybackHttpDataSource.filterHeadersForTarget(origin, targetUrl, routeHeaders)
+    } ?: PlaybackHttpDataSource.stripAllSensitiveHeaders(routeHeaders)
+    val safeStreamHeaders = PlaybackHttpDataSource.filterHeadersForTarget(
+        request.url,
+        targetUrl,
+        request.streamHeaders,
+    )
+    return safeRouteHeaders + safeStreamHeaders
 }
 
 /** 按 mediaSourceId 选中媒体源；缺失时退回第一条。 */
@@ -151,6 +173,15 @@ private fun parseSource(source: JSONObject): EmbyStreamInfo {
     )
 }
 
+/** 日志用脱敏地址：仅保留 `scheme://host[:port]/path`，丢弃 userinfo、query 与 fragment。 */
+internal fun redactUrlForLog(url: String): String {
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return "<invalid-url>"
+    val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: "http"
+    val host = uri.host?.takeIf { it.isNotBlank() } ?: return "<invalid-url>"
+    val port = if (uri.port > 0) ":${uri.port}" else ""
+    return "$scheme://$host$port${uri.path.orEmpty()}"
+}
+
 /** GET JSON；非 2xx 或网络异常返回 null，鉴权头由调用方透传。 */
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
     val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -163,7 +194,7 @@ private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? 
     return try {
         val code = connection.responseCode
         if (code !in 200..299) {
-            Log.i("PlaybackInfo", "probe http=$code $url")
+            Log.i("PlaybackInfo", "probe http=$code ${redactUrlForLog(url)}")
             null
         } else {
             val text = connection.inputStream.bufferedReader().use { it.readText() }
