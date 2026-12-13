@@ -395,3 +395,160 @@ for (const supported of [true, false]) test('摘要不可用时保留本地消�
   assert.equal(adapter.history, undefined)
   assert.equal(adapter.messages[0], local)
 })
+
+/** 先完成按钮翻译，再断开实际续流。静默读取只交付未知回执，不能产生新请求。 */
+async function interruptedTraditional(t) {
+  const h = session(t), { c } = h, opening = c.openSession('s')
+  await enable(h)
+  const card = { ...message('a', 'assistant', '按钮'), choices: [{ id: 'c', buttons: [{ label: '继续', callback_data: 'cb' }] }] }
+  await answer(request(h, 'GET', 'sessions/s'), detail('1', [card]))
+  await opening
+  const selecting = c.choose('a', 'c', 'cb')
+  await answer(request(h, 'POST', 'callback'), { traditional: true, message: '原始命令', original_message_id: 17, original_chat_id: 'old' })
+  await selecting
+  const stream = request(h, 'POST', 'stream'), id = input(stream)
+  const path = 'sessions/s?client_turn_id=' + id, unknown = { client_turn_id: id, display_state: 'unknown' }
+  stream.reject(new Error('EOF'))
+  await flush()
+  await answer(request(h, 'GET', path), detail('1', [card], [unknown]))
+  assert.equal(c.choiceRecovery('a', 'c'), 'traditional')
+  assert.equal(c.busy, false)
+  assert.equal(h.clients.length, 5)
+  return { ...h, card, stream, id, path, unknown }
+}
+
+for (const mode of ['unknown', 'accepted', 'committed', 'busy', 'changed', 'epoch', 'detach', 'switch', 'auth', 'failed', 'foreign']) {
+  test('传统选择显式复查并严格复用原续流 ' + mode, async t => {
+    const h = await interruptedTraditional(t), { c, path, id, card, unknown, stream } = h
+    await c.choose('a', 'c', 'cb')
+    await c.recoverChoice('other', 'c')
+    const pending = c.recoverChoice('a', 'c')
+    await c.recoverChoice('a', 'c')
+    const check = request(h, 'GET', path)
+    assert.equal(h.clients.length, 6)
+    const snapshot = detail('2', [card], [unknown])
+    if (mode === 'accepted') snapshot.history_meta.turn_receipts = [accepted(id)]
+    if (mode === 'committed') {
+      snapshot.history_meta.turn_receipts = [committed(id, ['reply'], '2')]
+      snapshot.messages.push(message('reply', 'assistant', '已执行'))
+    }
+    if (mode === 'busy') snapshot.is_processing = true
+    if (mode === 'changed') card.choices[0].buttons[0].callback_data = 'foreign'
+    if (mode === 'epoch') snapshot.history_meta.display_epoch = other
+    if (mode === 'foreign') snapshot.history_meta.turn_receipts = [accepted(other)]
+    if (mode === 'detach') { c.detach(); c.attach(() => {}) }
+    if (mode === 'switch') c.newSession()
+    if (mode === 'auth') h.repo.setAuthToken(h.token)
+    await answer(check, snapshot, version, mode === 'failed' ? 503 : 200)
+    await pending
+    assert.equal(h.clients.filter(row => row.options.method === 'POST').length, mode === 'unknown' ? 3 : 2)
+    if (mode === 'unknown') {
+      const retry = request(h, 'POST', 'stream')
+      assert.equal(retry.options.extraData, stream.options.extraData)
+      assert.equal(input(retry), id)
+      assert.equal(c.choiceRecovery('a', 'c'), '')
+      retry.reject(new Error('EOF again'))
+      await flush()
+      await answer(request(h, 'GET', path), detail('3', [card, message('reply', 'assistant', '正常')], [committed(id, ['reply'], '3')]))
+    }
+    if (mode === 'unknown' || mode === 'committed') {
+      assert.equal(c.pendingReceipts, false)
+      assert.equal(c.choiceRecovery('a', 'c'), '')
+      assert.equal(c.messages.at(-1).id, 'reply')
+    }
+    if (['failed', 'epoch', 'foreign', 'accepted'].includes(mode)) assert.equal(c.pendingReceipts, true)
+  })
+}
+
+const changedCards = ['missingStatus', 'differentLabel', 'differentValue', 'emptyValue', 'differentRow', 'originalWithNewLabel']
+for (const mode of ['unknown', 'accepted', 'claimed', 'changed', 'committed', 'cleared', 'clearedClaimed',
+  'replacedDuringCheck', ...changedCards]) {
+  test('现代选择复查用新回调，只有未领取的未知续流能沿用原请求 ' + mode, async t => {
+    const h = session(t), { c } = h, opening = c.openSession('s')
+    await enable(h)
+    const choice = 'choice-fixture', card = { ...message('a', 'assistant', '选择'),
+      choices: [{ id: choice, buttons: [{ label: '保留', callback_data: 'keep' }] }] }
+    await answer(request(h, 'GET', 'sessions/s'), detail('1', [card]))
+    await opening
+    const selecting = c.choose('a', choice, 'keep')
+    const first = request(h, 'POST', 'callback'), callbackID = input(first)
+    const data = plain(fixture.cases.find(row => row.id === 'agent-v2-callback-modern-response').instance.data)
+    const selection = data.selection_message_id
+    const echo = { ...message(selection, 'user', ''), choice_selection: data.choice_selection }
+    data.session_id = 's'
+    data.history_meta = metadata('2', [committed(callbackID, [selection], '2')])
+    await answer(first, data)
+    await selecting
+    const stream = request(h, 'POST', 'stream'), id = input(stream)
+    stream.reject(new Error('EOF'))
+    await flush()
+    const path = 'sessions/s?client_turn_id=' + id
+    const pending = mode === 'accepted' ? accepted(id) : { client_turn_id: id, display_state: 'unknown' }
+    if (changedCards.includes(mode) || ['cleared', 'clearedClaimed', 'replacedDuringCheck'].includes(mode)) {
+      const restored = { id: choice, status: 'selected', selected_label: '保留', selected_value: 'keep',
+        buttons: [], button_rows: [] }
+      if (mode === 'missingStatus') delete restored.status
+      if (mode === 'differentLabel') restored.selected_label = '已更改'
+      if (mode === 'differentValue') restored.selected_value = 'different'
+      if (mode === 'emptyValue') restored.selected_value = null
+      if (mode === 'differentRow') restored.button_rows = [[{ label: '其他', callback_data: 'different' }]]
+      if (mode === 'originalWithNewLabel') {
+        restored.buttons = card.choices[0].buttons
+        restored.selected_label = '已更改'
+      }
+      card.choices = [restored]
+    }
+    await answer(request(h, 'GET', path), detail('2', [card, echo], [pending]))
+    await c.choose('a', choice, 'keep')
+    assert.equal(h.clients.length, 5)
+    if (changedCards.includes(mode)) {
+      assert.equal(c.choiceRecovery('a', choice), 'readOnly')
+      const reading = c.recoverChoice('a', choice)
+      await flush()
+      await answer(request(h, 'GET', path), detail('2', [card, echo], [pending]))
+      await reading
+      assert.equal(h.clients.filter(client => client.options.method === 'POST').length, 2)
+      return
+    }
+    if (mode === 'accepted') {
+      await c.recoverChoice('a', choice)
+      assert.equal(h.clients.length, 5)
+      assert.equal(c.pendingReceipts, true)
+      return
+    }
+    const checking = c.recoverChoice('a', choice)
+    await c.recoverChoice('a', choice)
+    const check = request(h, 'POST', 'callback'), fresh = input(check)
+    assert.notEqual(fresh, callbackID)
+    assert.notEqual(fresh, id)
+    if (mode === 'replacedDuringCheck') c.messages.find(row => row.id === 'a').choices[0].selected_value = 'other'
+    data.already_selected = mode === 'claimed' || mode === 'clearedClaimed'
+    if (mode === 'changed') data.original_chat_id = 'another'
+    data.history_meta = metadata('3', [committed(fresh, [selection], '3', other)])
+    await answer(check, data)
+    await checking
+    if (data.already_selected || mode === 'changed' || mode === 'replacedDuringCheck') {
+      assert.equal(h.clients.filter(client => client.url.endsWith('/stream')).length, 1)
+      assert.equal(c.choiceRecovery('a', choice), data.already_selected ? '' : mode === 'changed' ? 'modern' : 'readOnly')
+      if (data.already_selected) request(h, 'GET', path)
+      assert.equal(c.pendingReceipts, true)
+      return
+    }
+    const retry = request(h, 'POST', 'stream')
+    assert.equal(h.clients.filter(client => client.url.endsWith('/stream')).length, 2)
+    assert.equal(h.clients.filter(client => client.url.endsWith('/callback')).length, 2)
+    assert.equal(retry.options.extraData, stream.options.extraData)
+    if (mode === 'committed') {
+      headers(retry)
+      frames(retry, { type: 'start', session_id: 's', assistant_message_id: 'reply', turn: turn(id, selection, '3') },
+        { type: 'delta', content: '已执行' }, { type: 'done' })
+      retry.resolve(200)
+    } else retry.reject(new Error('late EOF'))
+    await flush()
+    await answer(request(h, 'GET', path), detail('4', [card, echo, message('reply', 'assistant', '已执行')],
+      [committed(id, [selection, 'reply'], '4')]))
+    assert.equal(c.pendingReceipts, false)
+    assert.equal(c.choiceRecovery('a', choice), '')
+    assert.deepEqual(plain(c.messages.map(row => row.id)), ['a', selection, 'reply'])
+  })
+}

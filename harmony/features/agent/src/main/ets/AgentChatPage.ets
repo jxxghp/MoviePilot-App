@@ -189,6 +189,8 @@ struct AgentMessageItemView {
   @Prop revision: number = 0;
   @Prop unconfirmedStart: string = '';
   isChoicePending: (choiceID: string) => boolean = () => false;
+  choiceRecovery: (messageUIID: string, choiceID: string) => string = () => '';
+  onRecoverChoice: (messageUIID: string, choiceID: string) => void = () => {};
   onChoice: (messageUIID: string, choiceID: string, callbackData: string) => void = () => {};
   onDownloadAttachment: (attachment: AgentConversationAttachment) => void = () => {};
   onNotice: (text: string) => void = () => {};
@@ -310,6 +312,11 @@ struct AgentMessageItemView {
     .id(`native-agent-tool-${this.msg.uiId}-${tool.id}-${tool.status}`)
   }
 
+  /** 历史中的旧卡片可能仍显示待选，恢复期间只允许核对原操作。 */
+  private canChoose(card: AgentConversationChoice): boolean {
+    return card.status !== 'selected' && !this.isChoicePending(card.id) && !this.choiceRecovery(this.msg.uiId, card.id);
+  }
+
   /** 展示按钮及描述；只有待选且未提交的按钮可产生选择命令。 */
   @Builder
   choiceButtonBuilder(card: AgentConversationChoice, button: AgentConversationChoiceButton) {
@@ -318,7 +325,7 @@ struct AgentMessageItemView {
         title: button.label,
         selected: isAgentButtonSelected(card, button),
         onTap: () => {
-          if (card.status !== 'selected' && !this.isChoicePending(card.id)) {
+          if (this.canChoose(card)) {
             this.onChoice(this.msg.uiId, card.id, button.callback_data);
           }
         }
@@ -327,7 +334,7 @@ struct AgentMessageItemView {
         Text(button.description).fontSize(11).fontColor(mpSecondaryText(this.isDark))
       }
     }
-    .enabled(card.status !== 'selected' && !this.isChoicePending(card.id))
+    .enabled(this.canChoose(card))
     .id(`native-agent-choice-${card.id}-${button.callback_data}`)
   }
 
@@ -358,6 +365,11 @@ struct AgentMessageItemView {
       }
       if (this.isChoicePending(card.id)) {
         Text('正在提交选择…').fontSize(11).fontColor(mpSecondaryText(this.isDark))
+      } else if (this.choiceRecovery(this.msg.uiId, card.id)) {
+        NativeAdaptivePill({
+          title: this.choiceRecovery(this.msg.uiId, card.id) === 'readOnly' ? '查看最新记录' : '核对并继续',
+          onTap: () => { this.onRecoverChoice(this.msg.uiId, card.id); }
+        }).id('native-agent-recover-choice-' + card.id)
       }
       if (card.status === 'selected') {
         Text(`已选择：${card.selected_label ?? card.selected_value ?? ''}`).fontSize(12).fontColor(this.accentHex).width('100%')
@@ -441,7 +453,8 @@ struct AgentMessageItemView {
           }
           ForEach(this.currentMessage(this.revision).choices, (card: AgentConversationChoice) => {
             this.choiceBuilder(card)
-          }, (card: AgentConversationChoice, index: number) => agentRenderKey('choice', index, card, this.isChoicePending(card.id)))
+          }, (card: AgentConversationChoice, index: number) => agentRenderKey('choice', index, card, this.isChoicePending(card.id)) +
+            '-' + this.choiceRecovery(this.msg.uiId, card.id))
         }
       }
     }
@@ -949,6 +962,15 @@ export struct HarmonyAgentChatPage {
     catch { if (this.isTicketCurrent(ticket)) { this.notice = '提交选择失败，请重试。'; } }
   }
 
+  /** 由用户明确触发原卡片复查，离页后忽略迟到提示。 */
+  private async recoverChoice(messageUIID: string, choiceID: string): Promise<void> {
+    const ticket = this.pageTicket();
+    if (!ticket || ticket.controller.loading || ticket.controller.busy) return;
+    this.notice = '';
+    try { await ticket.controller.recoverChoice(messageUIID, choiceID); }
+    catch { if (this.isTicketCurrent(ticket)) this.notice = '核对失败，请稍后再试。'; }
+  }
+
   /** 下载只派生临时旧接口参数，原规范附件保持不变且迟到结果不能串页。 */
   private async downloadAttachment(attachment: AgentConversationAttachment, messageUIID: string): Promise<void> {
     const ticket = this.pageTicket();
@@ -1261,6 +1283,9 @@ export struct HarmonyAgentChatPage {
                   revision: this.controllerRevision,
                   unconfirmedStart: this.unconfirmedStart,
                   isChoicePending: (choiceID: string) => this.controller?.isCallbackPending(choiceID) ?? false,
+                  choiceRecovery: (messageUIID: string, choiceID: string) =>
+                    this.controller?.choiceRecovery(messageUIID, choiceID) ?? '',
+                  onRecoverChoice: (messageUIID: string, choiceID: string) => { this.recoverChoice(messageUIID, choiceID); },
                   onChoice: (messageUIID: string, choiceID: string, callbackData: string) => {
                     this.choose(messageUIID, choiceID, callbackData);
                   },

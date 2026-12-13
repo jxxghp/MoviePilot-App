@@ -26,6 +26,9 @@ export class AgentHistoryRecovery {
   /** 回调和续流即使没有用户气泡，仍应保留恢复入口。 */
   get hasPending(): boolean { return this.pending.size > 0; }
 
+  /** 只有本地已登记且从未收到服务端映射的轮次，才能在显式复查后沿用原身份。 */
+  isUnbound(id: string): boolean { return this.pending.get(id) === ''; }
+
   /** 登记尚无服务端映射的新输入。 */
   begin(id: string): void {
     AgentHistoryProtocol.uuid(id);

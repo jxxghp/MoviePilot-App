@@ -1202,3 +1202,101 @@ for (const outcome of [true, false, 'failure']) test(`后台确认/旧stop${outc
     assert.equal(c.messages[0].content, '新A权威完成')
   } finally { c.dispose() }
 })
+
+/** 反馈已经保存，续流在收到业务终态前中断。历史回读故意返回旧卡片。 */
+async function interruptedChoice(startThrows = false) {
+  const h = harness(), c = h.controller
+  const row = message('choice-message', 'assistant', '', { choices: [card()] })
+  await open(h, 'session', [row], false, { original_chat_id: 'origin' })
+  const start = c.service.startAgentChatPayload
+  if (startThrows) c.service.startAgentChatPayload = () => { throw new Error('start failed') }
+  const selecting = c.choose('choice-message', 'choice', 'choose-a')
+  h.callbacks[0].resolve(callbackEnvelope())
+  await selecting
+  c.service.startAgentChatPayload = start
+  if (!startThrows) await complete(h.streams[0], 503)
+  h.histories.at(-1).resolve(history(h, 'session', [row]))
+  await flush()
+  return h
+}
+
+for (const claimed of [true, false]) test('用户明确恢复时复查首次选择，领取状态 ' + claimed, async () => {
+  const h = await interruptedChoice(!claimed), c = h.controller
+  assert.equal(c.choiceRecovery('choice-message', 'choice'), 'modern')
+  assert.equal(h.callbacks.length, 1)
+  await c.choose('choice-message', 'choice', 'choose-a')
+  assert.equal(h.callbacks.length, 1)
+  const check = c.recoverChoice('choice-message', 'choice')
+  await c.recoverChoice('choice-message', 'choice')
+  assert.equal(h.callbacks.length, 2)
+  assert.deepEqual(h.callbacks[1].payload, h.callbacks[0].payload)
+  h.callbacks[1].resolve(callbackEnvelope({ already_selected: claimed }))
+  await check
+  assert.equal(h.streams.length, 1)
+  assert.equal(c.choiceRecovery('choice-message', 'choice'), '')
+  assert.equal(c.messages[0].choices[0].status, 'selected')
+  if (claimed) assert.equal(h.histories.length, 3)
+  else {
+    assert.equal(h.streams[0].payload.original_chat_id, 'origin')
+    assert.equal(h.streams[0].payload.echo_user, false)
+    headers(h.streams[0])
+    frame(h.streams[0], { type: 'done' })
+    await complete(h.streams[0])
+    assert.equal(c.choiceRecovery('choice-message', 'choice'), '')
+  }
+  c.dispose()
+})
+
+for (const change of ['detach', 'stop', 'switch', 'auth', 'invalid', 'network', 'refused']) {
+  test('复查失败或归属撤销后不再派发 ' + change, async () => {
+    const h = await interruptedChoice(), c = h.controller
+    const check = c.recoverChoice('choice-message', 'choice')
+    if (change === 'detach') { c.detach(); c.attach(() => {}) }
+    if (change === 'stop') { void c.stop(); h.stops[0].resolve(true) }
+    if (change === 'switch') c.newSession()
+    if (change === 'auth') h.setScope('different')
+    if (change === 'network') h.callbacks[1].reject(new Error('network'))
+    else if (change === 'refused') h.callbacks[1].resolve({ success: false, message: '拒收', data: null })
+    else h.callbacks[1].resolve(callbackEnvelope(change === 'invalid' ? { message: 'another' } : {}))
+    await check
+    assert.equal(h.streams.length, 1)
+    if (['detach', 'invalid', 'network', 'refused'].includes(change)) {
+      assert.equal(c.choiceRecovery('choice-message', 'choice'), 'modern')
+    }
+    c.dispose()
+  })
+}
+
+for (const action of ['switch', 'delete', 'logout', 'stop', 'done']) {
+  test('续流仍在途时只为未完成且保留的会话记录恢复入口 ' + action, async () => {
+    const h = harness(), c = h.controller
+    const row = message('choice-message', 'assistant', '', { choices: [card()] })
+    await open(h, 'session', [row])
+    const selecting = c.choose('choice-message', 'choice', 'choose-a')
+    h.callbacks[0].resolve(callbackEnvelope())
+    await selecting
+    if (action === 'done') {
+      headers(h.streams[0])
+      frame(h.streams[0], { type: 'done' })
+    }
+    if (action === 'stop') {
+      const stopped = c.stop()
+      h.stops[0].resolve(false)
+      await stopped
+      h.histories.at(-1).resolve(history(h, 'session', [row]))
+      await flush()
+    } else {
+      if (action === 'delete') c.forgetDeletedSession('session')
+      else if (action === 'logout') c.dispose()
+      else c.newSession()
+      assert.deepEqual(plain(c.pendingSessions), action === 'switch' ? ['session'] : [])
+      assert.equal(c.choiceRecovery('choice-message', 'choice'), '')
+      if (action !== 'logout') await open(h, 'session', [row])
+    }
+    assert.equal(c.choiceRecovery('choice-message', 'choice'), ['switch', 'stop'].includes(action) ? 'modern' : '')
+    assert.equal(h.callbacks.length, 1)
+    assert.equal(h.streams.length, 1)
+    c.dispose()
+    assert.deepEqual(plain(c.pendingSessions), [])
+  })
+}
