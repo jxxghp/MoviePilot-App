@@ -414,6 +414,7 @@ public struct AgentConversationAdapter: Sendable {
   private var protectedGeneration = UUID()
   private var protectedPresentationActive = false
   private var steeringUsers: [String: String] = [:]
+  private var unconfirmed: Set<String> = []
 
   /// 一条 HTTP 请求的归属和生命周期；不保存第二份消息投影。
   struct RequestState: Sendable {
@@ -463,6 +464,7 @@ public struct AgentConversationAdapter: Sendable {
       scopeID: scopeID, runID: runID, sessionID: sessionID, assistantUIID: assistantUIID,
       generation: nextOrder)
     nextOrder += 1
+    if let userUIID, !userUIID.isEmpty { unconfirmed.insert(userUIID) }
     requests[runID] = RequestState(
       context: context, userUIID: userUIID,
       protectedGeneration: protectedGeneration, currentAssistantID: assistantUIID)
@@ -504,6 +506,7 @@ public struct AgentConversationAdapter: Sendable {
     callbackTransactions = [:]
     consumedChoices = []
     steeringUsers = [:]
+    unconfirmed = []
     activeRun = nil
     protectedDeliveries = []
     protectedGeneration = UUID()
@@ -731,7 +734,67 @@ public struct AgentConversationAdapter: Sendable {
     return .feedback(message, isError: true)
   }
 
-  /// 后台运行初期尚未落盘的空历史不能清除同会话消息；非空旧历史恢复另行验收。
+  /// 返回本地尚未被服务端历史确认的消息行，用于会话切换暂存，绝不复制无关历史。
+  public func pendingRows(in messages: [AgentConversationMessage]) -> [AgentConversationMessage] {
+    messages.filter { unconfirmed.contains($0.id) }
+  }
+
+  /// 切回同认证作用域的暂存会话时恢复未确认行，并重新登记其未确认身份。
+  public mutating func resumePending(
+    _ rows: [AgentConversationMessage], messages: inout [AgentConversationMessage]
+  ) {
+    messages = rows
+    unconfirmed = Set(rows.map(\.id))
+  }
+
+  /// 原子恢复服务端历史：仅按精确消息 ID 整行替换，缺席的本地未确认行单独保留；重复 ID、角色冲突或非法别名整次拒绝。
+  public mutating func restoreHistory(
+    _ history: AgentConversationHistory,
+    requestedSessionID: String,
+    serverOnly: Bool = false,
+    messages: inout [AgentConversationMessage]
+  ) -> AgentConversationApplyResult {
+    guard sessionID == requestedSessionID,
+      history.resolves(requestedSessionID: requestedSessionID)
+    else { return .recoveryRequired }
+    if !serverOnly && history.isProcessing && history.messages.isEmpty {
+      sessionID = history.sessionID
+      return .applied
+    }
+    var previous: [String: AgentConversationMessage] = [:]
+    previous.reserveCapacity(messages.count)
+    for existing in messages {
+      if previous[existing.wireID] != nil { return .recoveryRequired }
+      previous[existing.wireID] = existing
+    }
+    var seenWireIDs: Set<String> = []
+    var seenUIIDs: Set<String> = []
+    var restored: [AgentConversationMessage] = []
+    restored.reserveCapacity(history.messages.count)
+    for incoming in history.messages {
+      guard seenWireIDs.insert(incoming.wireID).inserted else { return .recoveryRequired }
+      var message = incoming
+      if let existing = previous[message.wireID] {
+        guard existing.role == message.role else { return .recoveryRequired }
+        message.retainUIIdentity(existing.id)
+      }
+      guard seenUIIDs.insert(message.id).inserted else { return .recoveryRequired }
+      restored.append(message)
+    }
+    let local =
+      serverOnly
+      ? []
+      : pendingRows(in: messages).filter { !seenWireIDs.contains($0.wireID) }
+    for row in local {
+      guard seenUIIDs.insert(row.id).inserted else { return .recoveryRequired }
+    }
+    sessionID = history.sessionID
+    messages = restored + local
+    unconfirmed = Set(local.map(\.id))
+    return .applied
+  }
+
+  /// 后台运行初期尚未落盘的空历史不能清除同会话消息；非空旧历史恢复见 restoreHistory。
   public static func restoredMessages(
     from history: AgentConversationHistory, preserving messages: [AgentConversationMessage]
   ) -> [AgentConversationMessage] {
@@ -758,7 +821,7 @@ public struct AgentConversationAdapter: Sendable {
   }
 
   /// start 仅绑定本请求助手，不能把历史或其他主流的气泡抢为当前气泡。
-  private func bindAssistant(
+  private mutating func bindAssistant(
     _ wireID: String, state: inout RequestState, messages: inout [AgentConversationMessage]
   ) -> Bool {
     if let existing = messages.firstIndex(where: { $0.wireID == wireID }) {
@@ -775,13 +838,14 @@ public struct AgentConversationAdapter: Sendable {
       var message = Self.assistant(id: state.currentAssistantID, createdAt: clock())
       message.wireID = wireID
       messages.append(message)
+      unconfirmed.insert(state.currentAssistantID)
     }
     state.ownedAssistantIDs.insert(state.currentAssistantID)
     return true
   }
 
   /// 展示增量必须归属本请求；没有显式 ID 的旧协议才使用当前助手。
-  private func currentIndex(
+  private mutating func currentIndex(
     _ object: [String: Any], state: inout RequestState, messages: inout [AgentConversationMessage]
   ) -> Int? {
     if let wireID = Self.string(object["assistant_message_id"]) {
@@ -797,12 +861,13 @@ public struct AgentConversationAdapter: Sendable {
       return index
     }
     messages.append(Self.assistant(id: state.currentAssistantID, createdAt: clock()))
+    unconfirmed.insert(state.currentAssistantID)
     state.ownedAssistantIDs.insert(state.currentAssistantID)
     return messages.count - 1
   }
 
   /// 在纯消息模型上按顺序消费正文、工具、附件和选择。
-  private func applyDisplay(
+  private mutating func applyDisplay(
     _ type: String, object: [String: Any], validated: AgentConversationValidatedEvent,
     state: inout RequestState, messages: inout [AgentConversationMessage]
   ) -> AgentConversationApplyResult {
@@ -917,6 +982,8 @@ public struct AgentConversationAdapter: Sendable {
     messages.insert(user, at: relocated + 1)
     let timestamp = (object["createdAt"] as? Double) ?? clock()
     messages.insert(Self.assistant(id: continuation, createdAt: timestamp), at: relocated + 2)
+    unconfirmed.insert(user.id)
+    unconfirmed.insert(continuation)
     state.currentAssistantID = continuation
     state.ownedAssistantIDs.insert(continuation)
     return .feedback("智能助手已接收你的实时补充指令。", isError: false)
@@ -930,6 +997,7 @@ public struct AgentConversationAdapter: Sendable {
       if messages[existing].id != userID,
         let pending = messages.firstIndex(where: { $0.id == userID })
       {
+        unconfirmed.remove(messages[existing].id)
         messages[existing].retainUIIdentity(userID)
         messages.remove(at: pending)
       }

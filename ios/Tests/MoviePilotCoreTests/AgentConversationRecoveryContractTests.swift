@@ -92,4 +92,137 @@ struct AgentConversationRecoveryContractTests {
     adapter.invalidate()
     #expect(!adapter.isSteeringRequest(ack))
   }
+
+  /// 旧服务历史滞后时按精确 ID 替换并保留未确认本地行，相同正文绝不合并，显式放弃只清除未确认行。
+  @Test func laggingHistoryRetainsUnconfirmedAndNeverDeduplicatesByText() throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "session", clock: { 1000 })
+    var messages: [AgentConversationMessage] = []
+    let saved = try decodeHistory(
+      #"{"session_id":"session","is_processing":false,"messages":[{"id":"saved","role":"assistant","createdAt":1.0,"content":"已保存","status":"done"}]}"#
+    )
+    #expect(
+      adapter.restoreHistory(saved, requestedSessionID: "session", messages: &messages) == .applied)
+    #expect(adapter.pendingRows(in: messages).isEmpty)
+
+    let localUser = AgentConversationMessage(
+      id: "local-user", isUser: true, content: "重复正文", tools: [], segments: [.text("重复正文")],
+      attachments: [], choices: [], isProtected: false, createdAt: 2.0)
+    messages.append(localUser)
+    let run = adapter.registerRequest(
+      runID: "r1", assistantUIID: "local-assistant", userUIID: localUser.id, messages: &messages)
+    #expect(
+      try adapter.apply(
+        eventName: "start",
+        data: Data(#"{"session_id":"session","assistant_message_id":"answer"}"#.utf8),
+        context: run, messages: &messages) == .applied)
+    #expect(
+      try adapter.apply(
+        eventName: "delta", data: Data(#"{"content":"流式内容"}"#.utf8),
+        context: run, messages: &messages) == .applied)
+    #expect(
+      try adapter.apply(
+        eventName: "done", data: Data(#"{}"#.utf8), context: run, messages: &messages) == .applied)
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["local-user", "local-assistant"])
+
+    // 滞后历史只包含 saved：保留本地两行未确认消息。
+    #expect(
+      adapter.restoreHistory(saved, requestedSessionID: "session", messages: &messages) == .applied)
+    #expect(messages.map(\.content) == ["已保存", "重复正文", "流式内容"])
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["local-user", "local-assistant"])
+
+    // 服务端落盘相同正文的另一 ID 与精确匹配 answer：仅 answer 被替换并保持原 UI ID，同正文用户行继续保留。
+    let partial = try decodeHistory(
+      #"{"session_id":"session","is_processing":false,"messages":[{"id":"saved","role":"assistant","createdAt":1.0,"content":"已保存","status":"done"},{"id":"different","role":"user","createdAt":2.0,"content":"重复正文","status":"done"},{"id":"answer","role":"assistant","createdAt":3.0,"content":"完整答复","status":"done"}]}"#
+    )
+    #expect(
+      adapter.restoreHistory(partial, requestedSessionID: "session", messages: &messages)
+        == .applied)
+    #expect(messages.map(\.content) == ["已保存", "重复正文", "完整答复", "重复正文"])
+    #expect(messages[2].id == "local-assistant")
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["local-user"])
+
+    // 显式 serverOnly 才放弃未确认行。
+    #expect(
+      adapter.restoreHistory(
+        partial, requestedSessionID: "session", serverOnly: true, messages: &messages) == .applied)
+    #expect(messages.map(\.wireID) == ["saved", "different", "answer"])
+    #expect(adapter.pendingRows(in: messages).isEmpty)
+  }
+
+  /// 临时会话切换正式 ID 前必须通过完整历史校验；重复 ID 和角色冲突整次拒绝且保持原身份。
+  @Test func aliasRestoreRejectsMalformedHistoryAtomicallyBeforeSwitchingSession() throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "local-temp", clock: { 10 })
+    let localUser = AgentConversationMessage(
+      id: "local-user", isUser: true, content: "草稿", tools: [], segments: [.text("草稿")],
+      attachments: [], choices: [], isProtected: false, createdAt: 1.0)
+    var messages = [localUser]
+    let run = adapter.registerRequest(
+      runID: "r1", assistantUIID: "local-assistant", userUIID: localUser.id, messages: &messages)
+    _ = try adapter.apply(
+      eventName: "delta", data: Data(#"{"content":"本地回复"}"#.utf8),
+      context: run, messages: &messages)
+    _ = try adapter.apply(
+      eventName: "done", data: Data(#"{}"#.utf8), context: run, messages: &messages)
+    let before = messages
+
+    let duplicate = try decodeHistory(
+      #"{"session_id":"canonical","client_session_id":"local-temp","is_processing":false,"messages":[{"id":"dup","role":"assistant","createdAt":1.0,"content":"a"},{"id":"dup","role":"assistant","createdAt":2.0,"content":"b"}]}"#
+    )
+    let roleConflict = try decodeHistory(
+      #"{"session_id":"canonical","client_session_id":"local-temp","is_processing":false,"messages":[{"id":"local-user","role":"assistant","createdAt":1.0,"content":"冲突"}]}"#
+    )
+    for bad in [duplicate, roleConflict] {
+      #expect(
+        adapter.restoreHistory(
+          bad, requestedSessionID: "local-temp", serverOnly: true, messages: &messages)
+          == .recoveryRequired)
+      #expect(adapter.sessionID == "local-temp")
+      #expect(messages == before)
+      #expect(adapter.pendingRows(in: messages).map(\.id) == ["local-user", "local-assistant"])
+    }
+
+    let valid = try decodeHistory(
+      #"{"session_id":"canonical","client_session_id":"local-temp","is_processing":false,"messages":[{"id":"srv-1","role":"assistant","createdAt":1.0,"content":"服务端历史"}]}"#
+    )
+    #expect(
+      adapter.restoreHistory(valid, requestedSessionID: "local-temp", messages: &messages)
+        == .applied)
+    #expect(adapter.sessionID == "canonical")
+    #expect(messages.map(\.content) == ["服务端历史", "草稿", "本地回复"])
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["local-user", "local-assistant"])
+  }
+
+  /// 切会话暂存与恢复保持未确认身份，invalidate 清空后不再保留旧分支。
+  @Test func parkAndResumePendingRowsPreservesIdentityUntilInvalidated() throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "s1", clock: { 10 })
+    let localUser = AgentConversationMessage(
+      id: "u1", isUser: true, content: "待确认", tools: [], segments: [.text("待确认")],
+      attachments: [], choices: [], isProtected: false, createdAt: 1.0)
+    var messages = [localUser]
+    _ = adapter.registerRequest(
+      runID: "r1", assistantUIID: "a1", userUIID: localUser.id, messages: &messages)
+    let parked = adapter.pendingRows(in: messages)
+    #expect(parked.map(\.id) == ["u1"])
+
+    adapter.invalidate(sessionID: "s2")
+    messages = []
+    #expect(adapter.pendingRows(in: messages).isEmpty)
+
+    adapter.invalidate(sessionID: "s1")
+    adapter.resumePending(parked, messages: &messages)
+    #expect(messages == parked)
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["u1"])
+
+    let empty = try decodeHistory(
+      #"{"session_id":"s1","is_processing":false,"messages":[]}"#)
+    #expect(
+      adapter.restoreHistory(empty, requestedSessionID: "s1", messages: &messages) == .applied)
+    #expect(messages == parked)
+    #expect(adapter.pendingRows(in: messages).map(\.id) == ["u1"])
+  }
+
+  /// 解码测试历史夹具。
+  private func decodeHistory(_ json: String) throws -> AgentConversationHistory {
+    try JSONDecoder().decode(AgentConversationHistory.self, from: Data(json.utf8))
+  }
 }

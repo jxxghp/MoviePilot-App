@@ -41,12 +41,16 @@ final class NativeAgentChatStore: ObservableObject {
   @Published fileprivate var isLoadingSessions = false
   @Published fileprivate var feedback: NativeAgentFeedback?
   @Published fileprivate var processingStatus: String?
+  @Published fileprivate var unconfirmedStart: String?
+  @Published fileprivate var pendingSessionIDs: [String] = []
+  @Published fileprivate var isLoadingHistory = false
 
   private var sendTasks: [String: Task<Void, Never>] = [:]
   private var isRestoringProcessing = false
   private var processingRecoveryNeeded = false
   private var processingCheckFailed = false
   private var presentationActive = false
+  private var presentationEpoch = UUID()
   @Published fileprivate var protectedDeliveries: [AgentConversationProtectedDelivery] = []
   private var processingPollTask: Task<Void, Never>?
   private var processingPollOwner: UUID?
@@ -54,6 +58,8 @@ final class NativeAgentChatStore: ObservableObject {
   private var processingPollEpoch = UUID()
   private var contentRevision: UInt64 = 0
   private var manualHistoryOwner: UUID?
+  private var parkedPendingRows: [String: [NativeAgentMessage]] = [:]
+  private var parkedOrder: [String] = []
   private var pendingCallbacks: Set<String> = []
   private var pendingStops: [UUID: String] = [:]
   private var pendingStopKnownProcessing: [UUID: Bool] = [:]
@@ -78,15 +84,17 @@ final class NativeAgentChatStore: ObservableObject {
     "nativeV2.agent.lastSession|\(session.scope.instanceID.uuidString)|\(session.scope.userID)"
   }
 
-  /// 取消认证作用域内的请求，并使迟到流和历史响应失效。
-  func cancelTasks() {
+  /// 取消认证作用域内的请求，并使迟到流和历史响应失效；停止同会话时保留未确认行归属。
+  func cancelTasks(invalidateConversation: Bool = true, clearParked: Bool = true) {
     revokeProcessingPoll()
     conversation.cancelRequests(messages: &messages)
-    conversation.invalidate()
+    if invalidateConversation { conversation.invalidate() }
     conversationGeneration = UUID()
     historyRequestID = UUID()
+    presentationEpoch = UUID()
     contentRevision &+= 1
     manualHistoryOwner = nil
+    isLoadingHistory = false
     pendingCallbacks.removeAll()
     for task in sendTasks.values { task.cancel() }
     sendTasks.removeAll()
@@ -94,6 +102,12 @@ final class NativeAgentChatStore: ObservableObject {
     processingRecoveryNeeded = false
     processingCheckFailed = false
     protectedDeliveries = []
+    if clearParked {
+      parkedPendingRows.removeAll()
+      parkedOrder.removeAll()
+      unconfirmedStart = nil
+      pendingSessionIDs = []
+    }
     refreshActivity()
   }
 
@@ -122,11 +136,53 @@ final class NativeAgentChatStore: ObservableObject {
   /// 已证明的别名只用于同一后台任务的停止门禁，不跨会话猜测身份。
   private func canonicalSession(_ id: String) -> String { sessionAliases.canonicalSession(id) }
 
-  /// 只记住已验证响应证明的别名，停止在途期间也能防止经别名发起同一任务的新输入。
+  /// 只记住已验证响应证明的别名，停止在途和内存暂存分支一并迁移到同一规范任务。
   private func rememberSessionAlias(_ detail: AgentConversationHistory, requestedSessionID: String)
   {
     guard sessionAliases.remember(detail, requestedSessionID: requestedSessionID) else { return }
     migratePendingStopAliases()
+    migrateParkedPendingAlias(from: requestedSessionID, to: canonicalSession(detail.sessionID))
+  }
+
+  /// 将旧会话别名下暂存的未确认行合并到正式会话键，避免目录残留重复入口。
+  private func migrateParkedPendingAlias(from alias: String, to target: String) {
+    guard alias != target, let rows = parkedPendingRows.removeValue(forKey: alias) else { return }
+    parkedOrder.removeAll { $0 == alias }
+    if target != activeSessionID {
+      var merged = parkedPendingRows[target] ?? []
+      var seen = Set(merged.map(\.id))
+      for row in rows where seen.insert(row.id).inserted { merged.append(row) }
+      parkedPendingRows[target] = merged
+      if !parkedOrder.contains(target) { parkedOrder.append(target) }
+    }
+    pendingSessionIDs = parkedOrder
+  }
+
+  /// 切换会话前将当前未确认行暂存到同账号内存，避免滞后历史导致本地轮次丢失。
+  private func parkCurrentPendingRows() {
+    let rows = conversation.pendingRows(in: messages)
+    guard !rows.isEmpty else { return }
+    parkedPendingRows[activeSessionID] = rows
+    if !parkedOrder.contains(activeSessionID) { parkedOrder.append(activeSessionID) }
+    pendingSessionIDs = parkedOrder
+  }
+
+  /// 切换到目标会话时取回已暂存的未确认行，并同步待确认分界。
+  private func resumeParkedPendingRows(for sessionID: String) {
+    let rows = parkedPendingRows.removeValue(forKey: sessionID) ?? []
+    parkedOrder.removeAll { $0 == sessionID }
+    pendingSessionIDs = parkedOrder
+    conversation.resumePending(rows, messages: &messages)
+    unconfirmedStart = conversation.pendingRows(in: messages).first?.id
+  }
+
+  /// 从内存暂存与列表中移除已删除会话，防止重开目录后复活旧行。
+  private func forgetDeletedPendingSession(_ sessionID: String) {
+    let target = canonicalSession(sessionID)
+    parkedPendingRows.removeValue(forKey: sessionID)
+    parkedPendingRows.removeValue(forKey: target)
+    parkedOrder.removeAll { $0 == sessionID || $0 == target }
+    pendingSessionIDs = parkedOrder
   }
 
   /// 多个停止效果保留各自 owner，只将已证明等价的目标迁移到同一规范任务。
@@ -214,20 +270,30 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
-  /// 读取规范历史模型；并发切换时只接受最后一次请求的响应。
-  func openSession(_ sessionID: String, silentOnFailure: Bool = false) async {
+  /// 读取规范历史模型；并发切换时只接受最后一次请求的响应，明确放弃时仅在当前可见且成功时清除本地未确认行。
+  func openSession(
+    _ requestedSessionID: String, silentOnFailure: Bool = false, serverOnly: Bool = false
+  ) async {
+    let sessionID = canonicalSession(requestedSessionID)
+    if serverOnly {
+      guard presentationActive, sessionID == activeSessionID, unconfirmedStart != nil,
+        manualHistoryOwner == nil, !isSending, sendTasks.isEmpty, pendingCallbacks.isEmpty,
+        !isStoppingCurrentSession
+      else { return }
+    }
     let isSameActiveSession = sessionID == activeSessionID
-    if isSameActiveSession && isSending && !sendTasks.isEmpty && !messages.isEmpty
+    if isSameActiveSession && !serverOnly && isSending && !sendTasks.isEmpty && !messages.isEmpty
       && !recoveryRequired
     {
       feedback = nil
       return
     }
     if !isSameActiveSession {
-      cancelTasks()
+      parkCurrentPendingRows()
+      cancelTasks(invalidateConversation: true, clearParked: false)
       activeSessionID = sessionID
       conversation.invalidate(sessionID: sessionID)
-      messages = []
+      resumeParkedPendingRows(for: sessionID)
       recoveryRequired = false
       isRestoringProcessing = pendingStops.contains { owner, target in
         canonicalSession(target) == canonicalSession(sessionID)
@@ -237,13 +303,16 @@ final class NativeAgentChatStore: ObservableObject {
     }
     revokeProcessingPoll()
     let requestID = UUID()
+    let expectedPresentation = presentationEpoch
     historyRequestID = requestID
     manualHistoryOwner = requestID
+    isLoadingHistory = true
     let generation = conversationGeneration
     let revision = contentRevision
     defer {
       if manualHistoryOwner == requestID {
         manualHistoryOwner = nil
+        isLoadingHistory = false
         refreshActivity()
         scheduleProcessingConfirmation()
       }
@@ -254,35 +323,53 @@ final class NativeAgentChatStore: ObservableObject {
       guard historyRequestID == requestID, conversationGeneration == generation,
         contentRevision == revision, activeSessionID == sessionID, !Task.isCancelled
       else { return }
+      if serverOnly, !presentationActive || presentationEpoch != expectedPresentation { return }
       guard detail.resolves(requestedSessionID: sessionID) else { throw APIError.invalidResponse }
-      rememberSessionAlias(detail, requestedSessionID: sessionID)
       guard sendTasks.isEmpty, !conversation.hasOpenRequests, pendingCallbacks.isEmpty,
         !isStoppingCurrentSession
       else { return }
-      acceptHistory(detail, requestedSessionID: sessionID)
-      feedback = nil
+      if acceptHistory(detail, requestedSessionID: sessionID, serverOnly: serverOnly) {
+        feedback = nil
+      } else {
+        feedback = NativeAgentFeedback(isError: true, message: "会话记录身份不匹配，请重新选择会话。")
+      }
     } catch {
       guard historyRequestID == requestID, conversationGeneration == generation,
         activeSessionID == sessionID, !Task.isCancelled
       else { return }
+      unconfirmedStart = conversation.pendingRows(in: messages).first?.id
       if !silentOnFailure { feedback = NativeAgentFeedback(isError: true, message: "读取会话记录失败。") }
     }
   }
 
-  /// 安全提交权威详情，只有合法 false 能解除恢复需求；空的处理中历史保留本地正文。
-  private func acceptHistory(_ detail: AgentConversationHistory, requestedSessionID: String) {
+  /// 用户明确选择放弃本地未确认内容，仅保留当前可见且读取成功的服务端记录。
+  func showServerHistory() async {
+    await openSession(activeSessionID, silentOnFailure: false, serverOnly: true)
+  }
+
+  /// 安全提交权威详情，只有整份历史校验通过后才切换会话身份和更新消息；缺席的本地行按规则保留。
+  @discardableResult
+  private func acceptHistory(
+    _ detail: AgentConversationHistory, requestedSessionID: String, serverOnly: Bool = false
+  ) -> Bool {
+    let outcome = conversation.restoreHistory(
+      detail, requestedSessionID: requestedSessionID, serverOnly: serverOnly, messages: &messages)
+    guard outcome == .applied else {
+      unconfirmedStart = conversation.pendingRows(in: messages).first?.id
+      return false
+    }
     let resolvedID = detail.sessionID
     rememberSessionAlias(detail, requestedSessionID: requestedSessionID)
     activeSessionID = resolvedID
-    _ = conversation.adoptHistorySession(detail, requestedSessionID: requestedSessionID)
     UserDefaults.standard.set(resolvedID, forKey: lastSessionStorageKey)
-    messages = AgentConversationAdapter.restoredMessages(from: detail, preserving: messages)
+    unconfirmedStart = conversation.pendingRows(in: messages).first?.id
     contentRevision &+= 1
     recoveryRequired = false
     isRestoringProcessing = detail.isProcessing
     processingRecoveryNeeded = false
     processingCheckFailed = false
     refreshActivity()
+    return true
   }
 
   /// 一个 quiet flight 首轮立即确认，true 或失败后两秒再查；旧 owner 仅在真实请求返回后释放。
@@ -331,8 +418,9 @@ final class NativeAgentChatStore: ObservableObject {
           guard detail.resolves(requestedSessionID: requestedSessionID) else {
             throw APIError.invalidResponse
           }
-          self.acceptHistory(detail, requestedSessionID: requestedSessionID)
-          if !detail.isProcessing {
+          if self.acceptHistory(detail, requestedSessionID: requestedSessionID),
+            !detail.isProcessing
+          {
             await self.loadSessions()
             return
           }
@@ -352,32 +440,37 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
-  /// 删除指定历史会话，当前会话被删除时创建新会话。
+  /// 删除指定历史会话，同步释放对应内存暂存分支；当前会话被删除时创建新会话。
   fileprivate func deleteSession(_ item: NativeAgentSessionSummary) async {
     do {
       let endpoint = try APIEndpoint(
         path: ["message", "agent", "sessions", item.sessionID], method: .delete)
       try await session.perform(endpoint)
       sessions.removeAll { $0.sessionID == item.sessionID }
-      if activeSessionID == item.sessionID { startNewSession() }
+      forgetDeletedPendingSession(item.sessionID)
+      if canonicalSession(activeSessionID) == canonicalSession(item.sessionID) {
+        startNewSession(keepPending: false)
+      }
       feedback = NativeAgentFeedback(isError: false, message: "已删除会话。")
     } catch {
       feedback = NativeAgentFeedback(isError: true, message: "删除会话失败。")
     }
   }
 
-  /// 新建会话时取消旧运行并清空历史请求归属。
-  func startNewSession() {
-    cancelTasks()
+  /// 新建会话时取消旧运行并清空历史请求归属；非删除场景保留未确认分支以便切回。
+  func startNewSession(keepPending: Bool = true) {
+    if keepPending { parkCurrentPendingRows() }
+    cancelTasks(invalidateConversation: true, clearParked: false)
     activeSessionID = "ios-\(UUID().uuidString.prefix(12).lowercased())"
     conversation.invalidate(sessionID: activeSessionID)
+    unconfirmedStart = nil
     recoveryRequired = false
     UserDefaults.standard.removeObject(forKey: lastSessionStorageKey)
     messages = []
     feedback = nil
   }
 
-  /// 停止当前任务，并拒绝已取消运行的后续回执。
+  /// 停止当前任务，并拒绝已取消运行的后续回执；保留本会话未确认行归属以便后续同步。
   func stopCurrentTask() async {
     guard !isStoppingCurrentSession else { return }
     let stoppedSessionID = activeSessionID
@@ -387,7 +480,7 @@ final class NativeAgentChatStore: ObservableObject {
     let pendingConfirmation = processingRecoveryNeeded
     pendingStops[owner] = stoppedSessionID
     pendingStopKnownProcessing[owner] = lastKnownProcessing
-    cancelTasks()
+    cancelTasks(invalidateConversation: false, clearParked: false)
     isRestoringProcessing = lastKnownProcessing
     processingRecoveryNeeded = pendingConfirmation
     refreshActivity()
@@ -524,6 +617,7 @@ final class NativeAgentChatStore: ObservableObject {
     revokeProcessingPoll()
     historyRequestID = UUID()
     manualHistoryOwner = nil
+    isLoadingHistory = false
     contentRevision &+= 1
     let context = conversation.registerRequest(
       assistantUIID: UUID().uuidString, userUIID: userUIID, messages: &messages)
@@ -564,6 +658,8 @@ final class NativeAgentChatStore: ObservableObject {
             sessionAliases.rememberAcceptedStart(
               previousSessionID: previousSessionID, sessionID: conversation.sessionID)
             migratePendingStopAliases()
+            migrateParkedPendingAlias(
+              from: previousSessionID, to: canonicalSession(conversation.sessionID))
           }
           contentRevision &+= 1
           publishConversationResult(result)
@@ -621,7 +717,10 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 离页暂停权威确认与秘密接收，普通后台流保留；再次展示后继续未完成的确认。
   func setProtectedPresentationActive(_ active: Bool) {
-    presentationActive = active
+    if presentationActive != active {
+      presentationActive = active
+      presentationEpoch = UUID()
+    }
     if !active { revokeProcessingPoll() }
     conversation.setProtectedPresentationActive(active)
     protectedDeliveries = conversation.protectedDeliveries
@@ -745,6 +844,28 @@ struct NativeAgentChatPage: View {
             .padding(.top, 8)
             .accessibilityIdentifier("native-agent-processing-status")
         }
+        if store.unconfirmedStart != nil && !isSending && !store.isLoadingHistory {
+          VStack(alignment: .leading, spacing: 6) {
+            Text("服务器未确认部分消息，已保留本地内容。")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+              Button("重新读取") {
+                Task { await openSession(activeSessionID) }
+              }
+              .font(.caption.weight(.medium))
+              .accessibilityIdentifier("native-agent-reload-history")
+              Button("放弃未确认内容，仅看服务器记录", role: .destructive) {
+                Task { await store.showServerHistory() }
+              }
+              .font(.caption.weight(.medium))
+              .accessibilityIdentifier("native-agent-discard-unconfirmed")
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, CinematicStyle.margin)
+          .padding(.top, 6)
+        }
         ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -755,6 +876,13 @@ struct NativeAgentChatPage: View {
                 welcomeSection
               } else {
                 ForEach(messages) { message in
+                  if message.id == store.unconfirmedStart {
+                    Text("以下消息尚未确认保存")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .accessibilityIdentifier("native-agent-unconfirmed-divider")
+                  }
                   if message.isUser || message.hasVisibleContent {
                     messageRow(message)
                       .id(message.id)
@@ -1415,11 +1543,41 @@ struct NativeAgentChatPage: View {
       ZStack {
         CinematicBackground()
         ScrollView {
+          let pendingOnly = store.pendingSessionIDs.filter { id in
+            !sessions.contains { $0.sessionID == id }
+          }
           VStack(alignment: .leading, spacing: 12) {
-            if isLoadingSessions && sessions.isEmpty {
+            if !pendingOnly.isEmpty {
+              CinematicPanel(padding: 0) {
+                VStack(spacing: 0) {
+                  ForEach(Array(pendingOnly.enumerated()), id: \.element) { idx, sessionID in
+                    if idx > 0 { CinematicFormDivider() }
+                    Button {
+                      showsSessionsSheet = false
+                      Task { await openSession(sessionID) }
+                    } label: {
+                      HStack(spacing: 10) {
+                        Text("未确认对话 \(idx + 1)")
+                          .font(.subheadline.weight(.semibold))
+                          .foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                          .font(.caption2.weight(.semibold))
+                          .foregroundStyle(.secondary.opacity(0.55))
+                      }
+                      .padding(.horizontal, 15).padding(.vertical, 11)
+                      .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("native-agent-pending-session-\(sessionID)")
+                  }
+                }
+              }
+            }
+            if isLoadingSessions && sessions.isEmpty && pendingOnly.isEmpty {
               NativeCardListSkeletonView(count: 4, style: .groupedIconList, showsIcon: false)
                 .transition(.opacity)
-            } else if sessions.isEmpty {
+            } else if sessions.isEmpty && pendingOnly.isEmpty {
               CinematicPanel {
                 VStack(spacing: 8) {
                   Image(systemName: "bubble.left.and.bubble.right")
@@ -1428,7 +1586,7 @@ struct NativeAgentChatPage: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 140)
               }
-            } else {
+            } else if !sessions.isEmpty {
               CinematicPanel(padding: 0) {
                 VStack(spacing: 0) {
                   ForEach(Array(sessions.enumerated()), id: \.element.id) { idx, item in
