@@ -92,6 +92,7 @@ def main():
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",
                              "testNativeMediaSourceFailurePreservesSelection",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",
+                             "testNativeDownloadSettingsPartialRetryAndClassification",
                              "testNativeDownloadsSubscriptionsAndCalendarFlows",
                              "testNativeSubscriptionAirTimeAndLongPressMenu",
                              "testIPadLoginAndColdLaunchWithSidebarTabs", "testAdaptiveIPadAndDuoNavigationShowcase",

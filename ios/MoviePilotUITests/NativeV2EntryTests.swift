@@ -1610,6 +1610,57 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 真实编辑器首轮分类成功限速失败，第二轮只重试限速，预览确认后重新进入核对路径。
+  func testNativeDownloadSettingsPartialRetryAndClassification() async throws {
+    let app = try await signInToNativeBusiness(mode: "task-settings")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-downloads", app: app)
+    let settings = app.buttons["native-download-settings-" + String(repeating: "a", count: 40)]
+    let save = app.buttons["native-task-save"]
+    let editor = app.scrollViews["native-task-editor"]
+    let upload = app.textFields["native-task-upload_limit"]
+    let category = app.textFields["native-task-category"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 12))
+    tap(settings, app: app)
+    XCTAssertTrue(upload.waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    replacePlainText(upload, with: "48", app: app)
+    dismissKeyboard(app)
+    replacePlainText(category, with: "Drama", app: app)
+    dismissKeyboard(app)
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["native-task-feedback"].waitForExistence(timeout: 8))
+    XCTAssertEqual(upload.value as? String, "48")
+    XCTAssertEqual(category.value as? String, "Drama")
+    capture("task-partial-retry")
+    tap(save, app: app)
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    tap(settings, app: app)
+    XCTAssertTrue(upload.waitForExistence(timeout: 10))
+    XCTAssertEqual(upload.value as? String, "48")
+    XCTAssertEqual(category.value as? String, "Drama")
+    tap(app.buttons["native-task-preview"], app: app)
+    let execute = app.buttons["native-task-execute"]
+    XCTAssertTrue(execute.waitForExistence(timeout: 8))
+    reveal(execute, app: app)
+    let before = try await stats()
+    XCTAssertNil(before["a"]?["task.execute"])
+    capture("task-source-preview")
+    execute.tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    tap(settings, app: app)
+    let path = app.textFields["native-task-save_path"]
+    XCTAssertTrue(path.waitForExistence(timeout: 10))
+    XCTAssertEqual(path.value as? String, "/tv")
+    XCTAssertFalse(save.isEnabled)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["task.patch"], 2)
+    XCTAssertEqual(counts["a"]?["task.preview"], 1)
+    XCTAssertEqual(counts["a"]?["task.execute"], 1)
+    XCTAssertNil(counts["a"]?["task.invalid"])
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// P5.1 / P4.1 / P4.4：验证原生下载启停/确认删除、订阅筛选/暂停/确认删除与追剧日历切周，零 WebView。
   func testNativeDownloadsSubscriptionsAndCalendarFlows() async throws {
     let app = try await signInToNativeBusiness()
@@ -7472,6 +7523,7 @@ final class NativeV2EntryTests: XCTestCase {
   }
 
   private static let priorityScrollIdentifiers: [String] = [
+    "native-task-editor",
     "native-user-editor-scroll", "native-downloader-editor-scroll",
     "native-media-detail-scroll", "native-person-detail-scroll",
     "native-more-scroll", "native-diag-scroll", "native-appearance-scroll",

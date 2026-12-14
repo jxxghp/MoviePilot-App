@@ -7,6 +7,7 @@ import SwiftUI
 /// 原生下载管理页：参照深色渐变玻璃任务横卡，直连 MoviePilot 下载器查询与启停删控制。
 @MainActor
 struct NativeDownloadsPage: View {
+  /// 下载列表状态筛选。
   private enum StatusFilter: String, CaseIterable, Identifiable {
     case all = "全部任务"
     case active = "进行中"
@@ -14,6 +15,7 @@ struct NativeDownloadsPage: View {
     var id: String { rawValue }
   }
 
+  /// 任务排序方式。
   private enum SortMode: String, CaseIterable, Identifiable {
     case defaultOrder = "默认顺序"
     case progressDesc = "进度从高到低"
@@ -34,7 +36,9 @@ struct NativeDownloadsPage: View {
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var attempt = 0
-  @State private var mutatingHash: String?
+  @State private var mutatingID: String?
+  @State private var editing: NativeDownloadTask?
+  @State private var loadGeneration = 0
   @State private var pendingDelete: NativeDownloadTask?
   @State private var feedback: NativeDownloadFeedback?
   @State private var containerWidth: CGFloat = 0
@@ -137,6 +141,13 @@ struct NativeDownloadsPage: View {
         await load(forceRefresh: true, silent: true)
       }
     }
+    .sheet(item: $editing, onDismiss: { attempt += 1 }) { task in
+      if let target = task.settingsTarget {
+        NativeTaskSettingsSheet(session: session, target: target, title: task.displayTitle) {
+          feedback = NativeDownloadFeedback(isError: false, message: "已更新下载任务。")
+        }
+      }
+    }
     .alert(
       "删除下载任务",
       isPresented: Binding(
@@ -177,9 +188,9 @@ struct NativeDownloadsPage: View {
     }
   }
 
-  /// 当前用户具备管理权限时开放下载任务启停与删除操作。
+  /// 同时核对管理权限和正在下载功能权限。
   private var canManage: Bool {
-    session.user.isSuperuser || session.user.allows(.init(category: .manage))
+    session.user.allows(downloadManagement)
   }
 
   /// 多下载器横向筛选胶囊。
@@ -225,7 +236,7 @@ struct NativeDownloadsPage: View {
     let artworkURL = NativeMediaDetailPage.resolveArtwork(
       task.media?.backdrop ?? task.media?.image ?? task.media?.poster,
       source: task.media?.mediaSource ?? "themoviedb")
-    let isMutating = mutatingHash == task.hash
+    let isMutating = mutatingID == task.id
     let progressTint: Color = task.isPaused ? NativeTheme.badgeMutedText : appearance.accentColor
     let zoomSourceID = "download|\(task.id)"
     return CinematicPanel(padding: 13) {
@@ -367,7 +378,17 @@ struct NativeDownloadsPage: View {
             .lineLimit(1)
             .truncationMode(.tail)
           Spacer(minLength: 6)
-          if canManage {
+          if canManage && task.actionable {
+            if task.settingsTarget != nil {
+              Button {
+                editing = task
+              } label: {
+                Image(systemName: "slider.horizontal.3").frame(width: 32, height: 32)
+              }
+              .buttonStyle(.plain).disabled(mutatingID != nil)
+              .accessibilityLabel("任务设置")
+              .accessibilityIdentifier("native-download-settings-\(task.hash)")
+            }
             Button {
               Task { await toggleTaskState(task) }
             } label: {
@@ -394,14 +415,21 @@ struct NativeDownloadsPage: View {
               .frame(minHeight: 32)
             }
             .buttonStyle(.plain)
-            .disabled(mutatingHash != nil)
+            .disabled(mutatingID != nil)
             .accessibilityIdentifier("native-download-toggle-\(task.hash)")
           }
         }
       }
     }
     .contextMenu {
-      if canManage {
+      if canManage && task.actionable && mutatingID == nil {
+        if task.settingsTarget != nil {
+          Button {
+            editing = task
+          } label: {
+            Label("任务设置", systemImage: "slider.horizontal.3")
+          }
+        }
         Button {
           Task { await toggleTaskState(task) }
         } label: {
@@ -500,6 +528,9 @@ struct NativeDownloadsPage: View {
 
   /// 并行拉取已启用下载器清单与活跃任务列表；先展示缓存快照消除闪烁，同时始终拉取最新实时下载队列。
   private func load(forceRefresh: Bool = false, silent: Bool = false) async {
+    guard mutatingID == nil, editing == nil else { return }
+    loadGeneration += 1
+    let generation = loadGeneration
     let cacheKey = "downloads|\(selectedClient ?? "all")"
     if tasks.isEmpty,
       let cached: (clients: [NativeDownloaderClient], tasks: [NativeDownloadTask]) =
@@ -512,7 +543,7 @@ struct NativeDownloadsPage: View {
     }
     if tasks.isEmpty && !silent { isLoading = true }
     if !silent { loadFailed = false }
-    defer { if !silent { isLoading = false } }
+    defer { if generation == loadGeneration { isLoading = false } }
     do {
       let clientsEndpoint = try APIEndpoint(path: ["download", "clients"])
       let query = selectedClient.map { [URLQueryItem(name: "name", value: $0)] } ?? []
@@ -525,6 +556,7 @@ struct NativeDownloadsPage: View {
       ).value.compactMap(\.value)
       let resolvedClients = await loadedClients
       try Task.checkCancellation()
+      guard generation == loadGeneration else { return }
       if let resolvedClients { clients = resolvedClients }
       tasks = loadedTasks
       loadFailed = false
@@ -533,24 +565,25 @@ struct NativeDownloadsPage: View {
     } catch is CancellationError {
       return
     } catch {
-      if tasks.isEmpty && !silent { loadFailed = true }
+      if generation == loadGeneration && tasks.isEmpty && !silent { loadFailed = true }
     }
   }
 
   /// 显式执行单次启动或暂停请求，完成后重新拉取任务快照。
   private func toggleTaskState(_ task: NativeDownloadTask) async {
-    guard canManage else { return }
-    mutatingHash = task.hash
-    defer { mutatingHash = nil }
+    guard canManage, task.actionable, mutatingID == nil, editing == nil else { return }
+    loadGeneration += 1
+    mutatingID = task.id
+    defer { mutatingID = nil }
     let action = task.isPaused ? "start" : "stop"
     do {
       let query = task.downloader.map { [URLQueryItem(name: "name", value: $0)] } ?? []
       let endpoint = try APIEndpoint(path: ["download", action, task.hash], query: query)
-      try await session.perform(endpoint)
+      try await session.perform(endpoint, requiring: downloadManagement)
       try Task.checkCancellation()
       feedback = NativeDownloadFeedback(
         isError: false, message: task.isPaused ? "已发送继续下载指令。" : "已发送暂停下载指令。")
-      await load(forceRefresh: true)
+      attempt += 1
     } catch is CancellationError {
       return
     } catch {
@@ -560,16 +593,18 @@ struct NativeDownloadsPage: View {
 
   /// 二次确认后单次提交删除任务。
   private func deleteTask(_ task: NativeDownloadTask) async {
-    guard canManage else { return }
-    mutatingHash = task.hash
-    defer { mutatingHash = nil }
+    guard canManage, task.actionable, mutatingID == nil, editing == nil else { return }
+    loadGeneration += 1
+    mutatingID = task.id
+    defer { mutatingID = nil }
     do {
       let query = task.downloader.map { [URLQueryItem(name: "name", value: $0)] } ?? []
       let endpoint = try APIEndpoint(
         path: ["download", task.hash], method: .delete, query: query)
-      try await session.perform(endpoint)
+      try await session.perform(endpoint, requiring: downloadManagement)
       try Task.checkCancellation()
-      tasks.removeAll { $0.hash == task.hash }
+      tasks.removeAll { $0.id == task.id }
+      attempt += 1
       feedback = NativeDownloadFeedback(isError: false, message: "已删除下载任务。")
     } catch is CancellationError {
       return
@@ -597,6 +632,8 @@ private struct NativeDownloaderClient: Decodable, Sendable, Identifiable {
 /// 宽容列表元素包装，避免单条任务字段异构导致整个下载列表解码失败。
 private struct NativeLossyDownloadTask: Decodable, Sendable {
   let value: NativeDownloadTask?
+
+  /// 单行失败只跳过该任务。
   init(from decoder: Decoder) throws {
     value = try? NativeDownloadTask(from: decoder)
   }
@@ -629,6 +666,7 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
       case mediaID = "media_id"
     }
 
+    /// 兼容数字及字符串媒体身份。
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       type = try? c.decodeIfPresent(String.self, forKey: .type)
@@ -648,6 +686,7 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
       }
     }
 
+    /// 将季、集的数字、列表和预格式化内容统一为展示文本。
     private static func decodeSeasonEpisode(
       _ container: KeyedDecodingContainer<CodingKeys>,
       forKey key: CodingKeys,
@@ -679,6 +718,8 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
 
   let downloader: String?
   let hash: String
+  let actionable: Bool
+  let settingsTarget: DownloadTaskTarget?
   let title: String?
   let name: String?
   let year: String?
@@ -692,6 +733,7 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
   let leftTime: String?
   let media: Media?
 
+  /// 只有服务器提供的任务身份可用于操作。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     downloader = try? c.decodeIfPresent(String.self, forKey: .downloader)
@@ -699,6 +741,10 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
     name = try? c.decodeIfPresent(String.self, forKey: .name)
     let rawHash = (try? c.decodeIfPresent(String.self, forKey: .hash))?
       .trimmingCharacters(in: .whitespacesAndNewlines)
+    settingsTarget = DownloadTaskTarget(downloader: downloader, hash: rawHash)
+    actionable =
+      rawHash?.isEmpty == false
+      && downloader?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     if let rawHash, !rawHash.isEmpty {
       hash = rawHash
     } else {
@@ -749,8 +795,8 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
     return nil
   }
 
-  /// 种子哈希作为唯一行标识。
-  var id: String { hash }
+  /// 同哈希可同时存在于不同实例，显示、进度和删除均按组合身份定位。
+  var id: String { "\(downloader ?? "")|\(hash)" }
 
   /// 是否处于暂停状态。
   var isPaused: Bool {
@@ -870,5 +916,260 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
     case dlspeed
     case leftTime = "left_time"
     case media
+  }
+}
+
+/// 卡片、编辑器和写入请求共用当前账号的权限要求。
+private let downloadManagement = PermissionRequirement(
+  category: .manage, feature: "manage.downloading")
+
+/// 由任务卡片进入的原生半屏编辑器。预览与保存使用独立动作，禁止并发写入。
+@MainActor
+private struct NativeTaskSettingsSheet: View {
+  let session: NativeSession
+  let target: DownloadTaskTarget
+  let title: String
+  let onSaved: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var model: DownloadTaskSettings?
+  @State private var busy = false
+  @State private var message = ""
+  @State private var category = ""
+  @State private var rename = false
+  @State private var preview: DownloadSourcePlan?
+  @State private var attempt = 0
+  @FocusState private var focused: Bool
+
+  /// 沿用设置页的标题栏、玻璃面板和原生表单，失败时保留当前输入。
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        CinematicBackground()
+        VStack(spacing: 0) {
+          if !message.isEmpty {
+            Text(message).font(.callout).foregroundStyle(.red)
+              .padding(.horizontal).padding(.top, 10)
+              .accessibilityIdentifier("native-task-feedback")
+          }
+          ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+              Text(title).font(.headline).lineLimit(2)
+              Text(target.downloader).font(.subheadline).foregroundStyle(.secondary)
+              if let model {
+                if model.client == .unknown {
+                  Text("此下载器暂不支持高级设置").foregroundStyle(.secondary)
+                } else {
+                  fields(model)
+                }
+              } else if !busy && !message.isEmpty {
+                Button("重新读取") { attempt += 1 }
+              }
+            }
+            .frame(maxWidth: 680, alignment: .leading).padding()
+            .disabled(busy)
+          }
+          .scrollDismissesKeyboard(.interactively)
+          .accessibilityIdentifier("native-task-editor")
+        }
+      }
+      .navigationTitle("任务设置").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("关闭") { dismiss() }.disabled(busy).accessibilityIdentifier("native-task-close")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          if busy {
+            ProgressView()
+          } else {
+            Button("保存") { Task { await save() } }
+              .disabled((try? model?.submission()) == nil)
+              .accessibilityIdentifier("native-task-save")
+          }
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("完成") { focused = false }
+        }
+      }
+    }
+    .nativeGlassSheet()
+    .interactiveDismissDisabled(busy)
+    .task(id: attempt) { await load() }
+  }
+
+  /// 按公开下载器类型只展示可用选项，限速始终与服务端同单位。
+  @ViewBuilder private func fields(_ current: DownloadTaskSettings) -> some View {
+    Text("速度与做种").font(.subheadline).foregroundStyle(.secondary)
+    CinematicPanel(padding: 14) {
+      VStack(spacing: 12) {
+        input(.download, "下载限速", hint: "0 不限速")
+        Divider()
+        input(.upload, "上传限速", hint: "0 不限速")
+        if current.supports(.ratio) {
+          Divider()
+          input(.ratio, "分享率上限", hint: "留空不修改")
+          Divider()
+          input(.minutes, "做种时长", hint: "留空不修改")
+        }
+      }
+    }
+    Text("保存位置与分类").font(.subheadline).foregroundStyle(.secondary)
+    CinematicPanel(padding: 14) {
+      VStack(alignment: .leading, spacing: 12) {
+        input(.path, "保存路径", hint: "下载器路径")
+        if current.supports(.category) {
+          Divider()
+          input(.category, "下载器分类", hint: "qBittorrent")
+        }
+        Divider()
+        classification(current)
+      }
+    }
+    Text("追加内容").font(.subheadline).foregroundStyle(.secondary)
+    CinematicPanel(padding: 14) {
+      VStack(spacing: 12) {
+        input(.tags, "新增标签", hint: "逗号或换行分隔")
+        if current.supports(.trackers) {
+          Divider()
+          input(.trackers, "新增 Tracker", hint: "每行一个地址")
+        }
+      }
+    }
+  }
+
+  /// 输入与错误提示紧邻，编辑保存位置时作废归类预览。
+  private func input(_ field: DownloadTaskSettings.Field, _ label: String, hint: String)
+    -> some View
+  {
+    let multi = field == .tags || field == .trackers
+    let text = Binding<String>(
+      get: { model?.draft[field] ?? "" },
+      set: { value in
+        guard !busy else { return }
+        model?.draft[field] = value
+        if field == .path { preview = nil }
+      })
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text(label).fixedSize(horizontal: true, vertical: false)
+        TextField(hint, text: text, axis: multi ? .vertical : .horizontal)
+          .lineLimit(multi ? 1...5 : 1...1).multilineTextAlignment(.trailing)
+          .autocorrectionDisabled().textInputAutocapitalization(.never).focused($focused)
+          .accessibilityLabel(label).accessibilityIdentifier("native-task-\(field.rawValue)")
+        if field == .download || field == .upload || field == .minutes {
+          Text(field == .minutes ? "分钟" : "KB/s").font(.footnote).foregroundStyle(.secondary)
+            .fixedSize()
+        }
+      }
+      if let problem = model?.problem(field) {
+        Text(problem).font(.caption).foregroundStyle(.red)
+      }
+    }
+  }
+
+  /// 显式展示移动和重命名目标，用户再次确认后才执行。
+  @ViewBuilder private func classification(_ current: DownloadTaskSettings) -> some View {
+    TextField("手动媒体分类（可选）", text: $category)
+      .focused($focused).onChange(of: category) { _ in preview = nil }
+      .accessibilityIdentifier("native-task-media-category")
+    if current.client == .qbittorrent {
+      Toggle("智能重命名根目录", isOn: $rename).onChange(of: rename) { _ in preview = nil }
+    }
+    Button("预览来源分类") { Task { await classify(nil) } }
+      .disabled(current.pathEdited).accessibilityIdentifier("native-task-preview")
+    if current.pathEdited {
+      Text("请先保存或撤销手动修改的路径").font(.caption).foregroundStyle(.secondary)
+    }
+    if let preview {
+      let report = preview.report
+      VStack(alignment: .leading, spacing: 6) {
+        if let value = report.category { Text("分类  \(value)") }
+        Text("当前  \(report.currentSavePath)")
+        Text("目标  \(report.targetSavePath)").accessibilityIdentifier("native-task-target")
+        if rename, let root = report.proposedRootName { Text("根目录  \(root)") }
+      }.font(.footnote).textSelection(.enabled)
+      if report.changed {
+        Button("确认执行来源分类") { Task { await classify(preview) } }
+          .accessibilityIdentifier("native-task-execute")
+      } else {
+        Text("目录无需调整").font(.caption)
+      }
+    }
+  }
+
+  /// 在同一登录代次重读实例目录和任务，任何一项失败都不开放空表单。
+  private func load() async {
+    guard !busy else { return }
+    busy = true
+    message = ""
+    defer { busy = false }
+    do {
+      let clients = try await session.request(
+        APIEndpoint(path: ["download", "clients"]), as: [[String: JSONValue]].self,
+        requiring: downloadManagement
+      ).value
+      let rows = try await session.request(
+        target.listEndpoint(), as: [[String: JSONValue]].self, requiring: downloadManagement
+      ).value
+      model = try DownloadTaskSettings(target: target, clients: clients, tasks: rows)
+    } catch { message = "无法确认任务设置，请刷新后重试" }
+  }
+
+  /// 只重试未获成功回执的项目，整体业务失败时也处理已完成项。
+  private func save() async {
+    guard !busy, var current = model, let patch = try? current.submission() else { return }
+    busy = true
+    focused = false
+    preview = nil
+    defer { busy = false }
+    do {
+      let receipt = try await session.request(
+        patch.endpoint, as: DownloadTaskSettings.Receipt.self, requiring: downloadManagement
+      ).value
+      let failures = try current.accept(receipt, for: patch)
+      model = current
+      if failures.isEmpty {
+        onSaved()
+        dismiss()
+      } else {
+        let names = [
+          "tags": "标签", "trackers": "Tracker", "save_path": "保存路径", "category": "分类",
+          "limits": "限速与做种",
+        ]
+        message = failures.compactMap { names[$0] }.joined(separator: "、") + "未保存，请重试"
+      }
+    } catch { message = "未能确认保存结果，请检查任务后重试" }
+  }
+
+  /// 预览条件改变、保存路径冲突或执行失败后均需重新预览。
+  private func classify(_ plan: DownloadSourcePlan?) async {
+    guard !busy, var current = model, !current.pathEdited, plan == nil || plan == preview else {
+      return
+    }
+    busy = true
+    focused = false
+    message = ""
+    preview = nil
+    defer { busy = false }
+    do {
+      let endpoint = try DownloadSourcePlan.endpoint(
+        target: target, category: category, rename: rename, confirming: plan)
+      let report = try await session.request(
+        endpoint, as: DownloadSourcePlan.Report.self, requiring: downloadManagement
+      ).value
+      if let plan {
+        try current.accept(report, for: plan)
+        model = current
+        onSaved()
+        if (try? current.submission()) == nil
+          && !DownloadTaskSettings.Field.allCases.contains(where: { current.problem($0) != nil })
+        {
+          dismiss()
+        }
+      } else {
+        preview = try DownloadSourcePlan(
+          target: target, category: category, rename: rename, report: report)
+      }
+    } catch { message = "未能确认归类结果，请检查任务后重新预览" }
   }
 }

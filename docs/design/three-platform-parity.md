@@ -18,7 +18,7 @@
 | F03 全局搜索和订阅策略 | Web AccountSettingSubscribe、AccountSettingSearch，鸿蒙多名称开关 | [#214](https://github.com/jxxghp/MoviePilot-App/pull/214) 对齐订阅补全策略、周期、多名称、本地检查及字幕，按变更项保存。保留部分失败重试验收 | 智能、全量、单页和洗版强制全量。修改一项只提交一项。四种站点范围互不污染 |
 | F04 账号与权限 | iOS NativeUsersPage、鸿蒙 SettingsPages、Web UserAddEditDialog | [#216](https://github.com/jxxghp/MoviePilot-App/pull/216) 为 Android 新增成员编辑。三端按[用户表单](../../shared/forms/user.json)提供昵称、八个渠道、四类和十三项功能权限，保留隐藏项及插件权限 | 只改邮箱再读回，保留未改的资料、权限、二次验证状态。确认管理员和当前用户保护 |
 | F05 下载器配置 | Web DownloaderInfoDialog、iOS NativeSettingsHubPage | 三端补齐 qBittorrent 的 API Key、分类、顺序、强制启动、首尾分块、.!qB 后缀及 Transmission 的 .part 后缀。映射按公开存储实例和类型目录选择，保留未知引用 | 已核实 sequentail、类型切换、改名、默认交接和清空。待验证真实下载器全局后缀变化 |
-| F06 下载任务操作 | Android DownloadTaskSettingsDialog 和 Web 同名组件 | iOS、鸿蒙补高级编辑。启停、删除独立验收 | 按下载器与 hash 定位。单独测试上下行限速、分享率、做种时长、保存位置预览、分类、标签、Tracker、逐项失败重试 |
+| F06 下载任务操作 | Android DownloadTaskSettingsDialog 和 Web 同名组件 | iOS 已完成高级编辑与逐项失败重试模拟器验收；鸿蒙仍待接入。启停、删除独立验收 | 按下载器与 hash 定位。单独测试上下行限速、分享率、做种时长、保存位置预览、分类、标签、Tracker、逐项失败重试 |
 | F07 媒体服务器 | Web MediaServerInfoDialog、鸿蒙与 iOS 分类型表单 | Android 缺 Navidrome、MediaVault 选项，部分账号型服务仍展示 API Key。三端核对专用字段、同步库和实例周期。iOS 清空播放地址仍可能保留旧值 | 按类型切换、保留未知字段、清空与重新读取、实际同步范围和播放路由 |
 | F08 站点与站点系统配置 | Web SiteAddEditDialog、AccountSettingSite，iOS NativeSitesPage | Android、鸿蒙补超时、指定下载器、API Key 和 Token 编辑。三端核对 limit_interval、limit_count、limit_seconds、站点数据刷新、搜索页数与 CookieCloud 等设置 | 分别测合法零、空值、优先级和单字段更新。旧值只依照显式操作清除 |
 | F09 高级系统设置与来源 | iOS NativeSystemSettingsPage、鸿蒙高级设置、Web 系统设置 | Android systemSettings 落到媒体来源。iOS 有页面但普通菜单缺入口，单选来源和有序多选冲突。鸿蒙有普通入口，深链落点待跑。核查代理、DoH、来源、更新、日志、备份、模块、助手、音频与推荐 | 与 R12 共同验收。按后端目录分页比对可编辑项，区分只读、专用授权和受限配置。保留未知来源和顺序 |
