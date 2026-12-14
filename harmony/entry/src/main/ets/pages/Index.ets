@@ -1167,6 +1167,7 @@ struct Index {
         if (this.canUsePermissionCategory('subscribe')) {
           HarmonySubscriptionsPage({
             showBack: false,
+            canAdmin: this.canUsePermissionCategory('admin'),
             initialMode: 'mine',
             onOpenCalendar: () => {
               this.pushRoute('calendar');

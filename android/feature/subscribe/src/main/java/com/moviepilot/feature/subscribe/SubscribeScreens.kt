@@ -243,15 +243,36 @@ fun SubscriptionsScreen(
         directory = directory,
         resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
     )
-    var editingItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    val canAdmin = avatarSession?.permissions?.admin == true
+    val editor = remember(avatarScope, canAdmin, musicFeatureEnabled) {
+        val initialMusicEnabled = musicFeatureEnabled
+        SubscriptionRuleEditor(canAdmin, initialMusicEnabled) {
+            val latest = repository.session.value as? SessionState.Authenticated
+            latest != null && latest.permissions.admin == canAdmin &&
+                repository.musicEnabled.value == initialMusicEnabled && currentAvatarScope === avatarScope &&
+                avatarScope.matches(repository, latest.serverUrl, latest.token, latest.identity)
+        }
+    }
+
+    /** 快捷入口和卡片长按均等待服务端详情，读取失败时不挂载空表单。 */
+    fun openRules(type: String, id: Int? = null) {
+        if (!repository.allowsMediaType(type)) return
+        scope.launch {
+            val opened = editor.open(type, id) {
+                if (id == null) repository.fetchDefaultSubscribeConfig(type).getOrNull()
+                else repository.fetchSubscriptionDetail(id)
+            }
+            if (!opened) editor.error?.let { snackbar?.showSnackbar(it) }
+        }
+    }
+
     var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
-    var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var actionSheetSub by remember(avatarScope) { mutableStateOf<SubscribeItemDto?>(null) }
     var searchingSubId by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(musicFeatureEnabled) {
         if (!musicFeatureEnabled) {
             if (selectedCategory == "music") selectedCategory = "all"
-            if (editingItem?.type == "音乐") editingItem = null
             if (viewingFilesItem?.type == "音乐") viewingFilesItem = null
             if (actionSheetSub?.type == "音乐") actionSheetSub = null
         }
@@ -291,6 +312,7 @@ fun SubscriptionsScreen(
 
     // 唯一目录读取入口：owner 更新只向同一协程送入快照，不取消/重启在途读取；头像水合不触发重读。
     LaunchedEffect(avatarScope) {
+        /** 仅允许同一登录实例接收头像目录。 */
         fun isCurrentAvatarScope(): Boolean {
             val latest = repository.session.value as? SessionState.Authenticated
             return currentAvatarScope === avatarScope && avatarScope.matches(
@@ -318,6 +340,7 @@ fun SubscriptionsScreen(
         if (foregroundRevision > 0) autoReloadIfNeeded()
     }
 
+    /** 同一时刻仅触发一次订阅搜索。 */
     fun triggerSubSearch(sub: SubscribeItemDto) {
         if (!repository.resourceSearchEnabled.value) return
         if (searchingSubId != null) return
@@ -337,6 +360,7 @@ fun SubscriptionsScreen(
         }
     }
 
+    /** 切换暂停状态并保留撤销操作。 */
     fun toggleSubWithUndo(sub: SubscribeItemDto) {
         val prevState = sub.state
         val nextState = if (prevState == "S") "R" else "S"
@@ -372,6 +396,27 @@ fun SubscriptionsScreen(
             )
         },
         actions = {
+            if (editor.defaultTypes.isNotEmpty()) {
+                var expanded by remember(editor) { mutableStateOf(false) }
+                Box {
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.FilterList,
+                        contentDescription = "默认订阅规则",
+                        onClick = { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        editor.defaultTypes.forEach { type ->
+                            DropdownMenuItem(
+                                text = { Text("${type}默认订阅规则") },
+                                onClick = {
+                                    expanded = false
+                                    openRules(type)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.History,
                 contentDescription = "订阅历史",
@@ -754,7 +799,7 @@ fun SubscriptionsScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     actionSheetSub = null
-                                    editingItem = target
+                                    openRules(target.type, target.id)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -811,33 +856,35 @@ fun SubscriptionsScreen(
     }
 
     // 分组订阅编辑玻璃弹窗
-    editingItem?.let { current ->
+    editor.draft?.let { current ->
         SubscribeEditorSheet(
             item = current,
             repository = repository,
-            onDismiss = { editingItem = null },
+            isDefaultRule = current.id == 0,
+            isSaving = editor.saving,
+            saveError = editor.error,
+            onDismiss = editor::dismiss,
             onOpenFiles = if (current.id > 0) {
                 {
-                    editingItem = null
+                    editor.dismiss()
                     viewingFilesItem = current
                 }
-            } else {
-                null
-            },
-            onDelete = {
-                editingItem = null
-                confirmDeleteItem = current
-            },
+            } else null,
+            onDelete = if (current.id > 0) {
+                {
+                    editor.dismiss()
+                    confirmDeleteItem = current
+                }
+            } else null,
             onSave = { updated ->
                 scope.launch {
-                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
-                    if (ok) {
-                        items = items.map { if (it.id == current.id) updated else it }
-                        editingItem = null
-                        snackbar?.showSnackbar("已保存「${updated.name}」订阅配置")
-                    } else {
-                        snackbar?.showSnackbar(msg)
-                    }
+                    val message = editor.save(
+                        updated,
+                        saveDefault = repository::saveDefaultSubscribeConfig,
+                        saveItem = { repository.createOrUpdateSubscriptionWithMessage(it, isUpdate = true) },
+                    ) ?: return@launch
+                    if (current.id > 0) items = items.map { if (it.id == current.id) updated else it }
+                    snackbar?.showSnackbar(message)
                 }
             },
         )
@@ -904,6 +951,7 @@ fun SubscribeEditorSheet(
     onDelete: (() -> Unit)? = null,
     isDefaultRule: Boolean = false,
     isSaving: Boolean = false,
+    saveError: String? = null,
     onSave: (SubscribeItemDto) -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
@@ -952,7 +1000,7 @@ fun SubscribeEditorSheet(
     var allDownloaders by remember { mutableStateOf<List<com.moviepilot.rustbridge.ServiceConfigDto>>(emptyList()) }
     var isLoadingOptions by remember { mutableStateOf(true) }
 
-    LaunchedEffect(resourceSearchEnabled) {
+    LaunchedEffect(resourceSearchEnabled, item.type) {
         if (!resourceSearchEnabled) {
             showSitesPicker = false
         }
@@ -997,7 +1045,7 @@ fun SubscribeEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                NativeAdaptivePill("取消", selected = false, onClick = onDismiss)
+                NativeAdaptivePill("取消", selected = false, onClick = { if (!isSaving) onDismiss() })
                 Text(
                     text = if (isDefaultRule) {
                         "默认订阅规则 · ${item.type}"
@@ -1062,11 +1110,14 @@ fun SubscribeEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
 
+            if (!saveError.isNullOrBlank()) {
+                Text(saveError, color = colors.danger, fontSize = 14.sp)
+            }
             if (!isDefaultRule && onOpenFiles != null) {
                 CinematicPanel(
                     padding = 14.dp,
                     showsShadow = false,
-                    modifier = Modifier.clickable(onClick = onOpenFiles),
+                    modifier = Modifier.clickable(enabled = !isSaving, onClick = onOpenFiles),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1394,6 +1445,7 @@ fun SubscribeEditorSheet(
             if (!isDefaultRule && onDelete != null) {
                 Button(
                     onClick = onDelete,
+                    enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.danger.copy(alpha = 0.16f),
                         contentColor = colors.danger,

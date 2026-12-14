@@ -1265,6 +1265,9 @@ struct NativeSubscribeEditorSheet: View {
         let detail = try await session.request(
           detailEndpoint, as: NativeSubscribeDetailRaw.self, requiring: .init(category: .subscribe)
         ).value
+        guard detail.id == subID, let type = detail.type, !type.isEmpty else {
+          throw APIError.invalidResponse
+        }
         snapshot = NativeSubscribeDetailDraft(raw: detail).normalizedFilterOptions()
       case .create(let seed):
         let key = Self.defaultConfigSettingKey(for: seed.mediaType)
@@ -1404,7 +1407,7 @@ struct NativeSubscribeEditorSheet: View {
           method: .post,
           body: body
         )
-        try await session.perform(endpoint)
+        try await session.perform(endpoint, requiring: .init(category: .admin))
       }
       try Task.checkCancellation()
       loaded = draft
@@ -1664,6 +1667,7 @@ private struct NativeSubEpisodeGroupOption: Decodable, Sendable, Identifiable {
 
 /// 单条详情与默认规则共用的服务端订阅字段。
 private struct NativeSubscribeDetailRaw: Decodable, Sendable {
+  let id: Int?
   let type: String?
   let mediaSource: String?
   let mediaID: String?
@@ -1694,9 +1698,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   let minBitDepth: Int?
   let minSampleRate: Int?
 
-  /// 映射剧集分组接口字段及其兼容命名。
+  /// 映射单条订阅与默认规则的服务端字段。
   private enum CodingKeys: String, CodingKey {
-    case type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
+    case id, type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
     case mediaSource = "media_source"
     case mediaID = "media_id"
     case bestVersion = "best_version"
@@ -1721,6 +1725,7 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   /// 兼容历史标志位与不同来源的媒体编号。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try? c.decode(Int.self, forKey: .id)
     type = try? c.decode(String.self, forKey: .type)
     mediaSource = try? c.decode(String.self, forKey: .mediaSource)
     if let strMid = try? c.decode(String.self, forKey: .mediaID) {

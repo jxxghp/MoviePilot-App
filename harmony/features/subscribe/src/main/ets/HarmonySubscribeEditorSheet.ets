@@ -124,6 +124,8 @@ export struct HarmonySubscribeEditorSheet {
 
   @Prop item: MpSubscribeItem;
   @Prop isDefaultRule: boolean = false;
+  @Prop enableFiles: boolean = false;
+  onOpenFiles: (target: MpSubscribeItem) => void = () => {};
   onDismiss: () => void = () => {};
   onSaved: (updated: MpSubscribeItem, message: string) => void = () => {};
   onDeleted: (deleted: MpSubscribeItem) => void = () => {};
@@ -167,7 +169,9 @@ export struct HarmonySubscribeEditorSheet {
   aboutToAppear(): void {
     if (!MoviePilotRepository.allowsMediaType(this.item.type)) { this.onDismiss(); return; }
     this.hydrateFromItem();
-    this.loadAuxiliaryOptions();
+    this.loadAuxiliaryOptions().catch(() => {
+      this.errorTip = '部分可选项读取失败，保留原有选择';
+    });
   }
 
   /** 撤销已经打开的音乐编辑器，原订阅与草稿不写回服务器。 */
@@ -393,6 +397,35 @@ export struct HarmonySubscribeEditorSheet {
 
       Scroll() {
         Column({ space: 14 }) {
+          if (this.enableFiles && !this.isDefaultRule && this.item.id > 0) {
+            Column() {
+              CinematicPanel({ panelPadding: 13, cornerRadius: 16, interactive: true }) {
+                Row({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.folder'))
+                    .fontSize(17)
+                    .fontColor([this.accentHex])
+                  Column({ space: 2 }) {
+                    Text('查看订阅文件详情')
+                      .fontSize(14.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(mpPrimaryText(this.isDark))
+                    Text('查看各集已下载种子文件、媒体库入库路径与一键播放')
+                      .fontSize(11.5)
+                      .fontColor(mpSecondaryText(this.isDark))
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  SymbolGlyph($r('sys.symbol.chevron_forward'))
+                    .fontSize(14)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .enabled(!this.isSaving && !this.deletingSubscribe)
+            .onClick(() => { this.onOpenFiles(this.item); })
+          }
           if (!this.isDefaultRule && (this.resourceSearchEnable || this.item.type === '电视剧')) {
             HarmonyFormSectionHeader({
               title: this.item.type === '电视剧'

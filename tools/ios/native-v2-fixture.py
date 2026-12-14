@@ -401,7 +401,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
-                    "music-disabled-refreshed",
+                    "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-resume", "agent-callback-claimed",
@@ -478,6 +478,12 @@ class NativeHandler(BaseHTTPRequestHandler):
                             "completed_episode": 9, "best_version": 0,
                         },
                     ]
+                    if mode == "music-subscription":
+                        profile["sub_items"] = [{
+                            "id": 703, "name": "合成专辑", "year": "2026", "type": "音乐",
+                            "media_source": "musicbrainz", "media_id": "album-703", "state": "R",
+                            "music_type": "album", "audio_format": "WMA", "min_sample_rate": 88200,
+                        }]
                     profile["downloads"] = [
                         {
                             "downloader": "Qbittorrent", "hash": "abc123def456",
