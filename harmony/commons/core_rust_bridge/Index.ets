@@ -184,7 +184,7 @@ export {
   MpMusicTrackItem,
   MpMusicAlbumDetail,
   MpMusicArtistDetail,
-  MpServiceConfig,
+  MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
   downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryConfig,
   MpStorageConfig,
@@ -299,3 +299,6 @@ export { NativePasskeyAuthenticator } from './src/main/ets/api/NativePasskeyAuth
 export { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './src/main/ets/api/NativePasskeyProtocol';
 
 export { userChannels, userCategories, userFeatures } from './src/main/ets/api/UserFormOptions';
+
+export { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload }
+  from './src/main/ets/api/DownloadTaskSettings';

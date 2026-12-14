@@ -3268,7 +3268,8 @@ struct NativeMediaServersManagePage: View {
               Button("重试读取媒体服务器列表") { Task { await load() } }
                 .frame(maxWidth: .infinity, minHeight: 60)
             }
-          } else if items.isEmpty {
+          } else if !items.contains(where: { policyStore.isMusicEnabled || $0.type != "navidrome" })
+          {
             CinematicPanel(padding: 16) {
               Text("暂无媒体服务器，点击右上角「+」新增 Emby、Jellyfin、Plex 或飞牛等服务。")
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -3309,6 +3310,7 @@ struct NativeMediaServersManagePage: View {
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .accessibilityIdentifier("native-mediaserver-row-\(idx)")
                   .contextMenu {
                     Button {
                       editingIndex = idx
@@ -3351,8 +3353,8 @@ struct NativeMediaServersManagePage: View {
       }
     }
     .sheet(isPresented: $showsCreateSheet) {
-      NativeMediaServerEditorSheet(initial: nil) { created in
-        Task { await saveItem(created, replaceAt: nil) }
+      NativeMediaServerEditorSheet(session: session, initial: nil) { created in
+        await persist(original: nil, draft: created)
       }
     }
     .sheet(
@@ -3362,13 +3364,13 @@ struct NativeMediaServersManagePage: View {
     ) {
       if let idx = editingIndex, items.indices.contains(idx) {
         NativeMediaServerEditorSheet(
-          initial: items[idx],
+          session: session, initial: items[idx],
           onDelete: {
             editingIndex = nil
             pendingDeleteIndex = idx
           }
         ) { updated in
-          Task { await saveItem(updated, replaceAt: idx) }
+          await persist(original: items[idx], draft: updated)
         }
       }
     }
@@ -3380,7 +3382,8 @@ struct NativeMediaServersManagePage: View {
     ) {
       Button("删除", role: .destructive) {
         if let idx = pendingDeleteIndex, items.indices.contains(idx) {
-          Task { await deleteAt(idx) }
+          let target = items[idx]
+          Task { _ = await persist(original: target, draft: nil) }
         }
       }
       Button("取消", role: .cancel) {}
@@ -3397,12 +3400,7 @@ struct NativeMediaServersManagePage: View {
     hasLoaded = false
     defer { isLoading = false }
     do {
-      let ep = try APIEndpoint(path: ["system", "setting", "MediaServers"])
-      items =
-        try await session.request(
-          ep, as: NativeSettingValue<[NativeMediaServerConf]>.self,
-          requiring: .init(category: .admin)
-        ).value.value ?? []
+      items = try await readServers()
       hasLoaded = true
       feedback = nil
     } catch {
@@ -3410,37 +3408,41 @@ struct NativeMediaServersManagePage: View {
     }
   }
 
-  /// 基于已加载的完整列表生成修改，保留其它服务配置。
-  private func saveItem(_ item: NativeMediaServerConf, replaceAt idx: Int?) async {
-    var next = items
-    if let idx, next.indices.contains(idx) { next[idx] = item } else { next.append(item) }
-    await persist(
-      next, successMessage: idx == nil ? "已新增媒体服务器「\(item.name)」。" : "已保存媒体服务器「\(item.name)」。")
+  /// 写入前重新读取完整列表，保留隐藏实例和并发更新。
+  private func readServers() async throws -> [NativeMediaServerConf] {
+    let ep = try APIEndpoint(path: ["system", "setting", "MediaServers"])
+    let rows =
+      try await session.request(
+        ep, as: NativeSettingValue<[NativeMediaServerConf]>.self,
+        requiring: .init(category: .admin)
+      ).value.value ?? []
+    return try NativeMediaServerConf.updating(rows, original: nil, draft: nil)
   }
 
-  /// 删除明确选中的已加载配置，未读取列表时不执行。
-  private func deleteAt(_ idx: Int) async {
-    guard hasLoaded, items.indices.contains(idx) else { return }
-    var next = items
-    let removed = next.remove(at: idx)
-    await persist(next, successMessage: "已删除媒体服务器「\(removed.name)」。")
-  }
-
-  /// 仅在完整列表可用时串行提交全量配置，禁止读取失败后的新增覆盖服务端列表。
-  private func persist(_ next: [NativeMediaServerConf], successMessage: String) async {
-    guard hasLoaded, !isLoading, !isSaving else { return }
+  /// 只更新原始快照仍匹配的服务器，失败留在编辑器中。
+  private func persist(original: NativeMediaServerConf?, draft: NativeMediaServerConf?) async
+    -> Bool
+  {
+    guard hasLoaded, !isLoading, !isSaving else { return false }
     isSaving = true
     defer { isSaving = false }
     do {
-      let body = try JSONEncoder().encode(next)
+      let rows = try await readServers()
+      guard
+        policyStore.isMusicEnabled || (original?.type != "navidrome" && draft?.type != "navidrome")
+      else { return false }
+      let next = try NativeMediaServerConf.updating(rows, original: original, draft: draft)
       let ep = try APIEndpoint(
-        path: ["system", "setting", "MediaServers"], method: .post, body: body)
-      try await session.perform(ep, requiring: .init(category: .admin))
+        path: ["system", "setting", "MediaServers"], method: .post,
+        body: JSONEncoder().encode(next))
+      _ = try await session.request(ep, as: JSONValue.self, requiring: .init(category: .admin))
       items = next
       NativePageDataCache.shared.remove("settingsHub|overview.v2", session: session)
-      feedback = (false, successMessage)
+      feedback = (false, draft == nil ? "已删除媒体服务器。" : "已保存媒体服务器。")
+      return true
     } catch {
-      feedback = (true, "保存媒体服务器配置失败。")
+      feedback = (true, "操作失败，请核对名称或刷新后重试。")
+      return false
     }
   }
 }
@@ -3457,12 +3459,13 @@ private struct NativeMediaServerEditorSheet: View {
     NativeBrandChoiceItem(id: "ugreen", title: "绿联影视"),
     NativeBrandChoiceItem(id: "zspace", title: "极空间"),
     NativeBrandChoiceItem(id: "navidrome", title: "Navidrome"),
-    NativeBrandChoiceItem(id: "mediavault", title: "MediaVault"),
+    NativeBrandChoiceItem(id: "mediavault", title: "Vyo"),
   ]
 
+  let session: NativeSession
   let initial: NativeMediaServerConf?
   var onDelete: (() -> Void)? = nil
-  let onSave: (NativeMediaServerConf) -> Void
+  let onSave: (NativeMediaServerConf) async -> Bool
 
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -3476,12 +3479,35 @@ private struct NativeMediaServerEditorSheet: View {
   @State private var password: String
   @State private var token: String
 
+  @State private var interval: String
+  @State private var libraries: [String]
+  @State private var available: [String: String] = [:]
+  @State private var libraryNotice = ""
+  @State private var error = ""
+  @State private var saving = false
+  @State private var accessCode: String
+  @State private var mode: String
+  @State private var scan: String
+  @State private var verifySSL: Bool
+  @State private var timeout: String
+
+  /// 初始化服务端原值并保留未加载的库选择。
   init(
-    initial: NativeMediaServerConf?,
+    session: NativeSession, initial: NativeMediaServerConf?,
     onDelete: (() -> Void)? = nil,
-    onSave: @escaping (NativeMediaServerConf) -> Void
+    onSave: @escaping (NativeMediaServerConf) async -> Bool
   ) {
+    self.session = session
     self.initial = initial
+    _interval = State(initialValue: initial?.interval ?? "")
+    _libraries = State(initialValue: initial?.libraries ?? ["all"])
+    _accessCode = State(initialValue: initial?.configString("access_code") ?? "")
+    _mode = State(initialValue: Self.connectionMode(initial))
+    _scan = State(initialValue: Self.scanMode(initial))
+    _verifySSL = State(initialValue: initial?.config["verify_ssl"] != .bool(false))
+    _timeout = State(
+      initialValue: (try? NativeMediaServerConf.numericText(
+        initial?.config["timeout"], fallback: "30")) ?? "30")
     self.onDelete = onDelete
     self.onSave = onSave
     _name = State(initialValue: initial?.name ?? "")
@@ -3513,7 +3539,7 @@ private struct NativeMediaServerEditorSheet: View {
                 },
                 selection: $type,
                 columns: 3
-              )
+              ).onChange(of: type) { changeType($0) }
             }
 
             CinematicPanel(padding: 0) {
@@ -3531,20 +3557,12 @@ private struct NativeMediaServerEditorSheet: View {
                 rowField("服务地址", placeholder: "http://192.168.1.2:8096", text: $host)
                 CinematicFormDivider()
                 rowField("外网地址", placeholder: "可选播放地址", text: $playHost)
-                if type == "emby" || type == "jellyfin" {
-                  CinematicFormDivider()
-                  rowSecureField("API Key", placeholder: "密钥", text: $apiKey)
-                } else if type == "plex" {
-                  CinematicFormDivider()
-                  rowSecureField("Token", placeholder: "X-Plex-Token", text: $token)
-                } else {
-                  CinematicFormDivider()
-                  rowField("用户名", placeholder: "登录账号", text: $username)
-                  CinematicFormDivider()
-                  rowSecureField("密码", placeholder: "登录密码", text: $password)
-                }
+                  .accessibilityIdentifier("native-mediaserver-play")
+                connectionFields
               }
             }
+            Text("媒体库同步").font(.subheadline).foregroundStyle(.secondary)
+            syncFields
 
             if let onDelete {
               CinematicPanel(padding: 0) {
@@ -3562,6 +3580,8 @@ private struct NativeMediaServerEditorSheet: View {
           }
           .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
         }
+        .accessibilityIdentifier("native-mediaserver-editor-scroll")
+        .scrollDismissesKeyboard(.immediately)
       }
       .navigationTitle(initial == nil ? "新增媒体服务器" : "编辑媒体服务器")
       .navigationBarTitleDisplayMode(.inline)
@@ -3572,41 +3592,187 @@ private struct NativeMediaServerEditorSheet: View {
             .tint(.primary)
         }
         ToolbarItem(placement: .topBarTrailing) {
-          Button("保存") {
-            var config = initial?.config ?? [:]
-            config["host"] = .string(host.trimmingCharacters(in: .whitespacesAndNewlines))
-            if !playHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              config["play_host"] = .string(
-                playHost.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-            if type == "emby" || type == "jellyfin" {
-              config["apikey"] = .string(apiKey)
-            } else if type == "plex" {
-              config["token"] = .string(token)
-            } else {
-              config["username"] = .string(username)
-              config["password"] = .string(password)
-            }
-            let updated = NativeMediaServerConf(
-              name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-              type: type,
-              enabled: enabled,
-              syncLibraries: initial?.syncLibraries ?? ["all"],
-              syncInterval: initial?.syncInterval,
-              config: config
-            )
-            onSave(updated)
-            dismiss()
-          }
-          .fontWeight(.semibold)
-          .tint(.primary)
-          .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+          Button("保存") { Task { await save() } }
+            .accessibilityIdentifier("native-mediaserver-save")
+            .fontWeight(.semibold).tint(.primary)
+            .disabled(
+              saving || name.trimmingCharacters(in: .whitespaces).isEmpty
+                || host.trimmingCharacters(in: .whitespaces).isEmpty)
         }
       }
+      .disabled(saving)
+      .task(id: type) { await loadLibraries() }
+      .onChange(of: policyStore.isMusicEnabled) { enabled in
+        if !enabled && (type == "navidrome" || initial?.type == "navidrome") { dismiss() }
+      }
     }
+    .alert("媒体服务器", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+      Button("好") { error = "" }
+    } message: {
+      Text(error)
+    }
+    .interactiveDismissDisabled(saving)
     .nativeGlassSheet()
   }
 
+  /// 服务器类型变化时隔离凭据与库范围，切回原类型可恢复已保存内容。
+  private func changeType(_ selected: String) {
+    let source = initial?.type == selected ? initial : nil
+    username = source?.configString("username") ?? ""
+    password = source?.configString("password") ?? ""
+    token = source?.configString("token") ?? ""
+    apiKey = source?.configString("apikey") ?? ""
+    accessCode = source?.configString("access_code") ?? ""
+    timeout =
+      (try? NativeMediaServerConf.numericText(source?.config["timeout"], fallback: "30")) ?? "30"
+    mode = Self.connectionMode(source)
+    scan = Self.scanMode(source)
+    verifySSL = source?.config["verify_ssl"] != .bool(false)
+    libraries = source?.libraries ?? ["all"]
+    available = [:]
+    error = ""
+  }
+
+  /// 兼容既有绿联连接别名，未配置的新实例使用内部接口。
+  private static func connectionMode(_ source: NativeMediaServerConf?) -> String {
+    switch source?.configString("mode").lowercased() {
+    case "media-server", "media_server", "media_service", "emby": return "media_service"
+    case "internal", "ugreen": return "internal"
+    default: return source?.configString("host").isEmpty == false ? "auto" : "internal"
+    }
+  }
+
+  /// 未指定扫描模式时使用 Web 的补充缺失默认值。
+  private static func scanMode(_ source: NativeMediaServerConf?) -> String {
+    source?.scanMode ?? "supplement_missing"
+  }
+
+  /// 按原始服务名读取库目录，加载失败不改变现有选择。
+  private func loadLibraries() async {
+    available = [:]
+    guard let initial, initial.type == type else {
+      libraryNotice = "保存后重新打开可选择媒体库"
+      return
+    }
+    guard type != "navidrome" || policyStore.isMusicEnabled else { return }
+    libraryNotice = ""
+    do {
+      let ep = try APIEndpoint(
+        path: ["mediaserver", "library"],
+        query: [URLQueryItem(name: "server", value: initial.name)]
+      )
+      let rows = try await session.request(
+        ep, as: [[String: JSONValue]].self, requiring: .init(category: .admin)
+      ).value
+      guard !Task.isCancelled, type == initial.type else { return }
+      for row in rows {
+        let id: String
+        switch row["id"] == .null ? row["item_id"] : row["id"] ?? row["item_id"] {
+        case .string(let text): id = text
+        case .number(let n):
+          guard let number = Int(exactly: n) else { continue }
+          id = String(number)
+        default: continue
+        }
+        if case .string(let label) = row["name"], !id.isEmpty { available[id] = label }
+      }
+    } catch { if Task.isCancelled { return } }
+    if available.isEmpty { libraryNotice = "未获取到媒体库，保留原选择" }
+  }
+
+  /// 按服务类型生成配置并等待业务成功，失败保留草稿。
+  private func save() async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
+    let fields: [String: JSONValue] = [
+      "host": .string(host.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "play_host": .string(playHost.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "username": .string(username.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "password": .string(password), "apikey": .string(apiKey), "token": .string(token),
+      "timeout": .number(Double(Int(timeout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)),
+      "mode": .string(mode), "scan_mode": .string(scan), "verify_ssl": .bool(verifySSL),
+      "access_code": .string(accessCode),
+    ]
+    guard
+      let draft = try? NativeMediaServerConf(
+        original: initial, name: name, type: type, enabled: enabled,
+        interval: interval, libraries: libraries, fields: fields)
+    else {
+      error = "请检查服务类型、地址、同步间隔和超时时间"
+      return
+    }
+    if await onSave(draft) { dismiss() } else { error = "保存失败，请核对名称或刷新后重试" }
+  }
+
+  /// 账号型服务、密钥和专用连接参数分别展示。
+  @ViewBuilder private var connectionFields: some View {
+    if type == "emby" || NativeMediaServerConf.accounts.contains(type) {
+      CinematicFormDivider()
+      rowField("用户名", placeholder: "登录账号", text: $username)
+    }
+    if NativeMediaServerConf.accounts.contains(type) {
+      CinematicFormDivider()
+      rowSecureField("密码", placeholder: "登录密码", text: $password)
+    }
+    if NativeMediaServerConf.keys.contains(type) {
+      CinematicFormDivider()
+      rowSecureField("API Key", placeholder: "密钥", text: $apiKey)
+    }
+    if type == "trimemedia" {
+      CinematicFormDivider()
+      rowSecureField("访问码", placeholder: "可选", text: $accessCode)
+    }
+    if type == "plex" {
+      CinematicFormDivider()
+      rowSecureField("Token", placeholder: "X-Plex-Token", text: $token)
+      CinematicFormDivider()
+      rowField("超时（秒）", placeholder: "正整数", text: $timeout)
+    }
+    if type == "ugreen" {
+      CinematicFormDivider()
+      Picker("连接方式", selection: $mode) {
+        Text("NAS 内部接口").tag("internal")
+        Text("媒体库服务").tag("media_service")
+        Text("自动识别").tag("auto")
+      }.pickerStyle(.menu).padding(.horizontal, 16)
+      if mode != "media_service" {
+        Picker("扫描模式", selection: $scan) {
+          Text("新增与修改").tag("new_and_modified")
+          Text("补充缺失").tag("supplement_missing")
+          Text("全部覆盖").tag("full_override")
+        }.pickerStyle(.menu).padding(.horizontal, 16)
+      }
+      Toggle("验证 SSL 证书", isOn: $verifySSL).padding(.horizontal, 16).padding(.vertical, 10)
+    }
+  }
+
+  /// 库列表不可用时仍可显示并保留已有的库标识。
+  private var syncFields: some View {
+    CinematicPanel(padding: 0) {
+      VStack(alignment: .leading, spacing: 0) {
+        rowField("间隔（小时）", placeholder: "留空继承，0 关闭", text: $interval)
+        ForEach(
+          ["all"] + Set(available.keys).union(libraries).subtracting(["all"]).sorted(), id: \.self
+        ) { id in
+          CinematicFormDivider()
+          Toggle(
+            id == "all" ? "全部媒体库" : available[id] ?? id,
+            isOn: Binding(
+              get: { libraries.contains(id) },
+              set: { _ in libraries = NativeMediaServerConf.toggled(libraries, id: id) }
+            )
+          ).accessibilityIdentifier("native-mediaserver-library-\(id)")
+            .padding(.horizontal, 16).padding(.vertical, 10)
+        }
+        if !libraryNotice.isEmpty {
+          Text(libraryNotice).font(.caption).foregroundStyle(.secondary).padding(14)
+        }
+      }
+    }
+  }
+
+  /// 普通设置使用与下载器一致的输入行。
   private func rowField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     HStack(spacing: 12) {
       Text(label).font(.subheadline).frame(width: 82, alignment: .leading)
@@ -3617,6 +3783,7 @@ private struct NativeMediaServerEditorSheet: View {
     .padding(.horizontal, 15).padding(.vertical, 11)
   }
 
+  /// 认证信息使用安全输入。
   private func rowSecureField(_ label: String, placeholder: String, text: Binding<String>)
     -> some View
   {
@@ -4687,53 +4854,5 @@ private struct NativeBindingCodeData: Decodable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case code
     case expiresAt = "expires_at"
-  }
-}
-
-/// 媒体服务器列表及编辑器共用的配置快照。
-private struct NativeMediaServerConf: Codable, Sendable {
-  var name: String
-  var type: String
-  var enabled: Bool
-  var syncLibraries: [String]?
-  var syncInterval: Int?
-  var config: [String: JSONValue]
-
-  var hostSummary: String {
-    let h = configString("host")
-    return h.isEmpty ? "未配置地址" : h
-  }
-
-  func configString(_ key: String) -> String {
-    if case .string(let s) = config[key] { return s }
-    return ""
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case name, type, enabled, config
-    case syncLibraries = "sync_libraries"
-    case syncInterval = "sync_interval"
-  }
-
-  init(
-    name: String, type: String, enabled: Bool, syncLibraries: [String]?, syncInterval: Int?,
-    config: [String: JSONValue]
-  ) {
-    self.name = name
-    self.type = type
-    self.enabled = enabled
-    self.syncLibraries = syncLibraries
-    self.syncInterval = syncInterval
-    self.config = config
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    name = (try? c.decode(String.self, forKey: .name)) ?? ""
-    type = (try? c.decode(String.self, forKey: .type)) ?? "emby"
-    enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
-    syncLibraries = try? c.decode([String].self, forKey: .syncLibraries)
-    syncInterval = try? c.decode(Int.self, forKey: .syncInterval)
-    config = (try? c.decode([String: JSONValue].self, forKey: .config)) ?? [:]
   }
 }

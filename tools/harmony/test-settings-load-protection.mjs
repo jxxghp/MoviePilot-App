@@ -364,7 +364,7 @@ test('数组配置写前读取失败或结构损坏时，新增、编辑、删�
   const { repo, writes } = repository()
   const item = { name: 'synthetic', type: 'qbittorrent', host: 'http://synthetic', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}', downloader: { category: false, sequentail: false, forceResume: false, firstLastPiece: false, incompleteFilesExt: true, renamePartialFiles: true, mappings: [] } }
   const actions = [() => repo.saveDownloader(item, null, repo.settingsSessionGeneration()), () => repo.saveDownloader(item, 'old', repo.settingsSessionGeneration()), () => repo.deleteDownloader('old', '{"name":"old"}', repo.settingsSessionGeneration()),
-    () => repo.saveMediaServer(item, null), () => repo.saveMediaServer(item, 'old'), () => repo.deleteMediaServer('old'),
+    () => repo.saveMediaServer(item, null, repo.settingsSessionGeneration()), () => repo.saveMediaServer(item, 'old', repo.settingsSessionGeneration()), () => repo.deleteMediaServer('old', item.rawJson, repo.settingsSessionGeneration()),
     () => repo.saveNotificationChannel('new', 'telegram', true, null), () => repo.deleteNotificationChannel('old')]
   for (const failure of [...failures, response({ value: [null] }), response({ value: {} })]) {
     repo.get = async () => failure
@@ -385,7 +385,7 @@ test('服务数组嵌套配置或已知字段类型损坏时，编辑与删除�
     repo.get = async () => response({ value: [entry] })
     await assert.rejects(() => repo.saveDownloader(item, 'old', repo.settingsSessionGeneration()))
     await assert.rejects(() => repo.deleteDownloader('old', '{"name":"old"}', repo.settingsSessionGeneration()))
-    await assert.rejects(() => repo.saveMediaServer(item, 'old'))
+    await assert.rejects(() => repo.saveMediaServer(item, 'old', repo.settingsSessionGeneration()))
     assert.equal(writes.length, 0)
   }
   repo.get = async () => response({ value: [{ name: 'old', type: 'telegram', enabled: true,

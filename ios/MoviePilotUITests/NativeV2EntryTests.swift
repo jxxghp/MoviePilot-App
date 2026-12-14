@@ -4187,12 +4187,36 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(unknown.value as? String ?? "", "")
     capture("native-library-watch-badges")
     let before = try await stats()["a"]?["GET api/v1/mediaserver/browse"] ?? 0
+    let filters = try await stats()["a"]?["GET api/v1/mediaserver/filters"] ?? 0
     try await configure("a", mode: "watch-state-refreshed")
-    app.scrollViews.firstMatch.swipeDown()
+    // 搜索栏折叠时，系统会先用一次下拉展开搜索，再拉动正文触发刷新。
+    let scroll = app.scrollViews["native-mediaserver-library-scroll"].firstMatch
+    XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+    if !app.searchFields.firstMatch.exists || !app.searchFields.firstMatch.isHittable {
+      scroll.swipeDown()
+    }
+    let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.38))
+    let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.85))
+    start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+    // 系统回弹结束和异步请求并非同一时刻，先等实际请求完成。
+    for _ in 0..<40 {
+      let refreshed = try await stats()["a"] ?? [:]
+      if (refreshed["GET api/v1/mediaserver/filters"] ?? 0) > filters,
+        (refreshed["GET api/v1/mediaserver/browse"] ?? 0) > before
+      {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(200))
+    }
+    let refreshed = try await stats()["a"] ?? [:]
+    XCTAssertGreaterThan(
+      refreshed["GET api/v1/mediaserver/filters"] ?? 0, filters,
+      "浏览请求增量 \((refreshed["GET api/v1/mediaserver/browse"] ?? 0) - before)")
+    XCTAssertGreaterThan(refreshed["GET api/v1/mediaserver/browse"] ?? 0, before)
     let updated = NSPredicate(format: "value == %@", "还有 7 集未看")
     await fulfillment(of: [expectation(for: updated, evaluatedWith: pending)], timeout: 12)
+    capture("native-library-watch-badges-refreshed")
     let after = try await stats()
-    XCTAssertGreaterThan(after["a"]?["GET api/v1/mediaserver/browse"] ?? 0, before)
     XCTAssertEqual(after["unexpected"], [:])
     XCTAssertEqual(app.webViews.count, 0)
   }
@@ -4917,6 +4941,60 @@ final class NativeV2EntryTests: XCTestCase {
       XCTAssertEqual(counts["a"]?["ENV " + key], 1)
     }
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 走原生设置页核对库范围、零周期、播放地址清空和失败后的重试回读。
+  func testNativeMediaServerSyncRetryAndRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let entry = app.buttons["native-settings-mediaservers"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    let row = app.buttons["native-mediaserver-row-0"]
+    XCTAssertTrue(row.waitForExistence(timeout: 12))
+    tap(row, app: app)
+    let save = app.buttons["native-mediaserver-save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    capture("native-mediaserver-connection")
+    let play = app.textFields["native-mediaserver-play"]
+    reveal(play, app: app)
+    replacePlainText(play, with: "", app: app)
+    dismissKeyboard(app)
+    let tv = "native-mediaserver-library-lib-tv"
+    toggle(tv, to: true, app: app)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+    capture("native-mediaserver-sync")
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(app.alerts.buttons["好"].waitForExistence(timeout: 10))
+    app.alerts.buttons["好"].tap()
+    let failed = try await settingsWriteSnapshot()
+    XCTAssertTrue(failed.writes.isEmpty)
+    XCTAssertEqual(app.switches[tv].value as? String, "1")
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let result = try await settingsWriteSnapshot()
+    XCTAssertEqual(result.writes.compactMap { $0["key"] as? String }, ["MediaServers"])
+    let rows = try XCTUnwrap(result.values["MediaServers"] as? [[String: Any]])
+    let edited = try XCTUnwrap(rows.first)
+    let config = try XCTUnwrap(edited["config"] as? [String: Any])
+    XCTAssertEqual(edited["sync_interval"] as? Int, 0)
+    XCTAssertEqual(edited["sync_libraries"] as? [String], ["lib-tv"])
+    XCTAssertEqual(config["play_host"] as? String, "")
+    XCTAssertEqual(config["custom"] as? String, "keep")
+    XCTAssertEqual(edited["extension"] as? Int, 17)
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(entry, app: app)
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    tap(row, app: app)
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    reveal(app.switches[tv], app: app)
+    XCTAssertEqual(app.switches[tv].value as? String, "1")
+    XCTAssertEqual(app.switches["native-mediaserver-library-all"].value as? String, "0")
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// 实际打开原生编辑器，业务失败后保留草稿，核对重试回写和再次进入时的显示。
@@ -7221,12 +7299,8 @@ final class NativeV2EntryTests: XCTestCase {
 
   /// 媒体服务器原生浏览、三层详情（剧/季/集）、播前音轨/字幕选择与最近入库入口端到端验证。
   func testMediaServerBrowseAndThreeLevelDetail() async throws {
-    try await configure("a", mode: "mediaserver", reset: true)
-    let app = try cleanPicker()
-    connect("a", app: app)
-    enterCredentials("a", app: app)
-    tap(app.buttons["native-v2-login"], app: app)
-    XCTAssertTrue(tabButton("我的", app: app).waitForExistence(timeout: 15))
+    let app = try await signInToNativeBusiness(mode: "mediaserver")
+    defer { app.terminate() }
 
     // 1. 发现页展示「媒体库」与「最新入库」卡片
     let providerCard = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
@@ -7283,10 +7357,10 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/detail"] ?? 0, 3)
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/seasons"] ?? 0, 1)
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/season-episodes"] ?? 0, 1)
+    XCTAssertGreaterThanOrEqual(counts["a"]?["POST api/v1/mediaserver/notexists"] ?? 0, 3)
     XCTAssertTrue(
       counts["unexpected", default: [:]].isEmpty,
       "Unexpected requests: \(counts["unexpected"] ?? [:])")
-    app.terminate()
   }
 
   /// 原生三语即时切换；P8 默认切换后无须调试参数即可直接进入原生入口，且零 WebView。
@@ -7525,6 +7599,8 @@ final class NativeV2EntryTests: XCTestCase {
   private static let priorityScrollIdentifiers: [String] = [
     "native-task-editor",
     "native-user-editor-scroll", "native-downloader-editor-scroll",
+    "native-mediaserver-editor-scroll", "native-mediaserver-detail-scroll",
+    "native-mediaserver-library-scroll",
     "native-media-detail-scroll", "native-person-detail-scroll",
     "native-more-scroll", "native-diag-scroll", "native-appearance-scroll",
     "native-notification-settings-scroll", "native-widget-settings-scroll",
@@ -7602,7 +7678,14 @@ final class NativeV2EntryTests: XCTestCase {
     // 已处于当前安全视口内且可命中的控件直接返回，跳过昂贵的滚动容器扫描。
     if visible(element, app: app, scroll: nil) { return }
     // 键盘候选栏也是 CollectionView；正文继续取首个 Form，只有已打开选择弹层才取其末个 Form。
-    let scroll = resolveActiveScrollContainer(app)
+    // 发现页轮播的 CollectionView 会随封面移出窗口，媒体库入口只滚动纵向正文。
+    let scroll: XCUIElement
+    if element.exists && element.identifier.hasPrefix("native-discover-provider-library|") {
+      scroll = app.scrollViews["native-discover-page"].firstMatch
+      XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+    } else {
+      scroll = resolveActiveScrollContainer(app)
+    }
     for direction in [true, false] {
       for _ in 0..<12 {
         _ = dismissSystemPasswordSavePromptIfPresent(app)

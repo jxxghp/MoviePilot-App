@@ -75,6 +75,8 @@ function harness() {
   vm.runInNewContext(compiledTransport, {
     exports, Uint8Array, ArrayBuffer,
     require(name) {
+      // SSE 只走 NetworkKit，误入 PATCH 通道应直接暴露。
+      if (name === '@kit.RemoteCommunicationKit') return { rcp: {} }
       if (name === '@kit.NetworkKit') return { http }
       if (name === '@kit.CoreFileKit') return { fileIo: {} }
       if (name === '@kit.ArkTS') return { util }

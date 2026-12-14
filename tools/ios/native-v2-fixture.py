@@ -760,6 +760,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             if endpoint == "api/v1/message/agent/stream":
                 self.agent_stream_endpoint(name, body)
                 return
+            if endpoint == "api/v1/mediaserver/notexists":
+                self.media_coverage_endpoint(name, body)
+                return
             if endpoint == "api/v1/mediaserver/progress":
                 with self.server.lock:
                     self.server.profiles[name]["counts"]["POST api/v1/mediaserver/progress"] += 1
@@ -1355,6 +1358,26 @@ class NativeHandler(BaseHTTPRequestHandler):
             item_id = int(digits[-3:]) if len(digits) > 3 else int(digits)
             value = self.media(item_id, media_type, media_source=media_src, raw_id=raw_id)
         self.reply(200, {"success": True, "message": "", "data": value}, self.resource_headers(name))
+
+    def media_coverage_endpoint(self, name, body):
+        """核对原生剧、季、集详情的缺集查询，返回已完整入库的清单。"""
+        with self.server.lock:
+            mode = self.server.profiles[name]["mode"]
+        if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False})
+            return
+        try:
+            data = json.loads(body)
+        except (ValueError, TypeError):
+            data = None
+        if (not isinstance(data, dict) or data.get("media_source") != "themoviedb"
+                or data.get("media_id") != "103516" or data.get("type") != "电视剧"
+                or data.get("season") != 1 or not data.get("title")):
+            self.reply(422, {"success": False})
+            return
+        with self.server.lock:
+            self.server.profiles[name]["counts"]["POST api/v1/mediaserver/notexists"] += 1
+        self.reply(200, {"success": True, "message": "", "data": []})
 
     def media_status_endpoint(self, name, body):
         """按当前实例内存订阅集合回传轻量入库与订阅状态，不访问外部服务。"""
@@ -2080,7 +2103,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "config": {"host": "http://fixture.test", "custom": "keep", "incomplete_files_ext": True},
                 "path_mapping": [["smb:/data:a", "D:/movies"]], "extension": 17,
             }],
-            "MediaServers": [{"name": "Emby 主库", "type": "emby", "enabled": True, "default": True}],
+            "MediaServers": [{
+                "name": "Emby 主库", "type": "emby", "enabled": True, "default": True, "extension": 17,
+                "config": {"host": "https://fixture.test", "play_host": "https://play.test", "custom": "keep"},
+                "sync_interval": 0, "sync_libraries": ["all"],
+            }],
             "Notifications": [{"name": "合成推送", "type": "wechat", "enabled": True, "switchs": ["整理入库", "订阅通知"]}],
             "UserFilterRuleGroups": [{"name": "4K 优先", "media_type": "电影", "rule_string": "4K > 1080P"}],
             "CustomIdentifiers": ["合成剧集 => 合成追剧"],
@@ -3785,6 +3812,9 @@ export async function get(moduleName) {
     @staticmethod
     def mediaserver_fixture(endpoint, query, mode):
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
+        if endpoint == "api/v1/mediaserver/library" and query.get("server") == ["Emby 主库"]:
+            return [{"id": "lib-tv", "item_id": "browser-tv", "name": "电视剧集"},
+                    {"id": 71, "item_id": "browser-movies", "name": "精选电影"}]
         if mode == "multipart":
             if endpoint == "api/v1/mediaserver/clients":
                 return [{"name": "Emby", "type": "emby"}]
