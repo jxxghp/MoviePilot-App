@@ -370,6 +370,15 @@ data class DirectoryConfigDto(
     val renaming: Boolean = true,
     val scraping: Boolean = true,
     val notify: Boolean = true,
+    val mediaType: String = "",
+    val mediaCategoryId: String = "",
+    val mediaCategory: String = "",
+    val monitorMode: String = "fast",
+    val overwriteMode: String = "size",
+    val downloadTypeFolder: Boolean = false,
+    val downloadCategoryFolder: Boolean = false,
+    val libraryTypeFolder: Boolean = false,
+    val libraryCategoryFolder: Boolean = false,
     val rawJson: String = "",
 )
 

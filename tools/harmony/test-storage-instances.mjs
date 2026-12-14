@@ -234,33 +234,111 @@ test('重命名、新建目录和识别请求使用明确的查询字段并保�
 
 test('目录编辑合并最新扩展字段，未编辑兄弟目录和大整数原样保留，删除同样无损', async () => {
   const { repo } = repository()
+  Object.assign(repo, { isSuperuser: true, nativePasskeySessionGeneration: 7 })
   const raw = '[{"name":"旧目录","storage":"smb","library_storage":"smb","download_path":"/same","library_path":"/same","extra":9007199254740993},{"name":"兄弟","storage":"custom-drive","extra":9007199254740995}]'
   let current = raw
   repo.get = async () => ({ status: 200, body: `{"success":true,"data":{"value":${current}}}` })
   let saved
-  repo.postJson = async (segments, body) => { assert.equal(segments.join('/'), 'system/setting/Directories'); saved = parseNative(body); return { status: 200 } }
+  repo.postJson = async (segments, body) => { assert.equal(segments.join('/'), 'system/setting/Directories'); saved = parseNative(body); current = body; return { status: 200, body: '{"success":true}' } }
   const directories = await repo.fetchDirectories()
   assert.equal(directories[0].storage, 'smb')
+  assert.equal(directories[0].transferType, '')
+  assert.equal(directories[0].monitorType, '')
+  assert.equal(directories[0].scraping, false)
   assert.equal(parseNative(directories[0].rawJson).extra, 9007199254740993n)
   current = raw.replace('9007199254740993', '9007199254740997').replace('"storage":"smb"', '"new_field":true,"storage":"smb"')
-  await repo.saveDirectory({ ...directories[0], storage: home, libraryStorage: work, transferType: 'copy' }, '旧目录')
+  assert.equal(await repo.saveDirectory({ ...directories[0], storage: home, libraryStorage: work, transferType: 'copy' }, '旧目录', 7), true)
   assert.equal(saved[0].extra, 9007199254740997n)
   assert.equal(saved[0].new_field, true)
   assert.equal(saved[0].storage, home)
   assert.equal(saved[1].extra, 9007199254740995n)
-  await repo.deleteDirectory('旧目录')
+  assert.equal(await repo.deleteDirectory('旧目录', directories[0].rawJson, 7), false)
+  assert.equal(await repo.deleteDirectory('旧目录', (await repo.fetchDirectories())[0].rawJson, 7), true)
   assert.equal(saved.length, 1)
   assert.equal(saved[0].extra, 9007199254740995n)
 })
 
 test('目录读取失败或格式不完整时拒绝保存/删除，不用空数组覆盖其他账号数据', async () => {
   const { repo } = repository()
+  Object.assign(repo, { isSuperuser: true, nativePasskeySessionGeneration: 7 })
   repo.postJson = async () => { assert.fail('读取失败时不得写回') }
   for (const response of [{ status: 503, body: '{}' }, { status: 200, body: '{}' }, { status: 200, body: '{' }]) {
     repo.get = async () => response
-    await assert.rejects(() => repo.saveDirectory({ name: 'new', rawJson: '{}' }, null))
-    await assert.rejects(() => repo.deleteDirectory('old'))
+    await assert.rejects(() => repo.saveDirectory({ name: 'new', rawJson: '{}' }, null, 7))
+    await assert.rejects(() => repo.deleteDirectory('old', '{}', 7))
   }
+})
+
+test('存储整理方式只展示两端交集，关闭未配置项并拒绝失败回执', async () => {
+  const { repo } = repository()
+  Object.assign(repo, { isSuperuser: true, nativePasskeySessionGeneration: 7 })
+  const requests = []
+  repo.postJson = async (parts, body) => {
+    assert.equal(parts.join('/'), 'storage/manage')
+    const { target, action, params } = JSON.parse(body)
+    assert.equal(action, 'support_transtype')
+    assert.deepEqual(params, {})
+    requests.push(target)
+    const transtype = target === home ? { copy: '复制', link: '硬链接', move: '移动' } : { copy: '复制', link: '硬链接' }
+    return { status: 200, body: JSON.stringify({ success: target !== 'bad', data: { transtype } }) }
+  }
+  assert.equal(JSON.stringify(await repo.directoryTransfers(7, home, work)), JSON.stringify([['', '不整理'], ['copy', '复制']]))
+  assert.equal((await repo.directoryTransfers(7, home, home)).length, 4)
+  assert.deepEqual(requests, [home, work, home])
+  await assert.rejects(() => repo.directoryTransfers(7, home, 'bad'))
+  await assert.rejects(() => repo.directoryTransfers(8, home, work))
+  assert.equal(requests.length, 5)
+})
+
+test('目录只迁移唯一完整路径，拒绝同名替换、重复分类、未生效回执和失效会话', async () => {
+  const { repo } = repository()
+  Object.assign(repo, { isSuperuser: true, nativePasskeySessionGeneration: 7 })
+  const category = { id: 'Movie.A', name: '院线', media_type: '电影', path: ['华语', '院线'], enabled: true }
+  let rows = [category]
+  let current = [{ name: '旧目录', media_type: '电影', media_category: '华语/院线', download_path: '/films', priority: 0 }]
+  let writes = 0
+  let persist = false
+  repo.get = async parts => {
+    const data = parts.join('/') === 'media/classification/policy' ? { schema_version: 2, categories: rows } : { value: current }
+    return { status: 200, body: JSON.stringify({ success: true, data }) }
+  }
+  repo.postJson = async (parts, body) => {
+    assert.equal(parts.join('/'), 'system/setting/Directories')
+    writes++
+    if (persist) current = JSON.parse(body)
+    return { status: 200, body: '{"success":true}' }
+  }
+  const original = (await repo.fetchDirectories())[0]
+  assert.equal(original.owner, 7)
+  rows = [category, category]
+  await assert.rejects(() => repo.directoryCategories(7))
+  rows = [category, { ...category, id: 'Movie.B' }]
+  assert.equal(await repo.saveDirectory(original, original.name, 7), false)
+  rows = [{ ...category, enabled: false }]
+  assert.equal(await repo.saveDirectory(original, original.name, 7), false)
+  rows = [category]
+  assert.equal(await repo.saveDirectory({ ...original, mediaCategoryId: 'movie.a' }, original.name, 7), false)
+  assert.equal(await repo.saveDirectory({ ...original, mediaType: '电视剧' }, original.name, 7), false)
+  current[0].priority = 1
+  assert.equal(await repo.saveDirectory(original, original.name, 7), false)
+  current[0].priority = 0
+  assert.equal(writes, 0)
+  assert.equal(await repo.saveDirectory(original, original.name, 7), false)
+  persist = true
+  assert.equal(await repo.saveDirectory(original, original.name, 7), true)
+  assert.equal(current[0].media_category_id, 'Movie.A')
+  const migrated = (await repo.fetchDirectories())[0]
+  assert.equal(await repo.saveDirectory({ ...migrated, mediaType: '电视剧', mediaCategoryId: '', mediaCategory: '',
+    monitorMode: 'compatibility', overwriteMode: 'latest', downloadCategoryFolder: true }, migrated.name, 7), true)
+  assert.equal(current[0].media_category_id, '')
+  assert.equal(current[0].media_category, '')
+  assert.equal(current[0].monitor_mode, 'compatibility')
+  assert.equal(current[0].priority, 0)
+  assert.equal(current[0].download_category_folder, true)
+  repo.nativePasskeySessionGeneration++
+  assert.equal(await repo.saveDirectory(original, original.name, 7), false)
+  await assert.rejects(() => repo.deleteDirectory(original.name, original.rawJson, 7))
+  assert.equal(writes, 3)
 })
 
 test('播放临时文件即使同一毫秒下载相同路径，也不会跨账号覆盖', async () => {
@@ -488,14 +566,27 @@ test('目录编辑只在草稿解析旧类型，大小写 ID 独立，保存防�
   let saved
   const page = pageHarness(settingsSource, 'SettingsHarness', [], {})
   const exports = {}
-  const names = ['openDirectoryCrud', 'storageTitle', 'storageProvider', 'reconcileDirectoryTransferMode', 'directoryTransferModes', 'saveCrud']
+  const names = ['openDirectoryCrud', 'loadDirectoryCategories', 'selectedDirectoryCategory', 'chooseDirectoryType',
+    'chooseDirectoryCategory', 'validDirectoryDraft', 'storageTitle', 'storageProvider', 'reconcileDirectoryTransferMode', 'loadDirectoryTransfers', 'saveCrud']
   vm.runInNewContext(compile(`export class Settings { ${names.map(name => method(settingsSource, name)).join('\n')} }`),
-    { exports, ...api, MoviePilotRepository: { shared: () => ({ saveDirectory: async item => { saved = item; return true } }) } })
-  Object.assign(page, { storages: catalog, directories: [], crudSaving: false, loadSettingsSummary: async () => {} })
+    { exports, ...api, MoviePilotRepository: { shared: () => ({ settingsSessionGeneration: () => 7, canConfigureSystem: owner => owner === 7,
+      directoryTransfers: async () => [['', '不整理'], ['copy', '复制']],
+      directoryCategories: async () => [{ type: '电视剧', id: 'TV.A', path: '国产剧', enabled: true }],
+      saveDirectory: async (item, name, owner) => { assert.equal(owner, 7); saved = item; return true } }) } })
+  Object.assign(page, { storages: catalog, directories: [], directoryOwner: 7, dirCatalogSequence: 0, dirTransferSequence: 0, crudSaving: false, loadSettingsSummary: async () => {} })
   for (const name of names) page[name] = exports.Settings.prototype[name]
   const original = { name: '旧目录', storage: 'smb', libraryStorage: work, downloadPath: '/same', libraryPath: '/same',
     priority: 1, transferType: 'link', monitorType: 'downloader', renaming: true, scraping: true, notify: true, rawJson: '{"unknown":true}' }
   page.openDirectoryCrud(original)
+  await page.loadDirectoryTransfers()
+  await page.loadDirectoryCategories()
+  page.dirDlTypeFolder = true
+  page.dirDlCatFolder = true
+  page.chooseDirectoryType('电视剧')
+  assert.equal(page.dirDlTypeFolder, false)
+  page.chooseDirectoryCategory('TV.A')
+  assert.equal(page.dirDlCatFolder, false)
+  assert.equal(page.selectedDirectoryCategory().id, 'TV.A')
   assert.equal(page.dirStorage, home)
   assert.equal(page.dirLibStorage, work)
   assert.equal(page.dirTransferType, 'copy')
@@ -508,6 +599,11 @@ test('目录编辑只在草稿解析旧类型，大小写 ID 独立，保存防�
   assert.equal(saved.storage, home)
   assert.equal(saved.libraryStorage, work)
   assert.equal(saved.rawJson, original.rawJson)
+  assert.equal(saved.mediaCategoryId, 'TV.A')
+  assert.equal(saved.mediaCategory, '国产剧')
+  page.chooseDirectoryType('电影')
+  assert.equal(page.dirCategoryId, '')
+  assert.equal(page.dirCategoryPath, '')
 })
 
 test('下载和订阅实际消费者分离账号值与品牌，预设同路径仍有不同请求值', () => {

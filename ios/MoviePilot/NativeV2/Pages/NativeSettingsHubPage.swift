@@ -2302,7 +2302,7 @@ struct NativeMediaSourceSettingsPage: View {
   @State private var feedback: (isError: Bool, text: String)?
 
   /// 后端实际启用的媒体数据源目录记录。
-  private struct BackendMediaSourceRecord: Decodable, Sendable {
+  struct BackendMediaSourceRecord: Decodable, Sendable {
     let name: String?
     let mediaSource: String
     let mediaTypes: [String]?

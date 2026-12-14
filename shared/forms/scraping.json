@@ -1,0 +1,15 @@
+{
+  "groups": {
+    "movie": ["电影", "nfo", "poster", "backdrop", "logo", "disc", "banner", "thumb", "clearart", "landscape"],
+    "tv": ["电视剧", "nfo", "poster", "backdrop", "logo", "banner", "thumb", "clearart", "landscape"],
+    "season": ["分季", "nfo", "poster", "backdrop", "banner", "thumb", "landscape"],
+    "episode": ["分集", "nfo", "thumb"],
+    "music": ["音乐", "nfo", "poster", "lyrics"]
+  },
+  "labels": {
+    "nfo": "NFO 元数据", "poster": "海报", "backdrop": "背景图", "logo": "透明标志",
+    "disc": "光盘图", "banner": "横幅图", "thumb": "缩略图", "clearart": "透明艺术图",
+    "landscape": "横版缩略图", "lyrics": "歌词"
+  },
+  "options": {"skip": "跳过", "missingOnly": "仅补缺", "overwrite": "覆盖", "upgrade": "质量升级"}
+}

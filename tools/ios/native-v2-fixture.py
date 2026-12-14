@@ -87,7 +87,10 @@ def system_environment():
         "DB_TYPE": "postgresql", "DB_WAL_ENABLE": False,
         "MODULE_ENABLE": {"test": True, "old": False},
         "MOVIEPILOT_AUTO_UPDATE": True, "APP_DOMAIN": "https://example.test",
-        "RECOGNIZE_SOURCE": "themoviedb",
+        "RECOGNIZE_SOURCE": "themoviedb", "SCRAP_SOURCE": "themoviedb",
+        "MOVIE_RENAME_FORMAT": "{{title}}-{{year}}{{fileExt}}",
+        "TV_RENAME_FORMAT": "{{title}}/{{season_episode}}{{fileExt}}",
+        "MUSIC_RENAME_FORMAT": "{{artist}}/{{title}}{{fileExt}}",
         "SEARCH_SOURCE": "themoviedb",
         "SCRAP_FOLLOW_TMDB": True,
         "SUBSCRIBE_MODE": "spider",
@@ -748,7 +751,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "api/v1/system/global/user",
                 "api/v1/media/recognize",
             } or re.fullmatch(
-                r"api/v1/system/(?:setting(?:/public)?|moduletest)/[A-Za-z0-9_]+", endpoint
+                r"api/v1/system/(?:setting(?:/public)?|settings/describe|moduletest)/[A-Za-z0-9_]+", endpoint
             ):
                 self.system_setting_read_endpoint(name, endpoint)
                 return
@@ -946,6 +949,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/media/search",
             "api/v1/media/source",
             "api/v1/media/category",
+            "api/v1/media/classification/policy",
             "api/v1/rule/groups",
             "api/v1/download/clients",
             "api/v1/download/paths",
@@ -1185,6 +1189,12 @@ class NativeHandler(BaseHTTPRequestHandler):
             ]
             if mode == "music-ready":
                 value.append({"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]})
+        elif endpoint == "api/v1/media/classification/policy":
+            value = {"schema_version": 2, "revision": 4, "categories": [
+                {"id": "Movie.Main", "name": "院线", "path": ["院线"], "enabled": True, "media_type": "电影"},
+                {"id": "Movie.Off", "name": "已停用", "path": ["已停用"], "enabled": False, "media_type": "电影"},
+                {"id": "TV.Chinese", "name": "国产剧", "path": ["国产剧"], "enabled": True, "media_type": "电视剧"},
+            ]}
         elif endpoint == "api/v1/media/category":
             value = {"电影": ["动画电影", "外语电影"], "电视剧": ["国产剧", "欧美剧", "日韩动漫"]}
         elif re.fullmatch(r"api/v1/media/groups/[A-Za-z0-9_-]+", endpoint):
@@ -1756,7 +1766,17 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(422, {"success": False})
             return
         if endpoint == "api/v1/storage/manage":
-            # 仅本地实例已配置。其它目标或非容量操作仍视为未预期的请求。
+            targets = {"local", "account-SMB-A", "account-SMB-a"} if mode == "storage-instances" else {"local"}
+            target = payload.get("target")
+            if name == "a" and target in targets and payload == {"target": target, "action": "support_transtype", "params": {}}:
+                with self.server.lock:
+                    self.server.profiles[name]["counts"][f"TRANSFERS {target}"] += 1
+                choices = {"copy": "复制", "link": "硬链接"}
+                if target != "account-SMB-a":
+                    choices["move"] = "移动"
+                self.reply(200, {"success": True, "message": "", "data": {"transtype": choices}})
+                return
+            # 仅本地实例已配置容量查询。
             if name != "a" or payload != {"target": "local", "action": "usage", "params": {}}:
                 with self.server.lock:
                     self.server.unexpected["POST storage/manage unexpected operation"] += 1
@@ -2033,6 +2053,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(422, {"success": False})
             return
         with self.server.lock:
+            if "MOVIE_RENAME_FORMAT" in updates and updates["MOVIE_RENAME_FORMAT"] is None:
+                updates["MOVIE_RENAME_FORMAT"] = "{{title}}{{fileExt}}"
             self.server.profiles[name]["env"].update(updates)
             for key in updates:
                 self.server.profiles[name]["counts"][f"ENV {key}"] += 1
@@ -2049,6 +2071,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         if name != "a" and not endpoint.startswith("api/v1/system/setting/public/"):
             self.reply(403, {"success": False})
+            return
+        if endpoint == "api/v1/system/settings/describe/MOVIE_RENAME_FORMAT":
+            self.reply(200, {"success": True, "message": "", "data": {
+                "setting_key": "MOVIE_RENAME_FORMAT", "definition": {"default": "{{title}}{{fileExt}}"},
+            }})
             return
         if endpoint == "api/v1/system/update/status":
             self.reply(200, {
@@ -2139,6 +2166,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 {
                     "name": "默认电影目录", "storage": "local", "download_path": "/downloads/movies",
                     "library_path": "/media/movies", "media_type": "电影", "media_category": "院线",
+                    "extension": {"size": 9007199254740993},
                     "transfer_type": "link", "monitor_type": "downloader",
                 }
             ],
@@ -2156,7 +2184,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "Notifications": [{"name": "合成推送", "type": "wechat", "enabled": True, "switchs": ["整理入库", "订阅通知"]}],
             "UserFilterRuleGroups": [{"name": "4K 优先", "media_type": "电影", "rule_string": "4K > 1080P"}],
             "CustomIdentifiers": ["合成剧集 => 合成追剧"],
-            "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
+            "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": "always", "tv_nfo": False, "extension": True},
             "IndexerSites": [3],
             "DefaultMusicSubscribeConfig": {
                 "audio_format": "CUSTOM", "min_sample_rate": 88200, "sites": [3],

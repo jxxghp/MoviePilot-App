@@ -1,3 +1,5 @@
+import { DirectoryPolicy } from './DirectoryPolicy';
+import { ScrapingPolicy } from './ScrapingPolicy';
 import { SystemPolicy } from './SystemPolicy';
 import { SitePolicy } from './SitePolicy';
 import { userChannels, userCategories, userFeatures } from './UserFormOptions';
@@ -1227,7 +1229,26 @@ export interface MpServiceConfig {
   rawJson: string;
 }
 
+/** 活动策略中的稳定分类，完整路径只用于旧配置迁移与展示。 */
+export interface MpDirectoryCategory {
+  id: string;
+  name: string;
+  type: string;
+  path: string;
+  enabled: boolean;
+}
+
+/** 已有稳定 ID 不得按名称或旧路径猜测替代项。 */
+export function resolveDirectoryCategory(rows: MpDirectoryCategory[], type: string, id: string, path: string): MpDirectoryCategory | null {
+  const matches = rows.filter((row: MpDirectoryCategory) => row.enabled && row.type === type &&
+    (id.length > 0 ? row.id === id : path.length > 0 && row.path === path));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** 目录表单使用原始记录保留扩展和大整数，编辑时单独记录所属会话。 */
 export interface MpDirectoryConfig {
+  owner?: number;
+  mediaCategoryId?: string;
   name: string;
   priority: number;
   storage: string;
@@ -9639,41 +9660,132 @@ export class MoviePilotRepository {
     return saved;
   }
 
+  /** 一次查询精确的存储实例，只接受服务端确认的整理方式。 */
+  private async directoryTransferCatalog(owner: number, target: string): Promise<Record<string, Object>> {
+    if (!this.canConfigureSystem(owner) || !target.trim()) { throw new Error('存储不可用'); }
+    const response = await this.manageStorage(target, 'support_transtype');
+    const types = asRec(response.data?.['transtype']);
+    if (!this.canConfigureSystem(owner) || !response.success || !types) { throw new Error('整理方式读取失败'); }
+    for (const key of Object.keys(types)) {
+      if (!key.trim() || typeof types[key] !== 'string' || !String(types[key]).trim()) { throw new Error('整理方式无效'); }
+    }
+    return types;
+  }
+
+  /** 整理方式只取两端共同声明的项，不同账号间一律不提供链接。 */
+  async directoryTransfers(owner: number, source: string, target: string): Promise<string[][]> {
+    const origin = await this.directoryTransferCatalog(owner, source);
+    const destination = source === target ? origin : await this.directoryTransferCatalog(owner, target);
+    const result: string[][] = [['', '不整理']];
+    for (const key of Object.keys(origin)) {
+      if (typeof destination[key] === 'string' && (source === target || !['link', 'softlink', 'reflink'].includes(key))) {
+        result.push([key, String(origin[key])]);
+      }
+    }
+    return result;
+  }
+
+  /** 只使用完整的活动分类目录，拒绝重复 ID 或字段缺失的记录。 */
+  async directoryCategories(owner: number): Promise<MpDirectoryCategory[]> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const response = await this.get(['media', 'classification', 'policy']);
+    const policy = this.requireSettingsObject(response, '读取分类失败');
+    if (!this.canConfigureSystem(owner) || policy['schema_version'] !== 2 || !Array.isArray(policy['categories'])) {
+      throw new Error('分类策略无效');
+    }
+    const seen = new Set<string>();
+    const result: MpDirectoryCategory[] = [];
+    for (const entry of asArr(policy['categories'])) {
+      const row = asRec(entry);
+      if (!row || typeof row['enabled'] !== 'boolean' || !Array.isArray(row['path'])) { throw new Error('分类无效'); }
+      for (const key of ['id', 'name', 'media_type']) {
+        if (typeof row[key] !== 'string' || !strVal(row, key).trim()) { throw new Error('分类字段无效'); }
+      }
+      const id = strVal(row, 'id');
+      const path = asArr(row['path']);
+      if (seen.has(id) || !path.length || path.some((part: Object) => typeof part !== 'string' || !String(part).trim())) {
+        throw new Error('分类身份或路径无效');
+      }
+      seen.add(id);
+      result.push({ id: id, name: strVal(row, 'name'), type: strVal(row, 'media_type'),
+        path: path.join('/'), enabled: row['enabled'] === true });
+    }
+    return result;
+  }
+
+  /** 管理员读写时拒绝缺失、重复的目录名称及过期会话。 */
+  private async readDirectoryRows(owner: number): Promise<Record<string, Object>[]> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const rows = await this.fetchRawSettingArray('Directories', true);
+    if (!this.canConfigureSystem(owner)) { throw new Error('登录已切换'); }
+    const names = new Set<string>();
+    for (const row of rows) {
+      const name = strVal(row, 'name').trim();
+      if (!name || names.has(name)) { throw new Error('目录名称为空或重复'); }
+      names.add(name);
+    }
+    return rows;
+  }
+
   /** 读取目录保留旧引用和扩展字段，身份转换仅发生在编辑副本。 */
   async fetchDirectories(): Promise<MpDirectoryConfig[]> {
-    const raw = await this.fetchRawSettingArray('Directories', true);
+    const owner = this.settingsSessionGeneration();
+    const raw = this.isSuperuser ? await this.readDirectoryRows(owner) : await this.fetchRawSettingArray('Directories', true);
+    if (owner !== this.settingsSessionGeneration()) { throw new Error('登录已切换'); }
     return raw.map((r: Record<string, Object>, i: number): MpDirectoryConfig => ({
+      owner: owner,
+      mediaCategoryId: strVal(r, 'media_category_id'),
       name: strVal(r, 'name', `目录 ${i + 1}`),
-      priority: Math.round(numVal(r, 'priority', i + 1)),
+      priority: Math.round(numVal(r, 'priority', 0)),
       storage: strVal(r, 'storage', 'local'),
       downloadPath: strVal(r, 'download_path'),
       libraryStorage: strVal(r, 'library_storage', 'local'),
       libraryPath: strVal(r, 'library_path'),
-      transferType: strVal(r, 'transfer_type', 'link'),
-      monitorType: strVal(r, 'monitor_type', 'downloader'),
-      renaming: boolVal(r, 'renaming', true),
-      scraping: boolVal(r, 'scraping', true),
+      transferType: strVal(r, 'transfer_type'),
+      monitorType: strVal(r, 'monitor_type'),
+      renaming: boolVal(r, 'renaming', false),
+      scraping: boolVal(r, 'scraping', false),
       notify: boolVal(r, 'notify', true),
       mediaType: strVal(r, 'media_type'),
       mediaCategory: strVal(r, 'media_category'),
-      overwriteMode: strVal(r, 'overwrite_mode', 'size'),
+      overwriteMode: strVal(r, 'overwrite_mode'),
       monitorMode: strVal(r, 'monitor_mode', 'fast'),
       downloadTypeFolder: boolVal(r, 'download_type_folder', false),
       downloadCategoryFolder: boolVal(r, 'download_category_folder', false),
-      libraryTypeFolder: boolVal(r, 'library_type_folder', true),
+      libraryTypeFolder: boolVal(r, 'library_type_folder', false),
       libraryCategoryFolder: boolVal(r, 'library_category_folder', false),
       rawJson: StorageJSON.stringify(r)
     }));
   }
 
-  /** 将已编辑字段合并到最新目录，保留未知字段和其他账号的原始记录。 */
-  async saveDirectory(item: MpDirectoryConfig, originalName: string | null): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Directories', true);
-    const latest = list.find((entry: Record<string, Object>) => originalName !== null && strVal(entry, 'name') === originalName);
-    let obj: Record<string, Object> = latest ?? {};
-    if (!latest && item.rawJson.length > 2) {
-      const p = asRec(parseStorageJson(item.rawJson));
-      if (p) { obj = p; }
+  /** 只比较目录编辑器管理的字段，允许其他端独立更新扩展元数据。 */
+  private sameDirectoryFields(left: Record<string, Object>, right: Record<string, Object>): boolean {
+    for (const field of ['name', 'priority', 'storage', 'download_path', 'library_storage', 'library_path',
+      'transfer_type', 'monitor_type', 'renaming', 'scraping', 'notify', 'media_type', 'media_category',
+      'media_category_id', 'overwrite_mode', 'monitor_mode', 'download_type_folder', 'download_category_folder',
+      'library_type_folder', 'library_category_folder']) {
+      if ((left[field] ?? '') !== (right[field] ?? '')) { return false; }
+    }
+    return true;
+  }
+
+  /** 写前检查分类引用及目录快照，写后确认服务端实际采用的稳定 ID 与路径。 */
+  async saveDirectory(item: MpDirectoryConfig, originalName: string | null, owner: number): Promise<boolean> {
+    if (!this.canConfigureSystem(owner) || !item.name.trim() || !MoviePilotRepository.allowsMediaType(item.mediaType ?? '')) { return false; }
+    if (item.storage !== item.libraryStorage && ['link', 'softlink', 'reflink'].includes(item.transferType)) { return false; }
+    let selected: MpDirectoryCategory | null = null;
+    if (item.mediaCategoryId || item.mediaCategory) {
+      selected = resolveDirectoryCategory(await this.directoryCategories(owner), item.mediaType ?? '',
+        item.mediaCategoryId ?? '', item.mediaCategory ?? '');
+      if (!selected) { return false; }
+    }
+    const list = await this.readDirectoryRows(owner);
+    const index = list.findIndex((row: Record<string, Object>) => row['name'] === originalName);
+    if (originalName !== null && index < 0) { return false; }
+    if (list.some((row: Record<string, Object>, i: number) => i !== index && strVal(row, 'name').trim() === item.name.trim())) { return false; }
+    const obj: Record<string, Object> = {};
+    if (index >= 0) {
+      for (const field of Object.keys(list[index])) { obj[field] = list[index][field]; }
     }
     obj['name'] = item.name.trim();
     obj['priority'] = item.priority;
@@ -9687,7 +9799,8 @@ export class MoviePilotRepository {
     obj['scraping'] = item.scraping;
     obj['notify'] = item.notify;
     if (item.mediaType !== undefined) { obj['media_type'] = item.mediaType; }
-    if (item.mediaCategory !== undefined) { obj['media_category'] = item.mediaCategory; }
+    obj['media_category_id'] = selected?.id ?? '';
+    obj['media_category'] = selected?.path ?? '';
     if (item.overwriteMode !== undefined) { obj['overwrite_mode'] = item.overwriteMode; }
     if (item.monitorMode !== undefined) { obj['monitor_mode'] = item.monitorMode; }
     if (item.downloadTypeFolder !== undefined) { obj['download_type_folder'] = item.downloadTypeFolder; }
@@ -9695,25 +9808,25 @@ export class MoviePilotRepository {
     if (item.libraryTypeFolder !== undefined) { obj['library_type_folder'] = item.libraryTypeFolder; }
     if (item.libraryCategoryFolder !== undefined) { obj['library_category_folder'] = item.libraryCategoryFolder; }
 
-    const next: Record<string, Object>[] = [];
-    let replaced = false;
-    for (let i = 0; i < list.length; i++) {
-      if (originalName !== null && strVal(list[i], 'name') === originalName) {
-        next.push(obj);
-        replaced = true;
-      } else {
-        next.push(list[i]);
-      }
-    }
-    if (!replaced) { next.push(obj); }
-    return this.saveRawSettingArray('Directories', next, true);
+    if (index >= 0) {
+      if (this.sameDirectoryFields(list[index], obj)) { return true; }
+      const before = asRec(parseStorageJson(item.rawJson));
+      if (!before || !this.sameDirectoryFields(list[index], before)) { return false; }
+      list[index] = obj;
+    } else { list.push(obj); }
+    if (!this.canConfigureSystem(owner) || !await this.saveRawSettingArray('Directories', list, true)) { return false; }
+    const saved = (await this.readDirectoryRows(owner)).find((row: Record<string, Object>) => row['name'] === obj['name']);
+    return saved !== undefined && this.sameDirectoryFields(obj, saved);
   }
 
-  /** 删除单个目录时同样保留其他目录的扩展字段和原始整数。 */
-  async deleteDirectory(name: string): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Directories', true);
-    const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
-    return this.saveRawSettingArray('Directories', next, true);
+  /** 删除确认绑定原始记录和管理员会话，回读确认对应名称已消失。 */
+  async deleteDirectory(name: string, snapshot: string, owner: number): Promise<boolean> {
+    const list = await this.readDirectoryRows(owner);
+    const index = list.findIndex((row: Record<string, Object>) => row['name'] === name);
+    if (index < 0 || StorageJSON.stringify(list[index]) !== snapshot || !this.canConfigureSystem(owner)) { return false; }
+    list.splice(index, 1);
+    if (!await this.saveRawSettingArray('Directories', list, true)) { return false; }
+    return !(await this.readDirectoryRows(owner)).some((row: Record<string, Object>) => row['name'] === name);
   }
 
   /** 读取普通用户可用的公开脱敏选项，保留实例顺序且不读取存储凭据设置。 */
@@ -10464,25 +10577,78 @@ export class MoviePilotRepository {
     return this.saveRawSettingArray('Notifications', next);
   }
 
-  /** 读取刮削开关映射（`GET /api/v1/system/setting/ScrapingSwitchs`）。 */
-  async fetchScrapingSwitches(): Promise<Record<string, boolean>> {
-    const value = await this.fetchSystemSettingValue('ScrapingSwitchs');
-    const out: Record<string, boolean> = {};
-    if (value === null) { return out; }
-    const val = asRec(value);
-    if (!val) { throw new Error('刮削开关配置格式无效'); }
-    const keys = Object.keys(val);
-    for (let i = 0; i < keys.length; i++) {
-      if (typeof val[keys[i]] !== 'boolean') { throw new Error('刮削开关配置格式无效'); }
-      out[keys[i]] = val[keys[i]] as boolean;
+  /** 整理选项按当前实例来源目录提供选择，不返回环境中的其他数据。 */
+  async readDirectoryPolicy(owner: number): Promise<DirectoryPolicy> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const env = await this.fetchSystemEnv();
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const flag = await this.fetchSystemSettingValue(DirectoryPolicy.cleanup);
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const catalog = await this.fetchMediaSearchSources();
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const sources: Record<string, string> = {};
+    for (const row of catalog) {
+      if (MoviePilotRepository.allowsMediaSource(row.id) && row.mediaTypes.some((type: string) => MoviePilotRepository.allowsMediaType(type))) {
+        sources[row.id] = row.displayName;
+      }
     }
-    return out;
+    return new DirectoryPolicy(owner, env, flag, sources);
   }
 
-  /** 保存刮削开关映射（`POST /api/v1/system/setting/ScrapingSwitchs`）。 */
-  async saveScrapingSwitches(switches: Record<string, boolean>): Promise<boolean> {
-    const resp = await this.postJson(['system', 'setting', 'ScrapingSwitchs'], JSON.stringify(switches));
-    return this.settingsWriteSucceeded(resp);
+  /** 仅在用户清空模板时读取当前版本默认格式。两批写入完成后重新对照实际结果。 */
+  async saveDirectoryPolicy(policy: DirectoryPolicy, draft: Record<string, string>): Promise<DirectoryPolicy> {
+    const defaults: Record<string, string> = {};
+    for (const key of policy.resets(draft, MoviePilotRepository.isMusicEnabled())) {
+      if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
+      const response = await this.get(['system', 'settings', 'describe', key]);
+      const data = this.requireSettingsObject(response, '无法读取默认模板');
+      const value = asRec(data['definition'])?.['default'];
+      if (data['setting_key'] !== key || typeof value !== 'string') { throw new Error('默认模板无效'); }
+      defaults[key] = value;
+    }
+    const latest = await this.readDirectoryPolicy(policy.owner);
+    const music = MoviePilotRepository.isMusicEnabled();
+    const changes = policy.changes(draft, latest, defaults, music);
+    const env: Record<string, Object | null> = {};
+    for (const key of Object.keys(changes)) {
+      if (key !== DirectoryPolicy.cleanup) { env[key] = changes[key]; }
+    }
+    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
+    if (Object.keys(env).length) {
+      const reply = await this.postJson(['system', 'env'], JSON.stringify(env));
+      if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('保存整理选项失败'); }
+    }
+    if (changes[DirectoryPolicy.cleanup] !== undefined) {
+      const reply = await this.postJson(['system', 'setting', DirectoryPolicy.cleanup], JSON.stringify(changes[DirectoryPolicy.cleanup]));
+      if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('清理开关未保存'); }
+    }
+    const saved = await this.readDirectoryPolicy(policy.owner);
+    if (Object.keys(policy.changes(draft, saved, defaults, music)).length) { throw new Error('整理设置未生效'); }
+    return saved;
+  }
+
+  /** 读取管理员刮削策略，不能把读取失败或账号切换当作默认配置。 */
+  async readScrapingPolicy(owner: number): Promise<ScrapingPolicy> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const value = await this.fetchSystemSettingValue('ScrapingSwitchs');
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    return new ScrapingPolicy(owner, value);
+  }
+
+  /** 写前重新读取并合并，写后按同一份草稿核实生效结果。 */
+  async saveScrapingPolicy(policy: ScrapingPolicy, draft: Record<string, string>): Promise<ScrapingPolicy> {
+    const latest = await this.readScrapingPolicy(policy.owner);
+    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
+    const music = MoviePilotRepository.isMusicEnabled();
+    const updated = policy.update(draft, latest, music);
+    if (updated === null) { return latest; }
+    const response = await this.postJson(['system', 'setting', 'ScrapingSwitchs'], JSON.stringify(updated));
+    if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(response)) {
+      throw new Error('保存刮削策略失败');
+    }
+    const saved = await this.readScrapingPolicy(policy.owner);
+    if (policy.update(draft, saved, music) !== null) { throw new Error('刮削策略尚未生效'); }
+    return saved;
   }
 
   /** 只读取音乐能力目录中的启用站点，失败时不为设置页提供空的可写基线。 */

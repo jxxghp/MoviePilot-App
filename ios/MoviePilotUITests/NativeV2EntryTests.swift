@@ -2017,6 +2017,55 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 真实目录菜单按完整路径识别旧分类，切换类型后保存新 ID，重开后明确清空。
+  func testNativeDirectoryClassificationReadback() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let directories = app.buttons["native-settings-hub-directories"]
+    reveal(directories, app: app)
+    tap(directories, app: app)
+    let row = app.buttons["native-directory-row-0"]
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    tap(row, app: app)
+    let type = app.buttons["directory-media-type"]
+    let category = app.buttons["directory-media-category"]
+    XCTAssertTrue(category.waitForExistence(timeout: 10))
+    XCTAssertTrue(category.label.contains("院线"))
+    tap(type, app: app)
+    app.buttons["电视剧"].tap()
+    XCTAssertTrue(category.label.contains("全部"))
+    tap(category, app: app)
+    XCTAssertFalse(app.buttons["院线"].exists)
+    XCTAssertFalse(app.buttons["已停用"].exists)
+    app.buttons["国产剧"].tap()
+    capture("directory-category")
+    let save = app.navigationBars.buttons["保存"]
+    tap(save, app: app)
+    XCTAssertTrue(category.waitForNonExistence(timeout: 10))
+    var snapshot = try await settingsWriteSnapshot()
+    let updated = try XCTUnwrap((snapshot.values["Directories"] as? [[String: Any]])?.first)
+    XCTAssertEqual(updated["media_category_id"] as? String, "TV.Chinese")
+    XCTAssertEqual(updated["media_category"] as? String, "国产剧")
+    XCTAssertEqual(updated["media_type"] as? String, "电视剧")
+    XCTAssertEqual((updated["extension"] as? [String: Any])?["size"] as? Int, 9_007_199_254_740_993)
+    tap(row, app: app)
+    XCTAssertTrue(category.waitForExistence(timeout: 10))
+    XCTAssertTrue(category.label.contains("国产剧"))
+    tap(category, app: app)
+    app.buttons["全部"].tap()
+    tap(save, app: app)
+    XCTAssertTrue(category.waitForNonExistence(timeout: 10))
+    snapshot = try await settingsWriteSnapshot()
+    let cleared = try XCTUnwrap((snapshot.values["Directories"] as? [[String: Any]])?.first)
+    XCTAssertNil(cleared["media_category_id"] as? String)
+    XCTAssertNil(cleared["media_category"] as? String)
+    XCTAssertEqual(snapshot.writes.count, 2)
+    let counts = try await stats()
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 原生目录编辑使用精确大小写身份，跨账号时不会继续提交链接方式。
   func testNativeStorageDirectoryInstances() async throws {
     let app = try await signInToNativeBusiness(mode: "storage-instances")
@@ -2049,11 +2098,21 @@ final class NativeV2EntryTests: XCTestCase {
     }
     XCTAssertTrue(target.exists && target.isHittable)
     tap(target, app: app)
+    let transfer = app.buttons["directory-transfer-mode"]
+    XCTAssertTrue(transfer.waitForExistence(timeout: 8))
+    XCTAssertTrue(transfer.label.contains("复制"))
+    tap(transfer, app: app)
+    XCTAssertTrue(app.buttons["不整理"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["移动"].exists)
+    XCTAssertFalse(app.buttons["硬链接"].exists)
+    app.buttons["复制"].tap()
     capture("native-storage-directory-accounts")
     tap(app.navigationBars.buttons["保存"], app: app)
     XCTAssertTrue(app.staticTexts["Storage instances directory"].waitForExistence(timeout: 10))
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["DIRECTORY account-SMB-A|account-SMB-a|copy"], 1)
+    XCTAssertGreaterThan(counts["a"]?["TRANSFERS account-SMB-A"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["TRANSFERS account-SMB-a"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
     XCTAssertEqual(app.webViews.count, 0)
   }
@@ -5422,6 +5481,105 @@ final class NativeV2EntryTests: XCTestCase {
       writes: try XCTUnwrap(object["writes"] as? [[String: Any]]))
   }
 
+  /// 通过目录页实际入口修改电影策略，确认整表写入保留未改旧值和未知键。
+  private func editMovieScrapingPolicy(_ app: XCUIApplication) async throws {
+    let link = app.buttons["native-directory-scraping"]
+    XCTAssertTrue(link.waitForExistence(timeout: 10))
+    tap(link, app: app)
+    let movie = app.buttons["native-sysmod-scrape-movie_nfo"]
+    let save = app.buttons["native-sysmod-scraping-save"]
+    XCTAssertTrue(movie.waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    capture("scraping-movie")
+    tap(movie, app: app)
+    let skip = app.buttons["跳过"]
+    XCTAssertTrue(skip.waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["质量升级"].exists)
+    skip.tap()
+    XCTAssertTrue(save.isEnabled)
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["刮削策略已保存。"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    let snapshot = try await settingsWriteSnapshot()
+    let saved = try XCTUnwrap(snapshot.values["ScrapingSwitchs"] as? [String: Any])
+    XCTAssertEqual(saved["movie_nfo"] as? String, "skip")
+    XCTAssertEqual(saved["movie_poster"] as? String, "always")
+    XCTAssertEqual(saved["tv_nfo"] as? Bool, false)
+    XCTAssertEqual(saved["extension"] as? Bool, true)
+    XCTAssertEqual(saved.count, 4)
+  }
+
+  /// 真实菜单验证清空电影模板、选择来源以及挂载盘开关分别提交，重开使用回读结果。
+  func testNativeDirectoryOptionsReadback() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let directories = app.buttons["native-settings-hub-directories"]
+    reveal(directories, app: app)
+    tap(directories, app: app)
+    let options = app.buttons["native-directory-options"]
+    XCTAssertTrue(options.waitForExistence(timeout: 10))
+    tap(options, app: app)
+    let source = app.buttons["directory-source"]
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    let save = app.buttons["directory-options-save"]
+    XCTAssertFalse(save.isEnabled)
+    capture("directory-options")
+    tap(source, app: app)
+    let douban = app.buttons["豆瓣"]
+    XCTAssertTrue(douban.waitForExistence(timeout: 6))
+    douban.tap()
+    toggle("directory-cleanup", to: false, app: app)
+    tap(app.buttons["directory-reset-MOVIE_RENAME_FORMAT"], app: app)
+    XCTAssertTrue(app.staticTexts["保存后使用服务端默认模板"].waitForExistence(timeout: 5))
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["整理选项已保存"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(options, app: app)
+    XCTAssertTrue(source.waitForExistence(timeout: 10))
+    XCTAssertTrue(source.label.contains("豆瓣"))
+    XCTAssertEqual(
+      app.textViews["directory-template-MOVIE_RENAME_FORMAT"].value as? String,
+      "{{title}}{{fileExt}}")
+    XCTAssertEqual(app.switches["directory-cleanup"].value as? String, "0")
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.values["MountedLocalDiskDeleteEmptyDirs"] as? Bool, false)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["ENV MOVIE_RENAME_FORMAT"], 1)
+    XCTAssertEqual(counts["a"]?["ENV SCRAP_SOURCE"], 1)
+    XCTAssertNil(counts["a"]?["ENV TV_RENAME_FORMAT"])
+    XCTAssertNil(counts["a"]?["ENV MUSIC_RENAME_FORMAT"])
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 从设置菜单进入并重开，校验电影策略和缺省歌词质量升级选项。
+  func testNativeScrapingPolicyReadback() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let directories = app.buttons["native-settings-hub-directories"]
+    reveal(directories, app: app)
+    tap(directories, app: app)
+    try await editMovieScrapingPolicy(app)
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(app.buttons["native-directory-scraping"], app: app)
+    let movie = app.buttons["native-sysmod-scrape-movie_nfo"]
+    XCTAssertTrue(movie.waitForExistence(timeout: 10))
+    XCTAssertTrue(movie.label.contains("跳过") || (movie.value as? String) == "跳过")
+    let lyrics = app.buttons["native-sysmod-scrape-music_lyrics"]
+    reveal(lyrics, app: app)
+    XCTAssertTrue(lyrics.isHittable)
+    XCTAssertTrue(lyrics.label.contains("质量升级") || (lyrics.value as? String) == "质量升级")
+    capture("scraping-lyrics")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/ScrapingSwitchs"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/system/setting/ScrapingSwitchs"], 4)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// P6.2b / P6.3b + 4+1 导航：验证统一 4+1 底栏（发现 / 订阅 / 我的 / 更多 + 全局搜索）、取消重复点击溢出菜单、更多总枢纽与右上角设置中心专项配置及用户编辑，零 WebView。
   func testNativeFourPlusOneNavOverflowDynamicActionAndSettingsHub() async throws {
     let app = try await signInToNativeBusiness()
@@ -5507,31 +5665,18 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.scrollViews["native-sysmod-scroll"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["默认电影目录"].waitForExistence(timeout: 10))
 
-    let scrapingTab = app.buttons["native-sysmod-tab-刮削开关"]
-    let sysBar = app.scrollViews["native-sysmod-bar"]
-    if sysBar.exists && scrapingTab.frame.maxX > app.windows.firstMatch.frame.maxX - 8 {
-      sysBar.swipeLeft()
-    }
-    scrapingTab.tap()
-    toggle("native-sysmod-scrape-movie_nfo", to: false, app: app)
-    let scrapeSave = app.buttons["native-sysmod-scraping-save"]
-    XCTAssertTrue(scrapeSave.waitForExistence(timeout: 8))
-    scrapeSave.tap()
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-sysmod-feedback"].firstMatch.waitForExistence(
-        timeout: 10))
-
-    let netTab = app.buttons["native-sysmod-tab-网络诊断"]
-    if sysBar.exists && netTab.frame.maxX > app.windows.firstMatch.frame.maxX - 8 {
-      sysBar.swipeLeft()
-    }
-    netTab.tap()
-    let tmdbTest = app.buttons["native-sysmod-nettest-tmdb"]
+    try await editMovieScrapingPolicy(app)
+    app.navigationBars.buttons.firstMatch.tap()
+    app.navigationBars.buttons.firstMatch.tap()
+    app.navigationBars.buttons.firstMatch.tap()
+    openOverflowItem("native-shortcut-网络测试", app: app)
+    let tmdbTest = app.buttons["native-diag-nettest-tmdb"]
     XCTAssertTrue(tmdbTest.waitForExistence(timeout: 10))
     tap(tmdbTest, app: app)
     XCTAssertTrue(app.staticTexts["连通正常 · 42 ms"].waitForExistence(timeout: 10))
     app.navigationBars.buttons.firstMatch.tap()
 
+    openSettingsHub(app: app)
     // P7.2：验证脱离 WebCoordinator 的原生系统推送与桌面小组件设置弹窗
     let pushRow = app.buttons["native-settings-hub-push"]
     reveal(pushRow, app: app)

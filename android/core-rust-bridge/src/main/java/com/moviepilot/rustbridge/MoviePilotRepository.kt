@@ -1645,8 +1645,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 拉取后端已启用的媒体搜索数据源目录（`GET /api/v1/media/source`）。 */
-    suspend fun fetchMediaSearchSources(): List<MediaSearchSourceDto> {
-        val resp = authedRequest(listOf("media", "source")).getOrNull() ?: return emptyList()
+    suspend fun fetchMediaSearchSources(owner: Any? = null): List<MediaSearchSourceDto> {
+        val resp = authedRequest(listOf("media", "source"), expectedSettingsOwner = owner).getOrNull() ?: return emptyList()
         if (resp.status !in 200..299) return emptyList()
         resourceCookiePrimed = true
         return extractArray(resp.body).mapNotNull { el ->
@@ -4928,13 +4928,73 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 严格解包管理员配置，防止串用旧会话与失败信封。 */
-    private suspend fun systemObject(owner: Any, path: String): JsonObject {
+    private suspend fun systemObject(owner: Any, vararg path: String): JsonObject {
         require(canConfigureSystem(owner))
-        val reply = authedRequest(listOf("system", path), expectedSettingsOwner = owner).getOrThrow()
+        val reply = authedRequest(listOf("system", *path), expectedSettingsOwner = owner).getOrThrow()
         require(canConfigureSystem(owner) && reply.status in 200..299)
         val root = json.parseToJsonElement(reply.body) as JsonObject
         require(root.strictBoolean("success") == true)
         return root.getValue("data") as JsonObject
+    }
+
+    /** 限定在当前管理员身份读取整理配置，未知来源保留原值。 */
+    suspend fun readDirectoryPolicy(owner: Any): Result<DirectoryPolicy> = runCatching {
+        val env = systemObject(owner, "env")
+        val cleanup = systemObject(owner, "setting", DirectoryPolicy.CLEANUP).getValue("value")
+        val sources = fetchMediaSearchSources(owner).filter {
+            allowsMediaSource(it.id) && it.mediaTypes.any(::allowsMediaType)
+        }.associate { it.id to it.displayName }
+        require(canConfigureSystem(owner))
+        DirectoryPolicy(owner, env, cleanup, sources)
+    }
+
+    /** 两个接口共享严格的业务回执判断，任何一次失败都保留原草稿。 */
+    private suspend fun writeSystemValue(owner: Any, path: List<String>, value: JsonElement) {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system") + path, method = "POST", body = value.toString(),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
+    }
+
+    /** 恢复默认前取得当前服务端的模板描述，按环境项和挂载盘开关分别提交并回读。 */
+    suspend fun saveDirectoryPolicy(policy: DirectoryPolicy, draft: Map<String, String>): Result<DirectoryPolicy> = runCatching {
+        val owner = policy.owner
+        val defaults = policy.resets(draft, musicEnabled.value).associateWith { key ->
+            val description = systemObject(owner, "settings", "describe", key)
+            require(description.str("setting_key") == key)
+            val default = description.getValue("definition").asObj()?.get("default")
+            require(default is JsonPrimitive && default.isString)
+            default.content
+        }
+        val latest = readDirectoryPolicy(owner).getOrThrow()
+        val music = musicEnabled.value
+        val changes = policy.changes(draft, latest, defaults, music).toMutableMap()
+        if (changes.isEmpty()) return@runCatching latest
+        val cleanup = changes.remove(DirectoryPolicy.CLEANUP)
+        if (changes.isNotEmpty()) writeSystemValue(owner, listOf("env"), JsonObject(changes))
+        if (cleanup != null) writeSystemValue(owner, listOf("setting", DirectoryPolicy.CLEANUP), cleanup)
+        val saved = readDirectoryPolicy(owner).getOrThrow()
+        check(policy.changes(draft, saved, defaults, music).isEmpty())
+        saved
+    }
+
+    /** 解包显式空值和真实策略表，缺少 value 或损坏响应时禁止写入。 */
+    suspend fun readScrapingPolicy(owner: Any): Result<ScrapingPolicy> = runCatching {
+        val raw = systemObject(owner, "setting", "ScrapingSwitchs").getValue("value")
+        ScrapingPolicy(owner, if (raw == JsonNull) JsonObject(emptyMap()) else raw as JsonObject)
+    }
+
+    /** 回写前核对最新值和管理员身份，部分保存后仅重试尚未生效的行。 */
+    suspend fun saveScrapingPolicy(policy: ScrapingPolicy, draft: Map<String, String>): Result<ScrapingPolicy> = runCatching {
+        val owner = policy.owner
+        val latest = readScrapingPolicy(owner).getOrThrow()
+        val music = musicEnabled.value
+        val payload = policy.update(draft, latest, music) ?: return@runCatching latest
+        writeSystemValue(owner, listOf("setting", "ScrapingSwitchs"), payload)
+        val saved = readScrapingPolicy(owner).getOrThrow()
+        check(policy.update(draft, saved, music) == null)
+        saved
     }
 
     /** 模块标识由服务端返回，旧后端缺少模块配置时只编辑已提供的环境项。 */
@@ -5431,55 +5491,133 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
     }
 
-    /** 读取目录配置列表。 */
-    suspend fun fetchDirectories(): List<DirectoryConfigDto> {
-        val arr = fetchSettingValue("Directories").asArr() ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            DirectoryConfigDto(
-                name = obj.str("name") ?: "默认目录",
-                priority = obj.int("priority") ?: 1,
-                storage = obj.str("storage") ?: "local",
-                downloadPath = obj.str("download_path") ?: "",
-                libraryStorage = obj.str("library_storage") ?: "local",
-                libraryPath = obj.str("library_path") ?: "",
-                transferType = obj.str("transfer_type") ?: "copy",
-                monitorType = obj.str("monitor_type") ?: "",
-                renaming = obj.bool("renaming") ?: true,
-                scraping = obj.bool("scraping") ?: true,
-                notify = obj.bool("notify") ?: true,
-                rawJson = obj.toString(),
-            )
+    /** 按精确存储实例查询共同的整理方式，缺少能力与服务端读取失败分开处理。 */
+    suspend fun directoryTransfers(owner: Any, source: String, target: String): Result<Map<String, String>> = runCatching {
+        require(canConfigureSystem(owner) && source.isNotBlank() && target.isNotBlank())
+        /** 仅接受服务端成功回执里的完整键名与展示文本。 */
+        suspend fun catalog(reference: String): Map<String, String> {
+            val result = manageStorage(reference, "support_transtype", expectedSettingsOwner = owner).getOrThrow()
+            require(result.success && canConfigureSystem(owner))
+            return ((result.data as JsonObject).getValue("transtype") as JsonObject).mapValues { (key, label) ->
+                require(key.isNotBlank() && label is JsonPrimitive && label.isString && label.content.isNotBlank())
+                label.content
+            }
+        }
+        val origin = catalog(source)
+        val destination = if (source == target) origin else catalog(target)
+        mapOf("" to "不整理") + origin.filterKeys { mode ->
+            mode in destination && (source == target || mode !in setOf("link", "softlink", "reflink"))
         }
     }
 
-    /** 保存目录及其整理规则。 */
-    suspend fun saveDirectory(item: DirectoryConfigDto, originalName: String? = null): Boolean {
-        val existing = fetchSettingValue("Directories").asArr()?.mapNotNull { it.asObj() }.orEmpty().toMutableList()
-        val matchIdx = originalName?.let { orig -> existing.indexOfFirst { it.str("name") == orig } } ?: -1
-        val baseMap = if (matchIdx >= 0) existing[matchIdx].toMutableMap() else mutableMapOf()
-        baseMap["name"] = JsonPrimitive(item.name.trim())
-        baseMap["priority"] = JsonPrimitive(item.priority)
-        baseMap["storage"] = JsonPrimitive(item.storage.ifBlank { "local" })
-        baseMap["download_path"] = JsonPrimitive(item.downloadPath.trim())
-        baseMap["library_storage"] = JsonPrimitive(item.libraryStorage.ifBlank { "local" })
-        baseMap["library_path"] = JsonPrimitive(item.libraryPath.trim())
-        baseMap["transfer_type"] = JsonPrimitive(item.transferType.ifBlank { "copy" })
-        baseMap["monitor_type"] = JsonPrimitive(item.monitorType)
-        baseMap["renaming"] = JsonPrimitive(item.renaming)
-        baseMap["scraping"] = JsonPrimitive(item.scraping)
-        baseMap["notify"] = JsonPrimitive(item.notify)
-        val updatedObj = JsonObject(baseMap)
-        if (matchIdx >= 0) existing[matchIdx] = updatedObj else existing.add(updatedObj)
-        return saveSettingValue("Directories", JsonArray(existing).toString())
+    /** 目录分类直接读取活动策略，失败与一个没有可选分类的有效策略分开处理。 */
+    suspend fun directoryCategories(owner: Any): Result<List<DirectoryCategory>> = runCatching {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("media", "classification", "policy"), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        require(envelope.strictBoolean("success") == true)
+        DirectoryCategory.parse(envelope.getValue("data") as JsonObject)
     }
 
-    /** 删除指定目录配置。 */
-    suspend fun deleteDirectory(name: String): Boolean {
-        val remaining = fetchSettingValue("Directories").asArr()?.mapNotNull { it.asObj() }
-            ?.filterNot { it.str("name") == name } ?: return false
-        return saveSettingValue("Directories", JsonArray(remaining).toString())
+    /** 读取普通功能使用的目录选择项，管理入口另行执行严格读取。 */
+    suspend fun fetchDirectories(): List<DirectoryConfigDto> = fetchSettingValue("Directories").asArr().orEmpty()
+        .mapNotNull { it.asObj()?.let(::parseDirectory) }
+
+    /** 管理员只能编辑完整读取且名称唯一的目录表，空配置必须有明确的空值回执。 */
+    suspend fun readAdminDirectories(owner: Any): Result<List<DirectoryConfigDto>> = runCatching {
+        val raw = systemObject(owner, "setting", "Directories").getValue("value")
+        if (raw == JsonNull) return@runCatching emptyList()
+        val names = mutableSetOf<String>()
+        (raw as JsonArray).map {
+            val obj = it as JsonObject
+            val name = obj.getValue("name") as JsonPrimitive
+            require(name.isString && name.content.isNotBlank() && names.add(name.content.trim()))
+            parseDirectory(obj)
+        }
     }
+
+    /** 原始记录用于写前比对和保留未识别的扩展字段。 */
+    private fun parseDirectory(obj: JsonObject) = DirectoryConfigDto(
+        name = obj.str("name") ?: "默认目录",
+        priority = obj.int("priority") ?: 1,
+        storage = obj.str("storage") ?: "local",
+        downloadPath = obj.str("download_path").orEmpty(),
+        libraryStorage = obj.str("library_storage") ?: "local",
+        libraryPath = obj.str("library_path").orEmpty(),
+        transferType = obj.str("transfer_type").orEmpty(),
+        monitorType = obj.str("monitor_type").orEmpty(),
+        renaming = obj.bool("renaming") ?: false,
+        scraping = obj.bool("scraping") ?: false,
+        notify = obj.bool("notify") ?: true,
+        mediaType = obj.str("media_type").orEmpty(),
+        mediaCategoryId = obj.str("media_category_id").orEmpty(),
+        mediaCategory = obj.str("media_category").orEmpty(),
+        monitorMode = obj.str("monitor_mode") ?: "fast",
+        overwriteMode = obj.str("overwrite_mode").orEmpty(),
+        downloadTypeFolder = obj.bool("download_type_folder") ?: false,
+        downloadCategoryFolder = obj.bool("download_category_folder") ?: false,
+        libraryTypeFolder = obj.bool("library_type_folder") ?: false,
+        libraryCategoryFolder = obj.bool("library_category_folder") ?: false,
+        rawJson = obj.toString(),
+    )
+
+    /** 只替换确认过的原始目录，写后允许服务端按稳定 ID 刷新路径。 */
+    suspend fun saveDirectory(item: DirectoryConfigDto, originalName: String?, owner: Any): Boolean = runCatching {
+        val name = item.name.trim()
+        require(name.isNotEmpty() && allowsMediaType(item.mediaType))
+        require(item.transferType !in setOf("link", "softlink", "reflink") || item.storage == item.libraryStorage)
+        val selected = if (item.mediaCategoryId.isNotBlank() || item.mediaCategory.isNotBlank()) {
+            requireNotNull(DirectoryCategory.resolve(directoryCategories(owner).getOrThrow(), item.mediaType,
+                item.mediaCategoryId, item.mediaCategory))
+        } else null
+        val existing = readAdminDirectories(owner).getOrThrow()
+        val current = existing.singleOrNull { it.name == originalName }
+        require(originalName == null || current != null)
+        val before = current?.let { json.parseToJsonElement(it.rawJson) as JsonObject }
+        val fields = before.orEmpty().toMutableMap()
+        fields["name"] = JsonPrimitive(name)
+        fields["priority"] = JsonPrimitive(item.priority)
+        fields["storage"] = JsonPrimitive(item.storage.ifBlank { "local" })
+        fields["download_path"] = JsonPrimitive(item.downloadPath.trim())
+        fields["library_storage"] = JsonPrimitive(item.libraryStorage.ifBlank { "local" })
+        fields["library_path"] = JsonPrimitive(item.libraryPath.trim())
+        fields["transfer_type"] = JsonPrimitive(item.transferType)
+        fields["monitor_type"] = JsonPrimitive(item.monitorType)
+        fields["monitor_mode"] = JsonPrimitive(item.monitorMode)
+        fields["overwrite_mode"] = JsonPrimitive(item.overwriteMode)
+        fields["media_type"] = JsonPrimitive(item.mediaType)
+        fields["media_category_id"] = selected?.let { JsonPrimitive(it.id) } ?: JsonNull
+        fields["media_category"] = selected?.let { JsonPrimitive(it.path) } ?: JsonNull
+        fields["download_type_folder"] = JsonPrimitive(item.downloadTypeFolder)
+        fields["download_category_folder"] = JsonPrimitive(item.downloadCategoryFolder)
+        fields["library_type_folder"] = JsonPrimitive(item.libraryTypeFolder)
+        fields["library_category_folder"] = JsonPrimitive(item.libraryCategoryFolder)
+        fields["renaming"] = JsonPrimitive(item.renaming)
+        fields["scraping"] = JsonPrimitive(item.scraping)
+        fields["notify"] = JsonPrimitive(item.notify)
+        val updated = JsonObject(fields)
+        if (before == updated) return@runCatching true
+        require(existing.none { it !== current && it.name.trim() == name })
+        if (current != null) require(before == json.parseToJsonElement(item.rawJson))
+        val next = existing.map { if (it === current) updated else json.parseToJsonElement(it.rawJson) }.toMutableList()
+        if (current == null) next.add(updated)
+        writeSystemValue(owner, listOf("setting", "Directories"), JsonArray(next))
+        val saved = readAdminDirectories(owner).getOrThrow().single { it.name == name }
+        val actual = json.parseToJsonElement(saved.rawJson) as JsonObject
+        fields.all { (key, value) -> if (key == "media_category" && selected != null) saved.mediaCategory == selected.path
+            else (actual[key] ?: JsonNull) == value }
+    }.getOrDefault(false)
+
+    /** 按确认时的记录删除，拒绝同名替换、失效账号及未生效的成功回执。 */
+    suspend fun deleteDirectory(target: DirectoryConfigDto, owner: Any): Boolean = runCatching {
+        val existing = readAdminDirectories(owner).getOrThrow()
+        val current = existing.single { it.name == target.name }
+        require(json.parseToJsonElement(current.rawJson) == json.parseToJsonElement(target.rawJson))
+        val remaining = existing.filterNot { it === current }.map { json.parseToJsonElement(it.rawJson) }
+        writeSystemValue(owner, listOf("setting", "Directories"), JsonArray(remaining))
+        readAdminDirectories(owner).getOrThrow().none { it.name == target.name }
+    }.getOrDefault(false)
 
     /** 读取普通用户可用的脱敏选项，不加载包含存储凭据的管理员设置。 */
     suspend fun fetchStorages(): List<StorageConfigDto> {
@@ -5573,6 +5711,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         target: String,
         action: String,
         params: Map<String, JsonElement> = emptyMap(),
+        expectedSettingsOwner: Any? = null,
     ): Result<StorageManageResultDto> = runCatching {
         val body = buildJsonObject {
             put("target", target)
@@ -5583,6 +5722,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             segments = listOf("storage", "manage"),
             method = "POST",
             body = body,
+            expectedSettingsOwner = expectedSettingsOwner,
         ).getOrThrow()
         if (resp.status !in 200..299) {
             val errObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
@@ -5592,7 +5732,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
             ?: error("存储管理响应格式错误")
         StorageManageResultDto(
-            success = root.bool("success") ?: false,
+            success = root.strictBoolean("success") ?: false,
             message = root.str("message").orEmpty(),
             data = root["data"],
         )
