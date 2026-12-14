@@ -19,9 +19,10 @@
 - C05 App 已合入 [#196](https://github.com/jxxghp/MoviePilot-App/pull/196)，Web 的 09f1f8d4 与本地 6208fb29 的四个文件内容相同。R09 重开慢任务的三端修改保留在独立分支，尚未交付。后续采用主题分支与 PR，保留工作区已有修改。
 - F01–F03 的三端方案已合入 v2。音乐规则 [d2194943](https://github.com/jxxghp/MoviePilot-App/actions/runs/49190358435)、快捷入口和搜索间隔 [cfc8acab](https://github.com/jxxghp/MoviePilot-App/actions/runs/49193057487)、电视剧集选项 [4026e873](https://github.com/jxxghp/MoviePilot-App/actions/runs/49195218883)、全局策略 [4430dd65](https://github.com/jxxghp/MoviePilot-App/actions/runs/49209910996) 各自合并后的四项 CI 均通过。后端新增订阅周期继承已合入 v3 的 3d295ae25。待用真实服务复核跨端默认值和单条覆盖。
 - F04 用户表单 [#216](https://github.com/jxxghp/MoviePilot-App/pull/216) 已合入 v2，[5a960f33 四项 CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49215840375) 均通过。常规 CI 跳过可选的 iOS 完整界面测试。Android 八个模块共 988 项测试，Swift 五组共 648 项，鸿蒙 1096 项主机测试和未签名 HAP 校验，工具测试 191 项。iOS 模拟器验证两次编辑保存和隐藏字段回读。新增、删除和设备验收仍需逐项核对。
-- F05 下载器配置已通过本地验证。Android 桥接和设置模块 741 项、Swift 650 项、鸿蒙 1101 项和未签名 HAP 校验、工具测试 191 项通过。iPhone 17 模拟器验证失败保留草稿、重试与重新进入后回读。未连接真实下载器，设备操作及后缀同步效果待核。
-- F06 已接入 iOS 任务编辑器、同哈希跨下载器的复合身份、权限校验、逐项回执、只重试失败项及来源归类快照确认。本地 iPhone 17 模拟器 2 项 UI 回归、Swift 72 项和工具 191 项通过。鸿蒙高级编辑、设备验收与剩余属性覆盖尚未完成，Android 设备验收继续按用户安排暂缓。
-- R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置、用户管理和下载器编辑器仍有无效尺寸警告，继续定位。
+- F05 下载器配置 [#217](https://github.com/jxxghp/MoviePilot-App/pull/217) 已合入，[78336698 CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49234301432) 成功。Android 桥接和设置模块 741 项、Swift 650 项、鸿蒙 1101 项和未签名 HAP 校验、工具测试 191 项通过。iPhone 17 模拟器验证失败保留草稿、重试与重新进入后回读。未连接真实下载器，设备操作及后缀同步效果待核。
+- F06 [#218](https://github.com/jxxghp/MoviePilot-App/pull/218) 已合入，[cf747b5d CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49248890540) 成功。已接入 iOS 任务编辑器、同哈希跨下载器的复合身份、权限校验、逐项回执、只重试失败项及来源归类快照确认。本地 iPhone 17 模拟器 2 项 UI 回归、Swift 72 项和工具 191 项通过。鸿蒙已接入高级编辑、来源归类和删除确认。主机用例覆盖重复任务、过期回执、部分失败重试、权限变化及确认路径漂移。设备验收与剩余属性覆盖尚未完成，Android 设备验收继续按用户安排暂缓。
+- F07 三端媒体服务器表单已接入八类服务、同步周期和多库选择。Android 桥接及设置 744 项通过，本地使用 NDK 27.2。Swift 五组 658 项和工具 191 项通过。鸿蒙与 F06 合计 1114 项主机测试及未签名 HAP 校验通过。iPhone 17 模拟器验证清空、失败重试、库 ID 回读及剧、季、集与播前选轨。下拉刷新后筛选和浏览均重新请求，未看集数从 8 更新到 7。真实同步与播放、鸿蒙设备待验。
+- R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置、用户管理、下载器编辑器及媒体库仍有无效尺寸警告，继续定位。
 
 ### 既有交付与证据边界
 

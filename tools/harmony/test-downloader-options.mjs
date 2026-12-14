@@ -1,4 +1,4 @@
-/** 下载器三端合同回归，执行 HarmonyOS 仓库的真实解析、更新与删除实现。 */
+/** 下载器和媒体服务器合同回归，执行 HarmonyOS 仓库的真实解析、更新与删除实现。 */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -45,7 +45,8 @@ const pageSource = fs.readFileSync(path.join(root, 'harmony/features/settings/sr
 function settingsPage({ repo, exports }) {
   const names = ['loadDownloaders', 'openServiceCrud', 'loadDownloaderStorages', 'mappingReference', 'mappingChoices',
     'updateMapping', 'removeMapping', 'validDownloaderDraft', 'duplicateDownloader', 'saveCrud', 'executeDeleteItem',
-    'confirmDeleteItem', 'onResourceSearchPolicyChanged']
+    'confirmDeleteItem', 'onResourceSearchPolicyChanged', 'loadMediaServers', 'changeServerType', 'loadServerLibraries',
+    'visibleServers', 'toggleServerLibrary', 'serverLibraryIDs', 'validServerDraft', 'onMusicPolicyChanged']
   const methods = names.map(name => {
     const start = pageSource.split('\n').find(line => line.startsWith('  private ' + name + '(') || line.startsWith('  private async ' + name + '('))
     assert.ok(start, name)
@@ -57,7 +58,7 @@ function settingsPage({ repo, exports }) {
     { ...exports, exports: result, MoviePilotRepository: { shared: () => repo } })
   repo.fetchStorageCatalog = async () => [{ type: 'local', name: '本地' }, { type: 'smb', name: 'SMB' }]
   return Object.assign(new result.Page(), { isSuperuser: true, resourceSearchEnable: true, downloadersLoadSequence: 0,
-    downloadersRevision: 0, mappingRevision: 0, storages: [{ id: 'smb-A', type: 'smb', name: '家庭' }],
+    mediaSequence: 0, librarySequence: 0, musicEnabled: true, downloadersRevision: 0, mappingRevision: 0, storages: [{ id: 'smb-A', type: 'smb', name: '家庭' }],
     loadSettingsSummary: async () => {}, crudSaving: false, showCrudEditor: false })
 }
 
@@ -244,4 +245,144 @@ test('迟到响应、确认后同名记录变化、关闭开关及切换会话�
   await page.saveCrud()
   await page.executeDeleteItem('downloader', 'A', page.crudRawJson, page.crudOwner)
   assert.equal(writes.length, 0)
+})
+
+/** 模拟带隐藏实例和未知扩展的媒体服务器快照。 */
+function servers() {
+  return [{ name: '家庭', type: 'emby', enabled: true, extension: 17403890334038453n, sync_interval: 0,
+    config: { host: 'http://demo.test', username: 'viewer', apikey: 'demo', play_host: 'http://play.test', custom: true },
+    sync_libraries: ['offline'] }, { name: '音乐', type: 'navidrome', config: { host: 'http://music.test' } }]
+}
+
+test('媒体库使用库记录 ID、保留离线库、清空地址和周期，失败重试仅写当前实例', async () => {
+  const state = harness(servers())
+  const page = settingsPage(state)
+  const { repo, writes } = state
+  const get = repo.get
+  repo.get = async (segments, query) => {
+    if (segments[0] !== 'mediaserver') return get(segments)
+    assert.equal(query.server, '家庭')
+    assert.equal(query.hidden, undefined)
+    return response([{ id: 101, item_id: 123, name: '电影' }, { id: 'tv', name: '电视剧' }])
+  }
+  await page.loadMediaServers()
+  page.musicEnabled = false
+  assert.equal(page.visibleServers().length, 1)
+  page.openServiceCrud('mediaserver', page.mediaServers[0])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.mediaOptions.interval, '0')
+  assert.deepEqual([...page.serverLibraryIDs()], ['all', '101', 'tv', 'offline'])
+  assert.equal(page.libraryOptions.get('101'), '电影')
+  page.toggleServerLibrary('all')
+  page.toggleServerLibrary('101')
+  page.toggleServerLibrary('tv')
+  page.crudPlayHost = ''
+  page.crudUser = 'new'
+  page.mediaOptions.interval = ''
+  const post = repo.postJson
+  repo.postJson = async () => ({ status: 200, body: '{"success":false}' })
+  await page.saveCrud()
+  assert.match(page.mediaError, /失败/)
+  assert.equal(page.showCrudEditor, true)
+  repo.postJson = post
+  state.read()[1].extra = 'new'
+  await page.saveCrud()
+  assert.equal(page.showCrudEditor, false)
+  assert.equal(writes.length, 1)
+  const [a, b] = writes[0]
+  assert.equal(a.config.play_host, '')
+  assert.equal(a.config.username, 'new')
+  assert.equal(a.config.custom, true)
+  assert.equal(a.extension, 17403890334038453n)
+  assert.deepEqual(a.sync_libraries, ['101', 'tv'])
+  assert.equal(a.sync_interval, undefined)
+  assert.deepEqual(b, state.read()[1])
+})
+
+test('媒体服务器八类字段互斥，切换类型清空旧凭据并拒绝非法数字', async () => {
+  const state = harness(servers())
+  const view = settingsPage(state)
+  await view.loadMediaServers()
+  for (const type of ['ugreen', 'trimemedia', 'plex', 'zspace', 'navidrome', 'mediavault', 'jellyfin', 'emby']) {
+    view.openServiceCrud('mediaserver', view.mediaServers[0])
+    view.changeServerType(type)
+    if (type !== 'emby') assert.equal(view.crudApiKey, '')
+    view.crudApiKey = 'sample'
+    view.crudUser = 'member'
+    view.crudPass = 'synthetic'
+    view.mediaOptions.accessCode = 'test'
+    view.mediaOptions.interval = '-1'
+    assert.equal(view.validServerDraft(), false)
+    view.mediaOptions.interval = '0'
+    view.mediaOptions.timeout = '0'
+    assert.equal(view.validServerDraft(), type !== 'plex')
+    view.mediaOptions.timeout = '42'
+    await view.saveCrud()
+    assert.equal(view.showCrudEditor, false)
+    const row = state.writes.at(-1)[0]
+    assert.equal(row.sync_interval, 0)
+    assert.equal(row.type, type)
+    assert.equal('token' in row.config, type === 'plex')
+    assert.equal('timeout' in row.config, type === 'plex')
+    assert.equal('access_code' in row.config, type === 'trimemedia')
+    assert.equal('verify_ssl' in row.config, type === 'ugreen')
+    assert.equal('apikey' in row.config, ['emby', 'mediavault', 'jellyfin'].includes(type))
+    assert.equal('password' in row.config, ['navidrome', 'ugreen', 'zspace', 'trimemedia'].includes(type))
+    assert.equal(row.config.custom, true)
+  }
+})
+
+test('绿联旧 scan_type 不得覆盖主动更改，管理员撤权、重名、错误结构和同名替换拒写', async () => {
+  const a = servers()[0]
+  a.type = 'ugreen'
+  a.config = { host: 'http://test.invalid', scan_type: 3, scan_mode: 1, verify_ssl: false }
+  const state = harness([a])
+  const { repo, writes } = state
+  const owner = repo.settingsSessionGeneration()
+  const [item] = await repo.fetchMediaServers()
+  assert.equal(item.media.scan, 'full_override')
+  assert.equal(item.media.mode, 'auto')
+  assert.equal(item.media.verifySSL, false)
+  item.media.scan = 'new_and_modified'
+  assert.equal(await repo.saveMediaServer(item, item.name, owner), true)
+  assert.equal(writes[0][0].config.scan_type, undefined)
+  assert.equal(writes[0][0].config.scan_mode, 'new_and_modified')
+  assert.equal(await repo.saveMediaServer(item, null, owner), false)
+  state.replace([{ ...a, sync_interval: 6 }])
+  assert.equal(await repo.deleteMediaServer(item.name, item.rawJson, owner), false)
+  assert.equal(await repo.saveMediaServer(item, item.name, owner), false)
+  for (const invalid of [[a, a], [{ ...a, sync_libraries: [{}] }], [{}]]) {
+    state.replace(invalid)
+    await assert.rejects(repo.fetchMediaServers())
+  }
+  state.replace([a])
+  repo.isSuperuser = false
+  assert.equal(await repo.saveMediaServer(item, item.name, owner), false)
+  repo.isSuperuser = true
+  repo.nativePasskeySessionGeneration++
+  assert.equal(await repo.deleteMediaServer(item.name, item.rawJson, owner), false)
+  assert.equal(writes.length, 1)
+})
+
+test('未完成库查询在切换类型后丢弃，关闭音乐或账号切换禁止新旧配置串写', async () => {
+  const state = harness(servers())
+  const { repo, writes } = state
+  const page = settingsPage(state)
+  await page.loadMediaServers()
+  let resolve
+  repo.mediaServerLibraryOptions = () => new Promise(done => { resolve = done })
+  page.openServiceCrud('mediaserver', page.mediaServers[0])
+  page.changeServerType('navidrome')
+  resolve(new Map([['stale', '不应显示']]))
+  await new Promise(done => setImmediate(done))
+  assert.equal(page.libraryOptions.size, 0)
+  page.musicEnabled = false
+  page.onMusicPolicyChanged()
+  assert.equal(page.showCrudEditor, false)
+  const before = page.mediaServers[0]
+  const owner = repo.settingsSessionGeneration()
+  assert.equal(await repo.deleteMediaServer(before.name, before.rawJson, owner), true)
+  assert.equal(writes[0].length, 1)
+  repo.postJson = async () => { repo.nativePasskeySessionGeneration++; return response(null) }
+  assert.equal(await repo.saveMediaServer(before, before.name, owner), false)
 })

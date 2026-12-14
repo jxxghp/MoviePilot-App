@@ -77,6 +77,7 @@ struct NativeMediaServerLibraryPage: View {
   @State private var isLoadingMore: Bool = false
   @State private var loadFailed: Bool = false
   @State private var queryGeneration = UUID()
+  @State private var refreshTask: Task<Void, Never>?
   @State private var searchDebounceTask: Task<Void, Never>?
   @State private var containerWidth: CGFloat = 0
 
@@ -87,6 +88,7 @@ struct NativeMediaServerLibraryPage: View {
 
   private let pageSize = 30
 
+  /// 根据入口的服务器与媒体库初始化选择，并恢复同一会话中的缓存。
   init(
     session: NativeSession,
     server: String,
@@ -157,9 +159,10 @@ struct NativeMediaServerLibraryPage: View {
       }
       .nativeTrackContainerWidth($containerWidth)
       .scrollIndicators(.hidden)
-      .refreshable {
-        await loadFilters()
-        await reloadItems()
+      .refreshable { await refreshLibrary() }
+      .onDisappear {
+        refreshTask?.cancel()
+        searchDebounceTask?.cancel()
       }
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-mediaserver-library-scroll")
@@ -207,10 +210,7 @@ struct NativeMediaServerLibraryPage: View {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
           Button {
-            Task {
-              await loadFilters()
-              await reloadItems()
-            }
+            Task { await refreshLibrary() }
           } label: {
             Label("刷新内容", systemImage: "arrow.clockwise")
           }
@@ -650,6 +650,7 @@ struct NativeMediaServerLibraryPage: View {
     .accessibilityValue(item.watchState.accessibilityLabel ?? "")
   }
 
+  /// 组合卡片的年份与副标题。
   private func cardSubtitle(_ item: MediaServerBrowseItemDTO) -> String? {
     var parts: [String] = []
     if let year = item.yearText, !year.isEmpty { parts.append(year) }
@@ -661,6 +662,7 @@ struct NativeMediaServerLibraryPage: View {
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 
+  /// 绘制筛选项的图标、文案与选中状态。
   private func filterChipLabel(title: String, symbol: String?, isActive: Bool) -> some View {
     HStack(spacing: 5) {
       if let symbol {
@@ -695,7 +697,11 @@ struct NativeMediaServerLibraryPage: View {
     return supported.isEmpty ? MediaServerBrowseSort.allCases : supported
   }
 
+  /// 切换媒体库时清除搜索和筛选条件。
   private func resetFiltersForSwitch() {
+    refreshTask?.cancel()
+    searchDebounceTask?.cancel()
+    queryGeneration = UUID()
     selectedGenre = ""
     selectedYear = nil
     playedFilter = .all
@@ -705,23 +711,24 @@ struct NativeMediaServerLibraryPage: View {
 
   // MARK: - Networking
 
+  /// 根据可用的媒体服务器目录校正入口名称，再同步媒体库列表。
   private func loadServersAndLibraries() async {
     var serverNormalized = false
     if let endpoint = try? APIEndpoint(
-      path: ["mediaserver", "clients"], responseContract: .payload),
+      path: ["mediaserver", "clients"]),
       let list = try? await session.request(
         endpoint, as: [MediaServerClientSummary].self, requiring: .init(category: .discovery)
       ).value
     {
       servers = list.filter { policyStore.isMusicEnabled || $0.type?.lowercased() != "navidrome" }
       NativePageDataCache.shared.set(list, for: "mediaserver|clients", session: session)
-      if !list.contains(where: { $0.name == activeServer }),
+      if !servers.contains(where: { $0.name == activeServer }),
         let matched =
-          list.first(where: { $0.name.caseInsensitiveCompare(activeServer) == .orderedSame })
-          ?? list.first(where: {
+          servers.first(where: { $0.name.caseInsensitiveCompare(activeServer) == .orderedSame })
+          ?? servers.first(where: {
             ($0.type ?? "").caseInsensitiveCompare(activeServer) == .orderedSame
           })
-          ?? list.first
+          ?? servers.first
       {
         activeServer = matched.name
         if activeServerType == nil {
@@ -763,8 +770,7 @@ struct NativeMediaServerLibraryPage: View {
         query: [
           URLQueryItem(name: "server", value: activeServer),
           URLQueryItem(name: "hidden", value: "true"),
-        ],
-        responseContract: .payload
+        ]
       ),
       let list = try? await session.request(
         endpoint, as: [MediaServerLibrarySummary].self, requiring: .init(category: .discovery)
@@ -795,6 +801,19 @@ struct NativeMediaServerLibraryPage: View {
     filterOptions = options
   }
 
+  /// 下拉和菜单刷新共用页面任务。搜索栏收放不应中断请求，切库和离页主动取消。
+  private func refreshLibrary() async {
+    refreshTask?.cancel()
+    let task = Task { @MainActor in
+      guard !Task.isCancelled else { return }
+      async let options: Void = loadFilters()
+      async let content: Void = reloadItems()
+      _ = await (options, content)
+    }
+    refreshTask = task
+    await task.value
+  }
+
   /// 音乐库策略不允许时清理保留结果，不再发起浏览请求。
   private func reloadItems() async {
     await policyStore.ensureLoaded()
@@ -807,19 +826,18 @@ struct NativeMediaServerLibraryPage: View {
     queryGeneration = gen
     isLoading = true
     loadFailed = false
+    defer { if queryGeneration == gen { isLoading = false } }
     do {
       let page = try await fetchBrowsePage(startIndex: 0)
       guard !Task.isCancelled, queryGeneration == gen else { return }
       items = page.items
       totalCount = page.totalCount
       hasMore = page.hasMore
-      isLoading = false
     } catch is CancellationError {
       return
     } catch {
       guard queryGeneration == gen else { return }
       loadFailed = true
-      isLoading = false
     }
   }
 
@@ -843,6 +861,7 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
+  /// 用当前服务器、媒体库及筛选条件请求一页媒体条目。
   private func fetchBrowsePage(startIndex: Int) async throws -> MediaServerBrowsePageDTO {
     var query: [URLQueryItem] = [
       URLQueryItem(name: "server", value: activeServer),

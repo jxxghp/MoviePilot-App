@@ -3,6 +3,11 @@ import {
   MoviePilotRepository,
   MpResourceItem,
   MpDownloadTask,
+  DownloadTarget,
+  DownloadClient,
+  DownloadSourcePlan,
+  DownloadTaskSettings,
+  editableDownload,
   MpSiteItem,
   MpServiceConfig,
   MpDirectoryConfig,
@@ -26,6 +31,8 @@ import {
   HarmonySkeletonBlock,
   HarmonyCardGridSkeleton,
   HarmonyFormInputRow,
+  HarmonyFormToggleRow,
+  HarmonyFormMultilineRow,
   HarmonyFormSectionHeader,
   mpPrimaryText,
   mpSecondaryText
@@ -1372,60 +1379,312 @@ export struct HarmonyDownloadsPage {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @State private tasks: MpDownloadTask[] = [];
-  @State private downloaders: MpServiceConfig[] = [];
+  @State private downloaders: DownloadClient[] = [];
   @State private loading: boolean = true;
+  @State private failed: boolean = false;
   @State private notice: string = '';
+  @State private busy: boolean = false;
+  @State private showEditor: boolean = false;
+  @State private editorNotice: string = '';
+  @State private mediaCategory: string = '';
+  @State private rename: boolean = false;
+  @State private draft: Record<string, string> = {};
+  private editor?: DownloadTaskSettings;
+  private owner: number = -1;
+  private generation: number = 0;
+  private editingTitle: string = '';
   onBack: () => void = () => {};
 
+  /** 任务身份在页面出现时绑定账号，旧页面不能主动接管新会话。 */
   aboutToAppear(): void {
+    this.owner = MoviePilotRepository.shared().settingsSessionGeneration();
     this.loadDownloads();
   }
 
-  private async loadDownloads(): Promise<void> {
-    this.loading = true;
-    const repo = MoviePilotRepository.shared();
-    try {
-      const res = await Promise.all([
-        repo.fetchDownloads(),
-        this.downloaders.length > 0 ? Promise.resolve(this.downloaders) : repo.fetchDownloaders()
-      ]);
-      this.tasks = res[0];
-      this.downloaders = res[1];
-    } catch {
-      this.tasks = [];
-    }
-    this.loading = false;
+  /** 让在途回调与系统弹框失去对已退出页面的操作权。 */
+  aboutToDisappear(): void {
+    this.owner = -1;
+    this.generation++;
+    this.showEditor = false;
+    this.editor = undefined;
+    this.draft = {};
+    this.tasks = [];
+    this.busy = false;
   }
 
+  /** 保留任务主体，公开品牌信息获取失败不阻塞列表。 */
+  private async loadDownloads(): Promise<void> {
+    if (this.busy || this.showEditor) { return; }
+    const repo = MoviePilotRepository.shared();
+    const id = ++this.generation;
+    this.loading = true;
+    try {
+      if (this.owner !== repo.settingsSessionGeneration()) { throw new Error('登录已变化'); }
+      const result = await Promise.all([repo.fetchDownloads(true), repo.downloadClients().catch((): DownloadClient[] => [])]);
+      if (id !== this.generation || this.owner !== repo.settingsSessionGeneration()) { return; }
+      this.tasks = result[0];
+      this.downloaders = result[1];
+      this.failed = false;
+    } catch {
+      if (id === this.generation) { this.failed = true; }
+    } finally {
+      if (id === this.generation) { this.loading = false; }
+    }
+  }
+
+  /** 没有品牌信息时仍展示实例名。 */
   private resolveDownloaderType(name: string): string {
-    const found = this.downloaders.find((d: MpServiceConfig) => d.name === name);
+    const found = this.downloaders.find((item: DownloadClient) => item.name === name);
     return found ? (found.type || found.name) : name;
   }
 
+  /** 兼容两类暂停状态。 */
   private isPaused(state: string): boolean {
     const s = state.toLowerCase();
     return s.includes('pause') || s.includes('stop');
   }
 
-  @Builder
-  private downloadTaskMenuBuilder(task: MpDownloadTask) {
-    Menu() {
-      MenuItem({ content: this.isPaused(task.state) ? '恢复任务' : '暂停任务' })
-        .onClick(async () => {
-          const ok = await MoviePilotRepository.shared().toggleDownloadTask(task.hash, task.downloader, !this.isPaused(task.state));
-          this.notice = ok ? (this.isPaused(task.state) ? '已恢复任务' : '已暂停任务') : '操作失败';
-          await this.loadDownloads();
-        })
-      MenuItem({ content: '删除下载任务' })
-        .contentFontColor('#E84855')
-        .onClick(async () => {
-          const ok = await MoviePilotRepository.shared().deleteDownloadTask(task.hash, task.downloader);
-          this.notice = ok ? '已删除下载任务' : '删除失败';
-          await this.loadDownloads();
-        })
+  /** 只用任务原始值构造写入身份。 */
+  private target(task: MpDownloadTask): DownloadTarget {
+    return { owner: this.owner, downloader: task.downloader, hash: task.hash };
+  }
+
+  /** 禁止过期列表、同实例重复行与不具备管理权限的账号写入。 */
+  private actionable(task: MpDownloadTask): boolean {
+    return !this.loading && !this.failed && !this.busy && !this.showEditor &&
+      task.downloader.trim().length > 0 && task.hash.trim().length > 0 &&
+      MoviePilotRepository.shared().canManageDownload(this.owner) &&
+      this.tasks.filter((row: MpDownloadTask) => row.downloader === task.downloader && row.hash === task.hash).length === 1;
+  }
+
+  /** 启停与已确认删除串行执行，成功后按新列表更新卡片。 */
+  private async changeTask(task: MpDownloadTask, remove: boolean): Promise<void> {
+    if (!this.actionable(task)) { return; }
+    const id = ++this.generation;
+    this.busy = true;
+    const paused = this.isPaused(task.state);
+    const repo = MoviePilotRepository.shared();
+    let ok = false;
+    try {
+      ok = await repo.changeDownload(this.target(task), remove ? 'delete' : (paused ? 'start' : 'stop'));
+    } catch { ok = false; }
+    if (id !== this.generation) { return; }
+    this.busy = false;
+    if (!repo.canManageDownload(this.owner)) { return; }
+    this.notice = ok ? (remove ? '已删除任务和源文件' : (paused ? '已恢复任务' : '已暂停任务')) : '操作失败，请刷新后重试';
+    if (ok) { await this.loadDownloads(); }
+  }
+
+  /** 删除接口同时移除源文件，需在原列表和账号仍有效时显式确认。 */
+  private confirmDelete(task: MpDownloadTask): void {
+    if (!this.actionable(task)) { return; }
+    const id = this.generation;
+    this.getUIContext().showAlertDialog({
+      title: '删除下载任务和源文件？',
+      message: task.downloader + ' · ' + task.title + '\n源文件将一并删除，此操作无法撤销。',
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '确认删除', fontColor: '#E84855', action: () => {
+        if (id === this.generation) { this.changeTask(task, true); }
+      } }
+    });
+  }
+
+  /** 展示实时设置，需要公开下载器类型与任务快照同时可用。 */
+  private async openEditor(task: MpDownloadTask): Promise<void> {
+    if (!this.actionable(task) || !editableDownload(this.target(task))) { return; }
+    const id = ++this.generation;
+    const repo = MoviePilotRepository.shared();
+    this.busy = true;
+    this.notice = '';
+    try {
+      const editor = await repo.downloadSettings(this.target(task));
+      if (id !== this.generation || !repo.canManageDownload(this.owner)) { return; }
+      this.editor = editor;
+      this.editingTitle = task.title;
+      this.draft = editor.snapshot();
+      this.mediaCategory = '';
+      this.rename = false;
+      this.editorNotice = '';
+      this.showEditor = true;
+    } catch {
+      if (id === this.generation) { this.notice = '无法读取任务设置，请确认下载器支持并刷新后重试'; }
+    } finally {
+      if (id === this.generation) { this.busy = false; }
     }
   }
 
+  /** 关闭编辑器时清除输入与待确认的路径，重新读取任务列表。 */
+  private closeEditor(): void {
+    if (this.busy) { return; }
+    this.editor = undefined;
+    this.draft = {};
+    this.showEditor = false;
+    this.loadDownloads();
+  }
+
+  /** 记录草稿并同步输入错误，路径变化作废原归类预览。 */
+  private editField(key: string, value: string): void {
+    if (!this.editor || this.busy) { return; }
+    if (key === 'save_path') { this.editor.invalidatePreview(); }
+    this.editor.draft[key] = value;
+    this.draft = this.editor.snapshot();
+  }
+
+  /** 将回执中的操作标识转换为当前表单组名。 */
+  private operationTitle(op: string): string {
+    switch (op) {
+      case 'limits': return '速度与做种';
+      case 'category': return '下载器分类';
+      case 'save_path': return '保存位置';
+      case 'trackers': return 'Tracker';
+      default: return '标签';
+    }
+  }
+
+  /** 只重试未确认项，保留错误输入；成功后刷新任务。 */
+  private async saveEditor(): Promise<void> {
+    const editor = this.editor;
+    if (!editor || this.busy || !this.showEditor) { return; }
+    this.busy = true;
+    let complete = false;
+    try {
+      const failures = await MoviePilotRepository.shared().saveDownloadSettings(editor);
+      if (this.editor !== editor) { return; }
+      this.draft = editor.snapshot();
+      if (!failures) { this.editorNotice = '没有需要保存的修改'; }
+      else if (failures.length > 0) {
+        this.editorNotice = '未确认：' + failures.map((op: string) => this.operationTitle(op)).join('、') + '。请检查后重试';
+      } else { complete = true; }
+    } catch {
+      if (this.editor === editor) { this.editorNotice = '未确认保存结果，请检查输入或重新读取任务'; }
+    } finally {
+      if (this.editor === editor) { this.busy = false; }
+    }
+    if (complete) { this.notice = '任务设置已保存'; this.closeEditor(); }
+  }
+
+  /** 只有用户在系统确认框中核对路径后才执行来源归类。 */
+  private async classify(editor: DownloadTaskSettings, plan?: DownloadSourcePlan): Promise<void> {
+    if (this.busy || !this.showEditor || this.editor !== editor || editor.pathEdited()) { return; }
+    this.busy = true;
+    try {
+      const result = await MoviePilotRepository.shared().classifyDownload(editor, this.mediaCategory, this.rename, plan);
+      if (this.editor !== editor) { return; }
+      if (plan) {
+        this.draft = editor.snapshot();
+        this.editorNotice = '已确认保存位置';
+      } else if (!result.changed) { this.editorNotice = '目录无需调整'; }
+      else {
+        this.getUIContext().showAlertDialog({
+          title: '确认执行来源归类？',
+          message: (result.resolved ? '分类：' + result.resolved + '\n' : '') + '当前：' + result.current +
+            '\n目标：' + result.target + (this.rename && result.root ? '\n根目录：' + result.root : ''),
+          primaryButton: { value: '取消', action: () => { editor.invalidatePreview(); } },
+          secondaryButton: { value: '确认执行', action: () => { this.classify(editor, result); } }
+        });
+      }
+    } catch {
+      if (this.editor === editor) { this.editorNotice = '归类未确认，请重新预览'; }
+    } finally {
+      if (this.editor === editor) { this.busy = false; }
+    }
+  }
+
+  /** 单行字段使用与系统设置页相同的输入行和就近校验。 */
+  @Builder
+  private input(key: string, title: string, hint: string) {
+    HarmonyFormInputRow({ label: title, value: this.draft[key] ?? '', placeholder: hint,
+      enabledInput: !this.busy, errorText: this.editor?.problem(key) ?? '',
+      onChange: (value: string) => this.editField(key, value) })
+  }
+
+  /** 多行追加不回填已有的标签和 Tracker。 */
+  @Builder
+  private appendInput(key: string, title: string, hint: string) {
+    HarmonyFormMultilineRow({ label: title, value: this.draft[key] ?? '', placeholder: hint,
+      enabledInput: !this.busy, onChange: (value: string) => this.editField(key, value) })
+    if (this.editor?.problem(key)) {
+      Text(this.editor?.problem(key) ?? '').fontColor('#E84855').fontSize(12)
+    }
+  }
+
+  /** 在原生模态中分组展示下载器支持的字段及来源分类预览。 */
+  @Builder
+  private editorSheet() {
+    Column({ space: 10 }) {
+      HarmonySheetHeader({ title: '任务设置', actionText: '保存', actionEnabled: !this.busy,
+        onCancel: () => this.closeEditor(), onAction: () => { this.saveEditor(); } })
+      if (this.editorNotice.length > 0) {
+        Text(this.editorNotice).fontColor(mpPrimaryText(this.isDark)).fontSize(13)
+      }
+      Scroll() {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            HarmonyEntityLogo({ kind: 'downloader', value: this.editor?.client ?? '', logoSize: 24, cornerRadius: 6 })
+            Text(this.editingTitle).fontSize(14).fontColor(mpPrimaryText(this.isDark)).maxLines(2).layoutWeight(1)
+            Text(this.editor?.target.downloader ?? '').fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+          }.width('100%')
+          HarmonyFormSectionHeader({ title: '速度与做种' })
+          CinematicPanel({ panelPadding: 8 }) {
+            Column() {
+              this.input('download_limit', '下载限速 (KB/s)', '0 不限速')
+              this.input('upload_limit', '上传限速 (KB/s)', '0 不限速')
+              if (this.editor?.supports('ratio_limit')) {
+                this.input('ratio_limit', '分享率上限', '留空不修改')
+                this.input('seeding_time_limit', '做种时长 (分钟)', '留空不修改')
+              }
+            }
+          }
+          HarmonyFormSectionHeader({ title: '保存位置与分类' })
+          CinematicPanel({ panelPadding: 8 }) {
+            Column() {
+              this.input('save_path', '保存路径', '下载器路径')
+              if (this.editor?.supports('category')) { this.input('category', '下载器分类', '留空不修改') }
+              HarmonyFormInputRow({ label: '媒体分类', value: this.mediaCategory, placeholder: '自动识别',
+                enabledInput: !this.busy, onChange: (value: string) => {
+                  this.mediaCategory = value;
+                  this.editor?.invalidatePreview();
+                } })
+              if (this.editor?.client === 'qbittorrent') {
+                HarmonyFormToggleRow({ label: '智能重命名根目录', checked: this.rename, enabledToggle: !this.busy,
+                  onChange: (on: boolean) => { this.rename = on; this.editor?.invalidatePreview(); } })
+              }
+              if (this.draft['save_path'] && this.editor?.pathEdited()) {
+                Text('请先保存或撤销手动修改的路径').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              } else {
+                Button('预览来源归类').fontSize(14).backgroundColor(this.accentHex).enabled(!this.busy)
+                  .onClick(() => { if (this.editor) { this.classify(this.editor); } })
+              }
+            }
+          }
+          HarmonyFormSectionHeader({ title: '追加内容' })
+          CinematicPanel({ panelPadding: 8 }) {
+            Column() {
+              this.appendInput('tags', '新增标签', '逗号或换行分隔')
+              if (this.editor?.supports('trackers')) { this.appendInput('trackers', '新增 Tracker', '每行一个地址') }
+            }
+          }
+        }.width('100%').padding({ bottom: 32 })
+      }.layoutWeight(1)
+    }.height('100%').width('100%').padding({ left: 16, right: 16, top: 8 })
+  }
+
+  /** 长按动作与卡片复用相同权限、确认与写入流程。 */
+  @Builder
+  private downloadTaskMenuBuilder(task: MpDownloadTask) {
+    Menu() {
+      if (this.actionable(task)) {
+        if (editableDownload(this.target(task))) {
+          MenuItem({ content: '任务设置' }).onClick(() => { this.openEditor(task); })
+        }
+        MenuItem({ content: this.isPaused(task.state) ? '恢复任务' : '暂停任务' })
+          .onClick(() => { this.changeTask(task, false); })
+        MenuItem({ content: '删除下载任务' }).contentFontColor('#E84855').onClick(() => this.confirmDelete(task))
+      }
+    }
+  }
+
+  /** 以实例、哈希和刷新代次区分同名任务及其新状态。 */
   build() {
     Column({ space: 12 }) {
       NativeBackHeader({
@@ -1437,7 +1696,7 @@ export struct HarmonyDownloadsPage {
       })
 
       if (this.notice.length > 0) {
-        Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
+        Text(this.notice).fontSize(12).fontColor(mpPrimaryText(this.isDark)).padding({ left: 16, right: 16 }).width('100%')
       }
 
       if (this.loading && this.tasks.length === 0) {
@@ -1446,6 +1705,8 @@ export struct HarmonyDownloadsPage {
           fillViewport: true,
           bottomPadding: 40
         })
+      } else if (this.failed) {
+        Button('读取失败，点击重试').onClick(() => { this.loadDownloads(); })
       } else if (this.tasks.length === 0) {
         Column() {
           CinematicPanel({ panelPadding: 28, cornerRadius: 20 }) {
@@ -1490,25 +1751,26 @@ export struct HarmonyDownloadsPage {
                       .fontSize(12).fontColor(mpSecondaryText(this.isDark))
                   }.width('100%')
 
-                  Row({ space: 10 }) {
-                    Blank()
-                    Button(this.isPaused(task.state) ? '恢复' : '暂停')
-                      .height(32).padding({ left: 14, right: 14 }).borderRadius(16).fontSize(12)
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .onClick(async () => {
-                        const ok = await MoviePilotRepository.shared().toggleDownloadTask(task.hash, task.downloader, !this.isPaused(task.state));
-                        this.notice = ok ? (this.isPaused(task.state) ? '已恢复任务' : '已暂停任务') : '操作失败';
-                        await this.loadDownloads();
-                      })
-                  }.width('100%')
+                  if (this.actionable(task)) {
+                    Row({ space: 10 }) {
+                      Blank()
+                      if (editableDownload(this.target(task))) {
+                        Button('设置').height(32).fontSize(12).backgroundColor(this.accentHex)
+                          .onClick(() => { this.openEditor(task); })
+                      }
+                      Button(this.isPaused(task.state) ? '恢复' : '暂停')
+                        .height(32).padding({ left: 14, right: 14 }).borderRadius(16).fontSize(12)
+                        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
+                        .onClick(() => { this.changeTask(task, false); })
+                    }.width('100%')
+                  }
                 }
               }
               }
               .width('100%')
               .bindContextMenu(this.downloadTaskMenuBuilder(task), ResponseType.LongPress)
             }
-          }, (task: MpDownloadTask) => task.hash || task.title)
+          }, (task: MpDownloadTask, index: number) => JSON.stringify([String(this.generation), task.downloader, task.hash, String(index)]))
         }
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
         .columnsGap(12)
@@ -1517,6 +1779,14 @@ export struct HarmonyDownloadsPage {
         .scrollBar(BarState.Off)
         .layoutWeight(1)
       }
+      Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheet(), {
+        onWillDismiss: (action: DismissSheetAction) => {
+          if (!this.busy) { action.dismiss(); this.closeEditor(); }
+        },
+        detents: [SheetSize.LARGE], preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR, dragBar: true, showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.width('100%').height('100%')
   }
 }

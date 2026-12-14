@@ -105,7 +105,7 @@ import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
-import com.moviepilot.rustbridge.ServiceConfigDto
+import com.moviepilot.rustbridge.MediaServerDraft
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.StorageCatalogOptionDto
@@ -1443,34 +1443,59 @@ fun MediaServersSettingsScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
-    var list by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var editingItem by remember { mutableStateOf<ServiceConfigDto?>(null) }
-    var isCreateMode by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<ServiceConfigDto?>(null) }
+    val owner by repository.globalSearchSession.collectAsState()
+    var list by remember(owner) { mutableStateOf<List<MediaServerDraft>>(emptyList()) }
+    val visible = list.filter { musicFeatureEnabled || it.service.type != "navidrome" }
+    var isLoading by remember(owner) { mutableStateOf(true) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var saving by remember(owner) { mutableStateOf(false) }
+    var feedback by remember(owner) { mutableStateOf("") }
+    var editingItem by remember(owner) { mutableStateOf<MediaServerDraft?>(null) }
+    var confirmDelete by remember(owner) { mutableStateOf<MediaServerDraft?>(null) }
 
+    /** 区分合法空列表、读取失败及账号切换。 */
     suspend fun reload() {
-        list = repository.fetchMediaServers()
+        isLoading = true
+        val result = repository.mediaServerSettings(owner)
+        if (!repository.isGlobalSearchSessionCurrent(owner)) return
+        list = result.getOrNull().orEmpty()
+        failed = result.isFailure
         isLoading = false
     }
-    LaunchedEffect(Unit) { reload() }
+
+    /** 失败保留当前输入并允许重试，成功后再关闭并重读。 */
+    fun save(original: MediaServerDraft, draft: MediaServerDraft?) {
+        if (saving || failed || isLoading || editingItem != original) return
+        saving = true
+        scope.launch {
+            val ok = repository.updateMediaServer(owner, original, draft)
+            if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+            saving = false
+            if (ok) {
+                editingItem = null
+                reload()
+                snackbar?.showSnackbar(if (draft == null) "已删除媒体服务器" else "已保存媒体服务器")
+            } else feedback = "操作失败，请检查配置或重新加载"
+        }
+    }
+    LaunchedEffect(owner) { reload() }
 
     ExpressiveTintedScaffold(
         title = "媒体服务器",
-        subtitle = if (isLoading && list.isEmpty()) "Emby · Jellyfin · Plex · 飞牛 · 绿联 · 极空间" else "已接入 ${list.size} 个播放服务端",
+        subtitle = if (isLoading && visible.isEmpty()) "正在加载" else "已接入 ${visible.size} 个播放服务端",
         onBack = onBack,
         actions = {
-            ExpressiveHeaderActionButton(
+            if (!isLoading && !failed && !saving) ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "添加媒体服务器",
                 onClick = {
-                    isCreateMode = true
-                    editingItem = ServiceConfigDto(name = "", type = "emby", enabled = true)
+                    feedback = ""
+                    editingItem = MediaServerDraft()
                 },
             )
         },
     ) {
-        if (isLoading && list.isEmpty()) {
+        if (isLoading && visible.isEmpty()) {
             NativeCardListSkeleton(
                 style = SkeletonCardStyle.IconRow,
                 count = 3,
@@ -1492,22 +1517,25 @@ fun MediaServersSettingsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (list.isEmpty()) {
+                if (failed) {
+                    item { TextButton(onClick = { scope.launch { reload() } }) { Text("读取媒体服务器失败，点击重试") } }
+                } else if (visible.isEmpty()) {
                     item(key = "ms_empty") {
                         CinematicPanel(padding = 20.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("暂未接入媒体服务器", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                Text("点击右上角「+」即可接入 Emby、Jellyfin、Plex、飞牛影视、绿联影视或极空间。", color = colors.textSecondary, fontSize = 13.sp)
+                                Text("点击右上角「+」添加媒体服务器。", color = colors.textSecondary, fontSize = 13.sp)
                             }
                         }
                     }
                 }
-                items(list.filter { musicFeatureEnabled || it.type.lowercase() != "navidrome" }, key = { it.name }) { ms ->
+                items(visible, key = { it.service.name }) { row ->
+                    val ms = row.service
                     CinematicPanel(
                         padding = 16.dp,
                         modifier = Modifier.clickable {
-                            isCreateMode = false
-                            editingItem = ms
+                            feedback = ""
+                            editingItem = row
                         },
                     ) {
                         Row(
@@ -1540,117 +1568,116 @@ fun MediaServersSettingsScreen(
         }
     }
 
-    editingItem?.let { current ->
-        var name by remember(current, isCreateMode) { mutableStateOf(current.name) }
-        var type by remember(current, isCreateMode) { mutableStateOf(current.type.ifBlank { "emby" }) }
-        var host by remember(current, isCreateMode) { mutableStateOf(current.host) }
-        var apikey by remember(current, isCreateMode) { mutableStateOf(current.apikey) }
-        var playHost by remember(current, isCreateMode) { mutableStateOf(current.playHost) }
-        var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
-        var saving by remember { mutableStateOf(false) }
-        val serverTypes = remember {
-            listOf(
-                "emby" to "Emby",
-                "jellyfin" to "Jellyfin",
-                "plex" to "Plex",
-                "trimemedia" to "飞牛影视",
-                "ugreen" to "绿联影视",
-                "zspace" to "极空间",
-            )
+    editingItem?.let { original ->
+        val current = original.service
+        val isCreateMode = current.rawJson.isEmpty()
+        var draft by remember(original) { mutableStateOf(original) }
+        val service = draft.service
+        val type = service.type
+        var libraries by remember(original) { mutableStateOf(emptyMap<String, String>()) }
+        var libraryNotice by remember(original) { mutableStateOf("") }
+        LaunchedEffect(original, type, musicFeatureEnabled) {
+            libraries = emptyMap()
+            libraryNotice = ""
+            if (!musicFeatureEnabled && (type == "navidrome" || current.type == "navidrome")) {
+                editingItem = null
+                return@LaunchedEffect
+            }
+            if (!isCreateMode && type == current.type) {
+                val rows = repository.mediaServerLibraryOptions(current.name, owner)
+                if (!repository.isGlobalSearchSessionCurrent(owner)) return@LaunchedEffect
+                libraries = rows
+                if (libraries.isEmpty()) libraryNotice = "未获取到媒体库，保留原选择"
+            } else libraryNotice = "保存后重新打开可选择媒体库"
         }
-
-        NativeGlassSheet(onDismissRequest = { editingItem = null }) {
+        NativeGlassSheet(onDismissRequest = { if (!saving) editingItem = null }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (isCreateMode) "新增媒体服务器" else "编辑媒体服务器", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    serverTypes.forEach { (k, lbl) ->
-                        NativeAdaptivePill(
-                            title = lbl,
-                            selected = type.equals(k, ignoreCase = true),
-                            leadingContent = {
-                                NativeEntityLogo(kind = "mediaserver", value = k, size = 18.dp, cornerRadius = 5.dp)
-                            },
-                            onClick = { type = k },
-                        )
+                    MediaServerDraft.types.filterKeys { musicFeatureEnabled || it != "navidrome" }.forEach { (k, label) ->
+                        NativeAdaptivePill(title = label, selected = type == k, leadingContent = {
+                            NativeEntityLogo(kind = "mediaserver", value = k, size = 18.dp, cornerRadius = 5.dp)
+                        }, onClick = { if (!saving && type != k) draft = if (k == current.type) original.copy(
+                            service = current.copy(name = service.name, host = service.host, playHost = service.playHost,
+                                enabled = service.enabled), interval = draft.interval) else draft.switchType(k) })
                     }
                 }
                 NativeFormSection(title = "服务器信息") {
-                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：Emby")
+                    NativeFormInputRow("名称", service.name, { draft = draft.copy(service = service.copy(name = it)) }, enabled = !saving)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "服务器地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8096", monospace = true)
+                    NativeFormInputRow("服务器地址", service.host, { draft = draft.copy(service = service.copy(host = it)) }, monospace = true, enabled = !saving)
                     NativeFormDivider()
-                    NativeFormInputRow(label = if (type.equals("plex", true)) "Token" else "API Key", value = apikey, onValueChange = { apikey = it }, placeholder = "输入访问令牌", isPassword = true)
+                    NativeFormInputRow("外网播放地址", service.playHost, { draft = draft.copy(service = service.copy(playHost = it)) }, placeholder = "可选", enabled = !saving)
+                    if (type == "emby" || draft.account) {
+                        NativeFormDivider()
+                        NativeFormInputRow("用户名", service.username, { draft = draft.copy(service = service.copy(username = it)) }, enabled = !saving)
+                    }
+                    if (draft.account) {
+                        NativeFormDivider()
+                        NativeFormInputRow("密码", service.password, { draft = draft.copy(service = service.copy(password = it)) }, isPassword = true, enabled = !saving)
+                    }
+                    if (type == "trimemedia") {
+                        NativeFormDivider()
+                        NativeFormInputRow("访问码", draft.accessCode, { draft = draft.copy(accessCode = it) }, isPassword = true, enabled = !saving)
+                    }
+                    if (draft.key || type == "plex") {
+                        NativeFormDivider()
+                        NativeFormInputRow(if (type == "plex") "Token" else "API Key", service.apikey,
+                            { draft = draft.copy(service = service.copy(apikey = it)) }, isPassword = true, enabled = !saving)
+                    }
+                    if (type == "plex") {
+                        NativeFormDivider()
+                        NativeFormInputRow("超时（秒）", draft.timeout, { draft = draft.copy(timeout = it) }, placeholder = "正整数", enabled = !saving)
+                    }
                     NativeFormDivider()
-                    NativeFormInputRow(label = "外网播放地址", value = playHost, onValueChange = { playHost = it }, placeholder = "可选", monospace = true)
+                    NativeFormToggleRow("启用此服务器", service.enabled, { draft = draft.copy(service = service.copy(enabled = it)) }, enabled = !saving)
                 }
-                NativeFormSection {
-                    NativeFormToggleRow(label = "启用此服务器", checked = enabled, onCheckedChange = { enabled = it })
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!isCreateMode) {
-                        Button(
-                            onClick = { confirmDelete = current },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
-                            shape = CircleShape,
-                            modifier = Modifier.height(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("删除", fontWeight = FontWeight.Bold)
+                if (type == "ugreen") {
+                    NativeFormSection(title = "连接方式") {
+                        MediaServerDraft.modes.forEach { (key, label) ->
+                            NativeFormToggleRow(label, draft.mode == key, { if (it) draft = draft.copy(mode = key) }, enabled = !saving)
+                        }
+                        NativeFormDivider()
+                        NativeFormToggleRow("验证 SSL 证书", draft.verifySsl, { draft = draft.copy(verifySsl = it) }, enabled = !saving)
+                    }
+                    if (draft.mode != "media_service") NativeFormSection(title = "扫描模式") {
+                        MediaServerDraft.scans.forEach { (key, label) ->
+                            NativeFormToggleRow(label, draft.scan == key, { if (it) draft = draft.copy(scan = key) }, enabled = !saving)
                         }
                     }
-                    Button(
-                        enabled = !saving && name.isNotBlank() && host.isNotBlank(),
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val ok = repository.saveMediaServer(
-                                    item = current.copy(name = name, type = type, host = host, apikey = apikey, playHost = playHost, enabled = enabled),
-                                    originalName = if (isCreateMode) null else current.name,
-                                )
-                                saving = false
-                                editingItem = null
-                                reload()
-                                snackbar?.showSnackbar(if (ok) "已保存媒体服务器「$name」" else "保存失败，请检查配置")
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(if (saving) "保存中..." else "保存配置", fontWeight = FontWeight.Bold)
+                }
+                NativeFormSection(title = "媒体库同步") {
+                    NativeFormInputRow("间隔（小时）", draft.interval, { draft = draft.copy(interval = it) }, placeholder = "留空继承，0 关闭", enabled = !saving)
+                    NativeFormDivider()
+                    (listOf("all") + libraries.keys + draft.libraries).distinct().forEach { id ->
+                        NativeFormToggleRow(if (id == "all") "全部媒体库" else libraries[id] ?: id, id in draft.libraries,
+                            { draft = draft.toggleLibrary(id) }, enabled = !saving)
+                    }
+                }
+                if (libraryNotice.isNotBlank()) Text(libraryNotice, color = colors.textSecondary, fontSize = 13.sp)
+                if (feedback.isNotBlank()) Text(feedback, color = colors.danger, fontSize = 13.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!isCreateMode) {
+                        TextButton(onClick = { confirmDelete = original }, enabled = !saving) { Text("删除", color = colors.danger) }
+                    }
+                    Button(enabled = !saving && draft.valid && (musicFeatureEnabled || type != "navidrome"),
+                        onClick = { save(original, draft) }, modifier = Modifier.weight(1f).height(48.dp)) {
+                        Text(if (saving) "保存中…" else "保存配置", fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(18.dp))
             }
         }
     }
-
     confirmDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("确认删除媒体服务器") },
-            text = { Text("确定要删除「${target.name}」吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val deleting = target
-                    confirmDelete = null
-                    editingItem = null
-                    scope.launch {
-                        val ok = repository.deleteMediaServer(deleting.name)
-                        reload()
-                        snackbar?.showSnackbar(if (ok) "已删除媒体服务器「${deleting.name}」" else "删除失败")
-                    }
-                }) { Text("删除", color = colors.danger) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
-        )
+        AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("确认删除媒体服务器") },
+            text = { Text("确定要删除「${target.service.name}」吗？") },
+            confirmButton = { TextButton(onClick = { confirmDelete = null; save(target, null) }, enabled = !saving) {
+                Text("删除", color = colors.danger)
+            } }, dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } })
     }
 }
 

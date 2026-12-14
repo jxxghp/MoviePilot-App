@@ -31,6 +31,105 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 同步开放全部库并使用库 id，保留浏览接口按项目身份过滤的行为。 */
+    @Test fun mediaServerSyncOptionsUseLibraryIdentityAndCurrentAdmin() = runBlocking {
+        ApiFixture().use { api ->
+            val queries = mutableListOf<String>()
+            api.route = { exchange ->
+                queries += exchange.requestURI.query.orEmpty()
+                exchange.reply(200, """{"success":true,"data":[{"id":42,"item_id":"not-sync","name":"电影"},{"id":"tv","name":"电视剧"}]}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertEquals(mapOf("42" to "电影", "tv" to "电视剧"), repo.mediaServerLibraryOptions("Home", owner))
+            assertEquals(listOf("server=Home"), queries)
+            api.superuser = false
+            api.login(repo, "b")
+            assertTrue(repo.mediaServerLibraryOptions("Home", owner).isEmpty())
+            assertTrue(repo.mediaServerLibraryOptions("Home", repo.captureGlobalSearchSession()).isEmpty())
+            assertEquals(1, queries.size)
+        }
+    }
+
+    /** 修改绿联扫描方式会移除优先级更高的旧数字覆盖，未改动时保留原值。 */
+    @Test fun ugreenExplicitScanPrioritySurvivesUntilEdited() {
+        val rows = MediaServerDraft.parse(Json.parseToJsonElement(
+            """[{"name":"U","type":"ugreen","config":{"host":"demo","scan_type":3,"scan_mode":1}}]"""))
+        val draft = rows.first()
+        assertEquals("full_override", draft.scan)
+        assertTrue(MediaServerDraft.replace(rows, draft, draft).toString().contains("scan_type"))
+        val edited = MediaServerDraft.replace(rows, draft, draft.copy(scan = "new_and_modified"))
+        assertFalse(edited.toString().contains("scan_type"))
+        assertEquals("new_and_modified", MediaServerDraft.parse(edited).first().scan)
+    }
+
+    /** 媒体服务器按类型写入，保留未知字段与其他实例更新，拒绝过期账号和冲突。 */
+    @Test fun mediaServersRespectTypesAndProtectSettingsSnapshots() = runBlocking {
+        ApiFixture().use { api ->
+            val emby = """{"name":"A","type":"emby","enabled":true,"future":17000000000000001,"sync_interval":0,"sync_libraries":["one"],"config":{"host":"http://example.invalid","play_host":"old","apikey":"demo","username":"tester","custom":true}}"""
+            val other = """{"name":"B","type":"future","config":{"unused":true}}"""
+            var rows = "[$emby,$other]"
+            val writes = mutableListOf<String>()
+            var ok = true
+            api.route = { exchange ->
+                if (!exchange.requestURI.path.endsWith("/setting/MediaServers")) exchange.reply(404, "{}")
+                else if (exchange.requestMethod == "GET") exchange.reply(200, """{"success":true,"data":{"value":$rows}}""")
+                else {
+                    writes += exchange.requestBody.reader().readText()
+                    exchange.reply(200, """{"success":$ok}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val original = repo.mediaServerSettings(owner).getOrThrow().first()
+            assertEquals("0", original.interval)
+            val edited = original.copy(service = original.service.copy(playHost = "", username = "new"), interval = "").toggleLibrary("two")
+            assertTrue(repo.updateMediaServer(owner, original, edited))
+            val saved = MediaServerDraft.parse(Json.parseToJsonElement(writes.single())).first()
+            assertEquals(listOf("one", "two"), saved.libraries)
+            assertEquals("", saved.interval)
+            assertEquals("", saved.service.playHost)
+            assertEquals("new", saved.service.username)
+            assertTrue(writes.single().contains("17000000000000001"))
+            assertTrue(writes.single().contains(other))
+            assertEquals(listOf("all"), saved.toggleLibrary("all").libraries)
+            for (type in MediaServerDraft.types.keys - "emby") {
+                val fresh = original.switchType(type)
+                assertEquals("", fresh.service.apikey)
+                val draft = fresh.copy(service = fresh.service.copy(apikey = "sample", username = "member", password = "test-only"),
+                    accessCode = "example", mode = "internal", scan = "new_and_modified", verifySsl = false)
+                assertTrue(repo.updateMediaServer(owner, original, draft))
+                val raw = writes.last()
+                assertEquals(type == "plex", raw.contains("\"token\""))
+                assertEquals(type == "plex", raw.contains("\"timeout\":30"))
+                assertEquals(type in setOf("jellyfin", "mediavault"), raw.contains("\"apikey\""))
+                assertEquals(type in setOf("navidrome", "trimemedia", "ugreen", "zspace"), raw.contains("\"password\""))
+                assertEquals(type == "trimemedia", raw.contains("\"access_code\""))
+                assertEquals(type == "ugreen", raw.contains("\"verify_ssl\":false"))
+                assertTrue(raw.contains("\"custom\":true"))
+            }
+            assertFalse(original.switchType("plex").copy(timeout = "0").valid)
+            assertFalse(original.copy(interval = "1.5").valid)
+            val count = writes.size
+            assertFalse(repo.updateMediaServer(owner, original, original.copy(service = original.service.copy(name = "B"))))
+            for (bad in listOf("null", "[$emby,$emby]", "[$other]", "[$emby,5]", "{}")) {
+                rows = bad
+                assertFalse(repo.updateMediaServer(owner, original, edited))
+                assertFalse(repo.updateMediaServer(owner, original, null))
+            }
+            assertEquals(count, writes.size)
+            rows = "[$emby]"
+            ok = false
+            assertFalse(repo.updateMediaServer(owner, original, null))
+            assertEquals("[]", writes.last())
+            api.login(repo, "b")
+            assertFalse(repo.updateMediaServer(owner, original, edited))
+            assertEquals(count + 1, writes.size)
+        }
+    }
+
     /** 通过真实仓库验证下载选项、切换类型、默认交接及失败时不整表覆盖。 */
     @Test fun downloaderOptionsPreserveMappingsAndRejectStaleLists() = runBlocking {
         ApiFixture().use { api ->

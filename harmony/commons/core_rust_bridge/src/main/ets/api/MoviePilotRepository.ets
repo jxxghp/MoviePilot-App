@@ -11,7 +11,8 @@ import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
-import { HarmonyPermissionState, parseHarmonyPermissions } from './HarmonyPermissions';
+import { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload } from './DownloadTaskSettings';
+import { HarmonyPermissionState, parseHarmonyPermissions, harmonyPermissionAllows } from './HarmonyPermissions';
 import { AgentConversationCodec, AgentConversationHistory } from './AgentConversationModel';
 import { AgentHistoryProtocol } from './AgentHistoryProtocol';
 import { AgentConversationCallbacks } from './AgentConversationCallbacks';
@@ -666,6 +667,7 @@ export interface MpResourceItem {
   rawJson?: string;
 }
 
+/** 任务卡片的展示数据，操作另行绑定登录代次。 */
 export interface MpDownloadTask {
   hash: string;
   title: string;
@@ -1154,9 +1156,66 @@ export function downloaderOptions(row: Record<string, Object>): MpDownloaderOpti
   };
 }
 
+/** 媒体服务器的专有参数与实例级同步范围。 */
+export interface MpMediaServerOptions {
+  interval: string;
+  libraries: string[];
+  timeout: string;
+  mode: string;
+  scan: string;
+  verifySSL: boolean;
+  accessCode: string;
+}
+
+/** 识别旧版数字、别名及高优先级扫描覆盖项。 */
+function mediaServerScan(cfg: Record<string, Object>): string {
+  const priority = String(cfg['scan_type'] ?? '').trim();
+  const value = ['1', '2', '3'].includes(priority) ? priority : String(cfg['scan_mode'] ?? '').trim().toLowerCase();
+  if (['1', 'new_and_modified', 'new_modified', 'add', 'added', 'new', 'scan_new_modified'].includes(value)) { return 'new_and_modified'; }
+  if (['3', 'full_override', 'override', 'cover', 'replace', 'scan_override'].includes(value)) { return 'full_override'; }
+  return 'supplement_missing';
+}
+
+/** 仅已保存且未指定模式的绿联地址自动探测，新建配置默认 NAS 接口。 */
+export function mediaServerOptions(row: Record<string, Object>): MpMediaServerOptions {
+  const cfg: Record<string, Object> = asRec(row['config']) ?? {};
+  const mode = strVal(cfg, 'mode').trim().toLowerCase();
+  const idList = row['sync_libraries'];
+  if (idList !== undefined && idList !== null && !Array.isArray(idList)) { throw new Error('媒体库列表格式错误'); }
+  const ids: string[] = [];
+  for (const id of asArr(idList)) {
+    if (typeof id !== 'string' || !id.trim()) { throw new Error('媒体库标识无效'); }
+    if (!ids.includes(id)) { ids.push(id); }
+  }
+  if (row['type'] === 'ugreen' && cfg['verify_ssl'] !== undefined && typeof cfg['verify_ssl'] !== 'boolean') {
+    throw new Error('证书验证选项无效');
+  }
+  if (row['type'] === 'trimemedia' && cfg['access_code'] !== undefined && typeof cfg['access_code'] !== 'string') {
+    throw new Error('访问码格式无效');
+  }
+  return {
+    interval: String(row['sync_interval'] ?? '').trim(), libraries: ids.length === 0 || ids.includes('all') ? ['all'] : ids,
+    accessCode: strVal(cfg, 'access_code'), timeout: String(cfg['timeout'] ?? '').trim() || '30', verifySSL: cfg['verify_ssl'] !== false,
+    scan: mediaServerScan(cfg), mode: ['media_service', 'media_server', 'media-server', 'emby'].includes(mode) ? 'media_service' :
+      (['internal', 'ugreen'].includes(mode) || (!mode && !cfg['host']) ? 'internal' : 'auto')
+  };
+}
+
+/** 允许留空继承及零关闭，Plex 超时必须为正整数秒。 */
+export function validMediaServerOptions(type: string, options: MpMediaServerOptions): boolean {
+  const interval = options.interval.trim();
+  const timeout = options.timeout.trim();
+  if (interval && (!/^[0-9]+$/.test(interval) || Number(interval) > 2147483647)) { return false; }
+  if (type === 'plex' && (!/^[0-9]+$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 2147483647)) { return false; }
+  return ['emby', 'jellyfin', 'plex', 'trimemedia', 'zspace', 'ugreen', 'navidrome', 'mediavault'].includes(type) &&
+    options.libraries.length > 0 && options.libraries.every((id: string) => id.trim().length > 0) &&
+    (!options.libraries.includes('all') || options.libraries.length === 1);
+}
+
 /** 服务摘要与只读快照，下载器额外保留编辑所需选项。 */
 export interface MpServiceConfig {
   downloader?: MpDownloaderOptions;
+  media?: MpMediaServerOptions;
   name: string;
   type: string;
   host: string;
@@ -5513,7 +5572,7 @@ export class MoviePilotRepository {
       requireWidgetResponse(resp, '下载任务');
       if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('下载任务响应格式无效'); }
     } else if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const arr = this.downloadRows(resp);
     const out: MpDownloadTask[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
@@ -9072,21 +9131,92 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 暂停或恢复下载任务。 */
-  async toggleDownloadTask(hash: string, downloader: string, pause: boolean): Promise<boolean> {
-    const q: Record<string, string> = {};
-    if (downloader.length > 0) { q['name'] = downloader; }
-    const seg = pause ? ['download', 'stop', hash] : ['download', 'start', hash];
-    const resp = await this.get(seg, q);
-    return resp.status >= 200 && resp.status < 300;
+  /** 读写前后均复核当前账号、资源开关与下载管理子权限。 */
+  canManageDownload(owner: number): boolean {
+    return owner === this.settingsSessionGeneration() && MoviePilotRepository.isResourceSearchEnabled() &&
+      harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.downloading' });
   }
 
-  /** 删除下载任务。 */
-  async deleteDownloadTask(hash: string, downloader: string): Promise<boolean> {
-    const q: Record<string, string> = {};
-    if (downloader.length > 0) { q['name'] = downloader; }
-    const resp = await this.deleteReq(['download', hash], q);
-    return resp.status >= 200 && resp.status < 300;
+  /** 公开下载器目录只包含已启用的名称和类型，普通账号无需读取系统配置。 */
+  async downloadClients(): Promise<DownloadClient[]> {
+    const rows = this.downloadRows(await this.get(['download', 'clients']));
+    const clients: DownloadClient[] = [];
+    for (const row of rows) {
+      const item = asRec(row);
+      if (!item || typeof item['name'] !== 'string' || typeof item['type'] !== 'string') {
+        throw new Error('下载器信息不完整');
+      }
+      clients.push({ name: item['name'] as string, type: item['type'] as string });
+    }
+    return clients;
+  }
+
+  /** 识别列表加载失败和业务错误，禁止用失败响应构造可写空设置。 */
+  private downloadRows(response: NativeHttpResponse): Object[] {
+    const parsed = parseJsonSafe(response.body);
+    const success = asRec(parsed)?.['success'];
+    if (response.status !== 200 || (success !== undefined && success !== true) || !hasArrayPayload(parsed)) {
+      throw new Error('下载信息读取失败');
+    }
+    return unwrapArray(parsed);
+  }
+
+  /** 校验长按动作和编辑器所持的原始任务身份。 */
+  private checkDownload(target: DownloadTarget, editing: boolean = true): void {
+    if (!this.canManageDownload(target.owner) || !target.downloader.trim() || !target.hash.trim() ||
+      target.hash === '.' || target.hash === '..' || (editing && !editableDownload(target))) {
+      throw new Error('下载任务已失效或无操作权限');
+    }
+  }
+
+  /** 按实例重新读取任务，拒绝缓存中的展示值和重复身份。 */
+  async downloadSettings(target: DownloadTarget): Promise<DownloadTaskSettings> {
+    this.checkDownload(target);
+    const query: Record<string, string> = {};
+    query['name'] = target.downloader;
+    const result = await Promise.all([this.downloadClients(), this.get(['download'], query, true)]);
+    this.checkDownload(target);
+    return new DownloadTaskSettings(target, result[0], this.downloadRows(result[1]));
+  }
+
+  /** HTTP 成功时继续核对部分失败回执，不能丢掉已执行的子操作。 */
+  private downloadReceipt(target: DownloadTarget, response: NativeHttpResponse): Record<string, Object> {
+    this.checkDownload(target);
+    const row = asRec(parseJsonSafe(response.body));
+    if (response.status !== 200 || !row) { throw new Error('未收到任务操作回执'); }
+    return row;
+  }
+
+  /** 没有变更不发送 PATCH，返回未确认的操作组供用户重试。 */
+  async saveDownloadSettings(editor: DownloadTaskSettings): Promise<string[] | undefined> {
+    const target = editor.target;
+    this.checkDownload(target);
+    const request = editor.submission();
+    if (!request) { return undefined; }
+    const url = this.buildEndpointUrlSafe(['download', target.hash]);
+    const response = await this.transport.execute(url, 'PATCH', this.token, request.body);
+    return editor.accept(request, this.downloadReceipt(target, response));
+  }
+
+  /** 无用户确认的预览时只查询路径，每份预览只允许一次执行。 */
+  async classifyDownload(editor: DownloadTaskSettings, category: string, rename: boolean,
+    plan?: DownloadSourcePlan): Promise<DownloadSourcePlan> {
+    const target = editor.target;
+    this.checkDownload(target);
+    const request = editor.sourceRequest(category, rename, plan);
+    const response = await this.postJson(['download', target.hash, 'classify-source'], request.body);
+    return editor.acceptSource(request, this.downloadReceipt(target, response), plan);
+  }
+
+  /** 旧任务也可按原始实例与哈希操作，业务失败不能视为成功。 */
+  async changeDownload(target: DownloadTarget, action: 'start' | 'stop' | 'delete'): Promise<boolean> {
+    this.checkDownload(target, false);
+    const query: Record<string, string> = {};
+    query['name'] = target.downloader;
+    const response = action === 'delete' ? await this.deleteReq(['download', target.hash], query) :
+      await this.get(['download', action, target.hash], query);
+    this.checkDownload(target, false);
+    return response.status === 200 && asRec(parseJsonSafe(response.body))?.['success'] === true;
   }
 
   /** 新增或编辑站点（无损保留原字段）。 */
@@ -9236,9 +9366,9 @@ export class MoviePilotRepository {
   }
 
   /** 重建完整目标行，禁止解析失败时用空对象覆盖扩展字段。 */
-  private downloaderSnapshot(row: MpServiceConfig): Record<string, Object> {
+  private serviceSnapshot(row: MpServiceConfig): Record<string, Object> {
     const obj = asRec(parseStorageJson(row.rawJson));
-    if (!obj) { throw new Error('下载器快照损坏'); }
+    if (!obj) { throw new Error('服务快照损坏'); }
     return obj;
   }
 
@@ -9257,7 +9387,7 @@ export class MoviePilotRepository {
     if (list.some((row: MpServiceConfig, i: number) => i !== index && row.name.trim() === item.name.trim())) { return false; }
     const options = item.downloader;
     if (!options || !options.mappings.every((row: MpDownloaderMapping) => validDownloaderMapping(row))) { return false; }
-    const obj: Record<string, Object> = index < 0 ? {} : this.downloaderSnapshot(list[index]);
+    const obj: Record<string, Object> = index < 0 ? {} : this.serviceSnapshot(list[index]);
     const source: Record<string, Object> = asRec(obj['config']) ?? {};
     const cfg: Record<string, Object> = {};
     const previous = strVal(obj, 'type');
@@ -9284,7 +9414,7 @@ export class MoviePilotRepository {
     obj['default'] = item.enabled && item.isDefault;
     obj['config'] = cfg;
     obj['path_mapping'] = options.mappings.map((row: MpDownloaderMapping): string[] => [row.prefix + row.path, row.destination]);
-    const next = list.map((row: MpServiceConfig): Record<string, Object> => this.downloaderSnapshot(row));
+    const next = list.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row));
     if (index < 0) { next.push(obj); } else { next[index] = obj; }
     return this.writeDownloaders(next, item.enabled && item.isDefault ? next.indexOf(obj) : -1, owner);
   }
@@ -9296,7 +9426,7 @@ export class MoviePilotRepository {
     const index = list.findIndex((row: MpServiceConfig) => row.name === name && row.rawJson === original);
     if (index < 0) { return false; }
     list.splice(index, 1);
-    return this.writeDownloaders(list.map((row: MpServiceConfig): Record<string, Object> => this.downloaderSnapshot(row)), -1, owner);
+    return this.writeDownloaders(list.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row)), -1, owner);
   }
 
   /** 从启用实例选出唯一默认项，提交前和返回后都核实登录归属。 */
@@ -9312,73 +9442,116 @@ export class MoviePilotRepository {
     return saved && owner === this.settingsSessionGeneration();
   }
 
-  /** 读取媒体服务器摘要和原始配置。 */
+  /** 完整读取媒体服务器，保留未知类型、大整数和隐藏实例。 */
   async fetchMediaServers(): Promise<MpServiceConfig[]> {
-    const raw = await this.fetchRawSettingArray('MediaServers');
+    const owner = this.settingsSessionGeneration();
+    const raw = await this.fetchRawSettingArray('MediaServers', true);
+    if (owner !== this.settingsSessionGeneration()) { throw new Error('登录已切换'); }
+    const names = new Set<string>();
     return raw.map((r: Record<string, Object>): MpServiceConfig => {
+      const name = strVal(r, 'name');
+      const type = strVal(r, 'type').toLowerCase();
+      if (!name.trim() || !type.trim() || names.has(name.trim())) { throw new Error('媒体服务器名称或类型冲突'); }
+      names.add(name.trim());
       const cfg = asRec(r['config']);
       return {
-        name: strVal(r, 'name'),
-        type: strVal(r, 'type', 'emby'),
-        host: strVal(cfg, 'host'),
-        username: strVal(cfg, 'username'),
-        password: strVal(cfg, 'password'),
-        apikey: strVal(cfg, 'apikey') || strVal(cfg, 'token'),
-        playHost: strVal(cfg, 'play_host'),
-        enabled: boolVal(r, 'enabled', true),
-        isDefault: false,
-        rawJson: JSON.stringify(r)
+        name: name, type: type, host: strVal(cfg, 'host'), username: strVal(cfg, 'username'), password: strVal(cfg, 'password'),
+        apikey: strVal(cfg, type === 'plex' ? 'token' : 'apikey'), playHost: strVal(cfg, 'play_host'),
+        enabled: boolVal(r, 'enabled'), isDefault: false, media: mediaServerOptions(r), rawJson: StorageJSON.stringify(r)
       };
     });
   }
 
-  /** 写前成功读取媒体服务器全量配置，再合并当前编辑副本。 */
-  async saveMediaServer(item: MpServiceConfig, originalName: string | null): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('MediaServers');
-    let obj: Record<string, Object> = {};
-    if (item.rawJson.length > 2) {
-      const p = asRec(parseJsonSafe(item.rawJson));
-      if (p) { obj = p; }
+  /** Web 同步配置优先使用库记录 id，浏览页的项目 item_id 仅作旧接口回退。 */
+  async mediaServerLibraryOptions(server: string, owner: number): Promise<Map<string, string>> {
+    const choices = new Map<string, string>();
+    if (!server || !this.canWriteMediaServer(owner)) { return choices; }
+    const query: Record<string, string> = { 'server': server };
+    const response = await this.get(['mediaserver', 'library'], query);
+    if (!this.canWriteMediaServer(owner) || response.status !== 200) { return choices; }
+    const parsed = parseStorageJson(response.body);
+    const root = asRec(parsed);
+    if (root && root['success'] !== true) { return choices; }
+    for (const value of unwrapArray(parsed)) {
+      const row = asRec(value);
+      if (!row) { continue; }
+      const id = row['id'] ?? row['item_id'];
+      if ((typeof id === 'number' || typeof id === 'string' || typeof id === 'bigint') && String(id).trim()) {
+        choices.set(String(id), strVal(row, 'name') || String(id));
+      }
     }
-    const cfg = asRec(obj['config']) ?? {};
+    return choices;
+  }
+
+  /** 提交和回执都绑定当前管理员代次，关闭音乐时不能改写原有音乐服务。 */
+  private canWriteMediaServer(owner: number, type: string = ''): boolean {
+    return this.isSuperuser && owner === this.settingsSessionGeneration() && (type !== 'navidrome' || MoviePilotRepository.isMusicEnabled());
+  }
+
+  /** 写前重新读取原记录，禁止同名、并发修改或失效的编辑变成新增。 */
+  async saveMediaServer(item: MpServiceConfig, originalName: string | null, owner: number): Promise<boolean> {
+    if (!this.canWriteMediaServer(owner, item.type)) { return false; }
+    const list = await this.fetchMediaServers();
+    const index = list.findIndex((row: MpServiceConfig) => row.name === originalName);
+    if (originalName !== null && (index < 0 || !item.rawJson || item.rawJson !== list[index].rawJson)) { return false; }
+    const previous = index < 0 ? '' : list[index].type;
+    const options = item.media;
+    if (!this.canWriteMediaServer(owner, previous) || !item.name.trim() || !item.host.trim() || !options ||
+      !validMediaServerOptions(item.type, options) || list.some((row: MpServiceConfig, i: number) => i !== index && row.name.trim() === item.name.trim())) { return false; }
+    const rows = list.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row));
+    const raw: Record<string, Object> = index < 0 ? {} : rows[index];
+    const source: Record<string, Object> = asRec(raw['config']) ?? {};
+    const obj: Record<string, Object> = {};
+    const cfg: Record<string, Object> = {};
+    const changed = previous !== item.type;
+    const old = index < 0 ? undefined : list[index].media;
+    const scanChanged = item.type === 'ugreen' && options.mode !== 'media_service' && old?.scan !== options.scan;
+    const known = ['username', 'password', 'apikey', 'token', 'timeout', 'access_code', 'mode', 'scan_mode', 'scan_type', 'verify_ssl'];
+    for (const key of Object.keys(raw)) { if (key !== 'sync_interval') { obj[key] = raw[key]; } }
+    for (const key of Object.keys(source)) {
+      if ((changed && known.includes(key)) || (scanChanged && key === 'scan_type')) { continue; }
+      cfg[key] = source[key];
+    }
     cfg['host'] = item.host.trim();
-    const lowerType = item.type.toLowerCase();
-    if (lowerType === 'plex') {
-      cfg['token'] = item.apikey.trim();
-    } else if (lowerType === 'trimemedia' || lowerType === 'ugreen' || lowerType === 'zspace' || lowerType === 'navidrome' || lowerType === 'mediavault') {
+    cfg['play_host'] = item.playHost.trim();
+    if (['emby', 'jellyfin', 'mediavault'].includes(item.type)) { cfg['apikey'] = item.apikey.trim(); }
+    if (item.type === 'emby') { cfg['username'] = item.username.trim(); }
+    if (['trimemedia', 'ugreen', 'zspace', 'navidrome'].includes(item.type)) {
       cfg['username'] = item.username.trim();
       cfg['password'] = item.password;
-      if (item.apikey.trim().length > 0) {
-        cfg['apikey'] = item.apikey.trim();
-      }
-    } else {
-      cfg['apikey'] = item.apikey.trim();
     }
-    cfg['play_host'] = item.playHost.trim();
+    if (item.type === 'trimemedia') { cfg['access_code'] = options.accessCode; }
+    if (item.type === 'plex') { cfg['token'] = item.apikey.trim(); cfg['timeout'] = Number(options.timeout); }
+    if (item.type === 'ugreen') {
+      if (changed || old?.mode !== options.mode || !cfg['mode']) { cfg['mode'] = options.mode; }
+      if (scanChanged || (options.mode !== 'media_service' && !cfg['scan_mode'])) { cfg['scan_mode'] = options.scan; }
+      cfg['verify_ssl'] = options.verifySSL;
+    }
     obj['name'] = item.name.trim();
     obj['type'] = item.type;
     obj['enabled'] = item.enabled;
     obj['config'] = cfg;
-
-    const next: Record<string, Object>[] = [];
-    let replaced = false;
-    for (let i = 0; i < list.length; i++) {
-      if (originalName !== null && strVal(list[i], 'name') === originalName) {
-        next.push(obj);
-        replaced = true;
-      } else {
-        next.push(list[i]);
-      }
-    }
-    if (!replaced) { next.push(obj); }
-    return this.saveRawSettingArray('MediaServers', next);
+    if (options.interval.trim()) { obj['sync_interval'] = Number(options.interval); }
+    if (changed || JSON.stringify(old?.libraries) !== JSON.stringify(options.libraries)) { obj['sync_libraries'] = options.libraries; }
+    if (index < 0) { rows.push(obj); } else { rows[index] = obj; }
+    if (!this.canWriteMediaServer(owner, item.type)) { return false; }
+    const saved = await this.saveRawSettingArray('MediaServers', rows, true);
+    if (!this.canWriteMediaServer(owner, item.type)) { return false; }
+    if (saved) { this.cachedMediaServers = []; }
+    return saved;
   }
 
-  /** 完整读取成功后才删除目标媒体服务器。 */
-  async deleteMediaServer(name: string): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('MediaServers');
-    const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
-    return this.saveRawSettingArray('MediaServers', next);
+  /** 删除目标必须仍属于同一会话并完全匹配确认时的快照。 */
+  async deleteMediaServer(name: string, snapshot: string, owner: number): Promise<boolean> {
+    if (!this.canWriteMediaServer(owner)) { return false; }
+    const rows = await this.fetchMediaServers();
+    const index = rows.findIndex((row: MpServiceConfig) => row.name === name && row.rawJson === snapshot);
+    if (index < 0 || !this.canWriteMediaServer(owner, rows[index].type)) { return false; }
+    rows.splice(index, 1);
+    const saved = await this.saveRawSettingArray('MediaServers', rows.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row)), true);
+    if (!this.canWriteMediaServer(owner)) { return false; }
+    if (saved) { this.cachedMediaServers = []; }
+    return saved;
   }
 
   /** 读取目录保留旧引用和扩展字段，身份转换仅发生在编辑副本。 */

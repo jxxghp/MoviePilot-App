@@ -5241,33 +5241,49 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 保存媒体服务器配置。 */
-    suspend fun saveMediaServer(item: ServiceConfigDto, originalName: String? = null): Boolean {
-        val existing = fetchSettingValue("MediaServers").asArr()?.mapNotNull { it.asObj() }.orEmpty().toMutableList()
-        val matchIdx = originalName?.let { orig -> existing.indexOfFirst { it.str("name") == orig } } ?: -1
-        val baseMap = if (matchIdx >= 0) existing[matchIdx].toMutableMap() else mutableMapOf()
-        val cfgMap = (baseMap["config"].asObj() ?: JsonObject(emptyMap())).toMutableMap()
-        cfgMap["host"] = JsonPrimitive(item.host.trim())
-        if (item.apikey.isNotBlank() || cfgMap.containsKey("apikey")) {
-            val keyField = if (item.type.equals("plex", ignoreCase = true) && !cfgMap.containsKey("apikey")) "token" else "apikey"
-            cfgMap[keyField] = JsonPrimitive(item.apikey.trim())
+    /** 媒体服务器配置仅允许当前实例管理员操作。 */
+    private fun canManageMediaServers(owner: Any): Boolean = isGlobalSearchSessionCurrent(owner) &&
+        (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+
+    /** 设置页需要全部媒体库并按库 id 同步，浏览页的 hidden 和 item_id 不能用于此处。 */
+    suspend fun mediaServerLibraryOptions(server: String, owner: Any): Map<String, String> {
+        if (server.isBlank() || !canManageMediaServers(owner)) return emptyMap()
+        val response = authedRequest(listOf("mediaserver", "library"), query = listOf("server" to server),
+            expectedSettingsOwner = owner).getOrNull() ?: return emptyMap()
+        if (response.status !in 200..299 || !canManageMediaServers(owner)) return emptyMap()
+        val root = runCatching { json.parseToJsonElement(response.body) }.getOrNull() ?: return emptyMap()
+        val rows = root.asArr() ?: root.asObj()?.takeIf { it.strictBoolean("success") == true }?.get("data").asArr()
+        return buildMap {
+            rows.orEmpty().forEach { value ->
+                val item = value.asObj() ?: return@forEach
+                val id = item["id"]?.takeUnless { it == JsonNull } ?: item["item_id"]
+                if (id is JsonPrimitive && id != JsonNull && (id.isString || id.booleanOrNull == null) && id.content.isNotBlank()) {
+                    put(id.content, item.str("name")?.takeIf { it.isNotBlank() } ?: id.content)
+                }
+            }
         }
-        if (item.playHost.isNotBlank() || cfgMap.containsKey("play_host")) cfgMap["play_host"] = JsonPrimitive(item.playHost.trim())
-        if (item.username.isNotBlank() || cfgMap.containsKey("username")) cfgMap["username"] = JsonPrimitive(item.username.trim())
-        baseMap["name"] = JsonPrimitive(item.name.trim())
-        baseMap["type"] = JsonPrimitive(item.type.trim().ifBlank { "emby" })
-        baseMap["enabled"] = JsonPrimitive(item.enabled)
-        baseMap["config"] = JsonObject(cfgMap)
-        val updatedObj = JsonObject(baseMap)
-        if (matchIdx >= 0) existing[matchIdx] = updatedObj else existing.add(updatedObj)
-        return saveSettingValue("MediaServers", JsonArray(existing).toString())
     }
 
-    /** 删除指定媒体服务器配置。 */
-    suspend fun deleteMediaServer(name: String): Boolean {
-        val remaining = fetchSettingValue("MediaServers").asArr()?.mapNotNull { it.asObj() }
-            ?.filterNot { it.str("name") == name } ?: return false
-        return saveSettingValue("MediaServers", JsonArray(remaining).toString())
+    /** 完整配置的编辑入口只接受当前登录下明确成功的设置快照。 */
+    suspend fun mediaServerSettings(owner: Any): Result<List<MediaServerDraft>> = runCatching {
+        require(canManageMediaServers(owner))
+        val response = authedRequest(listOf("system", "setting", "MediaServers"), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && canManageMediaServers(owner))
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        require(root.strictBoolean("success") == true)
+        MediaServerDraft.parse(requireNotNull(root["data"].asObj()?.get("value")))
+    }
+
+    /** 修改前核对原始行与实例，禁止关闭音乐后改写隐藏的 Navidrome。 */
+    suspend fun updateMediaServer(owner: Any, original: MediaServerDraft, draft: MediaServerDraft?): Boolean {
+        val rows = mediaServerSettings(owner).getOrNull() ?: return false
+        val next = runCatching { MediaServerDraft.replace(rows, original, draft) }.getOrNull() ?: return false
+        if (!canManageMediaServers(owner)) return false
+        if (!musicEnabled.value && (original.service.type == "navidrome" || draft?.service?.type == "navidrome")) return false
+        val response = authedRequest(listOf("system", "setting", "MediaServers"), method = "POST",
+            body = next.toString(), expectedSettingsOwner = owner).getOrNull() ?: return false
+        return response.status in 200..299 && canManageMediaServers(owner) &&
+            runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
     }
 
     /** 读取目录配置列表。 */

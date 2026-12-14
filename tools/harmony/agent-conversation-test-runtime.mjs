@@ -109,6 +109,8 @@ export function conversationRuntime({ digestAvailable = true, digestApi = crypto
       canIUse: name => name === 'SystemCapability.Security.CryptoFramework.MessageDigest' && digestAvailable,
       setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       require(name) {
+        // SSE 只走 NetworkKit，误入 PATCH 通道应直接暴露。
+        if (name === '@kit.RemoteCommunicationKit') return { rcp: {} }
         if (name === '@kit.NetworkKit') return { http }
         if (name === '@kit.CoreFileKit') return { fileIo: {} }
         if (name === '@kit.CryptoArchitectureKit') return { cryptoFramework: digestApi }

@@ -38,7 +38,7 @@ import {
   MpCommunityState,
   MpCommunityMedal,
   MpSimpleSettingItem,
-  MpServiceConfig,
+  MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
   downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryConfig,
   MpStorageConfig,
@@ -136,10 +136,12 @@ const MEDIASERVER_TYPES: string[][] = [
   ['ugreen', '绿联影视'],
   ['zspace', '极空间'],
   ['navidrome', 'Navidrome'],
-  ['mediavault', 'MediaVault']
+  ['mediavault', 'Vyo']
 ];
 
-const USERPASS_MEDIASERVERS: string[] = ['trimemedia', 'ugreen', 'zspace', 'navidrome', 'mediavault'];
+const USERPASS_MEDIASERVERS: string[] = ['trimemedia', 'ugreen', 'zspace', 'navidrome'];
+const SERVER_MODES: string[][] = [['internal', 'NAS 内部接口'], ['media_service', '媒体库服务'], ['auto', '自动识别']];
+const SERVER_SCANS: string[][] = [['new_and_modified', '新增与修改'], ['supplement_missing', '补充缺失'], ['full_override', '全部覆盖']];
 
 interface NotifFieldSpec {
   key: string;
@@ -2261,6 +2263,15 @@ export struct HarmonySettingsHubPage {
   @State private users: MpUserItem[] = [];
   @State private downloaders: MpServiceConfig[] = [];
   @State private mediaServers: MpServiceConfig[] = [];
+  @State private mediaOwner: number = -1;
+  @State private mediaFailed: boolean = false;
+  @State private mediaError: string = '';
+  @State private mediaOptions: MpMediaServerOptions = mediaServerOptions({});
+  @State private libraryNotice: string = '';
+  @State private libraryOptions: Map<string, string> = new Map<string, string>();
+  private mediaOriginal: MpServiceConfig | null = null;
+  private librarySequence: number = 0;
+  private mediaSequence: number = 0;
   @State private directories: MpDirectoryConfig[] = [];
   @State private storages: MpStorageConfig[] = [];
   @State private adminStorages: MpAdminStorageConfig[] = [];
@@ -2533,7 +2544,13 @@ export struct HarmonySettingsHubPage {
 
   /** 关闭音乐时退出默认音乐规则编辑，隐藏配置保留在原始草稿中。 */
   private onMusicPolicyChanged(): void {
-    if (!this.musicEnabled) { this.showDefaultSubscribeRuleSheet = false; }
+    if (!this.musicEnabled) {
+      this.showDefaultSubscribeRuleSheet = false;
+      if (this.crudKind === 'mediaserver' && (this.crudType === 'navidrome' || this.mediaOriginal?.type === 'navidrome')) {
+        this.librarySequence++;
+        this.showCrudEditor = false;
+      }
+    }
   }
 
   /** 关闭资源搜索时撤销在途读取，清理失效的下载器列表。 */
@@ -2595,6 +2612,86 @@ export struct HarmonySettingsHubPage {
     }
   }
 
+  /** 列表读取失败时禁止新建，防止旧会话结果覆盖当前实例。 */
+  private async loadMediaServers(): Promise<void> {
+    const sequence = ++this.mediaSequence;
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    if (!this.isSuperuser) { return; }
+    try {
+      const rows = await repo.fetchMediaServers();
+      if (sequence !== this.mediaSequence || owner !== repo.settingsSessionGeneration() || !this.isSuperuser) { return; }
+      this.mediaServers = rows;
+      this.mediaOwner = owner;
+      this.mediaFailed = false;
+    } catch {
+      if (sequence === this.mediaSequence && owner === repo.settingsSessionGeneration()) {
+        this.mediaFailed = true;
+        this.mediaOwner = -1;
+        this.mediaServers = [];
+      }
+    }
+  }
+
+  /** 保留未显示的音乐服务，概览和选择器只呈现当前策略可用的实例。 */
+  private visibleServers(): MpServiceConfig[] {
+    return this.mediaServers.filter((row: MpServiceConfig) => this.musicEnabled || row.type !== 'navidrome');
+  }
+
+  /** 只按打开时的已保存实例查询，迟到的回复不覆盖另一份编辑稿。 */
+  private async loadServerLibraries(name: string, owner: number, sequence: number): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    let entries = new Map<string, string>();
+    try { entries = await repo.mediaServerLibraryOptions(name, owner); } catch { }
+    if (sequence !== this.librarySequence || owner !== repo.settingsSessionGeneration() ||
+      !this.showCrudEditor || this.crudKind !== 'mediaserver' || this.crudOrigName !== name) { return; }
+    this.libraryOptions = entries;
+    this.libraryNotice = entries.size === 0 ? '未获取到媒体库，保留原选择' : '';
+  }
+
+  /** 类型切换时隔离旧凭据和库范围，切回初始服务时还原已保存的值。 */
+  private changeServerType(type: string, opening: boolean = false): void {
+    if (this.crudSaving || (!opening && type === this.crudType) || (type === 'navidrome' && !this.musicEnabled)) { return; }
+    const sequence = ++this.librarySequence;
+    const original = this.mediaOriginal;
+    const item = original && type === original.type ? original : null;
+    const options: MpMediaServerOptions = item?.media ? JSON.parse(JSON.stringify(item.media)) as MpMediaServerOptions : mediaServerOptions({});
+    if (!opening) { options.interval = this.mediaOptions.interval; }
+    this.crudType = type;
+    this.crudUser = item?.username ?? '';
+    this.crudPass = item?.password ?? '';
+    this.crudApiKey = item?.apikey ?? '';
+    this.mediaOptions = options;
+    this.mediaError = '';
+    this.libraryOptions = new Map<string, string>();
+    this.libraryNotice = item ? '' : '保存后重新打开可选择媒体库';
+    if (item) { this.loadServerLibraries(item.name, this.crudOwner, sequence); }
+  }
+
+  /** 未返回的旧库仍可查看、取消和保存。 */
+  private serverLibraryIDs(): string[] {
+    const ids: string[] = ['all'];
+    this.libraryOptions.forEach((_label: string, id: string) => { if (!ids.includes(id)) { ids.push(id); } });
+    for (const id of this.mediaOptions.libraries) { if (!ids.includes(id)) { ids.push(id); } }
+    return ids;
+  }
+
+  /** 全部与具体库互斥，取消最后一项恢复全部。 */
+  private toggleServerLibrary(id: string): void {
+    const ids = this.mediaOptions.libraries.filter((value: string) => value !== 'all');
+    const index = ids.indexOf(id);
+    if (index >= 0) { ids.splice(index, 1); } else { ids.push(id); }
+    this.mediaOptions.libraries = id === 'all' || !ids.length ? ['all'] : ids;
+  }
+
+  /** 表单按钮和保存方法共用字段、管理员和实例检查。 */
+  private validServerDraft(): boolean {
+    return this.isSuperuser && this.mediaOwner === this.crudOwner && !this.mediaFailed &&
+      this.crudOwner === MoviePilotRepository.shared().settingsSessionGeneration() && this.crudHost.trim().length > 0 &&
+      (this.musicEnabled || (this.crudType !== 'navidrome' && this.mediaOriginal?.type !== 'navidrome')) &&
+      validMediaServerOptions(this.crudType, this.mediaOptions);
+  }
+
   /** 概览仅更新展示数据，不在后台刷新中覆盖已打开的可写设置草稿。 */
   private async loadSettingsSummary(): Promise<void> {
     if (!this.hasLoadedSummaryOnce) {
@@ -2609,7 +2706,7 @@ export struct HarmonySettingsHubPage {
           repo.fetchUsers().catch((): MpUserItem[] | null => null),
           repo.fetchCommunityMedals(),
           this.loadDownloaders(),
-          repo.fetchMediaServers(),
+          this.loadMediaServers(),
           repo.fetchDirectories(),
           repo.fetchStorages(),
           repo.fetchChannelSettings().catch(() => this.channelSettings),
@@ -2622,7 +2719,6 @@ export struct HarmonySettingsHubPage {
         this.userListFailed = res[2] === null;
         this.users = res[2] ?? [];
         this.community = res[3];
-        this.mediaServers = res[5];
         this.directories = res[6];
         this.storages = res[7];
         this.channelSettings = res[8];
@@ -2666,9 +2762,11 @@ export struct HarmonySettingsHubPage {
     return 'downloader';
   }
 
+  /** 概览仅展示可见服务的图标。 */
   private primaryMediaServerType(): string {
-    if (this.mediaServers.length > 0) {
-      return this.mediaServers[0].type || this.mediaServers[0].name;
+    const rows = this.visibleServers();
+    if (rows.length > 0) {
+      return rows[0].type || rows[0].name;
     }
     return 'mediaserver';
   }
@@ -2919,6 +3017,8 @@ export struct HarmonySettingsHubPage {
       this.downloaderStorages = this.storages.slice();
       this.loadDownloaderStorages(owner);
     }
+    if (kind === 'mediaserver' && (this.mediaOwner !== owner || this.mediaFailed || !this.isSuperuser ||
+      (!this.musicEnabled && item?.type === 'navidrome'))) { this.loadMediaServers(); return; }
     this.crudKind = kind;
     this.crudCreate = item === null;
     this.crudOrigName = item ? item.name : '';
@@ -2937,6 +3037,10 @@ export struct HarmonySettingsHubPage {
     this.crudEnabled = item ? item.enabled : true;
     this.crudDefault = item ? item.isDefault : (kind === 'downloader' && this.downloaders.length === 0);
     this.showCrudEditor = true;
+    if (kind === 'mediaserver') {
+      this.mediaOriginal = item;
+      this.changeServerType(this.crudType, true);
+    }
   }
 
   /** 打开副本时固定旧类型首项，未知引用保留；选项不可用时禁止创建含糊配置。 */
@@ -3722,6 +3826,7 @@ export struct HarmonySettingsHubPage {
   /** 保存当前配置副本，目录在提交边界再次执行跨实例链接限制。 */
   private async saveCrud(): Promise<void> {
     if (this.crudKind === 'downloader' && !this.validDownloaderDraft()) { return; }
+    if (this.crudKind === 'mediaserver' && !this.validServerDraft()) { return; }
     if (this.crudSaving || this.crudName.trim().length === 0) { return; }
     this.crudSaving = true;
     const repo = MoviePilotRepository.shared();
@@ -3734,13 +3839,11 @@ export struct HarmonySettingsHubPage {
           enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson, downloader: this.downloaderOptions
         }, this.crudCreate ? null : this.crudOrigName, this.crudOwner);
       } else if (this.crudKind === 'mediaserver') {
-        const useUserPass = USERPASS_MEDIASERVERS.indexOf(this.crudType.toLowerCase()) >= 0;
         ok = await repo.saveMediaServer({
-          name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
-          username: useUserPass ? this.crudUser.trim() : '', password: useUserPass ? this.crudPass : '',
-          apikey: useUserPass ? '' : this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
-          enabled: this.crudEnabled, isDefault: false, rawJson: this.crudRawJson
-        }, this.crudCreate ? null : this.crudOrigName);
+          name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(), username: this.crudUser.trim(),
+          password: this.crudPass, apikey: this.crudApiKey.trim(), playHost: this.crudPlayHost.trim(),
+          enabled: this.crudEnabled, isDefault: false, rawJson: this.crudRawJson, media: this.mediaOptions
+        }, this.crudCreate ? null : this.crudOrigName, this.crudOwner);
       } else {
         this.reconcileDirectoryTransferMode();
         ok = await repo.saveDirectory({
@@ -3757,8 +3860,9 @@ export struct HarmonySettingsHubPage {
     } catch {
       ok = false;
     }
-    if (this.crudKind === 'downloader' && this.crudOwner !== repo.settingsSessionGeneration()) { this.crudSaving = false; this.showCrudEditor = false; return; }
+    if (this.crudKind !== 'directory' && this.crudOwner !== repo.settingsSessionGeneration()) { this.crudSaving = false; this.showCrudEditor = false; return; }
     this.crudSaving = false;
+    if (this.crudKind === 'mediaserver' && !ok) { this.mediaError = '保存失败，请检查配置或刷新后重试'; return; }
     if (this.crudKind === 'downloader' && !ok) {
       this.downloaderError = '保存失败，请检查配置或刷新后重试';
       return;
@@ -3796,11 +3900,12 @@ export struct HarmonySettingsHubPage {
     let ok = false;
     try {
       if (kind === 'downloader') { ok = await repo.deleteDownloader(name, snapshot, owner); }
-      else if (kind === 'mediaserver') { ok = await repo.deleteMediaServer(name); }
+      else if (kind === 'mediaserver') { ok = await repo.deleteMediaServer(name, snapshot, owner); }
       else { ok = await repo.deleteDirectory(name); }
     } catch { ok = false; }
     this.crudSaving = false;
-    if (kind === 'downloader' && owner !== repo.settingsSessionGeneration()) { return; }
+    if (kind !== 'directory' && owner !== repo.settingsSessionGeneration()) { return; }
+    if (kind === 'mediaserver') { this.mediaError = ok ? '' : '删除失败，请刷新后重试'; }
     if (kind === 'downloader') { this.downloaderError = ok ? '' : '删除失败，请刷新后重试'; }
     if (ok) { this.showCrudEditor = false; }
     this.notice = ok ? `已删除「${name}」` : '删除失败';
@@ -4553,20 +4658,22 @@ export struct HarmonySettingsHubPage {
   mediaServersSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: (this.loadingSummary && this.mediaServers.length === 0)
+        title: (this.loadingSummary && this.visibleServers().length === 0)
           ? '媒体服务器'
-          : `媒体服务器 (${this.mediaServers.length})`,
+          : `媒体服务器 (${this.visibleServers().length})`,
         cancelText: '关闭',
-        actionText: '新增',
+        actionText: this.mediaFailed ? '重试' : '新增',
+        actionEnabled: !this.crudSaving && (this.mediaFailed || this.mediaOwner >= 0),
         onCancel: () => { this.showMediaServersSheet = false; },
         onAction: () => {
+          if (this.mediaFailed) { this.loadMediaServers(); return; }
           this.showMediaServersSheet = false;
           this.openServiceCrud('mediaserver', null);
         }
       })
       Scroll() {
         Column({ space: 10 }) {
-          if (this.loadingSummary && this.mediaServers.length === 0) {
+          if (this.loadingSummary && this.visibleServers().length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'service',
               singleColumn: true,
@@ -4574,10 +4681,12 @@ export struct HarmonySettingsHubPage {
               horizontalPadding: 0,
               bottomPadding: 8
             })
-          } else if (this.mediaServers.length === 0) {
+          } else if (this.mediaFailed) {
+            Text('读取媒体服务器失败，请重试').fontColor('#E84855')
+          } else if (this.visibleServers().length === 0) {
             Text('暂未配置媒体服务器，点击右上角「新增」添加').fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
           } else {
-            ForEach(this.mediaServers.filter((item: MpServiceConfig) => this.musicEnabled || item.type.toLowerCase() !== 'navidrome'), (ms: MpServiceConfig) => {
+            ForEach(this.visibleServers(), (ms: MpServiceConfig) => {
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Row({ space: 10 }) {
                   HarmonyEntityLogo({
@@ -4605,10 +4714,10 @@ export struct HarmonySettingsHubPage {
                   }
                   .width(30).height(30)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                  .onClick(() => this.confirmDeleteItem('mediaserver', ms.name))
+                  .onClick(() => this.confirmDeleteItem('mediaserver', ms.name, ms.rawJson, this.mediaOwner))
                 }.width('100%')
               }
-            }, (ms: MpServiceConfig) => `${ms.name}_${ms.host}_${ms.enabled}`)
+            }, (ms: MpServiceConfig) => String(this.mediaSequence) + `${ms.name}_${ms.host}_${ms.enabled}`)
           }
         }
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
@@ -4899,7 +5008,8 @@ export struct HarmonySettingsHubPage {
         cancelText: '取消',
         actionText: this.crudSaving ? '保存中' : '保存',
         actionEnabled: !this.crudSaving && this.crudName.trim().length > 0 &&
-          (this.crudKind !== 'downloader' || this.validDownloaderDraft()),
+          (this.crudKind !== 'downloader' || this.validDownloaderDraft()) &&
+          (this.crudKind !== 'mediaserver' || this.validServerDraft()),
         onCancel: () => { if (!this.crudSaving) { this.showCrudEditor = false; } },
         onAction: () => { this.saveCrud(); }
       })
@@ -4972,16 +5082,12 @@ export struct HarmonySettingsHubPage {
               this.downloaderOptions.mappings = [...this.downloaderOptions.mappings, { prefix: '', path: '', destination: '' }];
             }).enabled(!this.crudSaving)
           } else if (this.crudKind === 'mediaserver') {
+            if (this.mediaError) { Text(this.mediaError).fontSize(13).fontColor('#E84855') }
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
               ForEach(MEDIASERVER_TYPES.filter((opt: string[]) => this.musicEnabled || opt[0] !== 'navidrome'), (opt: string[]) => {
-                HarmonyEntityLogoPill({
-                  kind: 'mediaserver',
-                  value: opt[0],
-                  title: opt[1],
-                  selected: this.crudType === opt[0],
-                  onTap: () => { this.crudType = opt[0]; }
-                })
-              }, (opt: string[]) => `ms_ty_${opt[0]}`)
+                HarmonyEntityLogoPill({ kind: 'mediaserver', value: opt[0], title: opt[1], selected: this.crudType === opt[0],
+                  onTap: () => { this.changeServerType(opt[0]); } })
+              }, (opt: string[]) => 'ms_ty_' + opt[0])
             }.width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
@@ -4989,26 +5095,65 @@ export struct HarmonySettingsHubPage {
                 HarmonyFormDivider()
                 HarmonyFormInputRow({ label: '服务器地址', value: this.crudHost, placeholder: 'http://127.0.0.1:8096', onChange: (v: string) => { this.crudHost = v; } })
                 HarmonyFormDivider()
-                if (USERPASS_MEDIASERVERS.indexOf(this.crudType.toLowerCase()) >= 0) {
+                HarmonyFormInputRow({ label: '外网播放地址', value: this.crudPlayHost, placeholder: '可选', onChange: (v: string) => { this.crudPlayHost = v; } })
+                if (this.crudType === 'emby' || USERPASS_MEDIASERVERS.includes(this.crudType)) {
+                  HarmonyFormDivider()
                   HarmonyFormInputRow({ label: '用户名', value: this.crudUser, placeholder: '登录账号', onChange: (v: string) => { this.crudUser = v; } })
+                }
+                if (USERPASS_MEDIASERVERS.includes(this.crudType)) {
                   HarmonyFormDivider()
                   HarmonyFormInputRow({ label: '密码', value: this.crudPass, placeholder: '登录密码', isPassword: true, onChange: (v: string) => { this.crudPass = v; } })
                 } else {
-                  HarmonyFormInputRow({
-                    label: this.crudType === 'plex' ? 'Token' : 'API Key',
-                    value: this.crudApiKey,
-                    placeholder: '输入访问令牌',
-                    isPassword: true,
-                    onChange: (v: string) => { this.crudApiKey = v; }
-                  })
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({ label: this.crudType === 'plex' ? 'Token' : 'API Key', value: this.crudApiKey, placeholder: '输入访问令牌',
+                    isPassword: true, onChange: (v: string) => { this.crudApiKey = v; } })
+                }
+                if (this.crudType === 'trimemedia') {
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({ label: '访问码', value: this.mediaOptions.accessCode, placeholder: '可选', isPassword: true,
+                    onChange: (v: string) => { this.mediaOptions.accessCode = v; } })
+                }
+                if (this.crudType === 'plex') {
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({ label: '超时（秒）', value: this.mediaOptions.timeout, placeholder: '正整数',
+                    onChange: (v: string) => { this.mediaOptions.timeout = v; } })
                 }
                 HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '外网播放地址', value: this.crudPlayHost, placeholder: '可选', onChange: (v: string) => { this.crudPlayHost = v; } })
+                HarmonyFormToggleRow({ label: '启用此服务器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; } })
               }.width('100%')
             }
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              HarmonyFormToggleRow({ label: '启用此服务器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; } })
+            if (this.crudType === 'ugreen') {
+              Text('连接方式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+                ForEach(SERVER_MODES, (opt: string[]) => {
+                  NativeAdaptivePill({ title: opt[1], selected: this.mediaOptions.mode === opt[0], onTap: () => { this.mediaOptions.mode = opt[0]; } })
+                }, (opt: string[]) => opt[0])
+              }.width('100%')
+              if (this.mediaOptions.mode !== 'media_service') {
+                Text('扫描模式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+                  ForEach(SERVER_SCANS, (opt: string[]) => {
+                    NativeAdaptivePill({ title: opt[1], selected: this.mediaOptions.scan === opt[0], onTap: () => { this.mediaOptions.scan = opt[0]; } })
+                  }, (opt: string[]) => opt[0])
+                }.width('100%')
+              }
+              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+                HarmonyFormToggleRow({ label: '验证 SSL 证书', checked: this.mediaOptions.verifySSL, onChange: (v: boolean) => { this.mediaOptions.verifySSL = v; } })
+              }
             }
+            Text('媒体库同步').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '间隔（小时）', value: this.mediaOptions.interval, placeholder: '留空继承，0 关闭',
+                  onChange: (v: string) => { this.mediaOptions.interval = v; } })
+                ForEach(this.serverLibraryIDs(), (id: string) => {
+                  HarmonyFormDivider()
+                  HarmonyFormToggleRow({ label: id === 'all' ? '全部媒体库' : this.libraryOptions.get(id) ?? id,
+                    checked: this.mediaOptions.libraries.includes(id), onChange: (_checked: boolean) => { this.toggleServerLibrary(id); } })
+                }, (id: string) => 'lib_' + id + '_' + this.mediaOptions.libraries.includes(id) + '_' + this.libraryOptions.get(id))
+              }.width('100%')
+            }
+            if (this.libraryNotice.length > 0) { Text(this.libraryNotice).fontSize(13).fontColor(mpSecondaryText(this.isDark)) }
           } else {
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
@@ -7833,7 +7978,7 @@ export struct HarmonySettingsHubPage {
                   }
                   HarmonySettingsRow({
                     title: '媒体服务器',
-                    sub: `${this.mediaServers.length} 个`,
+                    sub: `${this.visibleServers().length} 个`,
                     loadingSub: this.loadingSummary,
                     logoKind: 'mediaserver',
                     logoValue: this.primaryMediaServerType(),
