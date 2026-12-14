@@ -98,6 +98,20 @@ function harness() {
   vm.runInNewContext(compiled.outputText, {
     exports, Uint8Array, ArrayBuffer,
     require: name => {
+      if (name === '@kit.RemoteCommunicationKit') return { rcp: {
+        /** 保留系统收到的 PATCH 参数供断言。 */
+        Request: class {
+          /** 请求构造后仍可设置超时和重定向策略。 */
+          constructor(url, method, headers, content) { Object.assign(this, { url, method, headers, content }) }
+        },
+        /** 复用可控的异步完成时机，单独记录 RCP 资源释放。 */
+        createSession() {
+          const client = http.createHttp()
+          client.fetch = request => client.request(request.url, request)
+          client.close = () => client.destroy()
+          return client
+        },
+      } }
       if (name === '@kit.NetworkKit') return { http }
       if (name === '@kit.CoreFileKit') return { fileIo }
       if (name === '@kit.ArkTS') return { util }
@@ -386,4 +400,40 @@ test('图片二进制错误保留普通与过期型 403 的分类', async () => 
     assert.equal(await pending, null)
     assert.equal(h.expired(), expected)
   }
+})
+
+test('PATCH 使用 RCP 传递原始正文、禁止重定向并关闭请求', async () => {
+  const { transport, clients } = harness()
+  const url = instance + '/api/v1/download/' + 'a'.repeat(40)
+  const payload = JSON.stringify({ downloader: '主机', download_limit: 0 })
+  await assert.rejects(transport.execute(other, 'PATCH', oldToken, payload))
+  await assert.rejects(transport.execute(url, 'PATCH', oldToken, ''))
+  assert.equal(clients.length, 0)
+  const pending = transport.execute(url, 'PATCH', oldToken, payload)
+  const client = clients[0]
+  const request = client.options
+  assert.equal(request.method, 'PATCH')
+  assert.equal(request.content, payload)
+  assert.equal(request.headers.Authorization, 'Bearer ' + oldToken)
+  assert.equal(request.headers['Content-Type'], 'application/json')
+  assert.equal(request.configuration.transfer.autoRedirect, false)
+  assert.equal(request.configuration.security.remoteValidation, 'system')
+  const body = JSON.stringify({ success: false })
+  client.completion.resolve({ statusCode: 200, headers: {}, toString: () => body })
+  assert.equal((await pending).body, body)
+  assert.equal(client.destroyed, true)
+})
+
+test('切换账号后忽略旧 PATCH 的失效响应，网络错误也释放会话', async () => {
+  const { transport, clients, expired } = harness()
+  const pending = transport.execute(instance, 'PATCH', oldToken, '{}')
+  transport.setSessionToken(nextToken)
+  clients[0].completion.resolve({ statusCode: 401, headers: {}, toString: () => '' })
+  await assert.rejects(pending, /会话已变化/)
+  assert.equal(expired(), 0)
+  assert.equal(clients[0].destroyed, true)
+  const failed = transport.execute(instance, 'PATCH', nextToken, '{}')
+  clients[1].completion.reject(new Error('offline'))
+  await assert.rejects(failed, /offline/)
+  assert.equal(clients[1].destroyed, true)
 })

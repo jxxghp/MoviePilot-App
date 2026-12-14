@@ -1,3 +1,4 @@
+import { rcp } from '@kit.RemoteCommunicationKit';
 import { http } from '@kit.NetworkKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -268,6 +269,27 @@ export class NativeRcpTransport {
     }
   }
 
+  /** API 12 起通过 RCP 发送 PATCH，禁止自动重定向，旧版 HTTP 接口不支持此方法。 */
+  private async executePatch(session: TransportSessionSnapshot, url: string,
+    header: Record<string, string>, body: string): Promise<NativeHttpResponse> {
+    const request = new rcp.Request(url, 'PATCH', header, body);
+    request.configuration = {
+      transfer: { autoRedirect: false, timeout: { connectMs: 15000, transferMs: 35000 } },
+      security: { remoteValidation: this.allowSelfSigned ? 'skip' : 'system' }
+    };
+    const client = rcp.createSession();
+    try {
+      const response = await client.fetch(request);
+      this.requireCurrentSession(session);
+      this.captureSetCookies(session, url, response.headers);
+      const text = response.toString() ?? '';
+      this.notifyAuthIfExpired(session, url, response.statusCode, text);
+      return { status: response.statusCode, body: text };
+    } finally {
+      client.close();
+    }
+  }
+
   /** 执行 REST JSON / Form 请求（仅对同源实例附加 Authorization 与 Cookie）。 */
   async execute(
     url: string,
@@ -278,7 +300,6 @@ export class NativeRcpTransport {
     extraHeaders?: Record<string, string>
   ): Promise<NativeHttpResponse> {
     const session = this.captureSession(token);
-    const client = http.createHttp();
     const header: Record<string, string> = {};
     header['Accept'] = 'application/json, text/plain, */*';
     const upper = method.toUpperCase();
@@ -303,6 +324,11 @@ export class NativeRcpTransport {
     }
     this.applyCloudflareHeaders(header, url);
 
+    if (upper === 'PATCH') {
+      if (!sameOrigin || !body.length) { throw new Error('任务更新地址或内容无效'); }
+      return this.executePatch(session, url, header, body);
+    }
+    const client = http.createHttp();
     let httpMethod: http.RequestMethod = http.RequestMethod.GET;
     if (upper === 'POST') {
       httpMethod = http.RequestMethod.POST;
