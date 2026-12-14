@@ -9,6 +9,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  PetCardEdge,
   FloatingAiMascotButton,
   HarmonyAppearanceStore,
   HarmonySheetHeader,
@@ -339,6 +340,15 @@ struct HarmonyPluginAgentPetWebLayer {
   private webController: webview.WebviewController = new webview.WebviewController();
   private bridge: HarmonyPluginHostBridgeV2 | null = null;
   private isShellReady: boolean = false;
+  private syncPetEdges: () => void = () => {
+    if (!this.isMounted || this.petMode !== 'stage') { return; }
+    const rows: number[][] = this.isVisible && !this.panelOpen ? PetCardEdge.snapshot() : [];
+    try {
+      this.webController.runJavaScript(`window.__mpPetSurfaces?.(${JSON.stringify(rows)})`).catch(() => {});
+    } catch {
+      // ArkWeb 已解绑。
+    }
+  };
   private pendingMountJson: string = '';
   private loadTimeoutId: number = -1;
   private bubbleTimerId: number = -1;
@@ -363,6 +373,10 @@ struct HarmonyPluginAgentPetWebLayer {
         onPluginMounted: () => {
           this.clearLoadTimer();
           this.isMounted = true;
+          if (this.petMode === 'stage') {
+            PetCardEdge.listener = this.syncPetEdges;
+            this.syncPetEdges();
+          }
           if (this.bridge) {
             this.bridge.sendAgentState(JSON.stringify(this.buildStateObj()));
           }
@@ -415,6 +429,7 @@ struct HarmonyPluginAgentPetWebLayer {
 
   /** 释放页面退出后不再需要的计时器与 Web 资源。 */
   aboutToDisappear(): void {
+    if (PetCardEdge.listener === this.syncPetEdges) { PetCardEdge.listener = null; }
     this.clearLoadTimer();
     if (this.bubbleTimerId !== -1) {
       clearTimeout(this.bubbleTimerId);
@@ -463,6 +478,7 @@ struct HarmonyPluginAgentPetWebLayer {
 
   /** 在 Agent 状态属性变化后推送最新快照。 */
   onStatePropsChanged(): void {
+    this.syncPetEdges();
     if (this.isShellReady && this.bridge) {
       this.bridge.sendAgentState(JSON.stringify(this.buildStateObj()));
     }

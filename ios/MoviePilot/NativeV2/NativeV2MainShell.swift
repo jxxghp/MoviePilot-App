@@ -3557,6 +3557,7 @@ struct NativeMediaArtwork: View {
       .frame(width: bounds.size.width, height: bounds.size.height, alignment: alignment)
       .clipped()
     }
+    .petCardEdge(role == .poster || role == .continueWatching)
     .task(id: key) { await load(for: key) }
     .accessibilityHidden(true)
   }

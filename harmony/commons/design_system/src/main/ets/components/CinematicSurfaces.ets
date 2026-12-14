@@ -103,12 +103,59 @@ export struct CinematicAmbientGradient {
   }
 }
 
+/** 只保留可见卡片的窗口坐标，同一帧的多个布局变化合并发送。 */
+export class PetCardEdge implements AttributeModifier<CommonAttribute> {
+  private static nextId: number = 0;
+  private static rows: Map<number, number[]> = new Map<number, number[]>();
+  private static timer: number = -1;
+  static listener: (() => void) | null = null;
+  private id: number = ++PetCardEdge.nextId;
+  private visible: boolean = false;
+  private row: number[] = [];
+
+  /** 用于没有独立组件实例的横向媒体卡片。 */
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.onAreaChange((_old: Area, area: Area) => { this.measure(area); });
+    instance.onVisibleAreaChange([0], (visible: boolean) => { this.setVisible(visible); });
+    instance.onDisAppear(() => { this.setVisible(false); });
+  }
+
+  static snapshot(): number[][] {
+    return Array.from(PetCardEdge.rows.values());
+  }
+
+  measure(area: Area): void {
+    this.row = [this.id, Number(area.globalPosition.x), Number(area.globalPosition.y), Number(area.width)];
+    this.publish();
+  }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.publish();
+  }
+
+  private publish(): void {
+    if (this.visible && this.row.length > 0) {
+      PetCardEdge.rows.set(this.id, this.row);
+    } else {
+      PetCardEdge.rows.delete(this.id);
+    }
+    if (PetCardEdge.listener && PetCardEdge.timer === -1) {
+      PetCardEdge.timer = setTimeout(() => {
+        PetCardEdge.timer = -1;
+        PetCardEdge.listener?.();
+      }, 16);
+    }
+  }
+}
+
 /**
  * 鸿蒙原生分层卡片容器（`CinematicPanel`）：
  * 通过 `HarmonySurfaceModifier` 自动分级适配 HarmonyOS 7 动态光感、HarmonyOS 6 点光源与低版本分层表面。
  */
 @Component
 export struct CinematicPanel {
+  private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -128,6 +175,9 @@ export struct CinematicPanel {
     }
     .width('100%')
     .padding(this.panelPadding)
+    .onAreaChange((_old: Area, area: Area) => { this.petEdge.measure(area); })
+    .onVisibleAreaChange([0], (visible: boolean) => { this.petEdge.setVisible(visible); })
+    .onDisAppear(() => { this.petEdge.setVisible(false); })
     .borderRadius(this.cornerRadius)
     .attributeModifier(new HarmonySurfaceModifier(
       this.isDark,

@@ -3,6 +3,53 @@ import MoviePilotCore
 import SwiftUI
 import UIKit
 
+/// 存储可见卡片的窗口坐标，滚动时合并同一帧的布局回调。
+@MainActor
+enum NativePetCardEdges {
+  static let changes = PassthroughSubject<Void, Never>()
+  private static var frames: [UUID: CGRect] = [:]
+
+  /// 视图退出时移除原有支撑面。
+  static func update(_ id: UUID, _ frame: CGRect?) {
+    guard frames[id] != frame else { return }
+    frames[id] = frame
+    changes.send(())
+  }
+
+  /// 全屏舞台和主窗口共用逻辑点坐标，仅传递上沿，不传递页面内容。
+  static func snapshot(size: CGSize) -> [[Any]] {
+    frames.compactMap { id, rect -> [Any]? in
+      guard !rect.isEmpty, rect.minY >= 0, rect.minY < size.height,
+        rect.maxX > 0, rect.minX < size.width
+      else { return nil }
+      return [id.uuidString, rect.minX, rect.minY, rect.width]
+    }
+  }
+}
+
+/// 背景探针不参与布局或手势命中。
+private struct NativePetCardProbe: View {
+  @State private var id = UUID()
+
+  var body: some View {
+    GeometryReader { proxy in
+      let frame = proxy.frame(in: .global)
+      Color.clear
+        .onAppear { NativePetCardEdges.update(id, frame) }
+        .onChange(of: frame) { NativePetCardEdges.update(id, $0) }
+        .onDisappear { NativePetCardEdges.update(id, nil) }
+    }
+    .allowsHitTesting(false)
+  }
+}
+
+extension View {
+  /// 标记可供全屏助手站立的原生卡片。
+  func petCardEdge(_ enabled: Bool = true) -> some View {
+    background { if enabled { NativePetCardProbe() } }
+  }
+}
+
 /// 全局自适应语义色彩体系：基于 iOS UIColor 动态 trait 自动响应深色/浅色主题，统一保障导航栏底色、角标、胶囊、状态色与输入框的高对比可读性。
 enum NativeTheme {
   /// 构造自动响应深/浅色环境的动态 SwiftUI Color。
@@ -985,6 +1032,7 @@ struct CinematicPanel<Content: View>: View {
       ]
     content
       .padding(padding)
+      .petCardEdge()
       .clipShape(shape)
       .modifier(
         CinematicPanelSurface(

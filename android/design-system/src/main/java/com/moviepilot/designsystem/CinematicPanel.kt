@@ -98,6 +98,7 @@ fun CinematicPanel(
                     Modifier
                 },
             )
+            .petCardEdge()
             .clip(shape)
             .background(containerColor, shape)
             .then(
