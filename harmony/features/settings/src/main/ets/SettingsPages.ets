@@ -1,3 +1,4 @@
+import { ClassificationSheet } from './ClassificationSheet';
 import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
 import { StorageEditorSheet } from './StorageEditorSheet';
@@ -2439,6 +2440,10 @@ export struct HarmonySettingsHubPage {
   @State private optionNotice: string = '';
   @State private optionBusy: boolean = false;
   private optionSequence: number = 0;
+  @State private showClassification: boolean = false;
+  @State private policyBusy: boolean = false;
+  @State private policyChanged: boolean = false;
+  @State private policyOwner: number = -1;
   @State private showScrapingSheet: boolean = false;
   @State private scrapingDraft: Record<string, string> = {};
   @State private scrapingPolicy: ScrapingPolicy | null = null;
@@ -2541,6 +2546,7 @@ export struct HarmonySettingsHubPage {
   /** 离开设置页时释放高级配置。 */
   aboutToDisappear(): void {
     this.closeSystemEnvSheet();
+    this.showClassification = false;
     this.closeScrapingSheet();
     this.closeDirectoryOptions();
     this.stopServerUpdatePolling();
@@ -4999,6 +5005,35 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 分类策略编辑期间锁定原实例，避免回退或刷新切换到其他账号。 */
+  private openClassification(): void {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    if (!repo.canConfigureSystem(owner)) { return; }
+    this.policyOwner = owner;
+    this.policyBusy = false;
+    this.policyChanged = false;
+    this.showDirectoriesSheet = false;
+    this.showClassification = true;
+  }
+
+  /** 手势关闭和标题栏关闭使用相同的草稿确认。 */
+  private dismissClassification(close: () => void): void {
+    if (this.policyBusy) { return; }
+    if (!this.policyChanged) { close(); return; }
+    this.getUIContext().showAlertDialog({
+      title: '丢弃未发布的草稿？', message: '关闭后将失去本次修改。',
+      primaryButton: { value: '继续编辑', action: () => {} }, secondaryButton: { value: '丢弃', action: close }
+    });
+  }
+
+  /** 复用目录页样式和系统原生弹层。 */
+  @Builder
+  classificationSheetBuilder() {
+    ClassificationSheet({ owner: this.policyOwner, music: this.musicEnabled, busy: $policyBusy, changed: $policyChanged,
+      onClose: () => { this.dismissClassification(() => { this.showClassification = false; }); } })
+  }
+
   /** 用原生半模态和统一设置选项块编辑策略，保存操作固定在标题栏。 */
   @Builder
   scrapingSheetBuilder() {
@@ -5070,6 +5105,8 @@ export struct HarmonySettingsHubPage {
               HarmonyFormDivider()
               HarmonyFormValueRow({ label: '刮削策略', value: this.musicEnabled ? '元数据、图片和歌词' : '元数据与图片',
                 onTap: () => { this.loadScrapingSettings(); } })
+              HarmonyFormDivider()
+              HarmonyFormValueRow({ label: '分类策略', value: '分类、规则与预览', onTap: () => { this.openClassification(); } })
             }.width('100%')
           }
           Text('下载与媒体库整理目录').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -8550,6 +8587,12 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         onDisappear: () => { this.closeDirectoryOptions(); },
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showClassification, this.classificationSheetBuilder(), {
+        detents: [SheetSize.LARGE], preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR, dragBar: true, showClose: false,
+        onWillDismiss: (action: DismissSheetAction) => { this.dismissClassification(() => { action.dismiss(); }); },
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showScrapingSheet, this.scrapingSheetBuilder(), {

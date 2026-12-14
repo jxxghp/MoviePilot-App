@@ -577,6 +577,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                             ],
                         }
                     ]
+                    profile.pop("classification", None)
+                    profile.pop("reviewed", None)
+                    profile.pop("validated", None)
                     profile["env"] = system_environment()
                     profile["user_configs"] = {}
                     profile["mediaserver_bindings"] = {}
@@ -625,6 +628,9 @@ class NativeHandler(BaseHTTPRequestHandler):
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
         name = parts[0] if parts else ""
         endpoint = "/".join(parts[1:])
+        if name in self.server.profiles and endpoint.startswith("api/v1/media/classification/"):
+            self.classification_endpoint(name, endpoint, body)
+            return
         if name in self.server.profiles and (self.command, endpoint) in {
             ("GET", "api/v1/site/3"), ("PUT", "api/v1/site"), ("POST", "api/v1/site"),
         }:
@@ -949,7 +955,6 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/media/search",
             "api/v1/media/source",
             "api/v1/media/category",
-            "api/v1/media/classification/policy",
             "api/v1/rule/groups",
             "api/v1/download/clients",
             "api/v1/download/paths",
@@ -1189,12 +1194,6 @@ class NativeHandler(BaseHTTPRequestHandler):
             ]
             if mode == "music-ready":
                 value.append({"name": "MusicBrainz", "media_source": "musicbrainz", "media_types": ["音乐"]})
-        elif endpoint == "api/v1/media/classification/policy":
-            value = {"schema_version": 2, "revision": 4, "categories": [
-                {"id": "Movie.Main", "name": "院线", "path": ["院线"], "enabled": True, "media_type": "电影"},
-                {"id": "Movie.Off", "name": "已停用", "path": ["已停用"], "enabled": False, "media_type": "电影"},
-                {"id": "TV.Chinese", "name": "国产剧", "path": ["国产剧"], "enabled": True, "media_type": "电视剧"},
-            ]}
         elif endpoint == "api/v1/media/category":
             value = {"电影": ["动画电影", "外语电影"], "电视剧": ["国产剧", "欧美剧", "日韩动漫"]}
         elif re.fullmatch(r"api/v1/media/groups/[A-Za-z0-9_-]+", endpoint):
@@ -2395,6 +2394,65 @@ class NativeHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+
+    def classification_endpoint(self, name, endpoint, body):
+        """要求先校验再分析同一份策略，模拟有基线修订号的真实分类接口。"""
+        if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+            self.reply(403, {"success": False})
+            return
+        request = json.loads(body) if body else {}
+        command = (self.command, endpoint.removeprefix("api/v1/media/classification/"))
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"][f"{self.command} {endpoint}"] += 1
+            policy = profile.setdefault("classification", {
+                "schema_version": 2, "revision": 4, "mode": "first_match", "enrichment_mode": "primary_only",
+                "rules": [], "fallbacks": {}, "field_aliases": {"media.genre": {"SF": "科幻"}},
+                "categories": [
+                    {"id": "Movie.Main", "name": "院线", "path": ["院线"], "enabled": True, "media_type": "电影", "labels": []},
+                    {"id": "Movie.Off", "name": "已停用", "path": ["已停用"], "enabled": False, "media_type": "电影", "labels": []},
+                    {"id": "TV.Chinese", "name": "国产剧", "path": ["国产剧"], "enabled": True, "media_type": "电视剧", "labels": []},
+                ],
+            })
+            candidate = request.get("policy")
+            if command == ("GET", "policy"):
+                value = policy
+            elif command == ("GET", "fields"):
+                value = {"fields": [{"id": "media.year", "label": "年份", "group": "通用", "value_type": "year",
+                                    "operators": ["equals", "between"], "media_types": ["电影", "电视剧"], "options": [],
+                                    "source_support": {}, "allow_custom_values": True}],
+                         "limits": {"max_category_depth": 6, "max_category_segment_length": 100,
+                                    "max_category_path_length": 500, "max_condition_depth": 5,
+                                    "max_conditions_per_rule": 30, "max_rules": 100, "max_total_conditions": 500}}
+            elif command == ("POST", "validate") and candidate and set(request) == {"policy"}:
+                profile["validated"] = candidate
+                profile.pop("reviewed", None)
+                value = {"valid": True, "issues": []}
+            elif command == ("POST", "preview") and request.get("input") == {"kind": "media", "media": self.media(121, "电影")}:
+                result = {"category_path": ["院线" if candidate else "活动分类"]}
+                value = {"result": {"recommended": result, "effective": result, "policy_revision": policy["revision"],
+                                     "labels": ["科幻"], "state": "complete"}, "trace": [], "warnings": []}
+            elif request.get("expected_revision") != policy["revision"]:
+                self.reply(409, {"success": False})
+                return
+            elif command == ("POST", "impact") and candidate and candidate == profile.get("validated"):
+                profile["reviewed"] = candidate
+                value = {"estimated": True, "sample_count": 2, "changed_count": 1, "skipped_count": 1,
+                         "unresolved_count": 0, "degraded_count": 0, "baseline_revision": policy["revision"],
+                         "candidate_revision": policy["revision"] + 1, "warnings": [],
+                         "changes": [{"title": "合成电影", "media_type": "电影", "changed_fields": ["category_id"]}]}
+            elif command == ("PUT", "policy") and candidate and candidate == profile.get("reviewed") and (
+                candidate.get("field_aliases") == policy["field_aliases"] and candidate["categories"][-1]["path"] == ["Festival"]
+                and candidate["enrichment_mode"] == "enrich_missing"
+            ):
+                value = {**candidate, "revision": policy["revision"] + 1}
+                profile["classification"] = value
+                profile.pop("reviewed")
+            else:
+                self.server.unexpected[f"{self.command} {endpoint}"] += 1
+                self.reply(422, {"success": False})
+                return
+        self.reply(200, {"success": True, "message": "", "data": value})
 
     def site_editor_endpoint(self, name, endpoint, body):
         """站点列表只含摘要，编辑必须先读完整详情且按业务回执确认保存。"""

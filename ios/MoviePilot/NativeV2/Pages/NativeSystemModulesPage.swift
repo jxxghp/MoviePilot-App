@@ -793,6 +793,12 @@ struct NativeSystemModulesPage: View {
               "刮削策略", symbol: "text.below.photo",
               subtitle: policyStore.isMusicEnabled ? "元数据、图片和歌词" : "元数据与图片")
           }.accessibilityIdentifier("native-directory-scraping")
+          Divider().padding(.leading, 54)
+          NavigationLink {
+            NativeClassificationPage(session: session)
+          } label: {
+            directoryAction("分类策略", symbol: "folder.badge.plus", subtitle: "分类、规则与效果预览")
+          }.accessibilityIdentifier("native-directory-classification")
         }.buttonStyle(.plain)
       }
 

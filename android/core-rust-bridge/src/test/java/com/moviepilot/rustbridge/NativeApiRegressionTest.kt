@@ -31,6 +31,138 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 真实传输校验版本冲突、引用变化、历史回滚、读回差异与跨账号草稿拒绝。 */
+    @Test fun classificationPolicyReviewConflictAndReadback() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<String>()
+            var refs = "[]"
+            var conflict = false
+            var stale = false
+            var baseline = """{"schema_version":2,"revision":4,"mode":"first_match","enrichment_mode":"primary_only","categories":[{"id":"a","name":"院线","enabled":true,"path":["院线"],"media_type":"电影","labels":[]}],"rules":[],"fallbacks":{},"field_aliases":{"genre":{"SF":"科幻"}},"future":1234567890123456789}"""
+            val old = baseline.replace("\"revision\":4", "\"revision\":2").replace("primary_only", "enrich_missing")
+            val catalog = """{"fields":[{"id":"year","label":"年份","operators":["between","exists"],"media_types":["电影"],"options":[],"source_support":{},"value_type":"year","allow_custom_values":true}],"limits":{"max_condition_depth":3,"max_rules":2,"max_category_depth":3,"max_category_path_length":100,"max_category_segment_length":20,"max_conditions_per_rule":5,"max_total_conditions":10}}"""
+            api.mediaSources = { it.reply(200, """{"success":true,"data":[{"media_source":"tmdb","name":"影库"}]}""") }
+            api.route = routeHandler@{ ex ->
+                val key = ex.requestMethod + " " + ex.requestURI.path.removePrefix("/a/api/v1/")
+                val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                val data = when (key) {
+                    "GET system/global/user" -> """{"MUSIC_ENABLE":false}"""
+                    "GET media/classification/policy" -> if (ex.requestURI.query == "template=default") old else baseline
+                    "GET media/classification/fields" -> catalog
+                    "GET media/classification/history" -> """{"active_revision":4,"items":[$old]}"""
+                    "GET system/setting/Directories" -> """{"value":$refs}"""
+                    "POST media/classification/validate" -> {
+                        require(Json.parseToJsonElement(body).jsonObject.keys == setOf("policy"))
+                        """{"valid":true,"issues":[]}"""
+                    }
+                    "POST media/classification/impact" -> {
+                        require(Json.parseToJsonElement(body).jsonObject.integer("expected_revision") == 4)
+                        """{"estimated":true,"sample_count":0,"changed_count":0,"skipped_count":0,"unresolved_count":0,"degraded_count":0,"baseline_revision":4,"candidate_revision":5,"changes":[],"warnings":[]}"""
+                    }
+                    "POST media/classification/rollback/2", "PUT media/classification/policy" -> {
+                        writes += key
+                        val request = Json.parseToJsonElement(body).jsonObject
+                        require(request.integer("expected_revision") == 4)
+                        if (conflict) { ex.reply(409, "{}"); return@routeHandler }
+                        val next = if (key.startsWith("PUT")) {
+                            request.getValue("policy").toString().replace("\"revision\":4", "\"revision\":5")
+                        } else {
+                            require(request.size == 1)
+                            old.replace("\"revision\":2", "\"revision\":5")
+                        }
+                        if (!stale) baseline = next
+                        if (key.startsWith("PUT")) next else """{"restored_from_revision":2,"policy":$next}"""
+                    }
+                    else -> error(key)
+                }
+                ex.reply(200, """{"success":true,"message":"","data":$data}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val service = ClassificationService(repo, repo.captureGlobalSearchSession())
+            val screen = service.load()
+            val active = screen.active
+            val catalogData = screen.catalog
+            val field = catalogData.available(listOf("电影")).single()
+            val year = field.condition("between", listOf("1998", "2026"), emptyList())
+            assertEquals("[1998,2026]", year["value"].toString())
+            assertTrue(runCatching { field.condition("between", listOf("2026", "1998"), emptyList()) }.isFailure)
+            val tree = PolicyConditions.group("all", listOf(year, PolicyConditions.group("not", listOf(year))))
+            assertEquals(2, PolicyConditions.count(tree, 2))
+            assertTrue(runCatching { PolicyConditions.count(tree, 1) }.isFailure)
+            val mixed = Json.parseToJsonElement("""{"id":"mixed","kind":"label","name":"混合标签","enabled":true,"priority":0,"sources":[],"media_types":["电影","音乐"],"when":{"field":"year","operator":"exists","value":null},"target":{"labels":["新作"]}}""").jsonObject
+            val candidate = active.replace("rules", "mixed", mixed)
+            val checked = service.review(active, candidate, catalogData)
+            assertFalse(repo.fetchGlobalAgentPolicy()!!.musicEnabled)
+            assertTrue(runCatching { service.publish(checked, active, candidate) }.isFailure)
+            assertTrue(runCatching { service.review(active, candidate, catalogData) }.isFailure)
+            assertTrue(writes.isEmpty())
+            val reordered = candidate.replace("rules", "mixed", buildJsonObject { mixed.forEach { (key, value) -> put(key, value) }; put("priority", 2) })
+            assertTrue(reordered.preservesMusic(candidate))
+            assertFalse(candidate.replace("rules", "mixed", buildJsonObject { mixed.forEach { (key, value) -> put(key, value) }; put("enabled", false) }).preservesMusic(candidate))
+            assertFalse(candidate.with("fallbacks", buildJsonObject { put("音乐", "album") }).preservesMusic(candidate))
+            val removed = active.replace("categories", "a", null)
+            val reviewed = service.review(active, removed, catalogData)
+            refs = """[{"media_type":"电影","media_category":"院线"}]"""
+            assertTrue(runCatching { service.publish(reviewed, active, removed) }.exceptionOrNull() is PolicyReference)
+            val restore = service.history(active).single()
+            val draft = restore.basedOn(active)
+            assertEquals(draft.raw, service.policy(true).basedOn(active).raw)
+            assertTrue(runCatching { service.publish(reviewed, active, draft) }.isFailure)
+            assertTrue(writes.isEmpty())
+            conflict = true
+            assertTrue(runCatching { service.publish(service.review(active, draft, catalogData), active, draft) }.exceptionOrNull() is PolicyConflict)
+            assertEquals(1, writes.size)
+            conflict = false
+            stale = true
+            assertTrue(runCatching { service.publish(service.review(active, draft, catalogData), active, draft) }.isFailure)
+            assertEquals(2, writes.size)
+            stale = false
+            val next = service.publish(service.review(active, draft, catalogData), active, draft, restore)
+            assertEquals(5, next.revision)
+            assertEquals("1234567890123456789", next.raw["future"].toString())
+            assertEquals("POST media/classification/rollback/2", writes.last())
+            api.login(repo, "b")
+            assertTrue(runCatching { service.load() }.isFailure)
+            assertTrue(runCatching { service.publish(reviewed, active, removed) }.isFailure)
+            assertEquals(3, writes.size)
+        }
+    }
+
+    /** 预览保留搜索结果来源、原始编号及扩展事实，只在草稿模式发送策略。 */
+    @Test fun classificationPreviewPreservesSourceAndFacts() = runBlocking {
+        ApiFixture().use { api ->
+            val item = """{"type":"电影","media_id":"0001","media_source":"external","extra":{"year":2025}}"""
+            val bodies = CopyOnWriteArrayList<String>()
+            api.route = { ex ->
+                val data = when (ex.requestURI.path.removePrefix("/a/api/v1/")) {
+                    "media/search" -> {
+                        require(ex.requestURI.query.contains("media_source=external&media_source=other"))
+                        """[$item,{"type":"电影","media_id":null,"media_source":"other"}]"""
+                    }
+                    "media/classification/preview" -> {
+                        require(ex.requestMethod == "POST")
+                        bodies.add(ex.requestBody.readBytes().toString(Charsets.UTF_8))
+                        """{"result":{"state":"complete","labels":[],"policy_revision":3},"warnings":[],"trace":[]}"""
+                    }
+                    else -> error("预览意外写入")
+                }
+                ex.reply(200, """{"success":true,"message":"","data":$data}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val service = ClassificationService(repo, repo.captureGlobalSearchSession())
+            val media = service.search("太空", "电影", listOf("external", "other")).single()
+            val draft = ClassificationPolicy(Json.parseToJsonElement("""{"schema_version":2,"revision":3,"mode":"first_match","enrichment_mode":"primary_only","categories":[],"rules":[],"fallbacks":{},"field_aliases":{}}""").jsonObject)
+            service.preview(media, "电影", draft)
+            service.preview(media, "电影", null)
+            assertEquals(draft.raw, Json.parseToJsonElement(bodies.first()).jsonObject["policy"])
+            assertEquals(Json.parseToJsonElement("""{"input":{"kind":"media","media":$item}}"""), Json.parseToJsonElement(bodies.last()))
+            assertTrue(runCatching { service.preview(media, "电视剧", null) }.isFailure)
+            assertEquals(2, bodies.size)
+        }
+    }
+
     /** 从真实传输层验证整理设置的模板清空、部分失败重试、来源变更以及旧草稿隔离。 */
     @Test fun directoryPolicyResetsAndRetriesOnlyPendingChanges() = runBlocking {
         ApiFixture().use { api ->
