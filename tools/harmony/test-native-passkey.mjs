@@ -26,7 +26,7 @@ const instance = 'https://instance.example/moviepilot'
 const b64 = bytes => Buffer.from(bytes).toString('base64url')
 
 /** 新会话依赖保持真实实现，只有列出的同目录纯模块允许递归加载。 */
-const agentPureImports = new Set(['./DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
+const agentPureImports = new Set(['./SitePolicy', './SiteFormOptions', './SiteEditor', './DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
   './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery'])
 
 /** 只替换操作系统能力，实际协议解析、请求转换和错误映射保持产品源码。 */

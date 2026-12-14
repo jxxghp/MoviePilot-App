@@ -1,7 +1,8 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import {
   RustCoreBridge,
   MoviePilotRepository,
-  MpSiteItem,
+  MpSiteItem, SiteEditor, SiteDraft, DownloadClient, SitePolicy, siteFields,
   MpSiteUserDataRecord,
   MpWorkflowItem,
   MpWorkflowActionNode,
@@ -28,7 +29,7 @@ import {
   HarmonyFormSectionHeader,
   HarmonyFormSectionFooter,
   HarmonyFormInputRow,
-  HarmonyFormMultilineRow,
+  HarmonyEntityLogoPill,
   HarmonyFormToggleRow,
   HarmonyFormValueRow,
   HarmonyFormSearchBar,
@@ -1704,141 +1705,306 @@ export struct HarmonySitesPage {
   @State private selectedSite: MpSiteItem | null = null;
   @State private showDetail: boolean = false;
   @State private siteHistory: MpSiteUserDataRecord[] = [];
+  @State private historyExpanded: boolean = false;
   @State private historyLoading: boolean = false;
   @State private refreshingDetail: boolean = false;
 
-  // 新增 / 编辑站点弹层
-  @State private showEditor: boolean = false;
-  @State private isCreateMode: boolean = true;
-  @State private edId: number = 0;
-  @State private edRawJson: string = '';
-  @State private edName: string = '';
-  @State private edPriority: string = '1';
-  @State private edUrl: string = '';
-  @State private edDomain: string = '';
-  @State private edRss: string = '';
-  @State private edCookie: string = '';
-  @State private edUa: string = '';
-  @State private edActive: boolean = true;
-  @State private edProxy: boolean = false;
-  @State private edRender: boolean = false;
-  @State private saving: boolean = false;
+  @State private showPolicy: boolean = false;
+  @State private policy: SitePolicy | null = null;
+  @State private policyValues: Record<string, string> = {};
+  @State private policyNotice: string = '';
+  @State private policyBusy: boolean = false;
+  private policyVersion: number = 0;
 
+  // 站点详情与草稿独立持有，关闭弹窗后释放认证字段。
+  @State private showEditor: boolean = false;
+  @State private editor: SiteEditor | null = null;
+  @State private draft: SiteDraft = new SiteDraft();
+  @State private edId: number = 0;
+  @State private edName: string = '';
+  @State private clients: DownloadClient[] = [];
+  @State private clientsUnavailable: boolean = false;
+  @State private editorError: string = '';
+  @State private saving: boolean = false;
+  @State private detailNotice: string = '';
+  private owner: number = -1;
+  private editVersion: number = 0;
+  private historyVersion: number = 0;
+  private listVersion: number = 0;
+  @State private listFailed: boolean = false;
   onBack: () => void = () => {};
 
+  /** 固定当前登录代次，未获站点权限时不加载列表。 */
   aboutToAppear(): void {
+    this.owner = MoviePilotRepository.shared().settingsSessionGeneration();
+    if (!this.active()) { this.onBack(); return; }
     this.loadSites();
   }
 
+  /** 离页撤销异步回写并释放草稿。 */
+  aboutToDisappear(): void {
+    this.owner = -1;
+    this.listVersion++;
+    this.historyVersion++;
+    this.dismissPolicy();
+    this.dismissEditor();
+    this.sites = [];
+    this.selectedSite = null;
+    this.siteHistory = [];
+  }
+
+  /** 页面只处理原实例且仍拥有权限的结果。 */
+  private active(): boolean {
+    return MoviePilotRepository.shared().canManageSites(this.owner);
+  }
+
+  /** 只接受最新一轮列表，读取失败时保留原数据。 */
   private async loadSites(): Promise<void> {
+    if (!this.active()) { return; }
+    const version = ++this.listVersion;
     this.loading = true;
     try {
-      this.sites = await MoviePilotRepository.shared().fetchSites();
+      const rows = await MoviePilotRepository.shared().fetchSites(false, this.owner);
+      if (this.active() && version === this.listVersion) { this.sites = rows; this.listFailed = false; }
     } catch {
-      this.sites = [];
+      if (this.active() && version === this.listVersion) { this.listFailed = true; }
+    } finally {
+      if (version === this.listVersion) { this.loading = false; }
     }
-    this.loading = false;
   }
 
-  private openCreateSite(): void {
-    this.isCreateMode = true;
-    this.edId = 0;
-    this.edRawJson = '';
-    this.edName = '';
-    this.edPriority = String(this.sites.length + 1);
-    this.edUrl = '';
-    this.edDomain = '';
-    this.edRss = '';
-    this.edCookie = '';
-    this.edUa = '';
-    this.edActive = true;
-    this.edProxy = false;
-    this.edRender = false;
-    this.showEditor = true;
+  /** 丢弃管理员表单中的服务凭据，并使延迟弹框和请求失效。 */
+  private dismissPolicy(): void {
+    this.policyVersion++;
+    this.showPolicy = false;
+    this.policy = null;
+    this.policyValues = {};
+    this.policyBusy = false;
+    this.policyNotice = '';
   }
 
-  private openEditSite(s: MpSiteItem): void {
-    this.isCreateMode = false;
-    this.edId = s.id;
-    this.edRawJson = s.rawJson ?? '';
-    this.edName = s.name;
-    this.edPriority = String(s.priority ?? 1);
-    this.edUrl = s.url;
-    this.edDomain = s.domain;
-    this.edRss = s.rss ?? '';
-    this.edCookie = s.cookie ?? '';
-    this.edUa = s.ua ?? '';
-    this.edActive = s.isActive;
-    this.edProxy = Boolean(s.proxy);
-    this.edRender = Boolean(s.render);
-    this.showEditor = true;
+  /** 每次打开和重试都取当前实例的最新站点配置。 */
+  private async openPolicy(): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    if (!repo.canConfigureSites(this.owner) || this.policyBusy) { return; }
+    this.dismissPolicy();
+    const current = this.policyVersion;
+    this.showPolicy = true;
+    try {
+      const policy = await repo.readSitePolicy(this.owner);
+      if (current !== this.policyVersion || !repo.canConfigureSites(this.owner)) { return; }
+      this.policyValues = this.copyPolicy(policy.initial);
+      this.policy = policy;
+    } catch {
+      if (current === this.policyVersion) { this.policyNotice = '无法读取站点设置'; }
+    }
   }
 
-  private async saveSiteForm(): Promise<void> {
-    if (this.saving || this.edName.trim().length === 0 || this.edUrl.trim().length === 0) { return; }
-    this.saving = true;
-    const item: MpSiteItem = {
-      id: this.edId,
-      name: this.edName.trim(),
-      domain: this.edDomain.trim(),
-      url: this.edUrl.trim(),
-      isActive: this.edActive,
-      uploadBytes: 0,
-      downloadBytes: 0,
-      ratio: 0,
-      seeding: 0,
-      seedingSizeBytes: 0,
-      bonus: 0,
-      iconDataUri: '',
-      priority: Number(this.edPriority) || 1,
-      rss: this.edRss.trim(),
-      cookie: this.edCookie.trim(),
-      ua: this.edUa.trim(),
-      proxy: this.edProxy,
-      render: this.edRender,
-      rawJson: this.edRawJson
-    };
-    const ok = await MoviePilotRepository.shared().saveSite(item, this.isCreateMode);
-    this.saving = false;
-    this.showEditor = false;
-    this.notice = ok ? `已保存站点「${item.name}」` : '保存站点失败，请检查配置';
-    if (ok) { await this.loadSites(); }
+  /** 复制白名单字段，避免表单直接改写原始快照。 */
+  private copyPolicy(values: Record<string, string>): Record<string, string> {
+    const copy: Record<string, string> = {};
+    for (const row of siteFields) { copy[row[0]] = values[row[0]]; }
+    return copy;
   }
 
-  private confirmDeleteCurrentSite(): void {
-    const targetId = this.edId;
-    const targetName = this.edName;
+  /** 使用新对象触发联动，禁止修改正在提交的内容。 */
+  private setPolicyValue(key: string, value: string): void {
+    if (!this.policy || this.policyBusy) { return; }
+    const next: Record<string, string> = this.copyPolicy(this.policyValues);
+    next[key] = value;
+    this.policyValues = next;
+    this.policyNotice = '';
+  }
+
+  /** 未提交的修改须先保存或取消，避免手动同步使用旧设置。 */
+  private policyChanged(): boolean {
+    const policy = this.policy;
+    return policy !== null && siteFields.some((row: string[]) => policy.initial[row[0]] !== this.policyValues[row[0]]);
+  }
+
+  /** 只提交当前实例且通过校验的差量。 */
+  private async savePolicy(): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    if (!this.policy || this.policyBusy || !repo.canConfigureSites(this.owner) || !this.policyChanged() ||
+      !SitePolicy.validPages(this.policyValues['SEARCH_RESOURCE_PAGES'])) { return; }
+    const current = this.policyVersion;
+    this.policyBusy = true;
+    const result = await repo.saveSitePolicy(this.policy, this.policyValues);
+    if (current !== this.policyVersion) { return; }
+    this.policyBusy = false;
+    if (!repo.canConfigureSites(this.owner)) { this.dismissPolicy(); return; }
+    if (!result.ok) { this.policyNotice = result.message; return; }
+    this.dismissPolicy();
+    this.notice = result.message;
+  }
+
+  /** 确认只对弹框打开时的实例和表单有效。 */
+  private confirmSiteReset(): void {
+    if (!this.policy || this.policyBusy || this.policyChanged() || !MoviePilotRepository.shared().canConfigureSites(this.owner)) { return; }
+    const current = this.policyVersion;
     this.getUIContext().showAlertDialog({
-      title: '确认删除站点',
-      message: `确定要删除站点「${targetName}」吗？`,
-      autoCancel: true,
-      primaryButton: {
-        value: '取消',
-        action: () => {}
-      },
-      secondaryButton: {
-        value: '确认删除',
-        fontColor: '#E84855',
-        action: () => {
-          this.executeDeleteSite(targetId, targetName);
-        }
-      }
+      title: '重置所有站点？', message: '将清空站点数据及影视、音乐的订阅和搜索站点范围，随后重新同步 CookieCloud。此操作无法撤销。',
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '确认重置', fontColor: '#E84855', action: () => {
+        if (current === this.policyVersion) { this.maintainSites(true); }
+      } }
     });
   }
 
-  private async executeDeleteSite(siteId: number, siteName: string): Promise<void> {
-    this.showEditor = false;
-    const ok = await MoviePilotRepository.shared().deleteSite(siteId);
-    this.notice = ok ? `已删除站点「${siteName}」` : '删除站点失败';
+  /** 任务启动回执不能代表同步完成，重置成功才清除旧列表。 */
+  private async maintainSites(reset: boolean): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    if (!this.policy || this.policyBusy || this.policyChanged() || !repo.canConfigureSites(this.owner)) { return; }
+    const current = this.policyVersion;
+    this.policyBusy = true;
+    const ok = await repo.runSiteMaintenance(this.owner, reset);
+    if (current !== this.policyVersion) { return; }
+    this.policyBusy = false;
+    if (!repo.canConfigureSites(this.owner)) { this.dismissPolicy(); return; }
+    if (!ok) { this.policyNotice = '操作未确认，请检查站点状态'; return; }
+    if (!reset) { this.policyNotice = '同步任务已启动'; return; }
+    this.dismissPolicy();
+    this.sites = [];
+    this.notice = '站点已重置，同步任务已启动';
     await this.loadSites();
   }
 
+  /** 依照统一清单过滤当前组的可见字段。 */
+  private policyRows(cloud: boolean): string[][] {
+    return siteFields.filter((item: string[]) => item[0].startsWith('COOKIECLOUD_') === cloud &&
+      SitePolicy.visible(item[0], this.policyValues));
+  }
+
+  /** 新站点只需提供地址。 */
+  private openCreateSite(): void {
+    this.startEditor(0, '');
+  }
+
+  /** 已有站点按 ID 读取完整详情，卡片值仅用于确认标题。 */
+  private openEditSite(site: MpSiteItem): void {
+    if (site.id > 0) { this.startEditor(site.id, site.name); }
+  }
+
+  /** 关闭或滑走表单后丢弃旧详情及迟到的下载器结果。 */
+  private dismissEditor(): void {
+    this.editVersion++;
+    this.showEditor = false;
+    this.editor = null;
+    this.draft = new SiteDraft();
+    this.clients = [];
+    this.editorError = '';
+    this.saving = false;
+  }
+
+  /** 弹窗立即显示加载状态，详情读取失败时仅允许重试。 */
+  private async startEditor(id: number, name: string): Promise<void> {
+    if (!this.active() || this.saving) { return; }
+    const version = ++this.editVersion;
+    this.draft = new SiteDraft();
+    this.edId = id;
+    this.edName = name;
+    this.editor = null;
+    this.editorError = '';
+    this.clients = [];
+    this.clientsUnavailable = false;
+    this.showEditor = true;
+    try {
+      const editor = await MoviePilotRepository.shared().openSiteEditor(this.owner, id);
+      if (!this.active() || version !== this.editVersion) { return; }
+      this.editor = editor;
+      this.draft = editor.initial.copy();
+    } catch {
+      if (version === this.editVersion) { this.editorError = '无法读取完整站点配置'; }
+      return;
+    }
+    const clients: DownloadClient[] = [];
+    try {
+      const available = await MoviePilotRepository.shared().downloadClients();
+      for (const client of available) {
+        if (!clients.some((item: DownloadClient) => item.name === client.name)) { clients.push(client); }
+      }
+    } catch {
+      if (version === this.editVersion) { this.clientsUnavailable = true; }
+    }
+    if (!this.active() || version !== this.editVersion || !this.editor) { return; }
+    const original = this.editor.initial.values['downloader'];
+    if (original && !clients.some((item: DownloadClient) => item.name === original)) {
+      clients.push({ name: original, type: original });
+    }
+    this.clients = clients;
+  }
+
+  /** 修改一个输入项，保留其他字段的原始内容。 */
+  private setField(key: string, value: string): void {
+    if (this.saving) { return; }
+    const form = this.draft.copy();
+    form.values[key] = value;
+    this.draft = form;
+    this.editorError = '';
+  }
+
+  /** 切换限流时暂存原输入，用户可以在保存前恢复。 */
+  private setFlag(key: string, value: boolean): void {
+    if (this.saving) { return; }
+    const form = this.draft.copy();
+    if (key === 'limited') { form.limited = value; } else { form.switches[key] = value; }
+    this.draft = form;
+    this.editorError = '';
+  }
+
+  /** 单次提交并保留失败的编辑内容，收到成功回执才关闭弹窗。 */
+  private async saveSiteForm(): Promise<void> {
+    const editor = this.editor;
+    if (!this.active() || this.saving || !editor || this.draft.error(editor.id === 0)) { return; }
+    const version = this.editVersion;
+    this.saving = true;
+    const result = await MoviePilotRepository.shared().saveSite(editor, this.draft);
+    if (version !== this.editVersion) { return; }
+    this.saving = false;
+    if (!this.active()) { this.dismissEditor(); return; }
+    if (!result.ok) { this.editorError = result.message; return; }
+    this.dismissEditor();
+    this.notice = result.message;
+    await this.loadSites();
+  }
+
+  /** 删除确认绑定原站点与弹窗，晚到确认不得影响新对象。 */
+  private confirmDeleteCurrentSite(): void {
+    if (this.saving || !this.active() || this.edId <= 0) { return; }
+    const targetId = this.edId;
+    const targetName = this.edName;
+    const version = this.editVersion;
+    this.getUIContext().showAlertDialog({
+      title: '确认删除站点', message: '确定要删除站点「' + targetName + '」吗？', autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '确认删除', fontColor: '#E84855', action: () => {
+        if (version === this.editVersion && targetId === this.edId) { this.executeDeleteSite(targetId, targetName); }
+      } }
+    });
+  }
+
+  /** 删除失败时保留正在编辑的草稿。 */
+  private async executeDeleteSite(siteId: number, siteName: string): Promise<void> {
+    if (this.saving || !this.active()) { return; }
+    const version = this.editVersion;
+    this.saving = true;
+    const ok = await MoviePilotRepository.shared().deleteSite(siteId, this.owner);
+    if (version !== this.editVersion) { return; }
+    this.saving = false;
+    if (!this.active()) { this.dismissEditor(); return; }
+    if (!ok && this.showEditor) { this.editorError = '删除站点失败'; return; }
+    this.notice = ok ? '已删除站点「' + siteName + '」' : '删除站点失败';
+    if (ok) { this.dismissEditor(); await this.loadSites(); }
+  }
+
+  /** 计算流量条的上传占比。 */
   private proportionalUploadPct(s: MpSiteItem): number {
     const total = s.uploadBytes + s.downloadBytes;
     if (total <= 0) { return 0; }
     return Math.max(2, Math.min(98, Math.round((s.uploadBytes / total) * 100)));
   }
 
+  /** 按站点名、域名或地址过滤列表。 */
   private filteredSites(): MpSiteItem[] {
     const q = this.searchQuery.trim().toLowerCase();
     if (q.length === 0) { return this.sites; }
@@ -1847,12 +2013,14 @@ export struct HarmonySitesPage {
     );
   }
 
+  /** 格式化分享率，区分零流量与无限分享率。 */
   private formatRatioText(ratio: number, upload: number, download: number): string {
     if (download <= 0 && upload > 0) { return '∞'; }
     if (ratio > 0) { return ratio.toFixed(2); }
     return '--';
   }
 
+  /** 缩写积分显示。 */
   private formatBonusText(bonus: number): string {
     if (bonus <= 0) { return '--'; }
     if (bonus >= 1000000) { return `${(bonus / 1000000).toFixed(2)}M`; }
@@ -1860,59 +2028,74 @@ export struct HarmonySitesPage {
     return bonus >= 100 ? `${Math.round(bonus)}` : bonus.toFixed(1);
   }
 
+  /** 取得最近一条统计。 */
   private latestHistoryRecord(): MpSiteUserDataRecord | null {
     if (this.siteHistory.length === 0) { return null; }
     return this.siteHistory[this.siteHistory.length - 1];
   }
 
+  /** 默认展示最近十条，可展开浏览整个查询窗口。 */
   private recentHistoryRecords(): MpSiteUserDataRecord[] {
-    if (this.siteHistory.length <= 10) {
-      return this.siteHistory.slice().reverse();
-    }
-    return this.siteHistory.slice(this.siteHistory.length - 10).reverse();
+    return this.siteHistory.slice(this.historyExpanded ? 0 : -10).reverse();
   }
 
-  private async openSiteDetail(s: MpSiteItem): Promise<void> {
-    this.selectedSite = s;
+  /** 只允许当前站点最新一轮查询更新流量面板。 */
+  private async openSiteDetail(site: MpSiteItem): Promise<void> {
+    if (!this.active()) { return; }
+    this.selectedSite = site;
+    this.historyExpanded = false;
     this.siteHistory = [];
+    this.detailNotice = '';
     this.historyLoading = true;
-    this.showDetail = true;
-    try {
-      this.siteHistory = await MoviePilotRepository.shared().fetchSiteUserDataHistory(s.id);
-    } catch {
-      this.siteHistory = [];
-    }
-    this.historyLoading = false;
-  }
-
-  private async refreshSelectedSiteData(): Promise<void> {
-    if (!this.selectedSite || this.refreshingDetail) { return; }
-    const targetId = this.selectedSite.id;
-    const targetName = this.selectedSite.name;
-    this.refreshingDetail = true;
-    const res = await MoviePilotRepository.shared().refreshSiteUserData(targetId);
-    this.notice = res.ok ? `已刷新「${targetName}」站点数据` : (res.message || '刷新站点数据失败');
-    await this.loadSites();
-    const updated = this.sites.find((item: MpSiteItem) => item.id === targetId);
-    if (updated) {
-      this.selectedSite = updated;
-    }
-    try {
-      this.siteHistory = await MoviePilotRepository.shared().fetchSiteUserDataHistory(targetId);
-    } catch {
-      // keep previous history on failure
-    }
     this.refreshingDetail = false;
+    this.showDetail = true;
+    const version = ++this.historyVersion;
+    try {
+      const rows = await MoviePilotRepository.shared().fetchSiteUserDataHistory(site.id, this.owner);
+      if (this.active() && version === this.historyVersion) { this.siteHistory = rows; }
+    } catch {
+      if (version === this.historyVersion) { this.detailNotice = '读取站点历史失败'; }
+    } finally {
+      if (version === this.historyVersion) { this.historyLoading = false; }
+    }
   }
 
-  private async runSiteConnectivityTest(s: MpSiteItem): Promise<void> {
-    if (this.testingSiteId === s.id) { return; }
-    this.testingSiteId = s.id;
-    const msg = await MoviePilotRepository.shared().testSiteConnectivity(s.id);
-    this.notice = `${s.name}：${msg}`;
+  /** 成功刷新后更新列表与历史，失败保留原来的统计。 */
+  private async refreshSelectedSiteData(): Promise<void> {
+    if (!this.active() || !this.selectedSite || this.refreshingDetail || this.historyLoading) { return; }
+    const targetId = this.selectedSite.id;
+    const version = ++this.historyVersion;
+    this.refreshingDetail = true;
+    try {
+      const res = await MoviePilotRepository.shared().refreshSiteUserData(targetId, this.owner);
+      if (!this.active() || version !== this.historyVersion) { return; }
+      this.detailNotice = res.message;
+      if (!res.ok) { return; }
+      await this.loadSites();
+      if (!this.active() || version !== this.historyVersion) { return; }
+      const updated = this.sites.find((item: MpSiteItem) => item.id === targetId);
+      if (updated) { this.selectedSite = updated; }
+      const rows = await MoviePilotRepository.shared().fetchSiteUserDataHistory(targetId, this.owner, true);
+      if (this.active() && version === this.historyVersion) { this.siteHistory = rows; }
+    } catch {
+      if (version === this.historyVersion) { this.detailNotice = '读取最新站点数据失败'; }
+    } finally {
+      if (version === this.historyVersion) { this.refreshingDetail = false; }
+    }
+  }
+
+  /** 避免重复测试，并在当前可见视图提示检测结果。 */
+  private async runSiteConnectivityTest(site: MpSiteItem): Promise<void> {
+    if (!this.active() || this.testingSiteId !== -1) { return; }
+    this.testingSiteId = site.id;
+    const msg = await MoviePilotRepository.shared().testSiteConnectivity(site.id, this.owner);
+    if (!this.active()) { return; }
+    this.notice = site.name + ' ' + msg;
+    if (this.showDetail && this.selectedSite?.id === site.id) { this.detailNotice = msg; }
     this.testingSiteId = -1;
   }
 
+  /** 按当前卡片提供查看、编辑、检测和删除操作。 */
   @Builder
   private siteCardMenuBuilder(s: MpSiteItem) {
     Menu() {
@@ -1932,6 +2115,7 @@ export struct HarmonySitesPage {
     }
   }
 
+  /** 按实际上下行用量绘制比例。 */
   @Builder
   trafficBarBuilder(s: MpSiteItem) {
     if (s.uploadBytes <= 0 && s.downloadBytes <= 0) {
@@ -1969,6 +2153,7 @@ export struct HarmonySitesPage {
     }
   }
 
+  /** 展示当前站点统计及管理操作。 */
   @Builder
   siteDetailSheetBuilder() {
     Column({ space: 12 }) {
@@ -1982,11 +2167,13 @@ export struct HarmonySitesPage {
             const s = this.selectedSite;
             this.showDetail = false;
             if (s) {
-              setTimeout(() => { this.openEditSite(s); }, 180);
+              const version = this.editVersion;
+              setTimeout(() => { if (version === this.editVersion && !this.showDetail) { this.openEditSite(s); } }, 180);
             }
           }
         })
 
+        if (this.detailNotice) { Text(this.detailNotice).fontSize(13).fontColor(mpSecondaryText(this.isDark)) }
         Scroll() {
           Column({ space: 14 }) {
             CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -2148,7 +2335,7 @@ export struct HarmonySitesPage {
               }
             }
 
-            HarmonyFormSectionHeader({ title: `历史趋势（近 ${this.siteHistory.length} 天记录）` })
+            HarmonyFormSectionHeader({ title: `历史趋势（近 ${this.siteHistory.length} 条记录）` })
             if (this.historyLoading) {
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Row({ space: 10 }) {
@@ -2192,7 +2379,13 @@ export struct HarmonySitesPage {
                       .width('100%')
                       .padding({ left: 16, right: 16, top: 10, bottom: 10 })
                     }.width('100%')
-                  }, (rec: MpSiteUserDataRecord, idx: number) => `hist_${idx}_${rec.updatedDay}_${rec.upload}`)
+                  }, (rec: MpSiteUserDataRecord, idx: number) => JSON.stringify([idx, rec.updatedDay, rec.upload, rec.download, rec.seeding]))
+                  if (this.siteHistory.length > 10) {
+                    HarmonyFormDivider()
+                    Button(this.historyExpanded ? '收起历史记录' : '展开全部记录')
+                      .onClick(() => { this.historyExpanded = !this.historyExpanded; })
+                      .margin(8)
+                  }
                 }.width('100%')
               }
             }
@@ -2234,123 +2427,193 @@ export struct HarmonySitesPage {
     .height('100%')
   }
 
+  /** 站点设置和 CookieCloud 共用开关、输入框与多行选择样式。 */
+  @Builder
+  private policyGroup(cloud: boolean) {
+    HarmonyFormSectionHeader({ title: cloud ? 'CookieCloud' : '站点选项' })
+    CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+      Column() {
+        ForEach(this.policyRows(cloud), (row: string[], index: number) => {
+          if (index > 0) { HarmonyFormDivider() }
+          if (row[2] === 'toggle') {
+            HarmonyFormToggleRow({ label: row[1], checked: this.policyValues[row[0]] === 'true',
+              onChange: (flag: boolean) => { this.setPolicyValue(row[0], String(flag)); } })
+          } else if (row[2] === 'browser' || row[2] === 'hours' || row[2] === 'minutes') {
+            Column({ space: 8 }) {
+              Text(row[1]).width('100%').fontSize(16).fontColor(mpPrimaryText(this.isDark))
+              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                ForEach(this.policy?.choices(row[0], row[2]) ?? [], (option: string[]) => {
+                  NativeAdaptivePill({ title: option[1], selected: this.policyValues[row[0]] === option[0],
+                    onTap: () => { this.setPolicyValue(row[0], option[0]); } })
+                }, (option: string[]) => option[0])
+              }.width('100%')
+            }.width('100%').padding(14)
+          } else {
+            HarmonyFormInputRow({ label: row[1], value: this.policyValues[row[0]], isPassword: row[2] === 'secret',
+              placeholder: row[2] === 'pages' ? '必填' : '可选', enabledInput: !this.policyBusy,
+              inputType: row[2] === 'pages' ? InputType.Number : InputType.Normal,
+              onChange: (value: string) => { this.setPolicyValue(row[0], value); } })
+          }
+        }, (row: string[]) => row[0])
+      }.width('100%')
+    }
+  }
+
+  /** 管理员操作遵循设置页系统弹窗与保存交互。 */
+  @Builder
+  private policySheet() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({ title: '站点设置', cancelText: '取消', actionText: this.policyBusy ? '处理中' : '保存',
+        actionEnabled: !this.policyBusy && this.policyChanged() && SitePolicy.validPages(this.policyValues['SEARCH_RESOURCE_PAGES']),
+        onCancel: () => { if (!this.policyBusy) { this.dismissPolicy(); } }, onAction: () => { this.savePolicy(); } })
+      if (this.policyNotice) { Text(this.policyNotice).fontColor(mpSecondaryText(this.isDark)).fontSize(14) }
+      if (!this.policy) {
+        if (this.policyNotice) { Button('重试').onClick(() => { this.openPolicy(); }) }
+        else { LoadingProgress().width(32).height(32) }
+      } else {
+        if (!SitePolicy.validPages(this.policyValues['SEARCH_RESOURCE_PAGES'])) {
+          Text('搜索资源页数应为正整数').fontColor('#E84855').fontSize(13)
+        }
+        Scroll() {
+          Column({ space: 14 }) {
+            this.policyGroup(false)
+            this.policyGroup(true)
+            Button('立即同步 CookieCloud').width('100%').height(44).enabled(!this.policyChanged())
+              .onClick(() => { this.maintainSites(false); })
+            Button('重置站点').width('100%').height(44).enabled(!this.policyChanged())
+              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark)).fontColor('#E84855')
+              .onClick(() => { this.confirmSiteReset(); })
+          }.width('100%').enabled(!this.policyBusy).padding({ bottom: 28 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }.padding(20).width('100%').height('100%')
+  }
+
+  /** 不同输入类型共享对齐、清空与编辑状态。 */
+  @Builder
+  private siteField(label: string, key: string, secure: boolean = false, numeric: boolean = false) {
+    HarmonyFormInputRow({ label: label, value: this.draft.values[key], isPassword: secure,
+      placeholder: key === 'url' ? 'https://example.com' : '可选', enabledInput: !this.saving,
+      inputType: numeric ? InputType.Number : InputType.Normal,
+      onChange: (value: string) => { this.setField(key, value); } })
+  }
+
+  /** 站点设置开关和限流显示状态。 */
+  @Builder
+  private siteToggle(label: string, key: string) {
+    HarmonyFormToggleRow({ label: label, checked: key === 'limited' ? this.draft.limited : this.draft.switches[key],
+      onChange: (value: boolean) => { this.setFlag(key, value); } })
+  }
+
+  /** 站点配置按同类设置页分组，离线下载器仍保留其原始选择。 */
   @Builder
   siteEditorSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: this.isCreateMode ? '新增站点' : '编辑站点',
-        cancelText: '取消',
+        title: this.edId === 0 ? '新增站点' : '编辑站点', cancelText: '取消',
         actionText: this.saving ? '保存中' : '保存',
-        actionEnabled: !this.saving && this.edName.trim().length > 0 && this.edUrl.trim().length > 0,
-        onCancel: () => { this.showEditor = false; },
+        actionEnabled: !this.saving && this.editor !== null && !this.draft.error(this.edId === 0),
+        onCancel: () => { if (!this.saving) { this.dismissEditor(); } },
         onAction: () => { this.saveSiteForm(); }
       })
-
-      Scroll() {
-        Column({ space: 14 }) {
-          HarmonyFormSectionHeader({ title: '基本信息' })
-          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
-            Column() {
-              HarmonyFormInputRow({
-                label: '站点名称',
-                value: this.edName,
-                placeholder: '例如：高清视界',
-                onChange: (v: string) => { this.edName = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormInputRow({
-                label: '优先级',
-                value: this.edPriority,
-                placeholder: '1',
-                inputType: InputType.Number,
-                onChange: (v: string) => { this.edPriority = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormInputRow({
-                label: '站点地址',
-                value: this.edUrl,
-                placeholder: 'https://example.com',
-                onChange: (v: string) => { this.edUrl = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormInputRow({
-                label: '站点域名',
-                value: this.edDomain,
-                placeholder: '留空自动提取',
-                onChange: (v: string) => { this.edDomain = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormInputRow({
-                label: 'RSS 地址',
-                value: this.edRss,
-                placeholder: '可选，https://...',
-                onChange: (v: string) => { this.edRss = v; }
-              })
+      if (this.editorError) { Text(this.editorError).fontColor('#E84855').fontSize(14) }
+      if (!this.editor) {
+        if (this.editorError) {
+          Button('重试').onClick(() => { this.startEditor(this.edId, this.edName); })
+        } else { LoadingProgress().height(32).width(32) }
+      } else {
+        if (this.draft.values['url'].length > 0 && this.draft.error(this.edId === 0)) {
+          Text(this.draft.error(this.edId === 0)).fontColor('#E84855').fontSize(13)
+        }
+        Scroll() {
+          Column({ space: 14 }) {
+            HarmonyFormSectionHeader({ title: '基本信息' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                if (this.edId > 0) {
+                  this.siteField('站点名称', 'name')
+                  HarmonyFormDivider()
+                }
+                this.siteField('站点地址', 'url')
+                HarmonyFormDivider()
+                this.siteField('优先级', 'pri', false, true)
+                HarmonyFormDivider()
+                this.siteField('超时（秒）', 'timeout', false, true)
+                HarmonyFormDivider()
+                this.siteField('RSS 地址', 'rss', true)
+                HarmonyFormDivider()
+                this.siteField('过滤规则', 'filter')
+              }.width('100%')
+            }
+            HarmonyFormSectionHeader({ title: '下载器' })
+            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+              NativeAdaptivePill({ title: '默认', selected: !this.draft.values['downloader'],
+                onTap: () => { this.setField('downloader', ''); } })
+              ForEach(this.clients, (client: DownloadClient) => {
+                HarmonyEntityLogoPill({ kind: 'downloader', value: client.type, title: client.name,
+                  selected: this.draft.values['downloader'] === client.name,
+                  onTap: () => { this.setField('downloader', client.name); } })
+              }, (client: DownloadClient) => client.name)
             }.width('100%')
-          }
-
-          HarmonyFormSectionHeader({ title: '认证与请求头' })
-          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
-            Column() {
-              HarmonyFormMultilineRow({
-                label: '站点 Cookie',
-                value: this.edCookie,
-                placeholder: '粘贴浏览器完整 Cookie',
-                minAreaHeight: 76,
-                onChange: (v: string) => { this.edCookie = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormInputRow({
-                label: 'User-Agent',
-                value: this.edUa,
-                placeholder: '留空使用默认 UA',
-                onChange: (v: string) => { this.edUa = v; }
-              })
-            }.width('100%')
-          }
-
-          HarmonyFormSectionHeader({ title: '运行选项' })
-          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
-            Column() {
-              HarmonyFormToggleRow({
-                label: '启用站点',
-                checked: this.edActive,
-                onChange: (v: boolean) => { this.edActive = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormToggleRow({
-                label: '使用代理访问',
-                checked: this.edProxy,
-                onChange: (v: boolean) => { this.edProxy = v; }
-              })
-              HarmonyFormDivider()
-              HarmonyFormToggleRow({
-                label: '浏览器仿真渲染',
-                checked: this.edRender,
-                onChange: (v: boolean) => { this.edRender = v; }
-              })
-            }.width('100%')
-          }
-
-          if (!this.isCreateMode) {
-            Button('删除此站点')
-              .width('100%').height(44).borderRadius(22)
-              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-              .fontColor('#E84855').fontWeight(FontWeight.Bold)
-              .onClick(() => { this.confirmDeleteCurrentSite(); })
-          }
-        }.width('100%').padding({ bottom: 28 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
-    }
-    .padding(20).width('100%').height('100%')
+            if (this.clientsUnavailable) { Text('下载器列表暂不可用').fontSize(13).fontColor(mpSecondaryText(this.isDark)) }
+            HarmonyFormSectionHeader({ title: '访问凭据' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                this.siteField('Cookie', 'cookie', true)
+                HarmonyFormDivider()
+                this.siteField('User-Agent', 'ua')
+                HarmonyFormDivider()
+                this.siteField('API Key', 'apikey', true)
+                HarmonyFormDivider()
+                this.siteField('Token', 'token', true)
+              }.width('100%')
+            }
+            HarmonyFormSectionHeader({ title: '访问限制' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                this.siteToggle('启用限流', 'limited')
+                if (this.draft.limited) {
+                  HarmonyFormDivider()
+                  this.siteField('单位周期（秒）', 'limit_interval', false, true)
+                  HarmonyFormDivider()
+                  this.siteField('周期内访问次数', 'limit_count', false, true)
+                  HarmonyFormDivider()
+                  this.siteField('访问间隔（秒）', 'limit_seconds', false, true)
+                }
+              }.width('100%')
+            }
+            HarmonyFormSectionHeader({ title: '站点选项' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                this.siteToggle('启用站点', 'is_active')
+                HarmonyFormDivider()
+                this.siteToggle('使用代理访问', 'proxy')
+                HarmonyFormDivider()
+                this.siteToggle('浏览器仿真渲染', 'render')
+              }.width('100%')
+            }
+            if (this.edId > 0) {
+              Button('删除此站点').width('100%').height(44).borderRadius(22)
+                .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .fontColor('#E84855').fontWeight(FontWeight.Bold)
+                .onClick(() => { this.confirmDeleteCurrentSite(); })
+            }
+          }.width('100%').enabled(!this.saving).padding({ bottom: 28 })
+        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }
+    }.padding(20).width('100%').height('100%')
   }
 
+  /** 渲染站点列表与原生管理弹窗。 */
   build() {
     Column({ space: 10 }) {
       NativeBackHeader({
         title: (this.loading && this.sites.length === 0) ? '站点管理' : `站点管理 (${this.sites.length})`,
         trailingSymbol: 'sys.symbol.plus',
         trailingAccessibility: '新增站点',
+        secondarySymbol: MoviePilotRepository.shared().canConfigureSites(this.owner) ? 'sys.symbol.gearshape' : '',
+        secondaryAccessibility: '站点设置',
+        onSecondaryClick: () => { this.openPolicy(); },
         onBack: () => this.onBack(),
         onTrailingClick: () => this.openCreateSite()
       })
@@ -2366,16 +2629,19 @@ export struct HarmonySitesPage {
       }
 
       if (this.notice.length > 0) {
-        Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
+        Text(this.notice).fontSize(12).fontColor(mpSecondaryText(this.isDark)).padding({ left: 16, right: 16 }).width('100%')
       }
 
+      if (this.listFailed && !this.loading) {
+        Button('读取站点列表失败，点击重试').onClick(() => { this.loadSites(); })
+      }
       if (this.loading && this.sites.length === 0) {
         HarmonyCardGridSkeleton({
           variant: 'site',
           fillViewport: true,
           bottomPadding: 44
         })
-      } else if (this.sites.length === 0) {
+      } else if (this.sites.length === 0 && !this.listFailed) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.worldclock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
           Text('暂无已配置站点，点击右上角添加').fontSize(14).fontColor(mpSecondaryText(this.isDark))
@@ -2383,7 +2649,7 @@ export struct HarmonySitesPage {
         .width('100%')
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
-      } else if (this.filteredSites().length === 0) {
+      } else if (this.sites.length > 0 && this.filteredSites().length === 0) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(32).fontColor([mpSecondaryText(this.isDark)])
           Text('未找到匹配的站点').fontSize(14).fontColor(mpSecondaryText(this.isDark))
@@ -2462,7 +2728,8 @@ export struct HarmonySitesPage {
               .onClick(() => { this.openSiteDetail(s); })
               .bindContextMenu(this.siteCardMenuBuilder(s), ResponseType.LongPress)
             }
-          }, (s: MpSiteItem) => `${s.id}_${s.name}_${s.isActive}_${s.iconDataUri.length}_${this.testingSiteId === s.id}`)
+          }, (s: MpSiteItem) => JSON.stringify([s.id, s.name, s.domain, s.url, s.isActive, s.priority, s.uploadBytes,
+            s.downloadBytes, s.ratio, s.seeding, s.bonus, s.iconDataUri.length, this.testingSiteId === s.id]))
         }
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
         .columnsGap(12)
@@ -2480,7 +2747,22 @@ export struct HarmonySitesPage {
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
+      Blank().width(0).height(0).bindSheet($$this.showPolicy, this.policySheet(), {
+        onWillDismiss: (action: DismissSheetAction) => {
+          if (!this.policyBusy) { action.dismiss(); this.dismissPolicy(); }
+        },
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+
       Blank().width(0).height(0).bindSheet($$this.showEditor, this.siteEditorSheetBuilder(), {
+        onWillDismiss: (action: DismissSheetAction) => {
+          if (!this.saving) { action.dismiss(); this.dismissEditor(); }
+        },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

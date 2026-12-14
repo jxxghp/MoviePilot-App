@@ -1,3 +1,4 @@
+import { SitePolicy } from './SitePolicy';
 import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
 import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
@@ -11,6 +12,7 @@ import { PasskeyAuthManager } from './PasskeyAuthManager';
 import { HarmonyPlaybackProgressReporter } from './HarmonyPlaybackProgressReporter';
 import { HarmonyPlaybackRouteResolver } from './HarmonyPlaybackRouteResolver';
 import { SubscribeAirScheduleCache, SubscribeAirSnapshot, SubscribeAirInput } from './SubscribeAirSchedule';
+import { SiteEditor, SiteDraft } from './SiteEditor';
 import { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload } from './DownloadTaskSettings';
 import { HarmonyPermissionState, parseHarmonyPermissions, harmonyPermissionAllows } from './HarmonyPermissions';
 import { AgentConversationCodec, AgentConversationHistory } from './AgentConversationModel';
@@ -626,12 +628,8 @@ export interface MpSiteItem {
   bonus: number;
   iconDataUri: string;
   priority?: number;
-  rss?: string;
-  cookie?: string;
-  ua?: string;
   proxy?: boolean;
   render?: boolean;
-  rawJson?: string;
 }
 
 /** 后端媒体搜索来源目录项（对应 `GET /api/v1/media/source`）。 */
@@ -5434,6 +5432,7 @@ export class MoviePilotRepository {
   /** 拉取单站点真实图标（`GET /api/v1/site/icon/{id}`，支持 base64 dataURI 或远程 URL）。 */
   async fetchSiteIcon(siteId: number): Promise<string> {
     if (siteId <= 0) { return ''; }
+    const owner = this.settingsSessionGeneration();
     const cached = this.siteIconCache.get(siteId);
     if (cached !== undefined) { return cached; }
     try {
@@ -5447,25 +5446,42 @@ export class MoviePilotRepository {
         } else if (rawIcon.length > 0) {
           resolved = this.resolveImageUrl(rawIcon);
         }
+        if (owner !== this.settingsSessionGeneration()) { return ''; }
         this.siteIconCache.set(siteId, resolved);
         return resolved;
       }
     } catch {
       // ignore icon fetch failure
     }
-    this.siteIconCache.set(siteId, '');
+    if (owner === this.settingsSessionGeneration()) { this.siteIconCache.set(siteId, ''); }
     return '';
   }
 
   /** 订阅音乐时按服务端返回的可用范围展示站点，常规列表保持原有目录。 */
-  async fetchSites(musicSubscription: boolean = false): Promise<MpSiteItem[]> {
+  async fetchSites(musicSubscription: boolean = false, manager?: number): Promise<MpSiteItem[]> {
+    if (manager !== undefined && !this.canManageSites(manager)) { throw new Error('当前会话不可读取站点'); }
     const query: Record<string, string> = {};
     if (musicSubscription) { query['media_type'] = 'music'; }
     const resps = await Promise.all([
       this.get(musicSubscription ? ['site', 'rss'] : ['site'], query, !musicSubscription),
       this.get(['site', 'userdata', 'latest'])
     ]);
-    const sitesArr = unwrapArray(parseJsonSafe(resps[0].body));
+    const list = parseJsonSafe(resps[0].body);
+    const ok = asRec(list)?.['success'];
+    if (manager !== undefined && (!this.canManageSites(manager) || resps[0].status !== 200 ||
+      !hasArrayPayload(list) || (ok !== undefined && ok !== true))) { throw new Error('读取站点列表失败'); }
+    const sitesArr = unwrapArray(list);
+    if (manager !== undefined) {
+      const ids = new Set<number>();
+      for (const item of sitesArr) {
+        const row = asRec(item);
+        const id = row?.['id'];
+        if (!row || typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || ids.has(id) || typeof row['name'] !== 'string') {
+          throw new Error('站点列表包含无效或重复记录');
+        }
+        ids.add(id);
+      }
+    }
     const dataArr = unwrapArray(parseJsonSafe(resps[1].body));
     const dataByDomain: Map<string, Record<string, Object>> = new Map<string, Record<string, Object>>();
     for (let i = 0; i < dataArr.length; i++) {
@@ -5495,13 +5511,9 @@ export class MoviePilotRepository {
         seedingSizeBytes: numVal(ud, 'seeding_size', 0),
         bonus: numVal(ud, 'bonus', 0),
         iconDataUri: this.siteIconCache.get(sid) ?? '',
-        priority: numVal(r, 'pri', i + 1),
-        rss: strVal(r, 'rss'),
-        cookie: strVal(r, 'cookie'),
-        ua: strVal(r, 'ua'),
-        proxy: boolVal(r, 'proxy', false),
-        render: boolVal(r, 'render', false),
-        rawJson: JSON.stringify(r)
+        priority: numVal(r, 'pri', 0),
+        proxy: r['proxy'] === 1 || r['proxy'] === true,
+        render: r['render'] === 1 || r['render'] === true
       });
     }
     // 并发预取前 24 个站点的真实图标
@@ -9219,44 +9231,104 @@ export class MoviePilotRepository {
     return response.status === 200 && asRec(parseJsonSafe(response.body))?.['success'] === true;
   }
 
-  /** 新增或编辑站点（无损保留原字段）。 */
-  async saveSite(site: MpSiteItem, isCreate: boolean): Promise<boolean> {
-    let obj: Record<string, Object> = {};
-    if (!isCreate && site.rawJson && site.rawJson.length > 2) {
-      const parsed = asRec(parseJsonSafe(site.rawJson));
-      if (parsed) { obj = parsed; }
+  /** 同时核验登录代次、搜索服务开关和站点管理权限。 */
+  canManageSites(owner: number): boolean {
+    return owner === this.settingsSessionGeneration() && MoviePilotRepository.isResourceSearchEnabled() &&
+      harmonyPermissionAllows(this.permissionState, { category: 'manage', feature: 'manage.site' });
+  }
+
+  /** 只有当前实例管理员能读写系统配置。 */
+  canConfigureSites(owner: number): boolean {
+    return this.canManageSites(owner) && this.isSuperuser;
+  }
+
+  /** 仅向表单传递经过校验的站点字段。 */
+  async readSitePolicy(owner: number): Promise<SitePolicy> {
+    if (!this.canConfigureSites(owner)) { throw new Error('当前会话不可配置站点'); }
+    const response = await this.get(['system', 'env']);
+    if (!this.canConfigureSites(owner)) { throw new Error('当前会话已变化'); }
+    return new SitePolicy(owner, this.requireSettingsObject(response, '读取站点设置失败'));
+  }
+
+  /** 校验最新值后仅写改动项，失败时保留表单与首次快照。 */
+  async saveSitePolicy(policy: SitePolicy, draft: Record<string, string>): Promise<MpOperationOutcome> {
+    const failure: MpOperationOutcome = { ok: false, message: '未能保存全部设置，请重试' };
+    try {
+      const latest = await this.readSitePolicy(policy.owner);
+      const changes = policy.patch(draft, latest);
+      if (!this.canConfigureSites(policy.owner)) { return failure; }
+      if (Object.keys(changes).length) {
+        const reply = await this.postJson(['system', 'env'], JSON.stringify(changes));
+        if (!this.canConfigureSites(policy.owner) || !this.settingsWriteSucceeded(reply)) { return failure; }
+      }
+      return { ok: true, message: '站点设置已保存' };
+    } catch (err) {
+      if ((err as Error).message === '站点设置已变化，请重新打开') { return { ok: false, message: '站点设置已变化，请重新打开' }; }
+      return failure;
     }
-    if (!isCreate && site.id > 0) { obj['id'] = site.id; }
-    obj['name'] = site.name.trim();
-    obj['url'] = site.url.trim();
-    const cleanDomain = site.domain.trim() || site.url.trim().replace(/^https?:\/\//, '').split('/')[0];
-    obj['domain'] = cleanDomain;
-    obj['pri'] = site.priority ?? 1;
-    obj['rss'] = site.rss ?? '';
-    obj['cookie'] = site.cookie ?? '';
-    obj['ua'] = site.ua ?? '';
-    obj['is_active'] = site.isActive;
-    obj['proxy'] = site.proxy ? 1 : 0;
-    obj['render'] = site.render ? 1 : 0;
-    const resp = isCreate
-      ? await this.postJson(['site'], JSON.stringify(obj), true)
-      : await this.putJson(['site'], JSON.stringify(obj), true);
-    return resp.status >= 200 && resp.status < 300;
   }
 
-  async deleteSite(siteId: number): Promise<boolean> {
-    const resp = await this.deleteReq(['site', String(siteId)]);
-    return resp.status >= 200 && resp.status < 300;
+  /** 仅在用户明确触发后启动同步或已确认的重置。 */
+  async runSiteMaintenance(owner: number, reset: boolean): Promise<boolean> {
+    if (!this.canConfigureSites(owner)) { return false; }
+    try {
+      const reply = await this.postJson(['site', reset ? 'reset' : 'cookiecloud'], '{}');
+      if (!this.canConfigureSites(owner) || !this.settingsWriteSucceeded(reply)) { return false; }
+      if (reset) { this.siteIconCache.clear(); }
+      return true;
+    } catch { return false; }
   }
 
-  async testSiteConnectivity(siteId: number): Promise<string> {
-    const resp = await this.get(['site', 'test', String(siteId)]);
-    const root = asRec(parseJsonSafe(resp.body));
-    const ok = boolVal(root, 'success', resp.status === 200);
-    const msg = strVal(root, 'message');
-    return ok ? (msg || '连通正常') : (msg || '连接失败');
+  /** 读取站点完整详情，拒绝身份错配、裁剪数据或业务失败。 */
+  async openSiteEditor(owner: number, id: number): Promise<SiteEditor> {
+    if (!this.canManageSites(owner) || !Number.isSafeInteger(id) || id < 0) { throw new Error('当前会话不可编辑站点'); }
+    if (id === 0) { return new SiteEditor(owner, 0, {}); }
+    const response = await this.get(['site', String(id)]);
+    if (!this.canManageSites(owner) || response.status !== 200) { throw new Error('读取站点详情失败'); }
+    const root = asRec(parseStorageJson(response.body));
+    if (!root || (root['success'] !== undefined && root['success'] !== true)) { throw new Error('站点详情不可用'); }
+    const row = root['success'] === true ? asRec(root['data']) : root;
+    if (!row) { throw new Error('站点详情不完整'); }
+    return new SiteEditor(owner, id, row);
   }
 
+  /** 保存前比对服务器完整快照，失败时继续保留原表单。 */
+  async saveSite(editor: SiteEditor, draft: SiteDraft): Promise<MpOperationOutcome> {
+    const failure: MpOperationOutcome = { ok: false, message: '站点保存失败，请检查配置后重试' };
+    if (!this.canManageSites(editor.owner) || draft.error(editor.id === 0)) { return failure; }
+    try {
+      const body = editor.payload(draft);
+      if (editor.id > 0 && !editor.matches(await this.openSiteEditor(editor.owner, editor.id))) {
+        return { ok: false, message: '站点配置已变化，请重新打开' };
+      }
+      if (!this.canManageSites(editor.owner)) { return failure; }
+      const resp = editor.id === 0 ? await this.postJson(['site'], body, true) : await this.putJson(['site'], body, true);
+      if (this.canManageSites(editor.owner) && this.settingsWriteSucceeded(resp)) {
+        return { ok: true, message: editor.id === 0 ? '已新增站点' : '已保存站点配置' };
+      }
+    } catch { return failure; }
+    return failure;
+  }
+
+  /** 按原登录实例删除，业务拒绝不可视为成功。 */
+  async deleteSite(siteId: number, owner: number): Promise<boolean> {
+    if (!this.canManageSites(owner) || siteId <= 0) { return false; }
+    try {
+      const resp = await this.deleteReq(['site', String(siteId)]);
+      return this.canManageSites(owner) && this.settingsWriteSucceeded(resp);
+    } catch { return false; }
+  }
+
+  /** 连通性检测只处理当前实例内的明确成功回执。 */
+  async testSiteConnectivity(siteId: number, owner: number): Promise<string> {
+    if (!this.canManageSites(owner) || siteId <= 0) { return '当前会话不可操作站点'; }
+    try {
+      const resp = await this.get(['site', 'test', String(siteId)]);
+      return this.canManageSites(owner) && this.settingsWriteSucceeded(resp) ? '连通正常' : '连接失败';
+    } catch { return '连接失败'; }
+  }
+
+  /** 解码单次站点统计采样。 */
   private parseSiteUserDataRecord(r: Record<string, Object>): MpSiteUserDataRecord {
     return {
       domain: strVal(r, 'domain'),
@@ -9276,25 +9348,37 @@ export class MoviePilotRepository {
   }
 
   /** 拉取指定站点近 90 天历史用户统计数据（`GET /api/v1/site/userdata/{id}`）。 */
-  async fetchSiteUserDataHistory(siteId: number): Promise<MpSiteUserDataRecord[]> {
-    const resp = await this.get(['site', 'userdata', String(siteId)]);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+  async fetchSiteUserDataHistory(siteId: number, owner: number, refreshed: boolean = false): Promise<MpSiteUserDataRecord[]> {
+    if (!this.canManageSites(owner) || siteId <= 0) { throw new Error('当前会话不可操作站点'); }
+    const query: Record<string, string> = {};
+    query['page'] = '1';
+    query['count'] = '90';
+    query['latest_seeding_only'] = 'true';
+    const resp = await this.get(['site', 'userdata', String(siteId)], query);
+    if (!this.canManageSites(owner) || resp.status !== 200) { throw new Error('读取站点统计失败'); }
+    const root = asRec(parseJsonSafe(resp.body));
+    if (!root || !Array.isArray(root['data']) || typeof root['success'] !== 'boolean') { throw new Error('站点统计格式异常'); }
+    const arr = root['data'] as Object[];
+    if (root['success'] !== true && (arr.length > 0 || refreshed)) { throw new Error('站点统计无效'); }
     const out: MpSiteUserDataRecord[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
-      if (r) { out.push(this.parseSiteUserDataRecord(r)); }
+    for (const item of arr) {
+      const r = asRec(item);
+      if (!r) { throw new Error('站点统计记录异常'); }
+      out.push(this.parseSiteUserDataRecord(r));
     }
-    return out;
+    return out.sort((a: MpSiteUserDataRecord, b: MpSiteUserDataRecord) =>
+      (a.updatedDay + a.updatedTime).localeCompare(b.updatedDay + b.updatedTime));
   }
 
-  /** 触发单个站点用户数据实时刷新（`POST /api/v1/site/userdata/{id}`）。 */
-  async refreshSiteUserData(siteId: number): Promise<MpOperationOutcome> {
-    const resp = await this.postJson(['site', 'userdata', String(siteId)], '{}');
-    const root = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (!root || root['success'] !== false);
-    const msg = strVal(root, 'message');
-    return { ok: ok, message: ok ? (msg || '已刷新站点数据') : (msg || '刷新站点数据失败') };
+  /** 触发实时更新，拒绝无业务回执或过期会话。 */
+  async refreshSiteUserData(siteId: number, owner: number): Promise<MpOperationOutcome> {
+    const failure: MpOperationOutcome = { ok: false, message: '刷新站点数据失败' };
+    if (!this.canManageSites(owner) || siteId <= 0) { return failure; }
+    try {
+      const resp = await this.postJson(['site', 'userdata', String(siteId)], '{}');
+      if (this.canManageSites(owner) && this.settingsWriteSucceeded(resp)) { return { ok: true, message: '已刷新站点数据' }; }
+    } catch { return failure; }
+    return failure;
   }
 
   /** 读取并无损维护系统数组；任何读取失败或损坏成员均阻止之后的整数组写回。 */

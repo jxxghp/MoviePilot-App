@@ -99,6 +99,12 @@ struct NativeSettingsHubPage: View {
             adminTopStatusGrid
             coreWorkflowSection
           } else {
+            if policyStore.isResourceSearchEnabled && snapshot.user.allows(siteManagement) {
+              compactStatusCard(
+                title: t("站点管理"), statusText: t("索引与流量"), symbol: "globe",
+                statusTint: NativeTheme.success, id: "native-workspace-sites"
+              ) { onNavigate(.sites) }
+            }
             memberAccountBindingSection
             memberPlaybackSection
           }

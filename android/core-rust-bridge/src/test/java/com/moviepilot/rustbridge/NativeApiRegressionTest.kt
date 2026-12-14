@@ -31,6 +31,207 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 错误信封和重复 ID 不得被当作空站点；流量查询失败时仍可管理站点。 */
+    @Test fun siteDirectoryPreservesReadErrorsAndRequiresUniqueIds() = runBlocking {
+        ApiFixture().use { api ->
+            val site = """{"id":3,"name":"合成站点"}"""
+            var body = "[]"
+            api.route = { exchange ->
+                when (exchange.requestURI.path) {
+                    "/a/api/v1/site/" -> exchange.reply(200, body)
+                    "/a/api/v1/site/userdata/latest" -> exchange.reply(503, "{}")
+                    else -> error("unexpected request")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertTrue(repo.fetchManagedSites(owner).getOrThrow().isEmpty())
+            for (invalid in listOf("{}", "[{}]", "[$site,$site]", """{"success":false,"data":[]}""")) {
+                body = invalid
+                assertTrue(repo.fetchManagedSites(owner).isFailure)
+            }
+            body = "[$site]"
+            assertEquals(3, repo.fetchManagedSites(owner).getOrThrow().single().id)
+            api.login(repo, "b")
+            assertTrue(repo.fetchManagedSites(owner).isFailure)
+        }
+    }
+
+    /** 管理员站点设置仅提交差量，重试跳过成功字段，跨实例撤销同步和重置。 */
+    @Test fun sitePolicyRetriesOnlyUnwrittenFieldsAndRequiresAdministrator() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<String>()
+            var env = """{"COOKIECLOUD_ENABLE_LOCAL":false,"COOKIECLOUD_HOST":"local","COOKIECLOUD_KEY":null,"COOKIECLOUD_PASSWORD":"original","COOKIECLOUD_AUTH_HEADER":"keep","COOKIECLOUD_INTERVAL":1440,"COOKIECLOUD_BLACKLIST":null,"SITE_MESSAGE":true,"SITEDATA_REFRESH_INTERVAL":6,"SEARCH_RESOURCE_PAGES":2,"BROWSER_EMULATION":"legacy","OCR_HOST":"","SITE_USER_AGENT":null,"FLARESOLVERR_URL":"old","UNRELATED":"unread"}"""
+            api.route = { ex ->
+                val path = ex.requestURI.path
+                when (ex.requestMethod) {
+                    "GET" -> {
+                        assertEquals("/a/api/v1/system/env", path)
+                        ex.reply(200, """{"success":true,"data":$env}""")
+                    }
+                    "POST" -> {
+                        writes.add(path + " " + ex.requestBody.readBytes().toString(Charsets.UTF_8))
+                        ex.reply(200, """{"success":${writes.size > 1}}""")
+                    }
+                    else -> error("unexpected method")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val policy = repo.readSitePolicy(owner).getOrThrow()
+            assertEquals(14, policy.initial.size)
+            assertEquals("legacy", policy.initial["BROWSER_EMULATION"])
+            val draft = policy.initial + mapOf("SEARCH_RESOURCE_PAGES" to "4", "COOKIECLOUD_PASSWORD" to "",
+                "COOKIECLOUD_INTERVAL" to "0", "FLARESOLVERR_URL" to "ignore")
+            for (invalid in listOf("0", "-1", "1.1", "2147483648", "")) {
+                assertFalse(repo.saveSitePolicy(policy, draft + ("SEARCH_RESOURCE_PAGES" to invalid)).first)
+            }
+            assertTrue(writes.isEmpty())
+            assertFalse(repo.saveSitePolicy(policy, draft).first)
+            assertEquals("""/a/api/v1/system/env {"SEARCH_RESOURCE_PAGES":4,"COOKIECLOUD_PASSWORD":"","COOKIECLOUD_INTERVAL":0}""", writes.single())
+            env = env.replace("1440", "0").replace("original", "")
+            assertTrue(repo.saveSitePolicy(policy, draft).first)
+            assertEquals("""/a/api/v1/system/env {"SEARCH_RESOURCE_PAGES":4}""", writes.last())
+            env = env.replace("""PAGES":2""", """PAGES":6""")
+            assertFalse(repo.saveSitePolicy(policy, draft).first)
+            assertTrue(repo.runSiteMaintenance(owner, false))
+            assertTrue(repo.runSiteMaintenance(owner, true))
+            assertEquals(listOf("/a/api/v1/site/cookiecloud {}", "/a/api/v1/site/reset {}"), writes.takeLast(2))
+            env = "{}"
+            assertTrue(repo.readSitePolicy(owner).isFailure)
+            api.superuser = false
+            api.login(repo, "b")
+            assertTrue(repo.readSitePolicy(repo.captureGlobalSearchSession()).isFailure)
+            assertFalse(repo.runSiteMaintenance(owner, true))
+            assertFalse(repo.saveSitePolicy(policy, draft).first)
+            assertEquals(4, writes.size)
+        }
+    }
+
+    /** 进入详情仅读历史，显式刷新按 POST 与 GET 顺序执行，失败不误报。 */
+    @Test fun siteTrafficRefreshRequiresReceiptAndSortsHistory() = runBlocking {
+        ApiFixture().use { api ->
+            val methods = CopyOnWriteArrayList<String>()
+            var accepted = false
+            api.route = { exchange ->
+                assertEquals("/a/api/v1/site/userdata/8", exchange.requestURI.path)
+                methods.add(exchange.requestMethod)
+                if (exchange.requestMethod == "POST") exchange.reply(200, """{"success":$accepted}""")
+                else exchange.reply(200, """{"success":true,"data":[{"updated_day":"2026-01-02","upload":5},{"updated_day":"2026-01-01","upload":2}]}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertEquals(2, repo.fetchSiteUserDataHistory(8, owner, false).getOrThrow().size)
+            assertTrue(repo.fetchSiteUserDataHistory(8, owner, true).isFailure)
+            accepted = true
+            assertEquals(5.0, repo.fetchSiteUserDataHistory(8, owner, true).getOrThrow().last().uploadBytes, 0.0)
+            api.login(repo, "b")
+            assertTrue(repo.fetchSiteUserDataHistory(8, owner, true).isFailure)
+            assertEquals(listOf("GET", "POST", "POST", "GET"), methods)
+        }
+    }
+
+    /** 详情而非列表构造完整表单，单项编辑与明确清空均不改动其余数据。 */
+    @Test fun siteEditorRoundTripsFullDetailsAndChecksReceipt() = runBlocking {
+        ApiFixture().use { api ->
+            val detail = """{"id":8,"name":"合成站","url":"https://site.example.test","pri":0,"domain":"example.test","timeout":0,"rss":null,"cookie":"synthetic","ua":"fixture","apikey":"demo","token":"sample","downloader":"Offline","filter":"custom","proxy":1,"render":0,"is_active":true,"public":1,"note":{"id":9007199254740993},"limit_interval":30,"limit_count":2,"limit_seconds":null,"extension":42}"""
+            var current = detail
+            var result = """{"success":true}"""
+            var status = 200
+            val writes = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when (exchange.requestMethod) {
+                    "GET" -> when (exchange.requestURI.path) {
+                        "/a/api/v1/site/8" -> exchange.reply(200, current)
+                        "/a/api/v1/download/clients" -> exchange.reply(200, """[{"type":"qbittorrent","name":"Home"}]""")
+                        else -> exchange.reply(404, "{}")
+                    }
+                    "PUT" -> {
+                        assertEquals("/a/api/v1/site/", exchange.requestURI.path)
+                        writes.add(exchange.requestBody.readBytes().toString(Charsets.UTF_8))
+                        exchange.reply(status, result)
+                    }
+                    "DELETE" -> exchange.reply(status, result)
+                    else -> error("不应新增站点")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val editor = repo.openSiteEditor(owner, 8).getOrThrow()
+            val draft = editor.initial
+            assertTrue(draft.limited && draft.proxy && !draft.render)
+            assertEquals("0", draft.timeout)
+            assertEquals("Offline", draft.downloader)
+            assertEquals(mapOf("Home" to "qbittorrent"), repo.siteDownloaderOptions(owner).getOrThrow())
+            assertTrue(repo.saveSite(editor, draft.copy(priority = "4")).first)
+            val original = Json.parseToJsonElement(detail).jsonObject
+            assertEquals(original + ("pri" to kotlinx.serialization.json.JsonPrimitive(4)), Json.parseToJsonElement(writes.single()).jsonObject)
+            val cleared = draft.copy(apiKey = "", token = "", downloader = "", limited = false, timeout = "")
+            result = """{"success":false}"""
+            assertFalse(repo.deleteSite(8, owner))
+            assertFalse(repo.saveSite(editor, cleared).first)
+            result = "{}"
+            assertFalse(repo.saveSite(editor, cleared).first)
+            status = 500; result = """{"success":true}"""
+            assertFalse(repo.saveSite(editor, cleared).first)
+            status = 200
+            assertTrue(repo.saveSite(editor, cleared).first)
+            val payload = Json.parseToJsonElement(writes.last()).jsonObject
+            for (key in listOf("apikey", "token", "downloader")) assertEquals("", payload[key]?.jsonPrimitive?.content)
+            for (key in listOf("limit_interval", "limit_count", "limit_seconds")) assertEquals("0", payload[key]?.jsonPrimitive?.content)
+            assertEquals(kotlinx.serialization.json.JsonNull, payload["timeout"])
+            assertEquals(original["cookie"], payload["cookie"])
+            val count = writes.size
+            for (bad in listOf("-1", "1.2", "99999999999999")) assertFalse(repo.saveSite(editor, draft.copy(interval = bad)).first)
+            for (row in listOf("{}", """{"id":8,"name":"合成站"}""", detail.replace(":8,", ":7,"), detail.replace("proxy", "invalid-flag"))) {
+                current = row
+                assertTrue(repo.openSiteEditor(owner, 8).isFailure)
+                assertFalse(repo.saveSite(editor, draft).first)
+            }
+            current = detail.replace("Offline", "Updated")
+            assertFalse(repo.saveSite(editor, draft).first)
+            assertEquals(count, writes.size)
+            api.login(repo, "b")
+            assertFalse(repo.saveSite(editor, draft).first)
+            assertFalse(repo.deleteSite(8, owner))
+        }
+    }
+
+    /** 具备管理权限的普通成员可按地址新增，明确关闭站点权限后不再发起请求。 */
+    @Test fun siteCreateRespectsFeatureAndDoesNotRequireInferredFields() = runBlocking {
+        ApiFixture().use { api ->
+            api.superuser = false
+            var allowed = true
+            api.currentUser = { it.reply(200, """{"id":7,"name":"member-7","is_superuser":false,"permissions":{"manage":true,"features":{"manage.site":$allowed}}}""") }
+            val requests = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                assertEquals("POST", exchange.requestMethod)
+                assertEquals("/a/api/v1/site/", exchange.requestURI.path)
+                requests.add(exchange.requestBody.readBytes().toString(Charsets.UTF_8))
+                exchange.reply(200, """{"success":true}""")
+            }
+            val repo = repository(); api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val editor = repo.openSiteEditor(owner, 0).getOrThrow()
+            assertFalse(repo.saveSite(editor, editor.initial).first)
+            val draft = editor.initial.copy(url = "https://example.test", priority = "0", limited = true, count = "2", seconds = "0")
+            assertTrue(repo.saveSite(editor, draft).first)
+            val body = Json.parseToJsonElement(requests.single()).jsonObject
+            assertTrue(listOf("name", "id", "domain").none { it in body })
+            assertEquals("0", body["pri"]?.jsonPrimitive?.content)
+            assertEquals("2", body["limit_count"]?.jsonPrimitive?.content)
+            allowed = false
+            api.login(repo, "b")
+            val next = repo.captureGlobalSearchSession()
+            assertFalse(repo.canManageSites(next))
+            assertTrue(repo.openSiteEditor(next, 0).isFailure)
+            assertTrue(repo.openSiteEditor(next, 8).isFailure)
+            assertFalse(repo.deleteSite(8, next))
+            assertEquals(1, requests.size)
+        }
+    }
+
     /** 同步开放全部库并使用库 id，保留浏览接口按项目身份过滤的行为。 */
     @Test fun mediaServerSyncOptionsUseLibraryIdentityAndCurrentAdmin() = runBlocking {
         ApiFixture().use { api ->

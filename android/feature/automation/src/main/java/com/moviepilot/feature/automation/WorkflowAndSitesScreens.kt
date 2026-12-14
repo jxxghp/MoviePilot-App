@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -78,6 +81,8 @@ import com.moviepilot.designsystem.NativeFormSection
 import com.moviepilot.designsystem.NativeFormToggleRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -123,6 +128,7 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeGlassFab
 import com.moviepilot.designsystem.NativeGlassSheet
+import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
@@ -131,6 +137,9 @@ import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.skeletonRootSemantics
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.SiteEditor
+import com.moviepilot.rustbridge.SitePolicy
+import com.moviepilot.rustbridge.SiteFormOptions
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.SiteUserDataPointDto
 import com.moviepilot.rustbridge.WorkflowActionCatalogDto
@@ -1655,7 +1664,7 @@ private fun WorkflowNodeLinkSheet(
 
 /**
  * Android Material 3 站点管理与双向流量图示（统一升级为 `ExpressiveTintedScaffold`）：
- * 全量加载 `/api/v1/site/icon/{id}` 真实站点 Favicon 并以 `logo_site` 兜底，支持聚合实时流量条、连通性测试、CRUD 与 13 天历史趋势弹窗。
+ * 全量加载 `/api/v1/site/icon/{id}` 真实站点 Favicon 并以 `logo_site` 兜底，支持聚合实时流量条、连通性测试、CRUD 与 最近 90 条历史统计。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -1663,6 +1672,20 @@ fun SitesScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val owner by repository.globalSearchSession.collectAsState()
+    val session by repository.session.collectAsState()
+    val enabled by repository.resourceSearchEnabled.collectAsState()
+    if (!enabled || session != repository.session.value || !repository.canManageSites(owner)) {
+        LaunchedEffect(owner) { onBack() }
+        return
+    }
+    key(owner) { SiteManagement(repository, owner, onBack) }
+}
+
+/** 每次登录独立持有站点、编辑草稿和删除确认，换实例时撤销旧页面任务。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack: () -> Unit) {
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -1670,37 +1693,80 @@ fun SitesScreen(
     val snackbar = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
 
+    var listVersion by remember { mutableStateOf(0) }
+    var listFailed by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf<Int?>(null) }
+    var showPolicy by remember { mutableStateOf(false) }
     var sites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var selectedSiteForData by remember { mutableStateOf<SiteItemDto?>(null) }
     var editingSite by remember { mutableStateOf<SiteItemDto?>(null) }
-    var isCreatingSite by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var confirmDeleteSite by remember { mutableStateOf<SiteItemDto?>(null) }
     val loadedIcons = remember { mutableStateMapOf<Int, String>() }
 
+    val visibleSites = remember(sites, query) {
+        val term = query.trim()
+        sites.filter { it.name.contains(term, true) || it.domain.contains(term, true) || it.url.contains(term, true) }
+    }
+
+    /** 只有最新请求才能更新站点列表和图标，失败保留之前的目录。 */
     suspend fun loadSites() {
-        val fetched = repository.fetchSites()
-        sites = fetched
+        if (!repository.canManageSites(owner)) return
+        val version = ++listVersion
+        val result = repository.fetchManagedSites(owner)
+        if (!repository.canManageSites(owner) || version != listVersion) return
         isLoading = false
         isRefreshing = false
+        listFailed = result.isFailure
+        val fetched = result.getOrNull() ?: return
+        sites = fetched
         fetched.forEach { s ->
             repository.resolveImageUrl(s.iconUrl)?.let { loadedIcons[s.id] = it }
             if (!loadedIcons.containsKey(s.id)) {
                 scope.launch {
-                    repository.fetchSiteIcon(s.id)?.let { raw ->
-                        loadedIcons[s.id] = repository.resolveImageUrl(raw) ?: raw
+                    repository.fetchSiteIcon(s.id, owner)?.let { raw ->
+                        if (version == listVersion && repository.canManageSites(owner)) {
+                            loadedIcons[s.id] = repository.resolveImageUrl(raw) ?: raw
+                        }
                     }
                 }
             }
         }
     }
 
+    /** 卡片和菜单共享检测状态，避免重复请求。 */
+    fun testSite(id: Int) {
+        if (testing != null) return
+        testing = id
+        scope.launch {
+            val (_, message) = repository.testSiteConnection(id, owner)
+            testing = null
+            if (repository.canManageSites(owner)) snackbar?.showSnackbar(message)
+        }
+    }
+
+    if (showPolicy && repository.canConfigureSites(owner)) {
+        SitePolicySheet(repository, owner, onDismiss = { showPolicy = false }, onReset = {
+            showPolicy = false
+            sites = emptyList()
+            loadedIcons.clear()
+            scope.launch { loadSites(); snackbar?.showSnackbar("站点已重置，同步任务已启动") }
+        })
+    }
     LaunchedEffect(Unit) { loadSites() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         ExpressiveTintedScaffold(
             title = if (isLoading && sites.isEmpty()) "站点管理" else "站点管理 (${sites.size})",
+            actions = {
+                if (repository.canConfigureSites(owner)) {
+                    ExpressiveHeaderActionButton(icon = Icons.Rounded.Settings, contentDescription = "站点设置",
+                        onClick = { showPolicy = true })
+                }
+            },
             onBack = onBack,
         ) {
             PullToRefreshBox(
@@ -1725,7 +1791,13 @@ fun SitesScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (sites.isEmpty()) {
+                        if (sites.isNotEmpty()) {
+                            item { NativeFormSearchBar(value = query, onValueChange = { query = it }, placeholder = "搜索站点名称或域名") }
+                        }
+                        if (listFailed) {
+                            item { TextButton(onClick = { scope.launch { loadSites() } }) { Text("读取站点列表失败，点击重试") } }
+                        }
+                        if (sites.isEmpty() && !listFailed) {
                             item {
                                 CinematicPanel(padding = 28.dp, showsShadow = false) {
                                     Column(
@@ -1740,7 +1812,10 @@ fun SitesScreen(
                                 }
                             }
                         }
-                        items(sites, key = { it.id }) { site ->
+                        if (sites.isNotEmpty() && visibleSites.isEmpty()) {
+                            item { Text("未找到匹配的站点", color = colors.textSecondary) }
+                        }
+                        items(visibleSites, key = { it.id }) { site ->
                         val iconData = loadedIcons[site.id] ?: repository.resolveImageUrl(site.iconUrl)
                         val totalTraffic = (site.uploadBytes + site.downloadBytes).coerceAtLeast(1.0)
                         val hasTraffic = site.uploadBytes > 0.0 || site.downloadBytes > 0.0
@@ -1775,12 +1850,8 @@ fun SitesScreen(
                                         }
                                         Text("${site.domain}  优先级 ${site.pri}", color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    NativeAdaptivePill("测试", selected = false, icon = Icons.Rounded.WifiTethering, onClick = {
-                                        scope.launch {
-                                            val (ok, msg) = repository.testSiteConnection(site.id)
-                                            snackbar?.showSnackbar("站点「${site.name}」${if (ok) "连通正常" else "检测失败"}：$msg")
-                                        }
-                                    })
+                                    NativeAdaptivePill(if (testing == site.id) "检测中" else "测试", selected = false,
+                                        icon = Icons.Rounded.WifiTethering, enabled = testing == null, onClick = { testSite(site.id) })
                                     Box {
                                         IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(32.dp)) {
                                             Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
@@ -1791,12 +1862,11 @@ fun SitesScreen(
                                                 leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                                 onClick = {
                                                     rowMenuOpen = false
-                                                    isCreatingSite = false
                                                     editingSite = site
                                                 },
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("查看 13 天流量趋势") },
+                                                text = { Text("查看历史流量趋势") },
                                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null) },
                                                 onClick = {
                                                     rowMenuOpen = false
@@ -1808,10 +1878,7 @@ fun SitesScreen(
                                                 leadingIcon = { Icon(Icons.Rounded.WifiTethering, contentDescription = null) },
                                                 onClick = {
                                                     rowMenuOpen = false
-                                                    scope.launch {
-                                                        val (ok, msg) = repository.testSiteConnection(site.id)
-                                                        snackbar?.showSnackbar("站点「${site.name}」${if (ok) "连通正常" else "检测失败"}：$msg")
-                                                    }
+                                                    testSite(site.id)
                                                 },
                                             )
                                             DropdownMenuItem(
@@ -1877,8 +1944,7 @@ fun SitesScreen(
             icon = Icons.Rounded.Add,
             label = "新增站点",
             onClick = {
-                isCreatingSite = true
-                editingSite = SiteItemDto(pri = sites.size + 1, isActive = true)
+                editingSite = SiteItemDto()
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -1892,135 +1958,281 @@ fun SitesScreen(
             site = site,
             iconData = loadedIcons[site.id] ?: repository.resolveImageUrl(site.iconUrl),
             repository = repository,
+            owner = owner,
+            onRefreshed = { scope.launch { loadSites() } },
             onDismiss = { selectedSiteForData = null },
         )
     }
 
     editingSite?.let { current ->
-        var name by remember(current, isCreatingSite) { mutableStateOf(current.name) }
-        var url by remember(current, isCreatingSite) { mutableStateOf(current.url) }
-        var domain by remember(current, isCreatingSite) { mutableStateOf(current.domain) }
-        var priText by remember(current, isCreatingSite) { mutableStateOf(current.pri.toString()) }
-        var cookie by remember(current, isCreatingSite) { mutableStateOf(current.cookie) }
-        var ua by remember(current, isCreatingSite) { mutableStateOf(current.ua) }
-        var rss by remember(current, isCreatingSite) { mutableStateOf(current.rss) }
-        var isActive by remember(current, isCreatingSite) { mutableStateOf(current.isActive) }
-        var proxy by remember(current, isCreatingSite) { mutableStateOf(current.proxy) }
-        var render by remember(current, isCreatingSite) { mutableStateOf(current.render) }
-        var saving by remember { mutableStateOf(false) }
-        NativeGlassSheet(onDismissRequest = { editingSite = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(if (isCreatingSite) "新增站点" else "编辑站点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                NativeFormSection(title = "基本信息") {
-                    NativeFormInputRow(label = "站点名称", value = name, onValueChange = { name = it }, placeholder = "输入站点名称")
-                    NativeFormDivider()
-                    NativeFormInputRow(label = "优先级", value = priText, onValueChange = { priText = it.filter(Char::isDigit) }, placeholder = "1", monospace = true)
-                    NativeFormDivider()
-                    NativeFormInputRow(label = "站点地址", value = url, onValueChange = { url = it }, placeholder = "https://example.com", monospace = true)
-                    NativeFormDivider()
-                    NativeFormInputRow(label = "站点域名", value = domain, onValueChange = { domain = it }, placeholder = "留空自动提取", monospace = true)
-                    NativeFormDivider()
-                    NativeFormInputRow(label = "RSS 地址", value = rss, onValueChange = { rss = it }, placeholder = "可选", monospace = true)
+        SiteEditorSheet(repository, owner, current, deleting,
+            onDismiss = { editingSite = null },
+            onDelete = { confirmDeleteSite = current },
+            onSaved = { message ->
+                editingSite = null
+                scope.launch {
+                    loadSites()
+                    if (repository.canManageSites(owner)) snackbar?.showSnackbar(message)
                 }
-                NativeFormSection(title = "访问凭据") {
-                    NativeFormMultilineRow(label = "站点 Cookie", value = cookie, onValueChange = { cookie = it }, placeholder = "粘贴浏览器 Cookie", minLines = 2, maxLines = 4, monospace = true)
-                    NativeFormDivider()
-                    NativeFormInputRow(label = "User-Agent", value = ua, onValueChange = { ua = it }, placeholder = "可选")
-                }
-                NativeFormSection(title = "站点选项") {
-                    NativeFormToggleRow(label = "启用站点", checked = isActive, onCheckedChange = { isActive = it })
-                    NativeFormDivider()
-                    NativeFormToggleRow(label = "使用代理访问", checked = proxy, onCheckedChange = { proxy = it })
-                    NativeFormDivider()
-                    NativeFormToggleRow(label = "浏览器仿真渲染", checked = render, onCheckedChange = { render = it })
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!isCreatingSite && current.id > 0) {
-                        Button(
-                            onClick = { confirmDeleteSite = current },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
-                            shape = CircleShape,
-                            modifier = Modifier.height(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("删除", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Button(
-                        enabled = !saving && name.isNotBlank() && url.isNotBlank(),
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val (ok, msg) = repository.saveSite(
-                                    site = current.copy(
-                                        name = name,
-                                        url = url,
-                                        domain = domain,
-                                        pri = priText.toIntOrNull() ?: current.pri,
-                                        cookie = cookie,
-                                        ua = ua,
-                                        rss = rss,
-                                        isActive = isActive,
-                                        proxy = proxy,
-                                        render = render,
-                                    ),
-                                    isCreate = isCreatingSite,
-                                )
-                                saving = false
-                                if (ok) {
-                                    editingSite = null
-                                    loadSites()
-                                }
-                                snackbar?.showSnackbar(msg)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(if (saving) "保存中..." else "保存站点", fontWeight = FontWeight.Bold)
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
+            })
     }
 
     confirmDeleteSite?.let { target ->
         AlertDialog(
-            onDismissRequest = { confirmDeleteSite = null },
+            onDismissRequest = { if (!deleting) confirmDeleteSite = null },
             title = { Text("确认删除站点") },
             text = { Text("确定要删除站点「${target.name}」吗？") },
             confirmButton = {
-                TextButton(onClick = {
-                    val deleting = target
-                    confirmDeleteSite = null
-                    editingSite = null
+                TextButton(enabled = !deleting, onClick = {
+                    if (deleting) return@TextButton
+                    deleting = true
                     scope.launch {
-                        val ok = repository.deleteSite(deleting.id)
-                        loadSites()
-                        snackbar?.showSnackbar(if (ok) "已删除站点「${deleting.name}」" else "删除失败")
+                        val ok = repository.deleteSite(target.id, owner)
+                        deleting = false
+                        confirmDeleteSite = null
+                        if (!repository.canManageSites(owner)) return@launch
+                        if (ok) {
+                            editingSite = null
+                            loadSites()
+                        }
+                        snackbar?.showSnackbar(if (ok) "已删除站点「${target.name}」" else "删除失败")
                     }
                 }) { Text("删除", color = colors.danger) }
             },
-            dismissButton = { TextButton(onClick = { confirmDeleteSite = null }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !deleting, onClick = { confirmDeleteSite = null }) { Text("取消") } },
         )
     }
 }
 
+/** 站点详情和下载器分开加载，辅助选项离线时仍能编辑已读取的完整详情。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SiteEditorSheet(repository: MoviePilotRepository, owner: Any, site: SiteItemDto, deleting: Boolean,
+    onDismiss: () -> Unit, onDelete: () -> Unit, onSaved: (String) -> Unit) {
+    val colors = LocalMoviePilotColors.current
+    val scope = rememberCoroutineScope()
+    var attempt by remember(site) { mutableStateOf(0) }
+    var editor by remember(site, attempt) { mutableStateOf<SiteEditor?>(null) }
+    var failed by remember(site, attempt) { mutableStateOf(false) }
+    var clients by remember(site) { mutableStateOf(emptyMap<String, String>()) }
+    var unavailable by remember(site) { mutableStateOf(false) }
+    var saving by remember(site) { mutableStateOf(false) }
+    val creating = site.id == 0
+    val enabled = !saving && !deleting
+    LaunchedEffect(site, attempt) {
+        editor = repository.openSiteEditor(owner, site.id).getOrNull()
+        failed = editor == null
+    }
+    LaunchedEffect(site, attempt) {
+        val response = repository.siteDownloaderOptions(owner)
+        clients = response.getOrDefault(emptyMap())
+        unavailable = response.isFailure
+    }
+    NativeGlassSheet(onDismissRequest = { if (enabled) onDismiss() }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(if (creating) "新增站点" else "编辑站点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            val original = editor
+            if (original == null) {
+                if (failed) {
+                    Text("无法读取完整站点配置", color = colors.danger)
+                    TextButton(onClick = { attempt++ }) { Text("重试") }
+                } else CircularProgressIndicator()
+                return@Column
+            }
+            var draft by remember(original) { mutableStateOf(original.initial) }
+            var failure by remember(original) { mutableStateOf("") }
+            NativeFormSection(title = "基本信息") {
+                if (!creating) {
+                    NativeFormInputRow("站点名称", draft.name, { draft = draft.copy(name = it) }, enabled = enabled)
+                    NativeFormDivider()
+                }
+                NativeFormInputRow("站点地址", draft.url, { draft = draft.copy(url = it) }, placeholder = "https://example.com", enabled = enabled)
+                NativeFormDivider()
+                NativeFormInputRow("优先级", draft.priority, { draft = draft.copy(priority = it) }, enabled = enabled)
+                NativeFormDivider()
+                NativeFormInputRow("超时（秒）", draft.timeout, { draft = draft.copy(timeout = it) }, enabled = enabled)
+                NativeFormDivider()
+                NativeFormInputRow("RSS 地址", draft.rss, { draft = draft.copy(rss = it) }, enabled = enabled, isPassword = true)
+                NativeFormDivider()
+                NativeFormInputRow("过滤规则", draft.filter, { draft = draft.copy(filter = it) }, enabled = enabled)
+            }
+            NativeFormSection(title = "下载器") {
+                FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeAdaptivePill("默认", selected = draft.downloader.isEmpty(), enabled = enabled,
+                        onClick = { draft = draft.copy(downloader = "") })
+                    (clients.keys + original.initial.downloader).filter { it.isNotBlank() }.forEach { name ->
+                        NativeAdaptivePill(name, selected = draft.downloader == name, enabled = enabled, leadingContent = {
+                            NativeEntityLogo("downloader", clients[name] ?: name, size = 18.dp, cornerRadius = 5.dp)
+                        }, onClick = { draft = draft.copy(downloader = name) })
+                    }
+                }
+                if (unavailable) Text("下载器列表暂不可用", Modifier.padding(12.dp), color = colors.textSecondary)
+            }
+            NativeFormSection(title = "访问凭据") {
+                NativeFormInputRow("Cookie", draft.cookie, { draft = draft.copy(cookie = it) }, enabled = enabled, isPassword = true)
+                NativeFormDivider()
+                NativeFormInputRow("User-Agent", draft.ua, { draft = draft.copy(ua = it) }, enabled = enabled)
+                NativeFormDivider()
+                NativeFormInputRow("API Key", draft.apiKey, { draft = draft.copy(apiKey = it) }, enabled = enabled, isPassword = true)
+                NativeFormDivider()
+                NativeFormInputRow("Token", draft.token, { draft = draft.copy(token = it) }, enabled = enabled, isPassword = true)
+            }
+            NativeFormSection(title = "访问限制") {
+                NativeFormToggleRow("启用限流", draft.limited, { draft = draft.copy(limited = it) }, enabled = enabled)
+                if (draft.limited) {
+                    NativeFormDivider()
+                    NativeFormInputRow("单位周期（秒）", draft.interval, { draft = draft.copy(interval = it) }, enabled = enabled)
+                    NativeFormDivider()
+                    NativeFormInputRow("周期内访问次数", draft.count, { draft = draft.copy(count = it) }, enabled = enabled)
+                    NativeFormDivider()
+                    NativeFormInputRow("访问间隔（秒）", draft.seconds, { draft = draft.copy(seconds = it) }, enabled = enabled)
+                }
+            }
+            NativeFormSection(title = "站点选项") {
+                NativeFormToggleRow("启用站点", draft.active, { draft = draft.copy(active = it) }, enabled = enabled)
+                NativeFormDivider()
+                NativeFormToggleRow("使用代理访问", draft.proxy, { draft = draft.copy(proxy = it) }, enabled = enabled)
+                NativeFormDivider()
+                NativeFormToggleRow("浏览器仿真渲染", draft.render, { draft = draft.copy(render = it) }, enabled = enabled)
+            }
+            val invalid = draft.validationError(creating)
+            (invalid ?: failure).takeIf { it.isNotBlank() }?.let { Text(it, color = colors.danger) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!creating) TextButton(enabled = enabled, onClick = onDelete) { Text("删除", color = colors.danger) }
+                Button(enabled = enabled && invalid == null, onClick = {
+                    if (saving) return@Button
+                    saving = true
+                    failure = ""
+                    scope.launch {
+                        val (success, message) = repository.saveSite(original, draft)
+                        saving = false
+                        if (repository.canManageSites(owner)) {
+                            if (success) onSaved(message) else failure = message
+                        }
+                    }
+                }, modifier = Modifier.weight(1f).height(48.dp), shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg)) {
+                    Text(if (saving) "保存中…" else "保存站点", fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+    }
+}
+
+/** 管理员站点设置，系统配置与单站凭据分别读取和提交。 */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun SitePolicySheet(repository: MoviePilotRepository, owner: Any, onDismiss: () -> Unit, onReset: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val colors = LocalMoviePilotColors.current
+    var attempt by remember { mutableStateOf(0) }
+    var policy by remember { mutableStateOf<SitePolicy?>(null) }
+    var draft by remember { mutableStateOf(emptyMap<String, String>()) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    LaunchedEffect(attempt) {
+        notice = ""
+        val loaded = repository.readSitePolicy(owner).getOrNull()
+        if (loaded == null) notice = "读取站点设置失败" else {
+            draft = loaded.initial
+            policy = loaded
+        }
+    }
+    /** 手动同步与重置仅使用服务端已保存配置。 */
+    fun maintain(reset: Boolean) {
+        if (busy || policy == null || policy?.initial != draft) return
+        busy = true
+        scope.launch {
+            val ok = repository.runSiteMaintenance(owner, reset)
+            busy = false
+            if (ok && reset) onReset()
+            else notice = if (ok) "同步任务已启动" else "操作未确认，请检查站点状态"
+        }
+    }
+    NativeGlassSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("站点设置", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            val baseline = policy
+            if (baseline == null) {
+                if (notice.isEmpty()) CircularProgressIndicator() else {
+                    Text(notice, color = colors.danger)
+                    TextButton(onClick = { attempt++ }) { Text("重试") }
+                }
+                return@Column
+            }
+            val pages = draft.getValue("SEARCH_RESOURCE_PAGES")
+            val valid = (pages.toIntOrNull() ?: 0) > 0 && pages.all { it in '0'..'9' }
+            val dirty = draft != baseline.initial
+            for (cloud in listOf(false, true)) {
+                NativeFormSection(title = if (cloud) "CookieCloud" else "站点选项") {
+                    SiteFormOptions.fields.filter { (key, _, _) ->
+                        key.startsWith("COOKIECLOUD_") == cloud && SitePolicy.visible(key, draft)
+                    }.forEachIndexed { index, (key, title, kind) ->
+                        if (index > 0) NativeFormDivider()
+                        val value = draft.getValue(key)
+                        val update: (String) -> Unit = { draft = draft + (key to it); notice = "" }
+                        val choices = SitePolicy.choices(kind)
+                        key(key) {
+                            when {
+                                kind == "toggle" -> NativeFormToggleRow(title, value == "true", { update(it.toString()) }, enabled = !busy)
+                                choices.isEmpty() -> NativeFormInputRow(title, value, update, enabled = !busy, isPassword = kind == "secret")
+                                else -> Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(title, color = colors.textPrimary)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val original = baseline.initial.getValue(key)
+                                        val options = if (choices.any { it.first == original }) choices else choices + (original to original.ifBlank { "默认" })
+                                        for ((option, label) in options) {
+                                            NativeAdaptivePill(label, selected = value == option, enabled = !busy, onClick = { update(option) })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!valid) Text("搜索资源页数应为正整数", color = colors.danger)
+            if (notice.isNotEmpty()) Text(notice, color = colors.textSecondary)
+            Button(enabled = !busy && valid && dirty, onClick = {
+                if (busy) return@Button
+                busy = true
+                scope.launch {
+                    val (ok, message) = repository.saveSitePolicy(baseline, draft)
+                    busy = false
+                    if (ok) onDismiss() else notice = message
+                }
+            }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg)) {
+                Text("保存站点设置", fontWeight = FontWeight.Bold)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = !busy && !dirty, onClick = { maintain(false) }) { Text("立即同步 CookieCloud") }
+                TextButton(enabled = !busy && !dirty, onClick = { confirm = true }) { Text("重置站点", color = colors.danger) }
+            }
+            if (busy) CircularProgressIndicator()
+        }
+    }
+    if (confirm) {
+        AlertDialog(onDismissRequest = { confirm = false }, title = { Text("重置所有站点？") },
+            text = { Text("将清空站点数据及影视、音乐的订阅和搜索站点范围，随后重新同步 CookieCloud。此操作无法撤销。") },
+            confirmButton = { TextButton(onClick = { confirm = false; maintain(true) }) { Text("确认重置", color = colors.danger) } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+    }
+}
+
+/** 当前站点的历史趋势及流量详情。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SiteDataDetailSheet(
     site: SiteItemDto,
     iconData: String?,
     repository: MoviePilotRepository,
+    owner: Any,
+    onRefreshed: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -2028,9 +2240,19 @@ private fun SiteDataDetailSheet(
     var history by remember(site.id) { mutableStateOf<List<SiteUserDataPointDto>>(emptyList()) }
     var refreshing by remember(site.id) { mutableStateOf(true) }
 
-    suspend fun loadHistory() {
+    var failure by remember(site.id) { mutableStateOf("") }
+
+    /** 独立展示加载和实时刷新失败，历史不可用时保留上一份数据。 */
+    suspend fun loadHistory(refresh: Boolean = false) {
+        if (refresh && refreshing) return
         refreshing = true
-        history = repository.fetchSiteUserDataHistory(site.id)
+        failure = ""
+        val result = repository.fetchSiteUserDataHistory(site.id, owner, refresh)
+        if (!repository.canManageSites(owner)) return
+        result.onSuccess {
+            history = it
+            if (refresh) onRefreshed()
+        }.onFailure { failure = if (refresh) "站点数据刷新失败" else "站点历史读取失败" }
         refreshing = false
     }
 
@@ -2087,11 +2309,13 @@ private fun SiteDataDetailSheet(
                         title = if (refreshing) "刷新中" else "刷新数据",
                         selected = true,
                         icon = Icons.Rounded.Refresh,
-                        onClick = { scope.launch { loadHistory() } },
+                        enabled = !refreshing,
+                        onClick = { scope.launch { loadHistory(refresh = true) } },
                     )
                 }
             }
 
+            if (failure.isNotEmpty()) Text(failure, color = colors.danger)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SiteMetricBox("上传量", formatTraffic(upBytes), colors.success, Modifier.weight(1f))
                 SiteMetricBox("下载量", formatTraffic(dlBytes), colors.warning, Modifier.weight(1f))
@@ -2105,12 +2329,7 @@ private fun SiteDataDetailSheet(
                 SiteMetricBox("用户等级", level, colors.cyan, Modifier.weight(1f))
             }
 
-            val points = history.ifEmpty {
-                listOf(
-                    SiteUserDataPointDto(uploadBytes = upBytes, downloadBytes = dlBytes, updatedDay = updatedDay),
-                    SiteUserDataPointDto(uploadBytes = upBytes, downloadBytes = dlBytes, updatedDay = updatedDay),
-                )
-            }
+            val points = history
             CinematicPanel(padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2126,8 +2345,8 @@ private fun SiteDataDetailSheet(
                                     modifier = Modifier.size(width = 78.dp, height = 12.dp),
                                 )
                             }
-                        } else {
-                            Text("最近 ${points.size} 天 · GB", color = colors.textMuted, fontSize = 12.sp)
+                        } else if (points.isNotEmpty()) {
+                            Text("最近 ${points.size} 条 · GB", color = colors.textMuted, fontSize = 12.sp)
                         }
                     }
 
@@ -2195,11 +2414,17 @@ private fun SiteDataDetailSheet(
                                 }
                             }
                         }
+                    } else if (points.isEmpty()) {
+                        if (failure.isEmpty()) {
+                            Text("暂无站点历史统计数据", color = colors.textMuted, fontSize = 13.sp)
+                        } else {
+                            TextButton(onClick = { scope.launch { loadHistory() } }) { Text("重新读取") }
+                        }
                     } else {
                         val gb = 1024.0 * 1024.0 * 1024.0
                         val upGb = points.map { (it.uploadBytes / gb).toFloat() }
                         val dlGb = points.map { (it.downloadBytes / gb).toFloat() }
-                        val maxY = maxOf(upGb.maxOrNull() ?: 1f, dlGb.maxOrNull() ?: 1f, 10f) * 1.18f
+                        val maxY = maxOf(upGb.max(), dlGb.max()).takeIf { it > 0f }?.times(1.18f) ?: 1f
 
                         Row(modifier = Modifier.fillMaxWidth().height(160.dp)) {
                             Column(
@@ -2207,7 +2432,7 @@ private fun SiteDataDetailSheet(
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 listOf(maxY, maxY * 0.75f, maxY * 0.5f, maxY * 0.25f, 0f).forEach { v ->
-                                    Text("${v.roundToInt()}", color = colors.textMuted, fontSize = 10.sp)
+                                    Text(if (maxY < 10f) String.format("%.2g", v) else v.roundToInt().toString(), color = colors.textMuted, fontSize = 10.sp)
                                 }
                             }
                             Canvas(modifier = Modifier.weight(1f).height(160.dp)) {
@@ -2219,13 +2444,17 @@ private fun SiteDataDetailSheet(
                                     drawLine(colors.divider, Offset(0f, y), Offset(w, y), strokeWidth = 1f, pathEffect = dash)
                                 }
 
+                                /** 单个采样点居中展示，多条数据按时间绘制折线。 */
                                 fun drawSeries(values: List<Float>, strokeColor: Color) {
-                                    if (values.isEmpty()) return
+                                    if (values.size == 1) {
+                                        drawCircle(strokeColor, 3.dp.toPx(), Offset(w / 2f, h * (1f - (values.first() / maxY).coerceIn(0f, 1f))))
+                                        return
+                                    }
                                     val line = Path()
                                     val area = Path()
-                                    val count = values.size.coerceAtLeast(2)
+                                    val count = values.size
                                     values.forEachIndexed { idx, v ->
-                                        val x = if (values.size == 1) w else w * idx / (count - 1f)
+                                        val x = w * idx / (count - 1f)
                                         val y = h - (v / maxY).coerceIn(0f, 1f) * h
                                         if (idx == 0) {
                                             line.moveTo(x, y)
@@ -2287,6 +2516,7 @@ private fun SiteDataDetailSheet(
     }
 }
 
+/** 在站点详情页显示一项流量或做种指标。 */
 @Composable
 private fun SiteMetricBox(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
     val colors = LocalMoviePilotColors.current
@@ -2298,6 +2528,7 @@ private fun SiteMetricBox(label: String, value: String, valueColor: Color, modif
     }
 }
 
+/** 站点账号与统计日期共用的详情行。 */
 @Composable
 private fun SiteMetaRow(label: String, value: String) {
     val colors = LocalMoviePilotColors.current

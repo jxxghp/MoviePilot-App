@@ -22,6 +22,8 @@
 - F05 下载器配置 [#217](https://github.com/jxxghp/MoviePilot-App/pull/217) 已合入，[78336698 CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49234301432) 成功。Android 桥接和设置模块 741 项、Swift 650 项、鸿蒙 1101 项和未签名 HAP 校验、工具测试 191 项通过。iPhone 17 模拟器验证失败保留草稿、重试与重新进入后回读。未连接真实下载器，设备操作及后缀同步效果待核。
 - F06 [#218](https://github.com/jxxghp/MoviePilot-App/pull/218) 已合入，[cf747b5d CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49248890540) 成功。已接入 iOS 任务编辑器、同哈希跨下载器的复合身份、权限校验、逐项回执、只重试失败项及来源归类快照确认。本地 iPhone 17 模拟器 2 项 UI 回归、Swift 72 项和工具 191 项通过。鸿蒙已接入高级编辑、来源归类和删除确认。主机用例覆盖重复任务、过期回执、部分失败重试、权限变化及确认路径漂移。设备验收与剩余属性覆盖尚未完成，Android 设备验收继续按用户安排暂缓。
 - F07 三端媒体服务器表单已接入八类服务、同步周期和多库选择。Android 桥接及设置 744 项通过，本地使用 NDK 27.2。Swift 五组 658 项和工具 191 项通过。鸿蒙与 F06 合计 1114 项主机测试及未签名 HAP 校验通过。iPhone 17 模拟器验证清空、失败重试、库 ID 回读及剧、季、集与播前选轨。下拉刷新后筛选和浏览均重新请求，未看集数从 8 更新到 7。真实同步与播放、鸿蒙设备待验。
+- F06 鸿蒙和 F07 已合入 [#219](https://github.com/jxxghp/MoviePilot-App/pull/219)。合并提交 [9e7496bd](https://github.com/jxxghp/MoviePilot-App/actions/runs/49277919939) 的四个作业均通过，未运行可选的完整 iOS 界面测试。
+- F08 三端已补站点详情编辑、管理员设置、站点搜索、列表失败重试和历史流量刷新。Android 四个模块 826 项通过，自动化页面编译通过。Swift 五组 663 项、工具 191 项、鸿蒙主机 1121 项及未签名 HAP 校验通过。iOS 27.0 的 iPhone 17 模拟器两条站点用例使用合成管理员，验证重复 ID 拒绝、失败后保留草稿、清空和回读、仅地址新增、流量刷新、手动同步与取消和确认重置。截图复核同步提示与单条趋势。运行仍有无效尺寸警告，测试结束后的诊断收集报告 simctl 不可用。真实站点和 CookieCloud、鸿蒙设备待验，Android 设备按既有安排暂缓。
 - R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置、用户管理、下载器编辑器及媒体库仍有无效尺寸警告，继续定位。
 
 ### 既有交付与证据边界

@@ -387,6 +387,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 pendingLoginCookies = null
             }
             sessionGeneration++
+            siteIconCache.clear()
             // 这里只排队撤销，不在认证锁内跨调度器等待；固定 service 资格立即失效。
             cachedAgentConversation?.second?.revokeScope()
             cachedAgentConversation = null
@@ -577,6 +578,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 isOtp = dataObj.bool("is_otp") ?: false,
                 level = dataObj.int("level") ?: parseJwtLevel(auth.token) ?: auth.identity.level,
                 avatar = dataObj.str("avatar") ?: auth.identity.avatar,
+                permissions = dataObj["permissions"].asObj().orEmpty(),
             )
             val perms = RustCoreBridge.evaluatePermissions(
                 dataObj["permissions"]?.toString() ?: "{}",
@@ -774,7 +776,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 return LoginOutcome.Failure("无法确认当前实例账号身份，请重新登录。")
             }
 
-            var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
+            var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar,
+                permissions = (root["permissions"].asObj()).orEmpty())
             var permissions = RustCoreBridge.evaluatePermissions(permsJson, superUser)
 
             if (identityResp != null && identityResp.status == 200) {
@@ -790,6 +793,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                         isOtp = dataObj.bool("is_otp") ?: false,
                         level = dataObj.int("level") ?: userLevel,
                         avatar = dataObj.str("avatar") ?: avatar,
+                        permissions = dataObj["permissions"].asObj() ?: identity.permissions,
                     )
                     permissions = RustCoreBridge.evaluatePermissions(
                         dataObj["permissions"]?.toString() ?: permsJson,
@@ -1094,7 +1098,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
 
         var nativeIdentityConfirmed = false
-        var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar)
+        var identity = UserIdentity(name = userName, isSuperuser = superUser, level = userLevel, avatar = avatar,
+            permissions = (payloadObj["permissions"].asObj() ?: root["permissions"].asObj()).orEmpty())
         var permissions = RustCoreBridge.evaluatePermissions(permsJson, superUser)
         if (identityResp != null && identityResp.status == 200) {
             extractObject(identityResp.body)?.let { dataObj ->
@@ -1109,6 +1114,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     isOtp = dataObj.bool("is_otp") ?: false,
                     level = dataObj.int("level") ?: userLevel,
                     avatar = dataObj.str("avatar") ?: avatar,
+                    permissions = dataObj["permissions"].asObj() ?: identity.permissions,
                 )
                 permissions = RustCoreBridge.evaluatePermissions(
                     dataObj["permissions"]?.toString() ?: permsJson, isSu,
@@ -4840,20 +4846,45 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     // ==================== 站点管理 + 实时流量聚合 + 单站历史趋势 + 图标 ====================
 
     /** 音乐订阅编辑使用服务端过滤的启用站点，保留站点管理页的完整目录。 */
-    suspend fun fetchSites(musicSubscription: Boolean = false): List<SiteItemDto> {
+    suspend fun fetchSites(musicSubscription: Boolean = false): List<SiteItemDto> =
+        loadSiteDirectory(musicSubscription, captureGlobalSearchSession(), managing = false).getOrDefault(emptyList())
+
+    /** 管理页面区分真实空目录、权限撤销和读取失败，拒绝无法安全定位的卡片。 */
+    suspend fun fetchManagedSites(owner: Any): Result<List<SiteItemDto>> =
+        loadSiteDirectory(musicSubscription = false, owner = owner, managing = true)
+
+    /** 站点摘要与最新流量绑定同一登录实例，流量请求单独失败不阻断管理。 */
+    private suspend fun loadSiteDirectory(musicSubscription: Boolean, owner: Any, managing: Boolean): Result<List<SiteItemDto>> = runCatching {
+        require(!managing || canManageSites(owner))
         val siteResp = if (musicSubscription) {
-            authedRequest(listOf("site", "rss"), query = listOf("media_type" to "music")).getOrNull()
+            authedRequest(listOf("site", "rss"), query = listOf("media_type" to "music"), expectedSettingsOwner = owner).getOrThrow()
         } else {
-            authedRequest(listOf("site"), trailingSlash = true).getOrNull()
+            authedRequest(listOf("site"), trailingSlash = true, expectedSettingsOwner = owner).getOrThrow()
         }
-        val udResp = authedRequest(listOf("site", "userdata", "latest")).getOrNull()
+        require(siteResp.status in 200..299 && owner === captureGlobalSearchSession())
+        val source = json.parseToJsonElement(siteResp.body)
+        val envelope = source.asObj()
+        require(envelope == null || "success" !in envelope || envelope.strictBoolean("success") == true)
+        val rows = if (managing) {
+            require(canManageSites(owner))
+            val data = requireNotNull((envelope?.get("data") ?: source).asArr())
+            val ids = mutableSetOf<Int>()
+            for (row in data) {
+                val item = requireNotNull(row.asObj())
+                val id = requireNotNull(item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull)
+                require(id > 0 && ids.add(id) && item["name"].asPrim()?.isString == true)
+            }
+            data
+        } else extractArray(siteResp.body)
+        val udResp = authedRequest(listOf("site", "userdata", "latest"), expectedSettingsOwner = owner).getOrNull()
+        require(owner === captureGlobalSearchSession() && (!managing || canManageSites(owner)))
         val udMap = mutableMapOf<String, SiteUserDataPointDto>()
         extractArray(udResp?.body).forEach { el ->
             val obj = el.asObj() ?: return@forEach
             val domain = obj.str("domain") ?: return@forEach
             udMap[domain.lowercase()] = parseSiteUserDataPoint(obj)
         }
-        return extractArray(siteResp?.body).mapNotNull { el ->
+        rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val id = obj.int("id") ?: 0
             val domain = obj.str("domain") ?: ""
@@ -4876,79 +4907,154 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 joinAt = ud?.joinAt ?: "",
                 updatedDay = ud?.updatedDay ?: "",
                 iconUrl = siteIconCache[id],
-                cookie = obj.str("cookie") ?: "",
-                ua = obj.str("ua") ?: "",
-                rss = obj.str("rss") ?: "",
-                proxy = obj.bool("proxy") ?: false,
-                render = obj.bool("render") ?: false,
-                rawJson = obj.toString(),
             )
         }.sortedBy { it.pri }
     }
 
-    /** 新增或编辑站点（`POST /api/v1/site/` 或 `PUT /api/v1/site/`，无损保留其余字段）。 */
-    suspend fun saveSite(site: SiteItemDto, isCreate: Boolean): Pair<Boolean, String> {
-        val baseMap = runCatching {
-            if (site.rawJson.isNotBlank()) json.parseToJsonElement(site.rawJson).asObj()?.toMutableMap() else null
-        }.getOrNull() ?: mutableMapOf()
-        if (!isCreate && site.id > 0) baseMap["id"] = JsonPrimitive(site.id)
-        baseMap["name"] = JsonPrimitive(site.name.trim())
-        baseMap["url"] = JsonPrimitive(site.url.trim())
-        val domainClean = site.domain.trim().ifBlank {
-            site.url.trim().substringAfter("://").substringBefore("/").substringBefore(":")
-        }
-        baseMap["domain"] = JsonPrimitive(domainClean)
-        baseMap["pri"] = JsonPrimitive(site.pri)
-        baseMap["is_active"] = JsonPrimitive(site.isActive)
-        baseMap["cookie"] = JsonPrimitive(site.cookie.trim())
-        baseMap["ua"] = JsonPrimitive(site.ua.trim())
-        baseMap["rss"] = JsonPrimitive(site.rss.trim())
-        baseMap["proxy"] = JsonPrimitive(site.proxy)
-        baseMap["render"] = JsonPrimitive(site.render)
-        val resp = authedRequest(
-            segments = listOf("site"),
-            method = if (isCreate) "POST" else "PUT",
-            body = JsonObject(baseMap).toString(),
-            trailingSlash = true,
-        ).getOrNull() ?: return false to "网络请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        val msg = obj?.str("message") ?: if (ok) (if (isCreate) "已新增站点" else "已保存站点配置") else "保存失败（HTTP ${resp.status}）"
-        return ok to msg
+    /** 站点管理页同时遵守资源搜索策略、当前登录代次及站点细分权限。 */
+    fun canManageSites(owner: Any): Boolean = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized false
+        if (owner !== _globalSearchSession.value || !_resourceSearchEnabled.value) return@synchronized false
+        if (auth.identity.isSuperuser) return@synchronized true
+        if (!auth.permissions.manage) return@synchronized false
+        val features = auth.identity.permissions["features"] ?: return@synchronized true
+        val flags = features.asObj() ?: return@synchronized false
+        "manage.site" !in flags || flags.strictBoolean("manage.site") == true
     }
 
-    /** 删除站点（`DELETE /api/v1/site/{id}`）。 */
-    suspend fun deleteSite(siteId: Int): Boolean {
-        val resp = authedRequest(listOf("site", siteId.toString()), method = "DELETE").getOrNull()
-        return resp != null && resp.status in 200..299
+    /** 站点系统配置仅供当前实例的超级管理员使用。 */
+    fun canConfigureSites(owner: Any): Boolean = synchronized(sessionLock) {
+        canManageSites(owner) && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+    }
+
+    /** 严格解包并仅保存表单所需的十四项设置。 */
+    suspend fun readSitePolicy(owner: Any): Result<SitePolicy> = runCatching {
+        require(canConfigureSites(owner))
+        val reply = authedRequest(listOf("system", "env"), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSites(owner) && reply.status in 200..299)
+        val root = json.parseToJsonElement(reply.body) as JsonObject
+        require(root.strictBoolean("success") == true)
+        SitePolicy(owner, root.getValue("data") as JsonObject)
+    }
+
+    /** 仅提交有变化的字段，部分成功时允许用原草稿重试。 */
+    suspend fun saveSitePolicy(policy: SitePolicy, draft: Map<String, String>): Pair<Boolean, String> {
+        val latest = readSitePolicy(policy.owner).getOrNull() ?: return false to "无法核对当前站点设置"
+        val patch = try { policy.patch(draft, latest) } catch (_: IllegalStateException) {
+            return false to "站点设置已变化，请重新打开"
+        } catch (_: IllegalArgumentException) { return false to "请检查站点设置" }
+        if (!canConfigureSites(policy.owner)) return false to "当前会话不可配置站点"
+        if (patch.isNotEmpty()) {
+            val reply = authedRequest(listOf("system", "env"), method = "POST", body = patch.toString(),
+                expectedSettingsOwner = policy.owner).getOrNull()
+            if (!canConfigureSites(policy.owner) || !siteOperationSucceeded(reply)) return false to "未能保存全部设置，请重试"
+        }
+        return true to "站点设置已保存"
+    }
+
+    /** 显式执行已保存配置的同步或经用户确认的重置，禁止失败后自动重发。 */
+    suspend fun runSiteMaintenance(owner: Any, reset: Boolean): Boolean {
+        if (!canConfigureSites(owner)) return false
+        val reply = authedRequest(listOf("site", if (reset) "reset" else "cookiecloud"), method = "POST",
+            body = "{}", expectedSettingsOwner = owner).getOrNull()
+        if (!canConfigureSites(owner) || !siteOperationSucceeded(reply)) return false
+        if (reset) siteIconCache.clear()
+        return true
+    }
+
+    /** 详情读取失败或身份不一致时禁止编辑，新增站点由后端按地址识别名称。 */
+    suspend fun openSiteEditor(owner: Any, id: Int): Result<SiteEditor> = runCatching {
+        require(canManageSites(owner) && id >= 0)
+        if (id == 0) return@runCatching SiteEditor(owner, 0, null, SiteDraft())
+        val response = authedRequest(listOf("site", id.toString()), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && canManageSites(owner))
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        val row = if ("success" in root) {
+            require(root.strictBoolean("success") == true)
+            requireNotNull(root["data"].asObj())
+        } else root
+        SiteEditor.read(owner, id, row)
+    }
+
+    /** 下载器只读公开名称和类型，列表离线时保留草稿原本的引用。 */
+    suspend fun siteDownloaderOptions(owner: Any): Result<Map<String, String>> = runCatching {
+        require(canManageSites(owner))
+        val response = authedRequest(listOf("download", "clients"), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && canManageSites(owner))
+        val root = json.parseToJsonElement(response.body)
+        val rows = root.asArr() ?: root.asObj()?.takeIf { it.strictBoolean("success") == true }?.get("data").asArr()
+            ?: error("下载器列表格式错误")
+        rows.associate { row ->
+            val obj = requireNotNull(row.asObj())
+            requireNotNull(obj.str("name")?.takeIf { it.isNotBlank() }) to obj.str("type").orEmpty()
+        }.also { require(it.size == rows.size) }
+    }
+
+    /** 详情在编辑期间变化时停止写入，避免整行更新覆盖其它客户端的修改。 */
+    suspend fun saveSite(editor: SiteEditor, draft: SiteDraft): Pair<Boolean, String> {
+        val owner = editor.owner
+        if (!canManageSites(owner)) return false to "当前会话不可编辑站点"
+        val create = editor.source == null
+        draft.validationError(create)?.let { return false to it }
+        if (!create) {
+            val latest = openSiteEditor(owner, editor.id).getOrNull() ?: return false to "无法核对站点详情，请重试"
+            if (latest.source != editor.source) return false to "站点配置已变化，请重新打开"
+        }
+        if (!canManageSites(owner)) return false to "当前会话不可编辑站点"
+        val response = authedRequest(listOf("site"), method = if (create) "POST" else "PUT",
+            body = editor.payload(draft).toString(), trailingSlash = true, expectedSettingsOwner = owner).getOrNull()
+        if (!canManageSites(owner) || !siteOperationSucceeded(response)) return false to "站点保存失败，请检查配置后重试"
+        return true to if (create) "已新增站点" else "已保存站点配置"
+    }
+
+    /** 站点的写操作与连接检查必须同时满足 HTTP 和业务成功。 */
+    private fun siteOperationSucceeded(response: NativeHttpResponse?): Boolean = response != null &&
+        response.status in 200..299 && runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
+
+    /** 仅删除确认时所属实例内的指定站点。 */
+    suspend fun deleteSite(siteId: Int, owner: Any): Boolean {
+        if (!canManageSites(owner) || siteId <= 0) return false
+        val response = authedRequest(listOf("site", siteId.toString()), method = "DELETE", expectedSettingsOwner = owner).getOrNull()
+        return canManageSites(owner) && siteOperationSucceeded(response)
     }
 
     /** 读取站点图标。 */
-    suspend fun fetchSiteIcon(siteId: Int): String? {
+    suspend fun fetchSiteIcon(siteId: Int, owner: Any = captureGlobalSearchSession()): String? {
+        if (owner !== captureGlobalSearchSession()) return null
         siteIconCache[siteId]?.let { return it }
-        val resp = authedRequest(listOf("site", "icon", siteId.toString())).getOrNull() ?: return null
+        val resp = authedRequest(listOf("site", "icon", siteId.toString()), expectedSettingsOwner = owner).getOrNull() ?: return null
         val icon = extractObject(resp.body)?.str("icon") ?: return null
-        siteIconCache[siteId] = icon
+        synchronized(sessionLock) {
+            if (owner !== _globalSearchSession.value) return null
+            siteIconCache[siteId] = icon
+        }
         return icon
     }
 
-    /** 查询指定站点的用户数据历史。 */
-    suspend fun fetchSiteUserDataHistory(siteId: Int): List<SiteUserDataPointDto> {
-        val resp = authedRequest(listOf("site", "userdata", siteId.toString())).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            parseSiteUserDataPoint(obj)
+    /** 仅显式刷新才触发后台更新，历史读取失败保留旧记录。 */
+    suspend fun fetchSiteUserDataHistory(siteId: Int, owner: Any, refresh: Boolean): Result<List<SiteUserDataPointDto>> = runCatching {
+        require(canManageSites(owner) && siteId > 0)
+        val path = listOf("site", "userdata", siteId.toString())
+        if (refresh) {
+            val receipt = authedRequest(path, method = "POST", body = "{}", expectedSettingsOwner = owner).getOrThrow()
+            require(canManageSites(owner) && siteOperationSucceeded(receipt))
         }
+        val response = authedRequest(path, query = listOf("page" to "1", "count" to "90", "latest_seeding_only" to "true"),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canManageSites(owner) && response.status in 200..299)
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        val rows = requireNotNull(root["data"].asArr())
+        require(root.strictBoolean("success") == true || (rows.isEmpty() && !refresh && root.strictBoolean("success") == false))
+        rows.map { parseSiteUserDataPoint(requireNotNull(it.asObj())) }
+            .sortedWith(compareBy({ it.updatedDay }, { it.updatedTime }))
     }
 
     /** 检查站点连接并返回测试结果。 */
-    suspend fun testSiteConnection(siteId: Int): Pair<Boolean, String> {
-        val resp = authedRequest(listOf("site", "test", siteId.toString())).getOrNull()
-            ?: return false to "请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        val msg = obj?.str("message") ?: if (ok) "连通正常" else "连接失败"
-        return ok to msg
+    suspend fun testSiteConnection(siteId: Int, owner: Any = captureGlobalSearchSession()): Pair<Boolean, String> {
+        if (!canManageSites(owner) || siteId <= 0) return false to "当前会话不可操作站点"
+        val response = authedRequest(listOf("site", "test", siteId.toString()), expectedSettingsOwner = owner).getOrNull()
+        val ok = canManageSites(owner) && siteOperationSucceeded(response)
+        return ok to if (ok) "连通正常" else "连接失败"
     }
 
     /** 解析站点用户数据的单个采样点。 */

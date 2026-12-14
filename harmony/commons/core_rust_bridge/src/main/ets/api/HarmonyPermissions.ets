@@ -163,6 +163,7 @@ export function harmonyRouteRequirement(route: string): HarmonyPermissionRequire
     case 'subscribe_history':
       return { category: 'subscribe' };
     case 'sites':
+      return { category: 'manage', feature: 'manage.site' };
     case 'workflows':
     case 'downloads':
     case 'files':

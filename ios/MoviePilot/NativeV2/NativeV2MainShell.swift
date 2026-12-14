@@ -1995,7 +1995,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
         return
       }
-      guard canManageDownloads else {
+      guard snapshot.user.allows(siteManagement) else {
         routeHub.postBanner(t("当前账号没有访问站点管理的权限。"))
         return
       }
