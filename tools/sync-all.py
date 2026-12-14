@@ -35,6 +35,7 @@ def sync_all(root: Path = ROOT, check: bool = False) -> list[str]:
         _load("sync_contract_fixtures", "sync-contract-fixtures.py")
         .sync_contract_fixtures(root, check=check)
     )
+    drifted.extend(_load("sync_user_form", "sync-user-form.py").sync_user_form(root, check=check))
     return drifted
 
 

@@ -13,10 +13,10 @@
 
 | 批次和功能 | 参考实现 | 三端差异及补齐方向 | 关键验收 |
 | --- | --- | --- | --- |
-| F01 音乐默认规则和单条编辑 | [Web 订阅页](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/pages/subscribe/index.vue#L255)和[选项](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/api/constants.ts#L149) | 三端设置均有默认入口。iOS、Android 缺四种格式和两档采样率，鸿蒙仅能调音质。Android、鸿蒙还显示音乐无效的 IMDb 开关 | 详见下表。核对订阅页管理员快捷入口、设置入口和不同订阅来源 |
-| F02 影视订阅与搜索 | Web 订阅、搜索设置及 iOS 规则编辑器 | 鸿蒙周期按六小时步进，Android 加号缺上限。核实剧集组、季零、总集、起始集、类别、关键词及识别词的入口与候选 | 跟随系统、1、7、8760 小时及越界，先存单条再切默认，验证两者独立 |
-| F03 全局搜索和订阅策略 | Web AccountSettingSubscribe、AccountSettingSearch，鸿蒙多名称开关 | 三端补查 SubscribeSearchStrategy、SUBSCRIBE_SEARCH_INTERVAL、LOCAL_EXISTS_SEARCH、DOWNLOAD_SUBTITLE。iOS 和 Android 对齐鸿蒙多名称及订阅搜索。鸿蒙非音乐范围多项一起重写 | 智能、全量、单页和洗版强制全量。修改一项只提交一项。四种站点范围互不污染 |
-| F04 账号与权限 | iOS NativeUsersPage、鸿蒙 SettingsPages、Web UserAddEditDialog | Android 用户列表只提供新增和删除，补编辑。三端核对昵称、渠道标识、功能权限与分类权限 | 只改邮箱再读回，保留未改的资料、权限、二次验证状态。确认管理员和当前用户保护 |
+| F01 音乐默认规则和单条编辑 | [Web 订阅页](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/pages/subscribe/index.vue#L255)和[选项](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/api/constants.ts#L149) | [#210](https://github.com/jxxghp/MoviePilot-App/pull/210) 补齐三端格式和采样率，按媒体类型显示选项。订阅页管理员入口随 #212 合入。后端 [#7879](https://github.com/jxxghp/MoviePilot/pull/7879) 区分省略周期和显式跟随系统 | 详见下表。核对订阅页管理员快捷入口、设置入口和不同订阅来源 |
+| F02 影视订阅与搜索 | Web 订阅、搜索设置及 iOS 规则编辑器 | [#212](https://github.com/jxxghp/MoviePilot-App/pull/212) 统一逐小时输入和边界，[#213](https://github.com/jxxghp/MoviePilot-App/pull/213) 补剧集组和类别，区分季零及未选季。继续核查总集、起始集、关键词及识别词 | 跟随系统、1、7、8760 小时及越界，先存单条再切默认，验证两者独立 |
+| F03 全局搜索和订阅策略 | Web AccountSettingSubscribe、AccountSettingSearch，鸿蒙多名称开关 | [#214](https://github.com/jxxghp/MoviePilot-App/pull/214) 对齐订阅补全策略、周期、多名称、本地检查及字幕，按变更项保存。保留部分失败重试验收 | 智能、全量、单页和洗版强制全量。修改一项只提交一项。四种站点范围互不污染 |
+| F04 账号与权限 | iOS NativeUsersPage、鸿蒙 SettingsPages、Web UserAddEditDialog | Android 新增成员编辑。三端按[用户表单](../../shared/forms/user.json)提供昵称、八个渠道、四类和十三项功能权限，保留隐藏项及插件权限 | 只改邮箱再读回，保留未改的资料、权限、二次验证状态。确认管理员和当前用户保护 |
 | F05 下载器配置 | Web DownloaderInfoDialog、iOS NativeSettingsHubPage | Android、鸿蒙补 qBittorrent 分类、顺序、强制启动、首尾分块。三端核查未完成文件后缀、类型目录和特有字段 | 核实历史拼写 sequentail。切换类型、修改名称、默认实例、清空和部分失败。后缀会影响下载器全局设置 |
 | F06 下载任务操作 | Android DownloadTaskSettingsDialog 和 Web 同名组件 | iOS、鸿蒙补高级编辑。启停、删除独立验收 | 按下载器与 hash 定位。单独测试上下行限速、分享率、做种时长、保存位置预览、分类、标签、Tracker、逐项失败重试 |
 | F07 媒体服务器 | Web MediaServerInfoDialog、鸿蒙与 iOS 分类型表单 | Android 缺 Navidrome、MediaVault 选项，部分账号型服务仍展示 API Key。三端核对专用字段、同步库和实例周期。iOS 清空播放地址仍可能保留旧值 | 按类型切换、保留未知字段、清空与重新读取、实际同步范围和播放路由 |
@@ -29,7 +29,7 @@
 
 ## F01 音乐规则逐项核对
 
-Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生端入口在「设置 → 订阅与搜索 → 音乐默认订阅规则」。分别核查[编辑器](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/components/dialog/SubscribeEditDialog.vue)、[iOS](../../ios/MoviePilot/NativeV2/Pages/NativeSubscribeEditorSheet.swift)、[Android](../../android/feature/subscribe/src/main/java/com/moviepilot/feature/subscribe/SubscribeScreens.kt)和[鸿蒙](../../harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets)。
+Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生端支持订阅页管理员入口和「设置 → 订阅与搜索 → 音乐默认订阅规则」。分别核查[编辑器](https://github.com/jxxghp/MoviePilot-Frontend/blob/98f40193/src/components/dialog/SubscribeEditDialog.vue)、[iOS](../../ios/MoviePilot/NativeV2/Pages/NativeSubscribeEditorSheet.swift)、[Android](../../android/feature/subscribe/src/main/java/com/moviepilot/feature/subscribe/SubscribeScreens.kt)和[鸿蒙](../../harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets)。
 
 | 字段 | 预期与验证动作 |
 | --- | --- |
@@ -41,7 +41,7 @@ Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生�
 | best_version、show_edit_dialog | 允许音质洗版。弹出编辑框仅用于默认规则。音乐隐藏 IMDb、全集洗版和影视画质，电视剧保留相关选项 |
 | include、exclude、keyword、media_category | 默认规则与单条均支持包含、排除。关键词和自定义类别仅在单条显示。自定义识别词仅限影视单条 |
 
-默认规则读取 system/setting/public/DefaultMusicSubscribeConfig，管理员保存 system/setting/DefaultMusicSubscribeConfig。单条按 ID 读取和更新，不能污染默认值。写入后换另一端重开，再创建一条未指定值及一条显式覆盖的订阅，对照[创建逻辑](https://github.com/jxxghp/MoviePilot/blob/27bf9133e/app/chain/subscribe/create.py#L91)与最终记录。音乐关闭时隐藏并停止相关请求，重新开启后原值仍在。
+默认规则读取 system/setting/public/DefaultMusicSubscribeConfig，管理员保存 system/setting/DefaultMusicSubscribeConfig。单条按 ID 读取和更新，不能污染默认值。写入后换另一端重开，再创建一条未指定值及一条显式覆盖的订阅，对照[创建逻辑](https://github.com/jxxghp/MoviePilot/blob/3d295ae25/app/chain/subscribe/create.py#L91)与最终记录。音乐关闭时隐藏并停止相关请求，重新开启后原值仍在。
 
 ## 端内布局随功能验收
 
@@ -52,7 +52,7 @@ Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生�
 | HarmonyOS | 对照原生 bindSheet、HarmonySheetHeader、HarmonyFormSectionHeader、输入行、切换行与可换行选项。确认取消、保存、侧滑、滚动、折叠与平板布局。选择项沿用本端品牌标识 |
 | 各端通用 | 逐页比对加载、空、错误、部分成功、长文案、深浅色、读屏、触控目标和减少动效。业务能力一致，布局遵循本端规范。相同端内同一动作若有多个入口，都要能完成并给出同等反馈 |
 
-本轮 iPhone 17 模拟器 iOS 26.1 使用已有构建和合成数据。音乐关闭和读取失败保护两项通过。目录测试点击加号后直接找名称框失败，源码中加号为菜单，缺少选择「新增目录」步骤。保留为 R22 待修回归，实际创建尚未验证。三条无效尺寸警告需定位。截图仅覆盖关闭音乐时的订阅设置和目录列表。Android 设备按安排暂缓，鸿蒙目标离线，均无本轮画面验收。
+iOS 合成实例回归已通过音乐默认规则读写、单条编辑和快捷入口、成员与关停状态、周期边界、剧集选项、全局策略及失败重试。目录用例已从加号菜单选择新增目录，跨实例保存与容量请求回归通过。iPhone 17 模拟器 iOS 27.0 上，管理员只改邮箱后重开，再修改昵称及电视剧订阅权限，接口回读保留原头像、二次验证、整数渠道及插件权限。资料和权限截图已核对，滚动后键盘消失。保存时仍出现尺寸警告，跟踪于 R22。Android 设备按安排暂缓，鸿蒙尚缺本轮设备画面和操作验证。跨端真实服务回读仍待验收。
 
 ## 覆盖追踪
 

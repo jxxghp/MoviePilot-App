@@ -4987,48 +4987,66 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 新增用户账号（`POST /api/v1/user/`）。 */
-    suspend fun createUser(
-        name: String,
-        password: String,
-        email: String = "",
-        isSuperuser: Boolean = false,
-        isActive: Boolean = true,
-        permissions: Map<String, Boolean> = emptyMap(),
-    ): Pair<Boolean, String> {
-        val permsJson = JsonObject(permissions.mapValues { JsonPrimitive(it.value) })
-        val payload = JsonObject(
-            buildMap {
-                put("name", JsonPrimitive(name.trim()))
-                put("password", JsonPrimitive(password))
-                put("email", JsonPrimitive(email.trim()))
-                put("is_superuser", JsonPrimitive(isSuperuser))
-                put("is_active", JsonPrimitive(isActive))
-                put("permissions", permsJson)
-            },
-        )
-        val resp = authedRequest(
-            segments = listOf("user"),
-            method = "POST",
-            body = payload.toString(),
-            trailingSlash = true,
-        ).getOrNull() ?: return false to "创建用户失败，请检查网络连接"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        val msg = obj?.str("message") ?: obj?.str("detail") ?: if (ok) "已创建用户 ${name.trim()}" else "创建失败（HTTP ${resp.status}）"
-        return ok to msg
+    /** 管理页只接受同一次登录的完整可编辑列表，拒绝将错误页或重复身份作为可写草稿。 */
+    suspend fun fetchManagedUsers(owner: Any): Result<List<ManagedUser>> = runCatching {
+        val response = authedRequest(listOf("user"), trailingSlash = true, expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && isGlobalSearchSessionCurrent(owner))
+        val root = json.parseToJsonElement(response.body)
+        val rows = root.asArr() ?: root.asObj()?.takeIf { it.strictBoolean("success") == true }?.get("data").asArr()
+            ?: error("用户列表格式错误")
+        val ids = mutableSetOf<Int>()
+        rows.map { row ->
+            val obj = requireNotNull(row.asObj())
+            val id = requireNotNull(obj["id"].asPrim()?.takeUnless { it.isString }?.intOrNull)
+            require(id > 0 && ids.add(id))
+            val name = requireNotNull(obj["name"].asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content)
+            for (key in listOf("settings", "permissions")) require(obj[key] == JsonNull || obj[key] is JsonObject)
+            for (key in listOf("avatar", "email")) require(obj[key] == JsonNull || obj[key].asPrim()?.isString == true)
+            val permissions = obj["permissions"].asObj()
+            val features = permissions?.get("features")
+            require(features == null || features is JsonObject && features.keys.all { features.strictBoolean(it) != null })
+            require(UserFormOptions.categories.keys.all { permissions?.get(it) == null || permissions.strictBoolean(it) != null })
+            val identity = UserIdentity(
+                id = id, name = name, email = obj.str("email").orEmpty(),
+                isSuperuser = requireNotNull(obj.strictBoolean("is_superuser")),
+                isActive = requireNotNull(obj.strictBoolean("is_active")), isOtp = requireNotNull(obj.strictBoolean("is_otp")),
+                avatar = resolveImageUrl(obj.str("avatar")),
+            )
+            ManagedUser(identity, owner, JsonObject(obj.filterKeys { it in setOf("id", "avatar", "is_otp", "settings", "permissions") }))
+        }
     }
 
-    /** 按用户 ID 删除账号（`DELETE /api/v1/user/id/{id}`）。 */
-    suspend fun deleteUserById(userId: Int): Pair<Boolean, String> {
-        val resp = authedRequest(
-            segments = listOf("user", "id", userId.toString()),
-            method = "DELETE",
-        ).getOrNull() ?: return false to "删除请求失败"
-        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = obj?.bool("success") ?: (resp.status in 200..299)
-        val msg = obj?.str("message") ?: obj?.str("detail") ?: if (ok) "已删除该用户" else "删除失败（HTTP ${resp.status}）"
-        return ok to msg
+    /** 用户变更必须收到明确业务成功回执，过期结果不刷新当前实例。 */
+    private suspend fun writeManagedUser(owner: Any, path: List<String>, method: String, body: String?, message: String): Pair<Boolean, String> {
+        val response = authedRequest(path, method = method, body = body, trailingSlash = path.size == 1,
+            expectedSettingsOwner = owner).getOrNull() ?: return false to "用户操作失败，请重试"
+        if (!isGlobalSearchSessionCurrent(owner)) return false to "登录已切换"
+        val result = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        if (response.status in 200..299 && result?.strictBoolean("success") == true) return true to message
+        return false to (result?.str("message")?.takeIf { it.isNotBlank() } ?: "用户操作失败，请检查后重试")
+    }
+
+    /** 新增和编辑按原始快照区分，即使用户名变化也只更新原编号。 */
+    suspend fun saveManagedUser(owner: Any, form: UserForm, password: String): Pair<Boolean, String> {
+        val creating = form.original == null
+        if (form.name.isBlank() || creating && password.isBlank()) return false to "请填写用户名和初始密码"
+        if (!creating && form.original?.owner !== owner) return false to "请重新读取用户资料"
+        val current = (_session.value as? SessionState.Authenticated)?.identity ?: return false to "未登录"
+        val target = form.original
+        if (target != null && target.isCurrent(current.id, current.name) &&
+            (form.active != target.identity.isActive || form.superuser != target.identity.isSuperuser || form.permissions.isNotEmpty())) {
+            return false to "不能修改当前账号的状态或权限"
+        }
+        val payload = form.payload(password, musicEnabled.value, resourceSearchEnabled.value)
+        return writeManagedUser(owner, listOf("user"), if (creating) "POST" else "PUT", payload.toString(),
+            if (creating) "已新增用户" else "已更新用户")
+    }
+
+    /** 仅允许删除本次登录读取的其他普通成员。 */
+    suspend fun deleteManagedUser(target: ManagedUser): Pair<Boolean, String> {
+        val current = (_session.value as? SessionState.Authenticated)?.identity ?: return false to "未登录"
+        if (target.identity.isSuperuser || target.isCurrent(current.id, current.name)) return false to "不能删除此用户"
+        return writeManagedUser(target.owner, listOf("user", "id", target.identity.id.toString()), "DELETE", null, "已删除该用户")
     }
 
     // ==================== 服务器更新 ====================

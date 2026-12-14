@@ -20,7 +20,7 @@ const address = 'https://instance.example/moviepilot'
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 
 /** 只加载仓库新增的纯会话依赖，其它未声明导入仍然失败。 */
-const agentPureImports = new Set(['./AgentConversationModel', './AgentConversationAdapter',
+const agentPureImports = new Set(['./UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
   './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery'])
 
 /** 只替换系统边界；生产方法与白名单内纯依赖由 SDK 编译后递归执行。 */

@@ -30,6 +30,7 @@ import {
   MpSystemUpdateStatus,
   MpSystemUpdateItem,
   MpUserItem,
+  userChannels, userCategories, userFeatures,
   MpUserSavePayload,
   MpSiteItem,
   MpMediaSearchSource,
@@ -2289,7 +2290,14 @@ export struct HarmonySettingsHubPage {
   @State private userFeedbackErr: boolean = false;
   @State private userEditorCreate: boolean = true;
   @State private userEditorId: number = 0;
+  @State private userEditorOwner: number = -1;
+  @State private userEditorSelf: boolean = false;
+  @State private userEditorConfirmation: string = '';
+  @State private userListFailed: boolean = false;
+  private userEditorRevision: number = 0;
   @State private userEditorRawJson: string = '';
+  @State private userEditorProfile: Record<string, string> = {};
+  @State private userEditorFeatures: Record<string, boolean> = {};
   @State private userEditorName: string = '';
   @State private userEditorEmail: string = '';
   @State private userEditorPassword: string = '';
@@ -2562,7 +2570,7 @@ export struct HarmonySettingsHubPage {
         const res = await Promise.all([
           repo.fetchDashboardStats(this.resourceSearchEnable),
           this.resourceSearchEnable ? repo.fetchSites() : Promise.resolve<MpSiteItem[]>([]),
-          repo.fetchUsers(),
+          repo.fetchUsers().catch((): MpUserItem[] | null => null),
           repo.fetchCommunityMedals(),
           this.resourceSearchEnable ? repo.fetchDownloaders() : Promise.resolve<MpServiceConfig[]>([]),
           repo.fetchMediaServers(),
@@ -2575,7 +2583,8 @@ export struct HarmonySettingsHubPage {
         this.stats = res[0];
         this.allSitesList = res[1];
         this.siteCount = res[1].filter((s) => s.isActive).length;
-        this.users = res[2];
+        this.userListFailed = res[2] === null;
+        this.users = res[2] ?? [];
         this.community = res[3];
         this.downloaders = res[4];
         this.mediaServers = res[5];
@@ -2875,10 +2884,12 @@ export struct HarmonySettingsHubPage {
         || storageAllowsLinks(this.storages, this.dirStorage, this.dirLibStorage));
   }
 
+  /** 禁止删除管理员和当前用户。 */
   private canDeleteUser(u: MpUserItem): boolean {
     return !u.isSuperuser && u.name.trim().toLowerCase() !== this.userName.trim().toLowerCase();
   }
 
+  /** 筛选用户名和邮箱。 */
   private filteredUsers(): MpUserItem[] {
     const q = this.userSearchText.trim().toLowerCase();
     if (q.length === 0) {
@@ -2889,14 +2900,17 @@ export struct HarmonySettingsHubPage {
     });
   }
 
+  /** 返回符合搜索条件的管理员。 */
   private filteredAdmins(): MpUserItem[] {
     return this.filteredUsers().filter((u: MpUserItem) => u.isSuperuser);
   }
 
+  /** 返回符合搜索条件的普通成员。 */
   private filteredMembers(): MpUserItem[] {
     return this.filteredUsers().filter((u: MpUserItem) => !u.isSuperuser);
   }
 
+  /** 按原始编号定位待删除成员。 */
   private currentEditingUser(): MpUserItem | null {
     if (this.userEditorCreate || this.userEditorId <= 0) {
       return null;
@@ -2909,6 +2923,7 @@ export struct HarmonySettingsHubPage {
     return null;
   }
 
+  /** 按功能可用性展示权限摘要。 */
   private userPermissionSummary(u: MpUserItem): string {
     if (u.isSuperuser) {
       return '全部管理权限';
@@ -2921,10 +2936,104 @@ export struct HarmonySettingsHubPage {
     return labels.length > 0 ? labels.join(' · ') : (u.isActive ? '账号已启用' : '账号已停用');
   }
 
+  /** 读取用户快照字典，畸形旧数据按空对象处理。 */
+  private userEditorOriginal(): Record<string, Object> {
+    try {
+      const value = JSON.parse(this.userEditorRawJson) as Record<string, Object>;
+      return value && typeof value === 'object' ? value : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /** 从服务端原始 JSON 读取用户设置对象，兼容缺失字段。 */
+  private userEditorOriginalSettings(): Record<string, Object> {
+    const settings = this.userEditorOriginal()['settings'];
+    return settings !== null && settings !== undefined && typeof settings === 'object'
+      ? settings as Record<string, Object> : {};
+  }
+
+  /** 子项缺省勾选，关闭分类时保留独立的选择。 */
+  private userEditorOriginalFeature(key: string): boolean {
+    const permissions = this.userEditorOriginal()['permissions'];
+    const permissionMap: Record<string, Object> = permissions !== null && permissions !== undefined && typeof permissions === 'object'
+      ? permissions as Record<string, Object> : {};
+    const rawFeatures = permissionMap['features'];
+    const features: Record<string, Object> = rawFeatures !== null && rawFeatures !== undefined && typeof rawFeatures === 'object'
+      ? rawFeatures as Record<string, Object> : {};
+    const value = features[key];
+    if (typeof value === 'boolean') { return value; }
+    return true;
+  }
+
+  /** 读取分类总开关，子项保留独立状态。 */
+  private userCategoryEnabled(key: string): boolean {
+    if (key === 'discovery') { return this.userEditorPermDiscovery; }
+    if (key === 'search') { return this.userEditorPermSearch; }
+    if (key === 'subscribe') { return this.userEditorPermSubscribe; }
+    return this.userEditorPermManage;
+  }
+
+  /** 关闭分类仅折叠子项，不修改已有选择。 */
+  private setUserCategory(key: string, value: boolean): void {
+    if (key === 'discovery') { this.userEditorPermDiscovery = value; }
+    if (key === 'search') { this.userEditorPermSearch = value; }
+    if (key === 'subscribe') { this.userEditorPermSubscribe = value; }
+    if (key === 'manage') { this.userEditorPermManage = value; }
+  }
+
+  /** 将全选与清空限制在当前可见项。 */
+  private selectUserCategory(key: string, enabled: boolean): void {
+    this.setUserFeatures(this.visibleUserFeatures(key).map((item: string[]) => item[0]), enabled);
+  }
+
+  /** 只批量修改当前分类中实例允许展示的子项。 */
+  private setUserFeatures(keys: string[], enabled: boolean): void {
+    const next: Record<string, boolean> = {};
+    const all = Object.keys(this.userEditorFeatures);
+    for (let i = 0; i < all.length; i++) { next[all[i]] = this.userEditorFeatures[all[i]]; }
+    for (let i = 0; i < keys.length; i++) { next[keys[i]] = enabled; }
+    this.userEditorFeatures = next;
+  }
+
+  /** 筛选当前分类下允许编辑的功能。 */
+  private visibleUserFeatures(category: string): string[][] {
+    return userFeatures.filter((feature: string[]) => feature[0].startsWith(category + '.') &&
+      (feature[0] !== 'subscribe.music' || this.musicEnabled) &&
+      (feature[0] !== 'search.resource' || this.resourceSearchEnable));
+  }
+
+  /** 用户资料字段顺序与 Web 表单一致，渠道标识清单由共享文件生成。 */
+  private userEditorProfileFields(): string[][] {
+    return [['nickname', '昵称'], ...userChannels];
+  }
+
+  /** 从同一登录代次的用户快照初始化草稿。 */
   private openUserEditor(existing: MpUserItem | null): void {
+    const owner = MoviePilotRepository.shared().settingsSessionGeneration();
+    if (existing && existing.owner !== owner) { return; }
+    this.userEditorOwner = owner;
+    this.userEditorRevision++;
+    this.userEditorSelf = existing !== null && existing.name.toLowerCase() === this.userName.toLowerCase();
+    this.userEditorConfirmation = '';
     this.userEditorCreate = existing === null;
     this.userEditorId = existing ? existing.id : 0;
     this.userEditorRawJson = existing?.rawJson ?? '';
+    const originalSettings: Record<string, Object> = existing ? this.userEditorOriginalSettings() : {};
+    const profile: Record<string, string> = {};
+    const profileFields = this.userEditorProfileFields();
+    for (let i = 0; i < profileFields.length; i++) {
+      const key = profileFields[i][0];
+      const value = originalSettings[key];
+      profile[key] = value === null || value === undefined ? '' : String(value);
+    }
+    this.userEditorProfile = profile;
+    const features: Record<string, boolean> = {};
+    for (let i = 0; i < userFeatures.length; i++) {
+      const key = userFeatures[i][0];
+      features[key] = existing ? this.userEditorOriginalFeature(key) : true;
+    }
+    this.userEditorFeatures = features;
     this.userEditorName = existing ? existing.name : '';
     this.userEditorEmail = existing ? existing.email : '';
     this.userEditorPassword = '';
@@ -2940,18 +3049,24 @@ export struct HarmonySettingsHubPage {
     this.showUserEditorSheet = true;
   }
 
+  /** 校验必填项和两次密码输入。 */
   private canSubmitUserForm(): boolean {
     if (this.userEditorSaving) { return false; }
     if (this.userEditorName.trim().length === 0) { return false; }
-    if (this.userEditorCreate && this.userEditorPassword.length === 0) { return false; }
+    if (this.userEditorCreate && this.userEditorPassword.trim().length === 0) { return false; }
+    if (this.userEditorPassword !== this.userEditorConfirmation) { return false; }
     return true;
   }
 
+  /** 等待同一份草稿的保存回执并重新读取列表。 */
   private async saveUserForm(): Promise<void> {
     if (!this.canSubmitUserForm()) { return; }
     this.userEditorSaving = true;
     this.userEditorError = '';
+    const revision = this.userEditorRevision;
+    const repo = MoviePilotRepository.shared();
     const payload: MpUserSavePayload = {
+      owner: this.userEditorOwner,
       id: this.userEditorCreate ? undefined : this.userEditorId,
       name: this.userEditorName.trim(),
       email: this.userEditorEmail.trim(),
@@ -2961,13 +3076,16 @@ export struct HarmonySettingsHubPage {
       permDiscovery: this.userEditorPermDiscovery,
       permSearch: this.userEditorPermSearch,
       permSubscribe: this.userEditorPermSubscribe,
-      permManage: this.userEditorPermManage
+      permManage: this.userEditorPermManage,
+      profile: this.userEditorProfile,
+      featurePermissions: this.userEditorFeatures
     };
-    const res = this.userEditorCreate
-      ? await MoviePilotRepository.shared().createUser(payload)
-      : await MoviePilotRepository.shared().updateUser(payload, this.userEditorRawJson);
+    const res = await repo.saveUser(payload, this.userEditorRawJson);
+    if (revision !== this.userEditorRevision) { return; }
     this.userEditorSaving = false;
     this.userEditorPassword = '';
+    this.userEditorConfirmation = '';
+    if (payload.owner !== repo.settingsSessionGeneration()) { this.showUserEditorSheet = false; return; }
     if (!res.ok) {
       this.userEditorError = res.message;
       return;
@@ -2980,6 +3098,7 @@ export struct HarmonySettingsHubPage {
     this.showUsersSheet = true;
   }
 
+  /** 用户确认后按原始记录发起删除。 */
   private confirmDeleteUser(u: MpUserItem): void {
     if (!this.canDeleteUser(u)) { return; }
     this.getUIContext().showAlertDialog({
@@ -2991,7 +3110,10 @@ export struct HarmonySettingsHubPage {
         value: '删除用户',
         fontColor: '#E84855',
         action: () => {
-          MoviePilotRepository.shared().deleteUser(u.id).then(async (res) => {
+          const repo = MoviePilotRepository.shared();
+          const revision = this.userEditorRevision;
+          repo.deleteUser(u).then(async (res) => {
+            if (revision !== this.userEditorRevision || u.owner !== repo.settingsSessionGeneration()) { return; }
             this.showUserEditorSheet = false;
             this.userFeedbackErr = !res.ok;
             this.userFeedback = res.ok ? `已删除用户「${u.name}」` : res.message;
@@ -4905,6 +5027,8 @@ export struct HarmonySettingsHubPage {
               horizontalPadding: 0,
               bottomPadding: 8
             })
+          } else if (this.userListFailed) {
+            Button('用户读取失败，重新加载').onClick(() => { this.loadSettingsSummary(); })
           } else if (this.filteredUsers().length === 0) {
             CinematicPanel({ panelPadding: 24, cornerRadius: 16 }) {
               Column({ space: 8 }) {
@@ -4949,6 +5073,7 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 原生分组表单统一承载新增与编辑。 */
   @Builder
   userEditorSheetBuilder() {
     Column({ space: 12 }) {
@@ -4958,6 +5083,7 @@ export struct HarmonySettingsHubPage {
         actionText: this.userEditorSaving ? '保存中' : '保存',
         actionEnabled: this.canSubmitUserForm(),
         onCancel: () => {
+          if (this.userEditorSaving) { return; }
           this.showUserEditorSheet = false;
           this.showUsersSheet = true;
         },
@@ -5005,70 +5131,77 @@ export struct HarmonySettingsHubPage {
                 isPassword: true,
                 onChange: (v: string) => { this.userEditorPassword = v; }
               })
-            }.width('100%')
-          }
-
-          Text('状态与角色').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
-              Row() {
-                Text('启用账号').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.userEditorActive })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => { this.userEditorActive = v; })
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row() {
-                Text('超级管理员').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.userEditorSuperuser })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => { this.userEditorSuperuser = v; })
-              }.width('100%')
-            }.width('100%')
-          }
-
-          if (!this.userEditorSuperuser) {
-            Text('功能权限').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding({ left: 4 })
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              Column({ space: 12 }) {
-                Row() {
-                  Text('发现与媒体浏览').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermDiscovery })
-                    .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.userEditorPermDiscovery = v; })
-                }.width('100%')
-
-                if (this.resourceSearchEnable) {
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-                  Row() {
-                    Text('站点资源搜索').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                    Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermSearch })
-                      .selectedColor(this.accentHex)
-                      .onChange((v: boolean) => { this.userEditorPermSearch = v; })
-                  }.width('100%')
+              if (this.userEditorCreate || this.userEditorPassword.length > 0 || this.userEditorConfirmation.length > 0) {
+                HarmonyFormDivider()
+                HarmonyFormInputRow({ label: '确认密码', value: this.userEditorConfirmation,
+                  placeholder: '再次输入密码', isPassword: true,
+                  onChange: (value: string) => { this.userEditorConfirmation = value; } })
+                if (this.userEditorConfirmation.length > 0 && this.userEditorPassword !== this.userEditorConfirmation) {
+                  Text('两次密码不一致').fontSize(12).fontColor('#E84855')
                 }
+              }
+            }.width('100%')
+          }
 
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
+          HarmonyFormSectionHeader({ title: '昵称与渠道标识' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+            Column() {
+              ForEach(this.userEditorProfileFields(), (field: string[], index: number) => {
+                if (index > 0) { HarmonyFormDivider(); }
+                HarmonyFormInputRow({
+                  label: field[1],
+                  value: this.userEditorProfile[field[0]] ?? '',
+                  placeholder: '可选',
+                  onChange: (value: string) => {
+                    const next: Record<string, string> = {};
+                    const keys = Object.keys(this.userEditorProfile);
+                    for (let i = 0; i < keys.length; i++) { next[keys[i]] = this.userEditorProfile[keys[i]]; }
+                    next[field[0]] = value;
+                    this.userEditorProfile = next;
+                  }
+                })
+              }, (field: string[]) => 'user_profile_' + field[0])
+            }.width('100%')
+          }
 
-                Row() {
-                  Text('订阅管理').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermSubscribe })
-                    .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.userEditorPermSubscribe = v; })
-                }.width('100%')
-
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-                Row() {
-                  Text('下载与整理管理').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.userEditorPermManage })
-                    .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.userEditorPermManage = v; })
-                }.width('100%')
+          if (!this.userEditorSelf) {
+            HarmonyFormSectionHeader({ title: '状态与角色' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+              Column() {
+                HarmonyFormToggleRow({ label: '启用账号', checked: this.userEditorActive,
+                  onChange: (value: boolean) => { this.userEditorActive = value; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '超级管理员', checked: this.userEditorSuperuser,
+                  onChange: (value: boolean) => { this.userEditorSuperuser = value; } })
               }.width('100%')
+            }
+            if (!this.userEditorSuperuser) {
+              ForEach(userCategories.filter((item: string[]) => item[0] !== 'search' || this.resourceSearchEnable),
+                (category: string[]) => {
+                  HarmonyFormSectionHeader({ title: category[1] + '权限' })
+                  CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+                    Column() {
+                      HarmonyFormToggleRow({ label: '启用' + category[1], checked: this.userCategoryEnabled(category[0]),
+                        onChange: (value: boolean) => { this.setUserCategory(category[0], value); } })
+                      if (this.userCategoryEnabled(category[0])) {
+                        ForEach(this.visibleUserFeatures(category[0]), (feature: string[]) => {
+                          HarmonyFormDivider()
+                          HarmonyFormToggleRow({ label: feature[1], checked: this.userEditorFeatures[feature[0]] ?? true,
+                            onChange: (value: boolean) => { this.setUserFeatures([feature[0]], value); } })
+                        }, (feature: string[]) => 'user_feature_' + feature[0])
+                        if (this.visibleUserFeatures(category[0]).length > 1) {
+                          Row({ space: 12 }) {
+                            Blank()
+                            Button('全选').type(ButtonType.Normal).backgroundColor(Color.Transparent).fontColor(this.accentHex)
+                              .onClick(() => { this.selectUserCategory(category[0], true); })
+                            Button('清空').type(ButtonType.Normal).backgroundColor(Color.Transparent).fontColor(this.accentHex)
+                              .onClick(() => { this.selectUserCategory(category[0], false); })
+                          }.width('100%').padding({ right: 12 })
+                        }
+                      }
+                    }.width('100%')
+                  }
+                }, (category: string[]) => 'user_category_' + category[0])
             }
           }
 
@@ -5088,7 +5221,7 @@ export struct HarmonySettingsHubPage {
               })
           }
         }.padding({ bottom: 24 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).enabled(!this.userEditorSaving)
     }.padding(20).width('100%').height('100%')
   }
 
@@ -7695,6 +7828,11 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showUserEditorSheet, this.userEditorSheetBuilder(), {
+        onDisappear: () => {
+          this.userEditorPassword = '';
+          this.userEditorConfirmation = '';
+          this.userEditorRevision++;
+        },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

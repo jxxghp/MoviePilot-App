@@ -200,7 +200,7 @@ class NativeFixture(ThreadingHTTPServer):
                     {
                         "id": 20, "name": "native-b", "email": "member@example.test",
                         "is_active": True, "is_superuser": False, "is_otp": True,
-                        "avatar": "synthetic-avatar", "settings": {"theme": "dark"},
+                        "avatar": "synthetic-avatar", "settings": {"theme": "dark", "telegram_userid": 123},
                         "permissions": {"discovery": True, "search": True, "subscribe": True, "manage": False,
                                         "features": {"plugin.demo.main": False}},
                     },
