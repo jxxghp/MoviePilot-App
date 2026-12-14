@@ -23,7 +23,7 @@
 | F08 站点与站点系统配置 | Web SiteAddEditDialog、AccountSettingSite | 三端从完整详情编辑站点，支持下载器、认证、优先级、超时和三项流控。管理员按[同一清单](../../shared/forms/site.json)配置 14 项选项，手动同步与重置分开确认结果。流量查询按 90 条读取，单独刷新需要操作成功 | 已测部分失败重试、零与空值、并发修改、重复 ID、权限与实例变化。iOS 模拟器回读、截图与重置确认使用隔离服务。待验真实站点、外部同步和其他设备 |
 | F09 高级系统设置与来源 | Web AccountSettingSystem、后端环境目录和模块目录 | [共享表单](../../shared/forms/system.json)含 136 个可编辑键。Web 的 138 个键中有 135 个普通键、只读数据库类型、专用 GitHub 授权、动态内置模块。另保留媒体库同步间隔。媒体来源继续使用排序页。三端菜单和两种高级设置深链均指向管理员配置 | 旧更新模式、缺项、隐藏值、并发冲突、未知模块和部分成功重试已做本地回归。GitHub 授权排除在环境变量写入之外，三端专用授权流程仍待对齐。真实服务、Android 和鸿蒙设备待验 |
 | F09 附加项「我的」插件 | 插件仪表板详情和管理入口 | iOS 排除声明 Vue 的空组件和带参数组件，保留可用原生组件。Android 保留原生与可用 Vue 卡片，挂载失败时移出当前列表和编辑页，刷新后重试。鸿蒙当前未加载插件仪表板 | iOS 模拟器核对列表、编辑页、独立插件页。Android 已测过滤与保留顺序，实际挂载待设备核对 |
-| F10 刮削策略、分类和重命名 | Web AccountSettingSystem、AccountSettingDirectory、AccountSettingClassification | 三端使用[共享表单](../../shared/forms/scraping.json)的 28 项刮削设置，兼容布尔值及 always。已接入影视与音乐重命名模板、来源、清理、活动分类引用和两端存储整理能力交集。后端 [#7883](https://github.com/jxxghp/MoviePilot/pull/7883) 对齐覆盖值 | 跳过、仅补缺、覆盖和歌词质量升级已测。待补完整分类树、规则编辑、引用保护、预览和修订冲突，待验真实服务和设备 |
+| F10 刮削策略、分类和重命名 | Web AccountSettingSystem、AccountSettingDirectory、AccountSettingClassification | 三端使用[共享表单](../../shared/forms/scraping.json)的 28 项刮削设置，兼容布尔值及 always。已接入影视与音乐重命名模板、来源、清理、活动分类引用和两端存储整理能力交集。后端 [#7883](https://github.com/jxxghp/MoviePilot/pull/7883) 对齐覆盖值 | 跳过、仅补缺、覆盖和歌词质量升级已测。三端已接入分类树、规则与嵌套条件、模板与历史、双模式预览、校验和影响分析。发布和回滚重查目录引用并独立回读，冲突保留草稿，关闭音乐时保护混合规则。真实服务与设备待验 |
 | F11 渠道和通知模板 | Web AccountSettingNotification、NotificationTemplateEditorDialog 和三端渠道页 | 区分渠道连接、投递规则、交互规则、全局开关、模板编辑与预览。三端核查模板入口、缺用户回退、时间范围、修订冲突 | 模板无预览上下文也能保存。连接身份锁定，切页保留不同草稿，清空不适用规则须确认 |
 | F12 播放详情与偏好 | Android PlaybackInfoPreferencesScreen 和 NativePlayerScreen | iOS、鸿蒙补查播放中信息面板、开播徽章、展示字段、位置和持续时间。与 R17–R19 联测 | 预览、进入播放器、切源、切集、重启、无数据时隐藏相应项。核对字幕字体管理及回退 |
 | F13 AI 历史与内容 | R08、R09，三端与 Web 真实会话 | 三端已有分段显示和附件读取。Android、鸿蒙取得字节后需核对播放与导出。按 Android 补普通文本朗读，按 iOS 核对删除确认 | 慢任务、一次 503 后恢复、连续失败停止、手动重读、跨会话、工具顺序、链接、文件、保护内容隔离 |
@@ -43,6 +43,13 @@ Web 管理员在「音乐订阅 → 我的订阅」打开默认规则。原生�
 | include、exclude、keyword、media_category | 默认规则与单条均支持包含、排除。关键词和自定义类别仅在单条显示。自定义识别词仅限影视单条 |
 
 默认规则读取 system/setting/public/DefaultMusicSubscribeConfig，管理员保存 system/setting/DefaultMusicSubscribeConfig。单条按 ID 读取和更新，不能污染默认值。写入后换另一端重开，再创建一条未指定值及一条显式覆盖的订阅，对照[创建逻辑](https://github.com/jxxghp/MoviePilot/blob/3d295ae25/app/chain/subscribe/create.py#L91)与最终记录。音乐关闭时隐藏并停止相关请求，重新开启后原值仍在。
+
+## F10 分类策略验证
+
+- iOS 通过 6 项策略测试。iOS 26.1 模拟器使用合成服务完成 3 条流程，核对了草稿和已发布预览、两次检查后只写入一次并从版本 4 读回版本 5，以及目录重开后的电视剧分类。检查、发布、预览和目录四张截图已核对。
+- Android 设置模块编译通过。两项本地 HTTP 回归覆盖引用变化、版本冲突、回滚、账号切换和重复来源查询。关闭音乐后拒绝已复核的混合规则写入。
+- 鸿蒙 10 项分类回归包含在 1,137 项主机测试中。嵌套条件逐层取消、并发提交、写后漂移和隐藏音乐配置保护已测。未签名 HAP 完成编译和内容校验。
+- 仍需在真实实例核对插件字段、历史影响与冲突恢复，三端设备上验证长表单、条件编辑、返回与发布回读。Android 设备按安排暂缓。
 
 ## 端内布局随功能验收
 

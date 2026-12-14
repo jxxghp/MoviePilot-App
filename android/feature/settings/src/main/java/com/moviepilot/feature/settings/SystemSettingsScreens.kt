@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -1907,6 +1908,12 @@ fun DirectoriesStorageSettingsScreen(
     if (editingOptions) {
         DirectoryOptionsSheet(repository, owner, musicFeatureEnabled) { editingOptions = false }
     }
+    var editingClassification by remember(owner) { mutableStateOf(false) }
+    if (editingClassification) {
+        key(owner) {
+            ClassificationSheet(repository, owner, musicFeatureEnabled) { editingClassification = false }
+        }
+    }
     var editingScraping by remember(owner) { mutableStateOf(false) }
     if (editingScraping) {
         ScrapingPolicySheet(repository, owner, musicFeatureEnabled) { editingScraping = false }
@@ -2056,6 +2063,8 @@ fun DirectoriesStorageSettingsScreen(
                         SimpleSettingRow("整理选项", "来源、空目录与重命名") { editingOptions = true }
                         NativeFormDivider()
                         SimpleSettingRow("刮削策略", if (musicFeatureEnabled) "元数据、图片和歌词" else "元数据与图片") { editingScraping = true }
+                        NativeFormDivider()
+                        SimpleSettingRow("分类策略", "分类、规则与预览") { editingClassification = true }
                     }
                 }
             }

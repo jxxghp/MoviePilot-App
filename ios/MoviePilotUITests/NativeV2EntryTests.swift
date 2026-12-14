@@ -2017,6 +2017,82 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 通过原生目录页进入策略管理，校验、分析、编辑失效与发布回读均走真实网络层。
+  func testNativeClassificationReviewAndPublish() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-hub-directories"], app: app)
+    tap(app.buttons["native-directory-classification"], app: app)
+    let revision = app.staticTexts["policy-revision"]
+    XCTAssertTrue(revision.waitForExistence(timeout: 10))
+    XCTAssertTrue(revision.label.contains("4"))
+    XCTAssertTrue(app.staticTexts["policy-fallback-title"].exists)
+    tap(app.buttons["policy-category-Movie.Main"], app: app)
+    XCTAssertTrue(app.staticTexts["目录 · 默认电影目录"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["删除分类"].isEnabled)
+    app.navigationBars["编辑分类"].buttons["取消"].tap()
+    tap(app.buttons["policy-add-category"], app: app)
+    let name = app.textFields["policy-category-name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 6))
+    replacePlainText(name, with: "Festival", app: app)
+    app.navigationBars["新增分类"].buttons["policy-category-save"].tap()
+    let check = app.navigationBars["分类策略"].buttons["policy-check"]
+    let publish = app.buttons["policy-publish"]
+    XCTAssertTrue(check.isEnabled)
+    check.tap()
+    XCTAssertTrue(publish.waitForExistence(timeout: 10))
+    tap(app.switches["policy-enrichment"], app: app)
+    XCTAssertTrue(publish.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(check.isEnabled)
+    check.tap()
+    XCTAssertTrue(publish.waitForExistence(timeout: 10))
+    capture("classification-analysis")
+    tap(publish, app: app)
+    app.alerts.buttons["确认"].tap()
+    let notice = app.staticTexts["policy-notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 10))
+    XCTAssertTrue(notice.label.contains("已发布版本 5"))
+    XCTAssertFalse(check.isEnabled)
+    capture("classification-published")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/validate"], 2)
+    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/impact"], 2)
+    XCTAssertEqual(counts["a"]?["PUT api/v1/media/classification/policy"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/media/classification/policy"], 2)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 使用实际媒体搜索、完整媒体输入和两种预览模式，确保无策略写入。
+  func testNativeClassificationPreviewModes() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-hub-directories"], app: app)
+    tap(app.buttons["native-directory-classification"], app: app)
+    tap(app.buttons["policy-preview"], app: app)
+    let field = app.textFields["policy-preview-keyword"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    replacePlainText(field, with: "galaxy", app: app)
+    tap(app.buttons["policy-preview-search"], app: app)
+    tap(app.buttons["policy-preview-item-0"], app: app)
+    let recommended = app.staticTexts["policy-preview-recommended"]
+    XCTAssertTrue(recommended.waitForExistence(timeout: 10))
+    XCTAssertTrue(recommended.label.contains("院线"))
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    capture("classification-preview")
+    tap(app.buttons["已发布"], app: app)
+    let refreshed = NSPredicate(format: "label CONTAINS %@", "活动分类")
+    let expectation = XCTNSPredicateExpectation(predicate: refreshed, object: recommended)
+    await fulfillment(of: [expectation], timeout: 10)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/preview"], 2)
+    XCTAssertNil(counts["a"]?["PUT api/v1/media/classification/policy"])
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 真实目录菜单按完整路径识别旧分类，切换类型后保存新 ID，重开后明确清空。
   func testNativeDirectoryClassificationReadback() async throws {
     continueAfterFailure = false
