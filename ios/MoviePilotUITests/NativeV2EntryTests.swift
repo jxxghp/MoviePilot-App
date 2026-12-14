@@ -4943,6 +4943,152 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 管理员在站点选项修改开关，验证业务失败、差量回读、手动同步和重置确认。
+  func testNativeSitePolicyRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-workspace-sites"], app: app)
+    let gear = app.buttons["native-site-policy"]
+    XCTAssertTrue(gear.waitForExistence(timeout: 12))
+    tap(gear, app: app)
+    let save = app.buttons["site-policy-save"]
+    let flag = app.switches["site-policy-SITE_MESSAGE"]
+    XCTAssertTrue(flag.waitForExistence(timeout: 10))
+    XCTAssertEqual(flag.value as? String, "1")
+    XCTAssertFalse(save.isEnabled)
+    capture("native-site-policy")
+    toggle("site-policy-SITE_MESSAGE", to: false, app: app)
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["未能保存全部设置，请重试"].waitForExistence(timeout: 8))
+    XCTAssertEqual(flag.value as? String, "0")
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    tap(gear, app: app)
+    XCTAssertTrue(flag.waitForExistence(timeout: 10))
+    XCTAssertEqual(flag.value as? String, "0")
+    tap(app.buttons["site-policy-sync"], app: app)
+    XCTAssertTrue(app.staticTexts["同步任务已启动"].waitForExistence(timeout: 8))
+    capture("native-site-sync")
+    let reset = app.buttons["site-policy-reset"]
+    tap(reset, app: app)
+    XCTAssertTrue(app.alerts.buttons["取消"].waitForExistence(timeout: 6))
+    app.alerts.buttons["取消"].tap()
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["ENV SITE_MESSAGE"], 1)
+    XCTAssertEqual(counts["a"]?["ENV COOKIECLOUD_PASSWORD"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["POST api/v1/site/cookiecloud"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/site/reset"] ?? 0, 0)
+    tap(reset, app: app)
+    XCTAssertTrue(app.alerts.buttons["确认重置"].waitForExistence(timeout: 6))
+    app.alerts.buttons["确认重置"].tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let after = try await stats()
+    XCTAssertEqual(after["a"]?["POST api/v1/site/reset"], 1)
+  }
+
+  /// 从站点卡片进入编辑器，验证失败保护、清空、保存回读与仅地址创建。
+  func testNativeSiteEditorRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    try await configure("a", mode: "site-duplicate")
+    tap(app.buttons["native-workspace-sites"], app: app)
+    let card = app.descendants(matching: .any)["native-site-card-3"].firstMatch
+    let listRetry = app.buttons["native-sites-retry"]
+    XCTAssertTrue(listRetry.waitForExistence(timeout: 10))
+    XCTAssertFalse(card.exists)
+    try await configure("a", mode: "ready")
+    tap(listRetry, app: app)
+    let save = app.buttons["native-site-save"]
+    /// 长按真实站点卡片打开系统菜单。
+    func openEditor() {
+      XCTAssertTrue(card.waitForExistence(timeout: 12))
+      card.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5)).press(forDuration: 1.0)
+      let edit = app.buttons["编辑站点"]
+      XCTAssertTrue(edit.waitForExistence(timeout: 6))
+      edit.tap()
+      XCTAssertTrue(save.waitForExistence(timeout: 10))
+    }
+    XCTAssertTrue(card.waitForExistence(timeout: 12))
+    card.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5)).tap()
+    let refresh = app.buttons["native-site-refresh"]
+    XCTAssertTrue(refresh.waitForExistence(timeout: 10))
+    try await configure("a", mode: "settings-save-failed")
+    tap(refresh, app: app)
+    XCTAssertTrue(app.staticTexts["实时刷新失败，请检查站点 Cookie 或代理状态。"].waitForExistence(timeout: 8))
+    try await configure("a", mode: "ready")
+    tap(refresh, app: app)
+    XCTAssertTrue(app.staticTexts["已刷新最新站点流量与做种统计。"].waitForExistence(timeout: 8))
+    let trafficCounts = try await stats()
+    XCTAssertEqual(trafficCounts["a"]?["GET api/v1/site/userdata/3"], 2)
+    XCTAssertEqual(trafficCounts["a"]?["POST api/v1/site/userdata/3"], 2)
+    capture("native-site-traffic")
+    tap(app.buttons["native-site-data-close"], app: app)
+    XCTAssertTrue(refresh.waitForNonExistence(timeout: 8))
+    try await configure("a", mode: "settings-read-failed")
+    openEditor()
+    let retry = app.buttons["native-site-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 8))
+    XCTAssertFalse(save.isEnabled)
+    try await configure("a", mode: "ready")
+    retry.tap()
+    let clear = app.buttons["native-site-clear-apikey"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 10))
+    capture("native-site-basic")
+    reveal(clear, app: app)
+    tap(clear, app: app)
+    let limit = app.switches["native-site-limited"]
+    reveal(limit, app: app)
+    XCTAssertEqual(limit.value as? String, "1")
+    capture("native-site-options")
+    toggle("native-site-limited", to: false, app: app)
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(app.alerts.buttons["好"].waitForExistence(timeout: 10))
+    app.alerts.buttons["好"].tap()
+    let failed = try await settingsWriteSnapshot()
+    XCTAssertTrue(failed.writes.isEmpty)
+    XCTAssertEqual(limit.value as? String, "0")
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let snapshot = try await settingsWriteSnapshot()
+    let row = try XCTUnwrap(snapshot.values["SiteDetail"] as? [String: Any])
+    XCTAssertEqual(row["apikey"] as? String, "")
+    XCTAssertEqual(row["downloader"] as? String, "Offline")
+    XCTAssertEqual((row["note"] as? [String: Any])?["id"] as? Int, 9_007_199_254_740_993)
+    XCTAssertTrue(row["rss"] is NSNull)
+    for key in ["timeout", "limit_interval", "limit_count", "limit_seconds"] {
+      XCTAssertEqual(row[key] as? Int, 0)
+    }
+    openEditor()
+    XCTAssertTrue(app.secureTextFields["native-site-apikey"].waitForExistence(timeout: 8))
+    XCTAssertFalse(clear.exists)
+    reveal(limit, app: app)
+    XCTAssertEqual(limit.value as? String, "0")
+    app.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    tap(app.buttons["native-sites-add"], app: app)
+    let url = app.textFields["native-site-url"]
+    XCTAssertTrue(url.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.textFields["native-site-name"].exists)
+    tap(url, app: app)
+    url.typeText("https://other.example.test")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let created = try await settingsWriteSnapshot()
+    XCTAssertEqual(created.writes.compactMap { $0["key"] as? String }, ["SiteDetail", "SiteNew"])
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/site/3"], 5)
+    XCTAssertEqual(counts["a"]?["PUT api/v1/site"], 2)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 走原生设置页核对库范围、零周期、播放地址清空和失败后的重试回读。
   func testNativeMediaServerSyncRetryAndRoundTrip() async throws {
     continueAfterFailure = false
@@ -6249,8 +6395,14 @@ final class NativeV2EntryTests: XCTestCase {
     }
     let gearBtn = app.buttons["native-more-settings-btn"]
     XCTAssertTrue(gearBtn.waitForExistence(timeout: 8))
-    gearBtn.tap()
-    XCTAssertTrue(app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 10))
+    tap(gearBtn, app: app)
+    let settings = app.scrollViews["native-settings-scroll"]
+    if !settings.waitForExistence(timeout: 2), dismissSystemPasswordSavePromptIfPresent(app),
+      !settings.exists
+    {
+      tap(gearBtn, app: app)
+    }
+    XCTAssertTrue(settings.waitForExistence(timeout: 10))
   }
 
   /// iPhone 底栏、iPad 顶部浮动标签栏与 iPhone Duo 竖向侧边操作区结构不同，统一解析当前平台的原生入口按钮。
@@ -7597,7 +7749,7 @@ final class NativeV2EntryTests: XCTestCase {
   }
 
   private static let priorityScrollIdentifiers: [String] = [
-    "native-task-editor",
+    "site-policy-scroll", "native-site-editor", "native-task-editor",
     "native-user-editor-scroll", "native-downloader-editor-scroll",
     "native-mediaserver-editor-scroll", "native-mediaserver-detail-scroll",
     "native-mediaserver-library-scroll",

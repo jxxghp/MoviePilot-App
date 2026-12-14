@@ -7925,6 +7925,11 @@ export struct HarmonySettingsHubPage {
               Text('账号与绑定').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
               CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
                 Column() {
+                  if (this.resourceSearchEnable && MoviePilotRepository.shared().canManageSites(MoviePilotRepository.shared().settingsSessionGeneration())) {
+                    HarmonySettingsRow({ title: '站点管理', sub: '索引与流量', logoKind: 'site', logoValue: 'site',
+                      onTap: () => this.onOpenSites() })
+                    Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  }
                   HarmonySettingsRow({
                     title: '渠道授权与绑定',
                     sub: '生成 5 分钟机器人绑定码',

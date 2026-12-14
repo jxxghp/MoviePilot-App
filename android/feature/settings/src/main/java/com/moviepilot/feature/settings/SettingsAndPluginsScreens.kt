@@ -261,6 +261,9 @@ fun SettingsHubScreen(
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val siteOwner by repository.globalSearchSession.collectAsState()
+    val siteSession by repository.session.collectAsState()
+    val showSites = resourceSearchEnabled && siteSession == repository.session.value && repository.canManageSites(siteOwner)
 
     var showPasskeySettings by remember { mutableStateOf(false) }
     if (showPasskeySettings) {
@@ -280,7 +283,7 @@ fun SettingsHubScreen(
     var loadedSitesSummary by remember { mutableStateOf(initialSummary != null && resourceSearchEnabled) }
 
     suspend fun loadAll() {
-        val allowSites = repository.resourceSearchEnabled.value
+        val allowSites = repository.canManageSites(siteOwner)
         if (isAdmin) {
             coroutineScope {
                 val statsDef = async { repository.fetchDashboardStats() }
@@ -428,7 +431,7 @@ fun SettingsHubScreen(
                     // 2. 并列快捷磁贴（开启资源搜索时展示 站点管理 / 用户管理 / 渠道授权；关闭时收敛为双列 用户管理 / 渠道授权）
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (resourceSearchEnabled) {
+                            if (showSites) {
                                 QuickTile("站点管理", "$activeSitesCount 启用", Icons.Outlined.Language, colors.success, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenSites)
                             }
                             QuickTile("用户管理", "$usersCount 位成员", Icons.Outlined.Group, colors.accent, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenUsers)
@@ -449,6 +452,9 @@ fun SettingsHubScreen(
                             Text("账号与绑定", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
                             CinematicPanel(padding = 0.dp, showsShadow = false) {
                                 Column {
+                                    if (showSites) {
+                                        SettingsRow(Icons.Outlined.Language, "站点管理", "索引与流量", onOpenSites)
+                                    }
                                     SettingsRow(Icons.Outlined.Key, "渠道授权与绑定", "生成 5 分钟机器人绑定码", onOpenChannelAuth)
                                 }
                             }

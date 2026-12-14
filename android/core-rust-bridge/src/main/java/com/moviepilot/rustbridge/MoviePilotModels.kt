@@ -336,12 +336,6 @@ data class SiteItemDto(
     val joinAt: String = "",
     val updatedDay: String = "",
     val iconUrl: String? = null,
-    val cookie: String = "",
-    val ua: String = "",
-    val rss: String = "",
-    val proxy: Boolean = false,
-    val render: Boolean = false,
-    val rawJson: String = "",
 )
 
 /** 系统配置项：下载器 / 媒体服务器 / 目录映射 / 存储 / 通知渠道 / 规则组。 */

@@ -300,5 +300,8 @@ export { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } f
 
 export { userChannels, userCategories, userFeatures } from './src/main/ets/api/UserFormOptions';
 
+export { SiteDraft, SiteEditor } from './src/main/ets/api/SiteEditor';
 export { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload }
   from './src/main/ets/api/DownloadTaskSettings';
+export { SitePolicy } from './src/main/ets/api/SitePolicy';
+export { siteFields } from './src/main/ets/api/SiteFormOptions';

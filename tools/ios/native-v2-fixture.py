@@ -80,6 +80,18 @@ def agent_processing_parallel_history(session_id):
     return value
 
 
+def site_environment():
+    """合成站点选项仅用于回环测试，不同步外部服务。"""
+    return {
+        "SITE_MESSAGE": True, "SITEDATA_REFRESH_INTERVAL": 6, "SEARCH_RESOURCE_PAGES": 3,
+        "BROWSER_EMULATION": "cloakbrowser", "FLARESOLVERR_URL": None,
+        "SITE_USER_AGENT": None, "OCR_HOST": "https://ocr.example.test",
+        "COOKIECLOUD_ENABLE_LOCAL": False, "COOKIECLOUD_HOST": "https://sync.example.test",
+        "COOKIECLOUD_KEY": None, "COOKIECLOUD_PASSWORD": None, "COOKIECLOUD_AUTH_HEADER": None,
+        "COOKIECLOUD_INTERVAL": 1440, "COOKIECLOUD_BLACKLIST": "",
+    }
+
+
 class NativeFixture(ThreadingHTTPServer):
     """四个部署子路径模拟隔离实例，控制端点只保存合成状态与请求计数。"""
 
@@ -173,6 +185,7 @@ class NativeFixture(ThreadingHTTPServer):
                     }
                 ],
                 "env": {
+                    **site_environment(),
                     "RECOGNIZE_SOURCE": "themoviedb",
                     "SEARCH_SOURCE": "themoviedb",
                     "SCRAP_FOLLOW_TMDB": True,
@@ -435,7 +448,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
                     "agent-processing-true-stop-alias",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
-                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
+                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate", "site-duplicate",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -551,6 +564,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                         }
                     ]
                     profile["env"] = {
+                        **site_environment(),
                         "RECOGNIZE_SOURCE": "themoviedb",
                         "SEARCH_SOURCE": "themoviedb",
                         "SCRAP_FOLLOW_TMDB": True,
@@ -616,6 +630,38 @@ class NativeHandler(BaseHTTPRequestHandler):
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
         name = parts[0] if parts else ""
         endpoint = "/".join(parts[1:])
+        if name in self.server.profiles and (self.command, endpoint) in {
+            ("GET", "api/v1/site/3"), ("PUT", "api/v1/site"), ("POST", "api/v1/site"),
+        }:
+            self.site_editor_endpoint(name, endpoint, body)
+            return
+        if endpoint == "api/v1/site/userdata/3" and self.command in {"GET", "POST"}:
+            if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+                self.reply(403, {"success": False})
+                return
+            with self.server.lock:
+                profile = self.server.profiles[name]
+                profile["counts"][f"{self.command} {endpoint}"] += 1
+                accepted = profile["mode"] != "settings-save-failed"
+            if self.command == "GET":
+                expected = {"page": ["1"], "count": ["90"], "latest_seeding_only": ["true"]}
+                if parse_qs(urlsplit(self.path).query) != expected:
+                    self.reply(422, {"success": False})
+                    return
+            row = {"domain": "synthetic.test", "updated_day": "2026-12-01", "updated_time": "09:00:00",
+                   "upload": 123456789, "download": 200000, "ratio": 617.28, "seeding": 3}
+            self.reply(200, {"success": accepted, "message": "", "data": [row] if self.command == "GET" else row})
+            return
+        if self.command == "POST" and endpoint in {"api/v1/site/reset", "api/v1/site/cookiecloud"}:
+            if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+                self.reply(403, {"success": False})
+                return
+            with self.server.lock:
+                profile = self.server.profiles[name]
+                profile["counts"][f"POST {endpoint}"] += 1
+                allowed = profile["mode"] == "ready"
+            self.reply(200, {"success": allowed, "data": None, "message": ""})
+            return
         task_path = "api/v1/download/" + "a" * 40
         if name in self.server.profiles and (self.command, endpoint) in {
             ("PATCH", task_path), ("POST", task_path + "/classify-source")
@@ -1158,6 +1204,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = [{"name": "电影库", "save_path": "local:/downloads/movies", "download_path": "/downloads/movies"}]
         elif endpoint in {"api/v1/site", "api/v1/site/rss", "api/v1/site/media/music"}:
             value = [{"id": 3, "name": "合成站", "domain": "syn.example.test", "is_active": True, "pri": 1}]
+            if mode == "site-duplicate" and endpoint == "api/v1/site":
+                value = value * 2
         elif re.fullmatch(r"api/v1/site/test/[0-9]+", endpoint):
             value = None
         elif re.fullmatch(r"api/v1/site/icon/[0-9]+", endpoint):
@@ -2322,6 +2370,48 @@ class NativeHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+
+    def site_editor_endpoint(self, name, endpoint, body):
+        """站点列表只含摘要，编辑必须先读完整详情且按业务回执确认保存。"""
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"][f"{self.command} {endpoint}"] += 1
+            mode = profile["mode"]
+            row = profile.setdefault("setting_values", {}).get("SiteDetail", {
+                "id": 3, "name": "合成站", "url": "https://syn.example.test", "domain": "syn.example.test",
+                "pri": 1, "is_active": True, "timeout": 0, "cookie": "fixture", "ua": "demo", "apikey": "demo",
+                "token": "fixture", "filter": "custom", "rss": None, "proxy": 1, "render": 0, "public": 1,
+                "note": {"id": 9007199254740993}, "limit_interval": 60, "limit_count": 3, "limit_seconds": 0,
+                "downloader": "Offline", "extension": 42,
+            })
+        if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(401, {"success": False})
+            return
+        if self.command == "GET":
+            if mode == "settings-read-failed":
+                self.reply(503, {"success": False})
+                return
+            self.reply(200, {"success": True, "message": "", "data": row})
+            return
+        if mode == "settings-save-failed":
+            self.reply(200, {"success": False, "message": "合成保存失败", "data": None})
+            return
+        try:
+            value = json.loads(body)
+            if not isinstance(value, dict) or not value.get("url") or not urlsplit(self.path).path.endswith("/"):
+                raise ValueError()
+            if self.command == "PUT" and (value.get("id") != 3 or not row.keys() <= value.keys()):
+                raise ValueError()
+            if self.command == "POST" and any(key in value for key in ("name", "id", "domain")):
+                raise ValueError()
+        except (ValueError, TypeError):
+            self.reply(422, {"success": False})
+            return
+        key = "SiteDetail" if self.command == "PUT" else "SiteNew"
+        with self.server.lock:
+            profile.setdefault("setting_values", {})[key] = value
+            profile.setdefault("setting_writes", []).append({"key": key, "value": value})
+        self.reply(200, {"success": True, "message": "", "data": None})
 
     def site_userdata_endpoint(self, name):
         """返回站点最新非敏感上/下载量与做种数，供站点卡片展示流量比例图示。"""
