@@ -187,6 +187,32 @@ struct StorageAndChannelSettingsTests {
     #expect(snapshot.orderedConnections.map(\.id) == ["c2", "c1"])
     #expect(snapshot.orderedConnections[0].requiresVerification)
 
+    for (original, replacement) in [
+      (#""id": "c2""#, #""id": "c1""#),
+      (#""connection_id": "c1""#, #""connection_id": "c2""#),
+      (#""revision": 2"#, #""revision": 0"#),
+      (#""revision": 1"#, #""rules": [false], "revision": 1"#),
+      (#""revision": 1"#, #""not_revision": 1"#),
+    ] {
+      let changed = rawJSON.replacingOccurrences(of: original, with: replacement)
+      #expect(throws: (any Error).self) {
+        try JSONDecoder().decode(ChannelSettingsSnapshot.self, from: Data(changed.utf8))
+      }
+    }
+    #expect(throws: (any Error).self) {
+      try JSONDecoder().decode(
+        ChannelConnectionFormSnapshot.self, from: Data(#"{"values":{},"editable_fields":[]}"#.utf8))
+    }
+
+    #expect(ChannelSettingsHelper.selectedTypes(["扩展事件", "订阅"]) == ["订阅", "扩展事件"])
+    for invalid in [
+      #"{"kind":"bound","message_types":[1]}"#,
+      #"{"kind":"bound","message_types":[],"send_time":{}}"#,
+    ] {
+      #expect(throws: (any Error).self) {
+        try JSONDecoder().decode(ChannelNotificationRule.self, from: Data(invalid.utf8))
+      }
+    }
     let filtered = ChannelSettingsHelper.filterEditableProviderConfig(
       ["API_URL": .string("https://api.example.com"), "TELEGRAM_TOKEN": .string("locked")],
       editableFields: ["API_URL"]

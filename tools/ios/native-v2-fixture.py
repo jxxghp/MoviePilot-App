@@ -628,6 +628,12 @@ class NativeHandler(BaseHTTPRequestHandler):
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
         name = parts[0] if parts else ""
         endpoint = "/".join(parts[1:])
+        if name in self.server.profiles and (endpoint.startswith("api/v1/system/notification/template/")
+                or endpoint in {"api/v1/notification/channels", "api/v1/notification/channels/probe/connection",
+                                "api/v1/notification/channels/probe/notification", "api/v1/system/setting/NotificationTemplates",
+                                "api/v1/system/setting/NotificationSwitchs", "api/v1/system/setting/NotificationSendTime"}):
+            self.notice_endpoint(name, endpoint, body)
+            return
         if name in self.server.profiles and endpoint.startswith("api/v1/media/classification/"):
             self.classification_endpoint(name, endpoint, body)
             return
@@ -2394,6 +2400,90 @@ class NativeHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+
+    def notice_endpoint(self, name, endpoint, body):
+        """隔离模板写入和试发。首次写模拟另一管理员修改其他场景，复核后才能保存。"""
+        if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+            self.reply(403, {"success": False, "message": "请求不匹配"})
+            return
+        request = json.loads(body) if body else {}
+        query = parse_qs(urlsplit(self.path).query)
+        command = (self.command, endpoint.removeprefix("api/v1/"))
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"][f"{self.command} {endpoint}"] += 1
+            state = profile.setdefault("notice", {"value": None, "revision": "initial"})
+            expected = {"downloadAdded": {"text": "并发写入"}, "organizeSuccess": {"title": "合成标题"}}
+            rendered = {"valid": True, "empty": False, "errors": [], "message": {"format": "plain", "title": "合成预览"},
+                        "variables": ["title"], "variable_values": {"title": "合成影片"}, "encoded_chunks": [{"text": "合成预览"}]}
+            preview = {"template_type": "organizeSuccess", "template": expected["organizeSuccess"], "channel": "telegram",
+                       "format": "plain", "context": {"record_id": "17"}}
+            connection = {"id": "probe", "name": "合成渠道", "provider": "telegram", "mode": "standard",
+                          "identity_namespace": "test:1", "enabled": True, "revision": 3}
+            route = profile.setdefault("probe_route", {"connection_id": "probe", "identity_namespace": "test:1",
+                                                       "enabled": True, "message_types": ["订阅", "扩展事件"], "revision": 4})
+            if command == ("GET", "notification/channels"):
+                value = {"connections": [connection], "notifications": [route], "interactions": [], "admission_modes": {}}
+            elif command == ("GET", "notification/channels/probe/connection"):
+                value = {"revision": 3, "values": {}, "editable_fields": []}
+            elif command == ("PUT", "notification/channels/probe/notification"):
+                if request != {"enabled": False, "message_types": ["订阅", "扩展事件"], "expected_revision": 4}:
+                    self.reply(400, {"success": False, "message": "范围或版本不符"})
+                    return
+                attempt = profile["counts"][f"PUT {endpoint}"]
+                if attempt == 1:
+                    value = dict(route, connection_id="other", revision=5, enabled=False)
+                elif attempt == 2:
+                    value = dict(route, revision=2, enabled=False)
+                else:
+                    route.update(revision=5, enabled=False)
+                    value = route
+            elif command == ("GET", "system/setting/NotificationSwitchs"):
+                value = {"value": profile.get("notice_switches")}
+            elif command == ("GET", "system/setting/NotificationSendTime"):
+                if profile["counts"][f"GET {endpoint}"] == 1:
+                    self.reply(200, {"success": False, "message": "读取失败"})
+                    return
+                value = {"value": profile.get("notice_time", [{"start": "08:30", "end": "07:00"}, {"start": "12:00:30", "end": "13:00"}])}
+            elif command == ("POST", "system/setting/NotificationSwitchs"):
+                if len(request) != 9 or request[0] != {"type": "资源下载", "action": "user,admin", "missing_user": "admin"}:
+                    self.reply(400, {"success": False, "message": "范围不匹配"})
+                    return
+                profile["notice_switches"] = request
+                value = None
+            elif command == ("POST", "system/setting/NotificationSendTime"):
+                if profile["counts"][f"POST {endpoint}"] == 1 or request != [{"start": "22:00", "end": "07:00"}, {"start": "12:00:30", "end": "13:00"}]:
+                    self.reply(200, {"success": False, "message": "写入失败"})
+                    return
+                profile["notice_time"] = request
+                value = None
+            elif command == ("GET", "system/notification/template/organizeSuccess/context"):
+                value = {"template_type": "organizeSuccess", "configuration": state, "defaults": {"title": "合成标题"},
+                         "source_label": "整理历史", "variables": ["title"]}
+            elif command == ("GET", "system/notification/template/organizeSuccess/context/options") and query == {"page": ["1"], "count": ["20"]}:
+                value = {"items": [{"id": "17", "label": "合成影片", "media_type": "电影"}], "count": 20, "page": 1, "total": 1}
+            elif command == ("POST", "system/setting/NotificationTemplates"):
+                if query != {"expected_revision": [state["revision"]]}:
+                    self.reply(400, {"success": False, "message": "请求不匹配"})
+                    return
+                if state["revision"] == "initial" and request == {"organizeSuccess": expected["organizeSuccess"]}:
+                    state.update(value={"downloadAdded": expected["downloadAdded"]}, revision="remote")
+                    self.reply(409, {"success": False, "message": "请求不匹配"})
+                    return
+                if request != expected or state["revision"] != "remote" or profile.get("notice_previewed"):
+                    self.reply(400, {"success": False, "message": "请求不匹配"})
+                    return
+                state.update(value=request, revision="saved")
+                value = {"previous_revision": "remote", "revision": "saved", "values_redacted": False, "changed": True, "saved_value": request}
+            elif command == ("POST", "system/notification/template/preview") and request == preview and state["revision"] == "saved":
+                profile["notice_previewed"] = True
+                value = rendered
+            elif command == ("POST", "system/notification/template/test") and request == dict(preview, target="all") and profile.pop("notice_previewed", False):
+                value = {"accepted": True, "preview": rendered}
+            else:
+                self.reply(400, {"success": False, "message": "请求不匹配"})
+                return
+            self.reply(200, {"success": True, "message": "", "data": value})
 
     def classification_endpoint(self, name, endpoint, body):
         """要求先校验再分析同一份策略，模拟有基线修订号的真实分类接口。"""

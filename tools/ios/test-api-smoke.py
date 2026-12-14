@@ -71,7 +71,7 @@ def main():
              "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
-        supported = tests + ["testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
+        supported = tests + ["testNativeChannelDraftOwnership", "testNativeGlobalNoticeRecovery", "testNativeNoticeTemplateRoundTrip", "testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
                              "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",

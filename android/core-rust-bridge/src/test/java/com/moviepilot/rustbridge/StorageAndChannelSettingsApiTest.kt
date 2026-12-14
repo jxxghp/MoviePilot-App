@@ -352,10 +352,10 @@ class StorageAndChannelSettingsApiTest {
             assertTrue(switches.any { it.type == "智能体" })
             assertTrue(repo.saveNotificationSwitches(switches).getOrThrow())
 
-            val time = repo.fetchNotificationTime().getOrThrow()
+            val time = repo.fetchNotificationSchedule(repo.captureGlobalSearchSession()).getOrThrow().single()
             assertEquals("09:00", time.start)
             assertEquals("22:30", time.end)
-            assertTrue(repo.saveNotificationTime(NotificationTimeConfigDto("08:00", "23:00")).getOrThrow())
+            assertTrue(repo.saveNotificationSchedule(listOf(NotificationTimeConfigDto("08:00", "23:00")), repo.captureGlobalSearchSession()).getOrThrow())
 
             // 绑定指令格式必须为 "绑定账号 <code>"
             val binding = repo.generateChannelBindingCode().getOrThrow()

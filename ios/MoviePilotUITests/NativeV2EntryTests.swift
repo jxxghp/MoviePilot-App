@@ -5585,6 +5585,141 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(saved.count, 4)
   }
 
+  /// 错位和过期回执都不确认，成功后仍保留连接标签的未保存输入。
+  func testNativeChannelDraftOwnership() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-hub-notifications"], app: app)
+    let card = app.buttons["native-channel-card-probe"]
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    tap(card, app: app)
+    let name = app.textFields["native-channel-name"]
+    XCTAssertTrue(name.waitForExistence(timeout: 10))
+    replacePlainText(name, with: "Draft", app: app)
+    let tabs = app.segmentedControls["native-channel-editor-tabs"]
+    tap(tabs.buttons["通知管理"], app: app)
+    toggle("native-channel-notify", to: false, app: app)
+    let save = app.buttons["native-channel-save"]
+    for _ in 0..<2 {
+      tap(save, app: app)
+      XCTAssertTrue(app.staticTexts["回执与当前连接不符，草稿已保留。"].waitForExistence(timeout: 10))
+      XCTAssertEqual(app.switches["native-channel-notify"].value as? String, "0")
+    }
+    capture("channel-mismatch")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["通知管理配置已保存。"].waitForExistence(timeout: 10))
+    tap(tabs.buttons["连接配置"], app: app)
+    XCTAssertEqual(name.value as? String, "Draft")
+    capture("channel-other-draft")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["PUT api/v1/notification/channels/probe/notification"], 3)
+    XCTAssertNil(counts["a"]?["PUT api/v1/notification/channels/probe/connection"])
+  }
+
+  /// 先读取失败再部分保存，验证保留输入和只重试未成功的时间项。
+  func testNativeGlobalNoticeRecovery() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-hub-notifications"], app: app)
+    let entry = app.buttons["native-sysmod-notification-global-card"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    tap(entry, app: app)
+    let save = app.buttons["global-notice-save"]
+    let retry = app.buttons["global-notice-retry"]
+    let start = app.textFields["global-notice-start"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertFalse(start.exists)
+    tap(retry, app: app)
+    XCTAssertTrue(start.waitForExistence(timeout: 10))
+    XCTAssertEqual(start.value as? String, "08:30")
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertEqual(app.textFields["global-notice-start-1"].value as? String, "12:00:30")
+    tap(app.buttons["global-notice-add"], app: app)
+    XCTAssertTrue(save.isEnabled)
+    tap(app.buttons["global-notice-remove-2"], app: app)
+    XCTAssertFalse(save.isEnabled)
+    tap(app.buttons["global-notice-scope-0"], app: app)
+    tap(app.buttons["操作用户与管理员"], app: app)
+    replacePlainText(start, with: "22:00", app: app)
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["通知范围已保存，发送时段未确认，请核对后重试。"].waitForExistence(timeout: 10))
+    XCTAssertEqual(start.value as? String, "22:00")
+    XCTAssertTrue(save.isEnabled)
+    capture("global-notice-partial")
+    tap(save, app: app)
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    tap(entry, app: app)
+    XCTAssertTrue(start.waitForExistence(timeout: 10))
+    XCTAssertEqual(start.value as? String, "22:00")
+    XCTAssertFalse(save.isEnabled)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/NotificationSwitchs"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/NotificationSendTime"], 2)
+    XCTAssertEqual(app.textFields["global-notice-start-1"].value as? String, "12:00:30")
+    capture("global-notice-readback")
+  }
+
+  /// 无记录保存、并发修订后保留标题、重开与独立预览试发均走原生界面。
+  func testNativeNoticeTemplateRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-hub-notifications"], app: app)
+    let entry = app.buttons["native-notice-templates"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    tap(entry, app: app)
+    let scene = app.buttons["notice-scene-organizeSuccess"]
+    XCTAssertTrue(scene.waitForExistence(timeout: 10))
+    tap(scene, app: app)
+    let save = app.buttons["notice-save"]
+    let title = app.textViews["notice-editor-title"]
+    XCTAssertTrue(app.switches["notice-toggle-title"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    toggle("notice-toggle-title", to: true, app: app)
+    XCTAssertEqual(title.value as? String, "合成标题")
+    tap(save, app: app)
+    let reload = app.buttons["读取最新版本"]
+    XCTAssertTrue(reload.waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    tap(reload, app: app)
+    let keep = app.buttons["保留本地草稿"]
+    XCTAssertTrue(keep.waitForExistence(timeout: 10))
+    tap(keep, app: app)
+    app.alerts.buttons["确认"].tap()
+    XCTAssertEqual(title.value as? String, "合成标题")
+    tap(save, app: app)
+    let feedback = app.staticTexts["notice-feedback"]
+    XCTAssertTrue(feedback.waitForExistence(timeout: 10))
+    XCTAssertEqual(feedback.label, "通知模板已保存")
+    XCTAssertFalse(save.isEnabled)
+    capture("notice-saved")
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(scene, app: app)
+    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    XCTAssertEqual(title.value as? String, "合成标题")
+    tap(app.buttons["选择记录"], app: app)
+    tap(app.buttons["notice-search"], app: app)
+    tap(app.buttons["notice-select-17"], app: app)
+    let send = app.buttons["notice-test"]
+    reveal(send, app: app)
+    XCTAssertFalse(send.isEnabled)
+    tap(app.buttons["notice-preview"], app: app)
+    XCTAssertTrue(app.staticTexts["合成预览"].waitForExistence(timeout: 10))
+    capture("notice-preview")
+    tap(send, app: app)
+    app.alerts.buttons["确认"].tap()
+    reveal(feedback, app: app)
+    XCTAssertEqual(feedback.label, "试发已受理")
+    reveal(send, app: app)
+    XCTAssertFalse(send.isEnabled)
+  }
+
   /// 真实菜单验证清空电影模板、选择来源以及挂载盘开关分别提交，重开使用回读结果。
   func testNativeDirectoryOptionsReadback() async throws {
     continueAfterFailure = false

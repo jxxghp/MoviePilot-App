@@ -96,6 +96,7 @@ struct NativeSystemModulesPage: View {
   @State private var feedbackIsError = false
   @State private var editingChannelTarget: ChannelEditorTarget?
   @State private var showsChannelCreate = false
+  @State private var showsTemplates = false
   @State private var showsGlobalNotificationSettings = false
   @State private var pendingDeleteChannel: ChannelDeleteTarget?
   @State private var showsStorageCreate = false
@@ -161,6 +162,9 @@ struct NativeSystemModulesPage: View {
           }
           Task { await reloadChannelSettings() }
         }
+      }
+      .sheet(isPresented: $showsTemplates) {
+        NativeNoticeTemplates(session: session)
       }
       .sheet(isPresented: $showsGlobalNotificationSettings) {
         NativeGlobalNotificationSettingsSheet(session: session) { message in
@@ -1141,6 +1145,22 @@ struct NativeSystemModulesPage: View {
       .buttonStyle(.plain)
       .accessibilityIdentifier("native-sysmod-notification-global-card")
 
+      if session.user.isSuperuser {
+        Button { showsTemplates = true } label: {
+          CinematicPanel(padding: 12) {
+            HStack(spacing: 8) {
+              Image(systemName: "doc.text").foregroundStyle(NativeTheme.brand)
+              Text("通知模板").font(.subheadline.weight(.semibold))
+              Spacer(minLength: 0)
+              Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary.opacity(0.55))
+            }
+          }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-notice-templates")
+      }
+
       sectionHeader("消息渠道连接", count: orderedConnections.count)
       if orderedConnections.isEmpty {
         emptyCard("暂无共享消息渠道连接，点击右上角「+」新建连接。")
@@ -1220,6 +1240,7 @@ struct NativeSystemModulesPage: View {
       }
     }
     .buttonStyle(.plain)
+    .accessibilityIdentifier("native-channel-card-\(conn.id)")
     .contextMenu {
       Button {
         editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .connection)

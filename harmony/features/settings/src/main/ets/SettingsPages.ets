@@ -2331,6 +2331,9 @@ export struct HarmonySettingsHubPage {
   @State private showDownloadersSheet: boolean = false;
   @State private showMediaServersSheet: boolean = false;
   @State private showDirectoriesSheet: boolean = false;
+  @State private noticeOwner: number = -1;
+  @State private noticeBusy: boolean = false;
+  @State private noticeChanged: boolean = false;
   @State private showNotificationsSheet: boolean = false;
   @State private showNotifEditorSheet: boolean = false;
   @State private showPlaybackSheet: boolean = false;
@@ -5940,9 +5943,30 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 绑定打开渠道页时的实例，重置上次弹窗的关闭保护。 */
+  private openNotifications(): void {
+    const repo = MoviePilotRepository.shared();
+    this.noticeOwner = repo.settingsSessionGeneration();
+    if (!repo.canConfigureSystem(this.noticeOwner)) { return; }
+    this.noticeBusy = false;
+    this.noticeChanged = false;
+    this.showNotificationsSheet = true;
+  }
+
+  /** 系统侧滑和下拉均保护未提交的通知草稿。 */
+  private dismissNotifications(action: DismissSheetAction): void {
+    if (this.noticeBusy) { return; }
+    if (!this.noticeChanged) { action.dismiss(); return; }
+    this.getUIContext().showAlertDialog({ title: '放弃当前修改？', message: '关闭后将失去本次修改。',
+      primaryButton: { value: '继续编辑', action: () => {} },
+      secondaryButton: { value: '放弃', action: () => { if (!this.noticeBusy) { action.dismiss(); } } } });
+  }
+
+  /** 所有渠道子页复用同一个系统弹层。 */
   @Builder
   notificationsSheetBuilder() {
     ChannelSettingsSheet({
+      owner: this.noticeOwner, music: this.musicEnabled, noticeBusy: $noticeBusy, noticeChanged: $noticeChanged,
       resourceSearchEnable: this.resourceSearchEnable,
       onClose: () => { this.showNotificationsSheet = false; },
       onChanged: (next: MpChannelSettings) => {
@@ -8389,7 +8413,7 @@ export struct HarmonySettingsHubPage {
                     loadingSub: this.loadingSummary,
                     logoKind: 'notification',
                     logoValue: this.primaryNotificationType(),
-                    onTap: () => { this.showNotificationsSheet = true; }
+                    onTap: () => { this.openNotifications(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                 }
@@ -8621,6 +8645,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showNotificationsSheet, this.notificationsSheetBuilder(), {
+        onWillDismiss: (action: DismissSheetAction) => { this.dismissNotifications(action); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

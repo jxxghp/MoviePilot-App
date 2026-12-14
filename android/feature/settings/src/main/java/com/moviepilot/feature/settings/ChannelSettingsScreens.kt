@@ -104,7 +104,8 @@ import com.moviepilot.rustbridge.NotificationRouteDto
 import com.moviepilot.rustbridge.NotificationRuleAccountDto
 import com.moviepilot.rustbridge.NotificationRuleDto
 import com.moviepilot.rustbridge.NotificationSendTimeDto
-import com.moviepilot.rustbridge.NotificationSwitchConfigDto
+import com.moviepilot.rustbridge.NoticeSettings
+import com.moviepilot.rustbridge.validNoticeTime
 import com.moviepilot.rustbridge.NotificationTimeConfigDto
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -312,6 +313,18 @@ fun NotificationsSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
+    val templateOwner by repository.globalSearchSession.collectAsState()
+    val canEditTemplates = repository.canConfigureSystem(templateOwner)
+    androidx.compose.runtime.key(templateOwner) {
+        if (canEditTemplates) ChannelSettingsContent(repository, templateOwner, onBack)
+        else LaunchedEffect(Unit) { onBack() }
+    }
+}
+
+/** 弹窗和所有关联草稿只归属当前管理员会话。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwner: Any, onBack: () -> Unit) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -324,16 +337,24 @@ fun NotificationsSettingsScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
 
     var showAddSheet by remember { mutableStateOf(false) }
+    var showTemplates by remember(templateOwner) { mutableStateOf(false) }
     var showGlobalSettings by remember { mutableStateOf(false) }
     var editorTarget by remember { mutableStateOf<Pair<ChannelConnectionInfoDto, Int>?>(null) }
     var deletingTarget by remember { mutableStateOf<Pair<ChannelConnectionInfoDto, ChannelConnectionReferencesDto?>?>(null) }
     var loadingDeleteRefs by remember { mutableStateOf(false) }
 
+    /** 读取通知渠道，必要时打开指定连接的配置页。 */
     suspend fun reload(openConnectionId: String? = null, openTab: Int = 0) {
         loadError = null
         repository.fetchChannelSettings()
             .onSuccess { loaded ->
                 settings = loaded
+                editorTarget?.first?.let { previous ->
+                    if (loaded.connections.none { it.id == previous.id && it.identityNamespace == previous.identityNamespace }) {
+                        editorTarget = null
+                        snackbar?.showSnackbar("连接已变化，请重新打开")
+                    }
+                }
                 if (!openConnectionId.isNullOrBlank()) {
                     loaded.connections.firstOrNull { it.id == openConnectionId }?.let { conn ->
                         editorTarget = conn to openTab
@@ -352,6 +373,7 @@ fun NotificationsSettingsScreen(
         settings?.orderedConnections("notification").orEmpty()
     }
 
+    /** 删除前展示当前连接的使用情况。 */
     fun requestDeleteConnection(conn: ChannelConnectionInfoDto) {
         loadingDeleteRefs = true
         scope.launch {
@@ -361,6 +383,7 @@ fun NotificationsSettingsScreen(
         }
     }
 
+    /** 按当前通知顺序调整共享连接位置。 */
     fun moveConnection(index: Int, delta: Int) {
         val currentSettings = settings ?: return
         val currentIds = orderedConnections.map { it.id }
@@ -437,6 +460,12 @@ fun NotificationsSettingsScreen(
                             selected = false,
                             icon = Icons.Rounded.NotificationsActive,
                             onClick = { showGlobalSettings = true },
+                        )
+                        NativeAdaptivePill(
+                            title = "通知模板",
+                            selected = false,
+                            icon = Icons.Rounded.Edit,
+                            onClick = { showTemplates = true },
                         )
                         NativeAdaptivePill(
                             title = "新增渠道连接",
@@ -622,9 +651,13 @@ fun NotificationsSettingsScreen(
         }
     }
 
+    if (showTemplates) {
+        NoticeTemplatesSheet(repository, templateOwner) { showTemplates = false }
+    }
     if (showGlobalSettings) {
         GlobalNotificationSettingsSheet(
             repository = repository,
+            owner = templateOwner,
             resourceSearchEnabled = resourceSearchEnabled,
             onDismiss = { showGlobalSettings = false },
             onSaved = { msg -> scope.launch { snackbar?.showSnackbar(msg) } },
@@ -651,6 +684,7 @@ fun NotificationsSettingsScreen(
         val currentSettings = settings ?: return@let
         ChannelEditorSheet(
             repository = repository,
+            owner = templateOwner,
             settings = currentSettings,
             connection = conn,
             initialTab = initialTab,
@@ -663,13 +697,7 @@ fun NotificationsSettingsScreen(
                     snackbar?.showSnackbar(msg)
                 }
             },
-            onConflict = { msg ->
-                editorTarget = null
-                scope.launch {
-                    reload()
-                    snackbar?.showSnackbar(msg)
-                }
-            },
+            onConflict = { scope.launch { reload() } },
         )
     }
 
@@ -738,28 +766,44 @@ fun NotificationsSettingsScreen(
 @Composable
 private fun GlobalNotificationSettingsSheet(
     repository: MoviePilotRepository,
+    owner: Any,
     resourceSearchEnabled: Boolean,
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
+    var baseline by remember { mutableStateOf<NoticeSettings?>(null) }
     var switches by remember { mutableStateOf(MoviePilotRepository.DEFAULT_NOTIFICATION_SWITCHES) }
-    var sendTime by remember { mutableStateOf(NotificationTimeConfigDto()) }
+    var sendTime by remember { mutableStateOf(listOf(NotificationTimeConfigDto())) }
     var isLoading by remember { mutableStateOf(true) }
+    var attempt by remember { mutableIntStateOf(0) }
     var savingSwitches by remember { mutableStateOf(false) }
     var savingTime by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        repository.fetchNotificationSwitches().onSuccess { switches = it }
-        repository.fetchNotificationTime().onSuccess { sendTime = it }
+    var discard by remember { mutableStateOf(false) }
+    val busy = savingTime || savingSwitches
+    val changed = baseline?.let { switches != it.switches || sendTime != it.time } == true
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { next ->
+        if (next != androidx.compose.material3.SheetValue.Hidden) true
+        else if (savingTime || savingSwitches) false
+        else if (baseline?.let { switches != it.switches || sendTime != it.time } == true) { discard = true; false }
+        else true
+    })
+    LaunchedEffect(attempt) {
+        isLoading = true
+        runCatching { NoticeSettings.load(repository, owner) }.onSuccess {
+            switches = it.switches
+            sendTime = it.time
+            baseline = it
+        }
         isLoading = false
     }
+    if (discard) PolicyConfirm("放弃当前修改？", { discard = false }, onDismiss)
+    val current = baseline
+    val timeValid = sendTime.all { it.validNoticeTime() }
 
-    val timeValid = CLOCK_REGEX.matches(sendTime.start.trim()) && CLOCK_REGEX.matches(sendTime.end.trim())
-
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -767,46 +811,35 @@ private fun GlobalNotificationSettingsSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("全局通知设置", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("全局通知设置", Modifier.weight(1f), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                TextButton(enabled = !busy, onClick = { if (changed) discard = true else onDismiss() }) { Text("关闭") }
+            }
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colors.accent)
                 }
+            } else if (current == null) {
+                Text("读取全局通知设置失败", color = colors.danger)
+                TextButton(onClick = { attempt++ }) { Text("重试") }
             } else {
                 Text("全局消息通知范围（共 ${switches.count { resourceSearchEnabled || it.type != "站点" }} 类）", color = colors.textSecondary, fontSize = 13.sp)
                 switches.forEachIndexed { idx, item ->
                     if (!resourceSearchEnabled && item.type == "站点") return@forEachIndexed
-                    val selectedScopes = remember(item.action) {
-                        item.action.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                    }
-                    val hasUserScope = "user" in selectedScopes
+                    val selected = if (item.action == "admin,user") "user,admin" else item.action
+                    val hasUserScope = selected.split(",").any { it.trim() == "user" }
                     CinematicPanel(padding = 12.dp, showsShadow = false) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(item.type, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("all" to "所有用户", "admin" to "管理员", "user" to "操作用户", "" to "关闭").forEach { (key, label) ->
-                                    val isSel = if (key.isEmpty()) selectedScopes.isEmpty()
-                                    else if (key == "all") "all" in selectedScopes
-                                    else key in selectedScopes
-                                    NativeAdaptivePill(
-                                        title = label,
-                                        selected = isSel,
-                                        onClick = {
-                                            val nextAction = when {
-                                                key.isEmpty() -> ""
-                                                key == "all" -> "all"
-                                                else -> {
-                                                    val base = selectedScopes - "all"
-                                                    val toggled = if (key in base) base - key else base + key
-                                                    listOf("admin", "user").filter { it in toggled }.joinToString(",")
-                                                }
-                                            }
-                                            switches = switches.toMutableList().also { list ->
-                                                list[idx] = item.copy(action = nextAction)
-                                            }
-                                        },
-                                    )
+                                listOf("user" to "仅操作用户", "admin" to "仅管理员", "user,admin" to "操作用户与管理员", "all" to "所有用户").forEach { (key, label) ->
+                                    NativeAdaptivePill(title = label, selected = key == selected, onClick = {
+                                        if (!busy) switches = switches.toMutableList().also { it[idx] = item.copy(action = key) }
+                                    })
                                 }
+                            }
+                            if (selected !in listOf("all", "user", "admin", "user,admin")) {
+                                Text("原有范围 " + item.action, color = colors.textSecondary, fontSize = 12.sp)
                             }
                             if (hasUserScope) {
                                 Row(
@@ -819,7 +852,7 @@ private fun GlobalNotificationSettingsSheet(
                                         title = "回退管理员",
                                         selected = item.missingUser != "skip",
                                         onClick = {
-                                            switches = switches.toMutableList().also { list ->
+                                            if (!busy) switches = switches.toMutableList().also { list ->
                                                 list[idx] = item.copy(missingUser = "admin")
                                             }
                                         },
@@ -828,7 +861,7 @@ private fun GlobalNotificationSettingsSheet(
                                         title = "跳过发送",
                                         selected = item.missingUser == "skip",
                                         onClick = {
-                                            switches = switches.toMutableList().also { list ->
+                                            if (!busy) switches = switches.toMutableList().also { list ->
                                                 list[idx] = item.copy(missingUser = "skip")
                                             }
                                         },
@@ -840,14 +873,16 @@ private fun GlobalNotificationSettingsSheet(
                 }
 
                 Button(
-                    enabled = !savingSwitches,
+                    enabled = !busy && switches != current.switches,
                     onClick = {
                         savingSwitches = true
                         errorMsg = null
                         scope.launch {
-                            val ok = repository.saveNotificationSwitches(switches).getOrDefault(false)
+                            runCatching { current.saveSwitches(switches) }.onSuccess {
+                                baseline = it
+                                onSaved("已保存全局消息开关")
+                            }.onFailure { errorMsg = "消息范围保存未确认，草稿已保留，请核对远端设置" }
                             savingSwitches = false
-                            if (ok) onSaved("已保存全局消息开关") else errorMsg = "保存消息开关失败"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
@@ -857,22 +892,30 @@ private fun GlobalNotificationSettingsSheet(
 
                 HorizontalDivider(color = colors.divider)
 
-                NativeFormSection(title = "全局发送时段（HH:MM，起止相同表示全天）") {
-                    NativeFormInputRow(
-                        label = "开始时间",
-                        value = sendTime.start,
-                        onValueChange = { sendTime = sendTime.copy(start = it) },
-                        placeholder = "00:00",
-                        monospace = true,
-                    )
-                    NativeFormDivider()
-                    NativeFormInputRow(
-                        label = "结束时间",
-                        value = sendTime.end,
-                        onValueChange = { sendTime = sendTime.copy(end = it) },
-                        placeholder = "23:59",
-                        monospace = true,
-                    )
+                sendTime.forEachIndexed { index, window ->
+                    NativeFormSection(title = "发送时段 " + (index + 1) + "（系统时区）") {
+                        NativeFormInputRow(
+                            label = "开始时间", value = window.start,
+                            onValueChange = { value ->
+                                if (!busy) sendTime = sendTime.mapIndexed { i, item -> if (i == index) item.copy(start = value) else item }
+                            }, placeholder = "00:00", monospace = true,
+                        )
+                        NativeFormDivider()
+                        NativeFormInputRow(
+                            label = "结束时间", value = window.end,
+                            onValueChange = { value ->
+                                if (!busy) sendTime = sendTime.mapIndexed { i, item -> if (i == index) item.copy(end = value) else item }
+                            }, placeholder = "23:59", monospace = true,
+                        )
+                        if (sendTime.size > 1) {
+                            TextButton(enabled = !busy, onClick = { sendTime = sendTime.filterIndexed { i, _ -> i != index } }) {
+                                Text("移除时段", color = colors.danger)
+                            }
+                        }
+                    }
+                }
+                TextButton(enabled = !busy, onClick = { sendTime = sendTime + NotificationTimeConfigDto("08:00", "18:00") }) {
+                    Text("添加时段")
                 }
                 if (!timeValid) {
                     Text("时间格式须为 24 小时制 HH:MM（例如 08:00）", color = colors.danger, fontSize = 12.sp)
@@ -880,14 +923,17 @@ private fun GlobalNotificationSettingsSheet(
                 errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
 
                 Button(
-                    enabled = !savingTime && timeValid,
+                    enabled = !busy && timeValid && sendTime != current.time,
                     onClick = {
                         savingTime = true
                         errorMsg = null
                         scope.launch {
-                            val ok = repository.saveNotificationTime(sendTime).getOrDefault(false)
+                            runCatching { current.saveTime(sendTime) }.onSuccess {
+                                baseline = it
+                                sendTime = it.time
+                                onSaved("已保存全局发送时段")
+                            }.onFailure { errorMsg = "时段保存未确认，草稿已保留，请核对远端设置" }
                             savingTime = false
-                            if (ok) onSaved("已保存全局发送时段") else errorMsg = "保存发送时段失败"
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
@@ -1074,6 +1120,7 @@ private fun AddChannelConnectionSheet(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ChannelEditorSheet(
+    owner: Any,
     repository: MoviePilotRepository,
     settings: ChannelSettingsDto,
     connection: ChannelConnectionInfoDto,
@@ -1082,7 +1129,7 @@ private fun ChannelEditorSheet(
     onDismiss: () -> Unit,
     onRequestDelete: () -> Unit,
     onMutated: (String) -> Unit,
-    onConflict: (String) -> Unit,
+    onConflict: () -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
@@ -1117,8 +1164,13 @@ private fun ChannelEditorSheet(
 
     LaunchedEffect(connection.id) {
         loadingForm = true
-        repository.fetchChannelConnectionForm(connection.id)
+        repository.fetchChannelConnectionForm(connection.id, owner)
             .onSuccess { form ->
+                if (form.revision != latestConn.revision) {
+                    connError = "连接已变化，请重新打开核对"
+                    onConflict()
+                    return@onSuccess
+                }
                 connForm = form
                 connRevision = form.revision
                 form.values["WECHAT_MODE"]?.asFormString()?.takeIf { it.isNotBlank() }?.let { connWechatMode = it }
@@ -1130,7 +1182,7 @@ private fun ChannelEditorSheet(
 
     // ---- Tab 1: 通知管理独立草稿 ----
     var routeEnabled by remember(connection.id) { mutableStateOf(latestRoute?.enabled ?: true) }
-    var routeRevision by remember(connection.id) { mutableIntStateOf(latestRoute?.revision ?: 1) }
+    var routeRevision by remember(connection.id) { mutableIntStateOf(latestRoute?.revision ?: 0) }
     var routeUsesRules by remember(connection.id) { mutableStateOf(latestRoute?.rules != null) }
     var routeRules by remember(connection.id) { mutableStateOf(latestRoute?.rules.orEmpty()) }
     var routeMessageTypes by remember(connection.id) { mutableStateOf(latestRoute?.messageTypes.orEmpty().toSet()) }
@@ -1147,7 +1199,7 @@ private fun ChannelEditorSheet(
 
     // ---- Tab 2: 交互管理独立草稿 ----
     var interEnabled by remember(connection.id) { mutableStateOf(latestInteraction?.enabled ?: false) }
-    var interRevision by remember(connection.id) { mutableIntStateOf(latestInteraction?.revision ?: 1) }
+    var interRevision by remember(connection.id) { mutableIntStateOf(latestInteraction?.revision ?: 0) }
     var admission by remember(connection.id) { mutableStateOf(latestInteraction?.admission ?: "manual") }
     var admissionRules by remember(connection.id) { mutableStateOf(latestInteraction?.admissionRules.orEmpty()) }
     var autoDownload by remember(connection.id) { mutableStateOf(latestInteraction?.autoDownload ?: "off") }
@@ -1161,8 +1213,9 @@ private fun ChannelEditorSheet(
     var editingDownloadRule by remember { mutableStateOf<Pair<Int?, InteractionMatchDto>?>(null) }
     var savingInter by remember(connection.id) { mutableStateOf(false) }
     var interError by remember(connection.id) { mutableStateOf<String?>(null) }
+    val writing = savingConn || rotatingCred || rotatingAppPush || savingRoute || savingInter
 
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = { if (!writing) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1302,12 +1355,12 @@ private fun ChannelEditorSheet(
                             )
                         }
                         OutlinedButton(
-                            enabled = !rotatingCred && rotateSecret.trim().isNotEmpty(),
+                            enabled = !writing && connForm != null && rotateSecret.trim().isNotEmpty(),
                             onClick = {
                                 rotatingCred = true
                                 connError = null
                                 scope.launch {
-                                    repository.rotateChannelCredential(latestConn.id, rotateSecret.trim(), connRevision)
+                                    repository.rotateChannelCredential(latestConn.id, rotateSecret.trim(), connRevision, owner, latestConn.identityNamespace)
                                         .onSuccess { updated ->
                                             rotatingCred = false
                                             connRevision = updated.revision
@@ -1317,7 +1370,8 @@ private fun ChannelEditorSheet(
                                         .onFailure { err ->
                                             rotatingCred = false
                                             if (err is ChannelApiConflictException) {
-                                                onConflict(err.message ?: "连接已被其他操作修改，已刷新")
+                                                connError = "配置已变化，草稿已保留，请返回后重新打开核对"
+                                                onConflict()
                                             } else {
                                                 connError = err.message ?: "轮换凭据失败"
                                                 onMutated(connError!!)
@@ -1333,12 +1387,12 @@ private fun ChannelEditorSheet(
                     // AppPush 实例凭据轮换
                     if (latestConn.provider == "apppush" && latestConn.enabled && connFieldDraft["PUSH_RELAY_KEY"].isNullOrBlank()) {
                         OutlinedButton(
-                            enabled = !rotatingAppPush,
+                            enabled = !writing && connForm != null,
                             onClick = {
                                 rotatingAppPush = true
                                 connError = null
                                 scope.launch {
-                                    repository.rotateAppPushInstance(latestConn.name)
+                                    repository.rotateAppPushInstance(latestConn.name, owner)
                                         .onSuccess { msg ->
                                             rotatingAppPush = false
                                             onMutated(msg)
@@ -1369,6 +1423,7 @@ private fun ChannelEditorSheet(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (settings.canDeleteConnections) {
                             Button(
+                                enabled = !writing,
                                 onClick = onRequestDelete,
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.16f), contentColor = colors.danger),
                                 shape = CircleShape,
@@ -1380,7 +1435,7 @@ private fun ChannelEditorSheet(
                             }
                         }
                         Button(
-                            enabled = !savingConn && connName.trim().isNotEmpty(),
+                            enabled = connForm != null && !loadingForm && !writing && connName.trim().isNotEmpty(),
                             onClick = {
                                 savingConn = true
                                 connError = null
@@ -1402,6 +1457,7 @@ private fun ChannelEditorSheet(
                                         }
                                     } else null
                                     repository.updateChannelConnection(
+                                        owner = owner, identity = latestConn.identityNamespace,
                                         connectionId = latestConn.id,
                                         name = connName.trim(),
                                         enabled = connEnabled,
@@ -1416,7 +1472,8 @@ private fun ChannelEditorSheet(
                                     }.onFailure { err ->
                                         savingConn = false
                                         if (err is ChannelApiConflictException) {
-                                            onConflict(err.message ?: "连接配置存在并发冲突，已自动刷新")
+                                            connError = "配置已变化，草稿已保留，请返回后重新打开核对"
+                                            onConflict()
                                         } else {
                                             connError = err.message ?: "保存连接配置失败"
                                         }
@@ -1561,16 +1618,17 @@ private fun ChannelEditorSheet(
                     routeError?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
 
                     Button(
-                        enabled = !savingRoute,
+                        enabled = routeRevision > 0 && latestRoute != null && latestRoute.identityNamespace == latestConn.identityNamespace && !writing,
                         onClick = {
                             savingRoute = true
                             routeError = null
                             scope.launch {
                                 repository.updateNotificationRoute(
+                                    owner = owner, identity = latestConn.identityNamespace,
                                     connectionId = latestConn.id,
                                     enabled = routeEnabled,
                                     expectedRevision = routeRevision,
-                                    messageTypes = if (routeUsesRules) null else ALL_NOTIFICATION_MESSAGE_TYPES.filter { it in routeMessageTypes },
+                                    messageTypes = if (routeUsesRules) null else routeMessageTypes.toList(),
                                     rules = if (routeUsesRules) routeRules else null,
                                 ).onSuccess { updated ->
                                     savingRoute = false
@@ -1579,7 +1637,8 @@ private fun ChannelEditorSheet(
                                 }.onFailure { err ->
                                     savingRoute = false
                                     if (err is ChannelApiConflictException) {
-                                        onConflict(err.message ?: "通知配置存在并发冲突，已自动刷新")
+                                        routeError = "配置已变化，草稿已保留，请返回后重新打开核对"
+                                        onConflict()
                                     } else {
                                         routeError = err.message ?: "保存通知路由失败"
                                     }
@@ -1804,7 +1863,7 @@ private fun ChannelEditorSheet(
                     interError?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
 
                     Button(
-                        enabled = !savingInter,
+                        enabled = interRevision > 0 && latestInteraction != null && latestInteraction.identityNamespace == latestConn.identityNamespace && !writing,
                         onClick = {
                             savingInter = true
                             interError = null
@@ -1816,6 +1875,7 @@ private fun ChannelEditorSheet(
                                     }
                                 } else null
                                 repository.updateInteractionPolicy(
+                                    owner = owner, identity = latestConn.identityNamespace,
                                     connectionId = latestConn.id,
                                     enabled = interEnabled,
                                     expectedRevision = interRevision,
@@ -1831,7 +1891,8 @@ private fun ChannelEditorSheet(
                                 }.onFailure { err ->
                                     savingInter = false
                                     if (err is ChannelApiConflictException) {
-                                        onConflict(err.message ?: "交互策略存在并发冲突，已自动刷新")
+                                        interError = "配置已变化，草稿已保留，请返回后重新打开核对"
+                                        onConflict()
                                     } else {
                                         interError = err.message ?: "保存交互策略失败"
                                     }
