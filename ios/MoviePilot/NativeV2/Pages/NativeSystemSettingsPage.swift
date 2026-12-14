@@ -1326,30 +1326,36 @@ struct NativeServerUpdateSheet: View {
   @State private var pollTask: Task<Void, Never>?
   @State private var notesExpanded = false
 
+  /// 复用全局流光玻璃弹窗底面与透明导航栏，与设置中心其余原生弹窗视觉一致。
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          if let toast {
-            banner(toast, isError: false)
+      ZStack {
+        CinematicBackground()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            if let toast {
+              banner(toast, isError: false)
+            }
+            unifiedCard
+            Text("状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 4)
           }
-          unifiedCard
-          Text("状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
+          .padding(.horizontal, CinematicStyle.margin)
+          .padding(.vertical, 16)
+          .frame(maxWidth: 820)
+          .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.vertical, 16)
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity)
+        .scrollIndicators(.hidden)
       }
-      .scrollIndicators(.hidden)
       .navigationTitle("服务器更新")
       .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button("完成") { dismiss() }
+            .tint(.primary)
         }
       }
       .task { await reload(showLoading: true) }
@@ -1370,6 +1376,8 @@ struct NativeServerUpdateSheet: View {
         Text(installConfirmMessage)
       }
     }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
   }
 
   private var installAlertBinding: Binding<Bool> {
