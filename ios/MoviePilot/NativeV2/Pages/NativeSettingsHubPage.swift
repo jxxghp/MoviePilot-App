@@ -1791,7 +1791,8 @@ struct NativeSubscribeSearchSettingsPage: View {
   @State private var subscribeRuleGroups: Set<String> = []
   @State private var bestVersionRuleGroups: Set<String> = []
   @State private var searchRuleGroups: Set<String> = []
-  @State private var subscribeMode = "auto"
+  @State private var policy = NativeSubscriptionPolicy()
+  @State private var strategy = "smart"
   @State private var editingDefaultRuleType: String?
   @State private var isLoading = false
   @State private var writeState = NativeSettingsWriteState()
@@ -1964,60 +1965,8 @@ struct NativeSubscribeSearchSettingsPage: View {
               }
             }
 
-            // 订阅模式
-            VStack(alignment: .leading, spacing: 10) {
-              Text("订阅刷新模式").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-              CinematicPanel(padding: 0) {
-                Menu {
-                  Button {
-                    subscribeMode = "auto"
-                  } label: {
-                    if subscribeMode == "auto" {
-                      Label("自动", systemImage: "checkmark")
-                    } else {
-                      Text("自动")
-                    }
-                  }
-                  Button {
-                    subscribeMode = "spider"
-                  } label: {
-                    if subscribeMode == "spider" {
-                      Label("站点抓取", systemImage: "checkmark")
-                    } else {
-                      Text("站点抓取")
-                    }
-                  }
-                  Button {
-                    subscribeMode = "rss"
-                  } label: {
-                    if subscribeMode == "rss" {
-                      Label("RSS 订阅", systemImage: "checkmark")
-                    } else {
-                      Text("RSS 订阅")
-                    }
-                  }
-                } label: {
-                  HStack(spacing: 10) {
-                    Text("订阅模式").font(.body).foregroundStyle(.primary)
-                    Spacer()
-                    Text(
-                      subscribeMode == "spider"
-                        ? "站点抓取" : (subscribeMode == "rss" ? "RSS 订阅" : "自动")
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.up.chevron.down")
-                      .font(.caption.weight(.medium))
-                      .foregroundStyle(.secondary.opacity(0.65))
-                  }
-                  .padding(.horizontal, 16).padding(.vertical, 14)
-                  .frame(minHeight: 56)
-                  .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-              }
-            }
+            subscriptionPolicyPanel
+            searchPolicyPanel
           }
         }
         .disabled(isSaving)
@@ -2068,6 +2017,99 @@ struct NativeSubscribeSearchSettingsPage: View {
     .task { await loadAll(force: false) }
   }
 
+  /// 定时搜索关闭时隐藏周期，用户仍可直接修改普通订阅的补全策略。
+  private var subscriptionPolicyPanel: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("订阅与刷新").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+      CinematicPanel(padding: 0) {
+        VStack(spacing: 0) {
+          policyMenu("订阅模式", selection: $policy.mode, options: ["spider", "rss"], id: "mode") {
+            ["spider": "自动", "rss": "RSS 订阅"][$0] ?? $0
+          }
+          CinematicFormDivider()
+          policyMenu(
+            "刷新周期", selection: $policy.refreshMinutes,
+            options: [5, 10, 20, 30, 60, 720, 1440], id: "refresh"
+          ) { "\($0) 分钟" }
+          CinematicFormDivider()
+          policyMenu(
+            "补全搜索策略", selection: $strategy,
+            options: ["smart", "full", "single_page"], id: "strategy"
+          ) {
+            ["smart": "智能", "full": "全量", "single_page": "单页"][$0] ?? $0
+          }
+          CinematicFormDivider()
+          policyToggle("定时搜索", selection: $policy.timedSearch, id: "timed")
+          if policy.timedSearch {
+            CinematicFormDivider()
+            policyMenu("搜索周期", selection: $policy.searchHours, options: [24, 72, 168], id: "hours")
+            {
+              "\($0) 小时"
+            }
+          }
+          CinematicFormDivider()
+          policyToggle("检查本地媒体库", selection: $policy.checkLibrary, id: "library")
+        }
+      }
+      Text("洗版订阅始终使用全量搜索").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+    }
+  }
+
+  /// 搜索和下载项与订阅页其它分组采用相同的外边距和行高。
+  private var searchPolicyPanel: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("搜索与下载").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+      CinematicPanel(padding: 0) {
+        VStack(spacing: 0) {
+          HStack {
+            Text("下载标签").fixedSize()
+            TextField("MOVIEPILOT", text: $policy.torrentTag)
+              .textInputAutocapitalization(.never).autocorrectionDisabled()
+              .multilineTextAlignment(.trailing)
+              .accessibilityIdentifier("native-policy-tag")
+          }.padding(.horizontal, 16).frame(minHeight: 56)
+          CinematicFormDivider()
+          policyToggle("多名称搜索", selection: $policy.multipleNames, id: "names")
+          CinematicFormDivider()
+          policyToggle("下载站点字幕", selection: $policy.downloadSubtitle, id: "subtitle")
+        }
+      }
+    }
+  }
+
+  /// 选项绑定原始标识，已有自定义值可以保留到用户明确改选。
+  private func policyMenu<Value: Hashable>(
+    _ title: String, selection: Binding<Value>,
+    options: [Value], id: String, label: @escaping (Value) -> String
+  ) -> some View {
+    Menu {
+      ForEach(options, id: \.self) { option in
+        Button {
+          selection.wrappedValue = option
+        } label: {
+          if selection.wrappedValue == option {
+            Label(label(option), systemImage: "checkmark")
+          } else {
+            Text(label(option))
+          }
+        }
+      }
+    } label: {
+      pickerRow(title, value: label(selection.wrappedValue))
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-policy-\(id)")
+  }
+
+  /// 为可独立保存的环境开关提供统一的点击区域和可访问性标识。
+  private func policyToggle(_ title: String, selection: Binding<Bool>, id: String) -> some View {
+    Toggle(title, isOn: selection).tint(appearance.accentColor)
+      .padding(.horizontal, 16).frame(minHeight: 56)
+      .accessibilityIdentifier("native-policy-\(id)")
+  }
+
   /// 显示当前草稿的选择摘要，具体编辑在子选择页中完成。
   private func pickerRow(_ title: String, value: String) -> some View {
     HStack {
@@ -2091,8 +2133,9 @@ struct NativeSubscribeSearchSettingsPage: View {
       "SubscribeFilterRuleGroups": .array(subscribeRuleGroups.sorted().map(JSONValue.string)),
       "BestVersionFilterRuleGroups": .array(bestVersionRuleGroups.sorted().map(JSONValue.string)),
       "SearchFilterRuleGroups": .array(searchRuleGroups.sorted().map(JSONValue.string)),
-      "SUBSCRIBE_MODE": .string(subscribeMode),
+      "SubscribeSearchStrategy": .string(strategy),
     ]
+    values.merge(policy.values) { _, latest in latest }
     if policyStore.isMusicEnabled, musicRssLoaded {
       values["MusicRssSites"] = .array(musicRssSites.sorted().map { .number(Double($0)) })
     }
@@ -2103,7 +2146,14 @@ struct NativeSubscribeSearchSettingsPage: View {
   }
 
   /// 未读取到基线或用户未改动字段时，不开放保存。
-  private var hasChanges: Bool { !writeState.pendingChanges(in: draftValues).isEmpty }
+  private var pendingChanges: [String: JSONValue] {
+    writeState.pendingChanges(in: draftValues).filter { key, _ in
+      key != "SUBSCRIBE_SEARCH_INTERVAL" || policy.timedSearch
+    }
+  }
+
+  /// 隐藏的周期不触发保存。
+  private var hasChanges: Bool { !pendingChanges.isEmpty }
 
   /// 全部必需请求成功后才同步表单；返回子页及读取失败均不覆盖尚未保存的草稿。
   private func loadAll(force: Bool) async {
@@ -2132,12 +2182,18 @@ struct NativeSubscribeSearchSettingsPage: View {
       async let subGrpTask = readSetting("SubscribeFilterRuleGroups", as: [String].self)
       async let bestGrpTask = readSetting("BestVersionFilterRuleGroups", as: [String].self)
       async let schGrpTask = readSetting("SearchFilterRuleGroups", as: [String].self)
+      async let strategyTask = readSetting("SubscribeSearchStrategy", as: String.self)
       async let envTask = session.request(
-        envEndpoint, as: NativeSubscribeModeBox.self, requiring: .init(category: .admin)
+        envEndpoint, as: NativeSubscriptionPolicy.self, requiring: .init(category: .admin)
       ).value
       let (sites, groups, rss, idx, sg, bg, scg, env) = try await (
         sitesTask, groupsTask, rssTask, idxTask, subGrpTask, bestGrpTask, schGrpTask, envTask
       )
+      let loadedStrategy = try await strategyTask ?? "smart"
+      guard !loadedStrategy.isEmpty, !env.mode.isEmpty, env.refreshMinutes > 0, env.searchHours > 0
+      else {
+        throw CocoaError(.coderInvalidValue)
+      }
       let music = await musicTask
       try Task.checkCancellation()
       musicSiteIDs = music?.available
@@ -2152,7 +2208,8 @@ struct NativeSubscribeSearchSettingsPage: View {
       subscribeRuleGroups = Set(sg ?? [])
       bestVersionRuleGroups = Set(bg ?? [])
       searchRuleGroups = Set(scg ?? [])
-      subscribeMode = env.subscribeMode
+      policy = env
+      strategy = loadedStrategy
       writeState.load(draftValues)
       feedback = nil
     } catch is CancellationError {
@@ -2175,7 +2232,7 @@ struct NativeSubscribeSearchSettingsPage: View {
   /// 只保存有基线的修改项，每项成功即推进基线；失败项保留原草稿供重试。
   private func saveAll() async {
     guard !isSaving, !isLoading, hasChanges else { return }
-    let changes = writeState.pendingChanges(in: draftValues)
+    let changes = pendingChanges
     isSaving = true
     defer { isSaving = false }
     var savedCount = 0
@@ -2184,10 +2241,11 @@ struct NativeSubscribeSearchSettingsPage: View {
         "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
         "SubscribeFilterRuleGroups",
         "BestVersionFilterRuleGroups",
-        "SearchFilterRuleGroups", "SUBSCRIBE_MODE",
-      ] {
+        "SearchFilterRuleGroups", "SubscribeSearchStrategy",
+      ] + policy.values.keys.sorted() {
         guard let value = changes[key] else { continue }
-        if key == "SUBSCRIBE_MODE" {
+        try Task.checkCancellation()
+        if policy.values[key] != nil {
           let body = try JSONEncoder().encode([key: value])
           let endpoint = try APIEndpoint(path: ["system", "env"], method: .post, body: body)
           try await session.perform(endpoint, requiring: .init(category: .admin))
@@ -4397,10 +4455,42 @@ private struct NativeSimpleSiteOption: Decodable, Sendable, Identifiable {
   }
 }
 
-/// 订阅模式是必需的已知配置，缺键或类型错误不能回退为自动模式后写回。
-private struct NativeSubscribeModeBox: Decodable, Sendable {
-  let subscribeMode: String
-  private enum CodingKeys: String, CodingKey { case subscribeMode = "SUBSCRIBE_MODE" }
+/// 严格读取订阅和搜索用到的环境字段，缺失或损坏时不允许把初始值保存到服务端。
+private struct NativeSubscriptionPolicy: Decodable, Sendable {
+  var mode = "spider"
+  var refreshMinutes = 30
+  var timedSearch = false
+  var searchHours = 24
+  var checkLibrary = true
+  var multipleNames = false
+  var downloadSubtitle = true
+  var torrentTag = ""
+
+  /// 与 Web 的环境键保持一致，策略枚举单独通过系统设置保存。
+  private enum CodingKeys: String, CodingKey {
+    case mode = "SUBSCRIBE_MODE"
+    case refreshMinutes = "SUBSCRIBE_RSS_INTERVAL"
+    case timedSearch = "SUBSCRIBE_SEARCH"
+    case searchHours = "SUBSCRIBE_SEARCH_INTERVAL"
+    case checkLibrary = "LOCAL_EXISTS_SEARCH"
+    case multipleNames = "SEARCH_MULTIPLE_NAME"
+    case downloadSubtitle = "DOWNLOAD_SUBTITLE"
+    case torrentTag = "TORRENT_TAG"
+  }
+
+  /// 只比较允许编辑的字段，保留数字和布尔类型。
+  var values: [String: JSONValue] {
+    [
+      CodingKeys.mode.rawValue: .string(mode),
+      CodingKeys.refreshMinutes.rawValue: .number(Double(refreshMinutes)),
+      CodingKeys.timedSearch.rawValue: .bool(timedSearch),
+      CodingKeys.searchHours.rawValue: .number(Double(searchHours)),
+      CodingKeys.checkLibrary.rawValue: .bool(checkLibrary),
+      CodingKeys.multipleNames.rawValue: .bool(multipleNames),
+      CodingKeys.downloadSubtitle.rawValue: .bool(downloadSubtitle),
+      CodingKeys.torrentTag.rawValue: .string(torrentTag),
+    ]
+  }
 }
 
 /// 规则目录必须包含完整的规则名列表，不能将损坏响应当成空目录。

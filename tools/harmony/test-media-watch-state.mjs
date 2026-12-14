@@ -500,6 +500,10 @@ function settingsPage(repo) {
   repo.fetchSystemSettingNumberArray ??= async () => []
   repo.fetchSystemSettingString ??= async (_key, fallback) => fallback
   repo.fetchSystemSettingBool ??= async (_key, fallback) => fallback
+  repo.settingsSessionGeneration ??= () => 1
+  repo.fetchSubscriptionPolicy ??= async () => ({ SUBSCRIBE_MODE: 'spider', SUBSCRIBE_RSS_INTERVAL: 30,
+    SUBSCRIBE_SEARCH: false, SUBSCRIBE_SEARCH_INTERVAL: 24, LOCAL_EXISTS_SEARCH: true, TORRENT_TAG: '',
+    SEARCH_MULTIPLE_NAME: false, DOWNLOAD_SUBTITLE: true })
   repo.saveSystemSettingNumberArray ??= async () => true
   const source = fs.readFileSync(path.join(root, 'harmony/features/settings/src/main/ets/SettingsPages.ets'), 'utf8')
   const logic = source.slice(source.indexOf('  private async openSubscribeSearchSettings()'), source.indexOf('  private async saveCrud()'))
@@ -509,7 +513,7 @@ function settingsPage(repo) {
   assert.equal(compiled.diagnostics?.length ?? 0, 0)
   const exports = {}
   vm.runInNewContext(compiled.outputText, { exports, MoviePilotRepository: { shared: () => repo } })
-  return Object.assign(new exports.Page(), { subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
+  return Object.assign(new exports.Page(), { resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     searchSource: 'themoviedb', subscribeMode: 'rss', subscribeSearchNow: false, searchMultipleName: true })
 }
 
@@ -543,8 +547,11 @@ test('真实设置页三个展开选择互不污染，未保存不写入，失�
   let fail = false
   const repo = {
     fetchSubscribeRuleSettings: async () => ({ options: ['4K', 'HDR'], subscribeGroups: ['4K'], bestVersionGroups: [], searchGroups: ['HDR'] }),
-    saveSystemSettingScalar: async () => true,
-    saveSubscribeRuleSettings: async value => { writes++; if (fail) throw new Error('synthetic failure'); return value.bestVersionGroups[0] === 'HDR' },
+    saveSystemSettingScalar: async (key, raw) => {
+      writes++
+      if (fail) throw new Error('synthetic failure')
+      return key === 'BestVersionFilterRuleGroups' ? JSON.parse(raw)[0] === 'HDR' : key === 'SearchFilterRuleGroups' && raw === '[]'
+    },
   }
   const page = settingsPage(repo)
   await page.openSubscribeSearchSettings()

@@ -38,18 +38,22 @@ function repository() {
   repo.resolveImageUrl = value => value ?? ''
   const values = {
     RECOGNIZE_SOURCE: 'douban', SCRAP_SOURCE: 'bangumi', SEARCH_SOURCE: 'douban,bangumi',
-    MEDIASERVER_SYNC: false, SUBSCRIBE_MODE: 'rss', SUBSCRIBE_SEARCH: true, SEARCH_MULTIPLE_NAME: false,
+    MEDIASERVER_SYNC: false, SubscribeSearchStrategy: null,
     RssSites: [7], IndexerSites: [9], SubscribeFilterRuleGroups: ['4K'], BestVersionFilterRuleGroups: [], SearchFilterRuleGroups: ['HDR'],
     ScrapingSwitchs: { movie_nfo: true, unknown_extension: true },
     DefaultMovieSubscribeConfig: { quality: 'WEB-DL', sites: [7], filter_groups: ['4K'], custom_extension: 'preserved' },
   }
+  const env = { VERSION: '3.2.6', PROXY_HOST: null, DEBUG: false, SUBSCRIBE_MODE: 'rss', SUBSCRIBE_SEARCH: true,
+    SEARCH_MULTIPLE_NAME: false, SUBSCRIBE_RSS_INTERVAL: 17, SUBSCRIBE_SEARCH_INTERVAL: 72, TORRENT_TAG: 'TAG',
+    LOCAL_EXISTS_SEARCH: true, DOWNLOAD_SUBTITLE: true }
+  repo.nativePasskeySessionGeneration = 3
   const writes = []
   repo.get = async segments => segments[0] === 'rule'
     ? response({ rule_groups: [{ name: '4K' }, { name: 'HDR' }] })
-    : segments[1] === 'env' ? response({ VERSION: '3.2.6', PROXY_HOST: null, DEBUG: false })
+    : segments[1] === 'env' ? response(env)
       : response({ value: values[segments.at(-1)] ?? null })
   repo.postJson = async (segments, body) => { writes.push({ key: segments.at(-1), value: JSON.parse(body) }); return response(null) }
-  return { repo, writes, values }
+  return { repo, writes, values, env }
 }
 
 /** 构造与后端相同的明确成功封套。 */
@@ -62,7 +66,7 @@ function method(name) {
   const end = pageSource.indexOf('\n  }', start)
   return pageSource.slice(start, end + 4)
 }
-const pageMethods = ['openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'saveSubscribeSearchSettings',
+const pageMethods = ['openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
   'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'toggleScrapingSwitch', 'saveScrapingSwitchesNow',
   'openSystemEnvSheet', 'systemEnvDraft', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
@@ -123,7 +127,7 @@ test('订阅规则只接受明确成功封套，成功读取才允许保持已�
 })
 
 test('订阅搜索任一可写字段读取失败均零写入，规则成功不能掩盖站点/标量错误', async () => {
-  for (const key of ['RssSites', 'IndexerSites', 'SEARCH_SOURCE', 'SUBSCRIBE_MODE', 'SUBSCRIBE_SEARCH', 'SEARCH_MULTIPLE_NAME', 'SubscribeFilterRuleGroups']) {
+  for (const key of ['RssSites', 'IndexerSites', 'SEARCH_SOURCE', 'SubscribeSearchStrategy', 'env', 'SubscribeFilterRuleGroups']) {
     for (const failure of [...failures, 'timeout']) {
       const { repo, writes } = repository()
       const original = repo.get
@@ -139,6 +143,88 @@ test('订阅搜索任一可写字段读取失败均零写入，规则成功不�
       assert.equal(writes.length, 0)
       assert.match(view.subRulesNotice, /失败/)
     }
+  }
+})
+
+test('订阅设置拒绝错误环境值，关闭搜索不发送隐藏周期，单字段按接口分别确认', async () => {
+  for (const [key, value] of Object.entries({ SUBSCRIBE_MODE: null, SUBSCRIBE_SEARCH: 'true', LOCAL_EXISTS_SEARCH: 1,
+    SEARCH_MULTIPLE_NAME: 0, SUBSCRIBE_RSS_INTERVAL: 1.2, SUBSCRIBE_SEARCH_INTERVAL: 0, TORRENT_TAG: [], DOWNLOAD_SUBTITLE: undefined })) {
+    const { repo, writes, env } = repository()
+    env[key] = value
+    const view = page(repo)
+    await view.openSubscribeSearchSettings()
+    assert.equal(view.subRulesLoaded, false, key)
+    await view.saveSubscribeSearchSettings()
+    assert.deepEqual(writes, [])
+  }
+  const { repo, writes, values, env } = repository()
+  const view = page(repo)
+  const requests = []
+  const send = repo.postJson
+  let reject = true
+  repo.postJson = async (segments, body) => {
+    const patch = JSON.parse(body)
+    requests.push(segments.join('/'))
+    if (segments[1] === 'env') {
+      assert.equal(Object.keys(patch).length, 1)
+      if ('LOCAL_EXISTS_SEARCH' in patch && reject) return { status: 200, body: '{"success":false}' }
+      Object.assign(env, patch)
+    } else values[segments[2]] = patch
+    return send(segments, body)
+  }
+  await view.openSubscribeSearchSettings()
+  assert.equal(view.searchStrategy, 'smart')
+  assert.equal(view.rssMinutes, 17)
+  await view.saveSubscribeSearchSettings()
+  assert.equal(writes.length, 0)
+  Object.assign(view, { searchStrategy: 'full', timedSearch: false, searchHours: 24, localExistsSearch: false,
+    searchMultipleName: true, downloadSubtitle: false, torrentTag: '', rssMinutes: 1440, subscribeMode: 'spider' })
+  await view.saveSubscribeSearchSettings()
+  assert.equal(view.showSubscribeSearchSheet, true)
+  assert.match(view.subRulesNotice, /失败/)
+  assert.equal(writes.length, 4)
+  reject = false
+  await view.saveSubscribeSearchSettings()
+  assert.equal(view.showSubscribeSearchSheet, false)
+  assert.deepEqual(requests, ['system/setting/SubscribeSearchStrategy', ...Array(8).fill('system/env')])
+  assert.deepEqual(writes, [{ key: 'SubscribeSearchStrategy', value: 'full' },
+    ...[{ SUBSCRIBE_MODE: 'spider' }, { SUBSCRIBE_RSS_INTERVAL: 1440 }, { SUBSCRIBE_SEARCH: false },
+      { LOCAL_EXISTS_SEARCH: false }, { SEARCH_MULTIPLE_NAME: true }, { DOWNLOAD_SUBTITLE: false }, { TORRENT_TAG: '' }]
+      .map(value => ({ key: 'env', value }))])
+  await view.openSubscribeSearchSettings()
+  assert.equal(view.timedSearch, false)
+  assert.equal(view.searchHours, 72)
+  assert.equal(view.torrentTag, '')
+  assert.equal(view.searchSource, 'douban,bangumi')
+  assert.equal(view.searchStrategy, 'full')
+  Object.assign(view, { searchStrategy: 'single_page', timedSearch: true, searchHours: 168 })
+  await view.saveSubscribeSearchSettings()
+  assert.deepEqual(writes.slice(-3), [{ key: 'SubscribeSearchStrategy', value: 'single_page' },
+    { key: 'env', value: { SUBSCRIBE_SEARCH: true } }, { key: 'env', value: { SUBSCRIBE_SEARCH_INTERVAL: 168 } }])
+})
+
+test('保存期间切换实例或重开时丢弃旧结果，防止连写到新实例和重复点击', async () => {
+  for (const reason of ['switch', 'reopen']) {
+    const { repo } = repository()
+    const view = page(repo)
+    await view.openSubscribeSearchSettings()
+    let release
+    let count = 0
+    repo.postJson = async () => {
+      count++
+      return new Promise(resolve => { release = resolve })
+    }
+    Object.assign(view, { searchStrategy: 'single_page', rssMinutes: 720 })
+    const first = view.saveSubscribeSearchSettings()
+    await view.saveSubscribeSearchSettings()
+    if (reason === 'switch') repo.nativePasskeySessionGeneration++
+    else await view.openSubscribeSearchSettings()
+    release(response(null))
+    await first
+    assert.equal(count, 1)
+    assert.equal(view.showSubscribeSearchSheet, reason === 'reopen')
+    assert.equal(view.notice, '')
+    assert.equal(view.savingSubSearch, false)
   }
 })
 
@@ -174,8 +260,7 @@ test('音乐范围只显示可用站点，清空单独写回，读取失败或�
       mode === 'legacy' ? [{ key: 'MusicIndexerSites', value: [] }] : [])
     assert.deepEqual(writes.filter(item => item.key === 'MusicRssSites'),
       mode === 'enabled' ? [{ key: 'MusicRssSites', value: [] }] : [])
-    assert.deepEqual(writes.find(item => item.key === 'RssSites').value, [7])
-    assert.deepEqual(writes.find(item => item.key === 'IndexerSites').value, [9])
+    assert.deepEqual(writes.filter(item => ['RssSites', 'IndexerSites'].includes(item.key)), [])
   }
 })
 

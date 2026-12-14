@@ -56,7 +56,6 @@ import {
   MpDanmakuConfigTestResult,
   MpDanmakuCacheClearResult,
   MpRemoteImage,
-  MpSubscribeRuleSettings,
   MpSubscribeItem,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
@@ -2384,7 +2383,15 @@ export struct HarmonySettingsHubPage {
   private mediaSourcesLoadSeq: number = 0;
   @State private searchSource: string = 'themoviedb';
   @State private subscribeMode: string = 'spider';
-  @State private subscribeSearchNow: boolean = false;
+  @State private timedSearch: boolean = false;
+  @State private searchStrategy: string = 'smart';
+  @State private rssMinutes: number = 30;
+  @State private searchHours: number = 24;
+  @State private localExistsSearch: boolean = true;
+  @State private downloadSubtitle: boolean = true;
+  @State private torrentTag: string = '';
+  @State private subscribeBaseline: Record<string, string> = {};
+  private subscriptionOwner: number = -1;
   @State private searchMultipleName: boolean = true;
   @State private savingSubSearch: boolean = false;
   @State private loadingSubRules: boolean = false;
@@ -2401,10 +2408,8 @@ export struct HarmonySettingsHubPage {
   @State private musicIndexerSiteIds: number[] = [];
   @State private musicRssSiteIds: number[] = [];
   @State private musicRssLoaded: boolean = false;
-  private musicRssBaseline: string = '';
   @State private musicSiteOptions: MpSiteItem[] = [];
   @State private musicScopeLoaded: boolean = false;
-  private musicScopeBaseline: string = '';
   @State private mediaSourcesCatalog: MpMediaSearchSource[] = [];
   @State private searchSourcesList: string[] = ['themoviedb'];
   @State private mediaSourcesNotice: string = '';
@@ -3105,6 +3110,7 @@ export struct HarmonySettingsHubPage {
     return out;
   }
 
+  /** 多选搜索来源，保留至少一个选项和未修改来源的顺序。 */
   private toggleSearchSourceItem(srcKey: string): void {
     if (this.searchSourcesList.includes(srcKey)) {
       if (this.searchSourcesList.length <= 1) { return; }
@@ -3115,6 +3121,7 @@ export struct HarmonySettingsHubPage {
     this.searchSource = this.searchSourcesList.join(',');
   }
 
+  /** 交换相邻来源，保持其余来源不动。 */
   private moveSearchSourceItem(srcKey: string, delta: number): void {
     const idx = this.searchSourcesList.indexOf(srcKey);
     const target = idx + delta;
@@ -3321,6 +3328,8 @@ export struct HarmonySettingsHubPage {
     if (this.resourceSearchEnable === false) { return; }
     const sequence = ++this.subRulesLoadSeq;
     this.showSubscribeSearchSheet = true;
+    this.savingSubSearch = false;
+    this.subscribeBaseline = {};
     this.loadingSubRules = true;
     this.subRulesLoaded = false;
     this.musicScopeLoaded = false;
@@ -3329,39 +3338,46 @@ export struct HarmonySettingsHubPage {
     this.rulePickerTarget = '';
     try {
       const repo = MoviePilotRepository.shared();
+      this.subscriptionOwner = repo.settingsSessionGeneration();
       const loaded = await Promise.all([
         repo.fetchSubscribeRuleSettings(),
         repo.fetchSystemSettingNumberArray('RssSites'),
         repo.fetchSystemSettingNumberArray('IndexerSites'),
         repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
-        repo.fetchSystemSettingString('SUBSCRIBE_MODE', 'spider'),
-        repo.fetchSystemSettingBool('SUBSCRIBE_SEARCH', false),
-        repo.fetchSystemSettingBool('SEARCH_MULTIPLE_NAME', true),
+        repo.fetchSubscriptionPolicy(),
+        repo.fetchSystemSettingString('SubscribeSearchStrategy', 'smart'),
         this.musicEnabled ? repo.fetchMusicSiteIds().catch((): null => null) : Promise.resolve(null),
         this.musicEnabled ? repo.fetchSystemSettingNumberArray('MusicIndexerSites').catch((): null => null) : Promise.resolve(null),
         this.musicEnabled ? repo.fetchSystemSettingNumberArray('MusicRssSites').catch((): null => null) : Promise.resolve(null)
       ]);
       if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
+      if (this.subscriptionOwner !== repo.settingsSessionGeneration() || !loaded[5]) { throw new Error('订阅配置失效'); }
       const rules = loaded[0];
       this.rssSiteIds = loaded[1];
       this.indexerSiteIds = loaded[2];
       this.searchSource = loaded[3];
-      this.subscribeMode = loaded[4];
-      this.subscribeSearchNow = loaded[5];
-      this.searchMultipleName = loaded[6];
-      const music = loaded[7];
+      this.searchSourcesList = this.searchSource.split(',').map((value: string) => value.trim()).filter((value: string) => value.length > 0);
+      const env = loaded[4];
+      this.subscribeMode = env['SUBSCRIBE_MODE'] as string;
+      this.timedSearch = env['SUBSCRIBE_SEARCH'] as boolean;
+      this.searchMultipleName = env['SEARCH_MULTIPLE_NAME'] as boolean;
+      this.localExistsSearch = env['LOCAL_EXISTS_SEARCH'] as boolean;
+      this.downloadSubtitle = env['DOWNLOAD_SUBTITLE'] as boolean;
+      this.rssMinutes = env['SUBSCRIBE_RSS_INTERVAL'] as number;
+      this.searchHours = env['SUBSCRIBE_SEARCH_INTERVAL'] as number;
+      this.torrentTag = env['TORRENT_TAG'] as string;
+      this.searchStrategy = loaded[5];
+      const music = loaded[6];
       if (this.musicEnabled && music !== null) {
         this.musicSiteOptions = this.allSitesList.filter((site: MpSiteItem) => site.isActive && music.includes(site.id));
-        const search = loaded[8];
-        const subscribe = loaded[9];
+        const search = loaded[7];
+        const subscribe = loaded[8];
         if (search !== null) {
           this.musicIndexerSiteIds = search;
-          this.musicScopeBaseline = JSON.stringify(search);
           this.musicScopeLoaded = true;
         }
         if (subscribe !== null) {
           this.musicRssSiteIds = subscribe;
-          this.musicRssBaseline = JSON.stringify(subscribe);
           this.musicRssLoaded = true;
         }
       }
@@ -3370,6 +3386,7 @@ export struct HarmonySettingsHubPage {
         this.subscribeRuleGroups = rules.subscribeGroups;
         this.bestVersionRuleGroups = rules.bestVersionGroups;
         this.searchRuleGroups = rules.searchGroups;
+        this.subscribeBaseline = this.subscriptionValues();
         this.subRulesLoaded = true;
       } else {
         this.subRulesNotice = '订阅与搜索设置加载失败，请重试';
@@ -3397,40 +3414,80 @@ export struct HarmonySettingsHubPage {
     else { this.searchRuleGroups = next; }
   }
 
-  /** 全部设置成功才关闭；失败保留草稿并恢复按钮，便于原地重试。 */
+  /** 环境接口的布尔、数字和标签原样提交，关闭定时搜索不覆盖已配置的周期。 */
+  private subscriptionEnvironment(): Record<string, Object> {
+    const env: Record<string, Object> = {};
+    env['SUBSCRIBE_MODE'] = this.subscribeMode;
+    env['SUBSCRIBE_RSS_INTERVAL'] = this.rssMinutes;
+    env['SUBSCRIBE_SEARCH'] = this.timedSearch;
+    env['SUBSCRIBE_SEARCH_INTERVAL'] = this.searchHours;
+    env['LOCAL_EXISTS_SEARCH'] = this.localExistsSearch;
+    env['SEARCH_MULTIPLE_NAME'] = this.searchMultipleName;
+    env['DOWNLOAD_SUBTITLE'] = this.downloadSubtitle;
+    env['TORRENT_TAG'] = this.torrentTag;
+    return env;
+  }
+
+  /** 记录当前草稿的 JSON 值，四个站点范围和三类规则组分别比较。 */
+  private subscriptionValues(): Record<string, string> {
+    const values: Record<string, string> = {};
+    values['SEARCH_SOURCE'] = JSON.stringify(this.searchSource);
+    values['SubscribeSearchStrategy'] = JSON.stringify(this.searchStrategy);
+    values['RssSites'] = JSON.stringify(this.rssSiteIds);
+    values['IndexerSites'] = JSON.stringify(this.indexerSiteIds);
+    if (this.musicEnabled && this.musicScopeLoaded) { values['MusicIndexerSites'] = JSON.stringify(this.musicIndexerSiteIds); }
+    if (this.musicEnabled && this.musicRssLoaded) { values['MusicRssSites'] = JSON.stringify(this.musicRssSiteIds); }
+    values['SubscribeFilterRuleGroups'] = JSON.stringify(this.subscribeRuleGroups);
+    values['BestVersionFilterRuleGroups'] = JSON.stringify(this.bestVersionRuleGroups);
+    values['SearchFilterRuleGroups'] = JSON.stringify(this.searchRuleGroups);
+    const env = this.subscriptionEnvironment();
+    for (const key of Object.keys(env)) { values[key] = JSON.stringify(env[key]); }
+    return values;
+  }
+
+  /** 未读取的字段、隐藏的周期和未改动值不生成请求。 */
+  private pendingSubscriptionKeys(values: Record<string, string>): string[] {
+    return Object.keys(values).filter((key: string) => this.subscribeBaseline[key] !== undefined &&
+      this.subscribeBaseline[key] !== values[key] && (key !== 'SUBSCRIBE_SEARCH_INTERVAL' || this.timedSearch));
+  }
+
+  /** 逐项确认并推进基线，失败只重试未提交的项。关闭、重开或切换实例后不再写入。 */
   private async saveSubscribeSearchSettings(): Promise<void> {
-    if (this.savingSubSearch || !this.subRulesLoaded || this.loadingSubRules) { return; }
-    this.savingSubSearch = true;
+    if (this.savingSubSearch || !this.subRulesLoaded || this.loadingSubRules || !this.showSubscribeSearchSheet) { return; }
     const repo = MoviePilotRepository.shared();
+    const sequence = this.subRulesLoadSeq;
+    const values = this.subscriptionValues();
+    const keys = this.pendingSubscriptionKeys(values);
+    if (!keys.length) { return; }
+    const env = this.subscriptionEnvironment();
+    this.savingSubSearch = true;
     try {
-      const rules: MpSubscribeRuleSettings = { options: this.allRuleGroups,
-        subscribeGroups: this.subscribeRuleGroups, bestVersionGroups: this.bestVersionRuleGroups, searchGroups: this.searchRuleGroups };
-      const tasks: Promise<boolean>[] = [
-        repo.saveSystemSettingScalar('SEARCH_SOURCE', JSON.stringify(this.searchSource)),
-        repo.saveSystemSettingScalar('SUBSCRIBE_MODE', JSON.stringify(this.subscribeMode)),
-        repo.saveSystemSettingScalar('SUBSCRIBE_SEARCH', this.subscribeSearchNow ? 'true' : 'false'),
-        repo.saveSystemSettingScalar('SEARCH_MULTIPLE_NAME', this.searchMultipleName ? 'true' : 'false'),
-        repo.saveSubscribeRuleSettings(rules)
-      ];
-      tasks.push(repo.saveSystemSettingNumberArray('RssSites', this.rssSiteIds));
-      tasks.push(repo.saveSystemSettingNumberArray('IndexerSites', this.indexerSiteIds));
-      if (this.musicEnabled && this.musicScopeLoaded && this.musicScopeBaseline !== JSON.stringify(this.musicIndexerSiteIds)) {
-        tasks.push(repo.saveSystemSettingNumberArray('MusicIndexerSites', this.musicIndexerSiteIds));
+      for (const key of keys) {
+        if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet || !this.resourceSearchEnable) { return; }
+        if (this.subscriptionOwner !== repo.settingsSessionGeneration()) { this.showSubscribeSearchSheet = false; return; }
+        if (!this.musicEnabled && (key === 'MusicRssSites' || key === 'MusicIndexerSites')) { continue; }
+        let saved: boolean;
+        if (env[key] !== undefined) {
+          const patch: Record<string, Object> = {};
+          patch[key] = env[key];
+          saved = await repo.saveSystemEnv(patch);
+        } else {
+          saved = await repo.saveSystemSettingScalar(key, values[key]);
+        }
+        if (sequence !== this.subRulesLoadSeq || !this.showSubscribeSearchSheet) { return; }
+        if (this.subscriptionOwner !== repo.settingsSessionGeneration()) { this.showSubscribeSearchSheet = false; return; }
+        if (!saved) { this.subRulesNotice = '部分设置保存失败，请重试'; return; }
+        this.subscribeBaseline[key] = values[key];
       }
-      if (this.musicEnabled && this.musicRssLoaded && this.musicRssBaseline !== JSON.stringify(this.musicRssSiteIds)) {
-        tasks.push(repo.saveSystemSettingNumberArray('MusicRssSites', this.musicRssSiteIds));
-      }
-      const res = await Promise.all(tasks);
-      const ok = res.every((saved: boolean) => saved);
-      this.subRulesNotice = ok ? '' : '部分设置保存失败，请重试';
-      if (ok) {
+      if (this.pendingSubscriptionKeys(this.subscriptionValues()).length === 0) {
+        this.subRulesNotice = '';
         this.showSubscribeSearchSheet = false;
         this.notice = '已保存订阅与搜索设置';
       }
     } catch {
-      this.subRulesNotice = '部分设置保存失败，请重试';
+      if (sequence === this.subRulesLoadSeq) { this.subRulesNotice = '部分设置保存失败，请重试'; }
     } finally {
-      this.savingSubSearch = false;
+      if (sequence === this.subRulesLoadSeq) { this.savingSubSearch = false; }
     }
   }
 
@@ -3564,6 +3621,57 @@ export struct HarmonySettingsHubPage {
     })
   }
 
+  /** 两个设置页共用来源多选与排序，改动其它字段时完整保留来源顺序。 */
+  @Builder
+  searchSourceOptions() {
+    HarmonyFormSectionHeader({ title: '媒体搜索数据源与优先级（可多选排序）' })
+    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+      Column({ space: 12 }) {
+        Text('启用媒体搜索数据源，排在前面的数据源优先返回结果：')
+          .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+          ForEach(this.mediaSourceDisplayList(), (src: string[]) => {
+            HarmonyEntityLogoPill({
+              kind: 'media_source',
+              value: src[0],
+              title: src[1],
+              selected: this.searchSourcesList.includes(src[0]),
+              onTap: () => { this.toggleSearchSourceItem(src[0]); }
+            })
+          }, (src: string[]) => `ms_srch_${src[0]}`)
+        }.width('100%')
+
+        if (this.searchSourcesList.length > 1) {
+          HarmonyFormDivider({ indent: 0 })
+          Column({ space: 8 }) {
+            Text('搜索优先级顺序').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            ForEach(this.searchSourcesList, (srcKey: string, idx: number) => {
+              Row({ space: 8 }) {
+                NativeAdaptiveBadge({ text: `#${idx + 1}`, tintHex: this.accentHex })
+                HarmonyEntityLogo({ kind: 'media_source', value: srcKey, logoSize: 18, cornerRadius: 4 })
+                Text(this.mediaSourceDisplayList().find((x: string[]) => x[0] === srcKey)?.[1] ?? srcKey)
+                  .fontSize(13.5).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                if (idx > 0) {
+                  Stack() {
+                    SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
+                  }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                    .onClick(() => { this.moveSearchSourceItem(srcKey, -1); })
+                }
+                if (idx < this.searchSourcesList.length - 1) {
+                  Stack() {
+                    SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
+                  }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                    .onClick(() => { this.moveSearchSourceItem(srcKey, 1); })
+                }
+              }.width('100%').alignItems(VerticalAlign.Center)
+            }, (srcKey: string, idx: number) => `ms_ord_${idx}_${srcKey}`)
+          }.width('100%')
+        }
+      }
+    }
+  }
+
+  /** 数据源和同步选项复用同一张设置表单。 */
   @Builder
   mediaSourcesSheetBuilder() {
     Column({ space: 12 }) {
@@ -3588,51 +3696,7 @@ export struct HarmonySettingsHubPage {
       if (this.mediaSourcesLoaded) {
       Scroll() {
         Column({ space: 14 }) {
-          HarmonyFormSectionHeader({ title: '媒体搜索数据源与优先级（可多选排序）' })
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
-              Text('启用媒体搜索数据源，排在前面的数据源优先返回结果：')
-                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-                ForEach(this.mediaSourceDisplayList(), (src: string[]) => {
-                  HarmonyEntityLogoPill({
-                    kind: 'media_source',
-                    value: src[0],
-                    title: src[1],
-                    selected: this.searchSourcesList.includes(src[0]),
-                    onTap: () => { this.toggleSearchSourceItem(src[0]); }
-                  })
-                }, (src: string[]) => `ms_srch_${src[0]}`)
-              }.width('100%')
-
-              if (this.searchSourcesList.length > 1) {
-                HarmonyFormDivider({ indent: 0 })
-                Column({ space: 8 }) {
-                  Text('搜索优先级顺序').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                  ForEach(this.searchSourcesList, (srcKey: string, idx: number) => {
-                    Row({ space: 8 }) {
-                      NativeAdaptiveBadge({ text: `#${idx + 1}`, tintHex: this.accentHex })
-                      HarmonyEntityLogo({ kind: 'media_source', value: srcKey, logoSize: 18, cornerRadius: 4 })
-                      Text(this.mediaSourceDisplayList().find((x: string[]) => x[0] === srcKey)?.[1] ?? srcKey)
-                        .fontSize(13.5).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                      if (idx > 0) {
-                        Stack() {
-                          SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
-                        }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          .onClick(() => { this.moveSearchSourceItem(srcKey, -1); })
-                      }
-                      if (idx < this.searchSourcesList.length - 1) {
-                        Stack() {
-                          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
-                        }.width(28).height(28).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                          .onClick(() => { this.moveSearchSourceItem(srcKey, 1); })
-                      }
-                    }.width('100%').alignItems(VerticalAlign.Center)
-                  }, (srcKey: string, idx: number) => `ms_ord_${idx}_${srcKey}`)
-                }.width('100%')
-              }
-            }
-          }
+          this.searchSourceOptions()
 
           HarmonyFormSectionHeader({ title: '媒体识别数据源' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -3716,6 +3780,62 @@ export struct HarmonySettingsHubPage {
     }.width('100%')
   }
 
+  /** 当前周期即使不在常用选项内也保留显示，只有明确点选才修改。 */
+  @Builder
+  subscriptionPeriod(title: string, current: number, unit: string, options: number[], choose: (value: number) => void) {
+    Column({ space: 8 }) {
+      Text(title + ' · ' + current + ' ' + unit).fontSize(14).fontColor(mpPrimaryText(this.isDark)).width('100%')
+      Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+        ForEach(options, (value: number) => {
+          NativeAdaptivePill({ title: String(value) + ' ' + unit, selected: current === value, onTap: () => { choose(value); } })
+        }, (value: number) => title + String(value) + String(current === value))
+      }.width('100%')
+    }.padding(14)
+  }
+
+  /** 与 Web 对齐普通订阅的刷新、补全策略和定时搜索，洗版由后端固定全量。 */
+  @Builder
+  subscriptionPolicyOptions() {
+    HarmonyFormSectionHeader({ title: '订阅与刷新' })
+    CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+      Column() {
+        Column({ space: 8 }) {
+          Text('订阅模式').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width('100%')
+          Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+            NativeAdaptivePill({ title: '自动', selected: this.subscribeMode === 'spider', onTap: () => { this.subscribeMode = 'spider'; } })
+            NativeAdaptivePill({ title: 'RSS 订阅', selected: this.subscribeMode === 'rss', onTap: () => { this.subscribeMode = 'rss'; } })
+            if (this.subscribeMode !== 'spider' && this.subscribeMode !== 'rss') {
+              Text(this.subscribeMode).fontSize(13).fontColor(mpSecondaryText(this.isDark))
+            }
+          }
+        }.padding(14)
+        HarmonyFormDivider()
+        this.subscriptionPeriod('刷新周期', this.rssMinutes, '分钟', [5, 10, 20, 30, 60, 720, 1440], (v: number) => { this.rssMinutes = v; })
+        HarmonyFormDivider()
+        Column({ space: 8 }) {
+          Text('补全搜索策略').fontSize(14).fontColor(mpPrimaryText(this.isDark)).width('100%')
+          Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+            NativeAdaptivePill({ title: '智能', selected: this.searchStrategy === 'smart', onTap: () => { this.searchStrategy = 'smart'; } })
+            NativeAdaptivePill({ title: '全量', selected: this.searchStrategy === 'full', onTap: () => { this.searchStrategy = 'full'; } })
+            NativeAdaptivePill({ title: '单页', selected: this.searchStrategy === 'single_page', onTap: () => { this.searchStrategy = 'single_page'; } })
+            if (!['smart', 'full', 'single_page'].includes(this.searchStrategy)) {
+              Text(this.searchStrategy).fontSize(13).fontColor(mpSecondaryText(this.isDark))
+            }
+          }
+          Text('洗版订阅始终使用全量搜索').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        }.padding(14)
+        HarmonyFormDivider()
+        HarmonyFormToggleRow({ label: '定时搜索', checked: this.timedSearch, onChange: (v: boolean) => { this.timedSearch = v; } })
+        if (this.timedSearch) {
+          HarmonyFormDivider()
+          this.subscriptionPeriod('搜索周期', this.searchHours, '小时', [24, 72, 168], (v: number) => { this.searchHours = v; })
+        }
+        HarmonyFormDivider()
+        HarmonyFormToggleRow({ label: '检查本地媒体库', checked: this.localExistsSearch, onChange: (v: boolean) => { this.localExistsSearch = v; } })
+      }
+    }
+  }
+
   /** 订阅与搜索配置使用同一原生弹层，并在提交前展示加载和失败状态。 */
   @Builder
   subscribeSearchSheetBuilder() {
@@ -3724,39 +3844,16 @@ export struct HarmonySettingsHubPage {
         title: '订阅与搜索',
         cancelText: '取消',
         actionText: this.savingSubSearch ? '保存中' : '保存',
-        actionEnabled: !this.savingSubSearch && this.subRulesLoaded && !this.loadingSubRules,
+        actionEnabled: !this.savingSubSearch && this.subRulesLoaded && !this.loadingSubRules &&
+          this.pendingSubscriptionKeys(this.subscriptionValues()).length > 0,
         onCancel: () => { this.subRulesLoadSeq++; this.showSubscribeSearchSheet = false; },
         onAction: () => { this.saveSubscribeSearchSettings(); }
       })
 
       Scroll() {
         Column({ space: 14 }) {
-          Text('媒体搜索数据源').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-              HarmonyEntityLogoPill({
-                kind: 'media_source', value: 'themoviedb', title: 'TheMovieDB',
-                selected: this.searchSource === 'themoviedb',
-                onTap: () => { this.searchSource = 'themoviedb'; }
-              })
-              HarmonyEntityLogoPill({
-                kind: 'media_source', value: 'douban', title: '豆瓣',
-                selected: this.searchSource === 'douban',
-                onTap: () => { this.searchSource = 'douban'; }
-              })
-              HarmonyEntityLogoPill({
-                kind: 'media_source', value: 'bangumi', title: 'Bangumi',
-                selected: this.searchSource === 'bangumi',
-                onTap: () => { this.searchSource = 'bangumi'; }
-              })
-              if (this.musicEnabled) {
-              HarmonyEntityLogoPill({
-                kind: 'media_source', value: 'musicbrainz', title: 'MusicBrainz',
-                selected: this.searchSource === 'musicbrainz',
-                onTap: () => { this.searchSource = 'musicbrainz'; }
-              })
-              }
-            }.width('100%')
+          if (this.subRulesLoaded) {
+            this.searchSourceOptions()
           }
 
           Text('优先级规则组').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -3780,141 +3877,123 @@ export struct HarmonySettingsHubPage {
             }
           }
 
-          Text('订阅运行模式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          HarmonySegmentedSwitch({
-            options: ['自动爬虫', '站点 RSS', '智能自动'],
-            selectedIndex: this.subscribeMode === 'rss' ? 1 : (this.subscribeMode === 'auto' ? 2 : 0),
-            onSelect: (idx: number) => {
-              this.subscribeMode = idx === 1 ? 'rss' : (idx === 2 ? 'auto' : 'spider');
-            }
-          })
-
-          if (this.allSitesList.length > 0) {
-            HarmonyFormSectionHeader({ title: `订阅站点范围（${this.rssSiteIds.length === 0 ? '全部站点' : `已选 ${this.rssSiteIds.length} 站`}）` })
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                NativeAdaptivePill({
-                  title: '全部站点',
-                  selected: this.rssSiteIds.length === 0,
-                  onTap: () => { this.rssSiteIds = []; }
-                })
-                ForEach(this.allSitesList, (site: MpSiteItem) => {
-                  NativeAdaptivePill({
-                    title: site.name,
-                    selected: this.rssSiteIds.includes(site.id),
-                    onTap: () => {
-                      if (this.rssSiteIds.includes(site.id)) {
-                        this.rssSiteIds = this.rssSiteIds.filter((id: number) => id !== site.id);
-                      } else {
-                        this.rssSiteIds = [...this.rssSiteIds, site.id];
-                      }
-                    }
-                  })
-                }, (site: MpSiteItem) => `rss_site_${site.id}`)
-              }.width('100%')
-            }
-
-            HarmonyFormSectionHeader({ title: `搜索站点范围（${this.indexerSiteIds.length === 0 ? '全部站点' : `已选 ${this.indexerSiteIds.length} 站`}）` })
-            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-              Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                NativeAdaptivePill({
-                  title: '全部站点',
-                  selected: this.indexerSiteIds.length === 0,
-                  onTap: () => { this.indexerSiteIds = []; }
-                })
-                ForEach(this.allSitesList, (site: MpSiteItem) => {
-                  NativeAdaptivePill({
-                    title: site.name,
-                    selected: this.indexerSiteIds.includes(site.id),
-                    onTap: () => {
-                      if (this.indexerSiteIds.includes(site.id)) {
-                        this.indexerSiteIds = this.indexerSiteIds.filter((id: number) => id !== site.id);
-                      } else {
-                        this.indexerSiteIds = [...this.indexerSiteIds, site.id];
-                      }
-                    }
-                  })
-                }, (site: MpSiteItem) => `idx_site_${site.id}`)
-              }.width('100%')
-            }
-
-            if (this.musicEnabled && this.musicScopeLoaded) {
-              HarmonyFormSectionHeader({ title: '音乐搜索站点' })
+          if (this.subRulesLoaded) {
+            this.subscriptionPolicyOptions()
+            if (this.allSitesList.length > 0) {
+              HarmonyFormSectionHeader({ title: `订阅站点范围（${this.rssSiteIds.length === 0 ? '全部站点' : `已选 ${this.rssSiteIds.length} 站`}）` })
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
                   NativeAdaptivePill({
-                    title: '全部音乐站点',
-                    selected: this.musicIndexerSiteIds.length === 0,
-                    onTap: () => { this.musicIndexerSiteIds = []; }
+                    title: '全部站点',
+                    selected: this.rssSiteIds.length === 0,
+                    onTap: () => { this.rssSiteIds = []; }
                   })
-                  ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
-                    HarmonyEntityLogoPill({
-                      kind: 'site',
-                      value: site.name,
-                      dataUri: site.iconDataUri,
+                  ForEach(this.allSitesList, (site: MpSiteItem) => {
+                    NativeAdaptivePill({
                       title: site.name,
-                      selected: this.musicIndexerSiteIds.includes(site.id),
+                      selected: this.rssSiteIds.includes(site.id),
                       onTap: () => {
-                        this.musicIndexerSiteIds = this.musicIndexerSiteIds.includes(site.id)
-                          ? this.musicIndexerSiteIds.filter((id: number) => id !== site.id)
-                          : [...this.musicIndexerSiteIds, site.id];
+                        if (this.rssSiteIds.includes(site.id)) {
+                          this.rssSiteIds = this.rssSiteIds.filter((id: number) => id !== site.id);
+                        } else {
+                          this.rssSiteIds = [...this.rssSiteIds, site.id];
+                        }
                       }
                     })
-                  }, (site: MpSiteItem) => `music_site_${site.id}`)
+                  }, (site: MpSiteItem) => `rss_site_${site.id}`)
                 }.width('100%')
               }
-            }
-            if (this.musicEnabled && this.musicRssLoaded) {
-              HarmonyFormSectionHeader({ title: '音乐订阅站点' })
+
+              HarmonyFormSectionHeader({ title: `搜索站点范围（${this.indexerSiteIds.length === 0 ? '全部站点' : `已选 ${this.indexerSiteIds.length} 站`}）` })
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
                   NativeAdaptivePill({
-                    title: '全部音乐站点',
-                    selected: this.musicRssSiteIds.length === 0,
-                    onTap: () => { this.musicRssSiteIds = []; }
+                    title: '全部站点',
+                    selected: this.indexerSiteIds.length === 0,
+                    onTap: () => { this.indexerSiteIds = []; }
                   })
-                  ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
-                    HarmonyEntityLogoPill({
-                      kind: 'site',
-                      value: site.name,
-                      dataUri: site.iconDataUri,
+                  ForEach(this.allSitesList, (site: MpSiteItem) => {
+                    NativeAdaptivePill({
                       title: site.name,
-                      selected: this.musicRssSiteIds.includes(site.id),
+                      selected: this.indexerSiteIds.includes(site.id),
                       onTap: () => {
-                        this.musicRssSiteIds = this.musicRssSiteIds.includes(site.id)
-                          ? this.musicRssSiteIds.filter((id: number) => id !== site.id)
-                          : [...this.musicRssSiteIds, site.id];
+                        if (this.indexerSiteIds.includes(site.id)) {
+                          this.indexerSiteIds = this.indexerSiteIds.filter((id: number) => id !== site.id);
+                        } else {
+                          this.indexerSiteIds = [...this.indexerSiteIds, site.id];
+                        }
                       }
                     })
-                  }, (site: MpSiteItem) => `music_rss_site_${site.id}`)
+                  }, (site: MpSiteItem) => `idx_site_${site.id}`)
                 }.width('100%')
               }
+
+              if (this.musicEnabled && this.musicScopeLoaded) {
+                HarmonyFormSectionHeader({ title: '音乐搜索站点' })
+                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                    NativeAdaptivePill({
+                      title: '全部音乐站点',
+                      selected: this.musicIndexerSiteIds.length === 0,
+                      onTap: () => { this.musicIndexerSiteIds = []; }
+                    })
+                    ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
+                      HarmonyEntityLogoPill({
+                        kind: 'site',
+                        value: site.name,
+                        dataUri: site.iconDataUri,
+                        title: site.name,
+                        selected: this.musicIndexerSiteIds.includes(site.id),
+                        onTap: () => {
+                          this.musicIndexerSiteIds = this.musicIndexerSiteIds.includes(site.id)
+                            ? this.musicIndexerSiteIds.filter((id: number) => id !== site.id)
+                            : [...this.musicIndexerSiteIds, site.id];
+                        }
+                      })
+                    }, (site: MpSiteItem) => `music_site_${site.id}`)
+                  }.width('100%')
+                }
+              }
+              if (this.musicEnabled && this.musicRssLoaded) {
+                HarmonyFormSectionHeader({ title: '音乐订阅站点' })
+                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                    NativeAdaptivePill({
+                      title: '全部音乐站点',
+                      selected: this.musicRssSiteIds.length === 0,
+                      onTap: () => { this.musicRssSiteIds = []; }
+                    })
+                    ForEach(this.musicSiteOptions, (site: MpSiteItem) => {
+                      HarmonyEntityLogoPill({
+                        kind: 'site',
+                        value: site.name,
+                        dataUri: site.iconDataUri,
+                        title: site.name,
+                        selected: this.musicRssSiteIds.includes(site.id),
+                        onTap: () => {
+                          this.musicRssSiteIds = this.musicRssSiteIds.includes(site.id)
+                            ? this.musicRssSiteIds.filter((id: number) => id !== site.id)
+                            : [...this.musicRssSiteIds, site.id];
+                        }
+                      })
+                    }, (site: MpSiteItem) => `music_rss_site_${site.id}`)
+                  }.width('100%')
+                }
+              }
             }
-          }
 
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 12 }) {
-              Row() {
-                Column({ space: 2 }) {
-                  Text('新增订阅后立即搜索').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('添加订阅时立即触发一次全站种子检索下载').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.subscribeSearchNow })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => { this.subscribeSearchNow = v; })
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row() {
-                Column({ space: 2 }) {
-                  Text('中英文多名称联合搜索').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('同时使用中文译名与原始外文名扩大站点命中率').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.searchMultipleName })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => { this.searchMultipleName = v; })
-              }.width('100%')
+            HarmonyFormSectionHeader({ title: '搜索与下载' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                HarmonyFormInputRow({ label: '下载标签', value: this.torrentTag, placeholder: 'MOVIEPILOT',
+                  onChange: (v: string) => { this.torrentTag = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '多名称搜索', checked: this.searchMultipleName,
+                  onChange: (v: boolean) => { this.searchMultipleName = v; } })
+                HarmonyFormDivider()
+                HarmonyFormToggleRow({ label: '下载站点字幕', checked: this.downloadSubtitle,
+                  onChange: (v: boolean) => { this.downloadSubtitle = v; } })
+              }
             }
           }
 
@@ -3958,7 +4037,7 @@ export struct HarmonySettingsHubPage {
               }
             }
           }
-        }.width('100%').padding({ bottom: 24 })
+        }.width('100%').enabled(!this.savingSubSearch).padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
