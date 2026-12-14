@@ -2475,6 +2475,127 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 快捷入口不显式清空周期或关闭洗版，媒体库表单则明确发送选择或跟随系统。 */
+    @Test fun quickSubscriptionInheritsDefaultsAndFullEditorWritesExplicitInterval() = runBlocking {
+        ApiFixture().use { api ->
+            val posts = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+            var settings = """{"success":true,"data":{"value":{"search_interval":7}}}"""
+            api.route = { exchange ->
+                when (exchange.requestURI.path.removePrefix("/a")) {
+                    "/api/v1/system/setting/public/DefaultTvSubscribeConfig" -> exchange.reply(200, settings)
+                    "/api/v1/subscribe/" -> {
+                        posts += Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        exchange.reply(200, """{"success":true,"data":{"id":701}}""")
+                    }
+                    else -> error("Unexpected subscription endpoint")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val series = MediaCardItem(title = "合成剧集", type = "电视剧", source = "themoviedb", mediaId = "101", season = 0)
+            assertTrue(repo.quickSubscribeMediaCardFull(series).first)
+            assertEquals("0", posts.single()["season"].toString())
+            assertTrue(repo.subscribeMusicAlbumFull("合成专辑", "musicbrainz", "alb", totalTracks = 8).first)
+            assertEquals("album", posts.last()["music_type"]?.jsonPrimitive?.content)
+            assertEquals("8", posts.last()["total_tracks"].toString())
+            for (post in posts) {
+                assertFalse(post.containsKey("search_interval"))
+                assertFalse(post.containsKey("best_version"))
+                assertFalse(post.containsKey("best_version_full"))
+            }
+            val draft = requireNotNull(repo.prepareMediaLibrarySubscription(series, 0, false))
+            assertEquals(7, draft.searchInterval)
+            for (hours in listOf(null, 1, 7, 8760)) {
+                assertTrue(repo.createOrUpdateSubscriptionFull(draft.copy(searchInterval = hours)).first)
+                assertTrue(posts.last().containsKey("search_interval"))
+                assertEquals(hours.toString(), posts.last()["search_interval"].toString())
+            }
+            settings = """{"success":false,"data":{"value":{}}}"""
+            assertNull(repo.prepareMediaLibrarySubscription(series, 0, false))
+            assertEquals(6, posts.size)
+        }
+    }
+
+    /** 拒绝错误写入回执与错位详情，避免新增成功后打开空白编辑器误写。 */
+    @Test fun invalidSubscriptionReceiptsAndMismatchedDetailsCannotOpenAnEditor() = runBlocking {
+        ApiFixture().use { api ->
+            var receipt = "{}"
+            api.route = { exchange -> exchange.reply(200, receipt) }
+            val repo = repository()
+            api.login(repo, "a")
+            for (invalid in listOf("bad", "{}", """{"success":"true"}""", """{"success":false,"data":{"id":42}}""")) {
+                receipt = invalid
+                val result = repo.subscribeMusicAlbumFull("合成专辑", "musicbrainz", "alb")
+                assertFalse(result.first)
+                assertNull(result.third)
+            }
+            val detail = """{"id":42,"type":"音乐","name":"合成专辑","search_interval":7}"""
+            receipt = """{"success":false,"data":$detail}"""
+            assertNull(repo.fetchSubscriptionDetail(42))
+            receipt = """{"success":true,"data":$detail}"""
+            assertNull(repo.fetchSubscriptionDetail(43))
+            assertEquals(7, repo.fetchSubscriptionDetail(42)?.searchInterval)
+        }
+    }
+
+    /** 音乐默认规则与单条订阅使用不同端点，验证五个音频字段的单位、重开与显式清空。 */
+    @Test fun musicRulesRoundTripAndClearWithoutOverwritingOtherSettings() = runBlocking {
+        ApiFixture().use { api ->
+            var defaults = """{"audio_format":"CUSTOM","sites":[17],"extension":"keep","show_edit_dialog":1}"""
+            var album = """{"id":48,"name":"合成专辑","type":"音乐","audio_format":"PCM","min_sample_rate":88200}"""
+            api.route = { exchange ->
+                when (exchange.requestURI.path.removePrefix("/a")) {
+                    "/api/v1/system/setting/public/DefaultMusicSubscribeConfig" ->
+                        exchange.reply(200, """{"success":true,"data":{"value":$defaults}}""")
+                    "/api/v1/system/setting/DefaultMusicSubscribeConfig" -> {
+                        assertEquals("POST", exchange.requestMethod)
+                        defaults = exchange.requestBody.bufferedReader().readText()
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    "/api/v1/subscribe/48" -> exchange.reply(200, album)
+                    "/api/v1/subscribe/" -> {
+                        assertEquals("PUT", exchange.requestMethod)
+                        album = exchange.requestBody.bufferedReader().readText()
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    else -> error("Unexpected music endpoint")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val draft = repo.fetchDefaultSubscribeConfig("音乐").getOrThrow()
+            assertEquals("CUSTOM", draft.audioFormat)
+            assertTrue(draft.showEditDialog)
+            val edited = draft.copy(audioQuality = "hires|lossless", audioFormat = "AIFF", minBitrate = 320000,
+                minBitDepth = 24, minSampleRate = 176400)
+            assertTrue(repo.saveDefaultSubscribeConfig("音乐", edited).first)
+            val reopened = repo.fetchDefaultSubscribeConfig("音乐").getOrThrow()
+            assertEquals(edited, reopened.copy(rawJson = draft.rawJson))
+            assertEquals(listOf(17), reopened.sites)
+            val single = requireNotNull(repo.fetchSubscriptionDetail(48))
+            assertEquals("PCM", single.audioFormat)
+            assertEquals(88200, single.minSampleRate)
+            assertTrue(repo.createOrUpdateSubscription(single.copy(audioFormat = "WMA", minSampleRate = 176400,
+                audioQuality = "hires", minBitrate = 256000, minBitDepth = 32), isUpdate = true))
+            val saved = requireNotNull(repo.fetchSubscriptionDetail(48))
+            assertEquals("WMA", saved.audioFormat)
+            assertEquals(176400, saved.minSampleRate)
+            assertTrue(repo.createOrUpdateSubscription(saved.copy(audioQuality = "", audioFormat = "", minBitrate = 0,
+                minBitDepth = 0, minSampleRate = 0), isUpdate = true))
+            assertEquals(reopened, repo.fetchDefaultSubscribeConfig("音乐").getOrThrow())
+            assertTrue(repo.saveDefaultSubscribeConfig("音乐", reopened.copy(audioQuality = "", audioFormat = "",
+                minBitrate = 0, minBitDepth = 0, minSampleRate = 0)).first)
+            val original = kotlinx.serialization.json.Json.parseToJsonElement(defaults).jsonObject
+            assertEquals(kotlinx.serialization.json.JsonPrimitive("keep"), original["extension"])
+            for (wire in listOf(defaults, album)) {
+                val payload = kotlinx.serialization.json.Json.parseToJsonElement(wire).jsonObject
+                for (key in listOf("audio_quality", "audio_format", "min_bitrate", "min_bit_depth", "min_sample_rate")) {
+                    assertEquals(key, kotlinx.serialization.json.JsonNull, payload[key])
+                }
+            }
+        }
+    }
+
     /** 默认订阅规则「订阅时弹出更多规则编辑框」须覆盖电影/电视剧/音乐三类配置读写、布尔/数字/字符串开关及新增返回订阅 ID。 */
     @Test fun defaultSubscribeShowEditDialogContractRoundTrip() = runBlocking {
         ApiFixture().use { api ->

@@ -339,6 +339,7 @@ fun MediaDetailScreen(
     val subscribedEmeraldBg = if (colors.isDark) Color(0xFF1F9D55) else Color(0xFF1F9D55)
     val subscribedEmeraldAccent = if (colors.isDark) Color(0xFF34C759) else Color(0xFF1F9D55)
 
+    /** 只发送当前作品和季信息，成功后按服务端实际规则打开编辑器。 */
     suspend fun subscribeTarget(targetSeason: Int?, totalEps: Int = 0) {
         if (isMutatingSubscribe) return
         isMutatingSubscribe = true
@@ -361,7 +362,7 @@ fun MediaDetailScreen(
             mediaSource = canonicalIdentity?.first ?: "themoviedb",
             mediaId = canonicalIdentity?.second.orEmpty(),
         )
-        val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(createdSeed)
+        val (ok, msg, subId) = repository.createQuickSubscription(createdSeed)
         isMutatingSubscribe = false
         if (ok) {
             if (isTv) {
@@ -378,7 +379,11 @@ fun MediaDetailScreen(
             }
             feedbackIsError = false
             if (subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(mediaType)) {
-                activeSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: createdSeed.copy(id = subId)
+                activeSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                if (activeSubscribeEditor == null) {
+                    feedbackIsError = true
+                    feedback = "已订阅，规则读取失败，请到我的订阅中编辑"
+                }
             }
         } else {
             feedbackIsError = true
@@ -1983,7 +1988,7 @@ fun MediaSeasonDetailScreen(
                                         mediaSource = identity?.first ?: "themoviedb",
                                         mediaId = identity?.second.orEmpty(),
                                     )
-                                    val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(createdSeed)
+                                    val (ok, msg, subId) = repository.createQuickSubscription(createdSeed)
                                     isMutatingSub = false
                                     if (ok) {
                                         isSubscribed = true
@@ -1991,7 +1996,11 @@ fun MediaSeasonDetailScreen(
                                         feedbackIsError = false
                                         feedback = "已订阅 $seasonTitle"
                                         if (subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("电视剧")) {
-                                            activeSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: createdSeed.copy(id = subId)
+                                            activeSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                                            if (activeSubscribeEditor == null) {
+                                                feedbackIsError = true
+                                                feedback = "已订阅，规则读取失败，请到我的订阅中编辑"
+                                            }
                                         }
                                     } else {
                                         feedbackIsError = true

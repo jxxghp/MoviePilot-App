@@ -4516,6 +4516,85 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(snapshot.values["MusicRssSites"] as? [Int], [3])
   }
 
+  /// 从设置编辑五项音频门槛，确认失败保留草稿、重新打开和显式清空均不覆盖其它配置。
+  func testNativeMusicDefaultRuleRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    tap(app.buttons["native-settings-subscribe-search"], app: app)
+    let entry = app.buttons["native-settings-default-rule-music"]
+    let save = app.buttons["native-subscribe-editor-save"]
+    let retry = app.buttons["native-subscribe-editor-retry"]
+    let key = "DefaultMusicSubscribeConfig"
+    try await configure("a", mode: "settings-malformed")
+    tap(entry, app: app)
+    XCTAssertTrue(retry.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    try await configure("a", mode: "ready")
+    tap(retry, app: app)
+
+    /// 在实际菜单中选择一项，并确认主表单显示选中的标签。
+    func choose(_ field: String, _ title: String) {
+      let button = app.buttons["native-subscribe-editor-\(field)"]
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      tap(button, app: app)
+      let option = app.buttons[title].firstMatch
+      XCTAssertTrue(option.waitForExistence(timeout: 5))
+      option.tap()
+      XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(button.label.contains(title), button.label)
+    }
+
+    let format = app.buttons["native-subscribe-editor-audio-format"]
+    XCTAssertTrue(format.waitForExistence(timeout: 10))
+    XCTAssertTrue(format.label.contains("CUSTOM"), format.label)
+    let fields = [
+      ("audio-quality", "无损及以上", "全部"), ("audio-format", "AIFF", "全部"),
+      ("bitrate", "320 kbps", "不限"), ("bit-depth", "24-bit", "不限"),
+      ("sample-rate", "176.4 kHz", "不限"),
+    ]
+    for (field, selected, _) in fields { choose(field, selected) }
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["保存订阅规则失败，请稍后重试。"].waitForExistence(timeout: 10))
+    XCTAssertTrue(save.isEnabled)
+    var snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    snapshot = try await settingsWriteSnapshot()
+    let saved = try XCTUnwrap(snapshot.values[key] as? [String: Any])
+    XCTAssertEqual(saved["audio_quality"] as? String, "hires|lossless")
+    XCTAssertEqual(saved["audio_format"] as? String, "AIFF")
+    XCTAssertEqual(saved["min_bitrate"] as? Int, 320000)
+    XCTAssertEqual(saved["min_bit_depth"] as? Int, 24)
+    XCTAssertEqual(saved["min_sample_rate"] as? Int, 176400)
+    tap(entry, app: app)
+    XCTAssertTrue(format.waitForExistence(timeout: 10))
+    let screenshot = XCTAttachment(screenshot: app.screenshot())
+    screenshot.name = "音乐默认订阅规则重开"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    for (field, selected, _) in fields {
+      let button = app.buttons["native-subscribe-editor-\(field)"]
+      XCTAssertTrue(button.label.contains(selected), button.label)
+    }
+    for (field, _, cleared) in fields { choose(field, cleared) }
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, [key, key])
+    let cleared = try XCTUnwrap(snapshot.values[key] as? [String: Any])
+    for field in ["audio_quality", "audio_format", "min_bitrate", "min_bit_depth", "min_sample_rate"] {
+      XCTAssertTrue(cleared[field] is NSNull, field)
+    }
+    XCTAssertEqual(cleared["sites"] as? [Int], [3])
+    XCTAssertEqual(cleared["show_edit_dialog"] as? Int, 1)
+    XCTAssertEqual(cleared["extension"] as? [String: Bool], ["keep": true])
+  }
+
   /// 读取失败或损坏响应均不可保存默认值，重试成功后也只写用户明确修改的字段。
   func testNativeSettingsReadFailureNeverWritesDefaults() async throws {
     continueAfterFailure = false

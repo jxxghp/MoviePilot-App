@@ -509,6 +509,7 @@ fun DiscoverScreen(
         )
     }
 
+    /** 详情入口与快捷订阅菜单，仅读回当前订阅后进入编辑。 */
     @Composable
     fun PosterQuickMenu(item: MediaCardItem, dismiss: () -> Unit) {
         DropdownMenuItem(
@@ -528,15 +529,8 @@ fun DiscoverScreen(
                     val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                     snackbar?.showSnackbar(msg)
                     if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
-                        activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: SubscribeItemDto(
-                            id = subId,
-                            name = item.title,
-                            year = item.year,
-                            type = item.type,
-                            season = if (item.type == "电视剧") (item.season ?: 1) else null,
-                            mediaSource = item.source,
-                            mediaId = item.mediaId.orEmpty(),
-                        )
+                        activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                        if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar("已订阅，规则读取失败，请到我的订阅中编辑")
                     }
                 }
             },
@@ -1855,6 +1849,8 @@ fun DiscoverScreen(
 
     // 发现页点击「热门音乐」方卡后的专辑详情与试听弹层
     selectedAlbum?.let { album ->
+        var adding by remember(album) { mutableStateOf(false) }
+        var added by remember(album) { mutableStateOf(false) }
         var subMsg by remember(album.id) { mutableStateOf<String?>(null) }
         var isResolvingStream by remember(album.id) { mutableStateOf(false) }
         val coverSize = if (compactHeight) 120.dp else 176.dp
@@ -1887,20 +1883,29 @@ fun DiscoverScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        enabled = !adding && !added && album.hasServerIdentity,
                         onClick = {
+                            if (adding || added) return@Button
+                            adding = true
                             scope.launch {
-                                val seedSub = SubscribeItemDto(
-                                    name = album.title,
-                                    year = album.year,
-                                    type = "音乐",
-                                    mediaSource = album.source,
-                                    mediaId = album.id,
-                                )
-                                val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(seedSub)
-                                subMsg = if (ok) "已添加音乐专辑订阅" else msg
-                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
-                                    selectedAlbum = null
-                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: seedSub.copy(id = subId)
+                                try {
+                                    val (ok, msg, subId) = repository.subscribeMusicAlbumFull(
+                                        album.title, album.source, album.lookupAlbumId, album.year, album.totalTracks,
+                                    )
+                                    added = ok
+                                    subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                        val detail = repository.fetchSubscriptionDetail(subId)
+                                        if (selectedAlbum != album) return@launch
+                                        if (detail != null) {
+                                            selectedAlbum = null
+                                            activeQuickSubscribeEditor = detail
+                                        } else {
+                                            subMsg = "已订阅，规则读取失败，请到我的订阅中编辑"
+                                        }
+                                    }
+                                } finally {
+                                    adding = false
                                 }
                             }
                         },
@@ -1910,7 +1915,7 @@ fun DiscoverScreen(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("订阅专辑", fontWeight = FontWeight.Bold)
+                        Text(if (added) "已订阅" else if (adding) "订阅中…" else "订阅专辑", fontWeight = FontWeight.Bold)
                     }
                     Button(
                         enabled = !isResolvingStream,
@@ -2652,15 +2657,8 @@ fun ExploreScreen(
                                                 val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                                                 snackbar?.showSnackbar(msg)
                                                 if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
-                                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: SubscribeItemDto(
-                                                        id = subId,
-                                                        name = item.title,
-                                                        year = item.year,
-                                                        type = item.type,
-                                                        season = if (item.type == "电视剧") (item.season ?: 1) else null,
-                                                        mediaSource = item.source,
-                                                        mediaId = item.mediaId.orEmpty(),
-                                                    )
+                                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                                                    if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar("已订阅，规则读取失败，请到我的订阅中编辑")
                                                 }
                                             }
                                         },
@@ -2678,6 +2676,8 @@ fun ExploreScreen(
 
     // 音乐专辑详情与订阅/试听弹窗
     selectedAlbum?.let { album ->
+        var adding by remember(album) { mutableStateOf(false) }
+        var added by remember(album) { mutableStateOf(false) }
         var subMsg by remember(album.id) { mutableStateOf<String?>(null) }
         var isResolvingStream by remember(album.id) { mutableStateOf(false) }
         val coverSize = if (compactHeight) 124.dp else 188.dp
@@ -2710,20 +2710,29 @@ fun ExploreScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        enabled = !adding && !added && album.hasServerIdentity,
                         onClick = {
+                            if (adding || added) return@Button
+                            adding = true
                             scope.launch {
-                                val seedSub = SubscribeItemDto(
-                                    name = album.title,
-                                    year = album.year,
-                                    type = "音乐",
-                                    mediaSource = album.source,
-                                    mediaId = album.id,
-                                )
-                                val (ok, msg, subId) = repository.createOrUpdateSubscriptionFull(seedSub)
-                                subMsg = if (ok) "已添加音乐专辑订阅" else msg
-                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
-                                    selectedAlbum = null
-                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: seedSub.copy(id = subId)
+                                try {
+                                    val (ok, msg, subId) = repository.subscribeMusicAlbumFull(
+                                        album.title, album.source, album.lookupAlbumId, album.year, album.totalTracks,
+                                    )
+                                    added = ok
+                                    subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                        val detail = repository.fetchSubscriptionDetail(subId)
+                                        if (selectedAlbum != album) return@launch
+                                        if (detail != null) {
+                                            selectedAlbum = null
+                                            activeQuickSubscribeEditor = detail
+                                        } else {
+                                            subMsg = "已订阅，规则读取失败，请到我的订阅中编辑"
+                                        }
+                                    }
+                                } finally {
+                                    adding = false
                                 }
                             }
                         },
@@ -2736,7 +2745,7 @@ fun ExploreScreen(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("订阅专辑", fontWeight = FontWeight.Bold)
+                        Text(if (added) "已订阅" else if (adding) "订阅中…" else "订阅专辑", fontWeight = FontWeight.Bold)
                     }
                     Button(
                         enabled = !isResolvingStream,

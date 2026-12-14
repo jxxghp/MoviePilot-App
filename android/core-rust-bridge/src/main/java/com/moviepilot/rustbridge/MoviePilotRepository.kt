@@ -2419,28 +2419,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         totalTracks: Int = 0,
     ): Triple<Boolean, String, Int?> {
         if (mediaId.isBlank()) return Triple(false, "专辑缺少有效媒体标识", null)
-        val fields = mutableListOf(
-            """"name":"${esc(title)}"""",
-            """"type":"音乐"""",
-            """"music_type":"album"""",
-            """"media_source":"${esc(mediaSource.ifBlank { "musicbrainz" })}"""",
-            """"media_id":"${esc(mediaId)}"""",
-        )
-        if (year.isNotBlank()) fields += """"year":"${esc(year)}""""
-        if (totalTracks > 0) fields += """"total_tracks":$totalTracks"""
-        val resp = authedRequest(
-            segments = listOf("subscribe"),
-            method = "POST",
-            body = "{${fields.joinToString(",")}}",
-            trailingSlash = true,
-        ).getOrNull() ?: return Triple(false, "网络请求失败", null)
-        val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = resp.status in 200..299 && (rootObj?.bool("success") != false)
-        val createdId = rootObj?.get("data").asObj()?.int("id")
-        if (ok) invalidateSubscriptionCache()
-        val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
-            ?: if (ok) "已添加专辑订阅" else "添加音乐订阅失败 (HTTP ${resp.status})"
-        return Triple(ok, msg, createdId)
+        val body = buildJsonObject {
+            put("name", title)
+            put("type", "音乐")
+            put("music_type", "album")
+            put("media_source", mediaSource.ifBlank { "musicbrainz" })
+            put("media_id", mediaId)
+            if (year.isNotBlank()) put("year", year)
+            if (totalTracks > 0) put("total_tracks", totalTracks)
+        }
+        return submitSubscription(body, isUpdate = false)
     }
 
     /** 提交音乐专辑订阅（`POST /api/v1/subscribe/`）。 */
@@ -2729,9 +2717,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 按订阅 ID 拉取单条订阅完整规则详情（`GET /api/v1/subscribe/{id}`）。 */
     suspend fun fetchSubscriptionDetail(id: Int): SubscribeItemDto? {
         if (id <= 0) return null
-        val resp = authedRequest(listOf("subscribe", id.toString())).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return null
+        val obj = readEditableResource(listOf("subscribe", id.toString())).getOrNull().asObj() ?: return null
+        if (obj.int("id") != id || obj.str("name").isNullOrBlank() || obj.str("type").isNullOrBlank()) return null
         return parseSubscribeItem(obj)
     }
 
@@ -3338,15 +3325,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val identity = normalizeCanonicalMediaIdentity(item.source, item.mediaId, item.tmdbId, item.doubanId,
             item.bangumiId, item.imdbId, item.tvdbId) ?: return null
         val type = if (season != null) "电视剧" else "电影"
-        val key = if (season != null) "DefaultTvSubscribeConfig" else "DefaultMovieSubscribeConfig"
-        val settingsResponse = authedRequest(listOf("system", "setting", "public", key)).getOrNull()
-        val setting = if (settingsResponse != null && settingsResponse.status in 200..299) extractObject(settingsResponse.body) else null
-        val defaults = (setting?.get("value").asObj() ?: setting).orEmpty().toMutableMap()
-        defaults["name"] = JsonPrimitive(item.title)
-        val base = parseSubscribeItem(JsonObject(defaults)) ?: SubscribeItemDto()
+        val base = fetchDefaultSubscribeConfig(type).getOrNull() ?: return null
         return base.copy(id = 0, name = item.title, year = item.year, type = type, season = season,
             mediaSource = identity.first, mediaId = identity.second, totalEpisode = 0, startEpisode = 0,
             bestVersion = complete == true, bestVersionFull = complete == true && season != null, rawJson = "")
+    }
+
+    /** 快捷订阅只传媒体身份和已知集数，周期和洗版等未选规则由服务端按媒体类型继承。 */
+    suspend fun createQuickSubscription(item: SubscribeItemDto): Triple<Boolean, String, Int?> {
+        val type = canonicalMediaType(item.type)
+        val identity = normalizeCanonicalMediaIdentity(source = item.mediaSource, mediaId = item.mediaId)
+        val body = buildJsonObject {
+            put("name", item.name)
+            put("type", type)
+            if (item.year.isNotBlank()) put("year", item.year.trim())
+            if (identity != null) {
+                put("media_source", identity.first)
+                put("media_id", identity.second)
+            }
+            if (isTvType(type)) {
+                item.season?.let { put("season", it) }
+                if (item.totalEpisode > 0) put("total_episode", item.totalEpisode)
+            }
+        }
+        return submitSubscription(body, isUpdate = false)
     }
 
     /** 创建或更新订阅，返回 `(是否成功, 服务端提示文案, 订阅ID)`。 */
@@ -3424,15 +3426,24 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         baseMap["media_category"] = JsonPrimitive(item.mediaCategory)
         baseMap["custom_words"] = JsonPrimitive(item.customWords)
 
+        return submitSubscription(JsonObject(baseMap), isUpdate, item.id)
+    }
+
+    /** 统一校验新建和更新回执，业务失败或格式异常时保留草稿与当前列表。 */
+    private suspend fun submitSubscription(
+        body: JsonObject,
+        isUpdate: Boolean,
+        existingId: Int = 0,
+    ): Triple<Boolean, String, Int?> {
         val resp = authedRequest(
             segments = listOf("subscribe"),
             method = if (isUpdate) "PUT" else "POST",
-            body = JsonObject(baseMap).toString(),
+            body = body.toString(),
             trailingSlash = true,
         ).getOrNull() ?: return Triple(false, "网络请求失败", null)
         val rootObj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
-        val ok = resp.status in 200..299 && rootObj?.bool("success") == true
-        val createdId = rootObj?.get("data").asObj()?.int("id") ?: item.id.takeIf { it > 0 }
+        val ok = resp.status in 200..299 && rootObj?.strictBoolean("success") == true
+        val createdId = if (ok) rootObj?.get("data").asObj()?.int("id") ?: existingId.takeIf { it > 0 } else null
         if (ok) invalidateSubscriptionCache()
         val msg = rootObj?.str("message")?.takeIf { it.isNotBlank() }
             ?: if (ok) (if (isUpdate) "订阅已保存" else "已添加到我的订阅") else "订阅操作失败（HTTP ${resp.status}）"
@@ -7070,7 +7081,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             mediaSource = identity?.first ?: item.source.ifBlank { "themoviedb" },
             mediaId = identity?.second ?: item.mediaId.orEmpty(),
         )
-        return createOrUpdateSubscriptionFull(sub, isUpdate = false)
+        return createQuickSubscription(sub)
     }
 
     /** 从海报卡片长按菜单一键快捷添加订阅（`POST /api/v1/subscribe/`）。 */

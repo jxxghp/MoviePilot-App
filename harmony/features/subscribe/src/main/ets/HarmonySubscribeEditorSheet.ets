@@ -20,6 +20,7 @@ import {
   mpSecondaryText
 } from '@moviepilot/design_system';
 
+/** 同时保存选项标题与服务端过滤值，避免把本地化标题写入订阅。 */
 interface SubscribeEditorFilterOption {
   value: string;
   label: string;
@@ -59,6 +60,49 @@ const EDITOR_AUDIO_QUALITY_OPTIONS: SubscribeEditorFilterOption[] = [
   { value: 'lossy', label: '有损' }
 ];
 
+const EDITOR_AUDIO_FORMAT_OPTIONS: SubscribeEditorFilterOption[] = [
+  { value: '', label: '全部' },
+  { value: 'DSD|FLAC|ALAC|APE|WAV|AIFF|PCM', label: '无损格式' },
+  { value: 'DSD', label: 'DSD' },
+  { value: 'FLAC', label: 'FLAC' },
+  { value: 'ALAC', label: 'ALAC' },
+  { value: 'APE', label: 'APE' },
+  { value: 'WAV', label: 'WAV' },
+  { value: 'AIFF', label: 'AIFF' },
+  { value: 'PCM', label: 'PCM' },
+  { value: 'MP3', label: 'MP3' },
+  { value: 'AAC', label: 'AAC' },
+  { value: 'OGG', label: 'OGG' },
+  { value: 'OPUS', label: 'OPUS' },
+  { value: 'WMA', label: 'WMA' }
+];
+
+const EDITOR_AUDIO_BITRATE_OPTIONS: SubscribeEditorFilterOption[] = [
+  { value: '0', label: '不限' },
+  { value: '128000', label: '128 kbps' },
+  { value: '192000', label: '192 kbps' },
+  { value: '256000', label: '256 kbps' },
+  { value: '320000', label: '320 kbps' }
+];
+
+const EDITOR_AUDIO_BIT_DEPTH_OPTIONS: SubscribeEditorFilterOption[] = [
+  { value: '0', label: '不限' },
+  { value: '16', label: '16-bit' },
+  { value: '24', label: '24-bit' },
+  { value: '32', label: '32-bit' }
+];
+
+const EDITOR_AUDIO_SAMPLE_RATE_OPTIONS: SubscribeEditorFilterOption[] = [
+  { value: '0', label: '不限' },
+  { value: '44100', label: '44.1 kHz' },
+  { value: '48000', label: '48 kHz' },
+  { value: '88200', label: '88.2 kHz' },
+  { value: '96000', label: '96 kHz' },
+  { value: '176400', label: '176.4 kHz' },
+  { value: '192000', label: '192 kHz' }
+];
+
+/** 判断是否需要额外显示已有的非预设值。 */
 function hasEditorPreset(options: SubscribeEditorFilterOption[], current: string): boolean {
   for (let i = 0; i < options.length; i++) {
     if (options[i].value === current) { return true; }
@@ -88,6 +132,10 @@ export struct HarmonySubscribeEditorSheet {
   @State private edResolution: string = '';
   @State private edEffect: string = '';
   @State private edAudioQuality: string = '';
+  @State private edAudioFormat: string = '';
+  @State private edMinBitrate: number = 0;
+  @State private edMinBitDepth: number = 0;
+  @State private edMinSampleRate: number = 0;
   @State private edBestVersion: boolean = false;
   @State private edBestVersionFull: boolean = false;
   @State private edShowEditDialog: boolean = false;
@@ -134,6 +182,10 @@ export struct HarmonySubscribeEditorSheet {
     this.edResolution = MoviePilotRepository.normalizeSubscribeFilterOption('resolution', sub.resolution ?? '');
     this.edEffect = MoviePilotRepository.normalizeSubscribeFilterOption('effect', sub.effect ?? '');
     this.edAudioQuality = sub.audioQuality ?? '';
+    this.edAudioFormat = sub.audioFormat ?? '';
+    this.edMinBitrate = sub.minBitrate ?? 0;
+    this.edMinBitDepth = sub.minBitDepth ?? 0;
+    this.edMinSampleRate = sub.minSampleRate ?? 0;
     this.edBestVersion = Boolean(sub.bestVersion);
     this.edBestVersionFull = Boolean(sub.bestVersion && sub.bestVersionFull);
     this.edShowEditDialog = Boolean(sub.showEditDialog);
@@ -167,6 +219,7 @@ export struct HarmonySubscribeEditorSheet {
     }
   }
 
+  /** 切换当前草稿的站点，不改动全局站点范围。 */
   private toggleSite(siteId: number): void {
     if (this.edSites.includes(siteId)) {
       this.edSites = this.edSites.filter((id: number) => id !== siteId);
@@ -175,6 +228,7 @@ export struct HarmonySubscribeEditorSheet {
     }
   }
 
+  /** 增删当前草稿里的优先级规则组。 */
   private toggleGroup(name: string): void {
     if (this.edFilterGroups.includes(name)) {
       this.edFilterGroups = this.edFilterGroups.filter((g: string) => g !== name);
@@ -183,6 +237,7 @@ export struct HarmonySubscribeEditorSheet {
     }
   }
 
+  /** 从草稿构造单条订阅与默认规则共用的保存数据。 */
   private buildUpdatedItem(): MpSubscribeItem {
     const parsedSeason = this.edSeason.trim().length > 0 ? Number(this.edSeason.trim()) : this.item.season;
     const parsedTotal = this.edTotalEp.trim().length > 0 ? Number(this.edTotalEp.trim()) : 0;
@@ -206,10 +261,10 @@ export struct HarmonySubscribeEditorSheet {
       resolution: this.edResolution,
       effect: this.edEffect,
       audioQuality: this.edAudioQuality,
-      audioFormat: this.item.audioFormat,
-      minBitrate: this.item.minBitrate,
-      minBitDepth: this.item.minBitDepth,
-      minSampleRate: this.item.minSampleRate,
+      audioFormat: this.item.type === '音乐' ? this.edAudioFormat : this.item.audioFormat,
+      minBitrate: this.item.type === '音乐' ? this.edMinBitrate : this.item.minBitrate,
+      minBitDepth: this.item.type === '音乐' ? this.edMinBitDepth : this.item.minBitDepth,
+      minSampleRate: this.item.type === '音乐' ? this.edMinSampleRate : this.item.minSampleRate,
       bestVersion: this.edBestVersion,
       bestVersionFull: this.edBestVersion && this.edBestVersionFull,
       keyword: this.resourceSearchEnable ? this.edKeyword.trim() : (this.item.keyword ?? ''),
@@ -236,6 +291,7 @@ export struct HarmonySubscribeEditorSheet {
     };
   }
 
+  /** 仅在服务端确认成功后关闭，失败可继续修改原草稿。 */
   private async handleSave(): Promise<void> {
     if (this.isSaving || this.deletingSubscribe) { return; }
     this.isSaving = true;
@@ -268,6 +324,7 @@ export struct HarmonySubscribeEditorSheet {
     }
   }
 
+  /** 二次确认后才取消现有订阅。 */
   private confirmDelete(): void {
     if (this.isDefaultRule || this.item.id <= 0 || this.deletingSubscribe || this.isSaving) { return; }
     this.getUIContext().showAlertDialog({
@@ -297,6 +354,25 @@ export struct HarmonySubscribeEditorSheet {
     });
   }
 
+  /** 影视与音乐沿用相同的换行选择布局，保留非预设值直至用户主动改选。 */
+  @Builder
+  filterOptions(title: string, options: SubscribeEditorFilterOption[], selected: string, choose: (value: string) => void) {
+    Text(title).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+    Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+      ForEach(options, (option: SubscribeEditorFilterOption) => {
+        NativeAdaptivePill({
+          title: option.label,
+          selected: selected === option.value,
+          onTap: () => { choose(option.value); }
+        })
+      }, (option: SubscribeEditorFilterOption) => title + '_' + option.value + '_' + String(selected === option.value))
+      if (selected.length > 0 && !hasEditorPreset(options, selected)) {
+        Text('自定义 (' + selected + ')').fontSize(13).fontColor(this.accentHex)
+      }
+    }
+  }
+
+  /** 默认规则和单条订阅共用编辑器，按媒体类型切换可用字段。 */
   build() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
@@ -373,63 +449,27 @@ export struct HarmonySubscribeEditorSheet {
             }
           }
 
-          Text(this.item.type === '音乐' ? '音质与洗版' : '画质与洗版')
-            .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          HarmonyFormSectionHeader({ title: this.item.type === '音乐' ? '音质与洗版' : '画质与洗版' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
             Column({ space: 12 }) {
               if (this.item.type === '音乐') {
-                Text('音质等级').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                  ForEach(EDITOR_AUDIO_QUALITY_OPTIONS, (aq: SubscribeEditorFilterOption) => {
-                    NativeAdaptivePill({
-                      title: aq.label,
-                      selected: this.edAudioQuality === aq.value,
-                      onTap: () => { this.edAudioQuality = aq.value; }
-                    })
-                  }, (aq: SubscribeEditorFilterOption) => `ed_aq_${aq.value}`)
-                }
+                this.filterOptions('音质等级', EDITOR_AUDIO_QUALITY_OPTIONS, this.edAudioQuality,
+                  (value: string) => { this.edAudioQuality = value; })
+                this.filterOptions('音频格式', EDITOR_AUDIO_FORMAT_OPTIONS, this.edAudioFormat,
+                  (value: string) => { this.edAudioFormat = value; })
+                this.filterOptions('最低码率', EDITOR_AUDIO_BITRATE_OPTIONS, String(this.edMinBitrate),
+                  (value: string) => { this.edMinBitrate = Number(value); })
+                this.filterOptions('最低位深', EDITOR_AUDIO_BIT_DEPTH_OPTIONS, String(this.edMinBitDepth),
+                  (value: string) => { this.edMinBitDepth = Number(value); })
+                this.filterOptions('最低采样率', EDITOR_AUDIO_SAMPLE_RATE_OPTIONS, String(this.edMinSampleRate),
+                  (value: string) => { this.edMinSampleRate = Number(value); })
               } else {
-                Text('质量').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                  ForEach(EDITOR_QUALITY_OPTIONS, (q: SubscribeEditorFilterOption) => {
-                    NativeAdaptivePill({
-                      title: q.label,
-                      selected: this.edQuality === q.value,
-                      onTap: () => { this.edQuality = q.value; }
-                    })
-                  }, (q: SubscribeEditorFilterOption) => `ed_q_${q.value}`)
-                  if (this.edQuality.length > 0 && !hasEditorPreset(EDITOR_QUALITY_OPTIONS, this.edQuality)) {
-                    NativeAdaptivePill({ title: `自定义 (${this.edQuality})`, selected: true, onTap: () => {} })
-                  }
-                }
-
-                Text('分辨率').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                  ForEach(EDITOR_RESOLUTION_OPTIONS, (r: SubscribeEditorFilterOption) => {
-                    NativeAdaptivePill({
-                      title: r.label,
-                      selected: this.edResolution === r.value,
-                      onTap: () => { this.edResolution = r.value; }
-                    })
-                  }, (r: SubscribeEditorFilterOption) => `ed_r_${r.value}`)
-                  if (this.edResolution.length > 0 && !hasEditorPreset(EDITOR_RESOLUTION_OPTIONS, this.edResolution)) {
-                    NativeAdaptivePill({ title: `自定义 (${this.edResolution})`, selected: true, onTap: () => {} })
-                  }
-                }
-
-                Text('特效').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                  ForEach(EDITOR_EFFECT_OPTIONS, (e: SubscribeEditorFilterOption) => {
-                    NativeAdaptivePill({
-                      title: e.label,
-                      selected: this.edEffect === e.value,
-                      onTap: () => { this.edEffect = e.value; }
-                    })
-                  }, (e: SubscribeEditorFilterOption) => `ed_e_${e.value}`)
-                  if (this.edEffect.length > 0 && !hasEditorPreset(EDITOR_EFFECT_OPTIONS, this.edEffect)) {
-                    NativeAdaptivePill({ title: `自定义 (${this.edEffect})`, selected: true, onTap: () => {} })
-                  }
-                }
+                this.filterOptions('质量', EDITOR_QUALITY_OPTIONS, this.edQuality,
+                  (value: string) => { this.edQuality = value; })
+                this.filterOptions('分辨率', EDITOR_RESOLUTION_OPTIONS, this.edResolution,
+                  (value: string) => { this.edResolution = value; })
+                this.filterOptions('特效', EDITOR_EFFECT_OPTIONS, this.edEffect,
+                  (value: string) => { this.edEffect = value; })
               }
 
               Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -505,8 +545,7 @@ export struct HarmonySubscribeEditorSheet {
             }
           }
 
-          Text(this.resourceSearchEnable ? '站点与优先级规则' : '优先级规则')
-            .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          HarmonyFormSectionHeader({ title: this.resourceSearchEnable ? '站点与优先级规则' : '优先级规则' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
             Column({ space: 10 }) {
               if (this.resourceSearchEnable) {
@@ -566,7 +605,7 @@ export struct HarmonySubscribeEditorSheet {
                 }
               }
 
-              if (this.resourceSearchEnable) {
+              if (this.resourceSearchEnable && this.item.type !== '音乐') {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row() {
                   Text('使用 IMDB ID 精确搜索').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
@@ -574,7 +613,8 @@ export struct HarmonySubscribeEditorSheet {
                     .selectedColor(this.accentHex)
                     .onChange((v: boolean) => { this.edSearchImdb = v; })
                 }.width('100%')
-
+              }
+              if (this.resourceSearchEnable) {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row({ space: 8 }) {
                   Text('搜索间隔').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
@@ -584,12 +624,12 @@ export struct HarmonySubscribeEditorSheet {
                     .height(30).width(34).borderRadius(15)
                     .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                     .fontColor(mpPrimaryText(this.isDark))
-                    .onClick(() => { this.edInterval = Math.max(0, this.edInterval - 6); })
+                    .onClick(() => { this.edInterval = Math.max(0, this.edInterval - 1); })
                   Button('+')
                     .height(30).width(34).borderRadius(15)
                     .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                     .fontColor(mpPrimaryText(this.isDark))
-                    .onClick(() => { this.edInterval = Math.min(8760, this.edInterval + 6); })
+                    .onClick(() => { this.edInterval = Math.min(8760, this.edInterval + 1); })
                 }.width('100%')
               }
             }

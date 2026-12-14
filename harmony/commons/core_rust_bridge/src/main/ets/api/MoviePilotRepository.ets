@@ -4490,9 +4490,9 @@ export class MoviePilotRepository {
     }
     const resp = await this.postJson(['subscribe'], JSON.stringify(payload), true);
     const parsed = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && parsed !== null && boolVal(parsed, 'success', false) === true;
+    const ok = this.settingsWriteSucceeded(resp);
     const dataRec = parsed ? asRec(parsed['data']) : null;
-    const subId = numVal(dataRec, 'id', 0);
+    const subId = ok ? numVal(dataRec, 'id', 0) : 0;
     const msg = strVal(parsed, 'message');
     if (ok) {
       this.invalidateSubscriptionsCache();
@@ -4888,22 +4888,33 @@ export class MoviePilotRepository {
 
   /** 按订阅 ID 拉取单条订阅完整规则（`GET /api/v1/subscribe/{id}`）。 */
   async fetchSubscriptionDetail(subId: number): Promise<MpSubscribeItem | null> {
-    if (subId <= 0) { return null; }
-    const resp = await this.get(['subscribe', String(subId)]);
-    if (resp.status < 200 || resp.status >= 300) { return null; }
-    const root = asRec(parseJsonSafe(resp.body));
-    if (!root) { return null; }
-    const dataRec = asRec(root['data']) ?? root;
-    return this.parseSubscribeRecord(dataRec);
+    if (!Number.isInteger(subId) || subId <= 0) { return null; }
+    try {
+      const resp = await this.get(['subscribe', String(subId)]);
+      if (resp.status < 200 || resp.status >= 300) { return null; }
+      const root = asRec(parseJsonSafe(resp.body));
+      if (!root || (root['success'] !== undefined && root['success'] !== true)) { return null; }
+      const record = root['data'] === undefined ? root : asRec(root['data']);
+      if (!record || record['id'] !== subId || typeof record['name'] !== 'string' ||
+        typeof record['type'] !== 'string' || !strVal(record, 'type').trim() || !strVal(record, 'name').trim()) { return null; }
+      return this.parseSubscribeRecord(record);
+    } catch {
+      // 订阅已经创建。详情暂不可用时保留创建结果，禁止用空规则回写。
+      return null;
+    }
   }
 
   /** 查询默认订阅配置中是否开启「订阅时弹出更多规则编辑框」（对齐 Web `show_edit_dialog`）。 */
   async shouldShowEditDialogOnSubscribe(mediaType: string): Promise<boolean> {
     const key = defaultSubscribeConfigKey(mediaType);
     if (key.length === 0) { return false; }
-    const resp = await this.get(['system', 'setting', 'public', key]);
-    if (resp.status < 200 || resp.status >= 300) { return false; }
-    return shouldShowEditDialogFromSettingPayload(parseJsonSafe(resp.body));
+    try {
+      const resp = await this.get(['system', 'setting', 'public', key]);
+      if (resp.status < 200 || resp.status >= 300) { return false; }
+      return shouldShowEditDialogFromSettingPayload(parseJsonSafe(resp.body));
+    } catch {
+      return false;
+    }
   }
 
   /** 读取指定媒体类型（电影 / 电视剧 / 音乐）的全局默认订阅规则配置。 */
@@ -4928,7 +4939,14 @@ export class MoviePilotRepository {
       if (valRec[field] !== undefined && valRec[field] !== null && typeof valRec[field] !== 'string') { throw new Error('默认订阅规则配置格式无效'); }
     }
     for (const field of ['best_version', 'best_version_full', 'search_imdbid', 'show_edit_dialog']) {
-      if (valRec[field] !== undefined && valRec[field] !== null && typeof valRec[field] !== 'boolean') { throw new Error('默认订阅规则配置格式无效'); }
+      const value = valRec[field];
+      if (value === undefined || value === null || typeof value === 'boolean') { continue; }
+      // 旧客户端既写整数也写字符串，未知值禁止降格成关闭后保存。
+      if ((typeof value !== 'string' && typeof value !== 'number') ||
+        !['0', '1', 'false', 'true'].includes(String(value).trim().toLowerCase())) {
+        throw new Error('默认订阅规则配置格式无效');
+      }
+      valRec[field] = isEnabledSubscribeFlag(value);
     }
     for (const field of ['search_interval', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) {
       if (valRec[field] !== undefined && valRec[field] !== null && (typeof valRec[field] !== 'number' || !Number.isFinite(valRec[field] as number))) {
@@ -6439,13 +6457,11 @@ export class MoviePilotRepository {
     }
     const resp = await this.postJson(['subscribe'], JSON.stringify(payload), true);
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = rec && rec['success'] !== undefined
-      ? boolVal(rec, 'success', false)
-      : (resp.status >= 200 && resp.status < 300);
+    const ok = this.settingsWriteSucceeded(resp);
     const dataRec = rec ? asRec(rec['data']) : null;
-    const subId = numVal(dataRec, 'id', 0);
+    const subId = ok ? numVal(dataRec, 'id', 0) : 0;
     if (ok) {
-      this.cachedSubscriptions = null;
+      this.invalidateSubscriptionsCache();
     }
     const msg = strVal(rec, 'message') || (ok ? `已添加订阅「${item.title}」` : `添加订阅失败（HTTP ${resp.status}）`);
     return { ok: ok, message: msg, id: subId };
@@ -7178,9 +7194,9 @@ export class MoviePilotRepository {
     }
     const resp = await this.postJson(['subscribe'], JSON.stringify(payload), true);
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec === null || rec['success'] !== false);
+    const ok = this.settingsWriteSucceeded(resp);
     const dataRec = rec ? asRec(rec['data']) : null;
-    const subId = numVal(dataRec, 'id', 0);
+    const subId = ok ? numVal(dataRec, 'id', 0) : 0;
     if (ok) {
       this.invalidateSubscriptionsCache();
     }
@@ -8600,7 +8616,7 @@ export class MoviePilotRepository {
 
   /** 无损保存/更新订阅规则（保留未编辑服务端字段）。 */
   async saveSubscription(sub: MpSubscribeItem): Promise<boolean> {
-    let payloadObj: Record<string, Object> = {};
+    let payloadObj: Record<string, Object | null> = {};
     if (sub.rawJson && sub.rawJson.length > 2) {
       const parsed = asRec(parseJsonSafe(sub.rawJson));
       if (parsed) { payloadObj = parsed; }
@@ -8624,11 +8640,11 @@ export class MoviePilotRepository {
       payloadObj['start_episode'] = Math.max(0, sub.startEpisode ?? 0);
     }
     if (sub.type === '音乐') {
-      payloadObj['audio_quality'] = sub.audioQuality || '';
-      payloadObj['audio_format'] = sub.audioFormat || '';
-      payloadObj['min_bitrate'] = (sub.minBitrate ?? 0) > 0 ? (sub.minBitrate ?? 0) : '';
-      payloadObj['min_bit_depth'] = (sub.minBitDepth ?? 0) > 0 ? (sub.minBitDepth ?? 0) : '';
-      payloadObj['min_sample_rate'] = (sub.minSampleRate ?? 0) > 0 ? (sub.minSampleRate ?? 0) : '';
+      payloadObj['audio_quality'] = sub.audioQuality || null;
+      payloadObj['audio_format'] = sub.audioFormat || null;
+      payloadObj['min_bitrate'] = (sub.minBitrate ?? 0) > 0 ? (sub.minBitrate ?? 0) : null;
+      payloadObj['min_bit_depth'] = (sub.minBitDepth ?? 0) > 0 ? (sub.minBitDepth ?? 0) : null;
+      payloadObj['min_sample_rate'] = (sub.minSampleRate ?? 0) > 0 ? (sub.minSampleRate ?? 0) : null;
     }
     if (sub.episodeGroup !== undefined) { payloadObj['episode_group'] = sub.episodeGroup; }
     if (sub.downloader !== undefined) { payloadObj['downloader'] = sub.downloader; }
@@ -8638,9 +8654,9 @@ export class MoviePilotRepository {
     if (sub.exclude !== undefined) { payloadObj['exclude'] = sub.exclude; }
     if (sub.customWords !== undefined) { payloadObj['custom_words'] = sub.customWords; }
     if (sub.searchImdbid !== undefined) { payloadObj['search_imdbid'] = sub.searchImdbid ? 1 : 0; }
-    payloadObj['search_interval'] = (sub.interval ?? 0) > 0 ? (sub.interval ?? 0) : '';
+    payloadObj['search_interval'] = (sub.interval ?? 0) > 0 ? (sub.interval ?? 0) : null;
     const resp = await this.putJson(['subscribe'], JSON.stringify(payloadObj), true);
-    const ok = resp.status >= 200 && resp.status < 300;
+    const ok = this.settingsWriteSucceeded(resp);
     if (ok) {
       this.invalidateSubscriptionsCache();
     }

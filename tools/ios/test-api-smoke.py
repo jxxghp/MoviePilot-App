@@ -80,6 +80,7 @@ def main():
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",
                              "testNativeMusicSearchSiteScope",
                              "testNativeMusicSubscriptionSiteScope",
+                             "testNativeMusicDefaultRuleRoundTrip",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",

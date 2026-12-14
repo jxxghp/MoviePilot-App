@@ -1969,6 +1969,9 @@ class NativeHandler(BaseHTTPRequestHandler):
         if mode == "settings-read-failed" and key in {"RssSites", "SEARCH_SOURCE", "Downloaders", "MediaServers"}:
             self.reply(403 if key == "SEARCH_SOURCE" else 500, {"success": False, "message": "合成配置读取失败"})
             return
+        if mode == "settings-malformed" and key == "DefaultMusicSubscribeConfig":
+            self.reply(200, {"success": True, "message": "", "data": {"value": []}})
+            return
         if mode == "settings-malformed" and key in {"RssSites", "SEARCH_SOURCE"}:
             data = {"value": "invalid-array"} if key == "RssSites" else {}
             self.reply(200, {"success": True, "data": data})
@@ -1989,6 +1992,10 @@ class NativeHandler(BaseHTTPRequestHandler):
             "CustomIdentifiers": ["合成剧集 => 合成追剧"],
             "ScrapingSwitchs": {"movie_nfo": True, "movie_poster": True, "tv_nfo": True},
             "IndexerSites": [3],
+            "DefaultMusicSubscribeConfig": {
+                "audio_format": "CUSTOM", "min_sample_rate": 88200, "sites": [3],
+                "show_edit_dialog": 1, "extension": {"keep": True},
+            },
             "MusicIndexerSites": [],
             "MusicRssSites": [],
             "RssSites": [3],
