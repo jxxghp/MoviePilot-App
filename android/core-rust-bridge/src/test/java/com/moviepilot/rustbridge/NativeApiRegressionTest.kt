@@ -31,6 +31,108 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 从真实传输层验证整理设置的模板清空、部分失败重试、来源变更以及旧草稿隔离。 */
+    @Test fun directoryPolicyResetsAndRetriesOnlyPendingChanges() = runBlocking {
+        ApiFixture().use { api ->
+            val posts = CopyOnWriteArrayList<String>()
+            var env = """{"MOVIE_RENAME_FORMAT":"old","MUSIC_RENAME_FORMAT":"album","SCRAP_SOURCE":"custom"}"""
+            var flag = "null"
+            api.mediaSources = { it.reply(200, """[{"media_source":"douban","name":"豆瓣"}]""") }
+            api.route = { ex ->
+                val path = ex.requestURI.path.removePrefix("/a/api/v1/")
+                if (ex.requestMethod == "POST") {
+                    val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                    posts.add(path + "=" + body)
+                    if (path == "system/env") {
+                        env = """{"MOVIE_RENAME_FORMAT":"{{title}}","SCRAP_SOURCE":"douban","MUSIC_RENAME_FORMAT":"album"}"""
+                    } else if (posts.size == 3) flag = body
+                    ex.reply(200, if (posts.size == 2) """{"success":false}""" else """{"success":true}""")
+                } else {
+                    val data = when (path) {
+                        "system/env" -> env
+                        "system/setting/MountedLocalDiskDeleteEmptyDirs" -> """{"value":$flag}"""
+                        "system/settings/describe/MOVIE_RENAME_FORMAT" ->
+                            """{"setting_key":"MOVIE_RENAME_FORMAT","definition":{"default":"{{title}}"}}"""
+                        else -> error("未知路径 $path")
+                    }
+                    ex.reply(200, """{"success":true,"data":$data}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val policy = repo.readDirectoryPolicy(owner).getOrThrow()
+            assertEquals("true", policy.initial[DirectoryPolicy.CLEANUP])
+            assertEquals("豆瓣", policy.sources["douban"])
+            assertTrue(policy.changes(policy.initial + (DirectoryPolicy.MUSIC to ""), policy, emptyMap(), false).isEmpty())
+            val draft = policy.initial + mapOf(DirectoryPolicy.CLEANUP to "false", "MOVIE_RENAME_FORMAT" to "", DirectoryPolicy.SOURCE to "douban")
+            assertTrue(repo.saveDirectoryPolicy(policy, draft + (DirectoryPolicy.SOURCE to "missing")).isFailure)
+            assertTrue(posts.isEmpty())
+            assertTrue(repo.saveDirectoryPolicy(policy, draft).isFailure)
+            assertEquals(2, posts.size)
+            assertEquals(Json.parseToJsonElement("""{"SCRAP_SOURCE":"douban","MOVIE_RENAME_FORMAT":null}"""),
+                Json.parseToJsonElement(posts.first().removePrefix("system/env=")))
+            val saved = repo.saveDirectoryPolicy(policy, draft).getOrThrow()
+            assertEquals("{{title}}", saved.initial["MOVIE_RENAME_FORMAT"])
+            assertEquals("false", saved.initial[DirectoryPolicy.CLEANUP])
+            assertEquals(listOf("system/setting/MountedLocalDiskDeleteEmptyDirs=false", "system/setting/MountedLocalDiskDeleteEmptyDirs=false"), posts.drop(1))
+            env = """{"MOVIE_RENAME_FORMAT":"concurrent","SCRAP_SOURCE":"douban"}"""
+            assertTrue(repo.saveDirectoryPolicy(policy, draft).isFailure)
+            flag = "1"
+            assertTrue(repo.readDirectoryPolicy(owner).isFailure)
+            api.login(repo, "b")
+            assertTrue(repo.saveDirectoryPolicy(policy, draft).isFailure)
+            assertEquals(3, posts.size)
+        }
+    }
+
+    /** 刮削按原始映射增量合并，验证默认、旧值、同字段冲突、写后不一致和会话切换。 */
+    @Test fun scrapingPolicyPreservesLegacyValuesAndRequiresReadback() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<String>()
+            var current = """{"movie_nfo":true,"movie_disc":"always","tv_nfo":false}"""
+            api.route = { ex ->
+                require(ex.requestURI.path == "/a/api/v1/system/setting/ScrapingSwitchs")
+                if (ex.requestMethod == "GET") {
+                    ex.reply(200, """{"success":true,"data":{"value":$current}}""")
+                } else {
+                    writes.add(ex.requestBody.readBytes().toString(Charsets.UTF_8))
+                    if (writes.size == 2) current = writes.last()
+                    ex.reply(200, """{"success":true}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val policy = repo.readScrapingPolicy(owner).getOrThrow()
+            assertEquals(28, policy.initial.size)
+            assertEquals("upgrade", policy.initial["music_lyrics"])
+            assertEquals("overwrite", policy.initial["movie_disc"])
+            assertEquals("skip", policy.initial["tv_nfo"])
+            assertEquals("missingOnly", policy.initial["movie_nfo"])
+            assertEquals(listOf("music_lyrics"), ScrapingForm.fields.filter { "upgrade" in it.options }.map { it.key })
+            val draft = policy.initial + ("movie_nfo" to "skip")
+            assertNull(policy.update(policy.initial + ("music_lyrics" to "skip"), policy, false))
+            assertTrue(repo.saveScrapingPolicy(policy, draft + ("movie_disc" to "upgrade")).isFailure)
+            current = """{"movie_nfo":"overwrite"}"""
+            assertTrue(repo.saveScrapingPolicy(policy, draft).isFailure)
+            assertTrue(writes.isEmpty())
+            current = """{"movie_disc":"always","extension":true,"tv_poster":"overwrite"}"""
+            assertTrue(repo.saveScrapingPolicy(policy, draft).isFailure)
+            assertEquals("""{"movie_disc":"always","extension":true,"tv_poster":"overwrite","movie_nfo":"skip"}""", writes.single())
+            assertEquals("skip", repo.saveScrapingPolicy(policy, draft).getOrThrow().initial["movie_nfo"])
+            assertTrue(repo.saveScrapingPolicy(policy, draft).isSuccess)
+            current = """{"movie_nfo":1}"""
+            assertTrue(repo.readScrapingPolicy(owner).isFailure)
+            current = "null"
+            assertEquals("upgrade", repo.readScrapingPolicy(owner).getOrThrow().initial["music_lyrics"])
+            api.superuser = false
+            api.login(repo, "b")
+            assertTrue(repo.saveScrapingPolicy(policy, draft).isFailure)
+            assertEquals(2, writes.size)
+        }
+    }
+
     /** 混合模块、旧服务和部分成功重试只写入有效差量，切换账号后禁止提交。 */
     @Test fun systemPolicyVerifiesReadbackAndKeepsUnknownModules() = runBlocking {
         ApiFixture().use { api ->
@@ -3620,6 +3722,98 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 实例能力取交集，同品牌大小写不同的账号也不允许跨账号链接。 */
+    @Test fun directoryTransferModesRequireBothInstancesAndCurrentOwner() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = mutableListOf<String>()
+            api.route = { ex ->
+                assertTrue(ex.requestURI.path.endsWith("/storage/manage"))
+                val body = kotlinx.serialization.json.Json.parseToJsonElement(ex.requestBody.bufferedReader().readText()).jsonObject
+                assertEquals("support_transtype", body["action"]?.jsonPrimitive?.content)
+                val target = body.getValue("target").jsonPrimitive.content
+                requests += target
+                val modes = when (target) {
+                    "SMB.A" -> """{"copy":"复制","link":"硬链接","move":"移动"}"""
+                    "SMB.a" -> """{"copy":"复制","link":"硬链接"}"""
+                    "empty" -> "{}"
+                    else -> """{"link":false}"""
+                }
+                ex.reply(200, """{"success":true,"data":{"transtype":$modes}}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertEquals(setOf("", "copy", "link", "move"), repo.directoryTransfers(owner, "SMB.A", "SMB.A").getOrThrow().keys)
+            assertEquals(listOf("SMB.A"), requests)
+            assertEquals(setOf("", "copy"), repo.directoryTransfers(owner, "SMB.A", "SMB.a").getOrThrow().keys)
+            assertEquals(setOf(""), repo.directoryTransfers(owner, "SMB.A", "empty").getOrThrow().keys)
+            assertTrue(repo.directoryTransfers(owner, "bad", "bad").isFailure)
+            api.login(repo, "b")
+            assertTrue(repo.directoryTransfers(owner, "SMB.A", "SMB.a").isFailure)
+            assertEquals(6, requests.size)
+        }
+    }
+
+    /** 分类按稳定 ID 与完整路径迁移，失效目录、损坏读取、跨实例和未确认写入不能被判成成功。 */
+    @Test fun directoryCategoryMigratesOnlyUniquePathsAndChecksReadback() = runBlocking {
+        ApiFixture().use { api ->
+            val category = """{"id":"Movie.A","name":"院线","media_type":"电影","enabled":true,"path":["华语","院线"]}"""
+            var catalog = category
+            val original = """[{"name":"电影","media_type":"电影","media_category":"华语/院线","extension":42}]"""
+            var current = original
+            var accept = false
+            var writes = 0
+            api.route = { ex ->
+                when {
+                    ex.requestURI.path.endsWith("/media/classification/policy") ->
+                        ex.reply(200, """{"success":true,"data":{"schema_version":2,"categories":[$catalog]}}""")
+                    ex.requestMethod == "POST" -> {
+                        writes++
+                        val body = ex.requestBody.bufferedReader().readText()
+                        if (accept) current = body
+                        ex.reply(200, """{"success":true}""")
+                    }
+                    else -> ex.reply(200, """{"success":true,"data":{"value":$current}}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val old = repo.readAdminDirectories(owner).getOrThrow().single()
+            catalog = category + "," + category.replace("Movie.A", "Movie.B")
+            assertFalse(repo.saveDirectory(old, old.name, owner))
+            catalog = category + "," + category
+            assertTrue(repo.directoryCategories(owner).isFailure)
+            catalog = category
+            assertFalse(repo.saveDirectory(old.copy(mediaCategoryId = "missing"), old.name, owner))
+            assertFalse(repo.saveDirectory(old.copy(mediaType = "电视剧"), old.name, owner))
+            current = original.replace("42", "43")
+            assertFalse(repo.deleteDirectory(old, owner))
+            assertFalse(repo.saveDirectory(old, old.name, owner))
+            current = "[{}]"
+            assertFalse(repo.saveDirectory(DirectoryConfigDto(name = "新增"), null, owner))
+            assertEquals(0, writes)
+            current = original
+            assertFalse(repo.saveDirectory(old, old.name, owner))
+            accept = true
+            assertTrue(repo.saveDirectory(old, old.name, owner))
+            val migrated = repo.readAdminDirectories(owner).getOrThrow().single()
+            assertEquals("Movie.A", migrated.mediaCategoryId)
+            val cleared = migrated.copy(mediaType = "电视剧", mediaCategoryId = "", mediaCategory = "",
+                monitorMode = "compatibility", overwriteMode = "latest", downloadCategoryFolder = true)
+            assertTrue(repo.saveDirectory(cleared, old.name, owner))
+            val read = repo.readAdminDirectories(owner).getOrThrow().single()
+            assertEquals("", read.mediaCategoryId)
+            assertEquals("", read.mediaCategory)
+            assertEquals("compatibility", read.monitorMode)
+            assertTrue(read.downloadCategoryFolder)
+            assertEquals("latest", read.overwriteMode)
+            api.login(repo, "b")
+            assertFalse(repo.deleteDirectory(read, owner))
+            assertEquals(3, writes)
+        }
+    }
+
     /** 编辑旧目录仅写入选定 ID，保留其扩展项和其他目录的原始内容。 */
     @Test fun storageDirectoryEditsPreserveUnknownFieldsAndSiblingRecords() = runBlocking {
         ApiFixture().use { api ->
@@ -3630,11 +3824,11 @@ class NativeApiRegressionTest {
                 if (exchange.requestMethod == "POST") {
                     saved = exchange.requestBody.bufferedReader().readText()
                     exchange.reply(200, """{"success":true}""")
-                } else exchange.reply(200, """{"success":true,"data":{"value":$original}}""")
+                } else exchange.reply(200, """{"success":true,"data":{"value":${saved.ifEmpty { original }}}}""")
             }
             val repo = repository(); api.login(repo, "a")
             val old = repo.fetchDirectories().first()
-            assertTrue(repo.saveDirectory(old.copy(storage = "account-SMB-A", libraryStorage = "account-SMB-a"), originalName = old.name))
+            assertTrue(repo.saveDirectory(old.copy(storage = "account-SMB-A", libraryStorage = "account-SMB-a"), originalName = old.name, owner = repo.captureGlobalSearchSession()))
             val before = kotlinx.serialization.json.Json.parseToJsonElement(original) as kotlinx.serialization.json.JsonArray
             val after = kotlinx.serialization.json.Json.parseToJsonElement(saved) as kotlinx.serialization.json.JsonArray
             assertEquals(before[1], after[1])
@@ -6127,6 +6321,7 @@ private class ApiFixture : AutoCloseable {
     private val server = MockWebServer()
     val base: String get() = "http://127.0.0.1:${server.port}"
     private val handlerErrors = CopyOnWriteArrayList<Throwable>()
+    var mediaSources: ((TestExchange) -> Unit)? = null
     var currentUser: ((TestExchange) -> Unit)? = null
     var systemGlobal: ((TestExchange) -> Unit)? = null
     var passwordLogin: ((TestExchange) -> Unit)? = null
@@ -6152,7 +6347,7 @@ private class ApiFixture : AutoCloseable {
                     if (handler != null) handler(exchange) else exchange.reply(200,
                         """{"id":$account,"name":"member-$account","is_superuser":$superuser,"permissions":{}}""")
                 }
-                exchange.requestURI.path.endsWith("/media/source") -> exchange.reply(200, "{}")
+                exchange.requestURI.path.endsWith("/media/source") -> mediaSources?.invoke(exchange) ?: exchange.reply(200, "{}")
                 exchange.requestURI.path.endsWith("/system/global") -> {
                     val handler = systemGlobal
                     if (handler != null) handler(exchange) else exchange.reply(200,

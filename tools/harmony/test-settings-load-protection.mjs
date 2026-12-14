@@ -34,7 +34,7 @@ vm.runInNewContext(compile(fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
 const systemTypes = {}
-for (const name of ['SystemField', 'SystemForm', 'SystemPolicy']) {
+for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy', 'DirectoryPolicy']) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', name + '.ets'), 'utf8')
   vm.runInNewContext(compile(source), { exports: systemTypes, require: () => systemTypes })
 }
@@ -42,7 +42,7 @@ for (const name of ['SystemField', 'SystemForm', 'SystemPolicy']) {
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : module === './SystemPolicy' ? systemTypes : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy', './DirectoryPolicy'].includes(module) ? systemTypes : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -79,7 +79,9 @@ function method(name) {
 const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEditorOriginalFeature', 'userEditorProfileFields',
   'openUserEditor', 'canSubmitUserForm', 'saveUserForm', 'setUserFeatures', 'visibleUserFeatures', 'selectUserCategory',
   'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
-  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'toggleScrapingSwitch', 'saveScrapingSwitchesNow',
+  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'openDirectoryOptions', 'closeDirectoryOptions', 'editOption', 'optionsChanged',
+  'directoryTemplates', 'directorySources', 'saveDirectoryOptions', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
+  'setScrapingValue', 'scrapingChanged', 'saveScrapingSettings',
   'openSystemEnvSheet', 'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
 const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
@@ -87,11 +89,12 @@ const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).j
 /** 初始化各分区状态；网络、表单和错误处理均执行生产方法。 */
 function page(repo) {
   const exports = {}
-  vm.runInNewContext(compiledPage, { exports, ...userOptions, MoviePilotRepository: { shared: () => repo } })
+  vm.runInNewContext(compiledPage, { exports, ...userOptions, ...systemTypes, MoviePilotRepository: { shared: () => repo, allowsMediaSource: () => true } })
   return Object.assign(new exports.Page(), {
     userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
-    scrapingLoadSeq: 0, scrapingLoading: false, scrapingLoaded: false, scrapingSaving: false, showDirectoriesSheet: true,
+    optionSequence: 0, optionBusy: false, directoryPolicy: null,
+    scrapingLoadSeq: 0, scrapingLoading: false, scrapingPolicy: null, scrapingSaving: false, showDirectoriesSheet: true,
     sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
     dmLoadSeq: 0, dmLoaded: false, dmLoading: false, dmBusy: false, defaultRuleLoadSeq: 0,
     notice: '', searchSource: 'old-draft', subscribeMode: 'old-mode', searchSourcesList: ['old-draft'],
@@ -107,7 +110,7 @@ test('严格标量/站点/映射读取区分未知与明确未设置值，错误
   const { repo } = repository()
   const readers = [() => repo.fetchSystemSettingString('SEARCH_SOURCE', 'themoviedb'),
     () => repo.fetchSystemSettingBool('MEDIASERVER_SYNC', true), () => repo.fetchSystemSettingNumberArray('RssSites'),
-    () => repo.fetchScrapingSwitches()]
+    () => repo.readScrapingPolicy(repo.settingsSessionGeneration())]
   for (const failed of failures) {
     repo.get = async () => failed
     for (const read of readers) await assert.rejects(read)
@@ -124,7 +127,7 @@ test('严格标量/站点/映射读取区分未知与明确未设置值，错误
   assert.equal(await readers[0](), 'themoviedb')
   assert.equal(await readers[1](), true)
   assert.equal((await readers[2]()).length, 0)
-  assert.equal(Object.keys(await readers[3]()).length, 0)
+  assert.equal((await readers[3]()).initial.music_lyrics, 'upgrade')
 })
 
 test('订阅规则只接受明确成功封套，成功读取才允许保持已有选择保存', async () => {
@@ -305,23 +308,149 @@ test('媒体源全部成功才完成，读取失败与保存异常均保留草�
   assert.equal(view.showMediaSourcesSheet, false)
 })
 
-test('刮削失败不能清空旧映射，成功加载修改保留未知开关，业务拒绝保留草稿', async () => {
-  const { repo, writes } = repository()
+test('整理选项按实例恢复默认模板，部分失败只补写清理开关，隐藏音乐和未修改项不提交', async () => {
+  const { repo, env, values, writes } = repository()
+  const view = page(repo)
+  view.musicEnabled = false
+  const get = repo.get
+  Object.assign(env, { SCRAP_SOURCE: 'legacy', MOVIE_RENAME_FORMAT: 'old', TV_RENAME_FORMAT: 'tv', MUSIC_RENAME_FORMAT: 'music' })
+  repo.get = async parts => parts[2] === 'describe'
+    ? response({ setting_key: parts[3], definition: { default: '{{title}}' } }) : get(parts)
+  repo.fetchMediaSearchSources = async () => [{ id: 'douban', displayName: '豆瓣', mediaTypes: ['电影'] }]
+  repo.postJson = async (parts, text) => {
+    const key = parts.at(-1)
+    const data = JSON.parse(text)
+    writes.push({ key, data })
+    if (key === 'env') Object.assign(env, data, { MOVIE_RENAME_FORMAT: '{{title}}' })
+    else if (writes.length === 2) return { status: 403, body: '{}' }
+    else values[key] = data
+    return response(null)
+  }
+  await view.openDirectoryOptions()
+  assert.equal(view.showDirectoriesSheet, false)
+  assert.equal(view.optionsChanged(), false)
+  assert.deepEqual(Array.from(view.directoryTemplates()), ['MOVIE_RENAME_FORMAT', 'TV_RENAME_FORMAT'])
+  assert.deepEqual(Array.from(view.directorySources()), ['douban'])
+  assert.equal(view.optionDraft.MountedLocalDiskDeleteEmptyDirs, 'true')
+  view.editOption('SCRAP_SOURCE', 'douban')
+  view.editOption('MOVIE_RENAME_FORMAT', '')
+  view.editOption('MountedLocalDiskDeleteEmptyDirs', 'false')
+  await view.saveDirectoryOptions()
+  assert.deepEqual(writes[0], { key: 'env', data: { MOVIE_RENAME_FORMAT: null, SCRAP_SOURCE: 'douban' } })
+  assert.equal(view.optionsChanged(), true)
+  assert.match(view.optionNotice, /失败/)
+  await view.saveDirectoryOptions()
+  assert.deepEqual(writes.slice(1), Array(2).fill({ key: 'MountedLocalDiskDeleteEmptyDirs', data: false }))
+  assert.equal(view.optionsChanged(), false)
+  assert.equal(view.optionDraft.MOVIE_RENAME_FORMAT, '{{title}}')
+  assert.equal(view.optionDraft.MountedLocalDiskDeleteEmptyDirs, 'false')
+  assert.match(view.optionNotice, /已保存/)
+})
+
+test('整理选项拒绝错误开关、模板冲突和换号，关闭后迟到的读取不恢复草稿', async () => {
+  const { repo, env, values, writes } = repository()
+  const view = page(repo)
+  repo.fetchMediaSearchSources = async () => []
+  env.TV_RENAME_FORMAT = 'old'
+  values.MountedLocalDiskDeleteEmptyDirs = 1
+  await view.openDirectoryOptions()
+  assert.equal(view.directoryPolicy, null)
+  values.MountedLocalDiskDeleteEmptyDirs = false
+  await view.openDirectoryOptions()
+  view.editOption('TV_RENAME_FORMAT', 'edited')
+  env.TV_RENAME_FORMAT = 'concurrent'
+  await view.saveDirectoryOptions()
+  assert.equal(writes.length, 0)
+  assert.equal(view.optionDraft.TV_RENAME_FORMAT, 'edited')
+  env.TV_RENAME_FORMAT = 'old'
+  repo.nativePasskeySessionGeneration++
+  await view.saveDirectoryOptions()
+  assert.equal(writes.length, 0)
+  const reading = view.openDirectoryOptions()
+  view.closeDirectoryOptions()
+  await reading
+  assert.equal(view.directoryPolicy, null)
+  assert.equal(view.showDirectoryOptions, false)
+})
+
+test('刮削读取失败不写，旧布尔值和覆盖别名正确展示，失败保留草稿，回读确认后禁止重复保存', async () => {
+  const { repo, writes, values } = repository()
   const view = page(repo)
   const get = repo.get
   repo.get = async () => ({ status: 503, body: '{}' })
   await view.loadScrapingSettings()
-  await view.saveScrapingSwitchesNow()
+  await view.saveScrapingSettings()
   assert.equal(writes.length, 0)
   repo.get = get
+  Object.assign(values.ScrapingSwitchs, { movie_disc: 'always', tv_nfo: false })
   await view.loadScrapingSettings()
-  view.toggleScrapingSwitch('movie_nfo', false)
-  await view.saveScrapingSwitchesNow()
-  assert.deepEqual(writes[0].value, { movie_nfo: false, unknown_extension: true })
-  repo.postJson = async () => ({ status: 200, body: '{"success":false}' })
-  await view.saveScrapingSwitchesNow()
+  assert.equal(view.showDirectoriesSheet, false)
+  assert.equal(view.showScrapingSheet, true)
+  assert.equal(view.scrapingChanged(), false)
+  assert.equal(view.scrapingDraft.movie_disc, 'overwrite')
+  assert.equal(view.scrapingDraft.tv_nfo, 'skip')
+  assert.equal(view.scrapingDraft.movie_nfo, 'missingOnly')
+  assert.equal(view.scrapingDraft.music_lyrics, 'upgrade')
+  const rows = view.scrapingGroups().flatMap(name => view.scrapingRows(name))
+  assert.equal(rows.length, 28)
+  assert.deepEqual(Array.from(rows.filter(row => row.options.includes('upgrade')), row => row.key), ['music_lyrics'])
+  view.setScrapingValue(rows[0], 'upgrade')
+  assert.equal(view.scrapingChanged(), false)
+  view.setScrapingValue(rows[0], 'skip')
+  values.ScrapingSwitchs = { ...values.ScrapingSwitchs, tv_poster: 'overwrite' }
+  await view.saveScrapingSettings()
+  assert.deepEqual(writes[0].value, { ...values.ScrapingSwitchs, movie_nfo: 'skip' })
   assert.match(view.scrapingNotice, /失败/)
-  assert.equal(view.scrapingSwitches.unknown_extension, true)
+  assert.equal(view.scrapingDraft.movie_nfo, 'skip')
+  repo.postJson = async () => ({ status: 200, body: '{"success":false}' })
+  await view.saveScrapingSettings()
+  assert.match(view.scrapingNotice, /失败/)
+  repo.postJson = async (parts, body) => {
+    assert.deepEqual(Array.from(parts), ['system', 'setting', 'ScrapingSwitchs'])
+    values.ScrapingSwitchs = JSON.parse(body)
+    writes.push(values.ScrapingSwitchs)
+    return response(null)
+  }
+  await view.saveScrapingSettings()
+  assert.equal(view.scrapingChanged(), false)
+  assert.match(view.scrapingNotice, /已保存/)
+  await view.saveScrapingSettings()
+  assert.equal(writes.length, 2)
+})
+
+test('刮削拒绝非法策略、并发冲突与换号，隐藏音乐后排除草稿，下滑关闭后忽略迟到结果', async () => {
+  const { repo, values, writes } = repository()
+  const view = page(repo)
+  for (const wrong of [null, 1, 'true', 'upgrade', 'unknown']) {
+    values.ScrapingSwitchs = { movie_nfo: wrong }
+    await view.loadScrapingSettings()
+    assert.equal(view.scrapingPolicy, null)
+  }
+  values.ScrapingSwitchs = { movie_nfo: true }
+  await view.loadScrapingSettings()
+  const policy = view.scrapingPolicy
+  view.setScrapingValue(view.scrapingRows('音乐').at(-1), 'skip')
+  view.musicEnabled = false
+  assert.equal(view.scrapingRows('音乐').length, 0)
+  assert.equal(view.scrapingGroups().length, 4)
+  assert.equal(view.scrapingChanged(), false)
+  assert.equal(policy.update(view.scrapingDraft, policy, false), null)
+  view.setScrapingValue(view.scrapingRows('电影')[0], 'skip')
+  values.ScrapingSwitchs = { movie_nfo: 'overwrite' }
+  await view.saveScrapingSettings()
+  assert.match(view.scrapingNotice, /失败/)
+  values.ScrapingSwitchs = { movie_nfo: true }
+  repo.nativePasskeySessionGeneration++
+  await view.saveScrapingSettings()
+  assert.equal(writes.length, 0)
+  const loading = view.loadScrapingSettings()
+  view.closeScrapingSheet()
+  await loading
+  assert.equal(view.scrapingPolicy, null)
+  assert.equal(view.showScrapingSheet, false)
+  repo.isSuperuser = false
+  await view.loadScrapingSettings()
+  assert.equal(view.showScrapingSheet, false)
 })
 
 test('高级设置未知不可写，成功快照仅保存修改字段，不把缺项或null展示默认写回', async () => {
@@ -408,7 +537,8 @@ test('写入业务失败及非法成功页不报告成功，通知保存失败�
     repo.postJson = async () => failure
     assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
     assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
-    assert.equal(await repo.saveScrapingSwitches({}), false)
+    const original = await repo.readScrapingPolicy(repo.settingsSessionGeneration())
+    await assert.rejects(() => repo.saveScrapingPolicy(original, { ...original.initial, movie_nfo: 'skip' }))
     assert.equal(await repo.saveSystemEnv({}), false)
   }
   for (const malformed of [{}, { success: false }, { success: 'true' }, { success: 1 }, { success: null }]) {
@@ -416,7 +546,8 @@ test('写入业务失败及非法成功页不报告成功，通知保存失败�
     repo.postJson = async () => ({ status: 200, body: JSON.stringify(malformed) })
     assert.equal(await repo.saveSystemSettingScalar('SEARCH_SOURCE', '"douban"'), false)
     assert.equal(await repo.saveSystemSettingNumberArray('RssSites', []), false)
-    assert.equal(await repo.saveScrapingSwitches({}), false)
+    const original = await repo.readScrapingPolicy(repo.settingsSessionGeneration())
+    await assert.rejects(() => repo.saveScrapingPolicy(original, { ...original.initial, movie_nfo: 'skip' }))
     assert.equal(await repo.saveSystemEnv({}), false)
     assert.equal(writes.length, 0)
   }
@@ -651,7 +782,7 @@ function musicSubscriptionSheet(repo) {
   assert.ok(start >= 0)
   const exports = {}
   vm.runInNewContext(compile('exports.Sheet = class { ' + source.slice(start, source.indexOf('\n  }', start) + 4) + ' }'), {
-    exports, MoviePilotRepository: { shared: () => repo },
+    exports, MoviePilotRepository: { shared: () => repo, allowsMediaSource: () => true },
   })
   return Object.assign(new exports.Sheet(), { albumDetail: { title: '合成专辑', mediaId: 'alb', mediaSource: 'musicbrainz',
     year: '2026', totalTracks: 9 }, isSubscribed: false, showSubscribeEditorSheet: false })

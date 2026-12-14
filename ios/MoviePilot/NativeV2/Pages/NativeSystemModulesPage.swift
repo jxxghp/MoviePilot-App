@@ -4,7 +4,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生系统专项设置页：覆盖目录存储、下载器与媒体服务器、通知渠道、过滤规则与识别词、刮削开关保存及网络连通性诊断，仅展示脱敏配置。
+/// 原生系统专项设置页：覆盖目录存储、下载器与媒体服务器、通知渠道、过滤规则与识别词、刮削策略保存及网络连通性诊断，仅展示脱敏配置。
 @MainActor
 struct NativeSystemModulesPage: View {
   /// 八类设置对应的原生专项分区。
@@ -14,7 +14,7 @@ struct NativeSystemModulesPage: View {
     case services = "下载与媒体服务"
     case notifications = "通知渠道"
     case rules = "规则与识别词"
-    case scraping = "刮削开关"
+    case scraping = "刮削策略"
     case nettest = "网络诊断"
 
     /// 稳定分区标识。
@@ -75,6 +75,8 @@ struct NativeSystemModulesPage: View {
   @State private var musicSiteIDs: Set<Int>?
   @State private var isSavingSiteScope = false
   @State private var directories: [NativeDirectoryConfig] = []
+  @State private var directoryRows: [DirectoryRow] = []
+  @State private var savingDirectories = false
   @State private var storages: [StorageInstanceRecord] = []
   @State private var storageCatalog: [StorageCatalogItem] = StorageCatalogItem.builtInFallback
   @State private var storageUsages: [String: StorageUsageInfo] = [:]
@@ -83,8 +85,8 @@ struct NativeSystemModulesPage: View {
   @State private var channelSettings = ChannelSettingsSnapshot()
   @State private var ruleGroups: [NativeFilterRuleGroup] = []
   @State private var customIdentifiers: [String] = []
-  @State private var scrapingSwitches: [String: Bool] = [:]
-  @State private var originalScrapingSwitches: [String: Bool] = [:]
+  @State private var scrapingPolicy: ScrapingPolicy?
+  @State private var scrapingDraft: [String: String] = [:]
   @State private var isSavingScraping = false
   @State private var netTargets: [NativeNetTestTarget] = []
   @State private var netResults: [String: NativeNetTestResult] = [:]
@@ -133,6 +135,7 @@ struct NativeSystemModulesPage: View {
     mainWithModals
   }
 
+  /// 在同一系统设置页承载独立的编辑弹层。
   private var mainWithModals: some View {
     basePage
       .sheet(isPresented: $showsChannelCreate) {
@@ -193,8 +196,8 @@ struct NativeSystemModulesPage: View {
         }
       }
       .sheet(isPresented: $showsDirectoryCreate) {
-        NativeDirectoryEditorSheet(initial: nil, storages: storages) { created in
-          Task { await saveDirectory(created, replaceAt: nil) }
+        NativeDirectoryEditorSheet(session: session, initial: nil, storages: storages) { created in
+          await saveDirectory(created, replaceAt: nil)
         }
       }
       .sheet(
@@ -204,14 +207,14 @@ struct NativeSystemModulesPage: View {
       ) {
         if let idx = editingDirectoryIndex, directories.indices.contains(idx) {
           NativeDirectoryEditorSheet(
-            initial: directories[idx],
+            session: session, initial: directories[idx],
             storages: storages,
             onDelete: {
               editingDirectoryIndex = nil
               pendingDeleteDirectoryIndex = idx
             }
           ) { updated in
-            Task { await saveDirectory(updated, replaceAt: idx) }
+            await saveDirectory(updated, replaceAt: idx)
           }
         }
       }
@@ -293,6 +296,7 @@ struct NativeSystemModulesPage: View {
     return domain.rawValue
   }
 
+  /// 专项设置的滚动内容、保存入口和加载代次。
   private var basePage: some View {
     ZStack {
       CinematicBackground()
@@ -352,7 +356,7 @@ struct NativeSystemModulesPage: View {
                 Text("保存").fontWeight(.semibold)
               }
             }
-            .disabled(scrapingSwitches == originalScrapingSwitches || isSavingScraping)
+            .disabled(!scrapingChanged || isSavingScraping || isLoading || loadFailed)
             .accessibilityIdentifier("native-sysmod-scraping-save")
           } else if domain == .nettest {
             Button {
@@ -615,10 +619,10 @@ struct NativeSystemModulesPage: View {
 
     case .scraping:
       VStack(alignment: .leading, spacing: 12) {
-        sectionHeader("刮削元数据开关", count: Self.scrapingLabels.count)
+        sectionHeader("刮削策略", count: scrapingFields.count)
         CinematicPanel(padding: 14) {
           VStack(spacing: 12) {
-            ForEach(0..<min(max(Self.scrapingLabels.count, 6), 8), id: \.self) { idx in
+            ForEach(0..<min(max(scrapingFields.count, 6), 8), id: \.self) { idx in
               if idx > 0 { Divider().overlay(.primary.opacity(0.08)) }
               HStack {
                 NativeSkeletonBlock(
@@ -757,32 +761,39 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 目录与存储配置视图（支持新增、编辑、优先级调整、删除整理目录，以及跳转刮削开关）。
+  /// 目录相关设置入口采用统一的原生导航行。
+  private func directoryAction(_ title: String, symbol: String, subtitle: String) -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(width: 24)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.body.weight(.medium))
+        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(
+        .secondary)
+    }.padding(.horizontal, 16).padding(.vertical, 14).frame(minHeight: 58).contentShape(Rectangle())
+  }
+
+  /// 目录与存储配置视图（支持新增、编辑、优先级调整、删除整理目录，以及跳转刮削策略）。
   private var directoriesContent: some View {
     VStack(alignment: .leading, spacing: 18) {
-      sectionHeader("刮削策略", count: 0)
       CinematicPanel(padding: 0) {
-        NavigationLink {
-          NativeSystemModulesPage(session: session, initialDomain: .scraping)
-        } label: {
-          HStack(spacing: 14) {
-            Image(systemName: "text.below.photo")
-              .font(.system(size: 18, weight: .medium))
-              .foregroundStyle(.primary)
-              .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 3) {
-              Text("刮削开关").font(.body.weight(.medium)).foregroundStyle(.primary)
-              Text("配置电影、剧集、音乐 NFO 与图片刮削").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-              .foregroundStyle(.secondary.opacity(0.55))
-          }
-          .padding(.horizontal, 16).padding(.vertical, 14)
-          .frame(minHeight: 58)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        VStack(spacing: 0) {
+          NavigationLink {
+            NativeDirectoryOptionsPage(session: session)
+          } label: {
+            directoryAction("整理选项", symbol: "slider.horizontal.3", subtitle: "刮削来源、空目录与重命名格式")
+          }.accessibilityIdentifier("native-directory-options")
+          Divider().padding(.leading, 54)
+          NavigationLink {
+            NativeSystemModulesPage(session: session, initialDomain: .scraping)
+          } label: {
+            directoryAction(
+              "刮削策略", symbol: "text.below.photo",
+              subtitle: policyStore.isMusicEnabled ? "元数据、图片和歌词" : "元数据与图片")
+          }.accessibilityIdentifier("native-directory-scraping")
+        }.buttonStyle(.plain)
       }
 
       sectionHeader("下载与媒体库整理目录", count: directories.count)
@@ -877,6 +888,8 @@ struct NativeSystemModulesPage: View {
             }
           }
           .buttonStyle(.plain)
+          .accessibilityIdentifier("native-directory-row-\(idx)")
+          .disabled(savingDirectories)
           .contextMenu {
             Button {
               editingDirectoryIndex = idx
@@ -1291,28 +1304,57 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 媒体刮削开关交互编辑视图（支持单次保存 `POST /api/v1/system/setting/ScrapingSwitchs`）。
+  /// 音乐功能关闭后不展示或提交音乐相关字段。
+  private var scrapingFields: [ScrapingField] {
+    ScrapingForm.fields.filter { $0.visible(music: policyStore.isMusicEnabled) }
+  }
+
+  /// 仅可见的实际改动允许保存。
+  private var scrapingChanged: Bool {
+    guard let scrapingPolicy else { return false }
+    return scrapingFields.contains { scrapingDraft[$0.key] != scrapingPolicy.initial[$0.key] }
+  }
+
+  /// 按媒体分组，使用与系统表单一致的原生单选菜单。
   private var scrapingContent: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      sectionHeader("刮削元数据开关", count: Self.scrapingLabels.count)
-      CinematicPanel(padding: 14) {
-        VStack(spacing: 12) {
-          ForEach(Array(Self.scrapingLabels.enumerated()), id: \.element.key) { index, item in
-            if index > 0 { Divider().overlay(.primary.opacity(0.08)) }
-            Toggle(
-              item.label,
-              isOn: Binding(
-                get: { scrapingSwitches[item.key] ?? true },
-                set: { scrapingSwitches[item.key] = $0 }
-              )
-            )
-            .font(.subheadline)
-            .tint(Color(red: 0.60, green: 0.44, blue: 0.92))
-            .accessibilityIdentifier("native-sysmod-scrape-\(item.key)")
+    let groups = Dictionary(grouping: scrapingFields, by: \.group)
+    let names = scrapingFields.filter { $0.key.hasSuffix("_nfo") }.map(\.group)
+    return VStack(alignment: .leading, spacing: 16) {
+      ForEach(names, id: \.self) { name in
+        let fields = groups[name] ?? []
+        sectionHeader(name, count: fields.count)
+        CinematicPanel(padding: 14) {
+          VStack(spacing: 0) {
+            ForEach(fields, id: \.key) { field in
+              if field.key != fields.first?.key { Divider() }
+              HStack {
+                Text(field.title).font(.subheadline)
+                Spacer(minLength: 8)
+                Picker(
+                  field.title,
+                  selection: Binding(
+                    get: { scrapingDraft[field.key] ?? field.initial },
+                    set: {
+                      scrapingDraft[field.key] = $0
+                      feedback = nil
+                    }
+                  )
+                ) {
+                  ForEach(field.options.indices, id: \.self) { i in
+                    Text(field.labels[i]).tag(field.options[i])
+                  }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("native-sysmod-scrape-\(field.key)")
+              }
+              .frame(minHeight: 44)
+            }
           }
         }
       }
     }
+    .disabled(isSavingScraping)
   }
 
   /// 网络连通性诊断视图（`GET /api/v1/system/nettest/targets` + 单目标测速）。
@@ -1424,6 +1466,12 @@ struct NativeSystemModulesPage: View {
   /// 按进入时捕获的分区读取数据；仅当前请求可提交结果、错误与结束状态。
   private func load() async {
     guard !Task.isCancelled else { return }
+    if domain == .scraping && (isSavingScraping || scrapingChanged) { return }
+    if domain == .directories
+      && (savingDirectories || editingDirectoryIndex != nil || showsDirectoryCreate)
+    {
+      return
+    }
     let requestedDomain = domain
     let generation = UUID()
     loadGeneration = generation
@@ -1462,7 +1510,7 @@ struct NativeSystemModulesPage: View {
         selectedSites[.musicSubscribe] = music?.subscribe
         originalSites = selectedSites
       case .directories:
-        async let dirsTask: [NativeDirectoryConfig]? = readSetting("Directories")
+        async let dirsTask: [DirectoryRow]? = readSetting("Directories")
         async let storTask: [StorageInstanceRecord]? = readSetting("Storages")
         async let catalogTask: [StorageCatalogItem] = NativeStorageManageAPI.fetchCatalog(
           session: session)
@@ -1471,7 +1519,7 @@ struct NativeSystemModulesPage: View {
         )
         try Task.checkCancellation()
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
-        directories = loadedDirectories ?? []
+        try installDirectories(loadedDirectories ?? [])
         storages = loadedStorages ?? []
         storageCatalog = loadedCatalog
         let snapshotStorages = storages
@@ -1500,15 +1548,11 @@ struct NativeSystemModulesPage: View {
         ruleGroups = loadedGroups ?? []
         customIdentifiers = loadedIdentifiers ?? []
       case .scraping:
-        let raw: [String: Bool] = try await readSetting("ScrapingSwitchs") ?? [:]
+        let policy = try await readScrapingPolicy()
         try Task.checkCancellation()
         guard isCurrentLoad(for: requestedDomain, generation: generation) else { return }
-        var merged: [String: Bool] = [:]
-        for item in Self.scrapingLabels {
-          merged[item.key] = raw[item.key] ?? true
-        }
-        scrapingSwitches = merged
-        originalScrapingSwitches = merged
+        scrapingPolicy = policy
+        scrapingDraft = policy.initial
       case .nettest:
         let endpoint = try APIEndpoint(path: ["system", "nettest", "targets"])
         let loadedTargets = try await session.request(
@@ -1802,79 +1846,138 @@ struct NativeSystemModulesPage: View {
 
   // MARK: - 整理目录 CRUD 持久化
 
-  /// 仅替换明确编辑的目录项，其他配置和账号引用保持原样。
-  private func saveDirectory(_ item: NativeDirectoryConfig, replaceAt index: Int?) async {
-    var next = directories
-    if let index, next.indices.contains(index) {
-      next[index] = item
+  /// 原始表和显示模型同时更新，保证编辑索引始终指向同一条记录。
+  private func installDirectories(_ rows: [DirectoryRow]) throws {
+    let decoded = try JSONDecoder().decode(
+      [NativeDirectoryConfig].self, from: JSONEncoder().encode(rows))
+    directories = decoded
+    directoryRows = rows
+  }
+
+  /// 仅替换正在编辑的记录。保留扩展字段、未编辑目录和原有优先级。
+  private func saveDirectory(_ item: NativeDirectoryConfig, replaceAt index: Int?) async -> Bool {
+    var next = directoryRows
+    guard
+      !directories.enumerated().contains(where: {
+        $0.offset != index
+          && $0.element.name?.trimmingCharacters(in: .whitespacesAndNewlines) == item.name
+      }),
+      let data = try? JSONEncoder().encode(item),
+      let fields = try? JSONDecoder().decode(DirectoryRow.self, from: data)
+    else { return false }
+    if let index {
+      guard next.indices.contains(index) else { return false }
+      next[index] = DirectoryWrite.replacing(
+        next[index], known: NativeDirectoryConfig.managedKeys, with: fields)
     } else {
-      next.append(item)
+      var created = fields
+      created["priority"] = .number(Decimal((directories.compactMap(\.priority).max() ?? -1)) + 1)
+      next.append(created)
     }
-    await persistDirectories(
+    return await persistDirectories(
       next,
       successMessage: index == nil
         ? "已新增整理目录「\(item.displayName)」。" : "已保存整理目录「\(item.displayName)」。")
   }
 
-  /// 仅调整目录匹配优先级，不重新解析已保存的实例身份。
+  /// 仅显式移动目录时重排优先级，保留账号引用和未识别字段。
   private func moveDirectory(from source: Int, to destination: Int) async {
-    guard directories.indices.contains(source), directories.indices.contains(destination) else {
+    guard directoryRows.indices.contains(source), directoryRows.indices.contains(destination) else {
       return
     }
-    var next = directories
+    var next = directoryRows
     let item = next.remove(at: source)
     next.insert(item, at: destination)
-    await persistDirectories(next, successMessage: "已更新整理目录优先级。")
+    for index in next.indices { next[index]["priority"] = .number(Decimal(index)) }
+    _ = await persistDirectories(next, successMessage: "已更新整理目录优先级。")
   }
 
+  /// 删除只作用于用户确认过的快照。
   private func deleteDirectory(at index: Int) async {
-    guard directories.indices.contains(index) else { return }
-    var next = directories
-    let removed = next.remove(at: index)
-    await persistDirectories(next, successMessage: "已删除整理目录「\(removed.displayName)」。")
+    guard directoryRows.indices.contains(index) else { return }
+    var next = directoryRows
+    next.remove(at: index)
+    _ = await persistDirectories(
+      next, successMessage: "已删除整理目录「\(directories[index].displayName)」。")
   }
 
-  /// 目录与存储目录均读取成功后才允许全量提交，并保留其它目录配置。
-  private func persistDirectories(
-    _ rawNext: [NativeDirectoryConfig], successMessage: String
-  ) async {
-    guard loadedDomain == .directories, !isLoading, !loadFailed else { return }
-    var normalized = rawNext
-    for i in normalized.indices {
-      normalized[i].priority = i
+  /// 写前再次核对整表，拒绝覆盖其他端的新值。失败后再次保存可确认此前已经生效的请求。
+  private func persistDirectories(_ next: [DirectoryRow], successMessage: String) async -> Bool {
+    guard loadedDomain == .directories, !isLoading, !loadFailed, !savingDirectories else {
+      return false
     }
+    savingDirectories = true
+    defer { savingDirectories = false }
+    let generation = loadGeneration
+    let baseline = directoryRows
     do {
-      let body = try JSONEncoder().encode(normalized)
-      let ep = try APIEndpoint(
-        path: ["system", "setting", "Directories"], method: .post, body: body)
-      try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
-      directories = normalized
+      var current: [DirectoryRow] = try await readSetting("Directories") ?? []
+      guard isCurrentLoad(for: .directories, generation: generation) else { return false }
+      if !DirectoryWrite.confirmed(next, by: current) {
+        guard current == baseline else { throw SystemPolicy.Failure.conflict }
+        let ep = try APIEndpoint(
+          path: ["system", "setting", "Directories"], method: .post,
+          body: JSONEncoder().encode(next))
+        try await session.perform(ep, requiring: PermissionRequirement(category: .admin))
+        current = try await readSetting("Directories") ?? []
+        guard DirectoryWrite.confirmed(next, by: current) else {
+          throw SystemPolicy.Failure.invalid
+        }
+      }
+      guard isCurrentLoad(for: .directories, generation: generation) else { return false }
+      try installDirectories(current)
       feedbackIsError = false
       feedback = successMessage
+      return true
     } catch {
+      guard isCurrentLoad(for: .directories, generation: generation) else { return false }
       feedbackIsError = true
-      feedback = "保存整理目录配置失败，请稍后重试。"
+      feedback = "未能确认整理目录，请刷新后核对。"
+      return false
     }
   }
 
-  /// 单次保存刮削开关配置至 `POST /api/v1/system/setting/ScrapingSwitchs`。
+  /// 只在明确未配置时使用服务端默认策略。
+  private func readScrapingPolicy() async throws -> ScrapingPolicy {
+    let raw: [String: JSONValue]? = try await readSetting("ScrapingSwitchs")
+    return try ScrapingPolicy(raw ?? [:])
+  }
+
+  /// 写前补入其它客户端的新值，写后重新确认。回读失败保留草稿供重试。
   private func saveScrapingSwitches() async {
-    guard loadedDomain == .scraping, !isLoading, !loadFailed else { return }
-    guard !isSavingScraping else { return }
+    guard loadedDomain == .scraping, !isLoading, !loadFailed, !isSavingScraping,
+      scrapingChanged, let policy = scrapingPolicy
+    else { return }
+    let generation = loadGeneration
+    let draft = scrapingDraft
     isSavingScraping = true
+    feedback = nil
     defer { isSavingScraping = false }
     do {
-      let body = try JSONEncoder().encode(scrapingSwitches)
-      let endpoint = try APIEndpoint(
-        path: ["system", "setting", "ScrapingSwitchs"], method: .post, body: body)
-      try await session.perform(endpoint, requiring: PermissionRequirement(category: .admin))
-      try Task.checkCancellation()
-      originalScrapingSwitches = scrapingSwitches
-      feedback = "刮削开关配置已保存。"
-    } catch is CancellationError {
-      return
+      var saved = try await readScrapingPolicy()
+      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
+      let music = policyStore.isMusicEnabled
+      if let update = try policy.update(draft, latest: saved, music: music) {
+        let endpoint = try APIEndpoint(
+          path: ["system", "setting", "ScrapingSwitchs"], method: .post,
+          body: JSONEncoder().encode(update))
+        try await session.perform(endpoint, requiring: PermissionRequirement(category: .admin))
+        saved = try await readScrapingPolicy()
+        guard try policy.update(draft, latest: saved, music: music) == nil else {
+          throw ScrapingPolicy.Failure.invalid
+        }
+      }
+      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
+      scrapingPolicy = saved
+      scrapingDraft = saved.initial
+      feedbackIsError = false
+      feedback = "刮削策略已保存。"
     } catch {
-      feedback = "保存刮削开关失败，请稍后重试。"
+      guard isCurrentLoad(for: .scraping, generation: generation), !Task.isCancelled else { return }
+      feedbackIsError = true
+      feedback =
+        error as? ScrapingPolicy.Failure == .conflict
+        ? "同一策略已被修改，请重新进入后核对。" : "未能确认刮削策略，请重试。"
     }
   }
 
@@ -1926,19 +2029,9 @@ struct NativeSystemModulesPage: View {
       netResults[target.id] = NativeNetTestResult(success: false, summary: "连接超时或不可达")
     }
   }
-
-  private static let scrapingLabels: [(key: String, label: String)] = [
-    ("movie_nfo", "电影 NFO 元数据"),
-    ("movie_poster", "电影海报"),
-    ("movie_backdrop", "电影背景图"),
-    ("tv_nfo", "剧集 NFO 元数据"),
-    ("tv_poster", "剧集海报"),
-    ("tv_backdrop", "剧集背景图"),
-    ("season_nfo", "分季 NFO 元数据"),
-    ("episode_nfo", "分集 NFO 元数据"),
-  ]
 }
 
+/// 兼容可空系统设置值的旧接口响应。
 private struct NativeSettingValueWrapper<Value: Decodable & Sendable>: Decodable, Sendable {
   let value: Value?
 }
@@ -1992,7 +2085,11 @@ private struct NativeDirectoryConfig: Codable, Sendable, Identifiable {
     }
   }
 
-  private enum CodingKeys: String, CodingKey {
+  /// 显式清空时只移除编辑器管理的键。
+  static let managedKeys = CodingKeys.allCases.map(\.rawValue)
+
+  /// 保留服务端目录字段名。
+  private enum CodingKeys: String, CodingKey, CaseIterable {
     case name, priority, storage, renaming, scraping, notify
     case downloadPath = "download_path"
     case mediaType = "media_type"
@@ -2094,10 +2191,11 @@ private struct NativeSiteScopeOption: Decodable, Sendable, Identifiable {
 @MainActor
 private struct NativeDirectoryEditorSheet: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  let session: NativeSession
   let initial: NativeDirectoryConfig?
   let storages: [StorageInstanceRecord]
   var onDelete: (() -> Void)? = nil
-  let onSave: (NativeDirectoryConfig) -> Void
+  let onSave: (NativeDirectoryConfig) async -> Bool
 
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -2107,11 +2205,21 @@ private struct NativeDirectoryEditorSheet: View {
   @State private var downloadPath: String
   @State private var mediaType: String
   @State private var mediaCategory: String
+  @State private var categoryID: String
+  @State private var catalog: DirectoryCatalog?
+  @State private var categoryFailed = false
+  @State private var attempt = 0
+  @State private var saving = false
+  @State private var saveFailed = false
   @State private var downloadTypeFolder: Bool
   @State private var downloadCategoryFolder: Bool
   @State private var monitorType: String
   @State private var monitorMode: String
   @State private var transferType: String
+  @State private var transferChoices: [(String, String)] = []
+  @State private var loadedPair: [String] = []
+  @State private var transferFailed = false
+  @State private var transferAttempt = 0
   @State private var overwriteMode: String
   @State private var libraryStorage: String
   @State private var libraryPath: String
@@ -2122,12 +2230,14 @@ private struct NativeDirectoryEditorSheet: View {
   @State private var notify: Bool
 
   /// 以配置首项解析旧目录，不在打开编辑器时发起任何保存。
+  /// 旧目录保留明确关闭的监控和整理状态，新增目录单独采用创建默认值。
   init(
-    initial: NativeDirectoryConfig?,
+    session: NativeSession, initial: NativeDirectoryConfig?,
     storages: [StorageInstanceRecord],
     onDelete: (() -> Void)? = nil,
-    onSave: @escaping (NativeDirectoryConfig) -> Void
+    onSave: @escaping (NativeDirectoryConfig) async -> Bool
   ) {
+    self.session = session
     self.initial = initial
     self.storages = storages
     self.onDelete = onDelete
@@ -2139,39 +2249,28 @@ private struct NativeDirectoryEditorSheet: View {
     _downloadPath = State(initialValue: initial?.downloadPath ?? "")
     _mediaType = State(initialValue: initial?.mediaType ?? "")
     _mediaCategory = State(initialValue: initial?.mediaCategory ?? "")
+    _categoryID = State(initialValue: initial?.mediaCategoryID ?? "")
     _downloadTypeFolder = State(initialValue: initial?.downloadTypeFolder ?? false)
     _downloadCategoryFolder = State(initialValue: initial?.downloadCategoryFolder ?? false)
-    _monitorType = State(initialValue: initial?.monitorType ?? "downloader")
+    _monitorType = State(initialValue: initial?.monitorType ?? (initial == nil ? "downloader" : ""))
     _monitorMode = State(initialValue: initial?.monitorMode ?? "fast")
-    _transferType = State(initialValue: initial?.transferType ?? "link")
-    _overwriteMode = State(initialValue: initial?.overwriteMode ?? "size")
+    _transferType = State(initialValue: initial?.transferType ?? (initial == nil ? "link" : ""))
+    _overwriteMode = State(initialValue: initial?.overwriteMode ?? (initial == nil ? "size" : ""))
     let target = initial?.libraryStorage ?? "local"
     _libraryStorage = State(
       initialValue: StorageInstanceRecord.resolve(target, in: storages)?.reference ?? target)
     _libraryPath = State(initialValue: initial?.libraryPath ?? "")
     _libraryTypeFolder = State(initialValue: initial?.libraryTypeFolder ?? false)
     _libraryCategoryFolder = State(initialValue: initial?.libraryCategoryFolder ?? false)
-    _renaming = State(initialValue: initial?.renaming ?? true)
-    _scraping = State(initialValue: initial?.scraping ?? false)
+    _renaming = State(initialValue: initial?.renaming ?? (initial == nil))
+    _scraping = State(initialValue: initial?.scraping ?? (initial == nil))
     _notify = State(initialValue: initial?.notify ?? true)
   }
 
+  /// 可选存储取自服务端，同时保留目录已引用的旧实例。
   private var storageChoices: [NativeBrandChoiceItem] {
-    var choices: [NativeBrandChoiceItem]
-    if storages.isEmpty {
-      choices = [
-        .init(id: "local", title: "本地存储"),
-        .init(id: "alipan", title: "阿里云盘"),
-        .init(id: "u115", title: "115网盘"),
-        .init(id: "rclone", title: "RClone"),
-        .init(id: "alist", title: "OpenList"),
-        .init(id: "alistgo", title: "AList"),
-        .init(id: "smb", title: "SMB"),
-      ]
-    } else {
-      choices = storages.map {
-        NativeBrandChoiceItem(id: $0.reference, title: $0.name, iconType: $0.type)
-      }
+    var choices = storages.map {
+      NativeBrandChoiceItem(id: $0.reference, title: $0.name, iconType: $0.type)
     }
     for reference in [storage, libraryStorage]
     where !choices.contains(where: { $0.id == reference }) {
@@ -2180,26 +2279,93 @@ private struct NativeDirectoryEditorSheet: View {
     return choices
   }
 
-  /// 不同实例的目录映射不提供盘内链接选项。
-  private var directoryTransferOptions: [(String, String)] {
-    let options = [
-      ("", "不整理"), ("link", "硬链接"), ("softlink", "软链接"), ("move", "移动"),
-      ("copy", "复制"), ("reflink", "Reflink"),
-    ]
-    return options.filter {
-      storage == libraryStorage || !["link", "softlink", "reflink"].contains($0.0)
+  /// 切换存储或重试后，旧请求不得覆盖新选择或启用保存。
+  private var transferKey: [String] { [storage, libraryStorage, String(transferAttempt)] }
+
+  /// 按存储实例请求支持的整理方式，不从提供方名称推断能力。
+  private func transferCatalog(_ target: String) async throws -> DirectoryTransfers {
+    let envelope = try await NativeStorageManageAPI.manage(
+      target: target, action: "support_transtype", as: DirectoryTransfers.self, session: session)
+    guard envelope.success, let result = envelope.data else { throw SystemPolicy.Failure.invalid }
+    return result
+  }
+
+  /// 两端均支持的方式才可选。服务端能力读取失败时保留用户原选择并提供重试。
+  private func loadTransferChoices() async {
+    let key = transferKey
+    let source = storage
+    let target = libraryStorage
+    transferFailed = false
+    loadedPair = []
+    do {
+      let origin = try await transferCatalog(source)
+      try Task.checkCancellation()
+      let destination = source == target ? origin : try await transferCatalog(target)
+      let choices = try origin.options(to: destination, sameInstance: source == target)
+      guard !Task.isCancelled, key == transferKey else { return }
+      transferChoices = choices
+      if !choices.contains(where: { $0.0 == transferType }) {
+        transferType = choices.contains(where: { $0.0 == "copy" }) ? "copy" : ""
+      }
+      loadedPair = key
+    } catch {
+      if !Task.isCancelled && key == transferKey { transferFailed = true }
     }
   }
 
-  /// 切换两端账号时及时移除失效链接方式，只修改编辑草稿。
-  private func reconcileTransferType() {
-    if !directoryTransferOptions.contains(where: { $0.0 == transferType }) { transferType = "copy" }
+  /// 不允许未确认的旧路径或失效引用通过其他编辑动作写回。
+  private var canSubmit: Bool {
+    !saving && loadedPair == transferKey
+      && transferChoices.contains(where: { $0.0 == transferType })
+      && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (!hasReference || selectedCategory != nil) && policyStore.policy.allowsMediaType(mediaType)
   }
 
-  private var canSubmit: Bool {
-    !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !downloadPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || !libraryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  /// 保存时仅以稳定身份或唯一旧路径为准。
+  private var selectedCategory: DirectoryCategory? {
+    catalog?.resolve(type: mediaType, id: categoryID, path: mediaCategory)
+  }
+
+  /// 有旧路径或 ID 时禁用类别子目录，避免额外嵌套。
+  private var hasReference: Bool { !categoryID.isEmpty || !mediaCategory.isEmpty }
+
+  /// 用户主动变更类型时才清除已有分类和类型文件夹选项。
+  private var typeSelection: Binding<String> {
+    Binding(
+      get: { mediaType },
+      set: { type in
+        guard type != mediaType else { return }
+        mediaType = type
+        categoryID = ""
+        mediaCategory = ""
+        if !type.isEmpty {
+          downloadTypeFolder = false
+          libraryTypeFolder = false
+        }
+      })
+  }
+
+  /// 选择具体分类时以活动定义刷新快照，清空时同时移除旧路径。
+  private var categorySelection: Binding<String> {
+    Binding(
+      get: { selectedCategory?.id ?? categoryID },
+      set: { id in
+        guard id.isEmpty || id != selectedCategory?.id else { return }
+        categoryID = id
+        mediaCategory = ""
+        if !id.isEmpty {
+          downloadCategoryFolder = false
+          libraryCategoryFolder = false
+        }
+      })
+  }
+
+  /// 仅展示允许当前媒体类型的已启用分类。
+  private var categoryOptions: [(String, String)] {
+    [("", "全部")]
+      + (catalog?.categories ?? []).filter { $0.enabled && $0.type == mediaType }.map {
+        ($0.id, $0.label)
+      }
   }
 
   var body: some View {
@@ -2208,6 +2374,7 @@ private struct NativeDirectoryEditorSheet: View {
         CinematicBackground()
         ScrollView {
           VStack(alignment: .leading, spacing: 20) {
+            if saveFailed { Text("保存未确认，请核对目录名称和服务端配置后重试").foregroundStyle(NativeTheme.danger) }
             basicSection
             sourceStorageSection
             transferRuleSection
@@ -2232,28 +2399,37 @@ private struct NativeDirectoryEditorSheet: View {
           .padding(.horizontal, CinematicStyle.margin)
           .padding(.vertical, 16)
         }
+        .disabled(saving)
         .scrollIndicators(.hidden)
         .accessibilityIdentifier("native-directory-editor-scroll")
       }
       .navigationTitle(initial == nil ? "新增整理目录" : "编辑整理目录")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
-      .onAppear { reconcileTransferType() }
-      .onChange(of: storage) { _ in reconcileTransferType() }
-      .onChange(of: libraryStorage) { _ in reconcileTransferType() }
+      .task(id: attempt) {
+        categoryFailed = false
+        do {
+          catalog = try await session.request(
+            APIEndpoint(path: ["media", "classification", "policy"]),
+            as: DirectoryCatalog.self, requiring: .init(category: .admin)
+          ).value
+        } catch { categoryFailed = true }
+      }
+      .task(id: transferKey) { await loadTransferChoices() }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("取消") { dismiss() }
+          Button("取消") { dismiss() }.disabled(saving)
             .tint(.primary)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("保存") { commitSave() }
+          Button(saving ? "保存中" : "保存") { Task { await commitSave() } }
             .fontWeight(.semibold)
             .tint(.primary)
             .disabled(!canSubmit)
         }
       }
     }
+    .interactiveDismissDisabled(saving)
     .nativeGlassSheet()
   }
 
@@ -2281,18 +2457,28 @@ private struct NativeDirectoryEditorSheet: View {
             options: [("", "全部"), ("电影", "电影"), ("电视剧", "电视剧"), ("音乐", "音乐")].filter {
               policyStore.isMusicEnabled || $0.0 != "音乐"
             },
-            selection: $mediaType
-          )
-          CinematicFormDivider()
-          HStack(spacing: 12) {
-            Text("媒体分类")
-              .font(.body)
-            TextField("留空表示全部类别", text: $mediaCategory)
-              .multilineTextAlignment(.trailing)
-              .font(.body)
+            selection: typeSelection
+          ).accessibilityIdentifier("directory-media-type")
+          if !mediaType.isEmpty || hasReference {
+            CinematicFormDivider()
+            if categoryFailed {
+              Button("分类读取失败，重新加载") { attempt += 1 }.padding(12)
+            } else if catalog == nil {
+              ProgressView().padding(12)
+            } else {
+              dirMenuRow(
+                title: "媒体分类",
+                value: selectedCategory?.label
+                  ?? (hasReference ? (categoryID.isEmpty ? mediaCategory : categoryID) : "全部"),
+                options: categoryOptions, selection: categorySelection
+              )
+              .accessibilityIdentifier("directory-media-category")
+              if hasReference && selectedCategory == nil {
+                Text("分类已失效或不唯一，请重新选择").font(.caption).foregroundStyle(NativeTheme.danger).padding(
+                  10)
+              }
+            }
           }
-          .padding(.horizontal, 16)
-          .frame(minHeight: 54)
         }
       }
     }
@@ -2325,18 +2511,22 @@ private struct NativeDirectoryEditorSheet: View {
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
-          CinematicFormDivider()
-          Toggle("按媒体类型建子目录", isOn: $downloadTypeFolder)
-            .font(.body)
-            .tint(appearance.accentColor)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
-          CinematicFormDivider()
-          Toggle("按媒体分类建子目录", isOn: $downloadCategoryFolder)
-            .font(.body)
-            .tint(appearance.accentColor)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
+          if mediaType.isEmpty {
+            CinematicFormDivider()
+            Toggle("按媒体类型建子目录", isOn: $downloadTypeFolder)
+              .font(.body)
+              .tint(appearance.accentColor)
+              .padding(.horizontal, 16)
+              .frame(minHeight: 52)
+          }
+          if !hasReference {
+            CinematicFormDivider()
+            Toggle("按媒体分类建子目录", isOn: $downloadCategoryFolder)
+              .font(.body)
+              .tint(appearance.accentColor)
+              .padding(.horizontal, 16)
+              .frame(minHeight: 52)
+          }
         }
       }
     }
@@ -2367,21 +2557,26 @@ private struct NativeDirectoryEditorSheet: View {
             )
           }
           CinematicFormDivider()
-          dirMenuRow(
-            title: "整理方式",
-            value: directoryTransferOptions.first(where: { $0.0 == transferType })?.1
-              ?? transferType,
-            options: directoryTransferOptions,
-            selection: $transferType
-          )
+          if transferFailed {
+            Button("整理方式读取失败，重新加载") { transferAttempt += 1 }.padding(12)
+          } else if loadedPair != transferKey {
+            ProgressView().padding(12)
+          } else {
+            dirMenuRow(
+              title: "整理方式",
+              value: transferChoices.first(where: { $0.0 == transferType })?.1 ?? transferType,
+              options: transferChoices, selection: $transferType
+            ).accessibilityIdentifier("directory-transfer-mode")
+          }
           CinematicFormDivider()
           dirMenuRow(
             title: "覆盖模式",
             value: [
-              ("never", "从不覆盖"), ("always", "总是覆盖"), ("size", "按文件大小覆盖"), ("latest", "仅保留最新版本"),
+              ("", "默认"), ("never", "从不覆盖"), ("always", "总是覆盖"), ("size", "按文件大小覆盖"),
+              ("latest", "仅保留最新版本"),
             ].first(where: { $0.0 == overwriteMode })?.1 ?? overwriteMode,
             options: [
-              ("never", "从不覆盖"),
+              ("", "默认"), ("never", "从不覆盖"),
               ("always", "总是覆盖"),
               ("size", "按文件大小覆盖"),
               ("latest", "仅保留最新版本"),
@@ -2420,24 +2615,28 @@ private struct NativeDirectoryEditorSheet: View {
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
-          CinematicFormDivider()
-          Toggle("按媒体类型建子目录", isOn: $libraryTypeFolder)
-            .font(.body)
-            .tint(appearance.accentColor)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
-          CinematicFormDivider()
-          Toggle("按媒体分类建子目录", isOn: $libraryCategoryFolder)
-            .font(.body)
-            .tint(appearance.accentColor)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
+          if mediaType.isEmpty {
+            CinematicFormDivider()
+            Toggle("按媒体类型建子目录", isOn: $libraryTypeFolder)
+              .font(.body)
+              .tint(appearance.accentColor)
+              .padding(.horizontal, 16)
+              .frame(minHeight: 52)
+          }
+          if !hasReference {
+            CinematicFormDivider()
+            Toggle("按媒体分类建子目录", isOn: $libraryCategoryFolder)
+              .font(.body)
+              .tint(appearance.accentColor)
+              .padding(.horizontal, 16)
+              .frame(minHeight: 52)
+          }
         }
       }
     }
   }
 
-  /// 构建显示目录路径并提供自定义输入入口的菜单行。
+  /// 目录设置菜单按稳定值区分同名选项。
   private func dirMenuRow(
     title: String,
     value: String,
@@ -2503,25 +2702,29 @@ private struct NativeDirectoryEditorSheet: View {
   }
 
   /// 显式保存目录草稿，独立提交两端实例身份与可用整理方式。
-  private func commitSave() {
+  private func commitSave() async {
+    guard canSubmit else { return }
+    saving = true
+    defer { saving = false }
+    saveFailed = false
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedDownload = downloadPath.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedLibrary = libraryPath.trimmingCharacters(in: .whitespacesAndNewlines)
-    let trimmedCategory = mediaCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+    let category = selectedCategory
     let record = NativeDirectoryConfig(
       name: trimmedName.isEmpty ? nil : trimmedName,
       priority: initial?.priority,
       storage: storage.isEmpty ? "local" : storage,
       downloadPath: trimmedDownload.isEmpty ? nil : trimmedDownload,
       mediaType: mediaType.isEmpty ? nil : mediaType,
-      mediaCategory: trimmedCategory.isEmpty ? nil : trimmedCategory,
-      mediaCategoryID: initial?.mediaCategoryID,
+      mediaCategory: category?.fullPath,
+      mediaCategoryID: category?.id,
       downloadTypeFolder: downloadTypeFolder,
       downloadCategoryFolder: downloadCategoryFolder,
       monitorType: monitorType.isEmpty ? nil : monitorType,
       monitorMode: monitorType == "monitor" ? monitorMode : initial?.monitorMode,
       transferType: transferType.isEmpty ? nil : transferType,
-      overwriteMode: overwriteMode,
+      overwriteMode: overwriteMode.isEmpty ? nil : overwriteMode,
       libraryPath: trimmedLibrary.isEmpty ? nil : trimmedLibrary,
       libraryStorage: libraryStorage.isEmpty ? "local" : libraryStorage,
       renaming: renaming,
@@ -2530,7 +2733,226 @@ private struct NativeDirectoryEditorSheet: View {
       libraryTypeFolder: libraryTypeFolder,
       libraryCategoryFolder: libraryCategoryFolder
     )
-    onSave(record)
-    dismiss()
+    if await onSave(record) { dismiss() } else { saveFailed = true }
+  }
+}
+
+/// 整理选项独立于目录列表保存，避免覆盖尚未编辑的目录记录。
+@MainActor
+private struct NativeDirectoryOptionsPage: View {
+  let session: NativeSession
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @State private var policy: DirectoryPolicy?
+  @State private var draft: [String: String] = [:]
+  @State private var loading = true
+  @State private var saving = false
+  @State private var notice = ""
+  @State private var attempt = 0
+
+  /// 仅展示当前实例已公布的模板。
+  private var templates: [String] {
+    DirectoryPolicy.templates.filter {
+      draft[$0] != nil && (policyStore.isMusicEnabled || $0 != DirectoryPolicy.music)
+    }
+  }
+
+  /// 来源按服务端目录展示，隐藏项不影响保存。
+  private var sources: [String] {
+    (policy?.sources.keys.map { $0 } ?? []).filter { policyStore.policy.allowsMediaSource($0) }
+      .sorted()
+  }
+
+  /// 只允许保存可见变化。
+  private var changed: Bool {
+    guard let policy else { return false }
+    return (templates + [DirectoryPolicy.cleanup, DirectoryPolicy.source]).contains {
+      draft[$0] != policy.initial[$0]
+    }
+  }
+
+  /// 原生多行编辑器保留模板内部换行与缩进。
+  var body: some View {
+    ZStack {
+      CinematicBackground()
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if !notice.isEmpty { Text(notice).font(.subheadline) }
+          if loading {
+            ProgressView()
+          } else if let policy {
+            CinematicPanel {
+              VStack(spacing: 12) {
+                if let selected = draft[DirectoryPolicy.source] {
+                  HStack {
+                    Text("刮削来源")
+                    Spacer()
+                    Menu {
+                      ForEach(sources, id: \.self) { id in
+                        Button(policy.sources[id] ?? id) {
+                          draft[DirectoryPolicy.source] = id
+                          notice = ""
+                        }
+                      }
+                    } label: {
+                      HStack {
+                        Text(policy.sources[selected] ?? selected)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                      }
+                    }.disabled(sources.isEmpty).accessibilityIdentifier("directory-source")
+                  }
+                  Divider()
+                }
+                Toggle(
+                  "清理挂载盘空目录",
+                  isOn: Binding(
+                    get: { draft[DirectoryPolicy.cleanup] == "true" },
+                    set: {
+                      draft[DirectoryPolicy.cleanup] = String($0)
+                      notice = ""
+                    }
+                  )
+                ).accessibilityIdentifier("directory-cleanup")
+              }
+            }
+            ForEach(templates, id: \.self) { key in
+              let title =
+                key == DirectoryPolicy.music ? "音乐" : (key == "TV_RENAME_FORMAT" ? "电视剧" : "电影")
+              CinematicPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                  HStack {
+                    Text(title + "重命名格式").font(.headline)
+                    Spacer()
+                    Button("恢复默认") {
+                      draft[key] = ""
+                      notice = ""
+                    }.font(.caption).accessibilityIdentifier("directory-reset-" + key)
+                  }
+                  TextEditor(
+                    text: Binding(
+                      get: { draft[key] ?? "" },
+                      set: {
+                        draft[key] = $0
+                        notice = ""
+                      })
+                  )
+                  .autocorrectionDisabled().textInputAutocapitalization(.never)
+                  .scrollContentBackground(.hidden).font(.system(.footnote, design: .monospaced))
+                  .frame(minHeight: 118).accessibilityIdentifier("directory-template-" + key)
+                  if draft[key]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                    Text("保存后使用服务端默认模板").font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }
+            }
+          } else {
+            Button("重新加载") { attempt += 1 }
+          }
+        }
+        .disabled(saving).frame(maxWidth: 840).padding(.horizontal, CinematicStyle.margin).padding(
+          .vertical, 16)
+      }.scrollDismissesKeyboard(.interactively).modifier(NativeSoftTopScrollEdge())
+    }
+    .navigationTitle("整理选项").navigationBarTitleDisplayMode(.inline).nativeTopNavigationBar()
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button(saving ? "保存中" : "保存") { Task { await save() } }
+          .disabled(!changed || saving || loading).accessibilityIdentifier("directory-options-save")
+      }
+    }
+    .task(id: attempt) {
+      guard policy == nil else { return }
+      loading = true
+      notice = ""
+      defer { loading = false }
+      do {
+        let loaded = try await read()
+        policy = loaded
+        draft = loaded.initial
+      } catch { notice = "读取整理选项失败，请重试" }
+    }
+  }
+
+  /// 仅保留界面所需字段，服务端目录没有返回的旧来源可以保留。
+  private func read() async throws -> DirectoryPolicy {
+    let env = try await session.request(
+      APIEndpoint(path: ["system", "env"]), as: [String: JSONValue].self,
+      requiring: .init(category: .admin)
+    ).value
+    let cleanup = try await session.request(
+      APIEndpoint(path: ["system", "setting", DirectoryPolicy.cleanup]),
+      as: NativeSettingValue<Bool>.self, requiring: .init(category: .admin)
+    ).value.value
+    let rows = try await session.request(
+      APIEndpoint(path: ["media", "source"]),
+      as: [NativeMediaSourceSettingsPage.BackendMediaSourceRecord].self,
+      requiring: .init(category: .admin)
+    ).value
+    var sources: [String: String] = [:]
+    for row in rows where !row.mediaSource.isEmpty {
+      let types = row.mediaTypes ?? []
+      if !types.isEmpty && !types.contains(where: { policyStore.policy.allowsMediaType($0) }) {
+        continue
+      }
+      sources[row.mediaSource] = row.name ?? row.mediaSource
+    }
+    return try DirectoryPolicy(environment: env, cleanup: cleanup, sources: sources)
+  }
+
+  /// 只在明确清空时读取服务端声明的默认模板，避免固化特定版本的模板内容。
+  private func defaultTemplate(_ key: String) async throws -> String {
+    let endpoint = try APIEndpoint(
+      path: ["system", "settings", "describe", key],
+      query: [.init(name: "include_value", value: "false")])
+    let result = try await session.request(
+      endpoint, as: [String: JSONValue].self, requiring: .init(category: .admin)
+    ).value
+    guard result["setting_key"] == .string(key),
+      case .object(let definition) = result["definition"],
+      case .string(let value) = definition["default"]
+    else { throw SystemPolicy.Failure.invalid }
+    return value
+  }
+
+  /// 两个接口分开确认，部分保存失败时保留输入并跳过已生效的写入。
+  private func save() async {
+    guard let policy, changed, !saving else { return }
+    saving = true
+    notice = ""
+    defer { saving = false }
+    do {
+      var defaults: [String: String] = [:]
+      for key in policy.resets(draft, music: policyStore.isMusicEnabled) {
+        defaults[key] = try await defaultTemplate(key)
+      }
+      let latest = try await read()
+      let music = policyStore.isMusicEnabled
+      if let selected = draft[DirectoryPolicy.source],
+        selected != policy.initial[DirectoryPolicy.source],
+        !policyStore.policy.allowsMediaSource(selected)
+      {
+        throw SystemPolicy.Failure.invalid
+      }
+      var changes = try policy.changes(draft, latest: latest, defaults: defaults, music: music)
+      let flag = changes.removeValue(forKey: DirectoryPolicy.cleanup)
+      if !changes.isEmpty {
+        let ep = try APIEndpoint(
+          path: ["system", "env"], method: .post, body: JSONEncoder().encode(changes))
+        try await session.perform(ep, requiring: .init(category: .admin))
+      }
+      if let flag {
+        let ep = try APIEndpoint(
+          path: ["system", "setting", DirectoryPolicy.cleanup], method: .post,
+          body: JSONEncoder().encode(flag))
+        try await session.perform(ep, requiring: .init(category: .admin))
+      }
+      let saved = try await read()
+      guard try policy.changes(draft, latest: saved, defaults: defaults, music: music).isEmpty
+      else { throw SystemPolicy.Failure.invalid }
+      self.policy = saved
+      draft = saved.initial
+      notice = "整理选项已保存"
+    } catch SystemPolicy.Failure.conflict { notice = "选项已在其他位置修改，请重新打开核对" } catch {
+      notice = "无法确认全部设置，请检查后重试"
+    }
   }
 }

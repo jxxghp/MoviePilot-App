@@ -87,6 +87,7 @@ import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeFormDivider
 import com.moviepilot.designsystem.NativeFormInputRow
 import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeFormMultilineRow
 import com.moviepilot.designsystem.NativeFormToggleRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.feature.subscribe.SubscribeEditorSheet
@@ -100,9 +101,12 @@ import com.moviepilot.rustbridge.AdminStorageConfigDto
 import com.moviepilot.rustbridge.ChannelAuthRecordDto
 import com.moviepilot.rustbridge.ChannelBindingCodeDto
 import com.moviepilot.rustbridge.DanmakuConfigDto
+import com.moviepilot.rustbridge.DirectoryCategory
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.DirectoryPolicy
+import com.moviepilot.rustbridge.ScrapingForm
 import com.moviepilot.rustbridge.SystemPolicy
 import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
@@ -125,6 +129,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** 通过管理员和普通成员分组进入同一张新增或编辑表单，当前账号和管理员不提供删除。 */
@@ -1777,6 +1782,116 @@ private fun formatStorageLabel(type: String, storages: List<StorageConfigDto> = 
     else -> type
 }
 
+/** 整理选项和刮削策略共用加载、重试与固定操作栏，账号切换时销毁草稿。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T : Any> DirectorySettingsSheet(
+    title: String, owner: Any, close: () -> Unit,
+    load: suspend () -> Result<T>, save: suspend (T, Map<String, String>) -> Result<T>,
+    initial: (T) -> Map<String, String>, visible: (String) -> Boolean,
+    form: @Composable (T, Map<String, String>, Boolean, (String, String) -> Unit) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val colors = LocalMoviePilotColors.current
+    var baseline by remember(owner) { mutableStateOf<T?>(null) }
+    var draft by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var notice by remember(owner) { mutableStateOf("") }
+    var saving by remember(owner) { mutableStateOf(false) }
+    var attempt by remember(owner) { mutableStateOf(0) }
+    LaunchedEffect(owner, attempt) {
+        notice = ""
+        load().fold(
+            onSuccess = { baseline = it; draft = initial(it) },
+            onFailure = { notice = "读取${title}失败" },
+        )
+    }
+    val policy = baseline
+    val changed = policy != null && draft.any { (key, value) -> visible(key) && value != initial(policy)[key] }
+    NativeGlassSheet(onDismissRequest = { if (!saving) close() }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = close, enabled = !saving) { Text("关闭") }
+                Spacer(Modifier.weight(1f))
+                Text(title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(enabled = changed && !saving, onClick = {
+                    if (policy != null && !saving) {
+                        saving = true
+                        notice = ""
+                        scope.launch {
+                            try {
+                                save(policy, draft).fold(
+                                    onSuccess = { baseline = it; draft = initial(it); notice = "${title}已保存" },
+                                    onFailure = { notice = "保存失败，请核对服务端变化后重试" },
+                                )
+                            } finally { saving = false }
+                        }
+                    }
+                }) { Text(if (saving) "保存中" else "保存") }
+            }
+            if (notice.isNotEmpty()) Text(notice, color = colors.textSecondary)
+            if (policy == null) {
+                if (notice.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else TextButton(onClick = { attempt++ }) { Text("重新加载") }
+            } else {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    form(policy, draft, !saving) { key, value ->
+                        draft = draft + (key to value)
+                        notice = ""
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 按媒体类型分组展示刮削动作，只有歌词支持质量升级。 */
+@Composable
+private fun ScrapingPolicySheet(repository: MoviePilotRepository, owner: Any, music: Boolean, close: () -> Unit) {
+    val fields = ScrapingForm.fields.filter { it.visible(music) }
+    DirectorySettingsSheet("刮削策略", owner, close, { repository.readScrapingPolicy(owner) },
+        repository::saveScrapingPolicy, { it.initial }, { key -> fields.any { it.key == key } },
+    ) { _, draft, enabled, edit ->
+        fields.groupBy { it.group }.forEach { (group, items) ->
+            NativeFormSection(title = group) {
+                items.forEachIndexed { index, field ->
+                    if (index > 0) NativeFormDivider()
+                    SubscriptionChoice(field.title, draft[field.key], field.options, enabled) { edit(field.key, it) }
+                }
+            }
+        }
+    }
+}
+
+/** 目录页只管理整理选项，保留未编辑模板和后端已下线的旧来源。 */
+@Composable
+private fun DirectoryOptionsSheet(repository: MoviePilotRepository, owner: Any, music: Boolean, close: () -> Unit) {
+    DirectorySettingsSheet("整理选项", owner, close, { repository.readDirectoryPolicy(owner) },
+        repository::saveDirectoryPolicy, { it.initial }, { music || it != DirectoryPolicy.MUSIC },
+    ) { policy, draft, enabled, edit ->
+        NativeFormSection(title = "整理与刮削") {
+            if (DirectoryPolicy.SOURCE in draft) {
+                val sources = policy.sources.filterKeys { repository.allowsMediaSource(it) }
+                SubscriptionChoice("刮削来源", draft[DirectoryPolicy.SOURCE], sources, enabled && sources.isNotEmpty()) {
+                    edit(DirectoryPolicy.SOURCE, it)
+                }
+                NativeFormDivider()
+            }
+            NativeFormToggleRow("清理挂载盘空目录", draft[DirectoryPolicy.CLEANUP] == "true",
+                { edit(DirectoryPolicy.CLEANUP, it.toString()) }, enabled = enabled)
+        }
+        DirectoryPolicy.templates.forEach { (key, name) ->
+            if (key in draft && (music || key != DirectoryPolicy.MUSIC)) {
+                NativeFormSection(title = name) {
+                    NativeFormMultilineRow("重命名格式", draft.getValue(key), { edit(key, it) },
+                        placeholder = "保存后使用服务端默认模板", enabled = enabled, monospace = true, minLines = 4, maxLines = 10)
+                }
+            }
+        }
+    }
+}
+
 /**
  * 目录与存储页（统一使用 `ExpressiveTintedScaffold`，支持整理目录 CRUD 与管理员存储实例的新增、配置/授权、重命名、排序、重置与删除）。
  */
@@ -1787,28 +1902,38 @@ fun DirectoriesStorageSettingsScreen(
     onBack: () -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val owner by repository.globalSearchSession.collectAsState()
+    var editingOptions by remember(owner) { mutableStateOf(false) }
+    if (editingOptions) {
+        DirectoryOptionsSheet(repository, owner, musicFeatureEnabled) { editingOptions = false }
+    }
+    var editingScraping by remember(owner) { mutableStateOf(false) }
+    if (editingScraping) {
+        ScrapingPolicySheet(repository, owner, musicFeatureEnabled) { editingScraping = false }
+    }
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
 
-    var dirs by remember { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
-    var adminStorages by remember { mutableStateOf<List<AdminStorageConfigDto>>(emptyList()) }
-    var storageCatalog by remember { mutableStateOf<List<StorageCatalogOptionDto>>(MoviePilotRepository.DEFAULT_STORAGE_CATALOG) }
-    var storageUsages by remember { mutableStateOf<Map<String, StorageUsageDto>>(emptyMap()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var showAddMenu by remember { mutableStateOf(false) }
+    var directoryFailed by remember(owner) { mutableStateOf(false) }
+    var dirs by remember(owner) { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
+    var adminStorages by remember(owner) { mutableStateOf<List<AdminStorageConfigDto>>(emptyList()) }
+    var storageCatalog by remember(owner) { mutableStateOf<List<StorageCatalogOptionDto>>(MoviePilotRepository.DEFAULT_STORAGE_CATALOG) }
+    var storageUsages by remember(owner) { mutableStateOf<Map<String, StorageUsageDto>>(emptyMap()) }
+    var isLoading by remember(owner) { mutableStateOf(true) }
+    var showAddMenu by remember(owner) { mutableStateOf(false) }
 
-    var editingDir by remember { mutableStateOf<DirectoryConfigDto?>(null) }
-    var isCreateMode by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<DirectoryConfigDto?>(null) }
+    var editingDir by remember(owner) { mutableStateOf<DirectoryConfigDto?>(null) }
+    var isCreateMode by remember(owner) { mutableStateOf(false) }
+    var confirmDelete by remember(owner) { mutableStateOf<DirectoryConfigDto?>(null) }
 
-    var showAddStorageSheet by remember { mutableStateOf(false) }
-    var configuringStorage by remember { mutableStateOf<AdminStorageConfigDto?>(null) }
-    var renamingStorage by remember { mutableStateOf<AdminStorageConfigDto?>(null) }
-    var confirmDeleteStorage by remember { mutableStateOf<AdminStorageConfigDto?>(null) }
-    var confirmResetStorage by remember { mutableStateOf<AdminStorageConfigDto?>(null) }
+    var showAddStorageSheet by remember(owner) { mutableStateOf(false) }
+    var configuringStorage by remember(owner) { mutableStateOf<AdminStorageConfigDto?>(null) }
+    var renamingStorage by remember(owner) { mutableStateOf<AdminStorageConfigDto?>(null) }
+    var confirmDeleteStorage by remember(owner) { mutableStateOf<AdminStorageConfigDto?>(null) }
+    var confirmResetStorage by remember(owner) { mutableStateOf<AdminStorageConfigDto?>(null) }
 
     val storages = remember(adminStorages) { adminStorages.map { it.toStorageOption() } }
 
@@ -1830,10 +1955,12 @@ fun DirectoriesStorageSettingsScreen(
     suspend fun reload(openStorageIdAfter: String? = null) {
         var loadedAdmin: List<AdminStorageConfigDto> = emptyList()
         coroutineScope {
-            val dirsDef = async { repository.fetchDirectories() }
+            val dirsDef = async { repository.readAdminDirectories(owner) }
             val adminDef = async { repository.fetchAdminStorages() }
             val catalogDef = async { repository.fetchStorageCatalog() }
-            dirs = dirsDef.await()
+            val result = dirsDef.await()
+            directoryFailed = result.isFailure
+            dirs = result.getOrDefault(emptyList())
             storageCatalog = catalogDef.await()
             loadedAdmin = adminDef.await().getOrElse {
                 repository.fetchStorages().map { opt ->
@@ -1848,7 +1975,7 @@ fun DirectoriesStorageSettingsScreen(
         }
         scope.launch { refreshUsages(loadedAdmin) }
     }
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(owner) { reload() }
 
     /** 原子提交存储实例列表（严禁携带 config），并在成功后刷新列表。 */
     fun commitStorageInstances(
@@ -1887,8 +2014,8 @@ fun DirectoriesStorageSettingsScreen(
                         text = { Text("新增目录") },
                         onClick = {
                             showAddMenu = false
-                            if (isLoading && storages.isEmpty()) {
-                                scope.launch { snackbar?.showSnackbar("存储选项尚未加载，请稍后重试") }
+                            if (isLoading || directoryFailed || storages.isEmpty()) {
+                                scope.launch { snackbar?.showSnackbar("请先加载目录和存储选项") }
                             } else {
                                 isCreateMode = true
                                 editingDir = DirectoryConfigDto(
@@ -1923,6 +2050,15 @@ fun DirectoriesStorageSettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            item(key = "scraping_policy") {
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column {
+                        SimpleSettingRow("整理选项", "来源、空目录与重命名") { editingOptions = true }
+                        NativeFormDivider()
+                        SimpleSettingRow("刮削策略", if (musicFeatureEnabled) "元数据、图片和歌词" else "元数据与图片") { editingScraping = true }
+                    }
+                }
+            }
             item(key = "dirs_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -1946,6 +2082,8 @@ fun DirectoriesStorageSettingsScreen(
                             contentPadding = PaddingValues(0.dp),
                             scrollable = false,
                         )
+                    } else if (directoryFailed) {
+                        TextButton(onClick = { isLoading = true; scope.launch { reload() } }) { Text("目录读取失败，重新加载") }
                     } else if (dirs.isEmpty()) {
                         CinematicPanel(padding = 16.dp, showsShadow = false) {
                             Text("暂未配置整理目录，点击右上角「+」即可新增下载与媒体库映射目录。", color = colors.textSecondary, fontSize = 13.sp)
@@ -1956,7 +2094,9 @@ fun DirectoriesStorageSettingsScreen(
                                 "link" -> "硬链接"
                                 "softlink" -> "软链接"
                                 "move" -> "移动"
-                                else -> "复制"
+                                "copy" -> "复制"
+                                "reflink" -> "Reflink"
+                                else -> d.transferType.ifBlank { "不整理" }
                             }
                             CinematicPanel(
                                 padding = 16.dp,
@@ -1973,6 +2113,9 @@ fun DirectoriesStorageSettingsScreen(
                                         NativeAdaptiveBadge(transferLabel, tint = colors.success)
                                         Spacer(Modifier.width(4.dp))
                                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                    if (d.mediaType.isNotBlank() || d.mediaCategory.isNotBlank()) {
+                                        Text(listOf(d.mediaType, d.mediaCategory).filter { it.isNotBlank() }.joinToString(" · "), color = colors.textSecondary)
                                     }
                                     if (d.downloadPath.isNotBlank()) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2318,17 +2461,46 @@ fun DirectoriesStorageSettingsScreen(
         var libraryPath by remember(current, isCreateMode) { mutableStateOf(current.libraryPath) }
         var transferType by remember(current, isCreateMode) { mutableStateOf(current.transferType) }
         var monitorType by remember(current, isCreateMode) { mutableStateOf(current.monitorType) }
+        var mediaType by remember(current) { mutableStateOf(current.mediaType) }
+        var categoryId by remember(current) { mutableStateOf(current.mediaCategoryId) }
+        var categoryPath by remember(current) { mutableStateOf(current.mediaCategory) }
+        var categories by remember(owner, current) { mutableStateOf<List<DirectoryCategory>?>(null) }
+        var categoryFailed by remember(owner, current) { mutableStateOf(false) }
+        var attempt by remember(owner, current) { mutableStateOf(0) }
+        var saveFailed by remember(current) { mutableStateOf(false) }
+        var monitorMode by remember(current) { mutableStateOf(current.monitorMode) }
+        var overwriteMode by remember(current) { mutableStateOf(current.overwriteMode) }
+        var downloadType by remember(current) { mutableStateOf(current.downloadTypeFolder) }
+        var downloadCategory by remember(current) { mutableStateOf(current.downloadCategoryFolder) }
+        var libraryType by remember(current) { mutableStateOf(current.libraryTypeFolder) }
+        var libraryCategory by remember(current) { mutableStateOf(current.libraryCategoryFolder) }
+        LaunchedEffect(owner, current, attempt) {
+            categoryFailed = false
+            categories = repository.directoryCategories(owner).getOrNull()
+            categoryFailed = categories == null
+        }
+        val choices = categories.orEmpty().filter { it.enabled && it.type == mediaType }
+        val selected = DirectoryCategory.resolve(choices, mediaType, categoryId, categoryPath)
+        val hasReference = categoryId.isNotBlank() || categoryPath.isNotBlank()
+        val unresolved = hasReference && selected == null
         var renaming by remember(current, isCreateMode) { mutableStateOf(current.renaming) }
         var scraping by remember(current, isCreateMode) { mutableStateOf(current.scraping) }
         var notify by remember(current, isCreateMode) { mutableStateOf(current.notify) }
         var saving by remember { mutableStateOf(false) }
-        val storageOpts = remember(storages, storage, libraryStorage) {
-            (storages.map { it.reference } + listOf("local", "smb", "u115", "alipan", "rclone", "alist", "alistgo").filter { type -> StorageIdentity.find(storages, type) == null } + listOf(storage, libraryStorage)).distinct()
+        val storageOpts = remember(storages, current) {
+            (storages.map { it.reference } + listOf(current.storage, current.libraryStorage).map { StorageIdentity.resolve(storages, it) }).distinct()
         }
-        LaunchedEffect(storage, libraryStorage) {
-            if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, storage, libraryStorage)) transferType = "copy"
+        var transferAttempt by remember(current) { mutableStateOf(0) }
+        var modes by remember(owner, current, storage, libraryStorage, transferAttempt) { mutableStateOf<Map<String, String>?>(null) }
+        var transferFailed by remember(owner, current, storage, libraryStorage, transferAttempt) { mutableStateOf(false) }
+        LaunchedEffect(owner, current, storage, libraryStorage, transferAttempt) {
+            val choices = repository.directoryTransfers(owner, storage, libraryStorage).getOrNull()
+            ensureActive()
+            transferFailed = choices == null
+            if (choices != null && transferType !in choices) transferType = if ("copy" in choices) "copy" else ""
+            modes = choices
         }
-        NativeGlassSheet(onDismissRequest = { editingDir = null }) {
+        NativeGlassSheet(onDismissRequest = { if (!saving) editingDir = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2341,6 +2513,30 @@ fun DirectoriesStorageSettingsScreen(
                     NativeFormInputRow(label = "目录名称", value = name, onValueChange = { name = it }, placeholder = "例如：电影下载")
                     NativeFormDivider()
                     NativeFormInputRow(label = "优先级", value = priorityText, onValueChange = { priorityText = it.filter(Char::isDigit) }, placeholder = "0", monospace = true)
+                }
+                NativeFormSection(title = "适用范围") {
+                    SubscriptionChoice("媒体类型", mediaType, mapOf("" to "全部", "电影" to "电影", "电视剧" to "电视剧", "音乐" to "音乐")
+                        .filterKeys { musicFeatureEnabled || it != "音乐" }, !saving) { type ->
+                        if (mediaType != type) {
+                            mediaType = type
+                            categoryId = ""
+                            categoryPath = ""
+                            if (type.isNotBlank()) { downloadType = false; libraryType = false }
+                        }
+                    }
+                    if (mediaType.isNotBlank() || hasReference) {
+                        NativeFormDivider()
+                        SubscriptionChoice("媒体分类", selected?.id ?: categoryId.ifBlank { categoryPath },
+                            mapOf("" to "全部") + choices.associate { it.id to it.label }, !saving && categories != null) { id ->
+                            if (selected?.id != id) {
+                                categoryId = id
+                                categoryPath = ""
+                                if (id.isNotBlank()) { downloadCategory = false; libraryCategory = false }
+                            }
+                        }
+                        if (categoryFailed) TextButton(onClick = { attempt++ }) { Text("分类读取失败，重试") }
+                        else if (unresolved && categories != null) Text("分类已失效或不唯一，请重新选择", color = colors.danger, modifier = Modifier.padding(14.dp))
+                    }
                 }
                 Text("下载源存储", color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2374,9 +2570,15 @@ fun DirectoriesStorageSettingsScreen(
                     NativeFormInputRow(label = "媒体库目录路径", value = libraryPath, onValueChange = { libraryPath = it }, placeholder = "/media/movies", monospace = true)
                 }
                 Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("link" to "硬链接", "softlink" to "软链接", "move" to "移动", "copy" to "复制").filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, storage, libraryStorage) }.forEach { (k, lbl) ->
-                        NativeAdaptivePill(lbl, selected = transferType == k, onClick = { transferType = k })
+                if (transferFailed) {
+                    TextButton(onClick = { transferAttempt++ }) { Text("整理方式读取失败，重试") }
+                } else if (modes == null) {
+                    Text("正在读取整理方式", color = colors.textSecondary)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        modes.orEmpty().forEach { (key, label) ->
+                            NativeAdaptivePill(label, selected = transferType == key, onClick = { transferType = key })
+                        }
                     }
                 }
                 Text("监控方式", color = colors.textSecondary, fontSize = 12.5.sp)
@@ -2386,16 +2588,36 @@ fun DirectoriesStorageSettingsScreen(
                     }
                 }
                 NativeFormSection(title = "整理选项") {
+                    if (monitorType == "monitor") {
+                        SubscriptionChoice("监控模式", monitorMode, mapOf("fast" to "性能模式", "compatibility" to "兼容模式"), !saving) { monitorMode = it }
+                        NativeFormDivider()
+                    }
+                    SubscriptionChoice("覆盖模式", overwriteMode, mapOf("" to "默认", "never" to "从不覆盖", "size" to "按文件大小覆盖",
+                        "always" to "总是覆盖", "latest" to "仅保留最新版本"), !saving) { overwriteMode = it }
+                    NativeFormDivider()
+                    if (mediaType.isEmpty()) {
+                        NativeFormToggleRow("下载按类型建子目录", downloadType, { downloadType = it }, enabled = !saving)
+                        NativeFormDivider()
+                        NativeFormToggleRow("媒体库按类型建子目录", libraryType, { libraryType = it }, enabled = !saving)
+                        NativeFormDivider()
+                    }
+                    if (!hasReference) {
+                        NativeFormToggleRow("下载按分类建子目录", downloadCategory, { downloadCategory = it }, enabled = !saving)
+                        NativeFormDivider()
+                        NativeFormToggleRow("媒体库按分类建子目录", libraryCategory, { libraryCategory = it }, enabled = !saving)
+                        NativeFormDivider()
+                    }
                     NativeFormToggleRow(label = "智能重命名", checked = renaming, onCheckedChange = { renaming = it })
                     NativeFormDivider()
                     NativeFormToggleRow(label = "自动刮削元数据", checked = scraping, onCheckedChange = { scraping = it })
                     NativeFormDivider()
                     NativeFormToggleRow(label = "整理完成通知", checked = notify, onCheckedChange = { notify = it })
                 }
+                if (saveFailed) Text("保存失败，请核对目录和分类后重试", color = colors.danger)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreateMode) {
                         Button(
-                            onClick = { confirmDelete = current },
+                            onClick = { confirmDelete = current }, enabled = !saving,
                             colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
                             shape = CircleShape,
                             modifier = Modifier.height(48.dp),
@@ -2406,9 +2628,11 @@ fun DirectoriesStorageSettingsScreen(
                         }
                     }
                     Button(
-                        enabled = !saving && name.isNotBlank(),
+                        enabled = !saving && !unresolved && transferType in modes.orEmpty() && name.isNotBlank() && priorityText.toIntOrNull() != null,
                         onClick = {
+                            if (saving) return@Button
                             saving = true
+                            saveFailed = false
                             scope.launch {
                                 val ok = repository.saveDirectory(
                                     item = current.copy(
@@ -2418,15 +2642,19 @@ fun DirectoriesStorageSettingsScreen(
                                         downloadPath = downloadPath,
                                         libraryStorage = libraryStorage,
                                         libraryPath = libraryPath,
-                                        transferType = if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, storage, libraryStorage)) "copy" else transferType,
-                                        monitorType = monitorType,
+                                        transferType = transferType,
+                                        monitorType = monitorType, monitorMode = monitorMode, overwriteMode = overwriteMode,
+                                        mediaType = mediaType, mediaCategoryId = selected?.id.orEmpty(), mediaCategory = selected?.path.orEmpty(),
+                                        downloadTypeFolder = downloadType, downloadCategoryFolder = downloadCategory,
+                                        libraryTypeFolder = libraryType, libraryCategoryFolder = libraryCategory,
                                         renaming = renaming,
                                         scraping = scraping,
                                         notify = notify,
                                     ),
-                                    originalName = if (isCreateMode) null else current.name,
+                                    originalName = if (isCreateMode) null else current.name, owner = owner,
                                 )
                                 saving = false
+                                if (!ok) { saveFailed = true; return@launch }
                                 editingDir = null
                                 reload()
                                 snackbar?.showSnackbar(if (ok) "已保存目录「$name」" else "保存失败，请检查配置")
@@ -2455,7 +2683,7 @@ fun DirectoriesStorageSettingsScreen(
                     confirmDelete = null
                     editingDir = null
                     scope.launch {
-                        val ok = repository.deleteDirectory(deleting.name)
+                        val ok = repository.deleteDirectory(deleting, owner)
                         reload()
                         snackbar?.showSnackbar(if (ok) "已删除目录「${deleting.name}」" else "删除失败")
                     }
