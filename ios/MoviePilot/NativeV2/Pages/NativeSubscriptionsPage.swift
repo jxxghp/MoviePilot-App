@@ -2815,8 +2815,9 @@ private struct NativeSubscribeHistoryItem: Decodable, Sendable, Identifiable {
 
   var isMusic: Bool { type == "音乐" }
 
+  /// 历史记录的特别篇保留第零季，未指定季号不显示标签。
   var seasonLabel: String? {
-    guard type == "电视剧", let season, season > 0 else { return nil }
+    guard type == "电视剧", let season, season >= 0 else { return nil }
     return "第 \(season) 季"
   }
 
@@ -2901,7 +2902,7 @@ private struct NativeSubscribeHistoryItem: Decodable, Sendable, Identifiable {
       payload["media_source"] = "bangumi"
       payload["media_id"] = String(bangumiID)
     }
-    if resolvedType == "电视剧", let season, season > 0 {
+    if resolvedType == "电视剧", let season, season >= 0 {
       payload["season"] = season
     }
     if let musicType, !musicType.isEmpty { payload["music_type"] = musicType }

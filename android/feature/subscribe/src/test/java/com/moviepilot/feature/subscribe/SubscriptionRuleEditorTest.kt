@@ -16,6 +16,14 @@ class SubscriptionRuleEditorTest {
     private val album = SubscribeItemDto(id = 73, type = "音乐", name = "专辑", audioFormat = "AIFF")
     private val defaults = album.copy(id = 0, name = "音乐")
 
+    /** 第零季和未填分开处理，拒绝会被转换成其它数字的文本。 */
+    @Test fun seriesNumbersRejectFractionsAndOutOfRangeSeasons() {
+        for (value in listOf("", "0", "1", "100")) assertTrue(validSubscriptionNumber(value, 100))
+        for (value in listOf("-1", "1.5", "1e2", "101", "999999999999")) assertFalse(validSubscriptionNumber(value, 100))
+        assertTrue(validSubscriptionNumber("1050"))
+        assertFalse(validSubscriptionNumber("999999999999"))
+    }
+
     /** 区分切回系统与未输入，粘贴非法值不能变成另一个合法小时数。 */
     @Test fun customIntervalRequiresWholeHoursAndExplicitReset() {
         val system = SubscriptionInterval(null)

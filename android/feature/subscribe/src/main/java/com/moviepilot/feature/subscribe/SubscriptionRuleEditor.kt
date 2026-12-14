@@ -86,3 +86,7 @@ internal data class SubscriptionInterval(val text: String?) {
     /** 与 Web 一致，重新开启自定义周期时默认使用一天。 */
     fun custom(enabled: Boolean) = SubscriptionInterval(if (enabled) text ?: "24" else null)
 }
+
+/** 季号允许特别篇 0，集数留空使用默认值。非法输入保留原文，避免截断后保存。 */
+internal fun validSubscriptionNumber(text: String, max: Int = Int.MAX_VALUE): Boolean =
+    text.isEmpty() || (text.all { it in '0'..'9' } && text.toIntOrNull()?.let { it <= max } == true)

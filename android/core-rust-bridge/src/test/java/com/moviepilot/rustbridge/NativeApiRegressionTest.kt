@@ -2516,6 +2516,56 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 仅 TMDB 剧集加载分组；同名分组按 ID 区分，类别改选不应被旧稳定 ID 抵消。 */
+    @Test fun subscriptionSuggestionsAndCategoryPatchRespectIdentityAndClearing() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+            val groups = CopyOnWriteArrayList<String>()
+            var categories = """{"电视剧":["国产剧","欧美剧","国产剧",null,1],"电影":["动画电影"]}"""
+            api.route = { exchange ->
+                val path = exchange.requestURI.path
+                when {
+                    path.endsWith("/media/category") -> exchange.reply(200, categories)
+                    path.contains("/media/groups/") -> {
+                        groups += path.substringAfterLast('/')
+                        exchange.reply(200, """{"success":true,"data":[{"id":"eg-1","name":"正篇","group_count":2,"episode_count":24},{"id":"eg-1"},{"name":"无标识"},{"id":3,"name":"正篇"}]}""")
+                    }
+                    path.endsWith("/subscribe/") -> {
+                        writes += Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    else -> error("未预期的选项请求")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val show = SubscribeItemDto(id = 12, name = "合成剧", type = "电视剧", mediaId = "123", mediaSource = "tmdb",
+                mediaCategory = "国产剧", rawJson = """{"media_category":"国产剧","media_category_id":"old"}""")
+            assertEquals(listOf("国产剧", "欧美剧"), repo.fetchSubscriptionCategories(show.type))
+            categories = """{"data":{"电视剧":{"动画":{}}}}"""
+            assertEquals(listOf("动画"), repo.fetchSubscriptionCategories(show.type))
+            categories = """{"success":false,"data":{"电视剧":["无效"]}}"""
+            assertTrue(repo.fetchSubscriptionCategories(show.type).isEmpty())
+            val options = repo.fetchSubscriptionEpisodeGroups(show)
+            assertEquals(listOf("eg-1", "3"), options.map { it.first })
+            assertEquals("正篇（2 季 · 24 集）", options.first().second)
+            for (other in listOf(show.copy(type = "电影"), show.copy(mediaSource = "douban"), show.copy(mediaId = "abc"))) {
+                assertTrue(repo.fetchSubscriptionEpisodeGroups(other).isEmpty())
+            }
+            assertEquals(listOf("123"), groups)
+            for (value in listOf("国产剧", "欧美剧", "")) {
+                assertTrue(repo.createOrUpdateSubscription(show.copy(mediaCategory = value, season = 0,
+                    episodeGroup = options.first().first), isUpdate = true))
+                assertFalse(writes.last().containsKey("media_category_id"))
+                assertEquals("eg-1", writes.last()["episode_group"]?.jsonPrimitive?.content)
+                assertEquals("0", writes.last()["season"].toString())
+            }
+            assertFalse(writes.first().containsKey("media_category"))
+            assertEquals("欧美剧", writes[1]["media_category"]?.jsonPrimitive?.content)
+            assertEquals(kotlinx.serialization.json.JsonNull, writes.last()["media_category"])
+        }
+    }
+
     /** 拒绝错误写入回执与错位详情，避免新增成功后打开空白编辑器误写。 */
     @Test fun invalidSubscriptionReceiptsAndMismatchedDetailsCannotOpenAnEditor() = runBlocking {
         ApiFixture().use { api ->

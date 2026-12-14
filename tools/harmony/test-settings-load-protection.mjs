@@ -398,7 +398,7 @@ test('弹幕配置读取失败/不完整时不开放保存资格，重试读取�
 /** 执行编辑器生产草稿与保存方法，传输使用测试仓库。 */
 function musicEditor(repo, item, isDefaultRule) {
   const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets'), 'utf8')
-  const methods = ['hydrateFromItem', 'validInterval', 'buildUpdatedItem', 'handleSave'].map(name => {
+  const methods = ['hydrateFromItem', 'validInterval', 'validNumber', 'validSeason', 'validDraft', 'buildUpdatedItem', 'handleSave'].map(name => {
     const start = source.search(new RegExp('^  private (?:async )?' + name + '\\(', 'm'))
     assert.ok(start >= 0)
     return source.slice(start, source.indexOf('\n  }', start) + 4)
@@ -433,6 +433,60 @@ test('音乐默认规则保存五项后重新读取，保留旧扩展字段和�
   Object.assign(reopened, { edAudioQuality: '', edAudioFormat: '', edMinBitrate: 0, edMinBitDepth: 0, edMinSampleRate: 0 })
   await reopened.handleSave()
   for (const key of ['audio_quality', 'audio_format', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) assert.equal(writes[1].value[key], null)
+})
+
+test('剧集组和分类按当前来源与媒体类型查询，过滤缺失、重复和失败回执', async () => {
+  const { repo } = repository()
+  const requests = []
+  const show = repo.parseSubscribeRecord({ id: 12, name: '合成剧集', type: '电视剧', media_source: 'tmdb', media_id: '123' })
+  repo.get = async segments => {
+    requests.push(segments.join('/'))
+    return segments[1] === 'groups' ? response([{ id: 'eg-1', name: '正篇', group_count: 2, episode_count: 24 },
+      { id: 'eg-1' }, { name: '无标识' }, { id: 3, name: '正篇' }]) : response({ 电视剧: ['动画', '合成剧', '动画', 3], 电影: ['外语片'] })
+  }
+  assert.deepEqual(Array.from(await repo.fetchSubscriptionCategories('电视剧'), item => item.value), ['动画', '合成剧'])
+  const groups = await repo.fetchSubscriptionEpisodeGroups(show)
+  assert.deepEqual(Array.from(groups, item => item.value), ['eg-1', '3'])
+  assert.equal(groups[0].label, '正篇（2 季 · 24 集）')
+  for (const other of [{ type: '电影' }, { mediaSource: 'douban' }, { mediaId: 'abc' }]) {
+    assert.equal((await repo.fetchSubscriptionEpisodeGroups({ ...show, ...other })).length, 0)
+  }
+  assert.deepEqual(requests, ['media/category', 'media/groups/123'])
+  repo.get = async () => ({ status: 200, body: JSON.stringify({ success: false, data: [{ id: '无效' }] }) })
+  assert.equal((await repo.fetchSubscriptionEpisodeGroups(show)).length, 0)
+  repo.get = async () => response({ 电视剧: { 动画: {} } })
+  assert.equal((await repo.fetchSubscriptionCategories('电视剧'))[0].value, '动画')
+})
+
+test('季号未填和特别篇分别写回，分类改选或清空不得带旧 ID，非法输入保留在草稿', async () => {
+  const { repo, writes } = repository()
+  repo.putJson = async (segments, body) => { writes.push(JSON.parse(body)); return response(null) }
+  const show = repo.parseSubscribeRecord({ id: 12, name: '合成剧集', type: '电视剧', season: null,
+    media_category_id: 'old', media_category: '旧分类', episode_group: 'legacy' })
+  const editor = musicEditor(repo, show, false)
+  assert.equal(editor.edSeason, '')
+  for (const patch of [{ edSeason: '-1' }, { edSeason: '101' }, { edTotalEp: '1.5' }, { edStartEp: '1e2' }]) {
+    const invalid = Object.assign(musicEditor(repo, show, false), patch)
+    await invalid.handleSave()
+    assert.equal(invalid.dismissed, false)
+    assert.equal(writes.length, 0)
+  }
+  await editor.handleSave()
+  assert.equal(writes[0].season, null)
+  assert.equal(writes[0].episode_group, 'legacy')
+  assert.equal('media_category' in writes[0], false)
+  const selected = Object.assign(musicEditor(repo, show, false), { edSeason: '0', edMediaCategory: '新分类', edEpGroup: 'eg-1' })
+  await selected.handleSave()
+  assert.equal(writes[1].season, 0)
+  assert.equal(writes[1].media_category, '新分类')
+  assert.equal(writes[1].episode_group, 'eg-1')
+  const reopened = musicEditor(repo, repo.parseSubscribeRecord(writes[1]), false)
+  assert.equal(reopened.edSeason, '0')
+  Object.assign(reopened, { edSeason: '', edMediaCategory: '' })
+  await reopened.handleSave()
+  assert.equal(writes[2].season, null)
+  assert.equal(writes[2].media_category, null)
+  for (const body of writes) assert.equal('media_category_id' in body, false)
 })
 
 test('默认规则和单条编辑只接受整数小时，明确切回系统传 null，隐藏时保留原值', async () => {

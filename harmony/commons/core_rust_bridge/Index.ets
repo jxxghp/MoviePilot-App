@@ -150,6 +150,7 @@ export {
   MpChannelManageResult,
   MpNotificationSwitchItem,
   MpSubscribeItem,
+  MpSubscribeOption,
   MpSiteItem,
   MpResourceItem,
   MpDownloadTask,
