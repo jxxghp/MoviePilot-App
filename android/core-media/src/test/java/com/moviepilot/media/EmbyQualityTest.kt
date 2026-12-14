@@ -4,11 +4,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
-/** 校验反代路径、版本选择和 HLS 会话隔离。 */
+/** 校验反代路径、版本选择和 HLS 会话关联。 */
 class EmbyQualityTest {
-    private val url = "https://example.org:8443/media/emby/Videos/23/stream?static=true&MediaSourceId=a%2Bb"
+    private val url = "https://example.org:8443/media/emby/Videos/23/stream?static=true&MediaSourceId=a%2Bb&PlaySessionId=session"
 
-    /** 切换档位不能继承静态流参数或复用旧分片。 */
+    /** 切换档位沿用直连会话，并关闭自动复制视频流。 */
     @Test fun switchesQuality() {
         val hd = embyQualityUrl(url, EmbyQuality.HD, "device")!!.toHttpUrl()
         val sd = embyQualityUrl(url, EmbyQuality.SD, "device")!!.toHttpUrl()
@@ -17,7 +17,11 @@ class EmbyQualityTest {
         assertNull(hd.queryParameter("static"))
         assertEquals("720", hd.queryParameter("MaxHeight"))
         assertEquals("4000000", hd.queryParameter("VideoBitrate"))
-        assertNotEquals(hd.queryParameter("PlaySessionId"), sd.queryParameter("PlaySessionId"))
+        assertEquals("session", hd.queryParameter("PlaySessionId"))
+        assertEquals("session", sd.queryParameter("PlaySessionId"))
+        assertEquals("device", hd.queryParameter("DeviceId"))
+        assertEquals("false", hd.queryParameter("EnableAutoStreamCopy"))
+        assertNotEquals(hd.queryParameter("MaxHeight"), sd.queryParameter("MaxHeight"))
         assertEquals(url, embyQualityUrl(url, EmbyQuality.ORIGINAL, "device"))
     }
 

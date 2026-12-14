@@ -931,11 +931,12 @@ private class PlayerSessionState(
         AtomicReference(request.url to request.streamHeaders)
     var currentRouteKind by mutableStateOf(request.activeRouteKind)
     var embyQuality by mutableStateOf(EmbyQuality.ORIGINAL)
-    val qualityDeviceId = java.util.UUID.randomUUID().toString()
+    var decodedSize by mutableStateOf("")
+    var qualityError by mutableStateOf("")
     val supportsEmbyQuality = request.serverType.equals("emby", true) && !request.isAudio &&
         !request.isBlurayDisc && request.activeRouteKind in setOf("server_lan", "server_wan") &&
         request.streamHeaders.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() } &&
-        embyQualityUrl(request.url, EmbyQuality.ORIGINAL, qualityDeviceId) != null
+        embyQualityUrl(request.url, EmbyQuality.HD, "") != null
     var activeEngineKind by mutableStateOf(
         if (ownsPlayer && !request.isAudio) {
             ResolvedAndroidEngine.fromId(primaryEngineId)
@@ -1163,9 +1164,12 @@ private class PlayerRuntimeController(
     /** HLS 分片由原生内核同源鉴权，换流沿用当前进度与外挂字幕。 */
     fun changeEmbyQuality(quality: EmbyQuality) {
         if (!session.supportsEmbyQuality || quality == session.embyQuality) return
-        val url = embyQualityUrl(request.url, quality, session.qualityDeviceId) ?: return
+        val deviceId = repository?.playbackProgressReporter?.clientId ?: return
+        val url = embyQualityUrl(request.url, quality, deviceId) ?: return
         val position = activeCurrentPositionMs().coerceAtLeast(0L)
         session.embyQuality = quality
+        session.decodedSize = ""
+        session.qualityError = ""
         session.activeStreamRouteRef.set(url to request.streamHeaders)
         session.currentRouteKind = if (quality == EmbyQuality.ORIGINAL) request.activeRouteKind else "emby_hls"
         session.playbackLoadFailed = false
@@ -1295,6 +1299,7 @@ private class PlayerRuntimeController(
                 mediaSourceId = request.mediaSourceId.ifBlank { null },
                 decision = decision,
                 playSessionId = request.playSessionId,
+                playMethod = if (session.embyQuality == EmbyQuality.ORIGINAL) "DirectPlay" else "Transcode",
                 durationMs = dur.takeIf { it > 0L },
                 audioStreamIndex = audioIdx,
                 subtitleStreamIndex = subIdx,
@@ -2464,6 +2469,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 session.engineJustSwitched = false
             },
             onVideoSizeChanged = { w, h ->
+                if (w > 0 && h > 0) session.decodedSize = "$w × $h"
                 ui.videoAspectRatio = PlaybackPipBridge.computeClampedPipAspectRatio(w, h)
             },
             onTracksUpdated = { audio, subs ->
@@ -2624,7 +2630,11 @@ private fun createExoOverlayListener(
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             if (session.embyQuality != EmbyQuality.ORIGINAL) {
                 controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
-                ui.hudMessage = "Emby 转码播放失败，已切回原画"
+                val httpError = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val reason = httpError?.let { "HTTP ${it.responseCode}" } ?: error.errorCodeName
+                session.qualityError = "转码失败，已切回原画 · $reason"
+                ui.hudMessage = session.qualityError
                 return
             }
             val currentPositionMs = ep.currentPosition.coerceAtLeast(0L)
@@ -2731,6 +2741,7 @@ private fun createExoOverlayListener(
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
+                session.decodedSize = "${videoSize.width} × ${videoSize.height}"
                 ui.videoAspectRatio = PlaybackPipBridge.computeClampedPipAspectRatio(videoSize.width, videoSize.height)
             }
         }
@@ -2752,6 +2763,8 @@ private fun createExoOverlayListener(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY && controller.ownsPlayer && !request.isAudio) {
+                val size = ep.videoSize
+                if (size.width > 0 && size.height > 0) session.decodedSize = "${size.width} × ${size.height}"
                 session.videoReadyForControls = true
                 session.playbackLoadFailed = false
                 session.engineJustSwitched = false
@@ -5788,11 +5801,16 @@ private fun VideoTopBarOverlay(
                         }
                         return@DropdownMenu
                     }
-                    if (controller.ownsPlayer && session.supportsEmbyQuality &&
+                    if (controller.ownsPlayer && controller.repository != null && session.supportsEmbyQuality &&
                         session.currentRouteKind in setOf(request.activeRouteKind, "emby_hls")) {
                         VideoMoreItem("Emby 画质 · ${session.embyQuality.label}", Icons.Rounded.Tune) {
                             pickingQuality = true
                             ui.bumpInteraction()
+                        }
+                        DropdownMenuItem(text = { Text("实际解码 · ${session.decodedSize.ifEmpty { "等待画面" }}") },
+                            enabled = false, onClick = {})
+                        if (session.qualityError.isNotEmpty()) {
+                            DropdownMenuItem(text = { Text(session.qualityError) }, enabled = false, onClick = {})
                         }
                     }
                     if (!isLandscape && !request.blurayMenuMode && !menuOverlayVisible) {

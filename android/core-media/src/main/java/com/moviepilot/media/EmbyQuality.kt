@@ -1,7 +1,6 @@
 package com.moviepilot.media
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.util.UUID
 
 /** 直连视频的输出上限。 */
 internal enum class EmbyQuality(val label: String, val height: Int, val mbps: Int) {
@@ -20,17 +19,19 @@ internal fun embyQualityUrl(url: String, quality: EmbyQuality, deviceId: String)
     ) return null
     val mediaId = source.queryParameter("MediaSourceId")?.takeIf { it.isNotBlank() } ?: return null
     if (quality == EmbyQuality.ORIGINAL) return url
+    val sessionId = source.queryParameter("PlaySessionId")?.takeIf { it.isNotBlank() } ?: return null
     return source.newBuilder().setPathSegment(path.lastIndex, "master.m3u8")
         .query(null).fragment(null)
         .addQueryParameter("MediaSourceId", mediaId)
         .addQueryParameter("DeviceId", deviceId)
-        .addQueryParameter("PlaySessionId", UUID.randomUUID().toString().replace("-", ""))
+        .addQueryParameter("PlaySessionId", sessionId)
         .addQueryParameter("VideoCodec", "h264")
         .addQueryParameter("AudioCodec", "aac")
         .addQueryParameter("VideoBitrate", (quality.mbps * 1_000_000).toString())
         .addQueryParameter("AudioBitrate", "128000")
         .addQueryParameter("MaxWidth", (quality.height * 16 / 9).toString())
         .addQueryParameter("MaxHeight", quality.height.toString())
+        .addQueryParameter("EnableAutoStreamCopy", "false")
         .addQueryParameter("AllowVideoStreamCopy", "false")
         .addQueryParameter("SegmentContainer", "ts")
         .addQueryParameter("TranscodeReasons", "ContainerBitrateExceedsLimit")
