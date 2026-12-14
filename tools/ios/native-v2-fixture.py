@@ -259,6 +259,10 @@ class NativeHandler(BaseHTTPRequestHandler):
         """处理受控合成订阅取消与下载任务删除。"""
         self.dispatch()
 
+    def do_PATCH(self):
+        """仅接受合成下载任务的逐项更新。"""
+        self.dispatch()
+
     def do_PUT(self):
         """处理受控合成订阅状态切换。"""
         self.dispatch()
@@ -397,7 +401,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 config = json.loads(body)
                 name, mode = config["profile"], config["mode"]
                 if name not in self.server.profiles or mode not in {
-                    "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
+                    "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed",
                     "schedule-updated", "schedule-failed",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
@@ -503,6 +507,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                             },
                         }
                     ]
+                    if mode == "task-settings":
+                        profile["downloads"][0].update(hash="a" * 40, save_path="/old", download_limit=32,
+                                                      ratio_limit=-2, seeding_time_limit=-1)
                     profile["history"] = [
                         {
                             "id": 801, "title": "合成追剧", "type": "电视剧", "year": "2025",
@@ -609,6 +616,12 @@ class NativeHandler(BaseHTTPRequestHandler):
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
         name = parts[0] if parts else ""
         endpoint = "/".join(parts[1:])
+        task_path = "api/v1/download/" + "a" * 40
+        if name in self.server.profiles and (self.command, endpoint) in {
+            ("PATCH", task_path), ("POST", task_path + "/classify-source")
+        }:
+            self.download_settings_endpoint(name, body)
+            return
         if name in self.server.profiles and self.command in {"GET", "HEAD"}:
             if endpoint == "api/v1/mediaserver/stream":
                 self.mediaserver_stream_endpoint(name)
@@ -1513,6 +1526,52 @@ class NativeHandler(BaseHTTPRequestHandler):
                 item for item in self.server.profiles[name]["sub_items"] if item["id"] != sub_id
             ]
         self.reply(200, {"success": True, "message": "", "data": None})
+
+    def download_settings_endpoint(self, name, body):
+        """校验表单部分失败重试及归类确认的四项快照，拒绝多发字段和重复执行。"""
+        if name != "a" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
+            self.reply(403, {"success": False})
+            return
+        try:
+            data = json.loads(body)
+        except ValueError:
+            self.reply(400, {"success": False})
+            return
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            counts = profile["counts"]
+            result = {"downloader": "Qbittorrent", "hash": "a" * 40}
+            valid = profile["mode"] == "task-settings" and bool(profile["downloads"])
+            success = True
+            if self.command == "PATCH":
+                counts["task.patch"] += 1
+                first = counts["task.patch"] == 1
+                expected = {"downloader": "Qbittorrent", "upload_limit": 48}
+                if first:
+                    expected["category"] = "Drama"
+                valid = valid and counts["task.patch"] <= 2 and expected == data
+                success = not first
+                result["results"] = [{"operation": "limits", "success": success, "message": ""}]
+                if first:
+                    result["results"].append({"operation": "category", "success": True, "message": ""})
+                if valid:
+                    profile["downloads"][0].update({"category": "Drama"} if first else {"upload_limit": 48})
+            else:
+                execute = data.get("execute") is True
+                key = "task.execute" if execute else "task.preview"
+                counts[key] += 1
+                expected = {"downloader": "Qbittorrent", "smart_rename": False, "execute": execute}
+                if execute:
+                    expected.update(expected_current_path="/old", expected_target_path="/tv",
+                                    expected_content_path="/old/series", expected_root_name=None)
+                valid = valid and counts["task.preview"] == 1 and counts[key] == 1 and data == expected
+                result.update(changed=True, executed=execute, current_save_path="/old", target_save_path="/tv",
+                              current_content_path="/old/series", proposed_root_name=None, category="剧集")
+                if valid and execute:
+                    profile["downloads"][0]["save_path"] = "/tv"
+            if not valid:
+                counts["task.invalid"] += 1
+        self.reply(200 if valid else 422, {"success": valid and success, "message": "", "data": result if valid else None})
 
     def download_delete_endpoint(self, name, endpoint):
         """单次删除合成下载任务。"""
