@@ -91,13 +91,15 @@ internal fun defaultDashboardModules(
 internal fun isDashboardModuleVisible(
     moduleId: String,
     resourceSearchEnabled: Boolean,
-): Boolean = resourceSearchEnabled || moduleId != DOWNLOADER_DASHBOARD_MODULE_ID
+    unavailable: Set<String> = emptySet(),
+): Boolean = (resourceSearchEnabled || moduleId != DOWNLOADER_DASHBOARD_MODULE_ID) && moduleId !in unavailable
 
 /** 按当前 `APP_RESOURCE_SEARCH_ENABLE` 策略过滤可展示（及自定义弹窗中可编辑）的模块列表。 */
 internal fun visibleDashboardModules(
     modules: List<DashboardModuleToggle>,
     resourceSearchEnabled: Boolean,
-): List<DashboardModuleToggle> = modules.filter { isDashboardModuleVisible(it.id, resourceSearchEnabled) }
+    unavailable: Set<String> = emptySet(),
+): List<DashboardModuleToggle> = modules.filter { isDashboardModuleVisible(it.id, resourceSearchEnabled, unavailable) }
 
 /**
  * 在保留受策略隐藏模块（如关闭资源搜索时隐藏的 `downloader`）原有条目的前提下，
@@ -108,9 +110,10 @@ internal fun moveVisibleDashboardModule(
     moduleId: String,
     moveUp: Boolean,
     resourceSearchEnabled: Boolean,
+    unavailable: Set<String> = emptySet(),
 ): List<DashboardModuleToggle> {
     val visibleRawIndices = modules.indices.filter { idx ->
-        isDashboardModuleVisible(modules[idx].id, resourceSearchEnabled)
+        isDashboardModuleVisible(modules[idx].id, resourceSearchEnabled, unavailable)
     }
     val visiblePos = visibleRawIndices.indexOfFirst { modules[it].id == moduleId }
     if (visiblePos < 0) return modules

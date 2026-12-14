@@ -31,6 +31,61 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 混合模块、旧服务和部分成功重试只写入有效差量，切换账号后禁止提交。 */
+    @Test fun systemPolicyVerifiesReadbackAndKeepsUnknownModules() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<String>()
+            var cache = true
+            var module = true
+            var mode = "release"
+            var bad = false
+            api.route = { ex ->
+                when {
+                    ex.requestURI.path == "/a/api/v1/system/module-settings" -> ex.reply(200,
+                        """{"success":true,"data":{"modules":[{"id":"test","name":"测试","enabled":$module}]}}""")
+                    ex.requestURI.path != "/a/api/v1/system/env" -> error("unexpected route")
+                    ex.requestMethod == "GET" -> ex.reply(200,
+                        """{"success":true,"data":{"VERSION":"3","MOVIEPILOT_AUTO_UPDATE":"$mode","GLOBAL_IMAGE_CACHE":$cache,"MODULE_ENABLE":{"test":$module,"legacy":false},"GITHUB_TOKEN":null,"WALLPAPER":"custom","DB_TYPE":"postgresql","DB_WAL_ENABLE":false,"LOG_BACKUP_COUNT":2,"LLM_TEMPERATURE":null,"SECURITY_IMAGE_DOMAINS":[]}}""")
+                    else -> {
+                        writes.add(ex.requestBody.readBytes().toString(Charsets.UTF_8))
+                        cache = false
+                        if (writes.size == 2) module = false
+                        ex.reply(200, if (bad) """{"success":false}""" else """{"success":true}""")
+                    }
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val policy = repo.readSystemPolicy(owner).getOrThrow()
+            assertEquals("true", policy.initial["MOVIEPILOT_AUTO_UPDATE"])
+            assertFalse("GITHUB_TOKEN" in policy.initial)
+            assertEquals("custom", policy.initial["WALLPAPER"])
+            val draft = policy.initial + mapOf("GLOBAL_IMAGE_CACHE" to "false", "module:test" to "false", "DB_WAL_ENABLE" to "true")
+            for ((key, value) in mapOf("WALLPAPER" to "bad", "LOG_BACKUP_COUNT" to "0", "NEW_FLAG" to "true")) {
+                assertTrue(repo.saveSystemPolicy(policy, draft + (key to value)).isFailure)
+            }
+            assertTrue(writes.isEmpty())
+            assertTrue(repo.saveSystemPolicy(policy, draft).isFailure)
+            assertEquals("""{"GLOBAL_IMAGE_CACHE":false,"MODULE_ENABLE":{"test":false,"legacy":false}}""", writes.single())
+            val saved = repo.saveSystemPolicy(policy, draft).getOrThrow()
+            assertEquals("""{"MODULE_ENABLE":{"test":false,"legacy":false}}""", writes.last())
+            assertEquals("false", saved.initial["module:test"])
+            cache = true
+            assertTrue(repo.saveSystemPolicy(saved, saved.initial + ("GLOBAL_IMAGE_CACHE" to "true")).isSuccess)
+            assertEquals(2, writes.size)
+            bad = true
+            assertTrue(repo.saveSystemPolicy(saved, saved.initial + ("LOG_BACKUP_COUNT" to "4")).isFailure)
+            mode = "invalid"
+            assertTrue(repo.readSystemPolicy(owner).isFailure)
+            api.superuser = false
+            api.login(repo, "b")
+            assertTrue(repo.saveSystemPolicy(policy, draft).isFailure)
+            assertTrue(repo.readSystemPolicy(repo.captureGlobalSearchSession()).isFailure)
+            assertEquals(3, writes.size)
+        }
+    }
+
     /** 错误信封和重复 ID 不得被当作空站点；流量查询失败时仍可管理站点。 */
     @Test fun siteDirectoryPreservesReadErrorsAndRequiresUniqueIds() = runBlocking {
         ApiFixture().use { api ->

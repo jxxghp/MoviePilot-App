@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
 import { StorageEditorSheet } from './StorageEditorSheet';
 import { ChannelSettingsSheet } from './ChannelSettingsSheet';
@@ -25,6 +26,8 @@ import { image } from '@kit.ImageKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  SystemField,
+  SystemPolicy,
   NativeHuksStore,
   MpDashboardStats,
   MpSystemUpdateStatus,
@@ -2458,26 +2461,8 @@ export struct HarmonySettingsHubPage {
   @State private sysEnvLoaded: boolean = false;
   @State private sysEnvNotice: string = '';
   private sysEnvLoadSeq: number = 0;
-  private sysEnvSnapshot: Record<string, Object> = {};
-  private sysEnvDraftBaseline: Record<string, Object> = {};
-  @State private envProxyHost: string = '';
-  @State private envGithubProxy: string = '';
-  @State private envPipProxy: string = '';
-  @State private envAppDomain: string = '';
-  @State private envTmdbApiDomain: string = '';
-  @State private envTmdbImgDomain: string = '';
-  @State private envDohEnable: boolean = false;
-  @State private envSubRssInterval: string = '';
-  @State private envMsSyncInterval: string = '';
-  @State private envTransferThreads: string = '';
-  @State private envAutoUpdateRes: boolean = true;
-  @State private envMpAutoUpdate: string = 'release';
-  @State private envBigMemory: boolean = false;
-  @State private envGlobalImgCache: boolean = false;
-  @State private envDebug: boolean = false;
-  @State private envLogLevel: string = 'INFO';
-  @State private envBackendVersion: string = '';
-  @State private envTimezone: string = '';
+  @State private sysPolicy: SystemPolicy | null = null;
+  @State private sysDraft: Record<string, string> = {};
 
   // 服务/目录 CRUD 编辑态
   @State private showCrudEditor: boolean = false;
@@ -2534,7 +2519,9 @@ export struct HarmonySettingsHubPage {
     }
   }
 
+  /** 离开设置页时释放高级配置。 */
   aboutToDisappear(): void {
+    this.closeSystemEnvSheet();
     this.stopServerUpdatePolling();
   }
 
@@ -2570,6 +2557,7 @@ export struct HarmonySettingsHubPage {
     }
   }
 
+  /** 只消费当前用户允许打开的设置入口。 */
   private consumePendingSettingsSheet(): void {
     const req = (AppStorage.get<string>('mp_open_settings_sheet') ?? '').trim();
     if (!req) {
@@ -2582,6 +2570,8 @@ export struct HarmonySettingsHubPage {
       this.openMediaServerBindingsSheet();
     } else if (req === 'appearance') {
       this.showAppearanceSheet = true;
+    } else if (req === 'system' && this.isSuperuser) {
+      this.openSystemEnvSheet();
     } else if (req === 'users' && this.isSuperuser) {
       this.showUsersSheet = true;
     }
@@ -3559,46 +3549,25 @@ export struct HarmonySettingsHubPage {
     this.scrapingNotice = ok ? '已保存刮削开关配置' : '保存刮削开关失败';
   }
 
-  /** 每次打开都重新读取环境快照；失败不沿用上次或默认值的保存资格。 */
+  /** 每次重新读取可编辑字段，旧请求不能恢复已关闭或已切换账号的表单。 */
   private async openSystemEnvSheet(): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    if (!repo.canConfigureSystem(owner) || this.sysEnvSaving) { return; }
     const sequence = ++this.sysEnvLoadSeq;
     this.showSystemEnvSheet = true;
     this.sysEnvLoading = true;
     this.sysEnvLoaded = false;
     this.sysEnvNotice = '';
+    this.sysPolicy = null;
+    this.sysDraft = {};
     try {
-      const env = await MoviePilotRepository.shared().fetchSystemEnv();
-      if (sequence !== this.sysEnvLoadSeq || !this.showSystemEnvSheet) { return; }
-      this.sysEnvSnapshot = env;
-      const s = (k: string, fb: string = ''): string => {
-        const v = env[k];
-        return (v !== undefined && v !== null) ? String(v) : fb;
-      };
-      const b = (k: string, fb: boolean = false): boolean => {
-        const v = env[k];
-        if (typeof v === 'boolean') { return v; }
-        if (typeof v === 'string') { return v.toLowerCase() === 'true' || v === '1'; }
-        return fb;
-      };
-      this.envProxyHost = s('PROXY_HOST');
-      this.envGithubProxy = s('GITHUB_PROXY');
-      this.envPipProxy = s('PIP_PROXY');
-      this.envAppDomain = s('APP_DOMAIN');
-      this.envTmdbApiDomain = s('TMDB_API_DOMAIN', 'api.themoviedb.org');
-      this.envTmdbImgDomain = s('TMDB_IMAGE_DOMAIN', 'image.tmdb.org');
-      this.envDohEnable = b('DOH_ENABLE', false);
-      this.envSubRssInterval = s('SUBSCRIBE_RSS_INTERVAL', '30');
-      this.envMsSyncInterval = s('MEDIASERVER_SYNC_INTERVAL', '6');
-      this.envTransferThreads = s('TRANSFER_THREADS', '4');
-      this.envAutoUpdateRes = b('AUTO_UPDATE_RESOURCE', true);
-      this.envMpAutoUpdate = s('MOVIEPILOT_AUTO_UPDATE', 'release');
-      this.envBigMemory = b('BIG_MEMORY_MODE', false);
-      this.envGlobalImgCache = b('GLOBAL_IMAGE_CACHE', false);
-      this.envDebug = b('DEBUG', false);
-      this.envLogLevel = s('LOG_LEVEL', 'INFO');
-      this.envBackendVersion = s('VERSION');
-      this.envTimezone = s('TZ');
-      this.sysEnvDraftBaseline = this.systemEnvDraft();
+      const snapshot = await repo.readSystemPolicy(owner);
+      if (sequence !== this.sysEnvLoadSeq || !this.showSystemEnvSheet || !repo.canConfigureSystem(owner)) { return; }
+      this.sysPolicy = snapshot;
+      const draft: Record<string, string> = {};
+      for (const key of Object.keys(snapshot.initial)) { draft[key] = snapshot.initial[key]; }
+      this.sysDraft = draft;
       this.sysEnvLoaded = true;
     } catch {
       if (sequence === this.sysEnvLoadSeq) { this.sysEnvNotice = '加载高级系统设置失败，请重试'; }
@@ -3607,51 +3576,66 @@ export struct HarmonySettingsHubPage {
     }
   }
 
-  /** 将环境表单转换为补丁候选，加载与保存共用以区分未修改的展示默认值。 */
-  private systemEnvDraft(): Record<string, Object> {
-    const patch: Record<string, Object> = {};
-    patch['PROXY_HOST'] = this.envProxyHost.trim();
-    patch['GITHUB_PROXY'] = this.envGithubProxy.trim();
-    patch['PIP_PROXY'] = this.envPipProxy.trim();
-    patch['APP_DOMAIN'] = this.envAppDomain.trim();
-    patch['TMDB_API_DOMAIN'] = this.envTmdbApiDomain.trim();
-    patch['TMDB_IMAGE_DOMAIN'] = this.envTmdbImgDomain.trim();
-    patch['DOH_ENABLE'] = this.envDohEnable;
-    const rssInt = Number(this.envSubRssInterval);
-    if (Number.isFinite(rssInt) && rssInt >= 5) { patch['SUBSCRIBE_RSS_INTERVAL'] = Math.round(rssInt); }
-    const syncInt = Number(this.envMsSyncInterval);
-    if (Number.isFinite(syncInt) && syncInt >= 1) { patch['MEDIASERVER_SYNC_INTERVAL'] = Math.round(syncInt); }
-    const threads = Number(this.envTransferThreads);
-    if (Number.isFinite(threads) && threads >= 1) { patch['TRANSFER_THREADS'] = Math.round(threads); }
-    patch['AUTO_UPDATE_RESOURCE'] = this.envAutoUpdateRes;
-    patch['MOVIEPILOT_AUTO_UPDATE'] = this.envMpAutoUpdate;
-    patch['BIG_MEMORY_MODE'] = this.envBigMemory;
-    patch['GLOBAL_IMAGE_CACHE'] = this.envGlobalImgCache;
-    patch['DEBUG'] = this.envDebug;
-    patch['LOG_LEVEL'] = this.envLogLevel;
-    return patch;
+  /** 主动关闭和下滑退出均释放草稿与敏感配置。 */
+  private closeSystemEnvSheet(): void {
+    this.sysEnvLoadSeq++;
+    this.showSystemEnvSheet = false;
+    this.sysEnvLoaded = false;
+    this.sysEnvSaving = false;
+    this.sysEnvLoading = false;
+    this.sysPolicy = null;
+    this.sysDraft = {};
   }
 
-  /** 仅提交本次成功快照中实际修改的字段，旧后端缺项与未修改默认值均不写入。 */
+  /** 只为后端返回且当前可用的字段创建控件。 */
+  private systemRows(group: string): SystemField[] {
+    return this.sysPolicy?.fields.filter((field: SystemField) => field.group === group &&
+      field.visible(this.sysDraft, this.resourceSearchEnable)) ?? [];
+  }
+
+  /** 依赖开关变化时自动隐藏不再包含控件的分组。 */
+  private systemGroups(): string[] {
+    const groups: string[] = [];
+    for (const field of this.sysPolicy?.fields ?? []) {
+      if (!groups.includes(field.group) && field.visible(this.sysDraft, this.resourceSearchEnable)) { groups.push(field.group); }
+    }
+    return groups;
+  }
+
+  /** 单项编辑触发联动，不修改原始基线或未提供的字段。 */
+  private setSystemValue(key: string, value: string): void {
+    if (this.sysEnvSaving || this.sysDraft[key] === undefined) { return; }
+    const next: Record<string, string> = {};
+    for (const name of Object.keys(this.sysDraft)) { next[name] = name === key ? value : this.sysDraft[name]; }
+    this.sysDraft = next;
+    this.sysEnvNotice = '';
+  }
+
+  /** 仅有可见字段改变时允许提交。 */
+  private systemChanged(): boolean {
+    const policy = this.sysPolicy;
+    if (!policy) { return false; }
+    return policy.fields.some((field: SystemField) => field.visible(this.sysDraft, this.resourceSearchEnable) &&
+      this.sysDraft[field.key] !== policy.initial[field.key]);
+  }
+
+  /** 保留失败草稿，只有当前会话的保存回执可以关闭弹层。 */
   private async saveSystemEnvSettings(): Promise<void> {
-    if (this.sysEnvSaving || this.sysEnvLoading || !this.sysEnvLoaded) { return; }
+    const policy = this.sysPolicy;
+    if (!policy || this.sysEnvSaving || this.sysEnvLoading || !this.sysEnvLoaded || !this.systemChanged()) { return; }
+    const sequence = this.sysEnvLoadSeq;
+    const repo = MoviePilotRepository.shared();
     this.sysEnvSaving = true;
     this.sysEnvNotice = '';
-    const draft = this.systemEnvDraft();
-    const patch: Record<string, Object> = {};
-    for (const key of Object.keys(draft)) {
-      if (this.sysEnvSnapshot[key] !== undefined && JSON.stringify(this.sysEnvDraftBaseline[key]) !== JSON.stringify(draft[key])) {
-        patch[key] = draft[key];
-      }
-    }
-    let ok = false;
-    try { ok = Object.keys(patch).length === 0 || await MoviePilotRepository.shared().saveSystemEnv(patch); }
-    catch { ok = false; } finally { this.sysEnvSaving = false; }
-    if (ok) {
-      this.showSystemEnvSheet = false;
+    try {
+      await repo.saveSystemPolicy(policy, this.sysDraft);
+      if (sequence !== this.sysEnvLoadSeq || !repo.canConfigureSystem(policy.owner)) { return; }
+      this.closeSystemEnvSheet();
       this.notice = '已保存高级系统设置';
-    } else {
-      this.sysEnvNotice = '保存失败，请检查参数后重试';
+    } catch {
+      if (sequence === this.sysEnvLoadSeq) { this.sysEnvNotice = '未能保存全部设置，请检查输入和服务端变化后重试'; }
+    } finally {
+      if (sequence === this.sysEnvLoadSeq) { this.sysEnvSaving = false; }
     }
   }
 
@@ -7722,6 +7706,7 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%').alignItems(HorizontalAlign.Center)
   }
 
+  /** 高级配置按共享目录分组，并在单独的系统弹层内编辑。 */
   @Builder
   systemEnvSheetBuilder() {
     Column({ space: 12 }) {
@@ -7729,8 +7714,8 @@ export struct HarmonySettingsHubPage {
         title: '高级系统设置',
         cancelText: '关闭',
         actionText: this.sysEnvSaving ? '保存中' : '保存',
-        actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading && this.sysEnvLoaded,
-        onCancel: () => { this.sysEnvLoadSeq++; this.showSystemEnvSheet = false; },
+        actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading && this.sysEnvLoaded && this.systemChanged(),
+        onCancel: () => { this.closeSystemEnvSheet(); },
         onAction: () => { this.saveSystemEnvSettings(); }
       })
 
@@ -7749,63 +7734,39 @@ export struct HarmonySettingsHubPage {
               Text('正在读取系统环境配置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').padding({ top: 12, bottom: 12 })
           } else if (this.sysEnvLoaded) {
-            HarmonyFormSectionHeader({ title: '网络与代理' })
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              Column() {
-                HarmonyFormInputRow({ label: '代理服务器', value: this.envProxyHost, placeholder: 'http://127.0.0.1:7890', onChange: (v: string) => { this.envProxyHost = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: 'GitHub 加速代理', value: this.envGithubProxy, placeholder: '可选', onChange: (v: string) => { this.envGithubProxy = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: 'PIP 镜像源', value: this.envPipProxy, placeholder: '可选', onChange: (v: string) => { this.envPipProxy = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '外网访问域名', value: this.envAppDomain, placeholder: 'https://mp.example.com', onChange: (v: string) => { this.envAppDomain = v; } })
-                HarmonyFormDivider()
-                HarmonyFormToggleRow({ label: '启用 DNS over HTTPS (DoH)', checked: this.envDohEnable, onChange: (v: boolean) => { this.envDohEnable = v; } })
-              }.width('100%')
-            }
-
-            HarmonyFormSectionHeader({ title: '媒体与元数据域名' })
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              Column() {
-                HarmonyFormInputRow({ label: 'TMDB API 域名', value: this.envTmdbApiDomain, placeholder: 'api.themoviedb.org', onChange: (v: string) => { this.envTmdbApiDomain = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: 'TMDB 图片域名', value: this.envTmdbImgDomain, placeholder: 'image.tmdb.org', onChange: (v: string) => { this.envTmdbImgDomain = v; } })
-              }.width('100%')
-            }
-
-            HarmonyFormSectionHeader({ title: '性能与同步周期' })
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              Column() {
-                HarmonyFormInputRow({ label: 'RSS 订阅周期（分）', value: this.envSubRssInterval, placeholder: '30', inputType: InputType.Number, onChange: (v: string) => { this.envSubRssInterval = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '媒体库同步（小时）', value: this.envMsSyncInterval, placeholder: '6', inputType: InputType.Number, onChange: (v: string) => { this.envMsSyncInterval = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '整理并发线程数', value: this.envTransferThreads, placeholder: '4', inputType: InputType.Number, onChange: (v: string) => { this.envTransferThreads = v; } })
-                HarmonyFormDivider()
-                HarmonyFormToggleRow({ label: '大内存缓存模式', checked: this.envBigMemory, onChange: (v: boolean) => { this.envBigMemory = v; } })
-                HarmonyFormDivider()
-                HarmonyFormToggleRow({ label: '全局图片缓存', checked: this.envGlobalImgCache, onChange: (v: boolean) => { this.envGlobalImgCache = v; } })
-              }.width('100%')
-            }
-
-            HarmonyFormSectionHeader({ title: '更新与日志' })
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              Column() {
-                HarmonyFormToggleRow({ label: '自动更新站点资源包', checked: this.envAutoUpdateRes, onChange: (v: boolean) => { this.envAutoUpdateRes = v; } })
-                HarmonyFormDivider()
-                HarmonyFormToggleRow({ label: '调试模式 (DEBUG)', checked: this.envDebug, onChange: (v: boolean) => { this.envDebug = v; } })
-                HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '日志级别', value: this.envLogLevel, placeholder: 'INFO / DEBUG / WARNING', onChange: (v: string) => { this.envLogLevel = v; } })
-                if (this.envBackendVersion.length > 0 || this.envTimezone.length > 0) {
-                  HarmonyFormDivider()
-                  HarmonyFormValueRow({
-                    label: '服务端信息',
-                    value: [this.envBackendVersion, this.envTimezone].filter((x: string) => x.length > 0).join(' · '),
-                    showChevron: false
-                  })
-                }
-              }.width('100%')
-            }
+            HarmonyFormValueRow({ label: '服务端信息', showChevron: false,
+              value: [this.sysDraft['VERSION'], this.sysDraft['DB_TYPE'], this.sysDraft['TZ']].filter((s: string) => !!s).join(' · ') })
+            ForEach(this.systemGroups(), (group: string) => {
+              HarmonyFormSectionHeader({ title: group })
+              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+                Column() {
+                  ForEach(this.systemRows(group), (row: SystemField, index: number) => {
+                    if (index > 0) { HarmonyFormDivider() }
+                    if (row.kind === 'toggle') {
+                      HarmonyFormToggleRow({ label: row.title, checked: this.sysDraft[row.key] === 'true',
+                        onChange: (value: boolean) => { this.setSystemValue(row.key, String(value)); } })
+                    } else if (row.options.length > 0) {
+                      Column({ space: 8 }) {
+                        Text(row.title).width('100%').fontSize(16).fontColor(mpPrimaryText(this.isDark))
+                        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                          if (!row.options.includes(this.sysDraft[row.key])) {
+                            NativeAdaptivePill({ title: this.sysDraft[row.key] || '默认', selected: true })
+                          }
+                          ForEach(row.options, (option: string, i: number) => {
+                            NativeAdaptivePill({ title: row.labels[i], selected: this.sysDraft[row.key] === option,
+                              onTap: () => { this.setSystemValue(row.key, option); } })
+                          }, (option: string) => option)
+                        }.width('100%')
+                      }.width('100%').padding(14)
+                    } else {
+                      HarmonyFormInputRow({ label: row.title, value: this.sysDraft[row.key], isPassword: row.kind === 'secret',
+                        placeholder: '未设置', inputType: row.kind === 'integer' ? InputType.Number : InputType.Normal,
+                        onChange: (value: string) => { this.setSystemValue(row.key, value); } })
+                    }
+                  }, (row: SystemField) => row.key)
+                }.width('100%').enabled(!this.sysEnvSaving)
+              }
+            }, (group: string) => group)
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
@@ -8320,6 +8281,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showSystemEnvSheet, this.systemEnvSheetBuilder(), {
+        onDisappear: () => { this.closeSystemEnvSheet(); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

@@ -1060,23 +1060,11 @@ struct NativeDashboardPage: View {
 
   // MARK: - 12. 插件 JSON 动态仪表盘卡片
 
+  /// 只接收已解析的原生卡片，边框与标题由插件控制。
   private func pluginDashboardCard(_ widget: NativeDashboardPluginWidget) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       if widget.showBorder {
         sectionTitle(widget.displayTitle, detail: widget.subtitle ?? "插件组件")
-      }
-      if widget.isVueRemote {
-        CinematicPanel(padding: 13) {
-          HStack(spacing: 10) {
-            Image(systemName: "puzzlepiece.extension.fill")
-              .foregroundStyle(NativeTheme.brand)
-            Text("「\(widget.displayTitle)」为 Vue 远程仪表板组件，可从底部菜单「插件」查看完整页面。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }
-      } else if widget.showBorder {
         CinematicPanel(padding: 14) {
           NativePluginJSONRenderer(session: session, nodes: widget.nodes)
         }
@@ -1363,7 +1351,8 @@ struct NativeDashboardPage: View {
         requiring: PermissionRequirement(category: .admin)
       ).value
       var loaded: [NativeDashboardPluginWidget] = []
-      for meta in metas.prefix(16) where !meta.id.isEmpty {
+      for meta in metas where !meta.id.isEmpty {
+        if loaded.count == 16 { break }
         try Task.checkCancellation()
         let path: [String] =
           if let key = meta.key, !key.isEmpty {
@@ -1378,11 +1367,13 @@ struct NativeDashboardPage: View {
             requiring: PermissionRequirement(category: .admin)
           ).value
         else { continue }
+        // 「我的」只渲染原生节点，Vue 的 elements 可能包含远程组件参数。
+        let mode = payload.renderMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard mode != "vue" else { continue }
         var budget = 1200
         let nodes = NativePluginJSONNode.parseArray(
           payload.elements ?? [], depth: 0, budget: &budget)
-        let isVue = (payload.renderMode ?? "vuetify").lowercased() == "vue"
-        guard isVue || !nodes.isEmpty else { continue }
+        guard !nodes.isEmpty else { continue }
         let title =
           if let name = payload.name, !name.isEmpty {
             name
@@ -1399,7 +1390,6 @@ struct NativeDashboardPage: View {
             attrTitle: payload.attrs?.title,
             subtitle: payload.attrs?.subtitle,
             showBorder: payload.attrs?.border ?? true,
-            isVueRemote: isVue,
             nodes: nodes
           ))
       }
@@ -2209,13 +2199,16 @@ struct NativeDashboardSchedule: Decodable, Sendable {
   }
 }
 
+/// 仪表板目录只提供插件身份和分区，渲染模式需读取详情。
 private struct NativeDashboardPluginMeta: Decodable, Sendable {
   let id: String
   let name: String?
   let key: String?
 }
 
+/// 仪表板详情，旧版服务可省略渲染模式。
 private struct NativeDashboardPluginPayload: Decodable, Sendable {
+  /// 插件声明的仪表板展示参数。
   struct Attrs: Decodable, Sendable {
     let border: Bool?
     let title: String?
@@ -2234,6 +2227,7 @@ private struct NativeDashboardPluginPayload: Decodable, Sendable {
   }
 }
 
+/// 仅缓存可在「我的」和组件编排页使用的原生仪表板。
 private struct NativeDashboardPluginWidget: Identifiable, Sendable {
   let id: String
   let pluginID: String
@@ -2241,7 +2235,6 @@ private struct NativeDashboardPluginWidget: Identifiable, Sendable {
   let attrTitle: String?
   let subtitle: String?
   let showBorder: Bool
-  let isVueRemote: Bool
   let nodes: [NativePluginJSONNode]
 
   var displayTitle: String {
@@ -2282,6 +2275,7 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
       id: "systemInfo", title: "系统信息", symbol: "info.circle", enabled: false),
   ]
 
+  /// 仅恢复本次可用的组件，避免旧编排重新引入无法渲染的卡片。
   static func merged(
     saved: [NativeDashboardWidgetConfig], plugins: [NativeDashboardPluginWidget]
   ) -> [NativeDashboardWidgetConfig] {

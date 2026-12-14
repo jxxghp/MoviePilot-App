@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -208,6 +209,7 @@ fun SettingsHubScreen(
     onOpenUsers: () -> Unit,
     onOpenSubscribeSearch: () -> Unit,
     onOpenMediaSources: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
     onOpenDownloaders: () -> Unit,
     onOpenMediaServers: () -> Unit,
     onOpenMediaServerBindings: () -> Unit = {},
@@ -477,6 +479,8 @@ fun SettingsHubScreen(
                                         SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
                                         NativeSettingsDivider()
                                     }
+                                    SettingsRow(Icons.Outlined.Settings, "高级设置", "网络、更新与系统参数", onOpenSystemSettings)
+                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Dns, "媒体服务器", "$mediaServersCount 个", onOpenMediaServers, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, "整理与目录", "目录映射与刮削", onOpenDirectories)

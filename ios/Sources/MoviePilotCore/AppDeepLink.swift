@@ -828,6 +828,10 @@ public enum AppDeepLink: Equatable, Hashable, Sendable {
       guard lower.count == 1 else { return nil }
       return .appearance
 
+    case "system-settings":
+      guard lower.count == 1 else { return nil }
+      return .systemSettings
+
     case "setting", "settings":
       return resolveSettings(lower: lower)
 

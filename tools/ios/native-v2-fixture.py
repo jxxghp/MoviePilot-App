@@ -80,6 +80,33 @@ def agent_processing_parallel_history(session_id):
     return value
 
 
+def system_environment():
+    """启动和用例重置使用同一份合成配置，每次生成独立的模块开关。"""
+    return {
+        **site_environment(),
+        "DB_TYPE": "postgresql", "DB_WAL_ENABLE": False,
+        "MODULE_ENABLE": {"test": True, "old": False},
+        "MOVIEPILOT_AUTO_UPDATE": True, "APP_DOMAIN": "https://example.test",
+        "RECOGNIZE_SOURCE": "themoviedb",
+        "SEARCH_SOURCE": "themoviedb",
+        "SCRAP_FOLLOW_TMDB": True,
+        "SUBSCRIBE_MODE": "spider",
+        "SUBSCRIBE_RSS_INTERVAL": 30,
+        "SUBSCRIBE_SEARCH": False,
+        "SUBSCRIBE_SEARCH_INTERVAL": 24,
+        "LOCAL_EXISTS_SEARCH": True,
+        "SEARCH_MULTIPLE_NAME": False,
+        "DOWNLOAD_SUBTITLE": True,
+        "TORRENT_TAG": "MOVIEPILOT",
+        "MEDIASERVER_SYNC_INTERVAL": 6,
+        "GLOBAL_IMAGE_CACHE": True,
+        "DEBUG": False,
+        "LOG_LEVEL": "INFO",
+        "TZ": "Asia/Shanghai",
+        "VERSION": "v3.0.0-synthetic",
+    }
+
+
 def site_environment():
     """合成站点选项仅用于回环测试，不同步外部服务。"""
     return {
@@ -184,26 +211,7 @@ class NativeFixture(ThreadingHTTPServer):
                         ],
                     }
                 ],
-                "env": {
-                    **site_environment(),
-                    "RECOGNIZE_SOURCE": "themoviedb",
-                    "SEARCH_SOURCE": "themoviedb",
-                    "SCRAP_FOLLOW_TMDB": True,
-                    "SUBSCRIBE_MODE": "spider",
-                    "SUBSCRIBE_RSS_INTERVAL": 30,
-                    "SUBSCRIBE_SEARCH": False,
-                    "SUBSCRIBE_SEARCH_INTERVAL": 24,
-                    "LOCAL_EXISTS_SEARCH": True,
-                    "SEARCH_MULTIPLE_NAME": False,
-                    "DOWNLOAD_SUBTITLE": True,
-                    "TORRENT_TAG": "MOVIEPILOT",
-                    "MEDIASERVER_SYNC_INTERVAL": 6,
-                    "GLOBAL_IMAGE_CACHE": True,
-                    "DEBUG": False,
-                    "LOG_LEVEL": "INFO",
-                    "TZ": "Asia/Shanghai",
-                    "VERSION": "v3.0.0-synthetic",
-                },
+                "env": system_environment(),
                 "users": [
                     {
                         "id": 10, "name": "native-a", "email": "admin@example.test",
@@ -367,6 +375,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(413, {"success": False})
             return
         body = self.rfile.read(length)
+        if path == "/a/synthetic-avatar" and self.command == "GET":
+            self.reply_image(path)
+            return
         if path == "/__native/stats" and self.command == "GET":
             with self.server.lock:
                 value = {
@@ -421,7 +432,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
-                    "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
@@ -563,26 +574,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                             ],
                         }
                     ]
-                    profile["env"] = {
-                        **site_environment(),
-                        "RECOGNIZE_SOURCE": "themoviedb",
-                        "SEARCH_SOURCE": "themoviedb",
-                        "SCRAP_FOLLOW_TMDB": True,
-                        "SUBSCRIBE_MODE": "spider",
-                        "SUBSCRIBE_RSS_INTERVAL": 30,
-                        "SUBSCRIBE_SEARCH": False,
-                        "SUBSCRIBE_SEARCH_INTERVAL": 24,
-                        "LOCAL_EXISTS_SEARCH": True,
-                        "SEARCH_MULTIPLE_NAME": False,
-                        "DOWNLOAD_SUBTITLE": True,
-                        "TORRENT_TAG": "MOVIEPILOT",
-                        "MEDIASERVER_SYNC_INTERVAL": 6,
-                        "GLOBAL_IMAGE_CACHE": True,
-                        "DEBUG": False,
-                        "LOG_LEVEL": "INFO",
-                        "TZ": "Asia/Shanghai",
-                        "VERSION": "v3.0.0-synthetic",
-                    }
+                    profile["env"] = system_environment()
                     profile["user_configs"] = {}
                     profile["mediaserver_bindings"] = {}
                     profile["market_plugins"] = [
@@ -968,6 +960,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/storage/catalog",
             "api/v1/storage/options",
             "api/v1/system/env",
+            "api/v1/system/module-settings",
             "api/v1/subscribe/calendar",
             "api/v1/subscribe/popular",
             "api/v1/subscribe/shares",
@@ -1021,7 +1014,7 @@ class NativeHandler(BaseHTTPRequestHandler):
         if requires_discovery and not self.permissions(mode)["discovery"]:
             self.reply(403, {"success": False})
             return
-        if (endpoint.startswith("api/v1/dashboard/") or endpoint in {"api/v1/system/env", "api/v1/user"}) and name != "a":
+        if (endpoint.startswith("api/v1/dashboard/") or endpoint in {"api/v1/system/env", "api/v1/system/module-settings", "api/v1/user"}) and name != "a":
             self.reply(403, {"success": False})
             return
         if (mode, endpoint) in {
@@ -1248,6 +1241,10 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/workflow":
             with self.server.lock:
                 value = list(self.server.profiles[name]["workflows"])
+        elif endpoint == "api/v1/system/module-settings":
+            with self.server.lock:
+                enabled = self.server.profiles[name]["env"]["MODULE_ENABLE"].get("test", True)
+            value = {"modules": [{"id": "test", "name": "合成模块", "enabled": enabled}]}
         elif endpoint == "api/v1/system/env":
             with self.server.lock:
                 value = dict(self.server.profiles[name]["env"])
@@ -3048,14 +3045,13 @@ export async function get(moduleName) {
         if name != "a":
             self.reply(403, {"success": False})
             return
-        self.reply(
-            200,
-            {
-                "success": True,
-                "message": "",
-                "data": [{"id": "DemoPlugin", "name": "合成插件统计", "key": ""}],
-            },
-        )
+        cards = [{"id": "DemoPlugin", "name": "合成插件统计", "key": ""}]
+        if mode == "dashboard-mixed":
+            cards[:0] = [
+                {"id": "VueCompatDemo", "name": "远程空卡", "key": ""},
+                {"id": "VueCompatDemo", "name": "远程参数卡", "key": "extra"},
+            ]
+        self.reply(200, {"success": True, "message": "", "data": cards})
 
     def plugin_dashboard_endpoint(self, name, endpoint):
         """返回原生 Vuetify 图表格式的插件仪表板卡片。"""
@@ -3068,6 +3064,15 @@ export async function get(moduleName) {
             return
         if name != "a":
             self.reply(403, {"success": False})
+            return
+        if mode == "dashboard-mixed" and "/VueCompatDemo" in endpoint:
+            extra = endpoint.endswith("/extra")
+            self.reply(200, {"success": True, "data": {
+                "id": "VueCompatDemo", "key": "extra" if extra else "",
+                "name": "远程参数卡" if extra else "远程空卡",
+                "render_mode": " Vue " if extra else "vue",
+                "elements": [{"component": "VChip", "text": "远程参数"}] if extra else [],
+            }})
             return
         if mode == "plugin-images":
             page = json.loads((Path(__file__).resolve().parents[2] / "shared/fixtures/plugin-dashboard-images.json").read_text())["page"]

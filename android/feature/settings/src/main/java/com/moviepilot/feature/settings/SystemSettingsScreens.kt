@@ -103,6 +103,7 @@ import com.moviepilot.rustbridge.DanmakuConfigDto
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.SystemPolicy
 import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
 import com.moviepilot.rustbridge.MediaServerDraft
@@ -470,6 +471,89 @@ private fun UserGroupSection(
                     }
                     if (idx < users.lastIndex) {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 72.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 高级配置按所属实例隔离，切换账号或离开页面立即丢弃含私密字段的草稿。 */
+@Composable
+fun SystemSettingsScreen(repository: MoviePilotRepository, onBack: () -> Unit) {
+    val owner by repository.globalSearchSession.collectAsState()
+    val search by repository.resourceSearchEnabled.collectAsState()
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottom = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+    var policy by remember(owner) { mutableStateOf<SystemPolicy?>(null) }
+    var draft by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var notice by remember(owner) { mutableStateOf("") }
+    var saving by remember(owner) { mutableStateOf(false) }
+    var loading by remember(owner) { mutableStateOf(true) }
+    var attempt by remember(owner) { mutableStateOf(0) }
+    LaunchedEffect(owner, attempt) {
+        loading = true
+        notice = ""
+        repository.readSystemPolicy(owner).fold(
+            onSuccess = { policy = it; draft = it.initial },
+            onFailure = { notice = "无法读取高级设置，请重试" },
+        )
+        loading = false
+    }
+    val snapshot = policy
+    val visible = snapshot?.fields.orEmpty().filter { it.visible(draft, search) }
+    val changed = snapshot != null && visible.any { draft[it.key] != snapshot.initial[it.key] }
+    ExpressiveTintedScaffold(
+        title = "高级系统设置",
+        subtitle = listOfNotNull(draft["VERSION"], draft["DB_TYPE"], draft["TZ"]).joinToString(" · "),
+        onBack = onBack,
+        actions = {
+            Surface(onClick = {
+                if (snapshot != null && changed && !saving) {
+                    saving = true
+                    scope.launch {
+                        try {
+                            repository.saveSystemPolicy(snapshot, draft).fold(
+                                onSuccess = { policy = it; draft = it.initial; notice = "系统设置已保存" },
+                                onFailure = { notice = "未能保存全部设置，请检查输入和服务端变化后重试" },
+                            )
+                        } finally { saving = false }
+                    }
+                }
+            }, enabled = changed && !saving, shape = CircleShape, color = colors.accent, contentColor = colors.primaryButtonFg) {
+                Text(if (saving) "保存中" else "保存", modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
+            }
+        },
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            if (notice.isNotEmpty()) Text(notice, color = colors.textPrimary, modifier = Modifier.padding(horizontal = margin))
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (snapshot == null) TextButton(onClick = { attempt++ }) { Text("重试") }
+            else LazyColumn(
+                contentPadding = PaddingValues(start = margin, end = margin, top = 10.dp, bottom = bottom + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                visible.groupBy { it.group }.forEach { (name, fields) ->
+                    item(key = name) {
+                        NativeFormSection(title = name) {
+                            fields.forEachIndexed { index, field ->
+                                androidx.compose.runtime.key(field.key) {
+                                    if (index > 0) NativeFormDivider()
+                                    val value = draft.getValue(field.key)
+                                    val edit: (String) -> Unit = { draft = draft + (field.key to it); notice = "" }
+                                    when {
+                                        field.kind == "toggle" -> NativeFormToggleRow(field.title, value == "true",
+                                            { edit(it.toString()) }, enabled = !saving)
+                                        field.options.isNotEmpty() -> SubscriptionChoice(field.title, value, field.options,
+                                            !saving, onChoose = edit)
+                                        else -> NativeFormInputRow(field.title, value, edit, enabled = !saving,
+                                            isPassword = field.kind == "secret")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

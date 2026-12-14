@@ -9,8 +9,8 @@ import SwiftUI
 struct NativeSystemSettingsPage: View {
   let session: NativeSession
 
-  @State private var loaded = NativeSystemEnvSnapshot()
-  @State private var draft = NativeSystemEnvSnapshot()
+  @State private var loaded: SystemPolicy?
+  @State private var draft: [String: String] = [:]
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var isSaving = false
@@ -30,16 +30,17 @@ struct NativeSystemSettingsPage: View {
           if let feedback {
             feedbackBanner(feedback)
           }
-          if isLoading && !loaded.isLoaded {
+          if isLoading && loaded == nil {
             systemSettingsSkeleton
               .transition(.opacity)
-          } else if loadFailed && !loaded.isLoaded {
+          } else if loadFailed && loaded == nil {
             failureCard
           } else {
-            networkSection
-            recognitionSection
-            performanceAndSubscribeSection
-            runtimeSection
+            serverSection
+            ForEach(groups, id: \.self) { group in
+              fieldSection(group)
+            }
+            .disabled(isSaving || isLoading)
           }
         }
         .frame(maxWidth: 820)
@@ -48,9 +49,9 @@ struct NativeSystemSettingsPage: View {
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
-      .refreshable { await load(forceRefresh: true) }
+      .refreshable { await load() }
       .modifier(NativeSoftTopScrollEdge())
-      .accessibilityIdentifier("native-settings-scroll")
+      .accessibilityIdentifier("native-system-settings-scroll")
     }
     .navigationTitle("高级系统设置")
     .navigationBarTitleDisplayMode(.inline)
@@ -67,11 +68,11 @@ struct NativeSystemSettingsPage: View {
           }
         }
         .tint(.primary)
-        .disabled(!hasChanges || isSaving || !loaded.isLoaded)
+        .disabled(!hasChanges || isSaving || isLoading || loaded == nil)
         .accessibilityIdentifier("native-settings-save")
       }
     }
-    .task(id: attempt) { await load(forceRefresh: attempt > 0) }
+    .task(id: attempt) { await load() }
     .task { await loadServerUpdateStatus() }
     .onChange(of: scenePhase) { phase in
       if phase == .active {
@@ -80,16 +81,30 @@ struct NativeSystemSettingsPage: View {
     }
     .sheet(
       isPresented: $showServerUpdate,
-      onDismiss: { Task { await loadServerUpdateStatus() } }
-    ) {
-      NativeServerUpdateSheet(session: session)
+      onDismiss: { Task { await loadServerUpdateStatus() } },
+      content: { NativeServerUpdateSheet(session: session) }
+    )
+  }
+
+  /// 根据当前草稿和资源开关动态决定可见项与保存范围。
+  private var visibleFields: [SystemField] {
+    (loaded?.fields ?? []).filter {
+      $0.visible(in: draft, search: policyStore.isResourceSearchEnabled)
     }
   }
 
-  /// 当前草稿相对已载入快照是否存在变更。
-  private var hasChanges: Bool { draft != loaded }
+  /// 动态模块排在共享表的固定分组之后。
+  private var groups: [String] {
+    var seen = Set<String>()
+    return visibleFields.map(\.group).filter { seen.insert($0).inserted }
+  }
 
-  /// 高级系统设置加载期间与 4 大分组垂直输入框节奏 1:1 对齐的占位骨架。
+  /// 隐藏值不会单独触发提交。
+  private var hasChanges: Bool {
+    visibleFields.contains { draft[$0.key] != loaded?.initial[$0.key] }
+  }
+
+  /// 首次读取使用与表单同宽的骨架。
   private var systemSettingsSkeleton: some View {
     let sections: [(title: String, fieldRows: Int, toggleRows: Int)] = [
       ("网络与代理", 4, 1),
@@ -138,37 +153,6 @@ struct NativeSystemSettingsPage: View {
   /// 弱化行内分隔线。
   private var rowDivider: some View {
     Divider().overlay(.primary.opacity(0.08))
-  }
-
-  /// 统一文本输入配置行（无内嵌边框，与设置页分组列表 1:1 对齐）。
-  private func textSettingRow(
-    title: String,
-    placeholder: String,
-    text: Binding<String>,
-    isURL: Bool = true,
-    id: String
-  ) -> some View {
-    HStack(spacing: 12) {
-      Text(title)
-        .font(.body)
-        .foregroundStyle(.primary)
-        .layoutPriority(1)
-      Spacer(minLength: 8)
-      TextField(
-        placeholder,
-        text: text,
-        prompt: Text(placeholder).foregroundColor(.secondary.opacity(0.7))
-      )
-      .textFieldStyle(.plain)
-      .font(.subheadline)
-      .foregroundStyle(.primary)
-      .multilineTextAlignment(.trailing)
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
-      .keyboardType(isURL ? .URL : .default)
-      .accessibilityIdentifier(id)
-    }
-    .frame(minHeight: 30)
   }
 
   /// 统一下拉菜单配置行（无边框，带 `.buttonStyle(.plain)` 保持高清晰文字对比度）。
@@ -224,296 +208,100 @@ struct NativeSystemSettingsPage: View {
       .accessibilityIdentifier(id)
   }
 
-  /// 1. 网络与代理高级配置（对应原高级设置「网络」）。
-  private var networkSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("网络与代理")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          textSettingRow(
-            title: "网络代理服务器",
-            placeholder: "http://127.0.0.1:7890",
-            text: $draft.proxyHost,
-            id: "native-settings-proxy-host"
-          )
-          rowDivider
-          textSettingRow(
-            title: "GitHub 加速代理",
-            placeholder: "https://gh-proxy.com/",
-            text: $draft.githubProxy,
-            id: "native-settings-github-proxy"
-          )
-          rowDivider
-          textSettingRow(
-            title: "PIP 镜像源",
-            placeholder: "https://pypi.tuna.tsinghua.edu.cn/simple",
-            text: $draft.pipProxy,
-            id: "native-settings-pip-proxy"
-          )
-          rowDivider
-          textSettingRow(
-            title: "外网访问域名",
-            placeholder: "https://mp.example.com",
-            text: $draft.appDomain,
-            id: "native-settings-app-domain"
-          )
-          rowDivider
-          toggleSettingRow("启用 DoH 域名解析", isOn: $draft.dohEnable, id: "native-settings-doh-enable")
-          if draft.dohEnable {
-            rowDivider
-            textSettingRow(
-              title: "DoH 解析服务器",
-              placeholder: "1.0.0.1,1.1.1.1,9.9.9.9",
-              text: $draft.dohResolvers,
-              isURL: false,
-              id: "native-settings-doh-resolvers"
-            )
-            rowDivider
-            textSettingRow(
-              title: "DoH 生效域名",
-              placeholder: "api.themoviedb.org,api.github.com",
-              text: $draft.dohDomains,
-              isURL: false,
-              id: "native-settings-doh-domains"
-            )
-          }
-        }
-      }
-    }
-  }
-
-  /// 2. 媒体识别与元数据高级配置（对应原高级设置「媒体」）。
-  private var recognitionSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("媒体与元数据")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          menuSettingRow(
-            title: "主识别来源",
-            value: draft.recognizeSource == "douban" ? "豆瓣" : "TheMovieDB",
-            options: [("themoviedb", "TheMovieDB"), ("douban", "豆瓣")],
-            selection: $draft.recognizeSource,
-            id: "native-settings-recognize-source"
-          )
-          if policyStore.isResourceSearchEnabled {
-            rowDivider
-            menuSettingRow(
-              title: "搜索数据源",
-              value: draft.searchSource == "douban" ? "豆瓣" : "TheMovieDB",
-              options: [("themoviedb", "TheMovieDB"), ("douban", "豆瓣")],
-              selection: $draft.searchSource,
-              id: "native-settings-search-source"
-            )
-          }
-          rowDivider
-          textSettingRow(
-            title: "TheMovieDB API 域名",
-            placeholder: "api.themoviedb.org",
-            text: $draft.tmdbApiDomain,
-            id: "native-settings-tmdb-api-domain"
-          )
-          rowDivider
-          textSettingRow(
-            title: "TheMovieDB 图片域名",
-            placeholder: "image.tmdb.org",
-            text: $draft.tmdbImageDomain,
-            id: "native-settings-tmdb-image-domain"
-          )
-          rowDivider
-          toggleSettingRow(
-            "刮削跟随 TheMovieDB 语言",
-            isOn: $draft.scrapFollowTmdb,
-            id: "native-settings-scrap-follow-tmdb"
-          )
-          rowDivider
-          toggleSettingRow(
-            "优先使用识别插件",
-            isOn: $draft.recognizePluginFirst,
-            id: "native-settings-recognize-plugin-first"
-          )
-          rowDivider
-          toggleSettingRow(
-            "启用 Fanart 扩展图片",
-            isOn: $draft.fanartEnable,
-            id: "native-settings-fanart-enable"
-          )
-          rowDivider
-          toggleSettingRow(
-            "Bangumi 数据与图片代理",
-            isOn: $draft.bangumiProxyEnable,
-            id: "native-settings-bangumi-proxy"
-          )
-          rowDivider
-          toggleSettingRow(
-            "共享媒体识别缓存",
-            isOn: $draft.mediaRecognizeShare,
-            id: "native-settings-recognize-share"
-          )
-        }
-      }
-    }
-  }
-
-  /// 3. 性能、订阅与同步高级参数。
-  private var performanceAndSubscribeSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("性能、订阅与同步")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          if policyStore.isResourceSearchEnabled {
-            menuSettingRow(
-              title: "订阅模式",
-              value: draft.subscribeMode == "rss" ? "RSS 订阅" : "站点爬虫",
-              options: [("spider", "站点爬虫"), ("rss", "RSS 订阅")],
-              selection: $draft.subscribeMode,
-              id: "native-settings-subscribe-mode"
-            )
-            rowDivider
-          }
-          Stepper(value: $draft.subscribeRssInterval, in: 5...720, step: 5) {
-            HStack {
-              Text("订阅刷新周期").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("\(draft.subscribeRssInterval) 分钟")
-                .font(.caption.monospacedDigit())
+  /// 版本、数据库与时区只读，服务器更新保留原生操作页。
+  private var serverSection: some View {
+    CinematicPanel {
+      VStack(spacing: 14) {
+        Text(
+          [draft["VERSION"], draft["DB_TYPE"], draft["TZ"]].compactMap { $0 }.joined(
+            separator: " · ")
+        )
+        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        rowDivider
+        Button {
+          showServerUpdate = true
+        } label: {
+          HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle")
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("服务器更新")
+                .font(.subheadline)
+                .foregroundStyle(.primary.opacity(0.84))
+              Text(serverUpdateSubtitle)
+                .font(.caption)
                 .foregroundStyle(.secondary)
             }
-          }
-          rowDivider
-          Stepper(value: $draft.mediaServerSyncInterval, in: 1...48) {
-            HStack {
-              Text("媒体库同步周期").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("每 \(draft.mediaServerSyncInterval) 小时")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-          }
-          if policyStore.isResourceSearchEnabled {
-            rowDivider
-            HStack {
-              Text("种子标签").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              TextField(
-                "MOVIEPILOT",
-                text: $draft.torrentTag,
-                prompt: Text("MOVIEPILOT").foregroundColor(.secondary)
-              )
-              .font(.subheadline)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.semibold))
               .foregroundStyle(.secondary)
-              .multilineTextAlignment(.trailing)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .frame(maxWidth: 160)
-              .accessibilityIdentifier("native-settings-torrent-tag")
-            }
           }
-          rowDivider
-          Stepper(value: $draft.transferThreads, in: 1...16) {
-            HStack {
-              Text("文件整理并发线程").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("\(draft.transferThreads) 线程")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-settings-server-update")
+      }
+    }
+  }
+
+  /// 使用设置页既有分隔行和卡片，避免出现空分组。
+  private func fieldSection(_ group: String) -> some View {
+    let rows = visibleFields.filter { $0.group == group }
+    return VStack(alignment: .leading, spacing: 8) {
+      mutedSectionHeader(group)
+      CinematicPanel {
+        VStack(spacing: 14) {
+          ForEach(rows, id: \.key) { field in
+            if field.key != rows.first?.key { rowDivider }
+            settingRow(field)
           }
-          rowDivider
-          toggleSettingRow(
-            "大内存模式",
-            isOn: $draft.bigMemoryMode,
-            id: "native-settings-big-memory"
-          )
-          rowDivider
-          toggleSettingRow(
-            "全局图片缓存",
-            isOn: $draft.globalImageCache,
-            id: "native-settings-image-cache"
-          )
-          rowDivider
-          toggleSettingRow(
-            "数据库 WAL 模式",
-            isOn: $draft.dbWalEnable,
-            id: "native-settings-db-wal"
-          )
         }
       }
     }
   }
 
-  /// 4. 更新、日志与服务端信息。
-  private var runtimeSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("更新与日志")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          if policyStore.isResourceSearchEnabled {
-            toggleSettingRow(
-              "自动检查站点资源更新",
-              isOn: $draft.autoUpdateResource,
-              id: "native-settings-auto-update-resource"
-            )
-            rowDivider
-          }
-          toggleSettingRow(
-            "自动检查主程序版本更新",
-            isOn: $draft.moviePilotAutoUpdate,
-            id: "native-settings-auto-update-app"
-          )
-          rowDivider
-          Button {
-            showServerUpdate = true
-          } label: {
-            HStack(spacing: 10) {
-              Image(systemName: "arrow.down.circle")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-              VStack(alignment: .leading, spacing: 2) {
-                Text("服务器更新")
-                  .font(.subheadline)
-                  .foregroundStyle(.primary.opacity(0.84))
-                Text(serverUpdateSubtitle)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-settings-server-update")
-          rowDivider
-          toggleSettingRow("调试模式", isOn: $draft.debug, id: "native-settings-debug")
-          rowDivider
-          menuSettingRow(
-            title: "日志级别",
-            value: draft.logLevel,
-            options: ["DEBUG", "INFO", "WARNING", "ERROR"].map { ($0, $0) },
-            selection: $draft.logLevel,
-            id: "native-settings-log-level"
-          )
-          if !draft.timezone.isEmpty {
-            rowDivider
-            HStack {
-              Text("服务端时区").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text(draft.timezone).font(.caption).foregroundStyle(.secondary)
-            }
-          }
-          if !draft.appVersion.isEmpty {
-            rowDivider
-            HStack {
-              Text("后端版本").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text(draft.appVersion)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
+  /// 旧自动化标识保持兼容。密钥使用安全输入，未知枚举展示原值。
+  @ViewBuilder private func settingRow(_ field: SystemField) -> some View {
+    let key = field.key
+    let id =
+      "native-settings-"
+      + ([
+        "GLOBAL_IMAGE_CACHE": "image-cache", "MOVIEPILOT_AUTO_UPDATE": "auto-update-app",
+        "AUTO_UPDATE_RESOURCE": "auto-update-resource",
+      ][key] ?? key.lowercased().replacingOccurrences(of: "_", with: "-"))
+    let value = Binding<String>(
+      get: { draft[key] ?? "" },
+      set: {
+        draft[key] = $0
+        feedback = nil
+      })
+    if field.kind == "toggle" {
+      toggleSettingRow(
+        field.title,
+        isOn: Binding(
+          get: { value.wrappedValue == "true" }, set: { value.wrappedValue = String($0) }), id: id)
+    } else if !field.options.isEmpty {
+      let selected = field.options.firstIndex(of: value.wrappedValue).map { field.labels[$0] }
+      menuSettingRow(
+        title: field.title, value: selected ?? value.wrappedValue,
+        options: Array(zip(field.options, field.labels)), selection: value, id: id)
+    } else {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(field.title)
+        Group {
+          if field.kind == "secret" {
+            SecureField("未设置", text: value)
+          } else {
+            TextField("未设置", text: value)
           }
         }
+        .accessibilityIdentifier(id)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .font(.subheadline)
+        .keyboardType(field.kind == "integer" ? .numberPad : .default)
       }
     }
   }
@@ -553,38 +341,42 @@ struct NativeSystemSettingsPage: View {
     }
   }
 
-  /// 从 `GET /api/v1/system/env` 读取受控白名单字段；命中页面缓存时静默复用，下拉刷新强制重拉。
-  private func load(forceRefresh: Bool = false) async {
-    let cacheKey = "systemSettings|env"
-    if !forceRefresh,
-      let cached: NativeSystemEnvSnapshot = NativePageDataCache.shared.get(
-        cacheKey, session: session)
-    {
-      loaded = cached
-      draft = cached
-      isLoading = false
-      loadFailed = false
-      return
+  /// 模块目录只作为展示和允许编辑的依据，原始未知模块随差量保留。
+  private struct ModuleCatalog: Decodable, Sendable {
+    let modules: [SystemModuleOption]
+  }
+
+  /// 仅在当前管理员会话内组装基线，不缓存完整环境变量。
+  private func read() async throws -> SystemPolicy {
+    guard session.user.isSuperuser else { throw SystemPolicy.Failure.invalid }
+    let env = try await session.request(
+      APIEndpoint(path: ["system", "env"]),
+      as: [String: JSONValue].self, requiring: .init(category: .admin)
+    ).value
+    var modules: [SystemModuleOption] = []
+    if env["MODULE_ENABLE"] != nil {
+      modules = try await session.request(
+        APIEndpoint(path: ["system", "module-settings"]),
+        as: ModuleCatalog.self, requiring: .init(category: .admin)
+      ).value.modules
     }
-    if !loaded.isLoaded { isLoading = true }
-    loadFailed = false
+    return try SystemPolicy(environment: env, catalog: modules)
+  }
+
+  /// 首次加载或没有草稿时刷新，避免下拉刷新覆盖输入。
+  private func load() async {
+    guard !isSaving, !hasChanges else { return }
+    isLoading = true
     defer { isLoading = false }
     do {
-      let endpoint = try APIEndpoint(path: ["system", "env"])
-      let envelope = try await session.request(endpoint, as: NativeSystemEnvEnvelope.self).value
-      try Task.checkCancellation()
-      guard let raw = envelope.payload else {
-        if !loaded.isLoaded { loadFailed = true }
-        return
-      }
-      let snapshot = NativeSystemEnvSnapshot(raw: raw)
+      let snapshot = try await read()
       loaded = snapshot
-      draft = snapshot
-      NativePageDataCache.shared.set(snapshot, for: cacheKey, session: session)
-    } catch is CancellationError {
-      return
-    } catch {
-      if !loaded.isLoaded { loadFailed = true }
+      draft = snapshot.initial
+      loadFailed = false
+      feedback = nil
+    } catch is CancellationError { return } catch {
+      loadFailed = true
+      if loaded != nil { feedback = NativeSettingsFeedback(isError: true, message: "刷新设置失败") }
     }
   }
 
@@ -605,31 +397,43 @@ struct NativeSystemSettingsPage: View {
     }
   }
 
-  /// 仅将已修改的白名单字段单次提交到 `POST /api/v1/system/env`，不自动重试。
+  /// 单次差量写入并回读确认，失败保留原基线和编辑内容。
   private func save() async {
-    guard hasChanges else { return }
+    guard let loaded, hasChanges, !isSaving, !isLoading else { return }
     isSaving = true
     defer { isSaving = false }
-    let delta = draft.changedPayload(relativeTo: loaded)
-    guard !delta.isEmpty else { return }
     do {
-      let body = try JSONSerialization.data(withJSONObject: delta)
-      let endpoint = try APIEndpoint(path: ["system", "env"], method: .post, body: body)
-      try await session.perform(endpoint)
-      try Task.checkCancellation()
-      loaded = draft
-      NativePageDataCache.shared.set(draft, for: "systemSettings|env", session: session)
-      NativeGlobalImageSettingsStore.shared.applySystemEnvUpdate(
-        globalImageCache: draft.globalImageCache,
-        tmdbImageDomain: draft.tmdbImageDomain,
-        bangumiProxyEnable: draft.bangumiProxyEnable,
-        for: session
-      )
-      feedback = NativeSettingsFeedback(isError: false, message: "系统设置已保存。")
-    } catch is CancellationError {
-      return
+      var saved = try await read()
+      let delta = try loaded.patch(
+        draft, latest: saved, search: policyStore.isResourceSearchEnabled)
+      if !delta.isEmpty {
+        let endpoint = try APIEndpoint(
+          path: ["system", "env"], method: .post, body: JSONEncoder().encode(delta))
+        try await session.perform(endpoint, requiring: .init(category: .admin))
+        saved = try await read()
+        guard
+          try loaded.patch(draft, latest: saved, search: policyStore.isResourceSearchEnabled)
+            .isEmpty
+        else {
+          throw SystemPolicy.Failure.invalid
+        }
+      }
+      self.loaded = saved
+      draft = saved.initial
+      let images = NativeGlobalImageSettingsStore.shared
+      let current = images.currentSettings(for: session)
+      images.applySystemEnvUpdate(
+        globalImageCache: draft["GLOBAL_IMAGE_CACHE"].flatMap(Bool.init)
+          ?? current.globalImageCache,
+        tmdbImageDomain: draft["TMDB_IMAGE_DOMAIN"] ?? current.tmdbImageDomain,
+        bangumiProxyEnable: draft["BANGUMI_PROXY_ENABLE"].flatMap(Bool.init)
+          ?? current.bangumiProxyEnable,
+        for: session)
+      feedback = NativeSettingsFeedback(isError: false, message: "系统设置已保存")
+    } catch is CancellationError { return } catch SystemPolicy.Failure.conflict {
+      feedback = NativeSettingsFeedback(isError: true, message: "设置已在其他位置修改，请重新打开核对")
     } catch {
-      feedback = NativeSettingsFeedback(isError: true, message: "保存系统设置失败，请稍后重试。")
+      feedback = NativeSettingsFeedback(isError: true, message: "未能保存全部设置，请检查输入后重试")
     }
   }
 }
@@ -638,304 +442,6 @@ struct NativeSystemSettingsPage: View {
 private struct NativeSettingsFeedback {
   let isError: Bool
   let message: String
-}
-
-/// `GET /api/v1/system/env` 响应包装，兼容 `{success, data}` 包装与已解包对象格式。
-private struct NativeSystemEnvEnvelope: Decodable, Sendable {
-  let payload: NativeSystemEnvRaw?
-
-  /// 优先解码标准 `data` 负载，兼容历史扁平对象格式。
-  init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    if container.contains(.data) {
-      payload = try container.decodeIfPresent(NativeSystemEnvRaw.self, forKey: .data)
-    } else {
-      payload = try NativeSystemEnvRaw(from: decoder)
-    }
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case data
-  }
-}
-
-/// 兼容后端环境配置可能以布尔或字符串返回的宽容解码辅助。
-private struct NativeFlexibleBool: Decodable, Sendable {
-  let value: Bool
-
-  init(from decoder: Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if let flag = try? container.decode(Bool.self) {
-      value = flag
-    } else if let text = try? container.decode(String.self) {
-      value = ["true", "1", "yes", "on", "release", "dev"].contains(
-        text.trimmingCharacters(in: .whitespaces).lowercased())
-    } else if let number = try? container.decode(Int.self) {
-      value = number != 0
-    } else {
-      value = false
-    }
-  }
-}
-
-/// 兼容后端环境配置可能以整数、浮点或数字字符串返回的宽容解码辅助。
-private struct NativeFlexibleInt: Decodable, Sendable {
-  let value: Int
-
-  init(from decoder: Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if let number = try? container.decode(Int.self) {
-      value = number
-    } else if let double = try? container.decode(Double.self) {
-      value = Int(double.rounded())
-    } else if let text = try? container.decode(String.self),
-      let parsed = Int(text.trimmingCharacters(in: .whitespaces))
-    {
-      value = parsed
-    } else {
-      throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "无法解析整型设置项")
-    }
-  }
-}
-
-/// `GET /api/v1/system/env` 非敏感白名单解码结构体（覆盖网络代理、元数据、性能缓存与更新日志）。
-private struct NativeSystemEnvRaw: Decodable, Sendable {
-  // 网络与代理
-  let proxyHost: String?
-  let githubProxy: String?
-  let pipProxy: String?
-  let appDomain: String?
-  let dohEnable: NativeFlexibleBool?
-  let dohResolvers: String?
-  let dohDomains: String?
-
-  // 媒体与元数据
-  let recognizeSource: String?
-  let searchSource: String?
-  let tmdbApiDomain: String?
-  let tmdbImageDomain: String?
-  let scrapFollowTmdb: NativeFlexibleBool?
-  let recognizePluginFirst: NativeFlexibleBool?
-  let fanartEnable: NativeFlexibleBool?
-  let bangumiProxyEnable: NativeFlexibleBool?
-  let mediaRecognizeShare: NativeFlexibleBool?
-
-  // 性能、订阅与同步
-  let subscribeMode: String?
-  let subscribeRssInterval: NativeFlexibleInt?
-  let torrentTag: String?
-  let mediaServerSyncInterval: NativeFlexibleInt?
-  let transferThreads: NativeFlexibleInt?
-  let bigMemoryMode: NativeFlexibleBool?
-  let globalImageCache: NativeFlexibleBool?
-  let dbWalEnable: NativeFlexibleBool?
-
-  // 更新与日志
-  let autoUpdateResource: NativeFlexibleBool?
-  let moviePilotAutoUpdate: NativeFlexibleBool?
-  let debug: NativeFlexibleBool?
-  let logLevel: String?
-  let timezone: String?
-  let appVersion: String?
-
-  /// 仅解码允许在移动端展示的非敏感环境键。
-  private enum CodingKeys: String, CodingKey {
-    case proxyHost = "PROXY_HOST"
-    case githubProxy = "GITHUB_PROXY"
-    case pipProxy = "PIP_PROXY"
-    case appDomain = "APP_DOMAIN"
-    case dohEnable = "DOH_ENABLE"
-    case dohResolvers = "DOH_RESOLVERS"
-    case dohDomains = "DOH_DOMAINS"
-
-    case recognizeSource = "RECOGNIZE_SOURCE"
-    case searchSource = "SEARCH_SOURCE"
-    case tmdbApiDomain = "TMDB_API_DOMAIN"
-    case tmdbImageDomain = "TMDB_IMAGE_DOMAIN"
-    case scrapFollowTmdb = "SCRAP_FOLLOW_TMDB"
-    case recognizePluginFirst = "RECOGNIZE_PLUGIN_FIRST"
-    case fanartEnable = "FANART_ENABLE"
-    case bangumiProxyEnable = "BANGUMI_PROXY_ENABLE"
-    case mediaRecognizeShare = "MEDIA_RECOGNIZE_SHARE"
-
-    case subscribeMode = "SUBSCRIBE_MODE"
-    case subscribeRssInterval = "SUBSCRIBE_RSS_INTERVAL"
-    case torrentTag = "TORRENT_TAG"
-    case mediaServerSyncInterval = "MEDIASERVER_SYNC_INTERVAL"
-    case transferThreads = "TRANSFER_THREADS"
-    case bigMemoryMode = "BIG_MEMORY_MODE"
-    case globalImageCache = "GLOBAL_IMAGE_CACHE"
-    case dbWalEnable = "DB_WAL_ENABLE"
-
-    case autoUpdateResource = "AUTO_UPDATE_RESOURCE"
-    case moviePilotAutoUpdate = "MOVIEPILOT_AUTO_UPDATE"
-    case debug = "DEBUG"
-    case logLevel = "LOG_LEVEL"
-    case timezone = "TZ"
-    case appVersion = "VERSION"
-  }
-}
-
-/// 可对比差异的设置草稿快照。
-private struct NativeSystemEnvSnapshot: Equatable {
-  var isLoaded = false
-
-  // 网络与代理
-  var proxyHost = ""
-  var githubProxy = ""
-  var pipProxy = ""
-  var appDomain = ""
-  var dohEnable = false
-  var dohResolvers = ""
-  var dohDomains = ""
-
-  // 媒体与元数据
-  var recognizeSource = "themoviedb"
-  var searchSource = "themoviedb"
-  var tmdbApiDomain = "api.themoviedb.org"
-  var tmdbImageDomain = "image.tmdb.org"
-  var scrapFollowTmdb = true
-  var recognizePluginFirst = false
-  var fanartEnable = false
-  var bangumiProxyEnable = false
-  var mediaRecognizeShare = true
-
-  // 性能、订阅与同步
-  var subscribeMode = "spider"
-  var subscribeRssInterval = 30
-  var torrentTag = "MOVIEPILOT"
-  var mediaServerSyncInterval = 6
-  var transferThreads = 1
-  var bigMemoryMode = false
-  var globalImageCache = true
-  var dbWalEnable = false
-
-  // 更新与日志
-  var autoUpdateResource = true
-  var moviePilotAutoUpdate = false
-  var debug = false
-  var logLevel = "INFO"
-  var timezone = ""
-  var appVersion = ""
-
-  /// 默认空草稿。
-  init() {}
-
-  /// 从后端非敏感字段构造已载入快照。
-  init(raw: NativeSystemEnvRaw) {
-    isLoaded = true
-
-    proxyHost = raw.proxyHost ?? ""
-    githubProxy = raw.githubProxy ?? ""
-    pipProxy = raw.pipProxy ?? ""
-    appDomain = raw.appDomain ?? ""
-    dohEnable = raw.dohEnable?.value ?? false
-    dohResolvers = raw.dohResolvers ?? ""
-    dohDomains = raw.dohDomains ?? ""
-
-    recognizeSource = raw.recognizeSource ?? "themoviedb"
-    searchSource = raw.searchSource ?? "themoviedb"
-    tmdbApiDomain = raw.tmdbApiDomain ?? "api.themoviedb.org"
-    tmdbImageDomain = raw.tmdbImageDomain ?? "image.tmdb.org"
-    scrapFollowTmdb = raw.scrapFollowTmdb?.value ?? true
-    recognizePluginFirst = raw.recognizePluginFirst?.value ?? false
-    fanartEnable = raw.fanartEnable?.value ?? false
-    bangumiProxyEnable = raw.bangumiProxyEnable?.value ?? false
-    mediaRecognizeShare = raw.mediaRecognizeShare?.value ?? true
-
-    subscribeMode = raw.subscribeMode ?? "spider"
-    subscribeRssInterval = min(max(raw.subscribeRssInterval?.value ?? 30, 5), 720)
-    torrentTag = raw.torrentTag ?? "MOVIEPILOT"
-    mediaServerSyncInterval = min(max(raw.mediaServerSyncInterval?.value ?? 6, 1), 48)
-    transferThreads = min(max(raw.transferThreads?.value ?? 1, 1), 16)
-    bigMemoryMode = raw.bigMemoryMode?.value ?? false
-    globalImageCache = raw.globalImageCache?.value ?? true
-    dbWalEnable = raw.dbWalEnable?.value ?? false
-
-    autoUpdateResource = raw.autoUpdateResource?.value ?? true
-    moviePilotAutoUpdate = raw.moviePilotAutoUpdate?.value ?? false
-    debug = raw.debug?.value ?? false
-    logLevel = (raw.logLevel ?? "INFO").uppercased()
-    timezone = raw.timezone ?? ""
-    appVersion = raw.appVersion ?? ""
-  }
-
-  /// 生成仅含用户本次变更键的增量 JSON 字典。
-  func changedPayload(relativeTo baseline: Self) -> [String: Any] {
-    var payload: [String: Any] = [:]
-
-    if proxyHost != baseline.proxyHost {
-      payload["PROXY_HOST"] = proxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if githubProxy != baseline.githubProxy {
-      payload["GITHUB_PROXY"] = githubProxy.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if pipProxy != baseline.pipProxy {
-      payload["PIP_PROXY"] = pipProxy.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if appDomain != baseline.appDomain {
-      payload["APP_DOMAIN"] = appDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if dohEnable != baseline.dohEnable { payload["DOH_ENABLE"] = dohEnable }
-    if dohResolvers != baseline.dohResolvers {
-      payload["DOH_RESOLVERS"] = dohResolvers.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if dohDomains != baseline.dohDomains {
-      payload["DOH_DOMAINS"] = dohDomains.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    if recognizeSource != baseline.recognizeSource { payload["RECOGNIZE_SOURCE"] = recognizeSource }
-    if searchSource != baseline.searchSource { payload["SEARCH_SOURCE"] = searchSource }
-    if tmdbApiDomain != baseline.tmdbApiDomain {
-      payload["TMDB_API_DOMAIN"] = tmdbApiDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if tmdbImageDomain != baseline.tmdbImageDomain {
-      payload["TMDB_IMAGE_DOMAIN"] = tmdbImageDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if scrapFollowTmdb != baseline.scrapFollowTmdb {
-      payload["SCRAP_FOLLOW_TMDB"] = scrapFollowTmdb
-    }
-    if recognizePluginFirst != baseline.recognizePluginFirst {
-      payload["RECOGNIZE_PLUGIN_FIRST"] = recognizePluginFirst
-    }
-    if fanartEnable != baseline.fanartEnable { payload["FANART_ENABLE"] = fanartEnable }
-    if bangumiProxyEnable != baseline.bangumiProxyEnable {
-      payload["BANGUMI_PROXY_ENABLE"] = bangumiProxyEnable
-    }
-    if mediaRecognizeShare != baseline.mediaRecognizeShare {
-      payload["MEDIA_RECOGNIZE_SHARE"] = mediaRecognizeShare
-    }
-
-    if subscribeMode != baseline.subscribeMode { payload["SUBSCRIBE_MODE"] = subscribeMode }
-    if subscribeRssInterval != baseline.subscribeRssInterval {
-      payload["SUBSCRIBE_RSS_INTERVAL"] = subscribeRssInterval
-    }
-    if torrentTag != baseline.torrentTag {
-      payload["TORRENT_TAG"] = torrentTag.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if mediaServerSyncInterval != baseline.mediaServerSyncInterval {
-      payload["MEDIASERVER_SYNC_INTERVAL"] = mediaServerSyncInterval
-    }
-    if transferThreads != baseline.transferThreads {
-      payload["TRANSFER_THREADS"] = transferThreads
-    }
-    if bigMemoryMode != baseline.bigMemoryMode { payload["BIG_MEMORY_MODE"] = bigMemoryMode }
-    if globalImageCache != baseline.globalImageCache {
-      payload["GLOBAL_IMAGE_CACHE"] = globalImageCache
-    }
-    if dbWalEnable != baseline.dbWalEnable { payload["DB_WAL_ENABLE"] = dbWalEnable }
-
-    if autoUpdateResource != baseline.autoUpdateResource {
-      payload["AUTO_UPDATE_RESOURCE"] = autoUpdateResource
-    }
-    if moviePilotAutoUpdate != baseline.moviePilotAutoUpdate {
-      payload["MOVIEPILOT_AUTO_UPDATE"] = moviePilotAutoUpdate
-    }
-    if debug != baseline.debug { payload["DEBUG"] = debug }
-    if logLevel != baseline.logLevel { payload["LOG_LEVEL"] = logLevel }
-    return payload
-  }
 }
 
 /// 服务端单类更新状态（主程序或站点资源），由服务端后台检查维护。

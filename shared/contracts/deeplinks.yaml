@@ -75,6 +75,8 @@ routes:
     target: "appearance"
   - pattern: "moviepilot://playback-settings"
     target: "playbackSettings"
+  - pattern: "moviepilot://settings/system"
+    target: "systemSettings"
   - pattern: "moviepilot://system-settings"
     target: "systemSettings"
   - pattern: "moviepilot://open?path={webPath}"
